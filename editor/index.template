@@ -43,8 +43,14 @@ img{display:block;width:100%}iframe{display:block;border:0;width:816px;height:10
 #drafts{font-size:13px;font-weight:450;color:#59685e}
 @media(max-width:950px){.picker span{display:none}.picker select{flex:auto;width:100%;font-size:13px}.top{gap:4px}.tools{padding-bottom:8px}.labels{margin-top:8px}.labels:not(.solo){column-gap:40px}}
 @media(max-width:540px){.switch button{font-size:12px}.row{gap:8px}#content:not(.solo){column-gap:6px}.labels select{font-size:12px;padding:7px 3px}.tools{position:relative}.top p{display:none}}
-</style></head>
+</style><link rel="stylesheet" href="/letters.css"></head>
 <body><main>
+<nav class="work-tabs" aria-label="Job Applier">
+<strong>Job Applier</strong>
+<a id="resume-tab" href="#resumes" aria-current="page">Résumés</a>
+<a id="letter-tab" href="#letters">Cover letters</a>
+</nav>
+<section id="resume-panel">
 <div class="top"><div><h1>Résumé editor</h1><p>Click any draft text to edit. Use Shift + Enter for a line break.</p></div>
 <div class="actions"><span id="status" class="stat" role="status">Opening local draft…</span><button hidden id="retry">Retry</button></div></div>
 <div class="tools">
@@ -64,4 +70,36 @@ img{display:block;width:100%}iframe{display:block;border:0;width:816px;height:10
 <div class="sheet" id="original" hidden><img alt="Original US résumé, read only" src="/original.png"></div>
 <div class="sheet" id="eu" hidden><iframe title="Editable EU draft" sandbox="allow-same-origin"></iframe></div>
 <div class="sheet" id="us" hidden><iframe title="Editable US v2" sandbox="allow-same-origin"></iframe></div>
-</div></main><script src="/editor.js"></script></body></html>
+</div></section>
+<section hidden id="letter-panel">
+<div class="letter-bar">
+<label>Opportunity <select id="opportunity" aria-label="Opportunity"></select></label>
+<label>Résumé <select id="region" aria-label="Résumé region"><option value="">Select region</option><option>EU</option><option>US</option></select></label>
+<span id="letter-status" class="stat" role="status">Opening…</span>
+<button id="regenerate">Regenerate</button>
+<button id="export-letter">Export PDF</button>
+</div>
+<div id="letter-error" role="alert" hidden></div>
+<div class="letter-grid">
+<div class="column">
+<div class="column-head"><strong>Job description</strong><span id="archive-date"></span></div>
+<iframe id="job-html" sandbox="" referrerpolicy="no-referrer" title="Saved LinkedIn job description"></iframe>
+</div>
+<div class="column">
+<div class="column-head"><strong>Cover letter</strong><span id="words"></span>
+<div class="switch"><button id="write" aria-pressed="true">Edit</button><button id="view-pdf" aria-pressed="false">PDF preview</button></div>
+</div>
+<div class="letter-sheet">
+<div id="choose-region" hidden>Choose a résumé region to create the first draft.</div>
+<div id="letter-paper" hidden>
+<div class="letter-contact"><span id="applicant"></span><small id="details"></small></div>
+<div class="letter-subject"><strong id="subject"></strong><small id="letter-date"></small></div>
+<textarea id="body-copy" aria-label="Edit cover letter" maxlength="12000" spellcheck="true"></textarea>
+</div>
+<img hidden id="pdf-image" alt="One-page cover letter PDF preview">
+</div>
+</div>
+</div>
+<div id="sources"></div>
+</section>
+</main><script src="/editor.js"></script><script src="/letters.js"></script></body></html>

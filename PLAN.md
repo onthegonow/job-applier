@@ -25,6 +25,16 @@ The installed masters are snapshots under `local/resumes/published/US` and `loca
 2. Confirm up-to-date US and European résumé masters. Choose the appropriate version for the employer and market. Tailor a separate copy from substantiated experience. Show changes and surface unanswered questions.
 3. Wait for approval of the PDF before uploading or entering data. Show the filled application in the browser and stop. Submit once only after the user approves that form. Save the exact PDF, receipt and date. If confirmation is ambiguous, check the application portal before retrying.
 
+## Cover letters
+
+Open the Cover letters tab or use the local link returned by prepare. The first visit for a role or the prepare command creates a private draft. Select a region when the location is ambiguous. Use Edit for text changes, PDF preview for an in-memory rendering, and Export PDF to save the one-page attachment under outputs/job-applier/ID/output/pdf/ and download a copy. The last job selection is per browser. Edits autosave to local/applications/ID/cover-letter.json. Older versions including replaced drafts go to letter-history in that directory. To recover text, copy the earlier JSON text field into Edit. Switching regions asks before generating a replacement.
+
+The offline generator ranks reviewed experience by role title and saved description. It verifies supporting phrases in the installed regional résumé and selects a complementary example from a dated local LinkedIn snapshot. New roles use the same matching rules. Add a private local/applications/ID/letter-brief.json with archive set to the current jobs.json version path, optional opening, focus (one story keyword), and question for a more specific draft. Regenerate after reviewing changes. A brief is ignored on a different archive version. The generator does not fetch live profiles or employer websites.
+
+On a new Mac, restore local/letter-profile.json alongside the private résumé files and posting archive. Its linkedin field holds the applicant profile URL and checked is the date reviewed. Set facts to a list of LinkedIn examples with keywords and first-person text. Set stories to a list of résumé examples with keywords, topic, text, question and requires (verbatim evidence fragments). Add management and technical objects with text and requires. The examples, applicant data and generated letters stay out of version control. The editor uses the bundled Codex Python with ReportLab, pypdfium2 and Pillow, plus macOS Georgia and Arial fonts. Override LETTER_PYTHON for a compatible interpreter.
+
+For local collaboration, GET /letters lists roles and GET /letters/ID/archive returns the saved HTML in a sandbox. POST JSON with the editor Origin to /letters/ID/open with an optional region. Send version and text to /letters/ID/save. Use the resulting version for preview or export. Check-letter validates the saved draft, source fingerprint and PDF against the reviewed application. A letter is always separate from CV approval and submission.
+
 ## Planned outreach
 
 Identify relevant hiring contacts and possible introductions. Prepare a specific note about the confirmed submission. Verify recipients and authorization before connecting or sending. Record outreach and responses independently of application status.

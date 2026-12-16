@@ -123,6 +123,12 @@ def prepare(job_id, explicit=None):
     record = dict(id=job_id,company=job["company"],position=job["title"],listing=job["url"],
                   application=meta.get("application"),region=region,archive=version["path"],
                   pdf=str(pdf.resolve()),sha256=digest(pdf.read_bytes()),source=digest(content.encode()))
+    if (LOCAL/"letter-profile.json").exists():
+        from cover_letter import handle
+        letter = handle("open", job_id, {"region":region})
+        record["letter_editor"] = "http://127.0.0.1:47861/#letters/" + job_id
+        if letter["stale"] or letter["region"] != region:
+            record["letter_warning"] = "Review cover letter sources and résumé region before export."
     persist(folder/"review.json",json.dumps(record,indent=2))
     return record
 
@@ -183,7 +189,7 @@ def log_attempt(job_id, approved_hash, receipt=None):
 if __name__=="__main__":
     os.umask(0o077)
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument("action", choices=["build","prepare","check","begin","confirm"])
+    p.add_argument("action", choices=["build","prepare","check","check-letter","begin","confirm"])
     p.add_argument("job_id",nargs="?")
     p.add_argument("--region",choices=["EU","US"])
     p.add_argument("--approved-hash")
@@ -199,7 +205,10 @@ if __name__=="__main__":
     else:
         if not args.job_id:
             p.error("Supply a LinkedIn job ID")
-        if args.action in ("begin","confirm"):
+        if args.action == "check-letter":
+            from cover_letter import verified_export
+            result = verified_export(args.job_id, check(args.job_id)["region"])
+        elif args.action in ("begin","confirm"):
             receipt = input("Confirmed receipt text > ") if args.action=="confirm" else None
             result = log_attempt(args.job_id, args.approved_hash, receipt)
         else:

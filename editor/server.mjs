@@ -1,4 +1,6 @@
 // Local résumé editor. Draft text and view settings are saved separately.
+import {execFile} from 'node:child_process';
+import {homedir} from 'node:os';
 import {createServer} from 'node:http';
 import fs from 'node:fs';
 import {dirname, resolve} from 'node:path';
@@ -91,11 +93,25 @@ function comparison(){
 }
 const port=Number(process.env.EDITOR_PORT||47861);
 const host='127.0.0.1:'+port, origin='http://'+host;
+const python=process.env.LETTER_PYTHON||resolve(homedir(),'.cache/codex-runtimes/codex-primary-runtime/dependencies/python/bin/python3');
+function letter(action,id,input,send,json){
+  const child=execFile(python,[resolve(root,'cover_letter.py'),action,id],
+    {cwd:root,timeout:20000,maxBuffer:16000000,encoding:'buffer'},(error,data,err)=>{
+      if(error){
+        const reason=err?.toString().trim();
+        return json({error:reason&&!reason.includes('\n')?reason:'Check the local letter profile and Python runtime.'},400);
+      }
+      const types={preview:'image/png',export:'application/pdf',archive:'text/html; charset=utf-8'};
+      send(200,types[action]||'application/json',data);
+    });
+  child.stdin.on('error',()=>{});
+  child.stdin.end(input);
+}
 const server=createServer(async(req,res)=>{
   const send=(code,type,data)=>{
     res.writeHead(code,{'Content-Type':type,'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',
       'Cross-Origin-Resource-Policy':'same-origin','Referrer-Policy':'no-referrer',
-      'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self'; font-src data:; img-src 'self' data:; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'"});
+      'Content-Security-Policy':res.getHeader('Content-Security-Policy')||"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-src 'self'; font-src data:; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'"});
     res.end(data);
   };
   const json=(data,status=200)=>send(status,'application/json',JSON.stringify(data));
@@ -107,6 +123,14 @@ const server=createServer(async(req,res)=>{
   try{
     if(req.method==='GET'){
       if(route==='/')return send(200,'text/html; charset=utf-8',read(resolve(here,'index.template')));
+      if(route==='/letters.js')return send(200,'text/javascript; charset=utf-8',read(resolve(here,'letters.js')));
+      if(route==='/letters.css')return send(200,'text/css',read(resolve(here,'letters.css')));
+      if(route==='/letters')return letter('list','','',send,json);
+      const archive=route.match(/^\/letters\/(\d+)\/archive$/);
+      if(archive){
+        res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'");
+        return letter('archive',archive[1],'',send,json);
+      }
       if(route==='/editor.js')return send(200,'text/javascript; charset=utf-8',read(resolve(here,'editor.js')));
       if(route==='/original.png')return send(200,'image/png',fs.readFileSync(resolve(base,'original.png')));
       if(route==='/draft')return send(200,'text/html; charset=utf-8',draft.html());
@@ -114,12 +138,14 @@ const server=createServer(async(req,res)=>{
       if(route==='/state')return json(draft.state());
       if(route==='/favicon.ico')return send(204,'image/png','');
     }
-    if((route==='/edit'||route==='/comparison')&&req.method==='POST'){
+    const task=route.match(/^\/letters\/(\d+)\/(open|generate|save|preview|export)$/);
+    if((task||route==='/edit'||route==='/comparison')&&req.method==='POST'){
       if(req.headers.origin!==origin||req.headers['content-type']!=='application/json')return json({},403);
       let body='';
       req.setEncoding('utf8');
       for await(const part of req){body+=part;if(body.length>300000)return json({},413);}
       const payload=JSON.parse(body);
+      if(task)return letter(task[2],task[1],body,send,json);
       if(route==='/comparison'){
         if(!valid(payload))return json({},400);
         const {left,right,mode}=payload;

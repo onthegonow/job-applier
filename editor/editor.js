@@ -82,7 +82,7 @@ function setupControls(){
   };
   $('#undo').onclick=()=>drafts[activeId]?.travel(true);
   $('#redo').onclick=()=>drafts[activeId]?.travel(false);
-  window.addEventListener('keydown',e=>drafts[activeId]?.keys(e));
+  window.addEventListener('keydown',e=>{if(!$('#resume-panel').hidden)drafts[activeId]?.keys(e)});
   $('#retry').onclick=()=>{
     if(messages.preferences?.state==='error')remember();
     for(const d of Object.values(drafts))d.retry();

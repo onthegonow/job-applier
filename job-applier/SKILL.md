@@ -21,6 +21,14 @@ For targeted editing, create local/applications/ID/tailor.json. Only include cha
 
 Run python3 apply_job.py prepare ID. Add --region EU or --region US only for a verified override. Inspect the resolved PDF, contact details, job details, page count, legibility, extracted text and links. Show the user the actual PDF and wait for approval of that version before upload or form entry. If the user changes it, prepare and preview again. Never infer approval from a passing file check.
 
+## Cover letters
+
+When local/letter-profile.json is installed, prepare automatically drafts a letter for this ID if none exists. The Cover letters tab at http://127.0.0.1:47861/#letters/ID shows the archived HTML on the left and the editable text or rendered preview on the right. Reuse an existing draft. Read current text before editing. A fresh draft uses the verified regional master and local LinkedIn evidence, so reconcile any later tailoring with the actual CV. Preserve user edits when refreshing a draft. Do not copy a previous employer's application narrative to a different job.
+
+Check the specific product and employer, select a defensible example, show concrete results and address the most important other requirements briefly. Keep any research notes outside the letter. For a selected job, add optional private letter-brief.json as documented in PLAN.md. When asked to refresh LinkedIn evidence, consult the user's profile in Brave and update the dated local facts. Do not infer credentials from a listing or use other people's claims as the applicant's achievements.
+
+Preview does not export. Export only when the user requests it. For an approved attachment, run python3 apply_job.py check-letter ID and verify the checksum and the current application alongside the CV. Stop on any mismatch. Show the rendered letter to the user before attaching. Use only the dedicated cover letter input and verify the filename. A request to draft is separate from permission to upload or submit.
+
 ## Fill, then stop
 
 Immediately before upload run python3 apply_job.py check ID. Match its PDF hash, job title, company, destination URL and region to the approved packet and live browser tab. Read the computer-use file-upload guidance. Use the specific résumé input to avoid auto-filling over existing responses. Confirm its displayed filename. Fill only missing supported fields and verify the resulting values. Do not infer consent, salary, start date, work authorization, demographic answers or relocation preferences. Check required fields and validation errors. Leave optional attachments empty unless requested.
