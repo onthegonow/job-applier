@@ -13,12 +13,17 @@ Ask Codex to run `$opportunity-scout` on this Mac with the connected Brave profi
 
 The live score supports edits to the weights and connection counts. The same calculation runs locally for cross-checking. Scores recalculate in the Sheet. Refreshing or sorting by Score reorders the rows. The existing progress summary counts discoveries, applications, contacts and latest responses. The template's salary breakdown and daily and weekly goal formulas are absent. Revisit those only when the corresponding features are requested. Preserve original currencies, salary bands and compensation basis in the meantime.
 
-## Applications and outreach, planned only
+## Job Applier
+
+Run `$job-applier` on demand for a selected LinkedIn ID. The local script prepares documents and logs attempts. Codex handles the live browser and tracker. The sibling personal-websites checkout uses the job-applier/resume-variants branch. See [the workflow](job-applier/SKILL.md) for private data paths and the two review steps.
 
 1. Start from shortlisted IDs. Recheck that each posting is open, compare the live description with its saved copy and check for a prior application. Resolve employer, work location and work authorization questions.
 2. Confirm up-to-date US and European résumé masters. Choose the appropriate version for the employer and market. Tailor a separate copy from substantiated experience. Show changes and surface unanswered questions.
-3. Prepare the application and review the exact answers, attachments and destination before submission. Record a confirmed receipt and date. If confirmation is ambiguous, check the application portal before retrying.
-4. Identify relevant hiring contacts and possible introductions. Prepare a specific note about the confirmed submission. Verify recipients and authorization before connecting or sending. Record outreach and responses independently of application status.
+3. Wait for approval of the PDF before uploading or entering data. Show the filled application in the browser and stop. Submit once only after the user approves that form. Save the exact PDF, receipt and date. If confirmation is ambiguous, check the application portal before retrying.
+
+## Planned outreach
+
+Identify relevant hiring contacts and possible introductions. Prepare a specific note about the confirmed submission. Verify recipients and authorization before connecting or sending. Record outreach and responses independently of application status.
 
 ## Local checks
 
