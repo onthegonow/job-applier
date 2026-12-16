@@ -31,3 +31,36 @@ main:has(#letter-panel:not([hidden])){padding-bottom:0}
 #sources{color:#5d6963;font-size:12px;padding:8px 0 10px}
 @media(max-width:850px){.letter-bar{gap:7px;padding:10px 0 6px}.letter-grid{gap:9px}.letter-contact,.letter-subject{display:block}.letter-contact small,.letter-subject small{display:block;text-align:left}.column-head{gap:5px;flex-wrap:wrap;min-height:62px}#words{display:none}.work-tabs{gap:15px}}
 @media(max-width:620px){.letter-grid{display:flex;flex-direction:column}.column:first-child{height:36%}.column:last-child{flex:1}.column-head{min-height:42px}.work-tabs{font-size:13px}.work-tabs strong{font-size:14px}.letter-bar label:first-child{flex-basis:100%}#letter-status{order:5;font-size:11px}.letter-bar{font-size:12px}#sources{font-size:10px}}
+#coverage{background:#fbfcf9;border:1px solid #d5dad3;border-radius:8px;margin-bottom:10px;padding:10px 15px;color:#243f37;font-size:13px;min-height:0;flex:none;max-height:48%;overflow:auto;overscroll-behavior:contain}
+.coverage-top,#score-key,.req-heading,.req-tools{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#score{font-size:15px;letter-spacing:-.02em}
+#review-all,.plain-button{border:0;font-size:13px;background:transparent;color:#225f51;padding:2px 3px;text-decoration:underline;text-underline-offset:3px}
+#score-track{display:flex;gap:4px;margin:9px 0 7px}
+#coverage [data-level],#cited-copy [data-level]{--signal:#286754;--tint:#dceee5;--text:#175441}
+#coverage [data-level=partial],#cited-copy [data-level=partial]{--signal:#c28a31;--tint:#f8eaca;--text:#82510c}
+#coverage [data-level=missing]{--signal:#cbd2d0;--tint:#e7ebea;--text:#525f5c}
+#score-track button{height:8px;flex:1;background:var(--signal);border:none;min-width:0;padding:0;border-radius:2px;position:relative}
+#score-track button:after{content:'';position:absolute;inset:-4px 0}
+#score-track button[aria-current],#score-track button:hover{outline:2px solid #263d36;outline-offset:1px}
+#score-key{font-size:12px;color:#52605a;gap:12px;justify-content:flex-start}
+#score-key span:last-child{margin-left:auto}
+#score-key [data-level]:before{display:inline-block;width:8px;height:8px;background:var(--signal);margin-right:5px;border-radius:50%;content:''}
+#requirements p,#focus-req p{font-size:13px;color:#465652;line-height:1.45;margin:6px 0}
+#requirements h3{margin:12px 0 5px;font-size:13px}
+#requirements .req-link{display:grid;grid-template-columns:26px 1fr auto;align-items:start;gap:7px;border:0;border-top:1px solid #e0e5e0;text-align:left;width:100%;padding:8px 0;border-radius:0;background:transparent;font-size:13px}
+#requirements .req-link:hover{background:#eef1ec}
+.req-num,.req-status,.source-link{color:var(--text);background:var(--tint);border-radius:4px;padding:2px 6px;font-size:12px;font-weight:600;white-space:nowrap}
+.req-num{text-align:center}
+#focus-req,#requirements{margin-top:8px;border-top:1px solid #d5dad3;padding-top:8px}
+.req-heading{justify-content:flex-start}
+.req-heading button:last-child{margin-left:auto}
+.req-tools{justify-content:flex-start}
+.req-tools button{padding:3px 7px;font-size:12px}
+#focus-req .req-quote{color:#223932;font-weight:550}
+#cited-copy{white-space:pre-wrap;overflow-wrap:anywhere;font:clamp(15px,1.14vw,18px)/1.58 Georgia,serif}
+#cited-copy .source-link{font:600 11px/1.35 -apple-system,BlinkMacSystemFont,Arial,sans-serif;vertical-align:3px;padding:1px 5px;margin-left:3px;border:1px solid transparent;letter-spacing:0}
+.source-link:hover,.source-link[aria-pressed=true]{outline:1.5px solid var(--text);outline-offset:1px}
+#cited-copy .matched{background:#fff1b8;box-decoration-break:clone;-webkit-box-decoration-break:clone;border-radius:2px}
+#letter-paper:has(#cited-copy:not([hidden])){padding-top:5%}
+@media(max-width:980px){#words{display:none}.column-head .switch button{padding:4px 7px}.column-head{gap:4px}#coverage{padding:7px 10px}#score-key{gap:6px}#score{font-size:14px}}
+@media(max-width:730px){.column-head strong{font-size:13px}.column-head .switch button{font-size:11px;padding:3px 4px}#score-key{font-size:11px}#coverage{max-height:50%}#requirements .req-link{grid-template-columns:22px 1fr}.req-link .req-status{grid-column:2;justify-self:start}}

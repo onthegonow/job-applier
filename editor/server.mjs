@@ -123,12 +123,13 @@ const server=createServer(async(req,res)=>{
   try{
     if(req.method==='GET'){
       if(route==='/')return send(200,'text/html; charset=utf-8',read(resolve(here,'index.template')));
+      if(route==='/coverage.js')return send(200,'text/javascript; charset=utf-8',read(resolve(here,'coverage.js')));
       if(route==='/letters.js')return send(200,'text/javascript; charset=utf-8',read(resolve(here,'letters.js')));
       if(route==='/letters.css')return send(200,'text/css',read(resolve(here,'letters.css')));
       if(route==='/letters')return letter('list','','',send,json);
       const archive=route.match(/^\/letters\/(\d+)\/archive$/);
       if(archive){
-        res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'");
+        res.setHeader('Content-Security-Policy',"sandbox allow-same-origin; default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'");
         return letter('archive',archive[1],'',send,json);
       }
       if(route==='/editor.js')return send(200,'text/javascript; charset=utf-8',read(resolve(here,'editor.js')));

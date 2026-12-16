@@ -83,17 +83,28 @@ img{display:block;width:100%}iframe{display:block;border:0;width:816px;height:10
 <div class="letter-grid">
 <div class="column">
 <div class="column-head"><strong>Job description</strong><span id="archive-date"></span></div>
-<iframe id="job-html" sandbox="" referrerpolicy="no-referrer" title="Saved LinkedIn job description"></iframe>
+<iframe id="job-html" sandbox="allow-same-origin" referrerpolicy="no-referrer" title="Saved LinkedIn job description"></iframe>
 </div>
 <div class="column">
 <div class="column-head"><strong>Cover letter</strong><span id="words"></span>
-<div class="switch"><button id="write" aria-pressed="true">Edit</button><button id="view-pdf" aria-pressed="false">PDF preview</button></div>
+<div class="switch"><button id="cite" aria-pressed="true">Citations</button><button id="write" aria-pressed="false">Edit</button><button id="view-pdf" aria-pressed="false">PDF preview</button></div>
 </div>
+<section id="coverage" aria-label="Requirement coverage" hidden>
+<div class="coverage-top">
+<strong id="score" aria-live="polite"></strong>
+<button id="review-all" aria-expanded="false" aria-controls="requirements">Review all ▾</button>
+</div>
+<div id="score-track"></div>
+<div id="score-key"></div>
+<div id="requirements" hidden></div>
+<div id="focus-req" hidden></div>
+</section>
 <div class="letter-sheet">
 <div id="choose-region" hidden>Choose a résumé region to create the first draft.</div>
 <div id="letter-paper" hidden>
 <div class="letter-contact"><span id="applicant"></span><small id="details"></small></div>
 <div class="letter-subject"><strong id="subject"></strong><small id="letter-date"></small></div>
+<div id="cited-copy" hidden></div>
 <textarea id="body-copy" aria-label="Edit cover letter" maxlength="12000" spellcheck="true"></textarea>
 </div>
 <img hidden id="pdf-image" alt="One-page cover letter PDF preview">
@@ -102,4 +113,4 @@ img{display:block;width:100%}iframe{display:block;border:0;width:816px;height:10
 </div>
 <div id="sources"></div>
 </section>
-</main><script src="/editor.js"></script><script src="/letters.js"></script></body></html>
+</main><script src="/editor.js"></script><script src="/coverage.js"></script><script src="/letters.js"></script></body></html>

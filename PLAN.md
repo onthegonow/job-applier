@@ -39,6 +39,12 @@ For local collaboration, GET /letters lists roles and GET /letters/ID/archive re
 
 Identify relevant hiring contacts and possible introductions. Prepare a specific note about the confirmed submission. Verify recipients and authorization before connecting or sending. Record outreach and responses independently of application status.
 
+## Reviewing requirement coverage
+
+The Citations view compares the current letter with the qualification sections of the latest saved posting. It distinguishes core from preferred qualifications. Select the numbered links to highlight the original wording and its supporting passages, or open Review all to inspect gaps. The score counts each distinct qualification bullet once. A bullet with partial evidence is excluded from the demonstrated count. Duties, benefits and preferred criteria do not increase that count. This is separate from the opportunity ranking.
+
+The local matcher uses heading rules, evidence patterns and text overlap. Unusual headings, compound requirements and paraphrases can be misclassified. Check the original listing alongside the estimate. Use Edit evidence to select a passage and correct a match. Corrections live in this browser for this posting. A changed paragraph invalidates its evidence selection, and a missing override resets on edit. Annotations are display-only and never enter the exported PDF. Run `node --test editor/coverage.test.cjs` to check the extractor and scorer.
+
 ## Local checks
 
 Run `python3 -m unittest -v` for offline regression tests. No browser session or Drive credentials are required for tests. The configured checkout has local/profile.json and local/sheet.json. A fresh code-only clone needs those private settings and the archive to resume the same search.
