@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Résumé editor · Compare drafts</title>
+<style>
+*{box-sizing:border-box}
+:root{color:#222e2b;background:#efefea;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;--deep:#1d443b;--warm:#994719}
+body{margin:0}main{max-width:1840px;margin:auto;padding:0 clamp(12px,2.4vw,48px) 72px}
+.top{display:flex;align-items:center;justify-content:space-between;padding:24px 0 16px;gap:20px;flex-wrap:wrap}
+h1{font-size:clamp(23px,2vw,31px);letter-spacing:-.04em;margin:0;font-weight:650}p{margin:2px 0 0;color:#58635f}
+.tools{position:sticky;top:0;background:#efefea;z-index:2;padding:10px 0 12px;border-top:1px solid #d5d9d3}
+.group,.switch,.bar,.stat,.actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.bar{justify-content:space-between;gap:8px}
+.switch{border:1px solid #cdd1cb;padding:3px;background:#fff;border-radius:10px;gap:1px}
+button,select{font:inherit;font-weight:500;cursor:pointer;background:#fff;color:#2d3836;border:1px solid #cdd1cb;border-radius:8px;padding:8px 12px}
+button:hover,select:hover{background:#e2ebe6}
+button:disabled{opacity:.42;cursor:default}
+.switch button{border:0;border-radius:7px;padding:6px 12px}button[aria-pressed=true]{background:var(--deep);color:#fff}
+.stat{font-size:13px;font-weight:550;color:#315d50}.stat:before{content:'';width:8px;height:8px;border-radius:100%;background:#37866e}
+.stat[data-status=error],#warning{color:#a0390f}.stat[data-status=error]:before{background:#b44420}.stat[data-status=busy]:before{background:#bb8130}
+.conflict{padding:10px;background:#ffeddb;margin-top:8px}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+.labels{margin-top:13px;font-size:15px;font-weight:630;line-height:24px}
+.labels b{display:inline-block;width:25px;border-radius:5px;text-align:center;background:#50605c;color:white;margin-right:8px}
+.labels span{color:#68716d;font-size:13px;font-weight:450;margin-left:10px}
+.sheet{box-shadow:0 1px 5px #21342818;background:#fafaf7;align-self:start;overflow:hidden;position:relative}
+img{display:block;width:100%}iframe{display:block;border:0;width:816px;height:1056px;transform-origin:top left;position:absolute;top:0;left:0}
+[hidden]{display:none!important}.solo{grid-template-columns:1fr;max-width:1000px;margin:auto}.labels.solo{margin-top:12px}
+#warning{font-size:13px;font-weight:550;margin-top:8px}
+@media(max-width:850px){.top{padding:14px 0;gap:6px}.labels span{display:none}.row{gap:10px}.tools{padding-top:6px}button,select,.switch button{padding:6px 8px;font-size:13px}.labels{font-size:13px}.top p{font-size:13px}}
+
+.labels{position:relative;align-items:center}
+.picker{display:flex;align-items:center;gap:12px;min-width:0}
+.picker select{min-width:0;font:inherit;color:#22342d;background-color:white;flex:0 1 270px;max-width:100%;padding:7px 11px}
+.picker[data-current="us"] select{border-left:4px solid #b1541b}
+.picker[data-current="eu"] select{border-left:4px solid #24685a}
+.picker[data-current="original"] select{border-left:4px solid #707b76}
+.picker span{margin:0;white-space:nowrap}
+#swap{position:absolute;left:50%;transform:translateX(-50%);padding:3px 8px;line-height:24px;font-size:19px;border-radius:20px;z-index:1}
+.sheet{min-width:0}
+#content:not(.solo){column-gap:18px}
+#content .sheet{scroll-margin-top:160px}
+.labels:not(.solo){column-gap:50px}
+.sheet[hidden]{display:none}
+#drafts{font-size:13px;font-weight:450;color:#59685e}
+@media(max-width:950px){.picker span{display:none}.picker select{flex:auto;width:100%;font-size:13px}.top{gap:4px}.tools{padding-bottom:8px}.labels{margin-top:8px}.labels:not(.solo){column-gap:40px}}
+@media(max-width:540px){.switch button{font-size:12px}.row{gap:8px}#content:not(.solo){column-gap:6px}.labels select{font-size:12px;padding:7px 3px}.tools{position:relative}.top p{display:none}}
+</style></head>
+<body><main>
+<div class="top"><div><h1>Résumé editor</h1><p>Click any draft text to edit. Use Shift + Enter for a line break.</p></div>
+<div class="actions"><span id="status" class="stat" role="status">Opening local draft…</span><button hidden id="retry">Retry</button></div></div>
+<div class="tools">
+<div class="bar">
+<div class="switch" aria-label="View"><button data-mode="both" aria-pressed="true">Side by side</button><button data-mode="left" aria-pressed="false">Left only</button><button data-mode="right" aria-pressed="false">Right only</button></div>
+<div class="group"><button id="undo" disabled>↶ Undo</button><button id="redo" disabled>↷ Redo</button>
+<select aria-label="Jump to a section" id="jump"><option value="">Jump to section</option><option>Header</option><option>Opening</option><option>Sanai AI</option><option>Cybernet</option><option>Gameforge AI</option><option>One Earth Future</option><option>Digital Ambiance</option><option>Earlier roles</option><option>Education</option></select>
+</div></div>
+<div id="messages"></div>
+<div id="warning" role="alert" hidden></div>
+<div class="row labels">
+<div class="picker" id="left"><select aria-label="Left draft"></select><span></span></div>
+<button id="swap" title="Swap sides" aria-label="Swap sides">⇄</button>
+<div class="picker" id="right"><select aria-label="Right draft"></select><span></span></div>
+</div></div>
+<div class="row" id="content">
+<div class="sheet" id="original" hidden><img alt="Original US résumé, read only" src="/original.png"></div>
+<div class="sheet" id="eu" hidden><iframe title="Editable EU draft" sandbox="allow-same-origin"></iframe></div>
+<div class="sheet" id="us" hidden><iframe title="Editable US v2" sandbox="allow-same-origin"></iframe></div>
+</div></main><script src="/editor.js"></script></body></html>

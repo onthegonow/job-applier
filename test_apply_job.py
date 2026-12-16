@@ -33,6 +33,30 @@ class TestApplier(TestCase):
         with self.assertRaises(ValueError):
             app.assemble("US",{"contact":{"address":"incorrect"}},self.root)
 
+    def test_published_master(self):
+        release=self.root/"published"/"EU"
+        release.mkdir(parents=True)
+        pdf=b"%PDF-local-version"
+        html=b"<html>European version</html>"
+        (release/"index.html").write_bytes(html)
+        (release/"resume.pdf").write_bytes(pdf)
+        (release/"manifest.json").write_text(json.dumps({
+            "region":"EU","sha256":app.digest(pdf),"html_sha256":app.digest(html)}))
+        doc=app.assemble("EU",data=self.root)
+        with patch.object(app.subprocess,"run",side_effect=AssertionError("unexpected reprint")):
+            copy=app.build(doc,self.root/"out")
+        self.assertEqual(copy.read_bytes(),pdf)
+        self.assertEqual(copy.with_suffix(".html").read_bytes(),html)
+        with self.assertRaises(FileNotFoundError):
+            app.assemble("US",data=self.root)
+        with self.assertRaises(ValueError):
+            app.assemble("EU",{"contact":{}},self.root)
+        (release/"resume.pdf").write_bytes(b"modified")
+        with self.assertRaises(ValueError):
+            app.assemble("EU",data=self.root)
+        with self.assertRaises(ValueError):
+            app.build(doc,self.root/"out")
+
     def test_check_changed_packet(self):
         folder=self.root/"applications"/"123"
         folder.mkdir(parents=True)

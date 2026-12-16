@@ -39,6 +39,20 @@ def select_region(job, explicit=None):
 
 
 def assemble(region, overrides=None, data=DATA):
+    if region not in ("EU","US"):
+        raise ValueError("Invalid region")
+    current=data/"published"/region
+    if (data/"published").exists():
+        manifest=read(current/"manifest.json")
+        html=(current/"index.html").read_bytes()
+        if (manifest["region"]!=region or digest(html)!=manifest["html_sha256"]
+                or digest((current/"resume.pdf").read_bytes())!=manifest["sha256"]):
+            raise ValueError("Regional résumé files differ from the verified release")
+        changes=overrides or {}
+        if set(changes)-{"headline","summary","bullets"}:
+            raise ValueError("Only headline, summary and bullets can be tailored")
+        return {"region":region,"release":manifest,"html":html.decode(),"changes":changes,
+                "original":str(current/"resume.pdf")}
     common = read(data / "shared.json")
     variant = read(data / (region+".json"))
     if variant["region"] != region:
@@ -63,8 +77,16 @@ def build(doc, dest):
     name = "Benjamin-Pollack-" + doc["region"]
     with tempfile.TemporaryDirectory(dir=dest) as tmp:
         target = Path(tmp) / name
-        subprocess.run([RUNTIME/"node/bin/node",RENDERER,target],input=json.dumps(doc),text=True,
-                       check=True,timeout=45)
+        if "release" in doc and not doc["changes"]:
+            raw=Path(doc["original"]).read_bytes()
+            if digest(raw)!=doc["release"]["sha256"] or digest(doc["html"].encode())!=doc["release"]["html_sha256"]:
+                raise ValueError("Release changed during preparation")
+            target.with_suffix(".pdf").write_bytes(raw)
+            target.with_suffix(".html").write_text(doc["html"])
+        else:
+            renderer=ROOT/"editor"/"tailor.mjs" if "release" in doc else RENDERER
+            subprocess.run([RUNTIME/"node/bin/node",renderer,target],input=json.dumps(doc),text=True,
+                           check=True,timeout=45)
         for suffix in (".pdf",".html"):
             file=target.with_suffix(suffix)
             if not file.stat().st_size:
@@ -93,7 +115,8 @@ def prepare(job_id, explicit=None):
     saved = read(DEST/(region+".json"),{})
     if (doc == assemble(region) and master.exists()
         and saved.get("source")==digest(content.encode())
-        and saved.get("sha256")==digest(master.read_bytes())):
+        and saved.get("sha256")==digest(master.read_bytes())
+        and ("release" not in doc or doc["release"]["sha256"]==saved["sha256"])):
         pdf = master
     else:
         pdf = build(doc, DEST/job_id/digest(content.encode())[:12])

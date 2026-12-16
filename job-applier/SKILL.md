@@ -1,6 +1,6 @@
 ---
 name: job-applier
-description: Prepare a job-specific US or EU résumé from the local website branch and help review, fill and submit a selected tracked application through the browser with separate CV and form previews.
+description: Prepare a job-specific US or EU résumé from the verified local copies and help review, fill and submit a selected tracked application through the browser with separate CV and form previews.
 ---
 
 # Job Applier
@@ -15,9 +15,9 @@ Create local/applications/ID/target.json with the exact observed HTTPS applicati
 
 ## Build and preview
 
-Read local/resumes/shared.json and the appropriate EU.json or US.json overlay. Source factual changes from the user or verified career documents. Select by work country and employer requirements. For the UK, mixed remote areas and unclear cases, check eligibility separately. Do not imply work permission based on a language, postal address or a different country's citizenship.
+Use local/resumes/published/US or local/resumes/published/EU. The manifest identifies the installed release, including its PDF and HTML hashes. Editor drafts are independent. Verify that the selected document matches the user's intent before uploading. Source factual changes from the user or verified career documents. Select by work country and employer requirements. For the UK, mixed remote areas and unclear cases, check eligibility separately. Do not imply work permission based on a language, postal address or a different country's citizenship.
 
-For targeted editing, create local/applications/ID/tailor.json. Only include changed fields. The optional headline and summary are strings. The optional bullets object maps exact company names to full replacement lists of factual bullet strings for those roles. Never change base records for a single application. Use python3 apply_job.py build only to rebuild corrected masters. The renderer uses the sibling personal-websites/job-applier-resume checkout. Install its locked fonts with npm ci --ignore-scripts in that directory if missing.
+For targeted editing, create local/applications/ID/tailor.json. Only include changed fields. The optional headline and summary are strings. The optional bullets object maps exact company names to full replacement lists of factual bullet strings for those roles. Never change base records for a single application. With no tailoring, prepare uses the exact regional PDF. The build command restores installed copies. Only create new exports when the user requests them. Use editor/tailor.mjs through prepare for authorized job-specific changes.
 
 Run python3 apply_job.py prepare ID. Add --region EU or --region US only for a verified override. Inspect the resolved PDF, contact details, job details, page count, legibility, extracted text and links. Show the user the actual PDF and wait for approval of that version before upload or form entry. If the user changes it, prepare and preview again. Never infer approval from a passing file check.
 
