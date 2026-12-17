@@ -119,7 +119,8 @@ void test('local review without a target never authorizes upload', async (t) => 
   t.after(f.cleanup)
   rmSync(f.target)
   const packet = await prepareApplication('42', undefined, f.paths)
-  const bytes = await readPreparedResume('42', packet.sha256, f.paths)
+  const { pdf: bytes, filename } = await readPreparedResume('42', packet.sha256, f.paths)
+  assert.equal(filename, 'Example-Person-' + packet.region + '.pdf')
   assert.equal(bytes.toString(), f.pdf)
   await reviewApplicationPacket('42', packet.sha256, f.paths)
   await assert.rejects(() => checkApplication('42', packet.sha256, f.paths), /changed/)
@@ -222,3 +223,39 @@ void test('tailors a résumé using a private Chromium print', { timeout: 35_000
   assert.match(html, /Designed an accessible tool/)
   assert.doesNotMatch(html, /Reviewed designs/)
 })
+
+void test(
+  'a saved job copy reaches the reviewed packet under the exact regional upload filename',
+  { timeout: 35_000 },
+  async (t) => {
+    const f = fixture()
+    t.after(f.cleanup)
+    const { resume } = await import('../../src/job-applier/drafts.js')
+    const base = join(f.paths.local, 'cv-editor')
+    const html = readFileSync(join(f.paths.local, 'resumes/published/EU/index.html'), 'utf8')
+    writePrivate(
+      join(base, 'template.html'),
+      html
+        .replace('Example Person', '<span data-field="t1"></span>')
+        .replace('Reviewed designs', '<span data-field="t2"></span>'),
+    )
+    writeJson(join(base, 'draft.json'), { t1: 'Example Person', t2: 'Reviewed designs' })
+    await resume('eu', { t2: ['Reviewed designs', 'Directed design reviews'] }, f.paths.root, '42')
+    const prepared = await prepareApplication('42', 'EU', f.paths)
+    const { pdf, filename } = await readPreparedResume('42', prepared.sha256, f.paths)
+    assert.equal(filename, 'Example-Person-EU.pdf')
+    assert.ok(prepared.pdf.endsWith('/' + filename))
+    assert.match(
+      readFileSync(prepared.pdf.replace(/\.pdf$/, '.html'), 'utf8'),
+      /Directed design reviews/,
+    )
+    assert.equal(digest(pdf), prepared.sha256)
+    await resume(
+      'eu',
+      { t2: ['Directed design reviews', 'Built new products'] },
+      f.paths.root,
+      '42',
+    )
+    await assert.rejects(checkApplication('42', prepared.sha256, f.paths), /changed/)
+  },
+)

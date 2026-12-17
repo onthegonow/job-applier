@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import {
-  documentStem,
+  applicationFolder,
+  loadJob,
   pathExists,
   readPrivate,
   jobApplierPaths,
@@ -8,58 +9,109 @@ import {
   writePrivate,
   readJson,
   lockedApplication,
+  writeJson,
 } from './storage.js'
 
 type Region = 'eu' | 'us'
 type Fields = Record<string, string>
 type Changes = Record<string, string[]>
-type DraftName = Region | 'original'
+type DraftName = Region | 'us-main' | 'eu-main'
 type Pair = { left: DraftName; right: DraftName; mode: 'both' | 'left' | 'right' }
 const base = (root: string) => resolve(root, 'local/cv-editor')
 const read = (path: string) => readPrivate(path).toString('utf8')
-export function comparison(next?: Pair, root = jobApplierPaths().root): Pair {
-  const path = resolve(base(root), 'comparison.json')
+function mainFolder(root: string, region: Region) {
+  const dir = base(root)
+  if (region === 'eu') return dir
+  const current = resolve(dir, 'us-main')
+  return pathExists(current) ? current : resolve(dir, 'us-v2')
+}
+function branchFolder(root: string, region: Region, jobId: string) {
+  return resolve(applicationFolder(jobId, jobApplierPaths(root)), 'resumes', region)
+}
+export function branches(root: string, jobId?: string) {
+  if (jobId === undefined) return []
+  loadJob(jobId, jobApplierPaths(root))
+  return (['us', 'eu'] as const).filter((region) =>
+    pathExists(resolve(branchFolder(root, region, jobId), 'draft.json')),
+  )
+}
+
+export function comparison(next?: Pair, root = jobApplierPaths().root, jobId?: string): Pair {
+  const available = branches(root, jobId)
+  const global = resolve(base(root), 'comparison.json')
+  const path =
+    available.length && jobId
+      ? resolve(applicationFolder(jobId, jobApplierPaths(root)), 'resumes/comparison.json')
+      : global
+  const fallback: Pair = { left: 'us', right: 'eu', mode: 'both' }
+  const valid = (key: DraftName) =>
+    key === 'us' || key === 'eu' || available.some((r) => key === r + '-main')
   if (next) {
-    if (next.left === next.right) throw Error('Choose two different versions.')
-    writePrivate(path, JSON.stringify(next))
+    if (next.left === next.right || !valid(next.left) || !valid(next.right))
+      throw Error('Choose two different available résumés.')
+    writeJson(path, next)
     return next
   }
-  return readJson<Pair>(path, { left: 'original', right: 'us', mode: 'both' })
+  const old = readJson<Pair>(path, readJson<Pair>(global, fallback))
+  const left = valid(old.left) ? old.left : old.right === 'us' ? 'eu' : 'us'
+  const right = valid(old.right) && old.right !== left ? old.right : left === 'us' ? 'eu' : 'us'
+  return { left, right, mode: old.mode }
 }
-export function originalResume(root = jobApplierPaths().root) {
-  return readPrivate(resolve(base(root), 'original.png')).toString('base64')
-}
-export async function resume(region: Region, changes?: Changes, root = jobApplierPaths().root) {
-  const folder = resolve(base(root), region === 'us' ? 'us-v2' : '.')
+
+export function editorSnapshot(region: Region, root: string, jobId?: string) {
+  const main = mainFolder(root, region)
+  const folder = jobId === undefined ? main : branchFolder(root, region, jobId)
   const saved = resolve(folder, 'draft.json')
-  const template = read(resolve(folder, 'template.html'))
+  const branched = jobId !== undefined && pathExists(saved)
+  const source = branched ? folder : main
+  const template = read(resolve(source, 'template.html'))
+  const raw = read(
+    resolve(source, pathExists(resolve(source, 'draft.json')) ? 'draft.json' : 'start.json'),
+  )
+  const fields: Fields = JSON.parse(raw)
+  return { folder, saved, template, raw, fields, branched }
+}
+export function hasEditor(region: Region, root: string) {
+  return pathExists(resolve(mainFolder(root, region), 'template.html'))
+}
+export function renderDraft(template: string, fields: Fields) {
   const escape = (t: string) =>
     t
       .replaceAll('&', '&amp;')
       .replaceAll('<', '&lt;')
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;')
-  function render(fields: Fields) {
-    return template
-      .replace(
-        /(<span data-field="(t\d+)">)<\/span>/g,
-        (_, start, id) => start + escape(fields[id]) + '</span>',
-      )
-      .replace(/<a href="([^"]*)">(<span data-field="(t\d+)">)/g, (_, href, tag, id) => {
-        const text = fields[id].trim()
-        let url = ''
-        if (href.startsWith('tel:')) url = 'tel:' + text.replace(/[^+\d]/g, '')
-        else if (href.startsWith('mailto:')) url = 'mailto:' + text
-        else if (text) url = 'https://' + text.replace(/^https?:\/\//i, '')
-        return '<a' + (url ? ' href="' + escape(url) + '"' : '') + '>' + tag
-      })
-  }
+
+  return template
+    .replace(
+      /(<span data-field="(t\d+)">)<\/span>/g,
+      (_, start, id) => start + escape(fields[id]) + '</span>',
+    )
+    .replace(/<a href="([^"]*)">(<span data-field="(t\d+)">)/g, (_, href, tag, id) => {
+      const text = fields[id].trim()
+      let url = ''
+      if (href.startsWith('tel:')) url = 'tel:' + text.replace(/[^+\d]/g, '')
+      else if (href.startsWith('mailto:')) url = 'mailto:' + text
+      else if (text) url = 'https://' + text.replace(/^https?:\/\//i, '')
+      return '<a' + (url ? ' href="' + escape(url) + '"' : '') + '>' + tag
+    })
+}
+
+export async function resume(
+  region: Region,
+  changes?: Changes,
+  root = jobApplierPaths().root,
+  jobId?: string,
+) {
+  const paths = jobApplierPaths(root)
+  if (jobId !== undefined) loadJob(jobId, paths)
   function apply() {
-    const raw = read(pathExists(saved) ? saved : resolve(folder, 'start.json'))
-    const fields: Fields = JSON.parse(raw)
+    const { folder, saved, template, raw, fields, branched } = editorSnapshot(region, root, jobId)
+    let forked = branched
     const conflicts: string[] = []
     let version = digest(raw)
     if (changes) {
+      let changed = false
       for (const [key, pair] of Object.entries(changes)) {
         if (
           !Object.hasOwn(fields, key) ||
@@ -68,30 +120,32 @@ export async function resume(region: Region, changes?: Changes, root = jobApplie
         )
           throw Error('Invalid résumé field.')
         if (!pair.includes(fields[key])) conflicts.push(key)
+        if (pair[1] !== fields[key]) changed = true
       }
-      if (!conflicts.length) {
+      if (!conflicts.length && changed) {
         for (const [key, pair] of Object.entries(changes)) fields[key] = pair[1]
         const text = JSON.stringify(fields, null, 2)
-        if (text !== raw) {
-          writePrivate(
-            resolve(folder, 'history', Date.now() + '-' + version.slice(0, 12) + '.json'),
-            raw,
-          )
-          writePrivate(saved, text)
-          version = digest(text)
-        }
-        const target = resolve(
-          root,
-          'outputs/job-applier/drafts',
-          region === 'us' ? 'US-v2' : 'Version-B',
-        )
+        // The atomic draft write is the commit point. Until then reads use main.
+        if (jobId && !branched) writePrivate(resolve(folder, 'template.html'), template)
         writePrivate(
-          resolve(target, documentStem(fields.t1) + (region === 'us' ? '-US-v2.html' : '-EU.html')),
-          render(fields),
+          resolve(folder, 'history', Date.now() + '-' + version.slice(0, 12) + '.json'),
+          raw,
+        )
+        writePrivate(saved, text)
+        version = digest(text)
+        forked = jobId !== undefined
+        const scope = jobId ?? 'main'
+        writePrivate(
+          resolve(paths.applier, 'drafts', scope, region.toUpperCase() + '.html'),
+          renderDraft(template, fields),
         )
       }
     }
-    return { fields, version, conflicts, html: render(fields) }
+    return { fields, version, conflicts, html: renderDraft(template, fields), branched: forked }
   }
-  return changes ? lockedApplication(folder, apply) : apply()
+  if (!changes) return apply()
+  return lockedApplication(
+    jobId ? applicationFolder(jobId, paths) : mainFolder(root, region),
+    apply,
+  )
 }

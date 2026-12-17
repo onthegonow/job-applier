@@ -1,4 +1,4 @@
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { openLetterLocked } from './letters.js'
 import { assembleResume, buildResume, resumeFileStem, type Tailoring } from './resumes.js'
 import {
@@ -93,7 +93,12 @@ export async function prepareApplication(
     if (target.submitted || target.pending)
       throw new Error('Check existing submission or unresolved attempt before retrying.')
     const region = selectRegion(job, explicit)
-    const doc = assembleResume(region, readJson<Tailoring>(join(folder, 'tailor.json'), {}), paths)
+    const doc = assembleResume(
+      region,
+      readJson<Tailoring>(join(folder, 'tailor.json'), {}),
+      paths,
+      id,
+    )
     const source = fingerprint(doc)
     const shared = join(paths.applier, resumeFileStem(doc) + '.pdf')
     const manifest = readJson<Partial<Verification>>(join(paths.applier, region + '.json'), {})
@@ -110,6 +115,7 @@ export async function prepareApplication(
     } else if (
       previous.source === source &&
       previous.pdf &&
+      basename(previous.pdf) === basename(shared) &&
       previous.sha256 &&
       verifiedFile(previous.pdf, paths.applier, previous.sha256)
     ) {
@@ -161,6 +167,7 @@ function checkPacket(
     record.region,
     readJson<Tailoring>(join(folder, 'tailor.json'), {}),
     paths,
+    id,
   )
   const missingTarget =
     allowMissingTarget && record.application === null && target.application === undefined
@@ -177,6 +184,7 @@ function checkPacket(
     latestVersion(job).path !== record.archive ||
     (record.archiveSha256 && record.archiveSha256 !== digest(readPrivate(archive))) ||
     record.source !== fingerprint(doc) ||
+    basename(record.pdf) !== resumeFileStem(doc) + '.pdf' ||
     !verifiedFile(record.pdf, paths.applier, record.sha256) ||
     (expectedResumeSha256 !== undefined && expectedResumeSha256 !== record.sha256)
   ) {
@@ -218,7 +226,7 @@ export async function readPreparedResume(
   id: string,
   expectedResumeSha256: string,
   paths = jobApplierPaths(),
-): Promise<Buffer> {
+) {
   const folder = applicationFolder(id, paths)
   return lockedApplication(folder, () => {
     const record = checkPacket(
@@ -230,7 +238,7 @@ export async function readPreparedResume(
     )
     const pdf = readPrivate(record.pdf)
     if (digest(pdf) !== record.sha256) throw new Error(invalidPacket)
-    return pdf
+    return { pdf, filename: basename(record.pdf) }
   })
 }
 

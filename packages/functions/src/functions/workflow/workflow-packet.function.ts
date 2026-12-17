@@ -20,11 +20,19 @@ export const viewPreparedResume = pikkuSessionlessFunc({
     )
     if (!checkpoint.success) throw new NotFoundError('The run has no completed résumé preparation.')
     try {
-      const pdf = await readPreparedResume(checkpoint.data.jobId, checkpoint.data.resumeSha256)
+      const { pdf, filename } = await readPreparedResume(
+        checkpoint.data.jobId,
+        checkpoint.data.resumeSha256,
+      )
       return new Response(new Uint8Array(pdf), {
         headers: {
           'Content-Type': 'application/pdf',
-          'Content-Disposition': 'inline; filename="Prepared-resume.pdf"',
+          'Content-Disposition':
+            'inline; filename="' +
+            filename.replace(/[^A-Za-z0-9.-]/g, '_') +
+            '"; filename*=UTF-8' +
+            "''" +
+            encodeURIComponent(filename),
           'Cache-Control': 'no-store',
           'X-Content-Type-Options': 'nosniff',
         },

@@ -1,3 +1,4 @@
+import { editorSnapshot, hasEditor, renderDraft } from './drafts.js'
 import { documentStem } from './storage.js'
 import { join } from 'node:path'
 import { load } from 'cheerio'
@@ -49,6 +50,7 @@ type PublishedResume = {
   html: string
   changes: Tailoring
   original: string
+  edited?: { name: string }
 }
 
 type Resume = PublishedResume | LegacyResume
@@ -89,6 +91,7 @@ export function assembleResume(
   region: Region,
   changes: Tailoring = {},
   paths = jobApplierPaths(),
+  jobId?: string,
 ): Resume {
   if (region !== 'EU' && region !== 'US') throw new Error('Invalid region.')
   validate(changes)
@@ -106,7 +109,23 @@ export function assembleResume(
     ) {
       throw new Error('Regional résumé files differ from the verified release.')
     }
-    return { region, release, html: html.toString('utf8'), changes, original }
+    const doc: PublishedResume = { region, release, html: html.toString('utf8'), changes, original }
+    const key = region === 'EU' ? 'eu' : 'us'
+    if (jobId && hasEditor(key, paths.root)) {
+      const snapshot = editorSnapshot(key, paths.root, jobId)
+      // A saved editor fork is a complete draft. Legacy patches only apply when no fork exists.
+      if (snapshot.branched) doc.changes = {}
+      const published = load(doc.html)
+      const values = Object.entries(snapshot.fields)
+      if (
+        values.length !== published('[data-field]').length ||
+        values.some(([key, value]) => published('[data-field="' + key + '"]').text() !== value)
+      ) {
+        doc.edited = { name: published('h1').first().text() }
+        doc.html = renderDraft(snapshot.template, snapshot.fields)
+      }
+    }
+    return doc
   }
 
   const shared = readJson<LegacyResume>(join(data, 'shared.json'))
@@ -166,6 +185,10 @@ function legacyHtml(doc: LegacyResume): string {
 function tailoredHtml(doc: PublishedResume): string {
   const $ = load(doc.html)
   $('.download-bar').remove()
+  if (doc.edited) {
+    $('title').text(doc.edited.name + ' — ' + doc.region + ' résumé')
+    $('[data-field]').css('white-space', 'pre-wrap').removeAttr('data-field')
+  }
   if (doc.changes.headline) {
     if ($('.headline').length !== 1) throw new Error('Résumé headline missing.')
     $('.headline').text(clean(doc.changes.headline))
@@ -193,7 +216,8 @@ function tailoredHtml(doc: PublishedResume): string {
 export const resumeSource = fingerprint
 
 export function resumeFileStem(doc: Resume) {
-  const name = 'release' in doc ? load(doc.html)('h1').first().text() : doc.name
+  const name =
+    'release' in doc ? (doc.edited?.name ?? load(doc.html)('h1').first().text()) : doc.name
   return documentStem(name) + '-' + doc.region
 }
 
@@ -201,7 +225,7 @@ export async function buildResume(doc: Resume, dest: string): Promise<string> {
   const prefix = join(dest, resumeFileStem(doc))
   let html: string
   let pdf: Buffer
-  if ('release' in doc && !Object.keys(doc.changes).length) {
+  if ('release' in doc && !doc.edited && !Object.keys(doc.changes).length) {
     html = doc.html
     pdf = readPrivate(doc.original)
     if (digest(pdf) !== doc.release.sha256 || digest(html) !== doc.release.html_sha256) {

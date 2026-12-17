@@ -21,19 +21,26 @@ export type Finding = Requirement & {
   status: Level
   refs: { quote: string; start: number; end: number }[]
 }
-export function useJob() {
+export function useJob(allowMain = false) {
   const catalog = useQuery({
     queryKey: ['opportunities'],
     queryFn: () => desktop.post('/editor/listOpportunities', {}),
   })
   const [selected, select] = useState(
-    () => new URLSearchParams(location.search).get('jobId') || localStorage.getItem('letter-job'),
+    () =>
+      new URLSearchParams(location.search).get('jobId') ??
+      (allowMain && localStorage.getItem('resume-mode') === 'main'
+        ? ''
+        : localStorage.getItem('letter-job')),
   )
   const jobs = catalog.data?.jobs ?? []
-  const job = jobs.find((j) => j.id === selected) ?? jobs.find((j) => j.drafted) ?? jobs[0]
+  const job =
+    allowMain && selected === ''
+      ? undefined
+      : (jobs.find((j) => j.id === selected) ?? jobs.find((j) => j.drafted) ?? jobs[0])
   const id = job?.id ?? ''
   function picker(disabled = false) {
-    if (!job)
+    if (!job && (!allowMain || !catalog.data))
       return (
         <span className="text-sm">
           {catalog.isError
@@ -50,10 +57,18 @@ export function useJob() {
         value={id}
         onChange={(event) => {
           const next = event.currentTarget.value
-          localStorage.setItem('letter-job', next)
+          if (allowMain) localStorage.setItem('resume-mode', next ? 'job' : 'main')
+          if (next) localStorage.setItem('letter-job', next)
+          const url = new URL(location.href)
+          if (url.searchParams.has('jobId')) {
+            if (next) url.searchParams.set('jobId', next)
+            else url.searchParams.delete('jobId')
+            history.replaceState(history.state, '', url)
+          }
           select(next)
         }}
       >
+        {allowMain && <option value="">{m.job__masters()}</option>}
         {jobs.map((j) => (
           <option key={j.id} value={j.id}>
             {j.company} · {j.title}
@@ -62,7 +77,7 @@ export function useJob() {
       </NativeSelect>
     )
   }
-  return { id, job, picker }
+  return { id, job, picker, ready: !!catalog.data }
 }
 
 export function useRequirements(jobId: string) {
@@ -203,7 +218,7 @@ export function Review({ rows, onSelect }: { rows: Finding[]; onSelect?: (n: num
   )
 }
 
-type DocumentKind = 'us' | 'eu' | 'letter'
+type DocumentKind = 'us' | 'eu' | 'us-main' | 'eu-main' | 'letter'
 export function useAssessment(
   jobId: string,
   document: DocumentKind,
@@ -327,7 +342,7 @@ export function ResumeChecklist({
   text: string
   fromSheet: boolean
   jobId: string
-  region: 'us' | 'eu'
+  region: Exclude<DocumentKind, 'letter'>
   busy: boolean
 }) {
   const [show, set] = useState(false)

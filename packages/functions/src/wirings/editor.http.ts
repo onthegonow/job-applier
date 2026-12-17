@@ -39,7 +39,6 @@ import {
   saveComparison,
   getResume,
   saveResume,
-  getOriginalResume,
 } from '../functions/editor/resume.function.js'
 wireHTTP({
   method: 'post',
@@ -66,13 +65,6 @@ wireHTTP({
   method: 'post',
   route: '/editor/saveResume',
   func: saveResume,
-  auth: false,
-  middleware: [localOperator],
-})
-wireHTTP({
-  method: 'post',
-  route: '/editor/getOriginalResume',
-  func: getOriginalResume,
   auth: false,
   middleware: [localOperator],
 })

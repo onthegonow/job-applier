@@ -396,8 +396,8 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
               }}
             >
               <option value="">{m.run__auto()}</option>
-              <option value="EU">{m.job__eu()}</option>
-              <option value="US">{m.job__us()}</option>
+              <option value="EU">{m.job__euRegion()}</option>
+              <option value="US">{m.job__usRegion()}</option>
             </NativeSelect>
           </div>
           <Button type="submit" disabled={!validJob || prepare.isPending}>

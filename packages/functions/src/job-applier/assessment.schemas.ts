@@ -1,7 +1,7 @@
 import { z } from 'zod'
 export const Subject = z.object({
   jobId: z.string().regex(/^\d{1,24}$/),
-  document: z.enum(['us', 'eu', 'letter']),
+  document: z.enum(['us', 'eu', 'us-main', 'eu-main', 'letter']),
 })
 export const Criterion = z.object({
   text: z.string().min(1),

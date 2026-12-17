@@ -27,7 +27,7 @@ export function assessment(key: Key, paths = jobApplierPaths()) {
 export function pendingAssessments(paths = jobApplierPaths()) {
   const requests: Key[] = []
   for (const jobId of Object.keys(loadCatalog(paths)))
-    for (const document of ['us', 'eu', 'letter'] as const) {
+    for (const document of ['us', 'eu', 'us-main', 'eu-main', 'letter'] as const) {
       const key = { jobId, document }
       if (assessment(key, paths)?.pending) requests.push(key)
     }

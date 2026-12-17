@@ -167,7 +167,7 @@ function sources(id: string, job: JobRecord, region: Region, paths: JobApplierPa
   }
   const description = text(archive, 'article')
   if (!description) throw new Error('This archive has no job description.')
-  const release = assembleResume(region, {}, paths)
+  const release = assembleResume(region, {}, paths, id)
   if (!('release' in release))
     throw new Error('Install the verified regional résumé before generating a letter.')
   const linkedin = profile.linkedin.replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/+$/, '')
@@ -186,7 +186,7 @@ function sources(id: string, job: JobRecord, region: Region, paths: JobApplierPa
   const brief = saved.archive === version.path ? saved : {}
   const inputs = [
     region,
-    release.release.sha256,
+    release.edited ? digest(release.html) : release.release.sha256,
     digest(listing),
     profile,
     ...(Object.keys(brief).length ? [brief] : []),

@@ -1,28 +1,33 @@
+import { jobApplierPaths } from '../../job-applier/storage.js'
 import {
-  NoFields,
+  ComparisonInput,
+  ComparisonData,
+  SaveComparisonInput,
   ResumeView,
   ResumeData,
   GetResumeInput,
   SaveResumeInput,
-  OriginalImage,
 } from '../../job-applier/resume.schemas.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
-import { comparison, originalResume, resume } from '../../job-applier/drafts.js'
+import { branches, comparison, resume } from '../../job-applier/drafts.js'
 
 export const getComparison = pikkuSessionlessFunc({
   description: 'Load the saved comparison layout.',
   auth: false,
   readonly: true,
-  input: NoFields,
-  output: ResumeView,
-  func: async () => comparison(),
+  input: ComparisonInput,
+  output: ComparisonData,
+  func: async (_, { jobId }) => ({
+    ...comparison(undefined, undefined, jobId),
+    branches: branches(jobApplierPaths().root, jobId),
+  }),
 })
 export const saveComparison = pikkuSessionlessFunc({
   description: 'Remember a pair of different résumé versions.',
   auth: false,
-  input: ResumeView,
+  input: SaveComparisonInput,
   output: ResumeView,
-  func: async (_, data) => comparison(data),
+  func: async (_, { view, jobId }) => comparison(view, undefined, jobId),
 })
 export const getResume = pikkuSessionlessFunc({
   description: 'Load editable fields and the regional print template.',
@@ -30,24 +35,16 @@ export const getResume = pikkuSessionlessFunc({
   readonly: true,
   input: GetResumeInput,
   output: ResumeData,
-  func: async (_, { region }) => resume(region),
+  func: async (_, { region, jobId }) => resume(region, undefined, undefined, jobId),
 })
 export const saveResume = pikkuSessionlessFunc({
   description: 'Compare prior field values before saving edits and preserving history.',
   auth: false,
   input: SaveResumeInput,
   output: ResumeData,
-  func: async ({ catalogSheets }, { region, changes }) => {
-    const saved = await resume(region, changes)
+  func: async ({ catalogSheets }, { region, changes, jobId }) => {
+    const saved = await resume(region, changes, undefined, jobId)
     if (!saved.conflicts.length) await catalogSheets.requestSync()
     return saved
   },
-})
-export const getOriginalResume = pikkuSessionlessFunc({
-  description: 'Load the read-only original résumé.',
-  auth: false,
-  readonly: true,
-  input: NoFields,
-  output: OriginalImage,
-  func: async () => ({ image: originalResume() }),
 })

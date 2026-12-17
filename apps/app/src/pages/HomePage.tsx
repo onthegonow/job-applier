@@ -1,45 +1,79 @@
 import { SheetReview } from '@/components/editor/SheetReview'
 import { useJob, useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
 import { useEffect, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, Undo2, Redo2 } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 
-const getPair = () => desktop.post('/editor/getComparison', {})
-type Pair = Awaited<ReturnType<typeof getPair>>
+const getPair = (jobId?: string) => desktop.post('/editor/getComparison', { jobId })
+type Comparison = Awaited<ReturnType<typeof getPair>>
+type Pair = Omit<Comparison, 'branches'>
 type Region = 'eu' | 'us'
-const labels = () => ({ us: m.job__us(), eu: m.job__eu(), original: m.job__original() })
 export function HomePage() {
-  const { id, picker } = useJob()
+  const { id, job, picker, ready } = useJob(true)
+  if (!ready) return <div className="p-4">{picker(true)}</div>
+  const name = job?.company.trim() ?? ''
+  const company = /^[A-Z]{7,}$/.test(name) ? name.charAt(0) + name.slice(1).toLowerCase() : name
+  return <Editor key={id} id={id} company={company} picker={picker} />
+}
+function Editor({
+  id,
+  company,
+  picker,
+}: {
+  id: string
+  company: string
+  picker: ReturnType<typeof useJob>['picker']
+}) {
+  const jobId = id || undefined
+  const client = useQueryClient()
   const { items, fromSheet } = useRequirements(id)
-  const [texts, setTexts] = useState({ us: '', eu: '' })
+  const [texts, setTexts] = useState<Record<string, string>>({})
+  const queryKey = ['comparison', id]
   const { data, error, refetch } = useQuery({
-    queryKey: ['comparison'],
-    queryFn: getPair,
+    queryKey,
+    queryFn: () => getPair(jobId),
     refetchOnWindowFocus: false,
   })
   const [selection, set] = useState<Pair>()
   const pair = selection ?? data
+  const options = new Map<Pair['left'], string>()
+  for (const r of ['us', 'eu'] as const) {
+    const title = r === 'us' ? m.job__us() : m.job__eu()
+    if (data?.branches.includes(r)) {
+      options.set((r + '-main') as Pair['left'], title)
+      options.set(r, m.job__branch({ region: r.toUpperCase(), company }))
+    } else options.set(r, title)
+  }
+  function markBranch(r: Region) {
+    client.setQueryData<Comparison>(queryKey, (prev) =>
+      !prev || prev.branches.includes(r) ? prev : { ...prev, branches: [...prev.branches, r] },
+    )
+  }
   const [failed, setFailed] = useState(false)
   const [pending, setPending] = useState(false)
   const [dirty, setDirty] = useState({ us: false, eu: false })
   const busy = dirty.us || dirty.eu || pending
   usePendingEdit(busy)
-  if (!pair)
+  if (!pair || !data)
     return error ? (
       <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
     ) : (
       m.job__loading()
     )
   function select(next: Pair) {
-    set(next)
+    const view = { left: next.left, right: next.right, mode: next.mode }
+    set(view)
     setPending(true)
     setFailed(false)
     void desktop
-      .post('/editor/saveComparison', next)
+      .post('/editor/saveComparison', { jobId, view })
+      .then((saved) =>
+        client.setQueryData<Comparison>(queryKey, (prev) => prev && { ...prev, ...saved }),
+      )
       .catch(() => setFailed(true))
       .finally(() => setPending(false))
   }
@@ -48,7 +82,7 @@ export function HomePage() {
     <div className="mx-auto max-w-screen-2xl">
       <div className="flex flex-wrap items-center gap-2 py-4">
         <h1 className="me-auto text-xl font-semibold">{m.nav__home()}</h1>
-        {picker()}
+        {picker(busy)}
         {failed && <span role="alert">{m.job__failure()}</span>}
         <Button size="sm" variant="outline" onClick={swap} disabled={busy}>
           <ArrowLeftRight />
@@ -68,16 +102,21 @@ export function HomePage() {
           ))}
         </NativeSelect>
       </div>
-      {id && <SheetReview />}
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
+        <span>{id ? m.job__onSave({ company }) : m.job__masterEdit()}</span>
+        {id && <SheetReview />}
+      </div>
       <div className={pair.mode === 'both' ? 'grid gap-5 md:grid-cols-2' : 'mx-auto max-w-4xl'}>
         {(['left', 'right'] as const).map((side) => {
-          const region = pair[side]
+          const key = pair[side]
+          const region = key.startsWith('us') ? 'us' : 'eu'
+          const readOnly = key !== region
           if (pair.mode !== 'both' && pair.mode !== side) return null
           return (
-            <section key={region} className="min-w-0">
+            <section key={key} className="min-w-0">
               <div className="mb-2 flex items-center justify-between gap-2">
                 <NativeSelect
-                  value={region}
+                  value={key}
                   disabled={busy}
                   aria-label={side === 'left' ? m.job__left() : m.job__right()}
                   onChange={(e) => {
@@ -86,40 +125,40 @@ export function HomePage() {
                     else select({ ...pair, [side]: selected })
                   }}
                 >
-                  {Object.entries(labels()).map(([key, title]) => (
+                  {Array.from(options).map(([key, title]) => (
                     <option key={key} value={key}>
                       {title}
                     </option>
                   ))}
                 </NativeSelect>
                 <span className="text-xs text-muted-foreground">
-                  {region === 'original' ? m.job__read() : m.job__tip()}
+                  {readOnly ? m.job__reference() : m.job__tip()}
                 </span>
               </div>
-              {region !== 'original' && (
+              {id && (
                 <ResumeChecklist
-                  key={id}
-                  region={region}
+                  region={key}
                   jobId={id}
                   busy={busy}
                   items={items}
-                  text={texts[region]}
+                  text={texts[key] ?? ''}
                   fromSheet={fromSheet}
                 />
               )}
-              {region === 'original' ? (
-                <Original />
-              ) : (
-                <Draft
-                  region={region}
-                  onText={(text) =>
-                    setTexts((prev) => (prev[region] === text ? prev : { ...prev, [region]: text }))
-                  }
-                  report={(value) =>
+              <Draft
+                region={region}
+                title={options.get(key)!}
+                jobId={readOnly ? undefined : jobId}
+                readOnly={readOnly}
+                onBranch={() => markBranch(region)}
+                onText={(text) =>
+                  setTexts((prev) => (prev[key] === text ? prev : { ...prev, [key]: text }))
+                }
+                report={(value) => {
+                  if (!readOnly)
                     setDirty((old) => (old[region] === value ? old : { ...old, [region]: value }))
-                  }
-                />
-              )}
+                }}
+              />
             </section>
           )
         })}
@@ -128,37 +167,29 @@ export function HomePage() {
   )
 }
 
-function Original() {
-  const { data, error } = useQuery({
-    queryKey: ['original'],
-    queryFn: () => desktop.post('/editor/getOriginalResume', {}),
-  })
-  return data ? (
-    <img
-      className="w-full rounded-md border shadow-sm"
-      src={'data:image/png;base64,' + data.image}
-      alt={m.job__original()}
-    />
-  ) : error ? (
-    m.job__failure()
-  ) : (
-    m.job__loading()
-  )
-}
-
 function Draft({
   region,
+  title,
+  jobId,
+  readOnly,
+  onBranch,
   report,
   onText,
 }: {
   region: Region
+  title: string
+  jobId?: string
+  readOnly: boolean
+  onBranch: () => void
   onText: (text: string) => void
   report: (changed: boolean) => void
 }) {
   const changeText = useRef(onText)
+  const branch = useRef(onBranch)
   useEffect(() => {
     changeText.current = onText
-  }, [onText])
+    branch.current = onBranch
+  }, [onText, onBranch])
   const frame = useRef<HTMLIFrameElement>(null)
   const [status, setStatus] = useState<'loading' | 'saving' | 'saved' | 'failure' | 'conflict'>(
     'loading',
@@ -175,7 +206,7 @@ function Draft({
   useEffect(() => {
     const el = frame.current!
     const paper = el.parentElement!
-    const read = () => desktop.post('/editor/getResume', { region })
+    const read = () => desktop.post('/editor/getResume', { region, jobId })
     let disposed = false,
       working = false,
       blocked = false,
@@ -223,10 +254,12 @@ function Draft({
         const data = batch.length
           ? await desktop.post('/editor/saveResume', {
               region,
+              jobId,
               changes: Object.fromEntries(batch.map(([id, text]) => [id, [fields[id], text]])),
             })
           : await read()
         if (disposed) return
+        if (data.branched) branch.current()
         conflicts = data.conflicts
         if (!conflicts.length)
           for (const [id, value] of batch) if (changes.get(id) === value) changes.delete(id)
@@ -276,12 +309,14 @@ function Draft({
     void read()
       .then((data) => {
         if (disposed) return
+        if (data.branched) branch.current()
         fields = data.fields
         el.onload = () => {
           const doc = el.contentDocument!
           const style = doc.createElement('style')
-          style.textContent =
-            'html,body{overflow:hidden} [data-field]{cursor:text;white-space:pre-wrap} [data-field]:is(:focus,:hover){outline:1px dashed currentColor} [data-field]:empty:after{content:"＋"}'
+          style.textContent = readOnly
+            ? 'html,body{overflow:hidden} [data-field]{white-space:pre-wrap}'
+            : 'html,body{overflow:hidden} [data-field]{cursor:text;white-space:pre-wrap} [data-field]:is(:focus,:hover){outline:1px dashed currentColor} [data-field]:empty:after{content:"＋"}'
           doc.head.append(style)
           doc.addEventListener('click', (event) => {
             if ((event.target as Element).closest('a')) event.preventDefault()
@@ -299,6 +334,7 @@ function Draft({
           for (const node of doc.querySelectorAll<HTMLElement>('[data-field]')) {
             const key = node.dataset.field!
             nodes.set(key, node)
+            if (readOnly) continue
             node.contentEditable = 'plaintext-only'
             node.addEventListener('compositionstart', () => {
               composing = true
@@ -335,18 +371,22 @@ function Draft({
       observer.disconnect()
       el.onload = null
     }
-  }, [region, epoch])
+  }, [region, jobId, readOnly, epoch])
   return (
     <>
       <div className="mb-2 flex flex-wrap items-center gap-1">
-        <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(false)}>
-          <Undo2 />
-          {m.job__undo()}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(true)}>
-          <Redo2 />
-          {m.job__redo()}
-        </Button>
+        {!readOnly && (
+          <>
+            <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(false)}>
+              <Undo2 />
+              {m.job__undo()}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(true)}>
+              <Redo2 />
+              {m.job__redo()}
+            </Button>
+          </>
+        )}
         <span className="ms-auto text-xs text-muted-foreground" role="status">
           {m[`job__${status}`]()}
         </span>
@@ -363,7 +403,7 @@ function Draft({
       </div>
       <div className="relative overflow-hidden rounded-md border shadow-sm">
         <iframe
-          title={labels()[region]}
+          title={title}
           ref={frame}
           sandbox="allow-same-origin"
           width="816"
