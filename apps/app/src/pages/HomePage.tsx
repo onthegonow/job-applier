@@ -168,7 +168,6 @@ function Draft({
     resolve: (mine: boolean) => void
     undo: (redo: boolean) => void
     retry: () => void
-    jump: (index: number) => void
   } | null>(null)
   const [epoch, reset] = useState(0)
   const dirty = useRef(false)
@@ -273,11 +272,6 @@ function Draft({
         if (nodes.size) void sync()
         else reset((v) => v + 1)
       },
-      jump(i) {
-        el.contentDocument
-          ?.querySelectorAll('header,.page>p,article,.page>section:last-child')
-          [i]?.scrollIntoView({ block: 'center' })
-      },
     }
     void read()
       .then((data) => {
@@ -353,23 +347,6 @@ function Draft({
           <Redo2 />
           {m.job__redo()}
         </Button>
-        <NativeSelect
-          size="sm"
-          aria-label={m.job__jump()}
-          value=""
-          onChange={(e) => actions.current?.jump(Number(e.target.value))}
-        >
-          <option value="" disabled>
-            {m.job__jump()}
-          </option>
-          {[m.job__header(), m.job__summary(), m.job__experience(), m.job__education()].map(
-            (value, i) => (
-              <option key={value} value={i}>
-                {value}
-              </option>
-            ),
-          )}
-        </NativeSelect>
         <span className="ms-auto text-xs text-muted-foreground" role="status">
           {m[`job__${status}`]()}
         </span>
