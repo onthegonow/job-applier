@@ -1,0 +1,480 @@
+import { SheetReview } from '@/components/editor/SheetReview'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { FileDown, RefreshCw } from 'lucide-react'
+import { Button } from '@project/blocks/ui/button'
+import { NativeSelect } from '@project/blocks/ui/native-select'
+import { Textarea } from '@project/blocks/ui/textarea'
+import { m } from '@/i18n/messages'
+import { desktop, usePendingEdit } from '@/lib/desktop'
+import {
+  useJob,
+  useRequirements,
+  evaluate,
+  Review,
+  Summary,
+  type Finding,
+} from '@/components/editor/Requirements'
+
+type Region = 'EU' | 'US'
+const open = (id: string, region: Region) =>
+  desktop.post('/editor/editCoverLetter', { action: 'open', id, region })
+type Draft = Awaited<ReturnType<typeof open>>
+type Override = { quote: string; status: Finding['status']; context: string }
+type Mode = 'citation' | 'edit' | 'preview'
+
+export function Letters() {
+  const { id, job, picker } = useJob()
+  const [busy, lock] = useState(false)
+  usePendingEdit(busy)
+  return (
+    <div className="mx-auto max-w-screen-2xl">
+      <div className="flex flex-wrap items-center gap-3 py-4">
+        <h1 className="me-auto text-xl font-semibold">{m.nav__letters()}</h1>
+        {picker(busy)}
+      </div>
+      {job && <Letter key={id} id={id} initial={job.region} lock={lock} />}
+    </div>
+  )
+}
+
+function Letter({
+  id,
+  initial,
+  lock,
+}: {
+  id: string
+  initial: string
+  lock: (b: boolean) => void
+}) {
+  const { archive, items, fromSheet } = useRequirements(id)
+  const [region, choose] = useState(initial as Region | '')
+  const first = useQuery({
+    queryKey: ['letter', id, region],
+    queryFn: () => open(id, region as Region),
+    enabled: !!region,
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: false,
+  })
+  const [saved, save] = useState<Draft>()
+  const [edit, write] = useState<string>()
+  const draft = saved ?? first.data
+  const text = edit ?? draft?.text ?? ''
+  const [mode, view] = useState<Mode>('citation')
+  const [img, preview] = useState('')
+  const [working, setWorking] = useState(false)
+  const [failure, fail] = useState('')
+  const [exported, done] = useState(false)
+  const [review, toggle] = useState(false)
+  const [active, focus] = useState(0)
+  const source = useRef<HTMLIFrameElement>(null)
+  const field = useRef<HTMLTextAreaElement>(null)
+  const [manual, override] = useState<Record<string, Override>>({})
+  const [ready, loaded] = useState(0)
+  const dirty = !!draft && text !== draft.text
+  useEffect(() => lock(dirty || working), [dirty, working, lock])
+  useEffect(() => {
+    if (!dirty || working || !draft || failure) return
+    const timeout = window.setTimeout(() => {
+      setWorking(true)
+      void desktop
+        .post('/editor/editCoverLetter', {
+          id,
+          region: draft.region,
+          action: 'save',
+          version: draft.version,
+          text,
+        })
+        .then(save)
+        .catch(() => fail(m.job__failedSave()))
+        .finally(() => setWorking(false))
+    }, 550)
+    return () => clearTimeout(timeout)
+  }, [dirty, working, draft, text, id, failure])
+  const rows = useMemo(
+    () =>
+      evaluate(items, text).map((row) => {
+        const correction = manual[row.text]
+        if (!correction || (!text.split('\n').includes(correction.context) && correction.quote))
+          return row
+        const start = text.indexOf(correction.quote)
+        if (start < 0) return row
+        return {
+          ...row,
+          status: correction.status,
+          reason: m.job__custom(),
+          refs: correction.quote
+            ? [{ quote: correction.quote, start, end: start + correction.quote.length }]
+            : [],
+        }
+      }),
+    [items, text, manual],
+  )
+  const selected = rows.find((row) => row.number === active)
+  const [missing, markMissing] = useState(false)
+  const quote = selected?.quote
+  useEffect(() => {
+    const doc = source.current?.contentDocument
+    const article = doc?.querySelector('article')
+    if (!doc || !article) return
+    doc.getSelection()?.removeAllRanges()
+    if (!quote) return
+    const walker = doc.createTreeWalker(article, NodeFilter.SHOW_TEXT)
+    const positions: { node: Node; offset: number }[] = []
+    let plain = ''
+    while (walker.nextNode()) {
+      const node = walker.currentNode
+      for (let i = 0; i < (node.nodeValue?.length ?? 0); i++) {
+        const c = node.nodeValue![i]
+        if (/\s/.test(c)) continue
+        plain += c
+        positions.push({ node, offset: i })
+      }
+    }
+    const phrase = quote.replace(/\s/g, '')
+    const start = plain.indexOf(phrase)
+    const first = positions[start],
+      last = positions[start + phrase.length - 1]
+    const missingFrame = requestAnimationFrame(() => markMissing(!first || !last))
+    if (!first || !last) return () => cancelAnimationFrame(missingFrame)
+    const range = doc.createRange()
+    range.setStart(first.node, first.offset)
+    range.setEnd(last.node, last.offset + 1)
+    doc.getSelection()?.addRange(range)
+    const rect = range.getBoundingClientRect()
+    doc.defaultView?.scrollBy(0, rect.top - 100)
+    return () => cancelAnimationFrame(missingFrame)
+  }, [quote, ready])
+
+  function assess(status?: Finding['status']) {
+    if (!selected) return
+    const next = { ...manual }
+    if (!status) delete next[selected.text]
+    else {
+      const node = field.current
+      const quote =
+        status === 'missing'
+          ? ''
+          : (node?.value.slice(node.selectionStart, node.selectionEnd).trim() ?? '')
+      const context = text.split('\n').find((line) => line.includes(quote))
+      if (status !== 'missing' && (!quote || !context)) {
+        window.alert(m.job__selectText())
+        return
+      }
+      next[selected.text] = { quote, context: context ?? '', status }
+    }
+    override(next)
+    view('citation')
+  }
+  async function run(action: 'generate' | 'export' | 'preview', newRegion?: Region) {
+    if (!draft || dirty || working) return
+    if (action === 'generate' && !window.confirm(m.job__replace())) return
+    setWorking(true)
+    fail('')
+    done(false)
+    try {
+      if (action === 'generate') {
+        const result = await desktop.post('/editor/editCoverLetter', {
+          action,
+          id,
+          version: draft.version,
+          region: newRegion ?? draft.region,
+        })
+        save(result)
+        write(undefined)
+        override({})
+        view('citation')
+      } else {
+        const result = await desktop.post('/editor/printCoverLetter', {
+          action,
+          id,
+          version: draft.version,
+        })
+        if (action === 'preview') {
+          preview(result.base64)
+          view('preview')
+        } else {
+          const a = document.createElement('a')
+          a.href = 'data:application/pdf;base64,' + result.base64
+          a.download = draft.contact.name.replace(/\s+/g, '-') + '-Cover-Letter.pdf'
+          a.click()
+          done(true)
+        }
+      }
+    } catch (error) {
+      fail(error instanceof Error ? error.message : m.job__failure())
+    } finally {
+      setWorking(false)
+    }
+  }
+  const chooseRow = (number: number) => {
+    focus(number)
+    toggle(false)
+    view('citation')
+  }
+  const disabled = working || dirty
+  return (
+    <div className="grid gap-5 md:grid-cols-2">
+      <section className="flex min-w-0 flex-col gap-3 md:sticky md:top-2 md:self-start">
+        <h2 className="font-semibold">{m.job__description()}</h2>
+        {archive.data ? (
+          <iframe
+            title={m.job__archive()}
+            ref={source}
+            srcDoc={archive.data.html}
+            sandbox="allow-same-origin"
+            className="h-dvh max-h-screen w-full rounded-lg border bg-background shadow-sm"
+            onLoad={() => {
+              const doc = source.current?.contentDocument
+              doc?.addEventListener('click', (e) => {
+                if ((e.target as Element).closest('a')) e.preventDefault()
+              })
+              loaded((n) => n + 1)
+            }}
+          />
+        ) : archive.error ? (
+          m.job__archiveError()
+        ) : (
+          m.job__loading()
+        )}
+      </section>
+      <section className="min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="me-auto font-semibold">{m.job__letter()}</h2>
+          <NativeSelect
+            size="sm"
+            value={draft?.region ?? region}
+            disabled={disabled}
+            aria-label={m.job__region()}
+            onChange={(event) => {
+              const choice = event.target.value as Region
+              if (draft) void run('generate', choice)
+              else choose(choice)
+            }}
+          >
+            <option disabled value="">
+              {m.job__select()}
+            </option>
+            {(['EU', 'US'] as const).map((value) => (
+              <option key={value} value={value}>
+                {value}
+              </option>
+            ))}
+          </NativeSelect>
+          {draft && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={disabled}
+                onClick={() => void run('generate')}
+              >
+                <RefreshCw />
+                {m.job__regenerate()}
+              </Button>
+              <Button
+                size="sm"
+                disabled={disabled || draft.stale}
+                onClick={() => void run('export')}
+              >
+                <FileDown />
+                {m.job__export()}
+              </Button>
+            </>
+          )}
+        </div>
+        {!region && <p>{m.job__choose()}</p>}
+        {first.error && (
+          <p role="alert">
+            {first.error.message}
+            <Button variant="outline" onClick={() => void first.refetch()}>
+              {m.job__retry()}
+            </Button>
+          </p>
+        )}
+        {!!region && first.isPending && <p>{m.job__loading()}</p>}
+        {draft && (
+          <>
+            <div className="space-y-3 rounded-lg border bg-background p-4">
+              <SheetReview jobId={id} html={archive.data?.html} />
+              <Summary
+                rows={rows}
+                fromSheet={fromSheet}
+                review={review}
+                toggle={() => {
+                  toggle(!review)
+                  focus(0)
+                }}
+              />
+              {review && (
+                <>
+                  <p className="text-xs text-muted-foreground">{m.job__how()}</p>
+                  <Review rows={rows} onSelect={chooseRow} />
+                </>
+              )}
+              {selected && (
+                <div className="space-y-2 border-t pt-3 text-sm">
+                  <strong>
+                    {selected.number} · {m[`job__${selected.status}`]()}
+                  </strong>
+                  <blockquote>{selected.quote}</blockquote>
+                  <p className="text-xs text-muted-foreground">{selected.reason}</p>
+                  {missing && <p>{m.job__sourceMissing()}</p>}
+                  <div className="flex flex-wrap gap-2">
+                    {mode !== 'edit' ? (
+                      <Button size="sm" variant="outline" onClick={() => view('edit')}>
+                        {m.job__manual()}
+                      </Button>
+                    ) : (
+                      <>
+                        <Button size="sm" onClick={() => assess('covered')}>
+                          {m.job__mark()}
+                        </Button>
+                        <Button size="sm" variant="outline" onClick={() => assess('partial')}>
+                          {m.job__some()}
+                        </Button>
+                      </>
+                    )}
+                    <Button size="sm" variant="outline" onClick={() => assess('missing')}>
+                      {m.job__miss()}
+                    </Button>
+                    {manual[selected.text] && (
+                      <Button size="sm" variant="outline" onClick={() => assess()}>
+                        {m.job__clear()}
+                      </Button>
+                    )}
+                    <Button size="sm" variant="ghost" onClick={() => focus(0)}>
+                      {m.job__close()}
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+            {draft.stale && <p role="status">{m.job__stale()}</p>}
+            {failure && (
+              <p role="alert" className="text-sm text-destructive">
+                {failure} {dirty && m.job__unsavedLetter()}
+                <Button size="sm" variant="outline" onClick={() => fail('')}>
+                  {m.job__retry()}
+                </Button>
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-1">
+              {(['citation', 'edit', 'preview'] as const).map((tab) => (
+                <Button
+                  key={tab}
+                  variant={mode === tab ? 'secondary' : 'ghost'}
+                  size="sm"
+                  aria-pressed={mode === tab}
+                  disabled={tab === 'preview' && disabled}
+                  onClick={() => (tab === 'preview' ? void run('preview') : view(tab))}
+                >
+                  {m[`job__${tab}`]()}
+                </Button>
+              ))}
+              <span role="status" className="ms-auto text-xs text-muted-foreground">
+                {working
+                  ? m.job__saving()
+                  : dirty
+                    ? m.job__unsaved()
+                    : exported
+                      ? m.job__prepared()
+                      : m.job__saved()}
+              </span>
+            </div>
+            {mode === 'preview' ? (
+              <img
+                src={'data:image/png;base64,' + img}
+                alt={m.job__preview()}
+                className="w-full rounded-lg border"
+              />
+            ) : (
+              <div className="space-y-5 rounded-lg border bg-background p-6 shadow-sm xl:p-10">
+                <div className="border-b pb-3">
+                  <h3 className="text-xl font-semibold">{draft.contact.name}</h3>
+                  <div className="text-sm text-muted-foreground">
+                    {draft.contact.email} · {draft.contact.website}
+                  </div>
+                </div>
+                <div className="text-sm">
+                  {draft.date}
+                  <p className="font-medium">
+                    {draft.company} · {draft.title}
+                  </p>
+                </div>
+                {mode === 'edit' ? (
+                  <Textarea
+                    ref={field}
+                    rows={25}
+                    aria-label={m.job__letter()}
+                    maxLength={12000}
+                    value={text}
+                    onChange={(e) => {
+                      write(e.target.value)
+                      done(false)
+                      fail('')
+                    }}
+                  />
+                ) : (
+                  <Citations rows={rows} text={text} active={active} pick={chooseRow} />
+                )}
+              </div>
+            )}
+            <p className="pb-6 text-xs text-muted-foreground">
+              {m.job__count({ count: text.match(/\S+/g)?.length ?? 0 })}
+              <span>·</span>
+              {m.job__profile({ region: draft.region, date: draft.checked })}
+            </p>
+          </>
+        )}
+      </section>
+    </div>
+  )
+}
+
+function Citations({
+  rows,
+  text,
+  active,
+  pick,
+}: {
+  rows: Finding[]
+  text: string
+  active: number
+  pick: (n: number) => void
+}) {
+  const refs = rows.flatMap((row) => row.refs.map((r) => ({ ...r, row })))
+  const stops = Array.from(
+    new Set([0, text.length, ...refs.flatMap((r) => [r.start, r.end])]),
+  ).sort((a, b) => a - b)
+  return (
+    <div className="whitespace-pre-wrap text-base leading-relaxed">
+      {stops.slice(1).map((end, i) => {
+        const start = stops[i]
+        const mark = refs.some((r) => r.row.number === active && r.start <= start && r.end >= end)
+        return (
+          <Fragment key={end}>
+            <span className={mark ? 'bg-accent text-accent-foreground' : undefined}>
+              {text.slice(start, end)}
+            </span>
+            {refs
+              .filter((r) => r.end === end)
+              .map(({ row }) => (
+                <button
+                  type="button"
+                  className="mx-1 cursor-pointer align-super text-xs font-semibold text-primary underline"
+                  title={row.quote}
+                  aria-label={m.job__reviewDetails({ number: row.number })}
+                  key={row.number}
+                  onClick={() => pick(row.number)}
+                >
+                  {m.job__refnum({ number: row.number })}
+                </button>
+              ))}
+          </Fragment>
+        )
+      })}
+    </div>
+  )
+}

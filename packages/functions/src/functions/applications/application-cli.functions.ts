@@ -1,0 +1,74 @@
+import { pikkuSessionlessFunc } from '#pikku/function'
+import {
+  buildRegionalResumes,
+  checkApplication,
+  logApplicationAttempt,
+  prepareApplication,
+} from '../../job-applier/applications.js'
+import { verifiedLetterExport } from '../../job-applier/letters.js'
+import {
+  ApplicationReviewOutput,
+  AttemptInput,
+  AttemptOutput,
+  BuildResumeInput,
+  BuildResumeOutput,
+  JobInput,
+  LetterExportOutput,
+  PrepareInput,
+} from './application-cli.schemas.js'
+
+export const buildResumeSnapshot = pikkuSessionlessFunc({
+  description: 'Build private résumé snapshots from verified regional masters.',
+  input: BuildResumeInput,
+  output: BuildResumeOutput,
+  func: async (_, { region }) => ({ files: await buildRegionalResumes(region) }),
+})
+
+export const inspectApplicationPreparation = pikkuSessionlessFunc({
+  description: 'Prepare a local application packet for inspection.',
+  input: PrepareInput,
+  output: ApplicationReviewOutput,
+  func: async (_, { id, region }) => prepareApplication(id, region),
+})
+
+export const checkLocalApplication = pikkuSessionlessFunc({
+  description: 'Verify the last reviewed local application and its saved résumé.',
+  input: JobInput,
+  output: ApplicationReviewOutput,
+  func: async (_, { id }) => checkApplication(id),
+})
+
+export const checkLocalLetter = pikkuSessionlessFunc({
+  description: 'Verify the exact cover letter accompanying a checked application.',
+  input: JobInput,
+  output: LetterExportOutput,
+  func: async (_, { id }) => {
+    const { region } = await checkApplication(id)
+    return verifiedLetterExport(id, region)
+  },
+})
+
+export const recordLocalAttempt = pikkuSessionlessFunc({
+  description: 'Record a pending local application attempt for a reviewed PDF hash.',
+  input: AttemptInput,
+  output: AttemptOutput,
+  func: async (_, { id, approvedHash }) => ({
+    result: await logApplicationAttempt(id, approvedHash),
+  }),
+})
+
+export const confirmLocalReceipt = pikkuSessionlessFunc({
+  description:
+    'Read the observed submission receipt from standard input and confirm the pending attempt.',
+  input: AttemptInput,
+  output: AttemptOutput,
+  func: async (_, { id, approvedHash }) => {
+    process.stdin.setEncoding('utf8')
+    let receipt = ''
+    for await (const part of process.stdin) {
+      receipt += part
+      if (receipt.length > 32_000) throw new Error('The receipt exceeds 32,000 characters.')
+    }
+    return { result: await logApplicationAttempt(id, approvedHash, receipt) }
+  },
+})

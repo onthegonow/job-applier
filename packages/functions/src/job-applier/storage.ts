@@ -1,0 +1,200 @@
+// The local desktop adapter keeps existing private JSON, HTML and PDF paths
+// compatible with files on this Mac and resolves the workspace before services start.
+import { createHash, randomUUID } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import lockfile from 'proper-lockfile'
+
+export type JobApplierPaths = {
+  root: string
+  local: string
+  opportunities: string
+  applier: string
+}
+
+export type Region = 'EU' | 'US'
+
+export type JobRecord = {
+  company: string
+  title: string
+  url: string
+  review?: { market?: string }
+  versions: { path: string; saved: string }[]
+}
+
+export function jobApplierPaths(root?: string): JobApplierPaths {
+  root = resolve(
+    root || process.env.JOB_APPLIER_ROOT || fileURLToPath(new URL('../../../../', import.meta.url)),
+  )
+  return {
+    root,
+    local: join(root, 'local'),
+    opportunities: join(root, 'outputs/opportunity-scout'),
+    applier: join(root, 'outputs/job-applier'),
+  }
+}
+
+export function digest(data: string | Buffer): string {
+  return createHash('sha256').update(data).digest('hex')
+}
+
+export function readJson<T>(path: string, fallback?: T): T {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8')) as T
+  } catch (error) {
+    if (fallback !== undefined && (error as NodeJS.ErrnoException).code === 'ENOENT')
+      return fallback
+    throw error
+  }
+}
+
+/** The original editor used sorted JSON with ASCII escaping only for cover letters. */
+export function fingerprint(value: unknown, asciiOnly = false): string {
+  const stringify = (item: unknown): string => {
+    if (Array.isArray(item)) return '[' + item.map(stringify).join(', ') + ']'
+    if (item && typeof item === 'object') {
+      return (
+        '{' +
+        Object.entries(item)
+          .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+          .map(([key, inner]) => JSON.stringify(key) + ': ' + stringify(inner))
+          .join(', ') +
+        '}'
+      )
+    }
+    const encoded = JSON.stringify(item)
+    if (encoded === undefined) throw new Error('Cannot fingerprint non-JSON data.')
+    return encoded
+  }
+  const json = stringify(value)
+  // Process UTF-16 code units separately to match escaped surrogate pairs.
+  return digest(
+    asciiOnly
+      ? json.replace(
+          /[\u007f-\uffff]/g,
+          (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
+        )
+      : json,
+  )
+}
+
+export function writePrivate(path: string, data: Buffer | string): void {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
+  const temporary = join(dirname(path), '.' + randomUUID() + '.tmp')
+  try {
+    writeFileSync(temporary, data, { mode: 0o600, flag: 'wx' })
+    renameSync(temporary, path)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
+}
+
+export function writeJson(path: string, value: unknown): void {
+  writePrivate(path, JSON.stringify(value, null, 2))
+}
+
+export async function lockedApplication<T>(folder: string, f: () => T | Promise<T>): Promise<T> {
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  // Lock the directory with a distinct lease file. Interrupted processes leave
+  // a reclaimable lease, and live long-running Chromium renders keep it fresh.
+  const release = await lockfile.lock(folder, {
+    lockfilePath: join(folder, '.pikku-application.lock'),
+    stale: 10_000,
+    retries: { retries: 22, minTimeout: 250, maxTimeout: 1_000 },
+  })
+  try {
+    return await f()
+  } finally {
+    await release()
+  }
+}
+
+export function validateJobId(id: string): void {
+  if (!/^\d{1,32}$/.test(id)) throw new Error('Use the numeric LinkedIn job ID.')
+}
+
+export function applicationFolder(id: string, paths = jobApplierPaths()): string {
+  validateJobId(id)
+  return join(paths.local, 'applications', id)
+}
+
+export function loadCatalog(paths = jobApplierPaths()): Record<string, JobRecord> {
+  return readJson(join(paths.opportunities, 'jobs.json'), {})
+}
+
+export function loadJob(id: string, paths = jobApplierPaths()): JobRecord {
+  validateJobId(id)
+  const job = loadCatalog(paths)[id]
+  if (!job) throw new Error('Job is absent from the local Opportunity Scout catalog.')
+  return job
+}
+
+export function latestVersion(job: JobRecord): JobRecord['versions'][number] {
+  const version = job.versions.at(-1)
+  if (!version) throw new Error('Job archive missing.')
+  return version
+}
+
+export function within(path: string, directory: string): boolean {
+  const rel = relative(directory, path)
+  return rel !== '' && !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
+}
+
+export function archivePath(id: string, job: JobRecord, paths = jobApplierPaths()): string {
+  validateJobId(id)
+  const path = resolve(paths.opportunities, latestVersion(job).path)
+  const scope = join(paths.opportunities, 'archive', id)
+  if (dirname(path) !== scope || !path.endsWith('.html') || !existsSync(path)) {
+    throw new Error('Invalid or missing posting archive.')
+  }
+  const real = realpathSync(path)
+  if (real !== join(realpathSync(paths.opportunities), 'archive', id, path.split(sep).at(-1)!)) {
+    throw new Error('Invalid posting archive path.')
+  }
+  return real
+}
+
+const regions: Readonly<Record<string, Region>> = {
+  Berlin: 'EU',
+  Amsterdam: 'EU',
+  Paris: 'EU',
+  'EU remote': 'EU',
+  'SF Bay Area': 'US',
+  'US remote': 'US',
+}
+
+export function defaultRegion(job: JobRecord): Region | '' {
+  const market = job.review?.market ?? ''
+  return Object.hasOwn(regions, market) ? regions[market] : ''
+}
+
+export function selectRegion(job: JobRecord, explicit?: Region): Region {
+  const region = explicit ?? defaultRegion(job)
+  if (region !== 'US' && region !== 'EU')
+    throw new Error('Choose the US or EU résumé for this location.')
+  return region
+}
+
+export const pathExists = existsSync
+export const realPath = realpathSync
+export const readPrivate = (path: string): Buffer => readFileSync(path)
+export const chromiumOverride = () => process.env.PRINT_CHROMIUM
+
+export function documentStem(name?: string): string {
+  return (
+    name
+      ?.trim()
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 60) || 'Resume'
+  )
+}

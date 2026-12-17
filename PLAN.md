@@ -2,7 +2,7 @@
 
 ## Discovery, available on demand
 
-Ask Codex to run `$opportunity-scout` on this Mac with the connected Brave profile and Google Drive. The skill uses the visible LinkedIn Jobs interface. Python handles the archive and builds the Google Sheets updates. The scripts alone do not control the browser. No scheduler is installed.
+Ask Codex to run `$opportunity-scout` on this Mac with the connected Brave profile and Google Drive. The skill uses the visible LinkedIn Jobs interface. Pikku handles the archive and builds the Google Sheets updates. The scripts alone do not control the browser. No scheduler is installed.
 
 1. Search the preferred roles and markets from the local profile. Review the expanded postings against the current CV.
 2. Save an offline HTML file for each opened job, even when it fails screening. Each file contains the posting header, the full expanded job description with formatting, and the original description markup embedded as inert Base64. The signed-in interface, scripts and unrelated page content are excluded. The archive index lists all versions. New posting IDs get separate entries. Changes to substantive text, link destinations or key header details create another version. A repost with a different ID requires review.
@@ -15,11 +15,13 @@ The live score supports edits to the weights and connection counts. The same cal
 
 ## Job Applier
 
-Run `$job-applier` on demand for a selected LinkedIn ID. The local script prepares documents and logs attempts. Codex handles the live browser and tracker. See [the workflow](job-applier/SKILL.md) for private data paths and the two review steps.
+Check Start application in Opportunities and ask Codex to prepare checked jobs. Use [the Sheets procedure](SHEETS.md) to review requirements and approved evidence. The two new tabs are authoritative. The archive index retains version information for offline job copies. The only other database is the private Pikku runtime for workflow recovery.
 
-The comparison editor runs with `node editor/server.mjs` on this Mac. It reads private templates, fields and history under `local/cv-editor` and saves edits to draft HTML. The original stays read-only. Draft edits never export PDFs or publish website changes automatically. The editor needs the local data to run after cloning.
+Run `$job-applier` on demand for a selected LinkedIn ID. The Pikku workflow prepares documents and logs attempts. Codex handles the live browser and tracker. See [the workflow](job-applier/SKILL.md) for private data paths and the two review steps.
 
-The installed masters are snapshots under `local/resumes/published/US` and `local/resumes/published/EU`. Each holds index.html, resume.pdf and a manifest.json with the region, source URL, site commit, version, PDF sha256 and html_sha256. Compare the downloaded files with the release before replacing snapshots. Run `python3 apply_job.py build` to restore the exact installed masters to outputs/job-applier. A tailored version renders privately using the installed regional HTML and the Codex Playwright runtime.
+The comparison editor runs with `bun run dev` on this Mac. It reads private templates, fields and history under `local/cv-editor` and saves edits to draft HTML. The original stays read-only. Draft edits never export PDFs or publish website changes automatically. The editor needs the local data to run after cloning.
+
+The installed masters are snapshots under `local/resumes/published/US` and `local/resumes/published/EU`. Each holds index.html, resume.pdf and a manifest.json with the region, source URL, site commit, version, PDF sha256 and html_sha256. Compare the downloaded files with the release before replacing snapshots. Run `bun run job-applier build` to restore the exact installed masters to outputs/job-applier. A tailored version renders privately using the installed regional HTML and the Codex Playwright runtime.
 
 1. Start from shortlisted IDs. Recheck that each posting is open, compare the live description with its saved copy and check for a prior application. Resolve employer, work location and work authorization questions.
 2. Confirm up-to-date US and European résumé masters. Choose the appropriate version for the employer and market. Tailor a separate copy from substantiated experience. Show changes and surface unanswered questions.
@@ -33,7 +35,7 @@ The offline generator ranks reviewed experience by role title and saved descript
 
 On a new Mac, restore local/letter-profile.json alongside the private résumé files and posting archive. Its linkedin field holds the applicant profile URL and checked is the date reviewed. Set facts to a list of LinkedIn examples with keywords and first-person text. Set stories to a list of résumé examples with keywords, topic, text, question and requires (verbatim evidence fragments). Add management and technical objects with text and requires. The examples, applicant data and generated letters stay out of version control. The editor uses the bundled Codex Python with ReportLab, pypdfium2 and Pillow, plus macOS Georgia and Arial fonts. Override LETTER_PYTHON for a compatible interpreter.
 
-For local collaboration, GET /letters lists roles and GET /letters/ID/archive returns the saved HTML in a sandbox. POST JSON with the editor Origin to /letters/ID/open with an optional region. Send version and text to /letters/ID/save. Use the resulting version for preview or export. Check-letter validates the saved draft, source fingerprint and PDF against the reviewed application. A letter is always separate from CV approval and submission.
+The editor calls generated Pikku HTTP clients under /api/editor. Saves compare the base field value or draft revision before writing. A changed revision requires review. Preview renders in memory and export requires an explicit action.
 
 ## Planned outreach
 
@@ -43,9 +45,9 @@ Identify relevant hiring contacts and possible introductions. Prepare a specific
 
 The Citations view compares the current letter with the qualification sections of the latest saved posting. It distinguishes core from preferred qualifications. Select the numbered links to highlight the original wording and its supporting passages, or open Review all to inspect gaps. The score counts each distinct qualification bullet once. A bullet with partial evidence is excluded from the demonstrated count. Duties, benefits and preferred criteria do not increase that count. This is separate from the opportunity ranking.
 
-The local matcher uses heading rules, evidence patterns and text overlap. Unusual headings, compound requirements and paraphrases can be misclassified. Check the original listing alongside the estimate. Use Edit evidence to select a passage and correct a match. Corrections live in this browser for this posting. A changed paragraph invalidates its evidence selection, and a missing override resets on edit. Annotations are display-only and never enter the exported PDF. Run `node --test editor/coverage.test.cjs` to check the extractor and scorer.
+The local matcher uses heading rules, evidence patterns and text overlap. Unusual headings, compound requirements and paraphrases can be misclassified. Check the original listing alongside the estimate. Use Edit evidence to select a passage and correct a match. Corrections last for the current editing session. A changed paragraph invalidates its evidence selection, and a missing override resets on edit. Annotations are display-only and never enter the exported PDF. Run `bun test apps/app/test` to check the extractor and scorer.
 
 ## Local checks
 
-Run `python3 -m unittest -v` for offline regression tests. No browser session or Drive credentials are required for tests. The configured checkout has local/profile.json and local/sheet.json. A fresh code-only clone needs those private settings and the archive to resume the same search.
+Run `bun test` for offline regression tests. No browser session or Drive credentials are required for tests. The configured checkout has local/profile.json and local/sheet.json. A fresh code-only clone needs those private settings and the archive to resume the same search.
 

@@ -1,0 +1,56 @@
+# Job Applier
+
+A local Pikku app for finding product roles, reviewing US and EU résumé drafts, composing cited cover letters and preparing applications. Codex operates the browser and the connected Google Sheet on demand. No background agent submits jobs.
+
+## Run locally
+
+Use Bun 1.4 and a current Node 24 installation. The existing private checkout contains the configured workspace. A code-only checkout needs the private inputs described in [the plan](PLAN.md) to display real jobs or résumés.
+
+```sh
+bun install --frozen-lockfile
+bunx --bun pikku bootstrap
+bunx --bun pikku all
+bunx --bun pikku db generate
+bunx --bun pikku db migrate
+bun run dev
+```
+
+Open [the editor](http://127.0.0.1:7104/app). Keep the UI and backend on loopback. Vite proxies /api to the local Pikku API on port 3000. Use [Opportunity Scout](SKILL.md) for discovery. To queue a role, check **Start application** in the tracker, then ask Codex to prepare checked applications using [Job Applier](job-applier/SKILL.md).
+
+- [Sheets on demand](SHEETS.md) describes the two live tables and how Codex supplies the current review without copying credentials or maintaining a local database of requirements and answers.
+- The A/B editor and cover letter use the same job. Without a verified Sheets review, both identify estimates from the saved job description. Scores are review aids. Preview a PDF before approving it.
+- Workflows displays identifiers, steps, retry attempts, errors and approval state. Reopen a run by ID after a restart. Checksums bind review to an exact document. A local review never submits an application. Browser entry, submission, and outreach each require instructions from the user.
+- Optional direct API settings are in .env.example. They are unnecessary for the Codex connector path. Keep real credentials out of Git. The Vite and CSS parser minimums in package.json also cover transitive dependencies.
+
+## Verify
+
+```sh
+bun run build
+bun run tsc
+bun run lint
+bun run format:check
+bun test
+bun run test
+bunx --bun pikku i18n list
+bunx --bun pikku validate
+bun audit
+```
+
+## Pikku starter reference
+
+
+
+The Tailwind v4 + shadcn/ui Pikku Studio Cloud starter, self-contained: `pikku.config.json`, `db`, `emails` and `knowledge` at the root, the backend in `packages/functions`, `apps/app` (TanStack Start) and `packages/theme` (`themes/<id>.json`, `active.json`,
+generated `theme.css`). `bunfig.toml` pins bun's hoisted linker; see AGENTS.md for first run.
+
+## The loop
+
+```bash
+# edit packages/theme/themes/<id>.json and active.json; theme.css is generated from them
+npx shadcn@latest add dialog                       # from apps/app; lands in packages/blocks/src/ui
+bun run lint                                        # @shadcn/lint + react/jsx-no-literals
+```
+
+UI is `packages/blocks/src/ui/*` (shadcn, `@project/blocks`, yours to edit) styled by tokens in `theme.css`. Colours the theme has no
+field for go in a stylesheet you add and import from `src/styles/globals.css`. Components with stories are visible in the studio Library view;
+bespoke app components stay in `apps/app/src/components`.

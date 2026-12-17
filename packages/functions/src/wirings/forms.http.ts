@@ -1,0 +1,53 @@
+import { wireHTTP } from '#pikku/http'
+import {
+  captureLocalSubmissionForm,
+  editLocalSubmissionAnswer,
+  getLocalSubmissionForm,
+  listLocalApprovedAnswerEvidence,
+  listLocalSubmissionAnswerHistory,
+  listLocalSubmissionForms,
+} from '../functions/forms/forms.function.js'
+import { localOperator } from '../middleware/local-operator.middleware.js'
+
+wireHTTP({
+  method: 'post',
+  route: '/forms/capture',
+  func: captureLocalSubmissionForm,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'get',
+  route: '/forms/jobs/:jobId',
+  func: listLocalSubmissionForms,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'get',
+  route: '/forms/jobs/:jobId/:formId',
+  func: getLocalSubmissionForm,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/forms/answers',
+  func: editLocalSubmissionAnswer,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'get',
+  route: '/forms/jobs/:jobId/:formId/history',
+  func: listLocalSubmissionAnswerHistory,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'get',
+  route: '/forms/evidence',
+  func: listLocalApprovedAnswerEvidence,
+  auth: false,
+  middleware: [localOperator],
+})

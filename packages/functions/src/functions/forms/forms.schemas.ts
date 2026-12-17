@@ -1,0 +1,111 @@
+import { z } from 'zod'
+import { JobId } from '../applications/application-cli.schemas.js'
+
+export const FormKind = z.enum([
+  'text',
+  'textarea',
+  'email',
+  'tel',
+  'url',
+  'number',
+  'date',
+  'select',
+  'multiselect',
+  'radio',
+  'checkbox',
+  'file',
+  'other',
+])
+
+export const FormId = z.string().regex(/^[a-f0-9]{64}$/)
+export const EditableAnswer = z.union([
+  z.string().trim().min(1).max(4_000),
+  z.array(z.string().trim().min(1).max(500)).min(1).max(100),
+])
+export const AnswerScope = z.enum(['job', 'global'])
+export const AnswerState = z.enum(['draft', 'approved', 'revoked'])
+export const Classification = z.enum([
+  'professional',
+  'contact',
+  'job-specific',
+  'sensitive',
+  'blocked',
+])
+export const CaptureField = z.object({
+  label: z.string().max(800),
+  kind: FormKind,
+  required: z.boolean(),
+  context: z.string().max(800).optional(),
+  options: z.array(z.string().max(300)).max(300).optional(),
+})
+export const FormCapture = z.object({
+  url: z.string().url().max(2_048),
+  fields: z.array(CaptureField).min(1).max(250),
+})
+export const CaptureInput = z.object({ jobId: JobId, capture: FormCapture })
+export const CaptureOutput = z.object({
+  formId: FormId,
+  formUrl: z.string(),
+  duplicate: z.boolean(),
+  questionCount: z.number(),
+})
+export const FormListInput = z.object({ jobId: JobId })
+export const FormRef = FormListInput.extend({ formId: FormId })
+export const FormSummary = z.object({
+  formId: FormId,
+  formUrl: z.string(),
+  capturedAt: z.string(),
+  fieldCount: z.number(),
+  localHtmlFile: z.string(),
+})
+export const FormListOutput = z.object({ forms: z.array(FormSummary) })
+export const AnswerRevision = z.object({
+  answerId: FormId,
+  questionId: FormId,
+  state: AnswerState,
+  scope: AnswerScope,
+  formId: FormId.optional(),
+  previousAnswerId: FormId.optional(),
+  answer: EditableAnswer.nullable(),
+  sourceJobId: z.string().nullable(),
+  changedAt: z.string(),
+  revision: z.number(),
+})
+export const AnswerSuggestion = z.object({
+  answerId: FormId,
+  answer: EditableAnswer,
+  scope: AnswerScope,
+  requiresReview: z.boolean(),
+  sourceJobId: z.string().nullable(),
+})
+export const FormField = z.object({
+  fieldId: FormId,
+  questionId: FormId,
+  label: z.string(),
+  kind: FormKind,
+  classification: Classification,
+  required: z.boolean(),
+  context: z.string(),
+  options: z.array(z.string()),
+  suggestion: AnswerSuggestion.optional(),
+})
+export const FormDetail = FormSummary.extend({ html: z.string(), fields: z.array(FormField) })
+export const AnswerInput = FormRef.extend({
+  questionId: FormId,
+  action: z.enum(['save', 'approve', 'revoke']),
+  scope: AnswerScope,
+  answer: EditableAnswer.optional(),
+  expectedAnswerId: FormId.optional(),
+})
+export const HistoryInput = FormRef.extend({ questionId: FormId })
+export const HistoryOutput = z.object({ answers: z.array(AnswerRevision) })
+export const EvidenceOutput = z.object({
+  evidence: z.array(
+    z.object({
+      questionId: FormId,
+      answerId: FormId,
+      question: z.string(),
+      answer: EditableAnswer,
+    }),
+  ),
+})

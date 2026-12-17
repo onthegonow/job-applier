@@ -1,0 +1,202 @@
+import { join } from 'node:path'
+import PDFDocument from 'pdfkit'
+import { createCanvas } from '@napi-rs/canvas'
+import { chromiumOverride, pathExists, type Region } from './storage.js'
+
+export type PrintableLetter = {
+  region: Region
+  title: string
+  company: string
+  date: string
+  text: string
+  contact: { name: string; email: string; website: string }
+}
+
+const fontDirectory = '/System/Library/Fonts/Supplemental'
+const font = (name: string, fallback: string): string => {
+  const filename = join(fontDirectory, name + '.ttf')
+  return pathExists(filename) ? filename : fallback
+}
+
+async function openPdf(pdf: Buffer) {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  return getDocument({ data: new Uint8Array(pdf), useSystemFonts: true })
+}
+
+export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
+  const paragraphs = draft.text
+    .trim()
+    .split(/\n\s*\n/)
+    .map((text) => text.trim())
+    .filter(Boolean)
+  if (!paragraphs.length) throw new Error('Write the letter before previewing it.')
+
+  const date = new Date(draft.date + 'T12:00:00Z')
+  if (Number.isNaN(date.getTime())) throw new Error('The saved letter has an invalid date.')
+  const doc = new PDFDocument({
+    size: draft.region === 'EU' ? 'A4' : 'Letter',
+    margin: 0,
+    info: {
+      Title: `${draft.title} | ${draft.company} | ${draft.contact.name}`,
+      Author: draft.contact.name,
+      CreationDate: date,
+      ModDate: date,
+    },
+  })
+  const { width, height } = doc.page
+  const margin = 52
+  const content = width - 2 * margin
+  const ink = '#242320'
+  const muted = '#545652'
+  const copper = '#A45124'
+  const serif = font('Georgia', 'Times-Roman')
+  const sans = font('Arial', 'Helvetica')
+  const bold = font('Arial Bold', 'Helvetica-Bold')
+  const label = `${draft.title}  ·  ${draft.company}`
+  const dateLabel = new Intl.DateTimeFormat('en-GB', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date)
+
+  doc.font(sans).fontSize(10)
+  const dateWidth = doc.widthOfString(dateLabel)
+  const contactWidth =
+    Math.max(...[draft.contact.email, draft.contact.website].map((s) => doc.widthOfString(s))) + 4
+  let nameSize = 25
+  doc.font(serif).fontSize(nameSize)
+  while (nameSize > 15 && doc.widthOfString(draft.contact.name) > content - contactWidth - 16) {
+    doc.fontSize(--nameSize)
+  }
+  if (
+    contactWidth >= content ||
+    doc.widthOfString(draft.contact.name) > content - contactWidth - 16
+  ) {
+    throw new Error('Shorten the contact information before previewing.')
+  }
+  const labelWidth = content - dateWidth - 18
+  doc.font(bold).fontSize(12.5)
+  const titleHeight = doc.heightOfString(label, { width: labelWidth })
+  const top = 104 + titleHeight + 20
+  const candidate = [11.5, 11.25, 11, 10.75, 10.5]
+    .map((point) => {
+      doc.font(serif).fontSize(point)
+      const gap = point * 1.14
+      const lineGap = point * 0.26
+      const heights = paragraphs.map((text) =>
+        doc.heightOfString(text, { width: content, lineGap }),
+      )
+      const total = heights.reduce((a, b) => a + b, 0) + gap * (paragraphs.length - 1)
+      return { point, gap, lineGap, heights, total }
+    })
+    .find((layout) => top + layout.total <= height - 46)
+  if (!candidate) throw new Error('This exceeds one page. Shorten the letter and preview again.')
+
+  const chunks: Buffer[] = []
+  const result = new Promise<Buffer>((resolve, reject) => {
+    doc.on('data', (chunk) => chunks.push(chunk))
+    doc.once('error', reject)
+    doc.once('end', () => resolve(Buffer.concat(chunks)))
+    doc.once('pageAdded', () =>
+      reject(new Error('This exceeds one page. Shorten the letter and preview again.')),
+    )
+  })
+  doc
+    .font(serif)
+    .fontSize(nameSize)
+    .fillColor(ink)
+    .text(draft.contact.name, margin, 48, { lineBreak: false })
+  doc.font(sans).fontSize(10).fillColor(muted)
+  doc.text(draft.contact.email, width - margin - contactWidth, 48, {
+    width: contactWidth,
+    align: 'right',
+    lineBreak: false,
+    link: 'mailto:' + draft.contact.email,
+  })
+  doc.text(draft.contact.website, width - margin - contactWidth, 63, {
+    width: contactWidth,
+    align: 'right',
+    lineBreak: false,
+    link: 'https://' + draft.contact.website,
+  })
+  doc
+    .strokeColor(copper)
+    .lineWidth(1.3)
+    .moveTo(margin, 90)
+    .lineTo(width - margin, 90)
+    .stroke()
+  doc
+    .font(sans)
+    .fontSize(10)
+    .fillColor(muted)
+    .text(dateLabel, width - margin - dateWidth, 106, { lineBreak: false })
+  doc.font(bold).fontSize(12.5).fillColor(copper).text(label, margin, 104, { width: labelWidth })
+  doc.font(serif).fontSize(candidate.point).fillColor(ink)
+  let y = top
+  paragraphs.forEach((text, index) => {
+    doc.text(text, margin, y, { width: content, lineGap: candidate.lineGap })
+    y += candidate.heights[index] + candidate.gap
+  })
+  doc.end()
+  return result
+}
+
+export async function previewLetterPdf(pdf: Buffer): Promise<Buffer> {
+  const loading = await openPdf(pdf)
+  try {
+    const document = await loading.promise
+    if (document.numPages !== 1) throw new Error('Letter preview requires a one-page PDF.')
+    const page = await document.getPage(1)
+    const viewport = page.getViewport({ scale: 2 })
+    // Use PDF.js's canvas factory so fonts and geometry match the exported PDF.
+    const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height))
+    const canvasContext = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
+    await page.render({ canvas: null, canvasContext, viewport }).promise
+    return canvas.toBuffer('image/png') as Buffer
+  } finally {
+    await loading.destroy()
+  }
+}
+
+export async function printResume(html: string): Promise<Buffer> {
+  const { chromium } = await import('playwright-core')
+  const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+  const executablePath =
+    chromiumOverride() ||
+    (pathExists(chromium.executablePath())
+      ? chromium.executablePath()
+      : pathExists(macChrome)
+        ? macChrome
+        : undefined)
+  const browser = await chromium.launch({ executablePath, timeout: 15_000 })
+  try {
+    const page = await browser.newPage({ offline: true, javaScriptEnabled: false })
+    page.setDefaultTimeout(15_000)
+    await page.emulateMedia({ media: 'print' })
+    await page.setContent(html, { timeout: 15_000, waitUntil: 'load' })
+    const overflow = await page.evaluate(async () => {
+      await document.fonts.ready
+      const sheet = document.querySelector<HTMLElement>('.page')
+      const header = document.querySelector<HTMLElement>('header')
+      if (!sheet?.lastElementChild || !header) throw new Error('Invalid résumé layout.')
+      return (
+        [...sheet.querySelectorAll('li,.heading,.details,.links,article,header,section,p')].some(
+          (el) => el.scrollWidth > el.clientWidth + 1,
+        ) || header.scrollHeight > header.clientHeight + 1
+      )
+    })
+    if (overflow) throw new Error('Tailored résumé overflows. Shorten the text and retry.')
+    const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true, tagged: true })
+    const loading = await openPdf(pdf)
+    try {
+      if ((await loading.promise).numPages !== 1)
+        throw new Error('Tailored résumé exceeds one page.')
+    } finally {
+      await loading.destroy()
+    }
+    return pdf
+  } finally {
+    await browser.close()
+  }
+}

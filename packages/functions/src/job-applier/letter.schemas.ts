@@ -1,0 +1,44 @@
+import { z } from 'zod'
+export const JobId = z.string().regex(/^\d+$/)
+export const JobKey = z.object({ id: JobId })
+export const LetterRegion = z.enum(['US', 'EU'])
+export const ListLetterInput = z.object({})
+export const LetterCatalog = z.object({
+  jobs: z.array(
+    z.object({
+      id: JobId,
+      company: z.string(),
+      title: z.string(),
+      market: z.string().optional().nullable(),
+      region: z.enum(['', 'EU', 'US']),
+      drafted: z.boolean(),
+    }),
+  ),
+})
+export const ArchiveDocument = z.object({ html: z.string() })
+export const LetterCommand = z.object({
+  id: JobId,
+  action: z.enum(['open', 'save', 'generate']),
+  region: LetterRegion.optional(),
+  version: z.string().optional(),
+  text: z.string().max(12000).optional(),
+})
+export const LetterDraft = z.object({
+  region: LetterRegion,
+  source: z.string(),
+  checked: z.string(),
+  contact: z.object({ name: z.string(), email: z.string(), website: z.string() }),
+  company: z.string(),
+  title: z.string(),
+  saved: z.string(),
+  text: z.string(),
+  date: z.string(),
+  version: z.string(),
+  stale: z.boolean(),
+})
+export const PrintLetterInput = z.object({
+  id: JobId,
+  action: z.enum(['preview', 'export']),
+  version: z.string(),
+})
+export const PrintLetterOutput = z.object({ base64: z.string() })

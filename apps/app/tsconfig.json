@@ -1,0 +1,26 @@
+{
+  "typeAcquisition": { "enable": false },
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
+    "types": ["vite/client", "node"],
+    "paths": {
+      "@/*": ["./src/*"],
+      "#pikku/*.js": ["../../packages/functions/.pikku/*.ts"],
+      "#pikku/*": ["../../packages/functions/.pikku/*/index.ts"],
+      "@sdk/api/*": ["../../.pikku/sdk/api/exposed/*"]
+    }
+  },
+  "include": ["src", "dev", "build", "vite.config.ts", "wrangler.jsonc"]
+}
