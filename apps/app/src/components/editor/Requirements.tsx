@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { desktop } from '@/lib/desktop'
 import coverage from '@/lib/coverage.js'
-import { m } from '@/i18n/messages'
+import { asI18n, m } from '@/i18n/messages'
 
 type Group = 'core' | 'preferred'
 type Level = 'covered' | 'partial' | 'missing'
@@ -59,14 +59,22 @@ export function useRequirements(jobId: string) {
 export function evaluate(items: Requirement[], text: string): Finding[] {
   return coverage.analyze(items, text)
 }
-export function Summary({
+export function CoveragePanel({
   rows,
   review,
   toggle,
   fromSheet,
+  controls,
+  title,
+  onSelect,
+  children,
 }: {
   rows: Finding[]
   review: boolean
+  controls: React.ReactNode
+  onSelect?: (number: number) => void
+  children?: React.ReactNode
+  title?: string
   toggle: () => void
   fromSheet: boolean
 }) {
@@ -75,86 +83,95 @@ export function Summary({
   const count = (arr: Finding[], level: Level = 'covered') =>
     arr.filter((r) => r.status === level).length
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="space-y-1">
-        <h3 className="text-sm font-semibold">
-          {core.length
-            ? m.job__score({ matched: count(core), total: core.length })
-            : m.job__unscored()}
-        </h3>
-        <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-          <span>{fromSheet ? m.job__sourced() : m.job__fallback()}</span>
-          {!!core.length && (
-            <>
-              <span>
-                {m.job__partial()} · {count(core, 'partial')}
-              </span>
-              <span>
-                {m.job__missing()} · {count(core, 'missing')}
-              </span>
-            </>
-          )}
-          {!!optional.length && (
-            <span>{m.job__extra({ matched: count(optional), total: optional.length })}</span>
-          )}
+    <div className="min-w-0 shrink-0 space-y-2 rounded-lg border bg-background px-3 py-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="me-auto space-y-1">
+          <h3 className="text-sm font-semibold">
+            {title && <span className="me-2 text-muted-foreground">{asI18n(title)}</span>}
+            {core.length
+              ? m.job__coreCounts({ matched: count(core), total: core.length })
+              : m.job__unscored()}
+          </h3>
+          <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+            <span>{fromSheet ? m.job__sourced() : m.job__fallback()}</span>
+            {!!core.length && (
+              <>
+                <span>
+                  {m.job__partial()} · {count(core, 'partial')}
+                </span>
+                <span>
+                  {m.job__missing()} · {count(core, 'missing')}
+                </span>
+              </>
+            )}
+            {!!optional.length && (
+              <span>{m.job__extra({ matched: count(optional), total: optional.length })}</span>
+            )}
+          </div>
         </div>
+        {controls}
+        {!!rows.length && (
+          <Button size="sm" variant="outline" aria-expanded={review} onClick={toggle}>
+            {review ? m.job__hide() : m.job__review()}
+          </Button>
+        )}
       </div>
-      {!!rows.length && (
-        <Button size="sm" variant="outline" aria-expanded={review} onClick={toggle}>
-          {review ? m.job__hide() : m.job__review()}
-        </Button>
+      {review && (
+        <div className="max-h-60 overflow-auto text-sm">
+          {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
+          <Review rows={rows} onSelect={onSelect} />
+        </div>
       )}
+      {children}
     </div>
   )
 }
-export function Review({ rows, onSelect }: { rows: Finding[]; onSelect?: (n: number) => void }) {
+function Review({ rows, onSelect }: { rows: Finding[]; onSelect?: (n: number) => void }) {
   return (
-    <div className="max-h-96 overflow-auto text-sm">
-      <DataTable
-        rows={rows}
-        label={m.job__matrix()}
-        columns={[
-          {
-            accessorKey: 'number',
-            header: m.job__item(),
-            cell: ({ row: { original: r } }) =>
-              onSelect ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={m.job__reviewDetails({ number: r.number })}
-                  onClick={() => onSelect(r.number)}
-                >
-                  {m.job__rownum({ number: r.number })}
-                </Button>
-              ) : (
-                r.number
-              ),
-          },
-          {
-            id: 'requirement',
-            header: m.job__requirement(),
-            accessorFn: (r) =>
-              [r.text, r.quote, r.reason, ...r.refs.map((ref) => ref.quote)].join(' '),
-            cell: ({ row: { original: r } }) => (
-              <div className="min-w-40 space-y-1">
-                <p>{r.text}</p>
-                {r.text !== r.quote && (
-                  <blockquote className="text-xs text-muted-foreground">{r.quote}</blockquote>
-                )}
-                {r.refs.map((ref) => (
-                  <p key={ref.start} className="text-xs text-muted-foreground">
-                    {ref.quote}
-                  </p>
-                ))}
-                <p className="text-xs text-muted-foreground">{r.reason}</p>
-              </div>
+    <DataTable
+      rows={rows}
+      label={m.job__matrix()}
+      columns={[
+        {
+          accessorKey: 'number',
+          header: m.job__item(),
+          cell: ({ row: { original: r } }) =>
+            onSelect ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label={m.job__reviewDetails({ number: r.number })}
+                onClick={() => onSelect(r.number)}
+              >
+                {m.job__rownum({ number: r.number })}
+              </Button>
+            ) : (
+              r.number
             ),
-          },
-          { id: 'status', header: m.job__level(), accessorFn: (r) => m[`job__${r.status}`]() },
-        ]}
-      />
-    </div>
+        },
+        {
+          id: 'requirement',
+          header: m.job__requirement(),
+          accessorFn: (r) =>
+            [r.text, r.quote, r.reason, ...r.refs.map((ref) => ref.quote)].join(' '),
+          cell: ({ row: { original: r } }) => (
+            <div className="min-w-40 space-y-1">
+              <p>{r.text}</p>
+              {r.text !== r.quote && (
+                <blockquote className="text-xs text-muted-foreground">{r.quote}</blockquote>
+              )}
+              {r.refs.map((ref) => (
+                <p key={ref.start} className="text-xs text-muted-foreground">
+                  {ref.quote}
+                </p>
+              ))}
+              <p className="text-xs text-muted-foreground">{r.reason}</p>
+            </div>
+          ),
+        },
+        { id: 'status', header: m.job__level(), accessorFn: (r) => m[`job__${r.status}`]() },
+      ]}
+    />
   )
 }
 
@@ -235,7 +252,7 @@ export function useAssessment(
     }))
   }, [document, initial, items, model, review])
   const controls = (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <Button
         size="sm"
         variant="outline"
@@ -271,6 +288,7 @@ export function useAssessment(
 }
 
 export function ResumeChecklist({
+  title,
   items,
   text,
   fromSheet,
@@ -282,6 +300,7 @@ export function ResumeChecklist({
   text: string
   fromSheet: boolean
   jobId: string
+  title?: string
   region: Exclude<DocumentKind, 'letter'>
   busy: boolean
 }) {
@@ -289,10 +308,13 @@ export function ResumeChecklist({
   const { rows, controls } = useAssessment(jobId, region, text, items, busy)
   if (!rows.length) return null
   return (
-    <div className="mb-2 rounded-lg border bg-background p-3">
-      <Summary rows={rows} fromSheet={fromSheet} review={show} toggle={() => set(!show)} />
-      {controls}
-      {show && <Review rows={rows} />}
-    </div>
+    <CoveragePanel
+      title={title}
+      controls={controls}
+      rows={rows}
+      fromSheet={fromSheet}
+      review={show}
+      toggle={() => set(!show)}
+    />
   )
 }

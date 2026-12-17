@@ -19,12 +19,12 @@ export function SheetReview() {
     answer: Array.isArray(item.answer) ? item.answer.join(', ') : item.answer,
   }))
   return (
-    <div className="mb-2 text-sm">
+    <>
       <Button size="sm" variant="outline" aria-expanded={open} onClick={() => expand(!open)}>
         {m.job__sheetDisplay()}
       </Button>
       {open && (
-        <div className="mt-2 space-y-3 rounded-lg border bg-background p-4">
+        <div className="order-last mt-2 max-h-60 min-w-0 basis-full space-y-3 overflow-auto rounded-lg border bg-background p-4 text-sm">
           <p>{m.job__sheetExplain()}</p>
           {facts.isError ? (
             m.job__failure()
@@ -64,6 +64,6 @@ export function SheetReview() {
           )}
         </div>
       )}
-    </div>
+    </>
   )
 }

@@ -1,17 +1,17 @@
 import { useJob } from '@/lib/tracker'
-import { SheetReview } from '@/components/editor/SheetReview'
+import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftRight, Undo2, Redo2 } from 'lucide-react'
+import { Undo2, Redo2 } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 
 const getPair = (jobId?: string) => desktop.post('/editor/getComparison', { jobId })
-type Comparison = Awaited<ReturnType<typeof getPair>>
-type Pair = Omit<Comparison, 'branches'>
+type SavedComparison = Awaited<ReturnType<typeof getPair>>
+type Pair = Omit<SavedComparison, 'branches'>
 type Region = 'eu' | 'us'
 export function HomePage() {
   const { id, job } = useJob()
@@ -42,7 +42,7 @@ function Editor({ id, company }: { id: string; company: string }) {
     } else options.set(r, title)
   }
   function markBranch(r: Region) {
-    client.setQueryData<Comparison>(queryKey, (prev) =>
+    client.setQueryData<SavedComparison>(queryKey, (prev) =>
       !prev || prev.branches.includes(r) ? prev : { ...prev, branches: [...prev.branches, r] },
     )
   }
@@ -65,129 +65,94 @@ function Editor({ id, company }: { id: string; company: string }) {
     void desktop
       .post('/editor/saveComparison', { jobId, view })
       .then((saved) =>
-        client.setQueryData<Comparison>(queryKey, (prev) => prev && { ...prev, ...saved }),
+        client.setQueryData<SavedComparison>(queryKey, (prev) => prev && { ...prev, ...saved }),
       )
       .catch(() => setFailed(true))
       .finally(() => setPending(false))
   }
   const swap = () => select({ ...pair, left: pair.right, right: pair.left })
+  const sides = visibleSides(pair.mode)
+  const drafts = sides.map((side) => pair[side]).filter((key) => key !== 'posting')
   return (
-    <div className="mx-auto max-w-screen-2xl">
-      <div className="flex flex-wrap items-center gap-2 py-4">
-        <h1 className="me-auto text-xl font-semibold">{m.nav__home()}</h1>
-
-        {failed && <span role="alert">{m.job__failure()}</span>}
-        <Button size="sm" variant="outline" onClick={swap} disabled={busy}>
-          <ArrowLeftRight />
-          {m.job__swap()}
-        </Button>
-        <NativeSelect
-          size="sm"
-          aria-label={m.job__both()}
-          disabled={busy}
-          value={pair.mode}
-          onChange={(e) => select({ ...pair, mode: e.target.value as Pair['mode'] })}
-        >
-          {(['both', 'left', 'right'] as const).map((key) => (
-            <option key={key} value={key}>
-              {m[`job__${key}`]()}
-            </option>
-          ))}
-        </NativeSelect>
-      </div>
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm text-muted-foreground">
-        <span>{id ? m.job__onSave({ company }) : m.job__masterEdit()}</span>
-        {id && <SheetReview />}
-      </div>
-      <div className={pair.mode === 'both' ? 'grid gap-5 md:grid-cols-2' : 'mx-auto max-w-4xl'}>
-        {(['left', 'right'] as const).map((side) => {
-          const key = pair[side]
-          const region = key.startsWith('us') ? 'us' : 'eu'
-          const readOnly = key !== region
-          if (pair.mode !== 'both' && pair.mode !== side) return null
-          return (
-            <section
-              key={key}
-              className={key === 'posting' ? 'min-w-0 md:sticky md:top-2 md:self-start' : 'min-w-0'}
-            >
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <NativeSelect
-                  value={key}
-                  disabled={busy}
-                  aria-label={side === 'left' ? m.job__left() : m.job__right()}
-                  onChange={(e) => {
-                    const selected = e.target.value as Pair['left']
-                    if (selected === pair[side === 'left' ? 'right' : 'left']) swap()
-                    else select({ ...pair, [side]: selected })
-                  }}
-                >
-                  {Array.from(options).map(([key, title]) => (
-                    <option key={key} value={key}>
-                      {title}
-                    </option>
-                  ))}
-                </NativeSelect>
-                <span className="text-xs text-muted-foreground">
-                  {key === 'posting' ? null : readOnly ? m.job__reference() : m.job__tip()}
-                </span>
-              </div>
-              {key === 'posting' ? (
-                archive.data ? (
-                  <iframe
-                    title={m.job__archive()}
-                    srcDoc={archive.data.html}
-                    sandbox="allow-same-origin"
-                    className="h-128 w-full rounded-lg border bg-background shadow-sm md:h-full md:min-h-96"
-                    onLoad={(event) =>
-                      event.currentTarget.contentDocument?.addEventListener('click', (ev) => {
-                        if ((ev.target as Element).closest('a')) ev.preventDefault()
-                      })
-                    }
-                  />
-                ) : archive.error ? (
-                  m.job__archiveError()
-                ) : (
-                  m.job__loading()
-                )
-              ) : (
-                <>
-                  {id && (
-                    <ResumeChecklist
-                      region={key}
-                      jobId={id}
-                      busy={busy}
-                      items={items}
-                      text={texts[key] ?? ''}
-                      fromSheet={fromSheet}
-                    />
-                  )}
-                  <Draft
-                    region={region}
-                    title={options.get(key)!}
-                    jobId={readOnly ? undefined : jobId}
-                    readOnly={readOnly}
-                    onBranch={() => markBranch(region)}
-                    onText={(text) =>
-                      setTexts((prev) => (prev[key] === text ? prev : { ...prev, [key]: text }))
-                    }
-                    report={(value) => {
-                      if (!readOnly)
-                        setDirty((old) =>
-                          old[region] === value ? old : { ...old, [region]: value },
-                        )
-                    }}
-                  />
-                </>
-              )}
-            </section>
-          )
-        })}
-      </div>
-    </div>
+    <Comparison
+      title={m.nav__home()}
+      hasJob={!!id}
+      busy={busy}
+      mode={pair.mode}
+      help={id ? m.job__onSave({ company }) : m.job__masterEdit()}
+      actions={failed && <span role="alert">{m.job__failure()}</span>}
+      onSwap={swap}
+      onMode={(mode) => select({ ...pair, mode })}
+      coverage={
+        id &&
+        drafts.length > 0 && (
+          <div className={drafts.length === 2 ? 'grid shrink-0 gap-3 md:grid-cols-2' : 'shrink-0'}>
+            {drafts.map((key) => (
+              <ResumeChecklist
+                key={key}
+                title={drafts.length === 2 ? options.get(key) : undefined}
+                region={key}
+                jobId={id}
+                busy={busy}
+                items={items}
+                text={texts[key] ?? ''}
+                fromSheet={fromSheet}
+              />
+            ))}
+          </div>
+        )
+      }
+    >
+      {sides.map((side) => {
+        const key = pair[side]
+        const region = key.startsWith('us') ? 'us' : 'eu'
+        const readOnly = key !== region
+        const picker = (
+          <NativeSelect
+            size="sm"
+            value={key}
+            disabled={busy}
+            aria-label={side === 'left' ? m.job__left() : m.job__right()}
+            onChange={(e) => {
+              const selected = e.target.value as Pair['left']
+              if (selected === pair[side === 'left' ? 'right' : 'left']) swap()
+              else select({ ...pair, [side]: selected })
+            }}
+          >
+            {Array.from(options).map(([key, title]) => (
+              <option key={key} value={key}>
+                {title}
+              </option>
+            ))}
+          </NativeSelect>
+        )
+        return key === 'posting' ? (
+          <PostingPane key={key} picker={picker} archive={archive} />
+        ) : (
+          <Draft
+            key={key}
+            picker={picker}
+            region={region}
+            title={options.get(key)!}
+            jobId={readOnly ? undefined : jobId}
+            readOnly={readOnly}
+            onBranch={() => markBranch(region)}
+            onText={(text) =>
+              setTexts((prev) => (prev[key] === text ? prev : { ...prev, [key]: text }))
+            }
+            report={(value) => {
+              if (!readOnly)
+                setDirty((old) => (old[region] === value ? old : { ...old, [region]: value }))
+            }}
+          />
+        )
+      })}
+    </Comparison>
   )
 }
 
 function Draft({
+  picker,
   region,
   title,
   jobId,
@@ -196,6 +161,7 @@ function Draft({
   report,
   onText,
 }: {
+  picker: ReactNode
   region: Region
   title: string
   jobId?: string
@@ -244,12 +210,14 @@ function Draft({
       const page = doc?.querySelector('.page')
       if (!doc || !page || disposed) return
       changeText.current((page as HTMLElement).innerText)
-      const end = page.lastElementChild?.getBoundingClientRect().bottom ?? 0
+      const end =
+        (page.lastElementChild?.getBoundingClientRect().bottom ?? 0) -
+        page.getBoundingClientRect().top
+      // Keep print layout at its native width while matching the visible posting viewport.
       const scale = paper.clientWidth / 816
-      const height = Math.ceil(Math.max(1056, end + 8))
-      el.style.height = height + 'px'
+      if (!scale) return
+      el.style.height = paper.clientHeight / scale + 'px'
       el.style.transform = 'scale(' + scale + ')'
-      paper.style.height = height * scale + 'px'
       setOverflow(
         end > 1050 ||
           Array.from(
@@ -335,8 +303,8 @@ function Draft({
           const doc = el.contentDocument!
           const style = doc.createElement('style')
           style.textContent = readOnly
-            ? 'html,body{overflow:hidden} [data-field]{white-space:pre-wrap}'
-            : 'html,body{overflow:hidden} [data-field]{cursor:text;white-space:pre-wrap} [data-field]:is(:focus,:hover){outline:1px dashed currentColor} [data-field]:empty:after{content:"＋"}'
+            ? 'html{overflow-x:hidden;overflow-y:auto} [data-field]{white-space:pre-wrap}'
+            : 'html{overflow-x:hidden;overflow-y:auto} [data-field]{cursor:text;white-space:pre-wrap} [data-field]:is(:focus,:hover){outline:1px dashed currentColor} [data-field]:empty:after{content:"＋"}'
           doc.head.append(style)
           doc.addEventListener('click', (event) => {
             if ((event.target as Element).closest('a')) event.preventDefault()
@@ -393,44 +361,51 @@ function Draft({
     }
   }, [region, jobId, readOnly, epoch])
   return (
-    <>
-      <div className="mb-2 flex flex-wrap items-center gap-1">
-        {!readOnly && (
-          <>
-            <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(false)}>
-              <Undo2 />
-              {m.job__undo()}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(true)}>
-              <Redo2 />
-              {m.job__redo()}
-            </Button>
-          </>
-        )}
-        <span className="ms-auto text-xs text-muted-foreground" role="status">
-          {m[`job__${status}`]()}
-        </span>
-        {status === 'failure' && (
-          <Button onClick={() => actions.current?.retry()}>{m.job__retry()}</Button>
-        )}
-        {status === 'conflict' && (
-          <>
-            <Button onClick={() => actions.current?.resolve(true)}>{m.job__mine()}</Button>
-            <Button onClick={() => actions.current?.resolve(false)}>{m.job__theirs()}</Button>
-          </>
-        )}
-        {overflow && <span className="text-sm text-destructive">{m.job__overflow()}</span>}
-      </div>
-      <div className="relative overflow-hidden rounded-md border shadow-sm">
-        <iframe
-          title={title}
-          ref={frame}
-          sandbox="allow-same-origin"
-          width="816"
-          height="1056"
-          className="absolute origin-top-left border-0"
-        />
-      </div>
-    </>
+    <DocumentPane
+      toolbar={
+        <>
+          {picker}
+          <span className="sr-only">{readOnly ? m.job__reference() : m.job__tip()}</span>
+          {!readOnly && (
+            <>
+              <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(false)}>
+                <Undo2 />
+                {m.job__undo()}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(true)}>
+                <Redo2 />
+                {m.job__redo()}
+              </Button>
+            </>
+          )}
+          <span
+            className="ms-auto text-xs text-muted-foreground"
+            title={readOnly ? m.job__reference() : m.job__tip()}
+            role="status"
+          >
+            {readOnly && status === 'saved' ? m.job__reference() : m[`job__${status}`]()}
+          </span>
+          {status === 'failure' && (
+            <Button onClick={() => actions.current?.retry()}>{m.job__retry()}</Button>
+          )}
+          {status === 'conflict' && (
+            <>
+              <Button onClick={() => actions.current?.resolve(true)}>{m.job__mine()}</Button>
+              <Button onClick={() => actions.current?.resolve(false)}>{m.job__theirs()}</Button>
+            </>
+          )}
+          {overflow && <span className="text-sm text-destructive">{m.job__overflow()}</span>}
+        </>
+      }
+    >
+      <iframe
+        title={title}
+        ref={frame}
+        sandbox="allow-same-origin"
+        width="816"
+        height="1056"
+        className="absolute origin-top-left border-0"
+      />
+    </DocumentPane>
   )
 }
