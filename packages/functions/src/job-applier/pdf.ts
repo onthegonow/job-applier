@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import PDFDocument from 'pdfkit'
-import { createCanvas } from '@napi-rs/canvas'
+import type { Canvas } from '@napi-rs/canvas'
 import { chromiumOverride, pathExists, type Region } from './storage.js'
 
 export type PrintableLetter = {
@@ -149,10 +149,16 @@ export async function previewLetterPdf(pdf: Buffer): Promise<Buffer> {
     if (document.numPages !== 1) throw new Error('Letter preview requires a one-page PDF.')
     const page = await document.getPage(1)
     const viewport = page.getViewport({ scale: 2 })
-    // Use PDF.js's canvas factory so fonts and geometry match the exported PDF.
-    const canvas = createCanvas(Math.ceil(viewport.width), Math.ceil(viewport.height))
-    const canvasContext = canvas.getContext('2d') as unknown as CanvasRenderingContext2D
-    await page.render({ canvas: null, canvasContext, viewport }).promise
+    // PDF.js loads the platform-specific renderer at runtime. Use its own
+    // drawing context so the backend bundler never inlines a native addon.
+    const factory = document.canvasFactory as {
+      create(width: number, height: number): { canvas: Canvas; context: CanvasRenderingContext2D }
+    }
+    const { canvas, context } = factory.create(
+      Math.ceil(viewport.width),
+      Math.ceil(viewport.height),
+    )
+    await page.render({ canvas: null, canvasContext: context, viewport }).promise
     return canvas.toBuffer('image/png') as Buffer
   } finally {
     await loading.destroy()
