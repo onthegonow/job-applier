@@ -20,6 +20,7 @@ export const StartDiscoveryInput = z.object({
 export const StartApplicationInput = z.object({
   jobId: JobId,
   region: z.enum(['US', 'EU']).optional(),
+  source: z.enum(['tracker', 'manual']).optional(),
 })
 export const WorkflowRunInput = z.object({ runId: RunId })
 export const WorkflowRunOutput = z.object({ runId: RunId })

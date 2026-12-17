@@ -1,6 +1,3 @@
-import { planSheetsFromConnector } from '../../src/job-applier/sheet-plan.js'
-import { QuestionHeaders } from '../../src/job-applier/forms.js'
-import { CaptureOutput, FormDetail } from '../../src/functions/forms/forms.schemas.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -181,78 +178,4 @@ void test('uses fixed Google endpoints and raw Sheets values, and sends only pos
     catalog: [{ id: 'id-1', text: 'wording' }],
   })
   assert.throws(() => requirementExtractor('http://evil.example', 'model'), /HTTPS endpoint/)
-})
-
-void test('connector planning shares the requirements repository and returns row preconditions', async (t) => {
-  const { root, paths } = syntheticJobs()
-  t.after(() => rmSync(root, { force: true, recursive: true }))
-  const values = syntheticSheets()
-  const plan = await planSheetsFromConnector(
-    {
-      action: 'requirements-analyze',
-      sheets: {
-        opportunities: values.selected.map((row) => [...Array(17).fill(''), ...row]),
-        requirements: values.values,
-      },
-      input: { jobId: '42' },
-      extraction: {
-        requirements: [
-          {
-            text: 'Led 2 squads',
-            quote: 'Led 2 squads.',
-            kind: 'qualification',
-            importance: 'required',
-          },
-        ],
-      },
-    },
-    paths,
-  )
-  assert.equal(plan.updates[0]?.range, "'Job Requirements'!A2:G2")
-  assert.deepEqual(plan.preconditions, [{ range: "'Job Requirements'!A2:G2", values: [] }])
-  assert.equal(values.values.length, 1)
-  await values.gateway.write(plan.updates)
-  const read = await planSheetsFromConnector(
-    {
-      action: 'requirements-read',
-      sheets: { requirements: values.values },
-      input: { jobId: '42' },
-    },
-    paths,
-  )
-  assert.deepEqual(read.result, await getReviewedRequirements(values.gateway, '42', paths))
-  assert.deepEqual(read.updates, [])
-})
-
-void test('connector planning captures one form and returns it from the supplied question rows', async (t) => {
-  const { root, paths } = syntheticJobs()
-  t.after(() => rmSync(root, { force: true, recursive: true }))
-  const planned = await planSheetsFromConnector(
-    {
-      action: 'capture-form',
-      sheets: { questions: [QuestionHeaders] },
-      input: {
-        jobId: '42',
-        capture: {
-          url: 'https://example.test/jobs/42',
-          fields: [
-            { label: 'Years of experience in product management', kind: 'number', required: true },
-          ],
-        },
-      },
-    },
-    paths,
-  )
-  assert.match(planned.updates[0]!.range, /Application Submission Questions'!A2:O2$/)
-  const captured = CaptureOutput.parse(planned.result)
-  const read = await planSheetsFromConnector(
-    {
-      action: 'get-form',
-      sheets: { questions: [QuestionHeaders, planned.updates[0]!.values[0]!] },
-      input: { jobId: '42', formId: captured.formId },
-    },
-    paths,
-  )
-  assert.equal(FormDetail.parse(read.result).fieldCount, 1)
-  assert.deepEqual(read.updates, [])
 })

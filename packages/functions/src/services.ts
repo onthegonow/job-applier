@@ -17,11 +17,13 @@ import { TypedSecretService } from '#pikku/secrets/pikku-secrets.gen.js'
 import { TypedVariablesService } from '#pikku/variables/pikku-variables.gen.js'
 import { CFWorkerSchemaService } from '@pikku/schema-cfworker'
 import type { Kysely } from 'kysely'
+import { localSheetStore } from './job-applier/local-sheet-store.js'
+import { sheetSyncTickets } from './job-applier/sheet-sync-runtime.js'
 import { googleSheetsGateway } from './job-applier/google-sheets.js'
 import { requirementExtractor } from './job-applier/requirements.js'
 import { GeneratedTemplateEmailService } from './lib/email-service.js'
 import { declareFlagsTo } from './lib/declared-flag-source.js'
-import type { DB } from '#pikku/db/schema.gen.js'
+import type { DB } from '#job-db/schema.gen.js'
 
 export const createSingletonServices = pikkuServices(async (config, existingServices) => {
   const variables =
@@ -86,6 +88,8 @@ export const createSingletonServices = pikkuServices(async (config, existingServ
     virtualUserRunStore,
     virtualUserScheduleStore,
     googleSheets,
+    catalogSheets: localSheetStore(kysely, googleSheets),
+    catalogSyncTickets: sheetSyncTickets(),
     requirementsModel,
     ...(credentialService ? { credentialService } : {}),
   }

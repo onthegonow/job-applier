@@ -49,9 +49,9 @@ export const reviewApplication = pikkuWorkflowFunc({
   auth: false,
   func: async (_services, data, { workflow }): Promise<z.infer<typeof ApplicationResult>> => {
     const requirements = await workflow.do(
-      'Review job requirements in Google Sheets',
+      'Review job requirements in the local catalog',
       'reviewJobRequirements',
-      { jobId: data.jobId },
+      { jobId: data.jobId, source: data.source },
       {
         retries: 2,
         retryDelay: '3s',

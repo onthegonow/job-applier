@@ -1,4 +1,3 @@
-import { planSheetFromStdin } from '../functions/workflow/sheet-plan.function.js'
 import { pikkuCLICommand, pikkuCLIRender, wireCLI } from '#pikku/cli'
 import {
   buildResumeSnapshot,
@@ -20,10 +19,6 @@ wireCLI({
   description: 'Manage application documents and review receipts on this Mac.',
   render,
   commands: {
-    'plan-sheet': pikkuCLICommand({
-      func: planSheetFromStdin,
-      description: 'Plan connector operations from live Sheet rows on standard input.',
-    }),
     'capture-form': pikkuCLICommand({
       func: captureLocalSubmissionFormFromStdin,
       description: 'Capture a redacted form from standard input for a tracked job.',

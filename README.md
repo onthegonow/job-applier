@@ -17,10 +17,12 @@ bun run dev
 
 Open [the editor](http://127.0.0.1:7104/app). Keep the UI and backend on loopback. Vite proxies /api to the local Pikku API on port 3000. Use [Opportunity Scout](SKILL.md) for discovery. To queue a role, check **Start application** in the tracker, then ask Codex to prepare checked applications using [Job Applier](job-applier/SKILL.md).
 
-- [Sheets on demand](SHEETS.md) describes the two live tables and how Codex supplies the current review without copying credentials or maintaining a local database of requirements and answers.
-- The A/B editor and cover letter use the same job. Without a verified Sheets review, both identify estimates from the saved job description. Scores are review aids. Preview a PDF before approving it.
+- [Sheets on demand](SHEETS.md) describes the two live tables and how Codex supplies the current review without copying credentials. SQLite keeps local catalog rows and their last verified Sheets versions. Document autosaves preserve edits. **Save and recalculate** queues a specific revision for Codex to assess on its next run.
+- The A/B editor and cover letter use the same job. Without extracted requirements, both identify estimates from the saved job description. Scores are review aids. Preview a PDF before approving it.
 - Workflows displays identifiers, steps, retry attempts, errors and approval state. Reopen a run by ID after a restart. Checksums bind review to an exact document. A local review never submits an application. Browser entry, submission, and outreach each require instructions from the user.
 - Optional direct API settings are in .env.example. They are unnecessary for the Codex connector path. Keep real credentials out of Git. The Vite and CSS parser minimums in package.json also cover transitive dependencies.
+
+Each app table uses TanStack Table for sorting, search and per-column filtering. Open **Forms** to edit question wording and answers, review revision history, and follow the job title back to the saved posting.
 
 ## Verify
 

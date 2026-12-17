@@ -37,7 +37,11 @@ export const saveResume = pikkuSessionlessFunc({
   auth: false,
   input: SaveResumeInput,
   output: ResumeData,
-  func: async (_, { region, changes }) => resume(region, changes),
+  func: async ({ catalogSheets }, { region, changes }) => {
+    const saved = await resume(region, changes)
+    if (!saved.conflicts.length) await catalogSheets.requestSync()
+    return saved
+  },
 })
 export const getOriginalResume = pikkuSessionlessFunc({
   description: 'Load the read-only original résumé.',

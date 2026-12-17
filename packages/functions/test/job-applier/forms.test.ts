@@ -6,6 +6,8 @@ import { join } from 'node:path'
 import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
 import {
   captureSubmissionForm,
+  editSubmissionQuestion,
+  listSubmissionQuestionTable,
   getSubmissionForm,
   listAnswerHistory,
   listApprovedFormEvidence,
@@ -200,4 +202,83 @@ void test('requires exact approval, reuses only applicable answers and excludes 
   )
   assert.equal(f.matrix[1][9], '')
   assert.deepEqual(await listApprovedFormEvidence(f.sheets), [])
+})
+
+void test('editing a question invalidates old approvals but retains the original form and stable ID', async (t) => {
+  const f = fixture()
+  t.after(f.cleanup)
+  const data = CaptureInput.parse({ jobId: '42', capture: f.input })
+  const { formId } = await captureSubmissionForm(f.sheets, data, f.paths)
+  await captureSubmissionForm(f.sheets, { ...data, jobId: '43' }, f.paths)
+  const original = await getSubmissionForm(f.sheets, '42', formId, f.paths)
+  const [field] = original.fields
+  const answer = { jobId: '42', formId, questionId: field.questionId, scope: 'global' as const }
+  const saved = await reviseSubmissionAnswer(
+    f.sheets,
+    { ...answer, action: 'save', answer: '7' },
+    f.paths,
+  )
+  const approved = await reviseSubmissionAnswer(
+    f.sheets,
+    {
+      ...answer,
+      action: 'approve',
+      expectedAnswerId: saved.answerId,
+    },
+    f.paths,
+  )
+  const edit = await editSubmissionQuestion(
+    f.sheets,
+    {
+      questionId: field.questionId,
+      expectedQuestionVersion: field.questionVersion,
+      text: 'Years of experience in product management for enterprise software',
+    },
+    f.paths,
+  )
+  assert.equal(edit.questionId, field.questionId)
+  assert.equal(edit.invalidatedAnswers, 1)
+  assert.notEqual(edit.questionVersion, field.questionVersion)
+  assert.deepEqual(await listApprovedFormEvidence(f.sheets), [])
+  await assert.rejects(
+    () =>
+      reviseSubmissionAnswer(
+        f.sheets,
+        {
+          ...answer,
+          action: 'approve',
+          expectedAnswerId: approved.answerId,
+          expectedQuestionVersion: field.questionVersion,
+        },
+        f.paths,
+      ),
+    /Question changed/,
+  )
+  await assert.rejects(
+    () =>
+      editSubmissionQuestion(
+        f.sheets,
+        {
+          questionId: field.questionId,
+          expectedQuestionVersion: field.questionVersion,
+          text: 'Stale second edit',
+        },
+        f.paths,
+      ),
+    /Question changed/,
+  )
+  const recaptured = await captureSubmissionForm(f.sheets, data, f.paths)
+  assert.equal(recaptured.formId, formId)
+  const after = await getSubmissionForm(f.sheets, '42', formId, f.paths)
+  assert.equal(after.html, original.html)
+  assert.equal(after.fields[0].label, edit.question)
+  assert.equal(after.fields[0].suggestion, undefined)
+  const table = await listSubmissionQuestionTable(f.sheets, undefined, f.paths)
+  assert.equal(table[0].title, 'Another role')
+  assert.equal(table.filter((item) => item.questionId === field.questionId).length, 2)
+  assert.equal(
+    table.find((item) => item.questionId === field.questionId)?.observedQuestion,
+    field.label,
+  )
+  assert.equal((await listAnswerHistory(f.sheets, '42', formId, field.questionId)).length, 2)
 })

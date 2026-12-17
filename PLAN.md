@@ -15,7 +15,7 @@ The live score supports edits to the weights and connection counts. The same cal
 
 ## Job Applier
 
-Check Start application in Opportunities and ask Codex to prepare checked jobs. Use [the Sheets procedure](SHEETS.md) to review requirements and approved evidence. The two new tabs are authoritative. The archive index retains version information for offline job copies. The only other database is the private Pikku runtime for workflow recovery.
+Check Start application in Opportunities and ask Codex to prepare checked jobs. Use [the Sheets procedure](SHEETS.md) to review requirements and approved evidence. SQLite stores both catalogs and their last verified Sheet values. Codex reconciles changes on its next run. The archive index identifies offline job revisions.
 
 Run `$job-applier` on demand for a selected LinkedIn ID. The Pikku workflow prepares documents and logs attempts. Codex handles the live browser and tracker. See [the workflow](job-applier/SKILL.md) for private data paths and the two review steps.
 
@@ -43,7 +43,7 @@ Identify relevant hiring contacts and possible introductions. Prepare a specific
 
 ## Reviewing requirement coverage
 
-The Citations view compares the current letter with the qualification sections of the latest saved posting. It distinguishes core from preferred qualifications. Select the numbered links to highlight the original wording and its supporting passages, or open Review all to inspect gaps. The score counts each distinct qualification bullet once. A bullet with partial evidence is excluded from the demonstrated count. Duties, benefits and preferred criteria do not increase that count. This is separate from the opportunity ranking.
+Use Save and recalculate to request a Codex review of the exact saved revision. Autosave leaves the score unchanged. The Citations view compares the reviewed letter with the qualification sections of the latest saved posting. It distinguishes core from preferred qualifications. Select the numbered links to highlight the original wording and its supporting passages, or open Review all to inspect gaps. The score counts each distinct qualification bullet once. A bullet with partial evidence is excluded from the demonstrated count. Duties, benefits and preferred criteria do not increase that count. This is separate from the opportunity ranking.
 
 The local matcher uses heading rules, evidence patterns and text overlap. Unusual headings, compound requirements and paraphrases can be misclassified. Check the original listing alongside the estimate. Use Edit evidence to select a passage and correct a match. Corrections last for the current editing session. A changed paragraph invalidates its evidence selection, and a missing override resets on edit. Annotations are display-only and never enter the exported PDF. Run `bun test apps/app/test` to check the extractor and scorer.
 

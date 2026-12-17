@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import type { ColumnDef } from '@tanstack/react-table'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, History, ShieldAlert } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -8,14 +9,17 @@ import { NativeSelect } from '@project/blocks/ui/native-select'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { desktop } from '@/lib/desktop'
 import { useJob } from '@/components/editor/Requirements'
+import { DataTable } from '@/components/DataTable'
 import { asI18n, m } from '@/i18n/messages'
 
+const readQuestions = () => desktop.get('/forms/questions', {})
 const readForms = (jobId: string) => desktop.get('/forms/jobs/:jobId', { jobId })
 const readForm = (jobId: string, formId: string) =>
   desktop.get('/forms/jobs/:jobId/:formId', { jobId, formId })
 const readHistory = (jobId: string, formId: string, questionId: string) =>
   desktop.get('/forms/jobs/:jobId/:formId/history', { jobId, formId, questionId })
 
+type QuestionRow = Awaited<ReturnType<typeof readQuestions>>['records'][number]
 type Form = Awaited<ReturnType<typeof readForm>>
 type Field = Form['fields'][number]
 type Revision = Awaited<ReturnType<typeof readHistory>>['answers'][number]
@@ -49,12 +53,243 @@ function capturedDate(date: string) {
 export function Forms() {
   const { id, job, picker } = useJob()
   return (
-    <div className="mx-auto max-w-6xl space-y-4 pb-20 md:pb-6">
+    <div className="mx-auto max-w-screen-2xl space-y-4 pb-20 md:pb-6">
       <div className="flex flex-wrap items-center justify-between gap-2 pt-4">
         <h1 className="text-xl font-semibold">{m.nav__forms()}</h1>
         {picker()}
       </div>
+      <QuestionCatalog />
       {job && <JobForms key={id} jobId={id} company={job.company} title={job.title} />}
+    </div>
+  )
+}
+
+function questionRowId(row: QuestionRow) {
+  return row.jobId + ':' + row.fieldId
+}
+
+function QuestionCatalog() {
+  const { data, isPending, isError, isFetching, refetch } = useQuery({
+    queryKey: ['submission-questions'],
+    queryFn: readQuestions,
+    retry: false,
+  })
+  const [picked, setPicked] = useState('')
+  const detail = useRef<HTMLDivElement>(null)
+  const selected = data?.records.find((row) => questionRowId(row) === picked)
+  const hasSelection = Boolean(selected)
+  useEffect(() => {
+    if (hasSelection) detail.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [picked, hasSelection])
+
+  const columns = useMemo<ColumnDef<QuestionRow>[]>(
+    () => [
+      {
+        id: 'title',
+        accessorFn: (row) => row.title,
+        header: m.forms__tableJob(),
+        cell: ({ row: { original: row } }) => (
+          <a
+            className="text-primary underline-offset-2 hover:underline"
+            href={'/app/letters?jobId=' + encodeURIComponent(row.jobId)}
+          >
+            {asI18n(row.title)}
+          </a>
+        ),
+      },
+      { id: 'company', accessorFn: (row) => row.company, header: m.forms__tableCompany() },
+      { id: 'jobId', accessorFn: (row) => row.jobId, header: m.run__jobId() },
+      {
+        id: 'question',
+        accessorFn: (row) => row.question,
+        header: m.forms__question(),
+        cell: ({ row }) => (
+          <CatalogQuestion key={row.original.questionVersion} row={row.original} />
+        ),
+      },
+      {
+        id: 'answer',
+        accessorFn: (row) => (row.answer?.answer ? answerText(row.answer.answer) : ''),
+        header: m.forms__answer(),
+        cell: ({ row: { original: row } }) => (
+          <div className="min-w-36 max-w-md space-y-1">
+            {row.answer?.answer && (
+              <p className="line-clamp-3 whitespace-pre-wrap">{answerText(row.answer.answer)}</p>
+            )}
+            {row.classification === 'blocked' || row.classification === 'sensitive' ? (
+              <p className="text-xs text-muted-foreground">{m.forms__privateShort()}</p>
+            ) : (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setPicked(questionRowId(row))}
+              >
+                {m.forms__editAnswer()}
+              </Button>
+            )}
+          </div>
+        ),
+      },
+      {
+        id: 'state',
+        accessorFn: (row) => (row.answer ? revisionLabel(row.answer.state) : m.forms__noAnswer()),
+        header: m.forms__answerState(),
+      },
+    ],
+    [],
+  )
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{m.forms__catalog()}</CardTitle>
+        <CardDescription>{m.forms__catalogHelp()}</CardDescription>
+      </CardHeader>
+      <CardContent layout="stack">
+        {isPending && <p role="status">{m.job__loading()}</p>}
+        {isError && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isFetching}
+            onClick={() => {
+              void refetch()
+            }}
+          >
+            {m.forms__catalogRetry()}
+          </Button>
+        )}
+        {data && (
+          <DataTable
+            rows={data.records}
+            columns={columns}
+            label={m.forms__catalog()}
+            initialSorting={[{ id: 'title', desc: false }]}
+            getRowId={questionRowId}
+          />
+        )}
+        {selected && (
+          <div className="space-y-2 rounded-md border p-3" ref={detail}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="min-w-0 text-sm font-medium">{asI18n(selected.question)}</h2>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setPicked('')}>
+                {m.job__close()}
+              </Button>
+            </div>
+            <QuestionReview
+              key={questionRowId(selected) + selected.questionVersion}
+              formId={selected.formId}
+              jobId={selected.jobId}
+              field={{
+                fieldId: selected.fieldId,
+                questionId: selected.questionId,
+                questionVersion: selected.questionVersion,
+                label: selected.question,
+                kind: selected.kind,
+                classification: selected.classification,
+                required: selected.required,
+                context: selected.context,
+                options: selected.options,
+              }}
+            />
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
+function CatalogQuestion({ row }: { row: QuestionRow }) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(row.question)
+  const client = useQueryClient()
+  const save = useMutation({
+    mutationFn: (text: string) =>
+      desktop.post('/forms/questions', {
+        questionId: row.questionId,
+        expectedQuestionVersion: row.questionVersion,
+        text,
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['submission-questions'] }),
+        client.invalidateQueries({ queryKey: ['submission-form'] }),
+        client.invalidateQueries({ queryKey: ['submission-answer-history'] }),
+        client.invalidateQueries({ queryKey: ['approved-form-evidence'] }),
+      ])
+      setEditing(false)
+    },
+  })
+  const text = value.trim()
+  const canEdit = row.classification !== 'sensitive' && row.classification !== 'blocked'
+
+  return (
+    <div className="min-w-48 max-w-lg space-y-1">
+      {editing ? (
+        <form
+          className="space-y-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (text && text !== row.question) save.mutate(text)
+          }}
+        >
+          <Textarea
+            aria-label={m.forms__editQuestion()}
+            value={value}
+            maxLength={800}
+            disabled={save.isPending}
+            onChange={(event) => setValue(event.currentTarget.value)}
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="submit"
+              size="sm"
+              disabled={!text || text === row.question || save.isPending}
+            >
+              {m.forms__saveQuestion()}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={save.isPending}
+              onClick={() => setEditing(false)}
+            >
+              {m.forms__cancel()}
+            </Button>
+          </div>
+          {save.isError && (
+            <p role="alert" className="text-xs text-destructive">
+              {m.forms__saveError()}
+            </p>
+          )}
+        </form>
+      ) : (
+        <>
+          <p className="whitespace-pre-wrap">{asI18n(row.question)}</p>
+          {row.observedQuestion !== row.question && (
+            <p className="text-xs text-muted-foreground">
+              {m.forms__originalQuestion({ text: row.observedQuestion })}
+            </p>
+          )}
+          {canEdit && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setValue(row.question)
+                save.reset()
+                setEditing(true)
+              }}
+            >
+              {m.forms__editQuestion()}
+            </Button>
+          )}
+        </>
+      )}
     </div>
   )
 }
@@ -259,6 +494,7 @@ function FormReview({ jobId, formId }: { jobId: string; formId: string }) {
 
 function QuestionReview({ jobId, formId, field }: { jobId: string; formId: string; field: Field }) {
   const [scope, setScope] = useState<Scope>('job')
+  const scopeId = useId()
   const historyKey = ['submission-answer-history', jobId, formId, field.questionId] as const
   const privateField = field.classification === 'sensitive' || field.classification === 'blocked'
   const history = useQuery({
@@ -297,9 +533,9 @@ function QuestionReview({ jobId, formId, field }: { jobId: string; formId: strin
         </div>
       )}
       <div className="space-y-2">
-        <Label htmlFor="submission-scope">{m.forms__scope()}</Label>
+        <Label htmlFor={scopeId}>{m.forms__scope()}</Label>
         <NativeSelect
-          id="submission-scope"
+          id={scopeId}
           disabled={!reusable || history.isFetching}
           value={scope}
           onChange={(event) =>
@@ -379,6 +615,7 @@ function AnswerEditor({
   historyKey: readonly string[]
 }) {
   const client = useQueryClient()
+  const answerId = useId()
   const [draft, setDraft] = useState<Answer>(
     latest?.answer ?? (field.kind === 'multiselect' ? [] : ''),
   )
@@ -398,12 +635,14 @@ function AnswerEditor({
         action,
         answer: action === 'save' ? draft : undefined,
         expectedAnswerId: latest?.answerId,
+        expectedQuestionVersion: field.questionVersion,
       }),
     onSuccess: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: historyKey }),
         client.invalidateQueries({ queryKey: ['submission-form', jobId, formId] }),
         client.invalidateQueries({ queryKey: ['approved-form-evidence'] }),
+        client.invalidateQueries({ queryKey: ['submission-questions'] }),
       ])
     },
   })
@@ -438,11 +677,11 @@ function AnswerEditor({
         </fieldset>
       ) : (
         <>
-          <Label htmlFor="submission-answer">{m.forms__answer()}</Label>
+          <Label htmlFor={answerId}>{m.forms__answer()}</Label>
           {field.options.length > 0 ? (
             <NativeSelect
               className="max-w-80"
-              id="submission-answer"
+              id={answerId}
               value={answerText(draft)}
               disabled={revision.isPending}
               onChange={(event) => setDraft(event.currentTarget.value)}
@@ -456,7 +695,7 @@ function AnswerEditor({
             </NativeSelect>
           ) : (
             <Textarea
-              id="submission-answer"
+              id={answerId}
               value={answerText(draft)}
               maxLength={4000}
               disabled={revision.isPending}

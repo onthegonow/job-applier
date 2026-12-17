@@ -10,11 +10,14 @@ import type {
   FormField,
   FormKind,
   FormSummary,
+  QuestionEditInput,
+  QuestionTableRow,
 } from '../functions/forms/forms.schemas.js'
 import type { GoogleSheetsGateway, SheetUpdate } from './google-sheets.js'
 import {
   digest,
   jobApplierPaths,
+  loadCatalog,
   loadJob,
   lockedApplication,
   pathExists,
@@ -50,10 +53,12 @@ type Occurrence = {
   position: number
   required: boolean
   capturedAt: string
+  observedLabel?: string
 }
 type Question = {
   row: number
   id: string
+  version: string
   label: string
   kind: Kind
   options: string[]
@@ -174,6 +179,27 @@ async function table(
   return rows.slice(1)
 }
 
+const initialQuestionVersion = (id: string) => hash([id, 'initial'])
+
+function occurrenceRecord(raw: string, id: string): { version: string; entries: Occurrence[] } {
+  if (!raw) return { version: initialQuestionVersion(id), entries: [] }
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (Array.isArray(parsed))
+      return { version: initialQuestionVersion(id), entries: parsed as Occurrence[] }
+    const envelope = parsed as { version: string; entries: Occurrence[] } | null
+    if (envelope && identifiers.test(envelope.version) && Array.isArray(envelope.entries))
+      return envelope
+  } catch {
+    // Refuse to overwrite malformed Sheets data with an empty list.
+  }
+  throw new ConflictError('Review the malformed submission form occurrences in the tracker.')
+}
+
+function questionSignature(label: string, kind: Kind, context: string, options: string[]): string {
+  return hash([normalize(label), kind, normalize(context), options.map(normalize).sort()])
+}
+
 async function questions(sheets: GoogleSheetsGateway): Promise<Question[]> {
   const rows = await table(sheets, QuestionsTab, QuestionHeaders)
   const parsed = rows.flatMap<Question>((cells, index) => {
@@ -197,11 +223,13 @@ async function questions(sheets: GoogleSheetsGateway): Promise<Question[]> {
     if (cells.some((cell) => Boolean(sheetText(cell).trim())) && (!id || !identifiers.test(id))) {
       throw new Error('Review the question IDs in the submission sheet before writing.')
     }
+    const details = occurrenceRecord(occurrences, id)
     return id
       ? [
           {
             row: index + 2,
             id,
+            version: details.version,
             label,
             kind: kind as Kind,
             options: jsonArray(options),
@@ -214,7 +242,7 @@ async function questions(sheets: GoogleSheetsGateway): Promise<Question[]> {
             seen: seen ?? '',
             level: classification(label, context ?? '', kind as Kind),
             context: context ?? '',
-            occurrences: jsonArray(occurrences),
+            occurrences: details.entries,
             history: jsonArray(revisions),
           },
         ]
@@ -240,7 +268,7 @@ function questionUpdate(q: Question): SheetUpdate {
       'Review the restricted answer history in the tracker before writing this question.',
     )
   }
-  const reusable = latest(q.history, q.id, 'global', '')
+  const reusable = currentAnswer(q, 'global', '')
   q.reusable =
     q.level === 'professional' &&
     reusable?.state === 'approved' &&
@@ -250,7 +278,7 @@ function questionUpdate(q: Question): SheetUpdate {
         : reusable.answer
       : ''
   const revisions = JSON.stringify(q.history)
-  const occurrences = JSON.stringify(q.occurrences)
+  const occurrences = JSON.stringify({ version: q.version, entries: q.occurrences })
   if (
     [
       revisions,
@@ -334,12 +362,7 @@ export async function captureSubmissionForm(
     const label = redacted(field.label) || `Unlabeled ${field.kind} field ${position + 1}`
     const context = redacted(field.context ?? '')
     const options = unique((field.options ?? []).map(redacted).filter(Boolean))
-    const id = hash([
-      normalize(label),
-      field.kind,
-      normalize(context),
-      options.map(normalize).sort(),
-    ])
+    const id = questionSignature(label, field.kind, context, options)
     const level = classification(label, context, field.kind)
     return { label, context, options, kind: field.kind, required: field.required, id, level }
   })
@@ -348,6 +371,14 @@ export async function captureSubmissionForm(
   return lockedApplication(join(paths.local, 'submission-forms'), async () => {
     const all = await questions(sheets)
     const byId = new Map(all.map((q) => [q.id, q]))
+    const aliases = new Map(
+      all.flatMap((q) =>
+        [
+          q.label,
+          ...q.occurrences.flatMap((item) => (item.observedLabel ? [item.observedLabel] : [])),
+        ].map((label) => [questionSignature(label, q.kind, q.context, q.options), q] as const),
+      ),
+    )
     let nextRow = all.reduce((last, q) => Math.max(last, q.row + 1), 2)
     const now = new Date().toISOString()
     const changed = new Set<Question>()
@@ -355,10 +386,11 @@ export async function captureSubmissionForm(
       q.occurrences.some((item) => item.formId === formId && item.jobId === data.jobId),
     )
     fields.forEach((field, position) => {
-      let q = byId.get(field.id)
+      let q = byId.get(field.id) ?? aliases.get(field.id)
       if (!q) {
         q = {
           ...field,
+          version: initialQuestionVersion(field.id),
           row: nextRow++,
           jobs: [],
           forms: [],
@@ -390,6 +422,7 @@ export async function captureSubmissionForm(
           position,
           required: field.required,
           capturedAt: now,
+          observedLabel: field.label,
         })
       }
       q.seen = now
@@ -451,6 +484,15 @@ function latest(
     .sort((a, b) => b.revision - a.revision)[0]
 }
 
+function currentAnswer(q: Question, scope: Revision['scope'], jobId: string): Revision | undefined {
+  return latest(
+    q.history.filter((row) => (row.questionVersion ?? initialQuestionVersion(q.id)) === q.version),
+    q.id,
+    scope,
+    jobId,
+  )
+}
+
 function safeAnswerValue(value: unknown, level: Level): boolean {
   return (
     typeof value === 'string' &&
@@ -466,10 +508,10 @@ function usableAnswer(answer: unknown, level: Level): answer is NonNullable<Revi
   return values.length > 0 && values.every((value) => safeAnswerValue(value, level))
 }
 
-function suggestion(q: Question, values: Revision[], jobId: string) {
+function suggestion(q: Question, jobId: string) {
   if (['blocked', 'sensitive'].includes(q.level)) return undefined
-  const local = latest(values, q.id, 'job', jobId)
-  const match = local ?? latest(values, q.id, 'global', jobId)
+  const local = currentAnswer(q, 'job', jobId)
+  const match = local ?? currentAnswer(q, 'global', jobId)
   if (match?.state !== 'approved' || !usableAnswer(match.answer, q.level)) return undefined
   return {
     answerId: match.answerId,
@@ -494,18 +536,25 @@ export async function getSubmissionForm(
   const fields = entries.map(({ q, entry }) => ({
     fieldId: hash([formId, entry.position]),
     questionId: q.id,
+    questionVersion: q.version,
     label: q.label,
     kind: q.kind,
     classification: q.level,
     required: entry.required,
     context: q.context,
     options: q.options,
-    suggestion: suggestion(q, q.history, jobId),
+    suggestion: suggestion(q, jobId),
   }))
   const file = archiveFile(formId, paths)
   const html = pathExists(file)
     ? readPrivate(file).toString('utf8')
-    : inertHtml(fields, record.formUrl)
+    : inertHtml(
+        fields.map((field, index) => ({
+          ...field,
+          label: entries[index].entry.observedLabel ?? field.label,
+        })),
+        record.formUrl,
+      )
   return { ...record, fields, html }
 }
 
@@ -539,7 +588,17 @@ export async function reviseSubmissionAnswer(
       throw new Error('Handle this field in the employer form. Its answer is private.')
     if (data.scope === 'global' && q.level === 'job-specific')
       throw new Error('This answer requires per-job review.')
-    const last = latest(q.history, q.id, data.scope, data.jobId)
+    if (
+      data.expectedQuestionVersion === undefined
+        ? q.version !== initialQuestionVersion(q.id)
+        : data.expectedQuestionVersion !== q.version
+    ) {
+      throw new ConflictError(
+        'Question changed. Refresh its wording before saving or approving an answer.',
+      )
+    }
+    const previous = latest(q.history, q.id, data.scope, data.jobId)
+    const last = currentAnswer(q, data.scope, data.jobId)
     if (data.expectedAnswerId !== last?.answerId)
       throw new ConflictError('Answer changed. Refresh its history before editing.')
     const state =
@@ -565,7 +624,7 @@ export async function reviseSubmissionAnswer(
     }
     if (last?.state === state && JSON.stringify(last.answer) === JSON.stringify(answer)) return last
 
-    const revision = (last?.revision ?? 0) + 1
+    const revision = (previous?.revision ?? 0) + 1
     const answerId = hash([
       q.id,
       data.scope,
@@ -578,6 +637,8 @@ export async function reviseSubmissionAnswer(
     const result: Revision = {
       answerId,
       questionId: q.id,
+      questionVersion: q.version,
+      questionText: q.label,
       scope: data.scope,
       sourceJobId: data.jobId,
       state,
@@ -592,7 +653,7 @@ export async function reviseSubmissionAnswer(
     } else if (!q.reusable) {
       q.answerStatus = state + ' (' + data.scope + ')'
     }
-    q.history.push({ ...result, formId: data.formId, previousAnswerId: last?.answerId })
+    q.history.push({ ...result, formId: data.formId, previousAnswerId: previous?.answerId })
     await sheets.write([questionUpdate(q)])
     return result
   })
@@ -603,9 +664,134 @@ export async function listApprovedFormEvidence(sheets: GoogleSheetsGateway) {
   return all
     .filter((q) => q.level === 'professional')
     .flatMap((q) => {
-      const row = latest(q.history, q.id, 'global', '')
+      const row = currentAnswer(q, 'global', '')
       return row?.state === 'approved' && usableAnswer(row.answer, q.level)
         ? [{ questionId: q.id, answerId: row.answerId, question: q.label, answer: row.answer }]
         : []
     })
+}
+
+export async function listSubmissionQuestionTable(
+  sheets: GoogleSheetsGateway,
+  jobId?: string,
+  paths = jobApplierPaths(),
+): Promise<z.infer<typeof QuestionTableRow>[]> {
+  const all = await questions(sheets)
+  const jobs = loadCatalog(paths)
+  return all
+    .flatMap((q) =>
+      q.occurrences
+        .filter((entry) => !jobId || entry.jobId === jobId)
+        .map((entry) => {
+          const job = jobs[entry.jobId]
+          const latestAnswer =
+            currentAnswer(q, 'job', entry.jobId) ?? currentAnswer(q, 'global', entry.jobId)
+          const answer =
+            latestAnswer &&
+            !['blocked', 'sensitive'].includes(q.level) &&
+            (latestAnswer.answer === null || usableAnswer(latestAnswer.answer, q.level))
+              ? latestAnswer
+              : undefined
+          return {
+            questionId: q.id,
+            questionVersion: q.version,
+            question: q.label,
+            observedQuestion: entry.observedLabel ?? q.label,
+            jobId: entry.jobId,
+            title: job?.title ?? '',
+            company: job?.company ?? '',
+            formId: entry.formId,
+            fieldId: hash([entry.formId, entry.position]),
+            formUrl: q.urls[q.forms.indexOf(entry.formId)] ?? '',
+            kind: q.kind,
+            classification: q.level,
+            context: q.context,
+            required: entry.required,
+            options: q.options,
+            answer,
+          }
+        }),
+    )
+    .sort(
+      (a, b) =>
+        a.title.localeCompare(b.title) ||
+        a.company.localeCompare(b.company) ||
+        a.jobId.localeCompare(b.jobId) ||
+        a.question.localeCompare(b.question),
+    )
+}
+
+export async function editSubmissionQuestion(
+  sheets: GoogleSheetsGateway,
+  data: z.infer<typeof QuestionEditInput>,
+  paths = jobApplierPaths(),
+) {
+  return lockedApplication(join(paths.local, 'submission-forms'), async () => {
+    const all = await questions(sheets)
+    const q = all.find((row) => row.id === data.questionId)
+    if (!q) throw new NotFoundError('Question is absent from the application catalog.')
+    if (q.version !== data.expectedQuestionVersion)
+      throw new ConflictError('Question changed. Refresh its wording before editing.')
+    const label = redacted(data.text)
+    if (!label || label !== clear(data.text))
+      throw new BadRequestError('Remove identifying data and enter the question wording.')
+    if (q.label === label)
+      return {
+        questionId: q.id,
+        questionVersion: q.version,
+        question: q.label,
+        invalidatedAnswers: 0,
+      }
+    const signature = questionSignature(label, q.kind, q.context, q.options)
+    if (
+      all.some(
+        (row) =>
+          row.id !== q.id &&
+          (row.id === signature ||
+            [row.label, ...row.occurrences.map((entry) => entry.observedLabel ?? row.label)].some(
+              (observed) =>
+                questionSignature(observed, row.kind, row.context, row.options) === signature,
+            )),
+      )
+    ) {
+      throw new ConflictError('The edited wording would duplicate another catalog question.')
+    }
+    const level = classification(label, q.context, q.kind)
+    if (
+      ['blocked', 'sensitive'].includes(level) &&
+      level !== q.level &&
+      q.history.some((item) => item.answer !== null)
+    ) {
+      throw new BadRequestError(
+        'A question with answer history cannot be changed into a sensitive field.',
+      )
+    }
+    const applicable = new Set(
+      q.history
+        .filter((item) => item.scope === 'job' && item.sourceJobId)
+        .map((item) => item.sourceJobId!),
+    )
+    const invalidatedAnswers = [
+      currentAnswer(q, 'global', ''),
+      ...[...applicable].map((job) => currentAnswer(q, 'job', job)),
+    ].filter((item) => item?.state === 'approved').length
+    const oldLabel = q.label
+    const oldVersion = q.version
+    q.occurrences = q.occurrences.map((entry) => ({
+      ...entry,
+      observedLabel: entry.observedLabel ?? oldLabel,
+    }))
+    q.history = q.history.map((item) => ({
+      ...item,
+      questionVersion: item.questionVersion ?? oldVersion,
+      questionText: item.questionText ?? oldLabel,
+    }))
+    q.label = label
+    q.version = hash([oldVersion, label])
+    q.level = level
+    q.answerStatus = invalidatedAnswers ? 'needs-review' : ''
+    q.reusable = ''
+    await sheets.write([questionUpdate(q)])
+    return { questionId: q.id, questionVersion: q.version, question: q.label, invalidatedAnswers }
+  })
 }

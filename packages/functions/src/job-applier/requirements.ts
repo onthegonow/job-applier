@@ -15,24 +15,12 @@ import {
   lockedApplication,
 } from './storage.js'
 import {
+  Extraction,
   RequirementImportance,
   RequirementKind,
   type JobRequirements,
 } from './requirement.schemas.js'
 
-const Extraction = z.object({
-  requirements: z
-    .array(
-      z.object({
-        text: z.string().trim().min(4).max(400),
-        quote: z.string().trim().min(4).max(1800),
-        importance: RequirementImportance,
-        kind: RequirementKind,
-        existingId: z.string().nullable().optional(),
-      }),
-    )
-    .max(100),
-})
 const ChatResponse = z.object({
   choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1),
 })
@@ -284,8 +272,10 @@ export async function analyzeJobRequirements(
   jobId: string,
   extractor?: RequirementExtractor,
   paths = jobApplierPaths(),
+  options?: { selection?: GoogleSheetsGateway | 'manual' },
 ) {
-  await assertSelectedInTracker(sheets, jobId)
+  const selection = options?.selection ?? sheets
+  if (selection !== 'manual') await assertSelectedInTracker(selection, jobId)
   const snapshot = postingSnapshot(jobId, paths)
   const existing = await readCatalog(sheets)
   const current = forJob(existing, jobId, snapshot.sourceHash)
@@ -380,7 +370,7 @@ export async function analyzeJobRequirements(
   return lockedApplication(join(paths.local, 'sheet-writes'), async () => {
     if (postingSnapshot(jobId, paths).sourceHash !== snapshot.sourceHash)
       throw new Error('The saved posting changed. Retry extraction using the current version.')
-    await assertSelectedInTracker(sheets, jobId)
+    if (selection !== 'manual') await assertSelectedInTracker(selection, jobId)
     const latest = await readCatalog(sheets)
     const saved = forJob(latest, jobId, snapshot.sourceHash)
     if (saved.status === 'ready')
@@ -412,7 +402,7 @@ export async function analyzeJobRequirements(
     const result = await getReviewedRequirements(sheets, jobId, paths)
     if (result.status !== 'ready')
       throw new Error(
-        'Google Sheets did not return the written requirements. Retry after checking the tracker.',
+        'The catalog did not return the written requirements. Retry after checking the tracker.',
       )
     return {
       status: 'ready' as const,
@@ -420,4 +410,36 @@ export async function analyzeJobRequirements(
       count: result.requirements.length,
     }
   })
+}
+
+export async function extractionContext(
+  catalog: GoogleSheetsGateway,
+  jobId: string,
+  paths = jobApplierPaths(),
+) {
+  const { sourceHash, text } = postingSnapshot(jobId, paths)
+  const rows = await readCatalog(catalog)
+  return {
+    jobId,
+    sourceHash,
+    posting: text,
+    catalog: shortlist(text, rows).map(({ id, text }) => ({ id, text })),
+    status: forJob(rows, jobId, sourceHash).status,
+  }
+}
+export async function acceptExtraction(
+  catalog: GoogleSheetsGateway,
+  data: z.infer<typeof import('./requirement.schemas.js').ExtractionRequest>,
+  paths = jobApplierPaths(),
+) {
+  const { jobId, sourceHash, checkedJobId, extraction } = data
+  if (jobId !== checkedJobId || postingSnapshot(jobId, paths).sourceHash !== sourceHash)
+    throw Error('Recheck the selected posting and its version.')
+  return analyzeJobRequirements(
+    catalog,
+    jobId,
+    { model: 'codex', extract: async () => extraction },
+    paths,
+    { selection: 'manual' },
+  )
 }

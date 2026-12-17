@@ -66,6 +66,8 @@ export const AnswerRevision = z.object({
   scope: AnswerScope,
   formId: FormId.optional(),
   previousAnswerId: FormId.optional(),
+  questionVersion: FormId.optional(),
+  questionText: z.string().optional(),
   answer: EditableAnswer.nullable(),
   sourceJobId: z.string().nullable(),
   changedAt: z.string(),
@@ -82,6 +84,7 @@ export const FormField = z.object({
   fieldId: FormId,
   questionId: FormId,
   label: z.string(),
+  questionVersion: FormId,
   kind: FormKind,
   classification: Classification,
   required: z.boolean(),
@@ -96,6 +99,7 @@ export const AnswerInput = FormRef.extend({
   scope: AnswerScope,
   answer: EditableAnswer.optional(),
   expectedAnswerId: FormId.optional(),
+  expectedQuestionVersion: FormId.optional(),
 })
 export const HistoryInput = FormRef.extend({ questionId: FormId })
 export const HistoryOutput = z.object({ answers: z.array(AnswerRevision) })
@@ -108,4 +112,36 @@ export const EvidenceOutput = z.object({
       answer: EditableAnswer,
     }),
   ),
+})
+
+export const QuestionTableInput = z.object({ jobId: JobId.optional() })
+export const QuestionTableRow = z.object({
+  questionId: FormId,
+  questionVersion: FormId,
+  question: z.string(),
+  observedQuestion: z.string(),
+  jobId: JobId,
+  title: z.string(),
+  company: z.string(),
+  formId: FormId,
+  fieldId: FormId,
+  formUrl: z.string(),
+  kind: FormKind,
+  classification: Classification,
+  context: z.string(),
+  required: z.boolean(),
+  options: z.array(z.string()),
+  answer: AnswerRevision.optional(),
+})
+export const QuestionTableOutput = z.object({ records: z.array(QuestionTableRow) })
+export const QuestionEditInput = z.object({
+  questionId: FormId,
+  expectedQuestionVersion: FormId,
+  text: z.string().trim().min(1).max(800),
+})
+export const QuestionEditOutput = z.object({
+  questionId: FormId,
+  questionVersion: FormId,
+  question: z.string(),
+  invalidatedAnswers: z.number(),
 })

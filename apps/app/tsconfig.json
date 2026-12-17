@@ -16,6 +16,7 @@
     "checkJs": false,
     "types": ["vite/client", "node"],
     "paths": {
+      "#job-db/*.js": ["../../.pikku/db/*.ts"],
       "@/*": ["./src/*"],
       "#pikku/*.js": ["../../packages/functions/.pikku/*.ts"],
       "#pikku/*": ["../../packages/functions/.pikku/*/index.ts"],

@@ -1,6 +1,6 @@
-import { useDisplay, readSheet } from './SheetReview'
+import { DataTable } from '@/components/DataTable'
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { desktop } from '@/lib/desktop'
@@ -71,18 +71,13 @@ export function useRequirements(jobId: string) {
     enabled: !!jobId,
     queryFn: () => desktop.post('/editor/getJobArchive', { id: jobId }),
   })
-  const display = useDisplay(jobId)
-  const live = useQuery({
+  const sheet = useQuery({
     queryKey: ['requirements', jobId],
     enabled: !!jobId,
     retry: false,
     gcTime: 0,
-    queryFn: () => readSheet(jobId),
+    queryFn: () => desktop.get('/job-applier/requirements/:jobId', { jobId }),
   })
-  const sheet = {
-    data: live.data?.status === 'ready' ? live.data : display,
-    isPending: live.isPending,
-  }
   const fromSheet = sheet.data?.status === 'ready'
   const items = useMemo<Requirement[]>(() => {
     if (!archive.data) return []
@@ -92,13 +87,15 @@ export function useRequirements(jobId: string) {
     if (!article) return []
     const lines = coverage.collect(article)
     if (sheet.data?.status === 'ready')
-      return sheet.data.requirements.map((row, i) => ({
-        text: row.text,
-        quote: row.quote,
-        number: i + 1,
-        group: row.importance === 'preferred' ? 'preferred' : 'core',
-        nodes: [],
-      }))
+      return Array.from(new Map(sheet.data.requirements.map((row) => [row.id, row])).values()).map(
+        (row, i) => ({
+          text: row.text,
+          quote: row.quote,
+          number: i + 1,
+          group: row.importance === 'preferred' ? 'preferred' : 'core',
+          nodes: [],
+        }),
+      )
     return coverage.extract(lines).map((item) => ({ ...item, quote: item.text }))
   }, [archive.data, sheet.data])
   return { archive, items, fromSheet, loading: sheet.isPending || archive.isPending }
@@ -157,75 +154,189 @@ export function Summary({
 }
 export function Review({ rows, onSelect }: { rows: Finding[]; onSelect?: (n: number) => void }) {
   return (
-    <div className="max-h-80 divide-y overflow-auto text-sm">
-      {rows.map((row) => (
-        <div key={row.number} className="flex items-start gap-2 py-2">
-          {onSelect ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              aria-label={m.job__reviewDetails({ number: row.number })}
-              onClick={() => onSelect(row.number)}
-            >
-              {m.job__rownum({ number: row.number })}
-            </Button>
-          ) : (
-            <span>{row.number}</span>
-          )}
-          <div className="grow">
-            <p>{row.text}</p>
-            {row.quote !== row.text && (
-              <blockquote className="text-xs text-muted-foreground">{row.quote}</blockquote>
-            )}
-            {row.refs.map((r) => (
-              <p className="mt-1 text-xs text-muted-foreground" key={r.start}>
-                {r.quote}
-              </p>
-            ))}
-          </div>
-          <span className="text-xs">{m[`job__${row.status}`]()}</span>
-        </div>
-      ))}
+    <div className="max-h-96 overflow-auto text-sm">
+      <DataTable
+        rows={rows}
+        label={m.job__matrix()}
+        columns={[
+          {
+            accessorKey: 'number',
+            header: m.job__item(),
+            cell: ({ row: { original: r } }) =>
+              onSelect ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={m.job__reviewDetails({ number: r.number })}
+                  onClick={() => onSelect(r.number)}
+                >
+                  {m.job__rownum({ number: r.number })}
+                </Button>
+              ) : (
+                r.number
+              ),
+          },
+          {
+            id: 'requirement',
+            header: m.job__requirement(),
+            accessorFn: (r) =>
+              [r.text, r.quote, r.reason, ...r.refs.map((ref) => ref.quote)].join(' '),
+            cell: ({ row: { original: r } }) => (
+              <div className="min-w-40 space-y-1">
+                <p>{r.text}</p>
+                {r.text !== r.quote && (
+                  <blockquote className="text-xs text-muted-foreground">{r.quote}</blockquote>
+                )}
+                {r.refs.map((ref) => (
+                  <p key={ref.start} className="text-xs text-muted-foreground">
+                    {ref.quote}
+                  </p>
+                ))}
+                <p className="text-xs text-muted-foreground">{r.reason}</p>
+              </div>
+            ),
+          },
+          { id: 'status', header: m.job__level(), accessorFn: (r) => m[`job__${r.status}`]() },
+        ]}
+      />
     </div>
   )
 }
+
+type DocumentKind = 'us' | 'eu' | 'letter'
+export function useAssessment(
+  jobId: string,
+  document: DocumentKind,
+  text: string,
+  items: Requirement[],
+  busy: boolean,
+) {
+  const client = useQueryClient()
+  const key = ['assessment', jobId, document]
+  const query = useQuery({
+    queryKey: key,
+    enabled: !!jobId,
+    retry: false,
+    queryFn: () => desktop.post('/editor/assessment/read', { jobId, document }),
+    refetchInterval: (state) => (state.state.data?.review?.pending ? 4000 : false),
+  })
+  const criteria = items.map(({ text, quote, group }) => ({ text, quote, group }))
+  const request = useMutation({
+    mutationFn: () =>
+      desktop.post('/editor/assessment/request', { jobId, document, text, criteria }),
+    onSuccess: (result) => client.setQueryData(key, result),
+  })
+  const review = query.data?.review
+  // Keep the initial estimate fixed through autosaves. An explicit request creates
+  // a new, revision-bound model review. Old offsets are never used on changed text.
+  const [initial, remember] = useState('')
+  if (!initial && text) remember(text)
+  const sameCriteria =
+    review &&
+    review.criteria.length === items.length &&
+    review.criteria.every(
+      (c, i) =>
+        c.quote === items[i]?.quote && c.text === items[i]?.text && c.group === items[i]?.group,
+    )
+  const model = !!review && !review.pending && sameCriteria
+  const previous = model ? review.text : initial
+  const stale = review ? review.text !== text || !sameCriteria : initial !== text
+  const rows = useMemo<Finding[]>(() => {
+    if (model && review)
+      return items.map((item, i) => {
+        const finding = review.findings[i]
+        return {
+          ...item,
+          status: finding.status,
+          reason: finding.reason,
+          refs: finding.quotes
+            .map((quote) => {
+              const start = review.text.indexOf(quote)
+              return { start, end: start + quote.length, quote }
+            })
+            .filter((ref) => ref.start >= 0),
+        }
+      })
+    if (!initial) return []
+    const narrative =
+      document === 'letter'
+        ? initial
+        : initial
+            .split('\n')
+            .map((line) =>
+              /^\s*(led|built|managed|created|coached|delivered|sold|launched|grew|took|defined|mentored|trained|shipped|designed|developed|implemented|reduced|owned|drove|increased)\b/i.test(
+                line,
+              )
+                ? 'I ' + line
+                : line,
+            )
+            .join('\n')
+    return evaluate(items, narrative).map((row) => ({
+      ...row,
+      refs: row.refs.map((ref) => ({
+        ...ref,
+        quote: initial.includes(ref.quote) ? ref.quote : ref.quote.replace(/^I /, ''),
+      })),
+    }))
+  }, [document, initial, items, model, review])
+  const controls = (
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={
+          !jobId ||
+          !text.trim() ||
+          !items.length ||
+          busy ||
+          request.isPending ||
+          (review?.pending && !stale)
+        }
+        onClick={() => request.mutate()}
+      >
+        {m.job__recalculate()}
+      </Button>
+      <span role="status">
+        {request.isError || query.isError
+          ? m.job__recalcFailed()
+          : stale
+            ? m.job__lastScore()
+            : review?.pending
+              ? m.job__pending()
+              : model
+                ? m.job__llm()
+                : m.job__estimate()}
+      </span>
+    </div>
+  )
+  return {
+    rows: previous !== text && stale ? rows.map((r) => ({ ...r, refs: [] })) : rows,
+    controls,
+  }
+}
+
 export function ResumeChecklist({
   items,
   text,
   fromSheet,
+  jobId,
+  region,
+  busy,
 }: {
   items: Requirement[]
   text: string
   fromSheet: boolean
+  jobId: string
+  region: 'us' | 'eu'
+  busy: boolean
 }) {
   const [show, set] = useState(false)
-  const rows = useMemo(
-    () =>
-      evaluate(
-        items,
-        text
-          .split('\n')
-          .map((line) =>
-            /^\s*(led|built|managed|created|coached|delivered|sold|launched|grew|took|defined|mentored|trained|shipped|designed|developed|implemented|reduced|owned|drove|increased)\b/i.test(
-              line,
-            )
-              ? 'I ' + line
-              : line,
-          )
-          .join('\n'),
-      ).map((row) => ({
-        ...row,
-        refs: row.refs.map((ref) => ({
-          ...ref,
-          quote: text.includes(ref.quote) ? ref.quote : ref.quote.replace(/^I /, ''),
-        })),
-      })),
-    [items, text],
-  )
+  const { rows, controls } = useAssessment(jobId, region, text, items, busy)
   if (!rows.length) return null
   return (
     <div className="mb-2 rounded-lg border bg-background p-3">
       <Summary rows={rows} fromSheet={fromSheet} review={show} toggle={() => set(!show)} />
+      {controls}
       {show && <Review rows={rows} />}
     </div>
   )

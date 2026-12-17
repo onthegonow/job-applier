@@ -14,7 +14,7 @@ type Region = 'eu' | 'us'
 const labels = () => ({ us: m.job__us(), eu: m.job__eu(), original: m.job__original() })
 export function HomePage() {
   const { id, picker } = useJob()
-  const { archive, items, fromSheet } = useRequirements(id)
+  const { items, fromSheet } = useRequirements(id)
   const [texts, setTexts] = useState({ us: '', eu: '' })
   const { data, error, refetch } = useQuery({
     queryKey: ['comparison'],
@@ -68,7 +68,7 @@ export function HomePage() {
           ))}
         </NativeSelect>
       </div>
-      {id && <SheetReview key={id} jobId={id} html={archive.data?.html} />}
+      {id && <SheetReview />}
       <div className={pair.mode === 'both' ? 'grid gap-5 md:grid-cols-2' : 'mx-auto max-w-4xl'}>
         {(['left', 'right'] as const).map((side) => {
           const region = pair[side]
@@ -97,7 +97,15 @@ export function HomePage() {
                 </span>
               </div>
               {region !== 'original' && (
-                <ResumeChecklist items={items} text={texts[region]} fromSheet={fromSheet} />
+                <ResumeChecklist
+                  key={id}
+                  region={region}
+                  jobId={id}
+                  busy={busy}
+                  items={items}
+                  text={texts[region]}
+                  fromSheet={fromSheet}
+                />
               )}
               {region === 'original' ? (
                 <Original />

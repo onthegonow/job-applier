@@ -2,6 +2,8 @@ import { wireHTTP } from '#pikku/http'
 import {
   captureLocalSubmissionForm,
   editLocalSubmissionAnswer,
+  editLocalSubmissionQuestion,
+  listLocalSubmissionQuestions,
   getLocalSubmissionForm,
   listLocalApprovedAnswerEvidence,
   listLocalSubmissionAnswerHistory,
@@ -48,6 +50,21 @@ wireHTTP({
   method: 'get',
   route: '/forms/evidence',
   func: listLocalApprovedAnswerEvidence,
+  auth: false,
+  middleware: [localOperator],
+})
+
+wireHTTP({
+  method: 'get',
+  route: '/forms/questions',
+  func: listLocalSubmissionQuestions,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/forms/questions',
+  func: editLocalSubmissionQuestion,
   auth: false,
   middleware: [localOperator],
 })

@@ -10,7 +10,7 @@ import { desktop, usePendingEdit } from '@/lib/desktop'
 import {
   useJob,
   useRequirements,
-  evaluate,
+  useAssessment,
   Review,
   Summary,
   type Finding,
@@ -92,9 +92,10 @@ function Letter({
     }, 550)
     return () => clearTimeout(timeout)
   }, [dirty, working, draft, text, id, failure])
+  const assessment = useAssessment(id, 'letter', text, items, dirty || working)
   const rows = useMemo(
     () =>
-      evaluate(items, text).map((row) => {
+      assessment.rows.map((row) => {
         const correction = manual[row.text]
         if (!correction || (!text.split('\n').includes(correction.context) && correction.quote))
           return row
@@ -109,7 +110,7 @@ function Letter({
             : [],
         }
       }),
-    [items, text, manual],
+    [assessment.rows, text, manual],
   )
   const selected = rows.find((row) => row.number === active)
   const [missing, markMissing] = useState(false)
@@ -297,7 +298,7 @@ function Letter({
         {draft && (
           <>
             <div className="space-y-3 rounded-lg border bg-background p-4">
-              <SheetReview jobId={id} html={archive.data?.html} />
+              <SheetReview />
               <Summary
                 rows={rows}
                 fromSheet={fromSheet}
@@ -307,6 +308,7 @@ function Letter({
                   focus(0)
                 }}
               />
+              {assessment.controls}
               {review && (
                 <>
                   <p className="text-xs text-muted-foreground">{m.job__how()}</p>

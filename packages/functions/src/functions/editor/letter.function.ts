@@ -32,7 +32,11 @@ export const editCoverLetter = pikkuSessionlessFunc({
   auth: false,
   input: LetterCommand,
   output: LetterDraft,
-  func: async (_, { id, action, ...data }) => letters(action, id, data),
+  func: async ({ catalogSheets }, { id, action, ...data }) => {
+    const saved = await letters(action, id, data)
+    if (action === 'save' || action === 'generate') await catalogSheets.requestSync()
+    return saved
+  },
 })
 export const printCoverLetter = pikkuSessionlessFunc({
   description: 'Preview in memory or export the selected one-page cover letter.',

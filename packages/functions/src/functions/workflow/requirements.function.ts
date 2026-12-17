@@ -3,6 +3,7 @@ import { requireGoogleSheets, listSelectedTrackerJobs } from '../../job-applier/
 import { analyzeJobRequirements, getReviewedRequirements } from '../../job-applier/requirements.js'
 import {
   AnalyzeJobInput,
+  ReviewJobRequirementInput,
   JobRequirements,
   RequirementCheckpoint,
   SelectedJobsInput,
@@ -10,21 +11,29 @@ import {
 } from '../../job-applier/requirement.schemas.js'
 
 export const reviewJobRequirements = pikkuSessionlessFunc({
-  description: 'Read the selected posting and update its requirement evidence in Google Sheets.',
-  input: AnalyzeJobInput,
+  description:
+    'Read the selected posting and update its requirement evidence in the local catalog.',
+  input: ReviewJobRequirementInput,
   output: RequirementCheckpoint,
-  func: async ({ googleSheets, requirementsModel }, { jobId }) => {
-    if (!googleSheets) return { status: 'needs-configuration' as const, count: 0 }
-    return analyzeJobRequirements(googleSheets, jobId, requirementsModel)
+  func: async ({ catalogSheets, googleSheets, requirementsModel }, { jobId, source }) => {
+    if (source === 'tracker' && !googleSheets)
+      throw new Error('Verify the selected tracker row through Codex before starting locally.')
+    const result = await analyzeJobRequirements(
+      catalogSheets,
+      jobId,
+      requirementsModel,
+      undefined,
+      { selection: source === 'tracker' ? googleSheets : 'manual' },
+    )
+    return result
   },
 })
 
 export const getJobRequirements = pikkuSessionlessFunc({
-  description: 'Read the selected posting’s exact requirement evidence from Google Sheets.',
+  description: 'Read the selected posting’s exact requirement evidence from the local catalog.',
   input: AnalyzeJobInput,
   output: JobRequirements,
-  func: async ({ googleSheets }, { jobId }) =>
-    getReviewedRequirements(requireGoogleSheets(googleSheets), jobId),
+  func: async ({ catalogSheets }, { jobId }) => getReviewedRequirements(catalogSheets, jobId),
 })
 
 export const listSelectedApplications = pikkuSessionlessFunc({

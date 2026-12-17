@@ -1,3 +1,5 @@
+import type { LocalSheetStore } from './job-applier/local-sheet-store.js'
+import type { SheetSyncTickets } from './job-applier/sheet-sync-runtime.js'
 import type { GoogleSheetsGateway } from './job-applier/google-sheets.js'
 import type { RequirementExtractor } from './job-applier/requirements.js'
 import type {
@@ -9,7 +11,7 @@ import type {
 import type { AuditLog, ContentService, EmailService } from '@pikku/core/services'
 import type { AnalyticsLog } from '#pikku/analytics'
 import type { Kysely } from 'kysely'
-import type { DB } from '#pikku/db/schema.gen.js'
+import type { DB } from '#job-db/schema.gen.js'
 import type { TypedSecretService } from '#pikku/secrets/pikku-secrets.gen.js'
 import type { TypedVariablesService } from '#pikku/variables/pikku-variables.gen.js'
 import type { auth } from './auth.js'
@@ -29,6 +31,8 @@ export interface SingletonServices extends CoreSingletonServices<Config> {
   secrets: TypedSecretService
   kysely: Kysely<DB>
   googleSheets?: GoogleSheetsGateway
+  catalogSheets: LocalSheetStore
+  catalogSyncTickets: SheetSyncTickets
   requirementsModel?: RequirementExtractor
   // Lazy Better Auth factory, injected by the generated pikkuServices wrapper.
   // MUST be the factory shape `() => Promise<AuthInstance>` to satisfy

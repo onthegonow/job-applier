@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Archive, ArrowUpRight, FileCheck2, RefreshCw } from 'lucide-react'
+import { Archive, ArrowUpRight, Copy, FileCheck2, RefreshCw } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@project/blocks/ui/card'
 import { Input } from '@project/blocks/ui/input'
+import { Textarea } from '@project/blocks/ui/textarea'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { asI18n, m } from '@/i18n/messages'
@@ -20,13 +21,18 @@ const activeStatuses = new Set([
   'suspended',
 ])
 const readRun = (runId: string) => desktop.get('/job-applier/runs/:runId', { runId })
+const readSheetSync = () => desktop.get('/job-applier/sheet-sync', {})
+const syncSheets = () => desktop.post('/job-applier/sheet-sync', {})
 const loadCheckedPostings = () => desktop.get('/job-applier/selected', {})
 const loadRequirements = (jobId: string) =>
   desktop.get('/job-applier/requirements/:jobId', { jobId })
 const createIntake = () => desktop.post('/scout/intakes', {})
 const startDiscovery = (batchId: string) => desktop.post('/job-applier/runs/discovery', { batchId })
-const startApplication = (payload: { jobId: string; region?: 'EU' | 'US' }) =>
-  desktop.post('/job-applier/runs/application', payload)
+const startApplication = (payload: {
+  jobId: string
+  region?: 'EU' | 'US'
+  source: 'tracker' | 'manual'
+}) => desktop.post('/job-applier/runs/application', payload)
 const decideReview = (payload: { runId: string; approve: boolean; resumeSha256: string }) =>
   desktop.post('/job-applier/runs/:runId/review', payload)
 
@@ -96,6 +102,7 @@ export function Workflows() {
         <DiscoveryCard onStart={selectRun} />
         <ApplicationCard onStart={selectRun} />
       </div>
+      <SheetSyncCard />
       <Card>
         <CardHeader>
           <CardTitle>{m.run__timeline()}</CardTitle>
@@ -128,6 +135,94 @@ export function Workflows() {
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+function SheetSyncCard() {
+  const [copied, setCopied] = useState(false)
+  const status = useQuery({ queryKey: ['sheet-sync'], queryFn: readSheetSync, retry: false })
+  const sync = useMutation({ mutationFn: syncSheets, onSuccess: () => status.refetch() })
+  const data = status.data
+  const prompt = m.run__syncConnectorPrompt()
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{m.run__sync()}</CardTitle>
+        <CardDescription>{m.run__syncDescription()}</CardDescription>
+      </CardHeader>
+      <CardContent layout="stack">
+        {status.isPending && <p role="status">{m.job__loading()}</p>}
+        {status.isError && (
+          <p role="alert" className="text-sm text-destructive">
+            {m.run__syncReadError()}
+          </p>
+        )}
+        {data && (
+          <div className="flex flex-wrap gap-3 text-sm text-muted-foreground" aria-live="polite">
+            <span>{m.run__syncPending({ count: data.dirty })}</span>
+            <span>{m.run__syncConflicts({ count: data.conflicts })}</span>
+            {data.queued && <span>{m.run__syncQueuedMarker()}</span>}
+            {data.lastSyncedAt && (
+              <span>{m.run__syncLast({ date: new Date(data.lastSyncedAt).toLocaleString() })}</span>
+            )}
+          </div>
+        )}
+        {data?.error && (
+          <p role="alert" className="text-sm text-destructive">
+            {asI18n(data.error)}
+          </p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {data?.configured && (
+            <Button type="button" disabled={sync.isPending} onClick={() => sync.mutate()}>
+              {sync.isPending ? m.run__syncRunning() : m.run__syncNow()}
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={status.isFetching || sync.isPending}
+            onClick={() => {
+              void status.refetch()
+            }}
+          >
+            <RefreshCw aria-hidden="true" />
+            {m.run__refresh()}
+          </Button>
+        </div>
+        {sync.isError && (
+          <p role="alert" className="text-sm text-destructive">
+            {m.run__syncError()}
+          </p>
+        )}
+        {data && !data.configured && (
+          <details className="rounded-md border p-3">
+            <summary className="cursor-pointer text-sm font-medium">
+              {m.run__syncWithCodex()}
+            </summary>
+            <div className="mt-2 space-y-2">
+              <p className="text-sm text-muted-foreground">{m.run__syncQueued()}</p>
+              <Textarea readOnly aria-label={m.forms__promptLabel()} rows={4} value={prompt} />
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  void navigator.clipboard.writeText(prompt).then(
+                    () => setCopied(true),
+                    () => setCopied(false),
+                  )
+                }}
+              >
+                <Copy aria-hidden="true" />
+                {copied ? m.forms__copied() : m.forms__copy()}
+              </Button>
+            </div>
+          </details>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 
@@ -224,7 +319,12 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
           className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault()
-            if (validJob) prepare.mutate({ jobId, region: region || undefined })
+            if (validJob)
+              prepare.mutate({
+                jobId,
+                region: region || undefined,
+                source: manualId.trim() ? 'manual' : 'tracker',
+              })
           }}
         >
           <div className="space-y-2">
@@ -270,7 +370,7 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
             )}
           </div>
           <div className="space-y-2">
-            <Label htmlFor="manual-job-id">{m.run__jobId()}</Label>
+            <Label htmlFor="manual-job-id">{m.run__localJobId()}</Label>
             <Input
               id="manual-job-id"
               inputMode="numeric"
@@ -282,6 +382,7 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
                 setPicked('')
               }}
             />
+            <p className="text-xs text-muted-foreground">{m.run__localJobHint()}</p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="workflow-region">{m.job__region()}</Label>
@@ -319,7 +420,9 @@ function RunTimeline({ runId }: { runId: string }) {
     queryKey: ['job-applier-run', runId],
     queryFn: () => readRun(runId),
     refetchInterval: (state) =>
-      activeStatuses.has(state.state.data?.status ?? 'pending') ? 1400 : false,
+      state.state.status !== 'error' && activeStatuses.has(state.state.data?.status ?? 'pending')
+        ? 1400
+        : false,
     retry: 1,
   })
   const run = query.data
