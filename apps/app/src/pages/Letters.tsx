@@ -1,3 +1,4 @@
+import { useJob } from '@/lib/tracker'
 import { SheetReview } from '@/components/editor/SheetReview'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -8,7 +9,6 @@ import { Textarea } from '@project/blocks/ui/textarea'
 import { m } from '@/i18n/messages'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import {
-  useJob,
   useRequirements,
   useAssessment,
   Review,
@@ -24,14 +24,19 @@ type Override = { quote: string; status: Finding['status']; context: string }
 type Mode = 'citation' | 'edit' | 'preview'
 
 export function Letters() {
-  const { id, job, picker } = useJob()
+  const { id, job } = useJob()
   const [busy, lock] = useState(false)
   usePendingEdit(busy)
+  if (job?.cover !== 'allowed')
+    return (
+      <p role="status" className="mx-auto max-w-2xl p-8 text-muted-foreground">
+        {job?.cover === 'unknown' ? m.flow__unknown() : m.flow__skip()}
+      </p>
+    )
   return (
     <div className="mx-auto max-w-screen-2xl">
       <div className="flex flex-wrap items-center gap-3 py-4">
         <h1 className="me-auto text-xl font-semibold">{m.nav__letters()}</h1>
-        {picker(busy)}
       </div>
       {job && <Letter key={id} id={id} initial={job.region} lock={lock} />}
     </div>
@@ -225,7 +230,7 @@ function Letter({
             ref={source}
             srcDoc={archive.data.html}
             sandbox="allow-same-origin"
-            className="h-dvh max-h-screen w-full rounded-lg border bg-background shadow-sm"
+            className="h-128 w-full rounded-lg border bg-background shadow-sm md:h-full md:min-h-96"
             onLoad={() => {
               const doc = source.current?.contentDocument
               doc?.addEventListener('click', (e) => {

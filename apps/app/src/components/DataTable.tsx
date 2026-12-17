@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   flexRender,
   getCoreRowModel,
@@ -8,8 +8,10 @@ import {
   useReactTable,
   type ColumnDef,
   type SortingState,
+  type VisibilityState,
+  type ColumnFiltersState,
 } from '@tanstack/react-table'
-import { ArrowDown, ArrowUp, ArrowUpDown, ListFilter } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, ListFilter } from 'lucide-react'
 import {
   Table,
   TableBody,
@@ -18,6 +20,8 @@ import {
   TableHeader,
   TableRow,
 } from '@project/blocks/ui/table'
+import { Checkbox } from '@project/blocks/ui/checkbox'
+import { Label } from '@project/blocks/ui/label'
 import { Input } from '@project/blocks/ui/input'
 import { Button } from '@project/blocks/ui/button'
 import { m, asI18n } from '@/i18n/messages'
@@ -28,19 +32,52 @@ export function DataTable<T>({
   label,
   initialSorting = [],
   getRowId,
+  remember,
+  hidden = [],
 }: {
+  hidden?: string[]
+  remember?: string
   rows: T[]
   columns: ColumnDef<T>[]
   label: string
   initialSorting?: SortingState
   getRowId?: (row: T, index: number) => string
 }) {
-  const [filters, show] = useState(false)
+  const [restored] = useState<{
+    globalFilter?: string
+    columnFilters?: ColumnFiltersState
+    sorting?: SortingState
+    open?: boolean
+  }>(() => {
+    try {
+      return remember ? JSON.parse(sessionStorage.getItem(remember) ?? '{}') : {}
+    } catch {
+      return {}
+    }
+  })
+  const [customize, toggle] = useState(false)
+  const [visibilityKey] = useState(() => remember && 'job-applier:columns:' + remember)
+  const [initialVisibility] = useState<VisibilityState>(() => {
+    const defaults = Object.fromEntries(hidden.map((id) => [id, false]))
+    try {
+      const saved = visibilityKey && localStorage.getItem(visibilityKey)
+      return saved ? JSON.parse(saved) : defaults
+    } catch {
+      return defaults
+    }
+  })
+  const [filters, show] = useState(restored.open ?? false)
   const table = useReactTable({
     data: rows,
     columns,
     getRowId,
-    initialState: { sorting: initialSorting, pagination: { pageIndex: 0, pageSize: 20 } },
+    initialState: {
+      columnVisibility: initialVisibility,
+      globalFilter: restored.globalFilter ?? '',
+      columnFilters: restored.columnFilters ?? [],
+      sorting: restored.sorting ?? initialSorting,
+      pagination: { pageIndex: 0, pageSize: 20 },
+    },
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -52,6 +89,17 @@ export function DataTable<T>({
   })
   const current = table.getState(),
     filtered = table.getFilteredRowModel().rows.length
+  const { sorting, columnFilters, globalFilter } = current
+  useEffect(() => {
+    if (remember)
+      sessionStorage.setItem(
+        remember,
+        JSON.stringify({ sorting, columnFilters, globalFilter, open: filters }),
+      )
+  }, [remember, sorting, columnFilters, globalFilter, filters])
+  useEffect(() => {
+    if (visibilityKey) localStorage.setItem(visibilityKey, JSON.stringify(current.columnVisibility))
+  }, [visibilityKey, current.columnVisibility])
   const page = current.pagination.pageIndex + 1
   const pages = Math.max(1, table.getPageCount())
   return (
@@ -71,6 +119,15 @@ export function DataTable<T>({
           <ListFilter />
           {m.table__filters()}
         </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={customize}
+          onClick={() => toggle(!customize)}
+        >
+          <Columns3 />
+          {m.table__columns()}
+        </Button>
         {(current.globalFilter ||
           current.columnFilters.length > 0 ||
           current.sorting.length > 0) && (
@@ -79,8 +136,8 @@ export function DataTable<T>({
             variant="ghost"
             onClick={() => {
               table.resetSorting(true)
-              table.resetGlobalFilter()
-              table.resetColumnFilters()
+              table.setGlobalFilter('')
+              table.resetColumnFilters(true)
               table.firstPage()
             }}
           >
@@ -91,6 +148,53 @@ export function DataTable<T>({
           {m.table__count({ visible: filtered, total: rows.length })}
         </span>
       </div>
+      {customize && (
+        <div
+          role="group"
+          aria-label={m.table__columns()}
+          className="space-y-3 rounded-lg border bg-muted/40 p-3"
+        >
+          <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+            {table.getAllLeafColumns().map((column) => {
+              const name =
+                typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id
+              return (
+                <Label key={column.id}>
+                  <Checkbox
+                    checked={column.getIsVisible()}
+                    disabled={
+                      !column.getCanHide() ||
+                      (column.getIsVisible() && table.getVisibleLeafColumns().length === 1)
+                    }
+                    onCheckedChange={(v) => {
+                      if (v !== true) column.setFilterValue(undefined)
+                      column.toggleVisibility(v === true)
+                      table.firstPage()
+                    }}
+                  />
+                  {asI18n(name)}
+                </Label>
+              )
+            })}
+          </div>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => table.setColumnVisibility({})}>
+              {m.table__all()}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                table.setColumnVisibility(Object.fromEntries(hidden.map((id) => [id, false])))
+                table.setColumnFilters((prev) => prev.filter((f) => !hidden.includes(f.id)))
+                table.firstPage()
+              }}
+            >
+              {m.table__default()}
+            </Button>
+          </div>
+        </div>
+      )}
       <Table aria-label={label}>
         <TableHeader>
           {table.getHeaderGroups().map((group) => (

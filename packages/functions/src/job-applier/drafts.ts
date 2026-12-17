@@ -1,6 +1,7 @@
 import { resolve } from 'node:path'
 import {
   applicationFolder,
+  defaultRegion,
   loadJob,
   pathExists,
   readPrivate,
@@ -15,7 +16,7 @@ import {
 type Region = 'eu' | 'us'
 type Fields = Record<string, string>
 type Changes = Record<string, string[]>
-type DraftName = Region | 'us-main' | 'eu-main'
+type DraftName = 'posting' | Region | 'us-main' | 'eu-main'
 type Pair = { left: DraftName; right: DraftName; mode: 'both' | 'left' | 'right' }
 const base = (root: string) => resolve(root, 'local/cv-editor')
 const read = (path: string) => readPrivate(path).toString('utf8')
@@ -39,20 +40,26 @@ export function branches(root: string, jobId?: string) {
 export function comparison(next?: Pair, root = jobApplierPaths().root, jobId?: string): Pair {
   const available = branches(root, jobId)
   const global = resolve(base(root), 'comparison.json')
-  const path =
-    available.length && jobId
-      ? resolve(applicationFolder(jobId, jobApplierPaths(root)), 'resumes/comparison.json')
-      : global
-  const fallback: Pair = { left: 'us', right: 'eu', mode: 'both' }
+  const path = jobId ? resolve(base(root), 'comparisons', jobId + '.json') : global
+  const fallback: Pair = jobId
+    ? {
+        left: 'posting',
+        right: defaultRegion(loadJob(jobId, jobApplierPaths(root))) === 'EU' ? 'eu' : 'us',
+        mode: 'both',
+      }
+    : { left: 'us', right: 'eu', mode: 'both' }
   const valid = (key: DraftName) =>
-    key === 'us' || key === 'eu' || available.some((r) => key === r + '-main')
+    (key === 'posting' && !!jobId) ||
+    key === 'us' ||
+    key === 'eu' ||
+    available.some((r) => key === r + '-main')
   if (next) {
     if (next.left === next.right || !valid(next.left) || !valid(next.right))
       throw Error('Choose two different available résumés.')
     writeJson(path, next)
     return next
   }
-  const old = readJson<Pair>(path, readJson<Pair>(global, fallback))
+  const old = readJson<Pair>(path, fallback)
   const left = valid(old.left) ? old.left : old.right === 'us' ? 'eu' : 'us'
   const right = valid(old.right) && old.right !== left ? old.right : left === 'us' ? 'eu' : 'us'
   return { left, right, mode: old.mode }

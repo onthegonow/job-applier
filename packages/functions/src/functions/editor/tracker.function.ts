@@ -1,0 +1,49 @@
+import { pikkuSessionlessFunc } from '#pikku/function'
+import {
+  TrackerInput,
+  JobBoardDirectory,
+  TrackerChange,
+  TrackerData,
+  TrackerRow,
+  BrowserWorkInput,
+  BrowserWork,
+} from '../../job-applier/tracker.schemas.js'
+import {
+  readJobBoards,
+  readTracker,
+  updateTracker,
+  browserWork,
+} from '../../job-applier/tracker.js'
+
+export const readJobTracker = pikkuSessionlessFunc({
+  description: 'Load the local tracker with saved job progress and outstanding browser requests.',
+  auth: false,
+  readonly: true,
+  input: TrackerInput,
+  output: TrackerData,
+  func: async ({ kysely, catalogSheets }) => readTracker(kysely, catalogSheets),
+})
+export const changeJobTracker = pikkuSessionlessFunc({
+  description: 'Record a versioned change to a job or queue an explicit browser request.',
+  auth: false,
+  input: TrackerChange,
+  output: TrackerRow,
+  func: async ({ kysely, catalogSheets }, data) => updateTracker(kysely, catalogSheets, data),
+})
+export const getBrowserRequest = pikkuSessionlessFunc({
+  description: 'Verify the exact form and revisions before a requested browser fill.',
+  auth: false,
+  readonly: true,
+  input: BrowserWorkInput,
+  output: BrowserWork,
+  func: async ({ kysely, catalogSheets }, data) => browserWork(kysely, catalogSheets, data),
+})
+
+export const getJobBoards = pikkuSessionlessFunc({
+  description: 'Read the locally imported job board directory with its original listing links.',
+  auth: false,
+  readonly: true,
+  input: TrackerInput,
+  output: JobBoardDirectory,
+  func: async ({ kysely }) => readJobBoards(kysely),
+})

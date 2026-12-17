@@ -2,7 +2,6 @@ import { DataTable } from '@/components/DataTable'
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
-import { NativeSelect } from '@project/blocks/ui/native-select'
 import { desktop } from '@/lib/desktop'
 import coverage from '@/lib/coverage.js'
 import { m } from '@/i18n/messages'
@@ -21,65 +20,6 @@ export type Finding = Requirement & {
   status: Level
   refs: { quote: string; start: number; end: number }[]
 }
-export function useJob(allowMain = false) {
-  const catalog = useQuery({
-    queryKey: ['opportunities'],
-    queryFn: () => desktop.post('/editor/listOpportunities', {}),
-  })
-  const [selected, select] = useState(
-    () =>
-      new URLSearchParams(location.search).get('jobId') ??
-      (allowMain && localStorage.getItem('resume-mode') === 'main'
-        ? ''
-        : localStorage.getItem('letter-job')),
-  )
-  const jobs = catalog.data?.jobs ?? []
-  const job =
-    allowMain && selected === ''
-      ? undefined
-      : (jobs.find((j) => j.id === selected) ?? jobs.find((j) => j.drafted) ?? jobs[0])
-  const id = job?.id ?? ''
-  function picker(disabled = false) {
-    if (!job && (!allowMain || !catalog.data))
-      return (
-        <span className="text-sm">
-          {catalog.isError
-            ? m.job__failure()
-            : catalog.isPending
-              ? m.job__loading()
-              : m.job__empty()}
-        </span>
-      )
-    return (
-      <NativeSelect
-        aria-label={m.job__pick()}
-        disabled={disabled}
-        value={id}
-        onChange={(event) => {
-          const next = event.currentTarget.value
-          if (allowMain) localStorage.setItem('resume-mode', next ? 'job' : 'main')
-          if (next) localStorage.setItem('letter-job', next)
-          const url = new URL(location.href)
-          if (url.searchParams.has('jobId')) {
-            if (next) url.searchParams.set('jobId', next)
-            else url.searchParams.delete('jobId')
-            history.replaceState(history.state, '', url)
-          }
-          select(next)
-        }}
-      >
-        {allowMain && <option value="">{m.job__masters()}</option>}
-        {jobs.map((j) => (
-          <option key={j.id} value={j.id}>
-            {j.company} · {j.title}
-          </option>
-        ))}
-      </NativeSelect>
-    )
-  }
-  return { id, job, picker, ready: !!catalog.data }
-}
-
 export function useRequirements(jobId: string) {
   const archive = useQuery({
     queryKey: ['archive', jobId],

@@ -1,3 +1,4 @@
+import { permitsLetter } from '../../job-applier/tracker.js'
 import {
   JobKey,
   ListLetterInput,
@@ -33,6 +34,8 @@ export const editCoverLetter = pikkuSessionlessFunc({
   input: LetterCommand,
   output: LetterDraft,
   func: async ({ catalogSheets }, { id, action, ...data }) => {
+    if (!(await permitsLetter(catalogSheets, id)))
+      throw new Error('Capture the employer’s cover letter field first.')
     const saved = await letters(action, id, data)
     if (action === 'save' || action === 'generate') await catalogSheets.requestSync()
     return saved

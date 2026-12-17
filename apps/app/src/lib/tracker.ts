@@ -1,0 +1,61 @@
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useRouterState } from '@tanstack/react-router'
+import { desktop } from './desktop'
+const read = () => desktop.post('/editor/tracker', {})
+export type TrackerData = Awaited<ReturnType<typeof read>>
+export type Job = TrackerData['jobs'][number]
+export type Step = Job['completed'][number]
+export type RequestItem = Job['requests'][number]
+export type Change = {
+  jobId: string
+  version: number
+  patch?: Partial<
+    Pick<
+      Job,
+      'notes' | 'applied' | 'selected' | 'status' | 'completed' | 'message' | 'profile' | 'lead'
+    >
+  >
+  request?: RequestItem['kind']
+  formId?: string
+  answerIds?: string[]
+  finish?: { token: string; result: string }
+}
+const key = ['tracker']
+export function useTracker() {
+  return useQuery({
+    queryKey: key,
+    queryFn: read,
+    staleTime: 1500,
+    retry: false,
+    refetchInterval: (state) =>
+      state.state.data?.jobs.some((j) => j.requests.length) ? 5000 : false,
+  })
+}
+export function useChange() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (change: Change) => desktop.post('/editor/tracker/change', change),
+    onSuccess: (row) =>
+      client.setQueryData<TrackerData>(
+        key,
+        (prev) =>
+          prev && { ...prev, jobs: prev.jobs.map((job) => (job.id === row.id ? row : job)) },
+      ),
+    onSettled: () => client.invalidateQueries({ queryKey: key }),
+  })
+}
+export function useJob() {
+  const { data } = useTracker()
+  const requested = useRouterState({ select: (s) => s.location.search.jobId })
+  const preferred = requested ?? localStorage.getItem('letter-job')
+  const jobs = data?.jobs ?? []
+  const job =
+    requested === 'main'
+      ? undefined
+      : (jobs.find((j) => j.id === preferred) ??
+        jobs.find((j) => j.selected && j.archived) ??
+        jobs.find((j) => j.pages && j.archived) ??
+        jobs.find((j) => j.archived))
+  return { job, id: job?.id ?? '', jobs }
+}
+export const jobName = (job: Job) => job.company + ' · ' + job.title

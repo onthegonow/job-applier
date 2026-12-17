@@ -1,3 +1,4 @@
+import { permitsLetter } from '../../job-applier/tracker.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   buildRegionalResumes,
@@ -28,7 +29,8 @@ export const inspectApplicationPreparation = pikkuSessionlessFunc({
   description: 'Prepare a local application packet for inspection.',
   input: PrepareInput,
   output: ApplicationReviewOutput,
-  func: async (_, { id, region }) => prepareApplication(id, region),
+  func: async ({ catalogSheets }, { id, region }) =>
+    prepareApplication(id, region, undefined, await permitsLetter(catalogSheets, id)),
 })
 
 export const checkLocalApplication = pikkuSessionlessFunc({

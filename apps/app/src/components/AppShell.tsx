@@ -1,29 +1,98 @@
-import { Outlet } from '@tanstack/react-router'
-import { BriefcaseBusiness, HardDrive } from 'lucide-react'
+import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
+import { BriefcaseBusiness, Table2, Workflow } from 'lucide-react'
 import { m } from '@/i18n/messages'
-import { MobileTabBar, NavList, useNavItems } from './layout/nav'
-
+import { Steps } from './layout/nav'
+import { useJob, useTracker, jobName } from '@/lib/tracker'
+import { NativeSelect } from '@project/blocks/ui/native-select'
+import { Button } from '@project/blocks/ui/button'
+import { cn } from '@project/blocks/lib/utils'
 export function AppShell() {
-  const items = useNavItems()
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const nav = useNavigate()
+  const query = useTracker()
+  const { job, jobs, id } = useJob()
+  const home = path === '/app' || path === '/app/'
+  const workflow = !home && path !== '/app/workflows'
+  const current = job?.archived ? job : undefined
   return (
-    <div className="flex h-dvh flex-col bg-muted">
-      <header className="flex items-center gap-6 border-b bg-background px-5 py-3">
-        <span className="flex items-center gap-2 font-heading text-lg font-semibold tracking-tight">
-          <BriefcaseBusiness className="size-5" />
-          {m.app__name()}
-        </span>
-        <div className="hidden md:block">
-          <NavList items={items} />
+    <div className="flex h-dvh flex-col bg-muted/40">
+      <header className="shrink-0 border-b bg-background">
+        <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
+          <Link
+            to="/app"
+            className={cn(
+              'flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold',
+              home ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-accent',
+            )}
+          >
+            <Table2 className="size-4" />
+            {m.nav__tracker()}
+          </Link>
+          <span className="hidden items-center gap-2 font-heading text-base font-semibold lg:flex">
+            <BriefcaseBusiness className="size-4" />
+            {m.app__name()}
+          </span>
+          {workflow && query.data && (
+            <NativeSelect
+              className="max-w-56 md:max-w-80 lg:max-w-lg"
+              aria-label={m.job__pick()}
+              value={current?.id ?? 'main'}
+              onChange={(event) => {
+                const next = event.currentTarget.value
+                void nav({
+                  to:
+                    next === 'main'
+                      ? '/app/resume'
+                      : (path as '/app/resume' | '/app/letters' | '/app/forms' | '/app/outreach'),
+                  search: { jobId: next },
+                })
+              }}
+            >
+              <option value="main">{m.job__masters()}</option>
+              {jobs
+                .filter((j) => j.archived)
+                .map((j) => (
+                  <option key={j.id} value={j.id}>
+                    {jobName(j)}
+                  </option>
+                ))}
+            </NativeSelect>
+          )}
+          <div className="ms-auto flex items-center gap-3">
+            {workflow && current && (
+              <span className="hidden text-sm font-medium text-muted-foreground sm:block">
+                {m.flow__done({ done: current.done, total: current.total })}
+              </span>
+            )}
+            {path === '/app/workflows' ? (
+              <Link className="text-sm" to="/app/resume" search={{ jobId: id || 'main' }}>
+                {m.nav__home()}
+              </Link>
+            ) : (
+              <Link
+                to="/app/workflows"
+                title={m.nav__runs()}
+                className="flex items-center gap-2 rounded-md p-2 text-sm text-muted-foreground hover:bg-muted"
+              >
+                <Workflow className="size-4" />
+                <span className="hidden md:inline">{m.flow__tools()}</span>
+              </Link>
+            )}
+          </div>
         </div>
-        <span className="ms-auto flex items-center gap-2 text-xs text-muted-foreground">
-          <HardDrive className="size-4" />
-          {m.local__label()}
-        </span>
+        {workflow && current && <Steps job={current} />}
       </header>
-      <main className="min-h-0 flex-1 overflow-auto px-3 pb-20 md:px-6 md:pb-3">
-        <Outlet />
+      <main key={path + id} className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6">
+        {query.isError && workflow ? (
+          <Button onClick={() => void query.refetch()}>{m.job__retry()}</Button>
+        ) : query.isPending && workflow ? (
+          m.job__loading()
+        ) : workflow && !current && path !== '/app/resume' ? (
+          <Link to="/app">{m.nav__tracker()}</Link>
+        ) : (
+          <Outlet />
+        )}
       </main>
-      <MobileTabBar items={items} />
     </div>
   )
 }

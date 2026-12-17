@@ -1,5 +1,6 @@
+import { useJob } from '@/lib/tracker'
 import { SheetReview } from '@/components/editor/SheetReview'
-import { useJob, useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
+import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, Undo2, Redo2 } from 'lucide-react'
@@ -13,24 +14,15 @@ type Comparison = Awaited<ReturnType<typeof getPair>>
 type Pair = Omit<Comparison, 'branches'>
 type Region = 'eu' | 'us'
 export function HomePage() {
-  const { id, job, picker, ready } = useJob(true)
-  if (!ready) return <div className="p-4">{picker(true)}</div>
+  const { id, job } = useJob()
   const name = job?.company.trim() ?? ''
   const company = /^[A-Z]{7,}$/.test(name) ? name.charAt(0) + name.slice(1).toLowerCase() : name
-  return <Editor key={id} id={id} company={company} picker={picker} />
+  return <Editor key={id} id={id} company={company} />
 }
-function Editor({
-  id,
-  company,
-  picker,
-}: {
-  id: string
-  company: string
-  picker: ReturnType<typeof useJob>['picker']
-}) {
+function Editor({ id, company }: { id: string; company: string }) {
   const jobId = id || undefined
   const client = useQueryClient()
-  const { items, fromSheet } = useRequirements(id)
+  const { archive, items, fromSheet } = useRequirements(id)
   const [texts, setTexts] = useState<Record<string, string>>({})
   const queryKey = ['comparison', id]
   const { data, error, refetch } = useQuery({
@@ -41,6 +33,7 @@ function Editor({
   const [selection, set] = useState<Pair>()
   const pair = selection ?? data
   const options = new Map<Pair['left'], string>()
+  if (id) options.set('posting', m.job__description())
   for (const r of ['us', 'eu'] as const) {
     const title = r === 'us' ? m.job__us() : m.job__eu()
     if (data?.branches.includes(r)) {
@@ -82,7 +75,7 @@ function Editor({
     <div className="mx-auto max-w-screen-2xl">
       <div className="flex flex-wrap items-center gap-2 py-4">
         <h1 className="me-auto text-xl font-semibold">{m.nav__home()}</h1>
-        {picker(busy)}
+
         {failed && <span role="alert">{m.job__failure()}</span>}
         <Button size="sm" variant="outline" onClick={swap} disabled={busy}>
           <ArrowLeftRight />
@@ -113,7 +106,10 @@ function Editor({
           const readOnly = key !== region
           if (pair.mode !== 'both' && pair.mode !== side) return null
           return (
-            <section key={key} className="min-w-0">
+            <section
+              key={key}
+              className={key === 'posting' ? 'min-w-0 md:sticky md:top-2 md:self-start' : 'min-w-0'}
+            >
               <div className="mb-2 flex items-center justify-between gap-2">
                 <NativeSelect
                   value={key}
@@ -132,33 +128,57 @@ function Editor({
                   ))}
                 </NativeSelect>
                 <span className="text-xs text-muted-foreground">
-                  {readOnly ? m.job__reference() : m.job__tip()}
+                  {key === 'posting' ? null : readOnly ? m.job__reference() : m.job__tip()}
                 </span>
               </div>
-              {id && (
-                <ResumeChecklist
-                  region={key}
-                  jobId={id}
-                  busy={busy}
-                  items={items}
-                  text={texts[key] ?? ''}
-                  fromSheet={fromSheet}
-                />
+              {key === 'posting' ? (
+                archive.data ? (
+                  <iframe
+                    title={m.job__archive()}
+                    srcDoc={archive.data.html}
+                    sandbox="allow-same-origin"
+                    className="h-128 w-full rounded-lg border bg-background shadow-sm md:h-full md:min-h-96"
+                    onLoad={(event) =>
+                      event.currentTarget.contentDocument?.addEventListener('click', (ev) => {
+                        if ((ev.target as Element).closest('a')) ev.preventDefault()
+                      })
+                    }
+                  />
+                ) : archive.error ? (
+                  m.job__archiveError()
+                ) : (
+                  m.job__loading()
+                )
+              ) : (
+                <>
+                  {id && (
+                    <ResumeChecklist
+                      region={key}
+                      jobId={id}
+                      busy={busy}
+                      items={items}
+                      text={texts[key] ?? ''}
+                      fromSheet={fromSheet}
+                    />
+                  )}
+                  <Draft
+                    region={region}
+                    title={options.get(key)!}
+                    jobId={readOnly ? undefined : jobId}
+                    readOnly={readOnly}
+                    onBranch={() => markBranch(region)}
+                    onText={(text) =>
+                      setTexts((prev) => (prev[key] === text ? prev : { ...prev, [key]: text }))
+                    }
+                    report={(value) => {
+                      if (!readOnly)
+                        setDirty((old) =>
+                          old[region] === value ? old : { ...old, [region]: value },
+                        )
+                    }}
+                  />
+                </>
               )}
-              <Draft
-                region={region}
-                title={options.get(key)!}
-                jobId={readOnly ? undefined : jobId}
-                readOnly={readOnly}
-                onBranch={() => markBranch(region)}
-                onText={(text) =>
-                  setTexts((prev) => (prev[key] === text ? prev : { ...prev, [key]: text }))
-                }
-                report={(value) => {
-                  if (!readOnly)
-                    setDirty((old) => (old[region] === value ? old : { ...old, [region]: value }))
-                }}
-              />
             </section>
           )
         })}

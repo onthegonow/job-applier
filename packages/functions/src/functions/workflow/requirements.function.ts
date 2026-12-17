@@ -1,5 +1,5 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
-import { requireGoogleSheets, listSelectedTrackerJobs } from '../../job-applier/google-sheets.js'
+import { readTracker } from '../../job-applier/tracker.js'
 import { analyzeJobRequirements, getReviewedRequirements } from '../../job-applier/requirements.js'
 import {
   AnalyzeJobInput,
@@ -15,15 +15,20 @@ export const reviewJobRequirements = pikkuSessionlessFunc({
     'Read the selected posting and update its requirement evidence in the local catalog.',
   input: ReviewJobRequirementInput,
   output: RequirementCheckpoint,
-  func: async ({ catalogSheets, googleSheets, requirementsModel }, { jobId, source }) => {
-    if (source === 'tracker' && !googleSheets)
-      throw new Error('Verify the selected tracker row through Codex before starting locally.')
+  func: async ({ catalogSheets, kysely, requirementsModel }, { jobId, source }) => {
+    if (
+      source === 'tracker' &&
+      !(await readTracker(kysely, catalogSheets)).jobs.some(
+        (j) => j.id === jobId && j.selected && j.archived,
+      )
+    )
+      throw new Error('Select an archived job in Tracker before starting.')
     const result = await analyzeJobRequirements(
       catalogSheets,
       jobId,
       requirementsModel,
       undefined,
-      { selection: source === 'tracker' ? googleSheets : 'manual' },
+      { selection: 'manual' },
     )
     return result
   },
@@ -37,10 +42,12 @@ export const getJobRequirements = pikkuSessionlessFunc({
 })
 
 export const listSelectedApplications = pikkuSessionlessFunc({
-  description: 'List jobs explicitly selected in the live Google Sheets tracker.',
+  description: 'List jobs explicitly selected in the local tracker.',
   input: SelectedJobsInput,
   output: SelectedJobsOutput,
-  func: async ({ googleSheets }) => ({
-    jobs: await listSelectedTrackerJobs(requireGoogleSheets(googleSheets)),
+  func: async ({ kysely, catalogSheets }) => ({
+    jobs: (await readTracker(kysely, catalogSheets)).jobs
+      .filter((j) => j.selected && j.archived)
+      .map(({ id, company, title }) => ({ id, company, title })),
   }),
 })

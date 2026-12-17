@@ -27,7 +27,7 @@ export type JobRecord = {
   company: string
   title: string
   url: string
-  review?: { market?: string }
+  review?: { market?: string; location?: string }
   versions: { path: string; saved: string }[]
 }
 
@@ -174,7 +174,16 @@ const regions: Readonly<Record<string, Region>> = {
 
 export function defaultRegion(job: JobRecord): Region | '' {
   const market = job.review?.market ?? ''
-  return Object.hasOwn(regions, market) ? regions[market] : ''
+  if (Object.hasOwn(regions, market)) return regions[market]
+  const location = [market, job.review?.location].filter(Boolean).join(' ')
+  if (
+    /\b(EU|European Union|Berlin|Paris|Amsterdam|Germany|France|Netherlands|Belgium|Luxembourg|Austria|Ireland|Italy|Spain|Portugal|Denmark|Sweden|Finland|Poland|Czechia|Greece|Romania|Hungary|Estonia|Latvia|Lithuania|Bulgaria|Croatia|Cyprus|Malta|Slovakia|Slovenia)\b/i.test(
+      location,
+    )
+  )
+    return 'EU'
+  if (/\b(USA?|United States|San Francisco|Bay Area)\b/i.test(location)) return 'US'
+  return ''
 }
 
 export function selectRegion(job: JobRecord, explicit?: Region): Region {

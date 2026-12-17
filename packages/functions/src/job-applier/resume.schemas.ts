@@ -1,6 +1,6 @@
 import { z } from 'zod'
 export const ResumeRegion = z.enum(['eu', 'us'])
-export const DraftVersion = z.enum(['eu', 'us', 'eu-main', 'us-main'])
+export const DraftVersion = z.enum(['eu', 'us', 'eu-main', 'us-main', 'posting'])
 export const ComparisonInput = z.object({
   jobId: z
     .string()

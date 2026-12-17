@@ -1,0 +1,81 @@
+import { z } from 'zod'
+import { JobId } from '../functions/applications/application-cli.schemas.js'
+import { FormId, EditableAnswer } from '../functions/forms/forms.schemas.js'
+export const Step = z.enum(['resume', 'form', 'letter', 'outreach'])
+const Kind = z.enum(['capture', 'fill', 'lead'])
+const Request = z.object({
+  token: z.string(),
+  kind: Kind,
+  formId: FormId.optional(),
+  answerIds: z.array(FormId),
+  createdAt: z.string(),
+})
+export const JobState = z.object({
+  completed: z.array(Step),
+  status: z.string().max(120),
+  applied: z.string().max(100),
+  selected: z.boolean(),
+  notes: z.string().max(8000),
+  lead: z.string().max(200),
+  profile: z.string().max(1000),
+  message: z.string().max(6000),
+  requests: z.array(Request),
+  lastAction: z.string().max(1000),
+})
+export const TrackerRow = JobState.extend({
+  id: JobId,
+  version: z.number(),
+  title: z.string(),
+  company: z.string(),
+  url: z.string(),
+  location: z.string(),
+  source: z.string(),
+  region: z.enum(['US', 'EU', '']),
+  application: z.string(),
+  archived: z.boolean(),
+  score: z.number().nullable(),
+  cells: z.array(z.string()),
+  cover: z.enum(['unknown', 'allowed', 'unavailable']),
+  pages: z.number(),
+  done: z.number(),
+  total: z.number(),
+})
+export const TrackerInput = z.object({})
+export const TrackerData = z.object({
+  jobs: z.array(TrackerRow),
+  headers: z.array(z.string()),
+  importedAt: z.string(),
+  tabs: z.array(z.object({ name: z.string(), rows: z.number() })),
+})
+export const TrackerChange = z.object({
+  jobId: JobId,
+  version: z.number().int().min(0),
+  patch: JobState.omit({ requests: true, lastAction: true }).partial().optional(),
+  request: Kind.optional(),
+  formId: FormId.optional(),
+  answerIds: z.array(FormId).max(250).optional(),
+  finish: z.object({ token: z.string().uuid(), result: z.string().max(1000) }).optional(),
+})
+export const BrowserWorkInput = z.object({ jobId: JobId, token: z.string().uuid() })
+export const BrowserWork = z.object({
+  jobId: JobId,
+  version: z.number(),
+  title: z.string(),
+  company: z.string(),
+  url: z.string(),
+  application: z.string(),
+  request: Request,
+  answers: z.array(
+    z.object({
+      label: z.string(),
+      context: z.string(),
+      kind: z.string(),
+      options: z.array(z.string()),
+      answer: EditableAnswer,
+    }),
+  ),
+})
+
+export const JobBoardDirectory = z.object({
+  boards: z.array(z.object({ id: z.string(), cells: z.array(z.string()), url: z.string() })),
+})

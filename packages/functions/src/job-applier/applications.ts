@@ -83,6 +83,7 @@ export async function prepareApplication(
   id: string,
   explicit?: Region,
   paths = jobApplierPaths(),
+  allowLetter = false,
 ): Promise<ApplicationReview> {
   const folder = applicationFolder(id, paths)
   return lockedApplication(folder, async () => {
@@ -138,7 +139,7 @@ export async function prepareApplication(
       source,
     }
     let letterVersion: string | undefined
-    if (pathExists(join(paths.local, 'letter-profile.json'))) {
+    if (allowLetter && pathExists(join(paths.local, 'letter-profile.json'))) {
       const letter = openLetterLocked(id, { region }, paths)
       record.letter_editor = '/app/letters?jobId=' + id
       if (letter.stale || letter.region !== region) {

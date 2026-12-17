@@ -69,11 +69,21 @@ void test('job drafts fork only after a changed save, stay tied to one job and r
     )
   }
   writeJson(join(root, 'outputs/opportunity-scout/jobs.json'), {
-    42: { company: 'Example' },
-    43: { company: 'Example' },
+    42: { company: 'Example', review: { location: 'Berlin, Germany' } },
+    43: { company: 'Example', review: { market: 'US remote' } },
   })
   writeJson(join(dir, 'comparison.json'), { left: 'original', right: 'us', mode: 'both' })
   assert.deepEqual(comparison(undefined, root), { left: 'eu', right: 'us', mode: 'both' })
+  assert.deepEqual(comparison(undefined, root, '42'), {
+    left: 'posting',
+    right: 'eu',
+    mode: 'both',
+  })
+  assert.deepEqual(comparison(undefined, root, '43'), {
+    left: 'posting',
+    right: 'us',
+    mode: 'both',
+  })
   const read = (id: string) => resume('eu', undefined, root, id)
   assert.equal((await read('42')).branched, false)
   assert.deepEqual(readdirSync(join(root, 'local')), ['cv-editor'])

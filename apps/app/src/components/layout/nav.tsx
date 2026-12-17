@@ -1,79 +1,77 @@
-import type { ComponentType } from 'react'
-import type { I18nString } from '@pikku/react'
 import { Link, useRouterState } from '@tanstack/react-router'
-import { FileText, ListChecks, Mail, Workflow } from 'lucide-react'
-import type { FileRouteTypes } from '@/routeTree.gen'
-import { m, useLocale } from '@/i18n/messages'
+import { FileText, ListChecks, Mail, Users } from 'lucide-react'
+import { m } from '@/i18n/messages'
 import { cn } from '@project/blocks/lib/utils'
-
-export type AppPath = FileRouteTypes['to']
-
-export interface NavItem {
-  to: AppPath
-  label: I18nString
-  Icon: ComponentType<{ className?: string }>
-}
-
-export function useNavItems(): NavItem[] {
-  useLocale()
+import { Checkbox } from '@project/blocks/ui/checkbox'
+import { useChange, type Job, type Step } from '@/lib/tracker'
+export function useNavItems() {
   return [
-    { to: '/app', label: m.nav__home(), Icon: FileText },
-    { to: '/app/letters', label: m.nav__letters(), Icon: Mail },
-    { to: '/app/workflows', label: m.nav__runs(), Icon: Workflow },
-    { to: '/app/forms', label: m.nav__forms(), Icon: ListChecks },
-  ]
+    { step: 'resume', to: '/app/resume', label: m.nav__home(), Icon: FileText },
+    { step: 'form', to: '/app/forms', label: m.nav__forms(), Icon: ListChecks },
+    { step: 'letter', to: '/app/letters', label: m.nav__letters(), Icon: Mail },
+    { step: 'outreach', to: '/app/outreach', label: m.nav__outreach(), Icon: Users },
+  ] as const
 }
-
-export function activeNavPath(pathname: string, items: NavItem[]): string | undefined {
-  return items
-    .map((i) => i.to as string)
-    .filter((to) => pathname === to || pathname.startsWith(to + '/'))
-    .sort((a, b) => b.length - a.length)[0]
-}
-
-export function useActiveNavPath(items: NavItem[]): string | undefined {
-  const pathname = useRouterState({ select: (s) => s.location.pathname })
-  return activeNavPath(pathname, items)
-}
-
-export function NavList({ items }: { items: NavItem[] }) {
-  const active = useActiveNavPath(items)
+export function Steps({ job }: { job: Job }) {
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const change = useChange()
+  function toggle(step: Step) {
+    const completed = job.completed.includes(step)
+      ? job.completed.filter((s) => s !== step)
+      : [...job.completed, step]
+    change.mutate({ jobId: job.id, version: job.version, patch: { completed } })
+  }
+  const items = useNavItems()
   return (
-    <nav className="flex items-center gap-1">
-      {items.map(({ to, label, Icon }) => (
-        <Link
-          key={to}
-          to={to}
-          className={cn(
-            'flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-accent hover:text-accent-foreground',
-            to === active && 'bg-accent text-accent-foreground',
-          )}
-        >
-          <Icon className="size-4" />
-          {label}
-        </Link>
-      ))}
-    </nav>
-  )
-}
-
-export function MobileTabBar({ items }: { items: NavItem[] }) {
-  const active = useActiveNavPath(items)
-  return (
-    <nav className="fixed inset-x-0 bottom-0 z-30 flex border-t bg-background md:hidden">
-      {items.map(({ to, label, Icon }) => (
-        <Link
-          key={to}
-          to={to}
-          className={cn(
-            'flex flex-1 flex-col items-center gap-1 py-2 text-xs text-muted-foreground',
-            to === active && 'text-primary',
-          )}
-        >
-          <Icon className="size-5" />
-          {label}
-        </Link>
-      ))}
-    </nav>
+    <div className="border-t bg-background">
+      <nav className="mx-auto grid max-w-screen-2xl grid-cols-2 px-3 sm:grid-cols-4 md:px-6">
+        {items.map(({ step, label, to, Icon }, i) => {
+          const inactive = step === 'letter' && job.cover !== 'allowed'
+          const checked = job.completed.includes(step)
+          return (
+            <div
+              key={step}
+              className={cn(
+                'flex min-w-0 items-center gap-2 border-b-2 border-transparent px-2 text-sm sm:px-3',
+                path === to
+                  ? 'border-primary bg-muted/60 text-foreground'
+                  : 'text-muted-foreground',
+                !inactive && 'hover:bg-muted',
+              )}
+            >
+              <Checkbox
+                aria-label={m.flow__mark({ step: label })}
+                checked={checked && !inactive}
+                disabled={inactive || change.isPending}
+                onCheckedChange={() => toggle(step)}
+              />
+              <Link
+                className="flex min-w-0 flex-1 items-center gap-2 py-2.5"
+                to={to}
+                search={{ jobId: job.id }}
+                disabled={inactive}
+                aria-current={path === to ? 'step' : undefined}
+              >
+                <Icon className="hidden size-4 shrink-0 lg:block" />
+                <span className="flex flex-col">
+                  <span className="text-xs">{m.flow__step({ number: i + 1 })}</span>
+                  <span className="font-medium">{label}</span>
+                </span>
+                {inactive && (
+                  <span className="ms-auto hidden text-xs lg:block">
+                    {job.cover === 'unknown' ? m.flow__wait() : m.flow__notNeeded()}
+                  </span>
+                )}
+              </Link>
+            </div>
+          )
+        })}
+      </nav>
+      {change.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {m.flow__error()}
+        </p>
+      )}
+    </div>
   )
 }

@@ -18,3 +18,11 @@
     @apply font-heading;
   }
 }
+
+@theme {
+  --color-score-high: oklch(0.934 0.065 151);
+  --color-score-good: oklch(0.933 0.043 243);
+  --color-score-fair: oklch(0.947 0.075 90);
+  --color-score-low: oklch(0.93 0.05 42);
+  --color-score-ink: oklch(0.3 0.035 260);
+}
