@@ -1,6 +1,6 @@
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import { BriefcaseBusiness, Table2, Workflow } from 'lucide-react'
+import { BriefcaseBusiness, ChartPie, Table2, Workflow } from 'lucide-react'
 import { m } from '@/i18n/messages'
 import { Steps } from './layout/nav'
 import { useJob, useTracker, jobName } from '@/lib/tracker'
@@ -13,6 +13,7 @@ export function AppShell() {
   const query = useTracker()
   const { job, jobs, id } = useJob()
   const home = path === '/app' || path === '/app/'
+  const stats = useRouterState({ select: (s) => s.location.search.tab === 'stats' })
   const workflow = !home && path !== '/app/workflows'
   const current = job?.archived ? job : undefined
   return (
@@ -20,16 +21,32 @@ export function AppShell() {
       <div className="flex h-dvh flex-col bg-muted/40">
         <header className="shrink-0 border-b bg-background">
           <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
-            <Link
-              to="/app"
-              className={cn(
-                'flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold',
-                home ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-accent',
-              )}
-            >
-              <Table2 className="size-4" />
-              {m.nav__tracker()}
-            </Link>
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  { tab: undefined, Icon: Table2, label: m.nav__tracker() },
+                  { tab: 'stats', Icon: ChartPie, label: m.nav__stats() },
+                ] as const
+              ).map(({ tab, Icon, label }) => {
+                const selected = home && stats === (tab === 'stats')
+                return (
+                  <Link
+                    key={tab ?? 'jobs'}
+                    to="/app"
+                    search={{ tab }}
+                    activeOptions={{ exact: true }}
+                    aria-current={selected ? 'page' : undefined}
+                    className={cn(
+                      'flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold',
+                      selected ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-accent',
+                    )}
+                  >
+                    <Icon aria-hidden className="size-4" />
+                    {label}
+                  </Link>
+                )
+              })}
+            </div>
             <span className="hidden items-center gap-2 font-heading text-base font-semibold lg:flex">
               <BriefcaseBusiness className="size-4" />
               {m.app__name()}
@@ -37,7 +54,7 @@ export function AppShell() {
             {workflow && current && <CompanyLink jobId={current.id} />}
             {workflow && query.data && (
               <NativeSelect
-                className="max-w-56 md:max-w-80 lg:max-w-lg"
+                className="max-w-56 md:max-w-72 xl:max-w-lg"
                 aria-label={m.job__pick()}
                 value={current?.id ?? 'main'}
                 onChange={(event) => {

@@ -256,6 +256,7 @@
   "run__localJobHint": "Enter the ID of an archived posting to start without reading checked rows.",
   "nav__outreach": "LI outreach",
   "nav__tracker": "Tracker",
+  "nav__stats": "Job Stats",
   "flow__step": "Step {number}",
   "flow__mark": "Mark {step} complete",
   "flow__done": "{done} of {total} steps",

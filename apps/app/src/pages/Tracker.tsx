@@ -1,7 +1,7 @@
 import { ListingLink } from '@/components/ListingLink'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useState, useMemo } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Database, Share2, RefreshCw } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
@@ -130,10 +130,8 @@ function band(score: number | null) {
 }
 export function Tracker() {
   const { data, isError, refetch, isFetching } = useTracker()
-  const [tab, setTab] = useState<string>(() => {
-    const saved = sessionStorage.getItem('tracker-tab')
-    return saved === 'boards' || saved === 'stats' ? saved : 'jobs'
-  })
+  const { tab = 'jobs' } = useSearch({ from: '/app/' })
+  const navigate = useNavigate()
   const [share, showShare] = useState(false)
   const [group, pick] = useState<Group>(
     () => (sessionStorage.getItem('tracker-group') as Group) || 'all',
@@ -305,8 +303,7 @@ export function Tracker() {
       <Tabs
         value={tab}
         onValueChange={(v) => {
-          setTab(v)
-          sessionStorage.setItem('tracker-tab', v)
+          void navigate({ to: '/app', search: v === 'boards' || v === 'stats' ? { tab: v } : {} })
         }}
       >
         <TabsList>
