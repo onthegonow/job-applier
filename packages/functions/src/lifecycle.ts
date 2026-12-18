@@ -11,7 +11,11 @@ import {
 } from '#pikku/scenarios/pikku-virtual-users.gen.js'
 
 export const lifecycle = pikkuServerLifecycle({
-  afterStart: async ({ auth, scopeService, kysely, logger, variables }) => {
+  afterStart: async ({ auth, scopeService, kysely, logger, variables, schedulerService }) => {
+    await schedulerService.start()
+    await schedulerService
+      .scheduleRPC(1, 'recoverCompanyResearch', null)
+      .catch((error) => logger.warn('Startup recovery will retry on the next schedule.', error))
     const gate = resolveVirtualUserSignIn(await variables.get(VIRTUAL_USER_SIGN_IN_OPT_IN_ENV))
     if (gate.reason !== 'allow-outside-dev-env') {
       return
@@ -36,4 +40,5 @@ export const lifecycle = pikkuServerLifecycle({
       logger.warn(reason)
     }
   },
+  beforeStop: async ({ schedulerService }) => schedulerService.stop(),
 })

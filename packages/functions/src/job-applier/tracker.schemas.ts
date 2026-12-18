@@ -1,3 +1,4 @@
+import { CompanyId } from './company.schemas.js'
 import { z } from 'zod'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
 import { FormId, EditableAnswer } from '../functions/forms/forms.schemas.js'
@@ -27,6 +28,9 @@ export const TrackerRow = JobState.extend({
   version: z.number(),
   title: z.string(),
   company: z.string(),
+  companyId: CompanyId,
+  ageAtCapture: z.string().nullable(),
+  compensation: z.string().nullable(),
   url: z.string(),
   location: z.string(),
   source: z.string(),

@@ -1,0 +1,198 @@
+import type { Kysely } from 'kysely'
+import type { DB } from '#job-db/schema.gen.js'
+import type { z } from 'zod'
+import { join } from 'node:path'
+import { digest, jobApplierPaths, loadCatalog, readJson } from './storage.js'
+import { JobState, type TrackerRow } from './tracker.schemas.js'
+import {
+  CompanySources,
+  type CompanyReading,
+  type ResearchTicket,
+  CompanyProfile,
+} from './company.schemas.js'
+
+type Db = Kysely<DB>
+type Row = z.infer<typeof TrackerRow>
+type Ticket = z.infer<typeof ResearchTicket>
+export const normalizedName = (name: string) =>
+  name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
+export const companyIdFor = (name: string) => digest(normalizedName(name))
+export function companySources(name: string, paths = jobApplierPaths()) {
+  const sites = readJson<Record<string, unknown>>(join(paths.local, 'company-sites.json'), {})
+  const supplied = Object.values(loadCatalog(paths)).find(
+    (j) => j.review?.companySources && companyIdFor(j.company) === companyIdFor(name),
+  )
+  return CompanySources.safeParse(supplied?.review?.companySources ?? sites[normalizedName(name)])
+    .data
+}
+
+export type ImportedJob = Omit<
+  Row,
+  'application' | 'pages' | 'cover' | 'done' | 'total' | 'version'
+> & { captureHash: string }
+async function linkJob(tx: Db, row: ImportedJob, paths = jobApplierPaths()) {
+  const { companyId, company: name } = row
+  const site = companySources(name, paths)
+  const website = site?.website ?? null
+  const industry =
+    row.cells[6]
+      ?.split(',')
+      .map((t) => t.trim())
+      .filter((t) => t && !/^(series |seed|pre-seed|startup)/i.test(t))
+      .join(', ') || null
+  await tx
+    .insertInto('jobApplierCompanies')
+    .values({
+      companyId,
+      name,
+      website,
+      industry,
+      product: null,
+      summary: null,
+      financing: null,
+      financingUrl: null,
+      employees: null,
+      employeesUrl: null,
+      researchedAt: null,
+      researchKey: null,
+      researchDue: null,
+    })
+    .onConflict((c) =>
+      c.column('companyId').doUpdateSet((eb) => ({
+        website: eb.fn.coalesce('excluded.website', 'jobApplierCompanies.website'),
+        industry: eb.fn.coalesce('jobApplierCompanies.industry', 'excluded.industry'),
+      })),
+    )
+    .execute()
+  const cells = row.cells
+  const job = {
+    captureHash: row.captureHash,
+    region: row.region,
+    archived: Number(row.archived),
+    score: row.score,
+    detailsJson: JSON.stringify({
+      direct: cells[4],
+      fit: cells[5],
+      industry: cells[6],
+      workplace: cells[8],
+      match: cells[10],
+      check: cells[11],
+      entered: cells[13],
+      seen: cells[14],
+      lastResponse: cells[20],
+      response: cells[21],
+      mutuals: cells[22],
+      locationFit: cells[23],
+    }),
+    companyId,
+    title: row.title,
+    listingUrl: row.url,
+    source: row.source,
+    location: row.location,
+    ageAtCapture: row.ageAtCapture,
+    compensation: row.compensation,
+    archivePath: row.cells[16] || null,
+  }
+  await tx
+    .insertInto('jobApplierJobs')
+    .values({ jobId: row.id, ...job })
+    .onConflict((c) => c.column('jobId').doUpdateSet(job))
+    .execute()
+}
+export async function queueCompany(
+  tx: Db,
+  row: Pick<Row, 'id' | 'companyId' | 'version' | 'applied'>,
+): Promise<Ticket> {
+  const idempotencyKey = digest(JSON.stringify([row.companyId, row.id, row.version, row.applied]))
+  await tx
+    .updateTable('jobApplierCompanies')
+    .set({ researchKey: idempotencyKey, researchDue: Date.now() + 300000 })
+    .where('companyId', '=', row.companyId)
+    .execute()
+  return { companyId: row.companyId, idempotencyKey }
+}
+export async function readProfile(db: Db, companyId: string) {
+  const row = await db
+    .selectFrom('jobApplierCompanies')
+    .selectAll()
+    .where('companyId', '=', companyId)
+    .executeTakeFirst()
+  if (!row) return null
+  return CompanyProfile.parse({
+    ...Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)),
+    pending: row.researchDue !== null,
+  })
+}
+
+// The catalog and confirmed receipt files survive a crash before the first workflow starts.
+export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobApplierPaths()) {
+  return db.transaction().execute(async (tx) => {
+    const pending: Ticket[] = []
+    const records = await tx.selectFrom('jobApplierApplications').selectAll().execute()
+    const catalog = await tx.selectFrom('jobApplierJobs').select(['jobId', 'captureHash']).execute()
+    const hashes = new Map(catalog.map((job) => [job.jobId, job.captureHash]))
+    for (const row of rows) {
+      const old = records.find((r) => r.jobId === row.id)
+      if (hashes.get(row.id) !== row.captureHash) await linkJob(tx, row, paths)
+      const prior = old ? JobState.parse(JSON.parse(old.dataJson)) : undefined
+      const receipt = readJson<{ submitted?: { confirmed?: string } }>(
+        join(paths.local, 'applications', row.id, 'target.json'),
+        {},
+      ).submitted?.confirmed
+      const newlyConfirmed = !!receipt && !prior?.applied
+      if (!old || newlyConfirmed) {
+        const version = (old?.version ?? 0) + (newlyConfirmed ? 1 : 0)
+        const state = prior ?? JobState.parse(row)
+        if (newlyConfirmed && receipt) {
+          state.applied = receipt.slice(0, 10)
+          state.status = 'Applied'
+        }
+        const dataJson = JSON.stringify(state)
+        await tx
+          .insertInto('jobApplierApplications')
+          .values({ jobId: row.id, version, dataJson })
+          .onConflict((c) => c.column('jobId').doUpdateSet({ version, dataJson }))
+          .execute()
+        if (newlyConfirmed)
+          pending.push(await queueCompany(tx, { ...row, version, applied: state.applied }))
+      }
+    }
+    const due = await tx
+      .selectFrom('jobApplierCompanies')
+      .select(['companyId', 'researchKey'])
+      .where('researchDue', '<=', Date.now())
+      .execute()
+    for (const row of due) {
+      if (!row.researchKey) continue
+      await tx
+        .updateTable('jobApplierCompanies')
+        .set({ researchDue: Date.now() + 900000 })
+        .where('companyId', '=', row.companyId)
+        .execute()
+      pending.push({ companyId: row.companyId, idempotencyKey: row.researchKey })
+    }
+    return { pending }
+  })
+}
+export async function saveResearch(db: Db, input: z.infer<typeof CompanyReading>) {
+  const { companyId, idempotencyKey, facts, available } = input
+  const updated = await db
+    .updateTable('jobApplierCompanies')
+    .set({
+      ...(facts.name && companyIdFor(facts.name) === companyId && { name: facts.name }),
+      ...(facts.industry && { industry: facts.industry }),
+      ...(facts.summary && { summary: facts.summary }),
+      ...(facts.product && { product: facts.product }),
+      ...(facts.financing &&
+        facts.financingUrl && { financing: facts.financing, financingUrl: facts.financingUrl }),
+      ...(facts.employees &&
+        facts.employeesUrl && { employees: facts.employees, employeesUrl: facts.employeesUrl }),
+      ...(available && { researchedAt: new Date().toISOString() }),
+      researchDue: null,
+    })
+    .where('companyId', '=', companyId)
+    .where('researchKey', '=', idempotencyKey)
+    .where('researchDue', 'is not', null)
+    .executeTakeFirst()
+  return { saved: updated.numUpdatedRows > 0n }
+}

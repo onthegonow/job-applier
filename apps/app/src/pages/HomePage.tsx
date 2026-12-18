@@ -79,7 +79,7 @@ function Editor({ id, company }: { id: string; company: string }) {
       hasJob={!!id}
       busy={busy}
       mode={pair.mode}
-      help={id ? m.job__onSave({ company }) : m.job__masterEdit()}
+      help={id ? m.job__onSave() : m.job__masterEdit()}
       actions={failed && <span role="alert">{m.job__failure()}</span>}
       onSwap={swap}
       onMode={(mode) => select({ ...pair, mode })}

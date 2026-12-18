@@ -675,9 +675,9 @@ export async function listSubmissionQuestionTable(
   sheets: GoogleSheetsGateway,
   jobId?: string,
   paths = jobApplierPaths(),
+  jobs: Record<string, { title: string; company: string }> = loadCatalog(paths),
 ): Promise<z.infer<typeof QuestionTableRow>[]> {
   const all = await questions(sheets)
-  const jobs = loadCatalog(paths)
   return all
     .flatMap((q) =>
       q.occurrences

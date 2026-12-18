@@ -1,3 +1,5 @@
+import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
+import { researchWebsite, publicPage } from '../../src/job-applier/company-research.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -16,6 +18,7 @@ import {
 import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
 import {
   readTracker,
+  importJobs,
   readJobBoards,
   updateTracker,
   browserWork,
@@ -28,6 +31,10 @@ async function setup() {
     '0011-job-applier-catalog-sync.sql',
     '0012-job-applier-sync-queue.sql',
     '0013-job-applier-tracker.sql',
+    '0014-job-applier-companies.sql',
+    '0015-company-summary.sql',
+    '0016-job-listing-details.sql',
+    '0017-job-record.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),
@@ -43,12 +50,13 @@ async function setup() {
     title: 'Head of Product',
     url: 'https://linkedin.com/jobs/view/42/',
     versions: [],
-    review: { market: 'Berlin' },
+    review: { market: 'Berlin', age: '3 days', pay: '€90k–120k' },
   }
   writeJson(join(paths.opportunities, 'jobs.json'), {
     '42': job,
     '43': { ...job, title: 'Lead PM' },
   })
+  await importJobs(db, paths)
   const capture = (label: string, kind: string) =>
     captureSubmissionForm(
       store,
@@ -195,4 +203,193 @@ void test('the board directory keeps all entries, including missing links, witho
   assert.equal(tracker.tabs.length, 0)
   assert.equal(tracker.jobs[0].source, 'LinkedIn')
   assert.equal(tracker.jobs.length, 2)
+})
+
+void test('shared employer, independent applications and one durable research request per submission', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const index = async () => importJobs(db, paths)
+  assert.deepEqual((await index()).pending, [])
+  assert.equal((await db.selectFrom('jobApplierCompanies').selectAll().execute()).length, 1)
+  assert.equal((await db.selectFrom('jobApplierJobs').selectAll().execute()).length, 2)
+  const posting = await db
+    .selectFrom('jobApplierJobs')
+    .select(['ageAtCapture', 'compensation'])
+    .where('jobId', '=', '42')
+    .executeTakeFirstOrThrow()
+  assert.deepEqual(posting, { ageAtCapture: '3 days', compensation: '€90k–120k' })
+  const draft = await updateTracker(
+    db,
+    store,
+    { jobId: '42', version: 0, patch: { completed: ['form'] } },
+    paths,
+  )
+  assert.equal(draft.ticket, undefined)
+  const first = await updateTracker(
+    db,
+    store,
+    { jobId: '42', version: 1, patch: { status: 'Applied' } },
+    paths,
+  )
+  assert.ok(first.ticket)
+  const profile = () => readProfile(db, first.companyId)
+  assert.equal((await profile())?.pending, true)
+  const jobs = (await readTracker(db, store, paths)).jobs
+  assert.equal(jobs.find((j) => j.id === '43')?.applied, '')
+  const note = await updateTracker(
+    db,
+    store,
+    { jobId: '42', version: 2, patch: { notes: 'Follow up' } },
+    paths,
+  )
+  assert.equal(note.ticket, undefined)
+  await db.updateTable('jobApplierCompanies').set({ researchDue: 0 }).execute()
+  assert.deepEqual((await index()).pending, [first.ticket])
+  assert.deepEqual((await index()).pending, [])
+  const reading = {
+    ...first.ticket,
+    available: true,
+    facts: { product: 'Original product', financing: 'Unsourced' },
+  }
+  assert.equal((await saveResearch(db, reading)).saved, true)
+  assert.equal((await saveResearch(db, reading)).saved, false)
+  assert.equal((await profile())?.financing, undefined)
+  writeJson(join(paths.local, 'applications', '43', 'target.json'), {
+    submitted: { confirmed: '2026-03-01T10:20:00Z' },
+  })
+  const [second] = (await index()).pending
+  assert.ok(second)
+  assert.equal(second.companyId, first.companyId)
+  assert.notEqual(second.idempotencyKey, first.ticket.idempotencyKey)
+  assert.deepEqual((await index()).pending, [])
+  assert.equal((await saveResearch(db, reading)).saved, false)
+  assert.equal(
+    (
+      await saveResearch(db, {
+        ...second,
+        available: true,
+        facts: { employees: '25', employeesUrl: 'https://example.org/about' },
+      })
+    ).saved,
+    true,
+  )
+  const company = await profile()
+  assert.equal(company?.pending, false)
+  assert.equal(company?.employees, '25')
+  assert.equal(company?.product, 'Original product')
+})
+
+void test('each captured field and each quoted requirement resolves to the source job', async (t) => {
+  const { db, capture, close } = await setup()
+  t.after(close)
+  const { formId } = await capture('Your experience', 'text')
+  const fields = await sql<{
+    jobId: string
+    formId: string
+    label: string
+  }>`select job_id, form_id, label from job_applier_application_fields`.execute(db)
+  assert.deepEqual(fields.rows, [{ jobId: '42', formId: formId, label: 'Your experience' }])
+  const cells = [
+    'req',
+    'Mentoring',
+    '',
+    '',
+    JSON.stringify([
+      { jobId: '42', quote: 'Mentor PMs' },
+      { jobId: '43', quote: 'Coach product leads' },
+    ]),
+  ]
+  await db
+    .insertInto('jobApplierCatalogRows')
+    .values({
+      tab: 'Job Requirements',
+      recordId: 'req',
+      localRow: 2,
+      cellsJson: JSON.stringify(cells),
+    })
+    .execute()
+  const refs = await sql<{
+    jobId: string
+    quote: string
+  }>`select job_id, quote from job_applier_job_requirements order by job_id`.execute(db)
+  assert.deepEqual(refs.rows, [
+    { jobId: '42', quote: 'Mentor PMs' },
+    { jobId: '43', quote: 'Coach product leads' },
+  ])
+})
+
+void test('company evidence uses public attributed sources and excludes customer funding', async () => {
+  const website = 'https://example.org/'
+  const pages: Record<string, string> = {
+    [website]: `<meta property="og:site_name" content="Example"><meta name="description" content="We build robots for pharmaceutical plants. We also provide training. Third sentence."><p>Our customer raised $75M.</p><a href="/about">About</a><a href="/series-a">Funding</a>`,
+    [website + 'about']:
+      '<p>Example is a robotics company based in Berlin. We work with pharmaceutical manufacturers. Our mission is safer production.</p><script type="application/ld+json">{"@type":"Organization","industry":"Robotics","numberOfEmployees":{"value":75}}</script>',
+    [website + 'series-a']: '<h1>Example raises €12M Series A</h1>',
+  }
+  const { facts } = await researchWebsite('EXAMPLE', { website }, async (url) => ({
+    url,
+    html: pages[url],
+  }))
+  assert.equal(facts.name, 'Example')
+  assert.equal(
+    facts.summary,
+    'Example is a robotics company based in Berlin. We work with pharmaceutical manufacturers.',
+  )
+  assert.equal(facts.industry, 'Robotics')
+  assert.equal(
+    facts.product,
+    'We build robots for pharmaceutical plants. We also provide training.',
+  )
+  assert.equal(facts.financing, 'Example raises €12M Series A')
+  assert.equal(facts.financingUrl, website + 'series-a')
+  assert.equal(facts.employees, '75')
+  assert.equal(facts.employeesUrl, website + 'about')
+  assert.equal(publicPage('https://127.0.0.1/'), undefined)
+  assert.equal(publicPage('https://other.example.org/', new URL(website)), undefined)
+  assert.equal(
+    (await researchWebsite('Example', { website }, async () => undefined)).available,
+    false,
+  )
+  await assert.rejects(
+    researchWebsite('Example', { website }, async () => {
+      throw new Error('Temporary failure')
+    }),
+    /Temporary failure/,
+  )
+})
+
+void test('tracker reads Jobs and preserves edits when a capture is replayed', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  await db
+    .updateTable('jobApplierJobs')
+    .set({ ageAtCapture: 'Two days', compensation: '€100k', title: 'Product Lead' })
+    .where('jobId', '=', '42')
+    .execute()
+  await importJobs(db, paths)
+  const tracker = async () => (await readTracker(db, store, paths)).jobs.find((j) => j.id === '42')
+  const current = await tracker()
+  assert.equal(current?.title, 'Product Lead')
+  assert.equal(current?.cells[15], 'Two days')
+  assert.equal(current?.compensation, '€100k')
+  assert.equal(current?.url, 'https://linkedin.com/jobs/view/42/')
+  await updateTracker(
+    db,
+    store,
+    { jobId: '42', version: 0, patch: { notes: 'Saved progress' } },
+    paths,
+  )
+  writeJson(join(paths.opportunities, 'jobs.json'), {
+    '42': {
+      company: 'Example',
+      title: 'New role title',
+      url: current?.url,
+      versions: [],
+      review: { age: '4 days' },
+    },
+  })
+  assert.equal((await tracker())?.title, 'Product Lead')
+  await importJobs(db, paths)
+  assert.equal((await tracker())?.title, 'New role title')
+  assert.equal((await tracker())?.notes, 'Saved progress')
 })

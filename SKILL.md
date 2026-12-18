@@ -26,6 +26,8 @@ Prepare a reviews object keyed by numeric LinkedIn job ID strings. Read the save
 - Use the exact priority labels. Only tag Series A when the employer explicitly reports that funding. Include a short verbatim fundingEvidence fragment with Series A from the job body. Experience requirements and planned raises are insufficient.
 - Optional direct is the explicit count of first-degree connections at the posting organization. Optional contact is the listed hiring contact. Optional mutual is the explicit mutual count for that contact. Omit unknowns. Never count alumni, degrees of separation or ambiguous network summaries. Flag a different underlying employer.
 
+- For each newly identified employer verify its official HTTPS website against the company's LinkedIn page or public website. Include companySources in the review with website, plus financingUrl when an attributable financing page is known. When a public workforce estimate is available include employees (a number or range as text) together with employeesUrl. Omit unverified fields. Do not guess a domain or confuse the hiring company with its client.
+
 POST the batchId and reviews as JSON to /api/scout/review. Verify the reviewed IDs and paths in outputs/opportunity-scout/jobs.json. A review is tied to the current archived version. If a listing changed, review the newer capture.
 
 ## Verify the local tracker

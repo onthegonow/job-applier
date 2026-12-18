@@ -1,7 +1,9 @@
+import { ListingLink } from '@/components/ListingLink'
+import { CompanyLink } from '@/components/CompanySheet'
 import { useState, useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
-import { ArrowUpRight, Database, Share2, RefreshCw } from 'lucide-react'
+import { Database, Share2, RefreshCw } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
 import { JobBoards } from './JobBoards'
 import { Button } from '@project/blocks/ui/button'
@@ -86,6 +88,11 @@ function Status({ job }: { job: Job }) {
     </>
   )
 }
+function listingValue(job: Job, column: number) {
+  if (column === 12) return job.compensation ?? ''
+  if (column === 15) return job.ageAtCapture ?? ''
+  return job.cells[column] ?? ''
+}
 function Details({ job }: { job: Job }) {
   const edit = useChange()
   const [notes, set] = useState(job.notes)
@@ -93,15 +100,7 @@ function Details({ job }: { job: Job }) {
     <details className="min-w-32">
       <summary className="cursor-pointer text-sm">{m.flow__details()}</summary>
       <div className="mt-2 grid w-64 gap-2 whitespace-normal text-sm">
-        <a
-          href={job.url}
-          rel="noreferrer"
-          target="_blank"
-          className="inline-flex items-center gap-1 underline"
-        >
-          {m.flow__listing()}
-          <ArrowUpRight className="size-3" />
-        </a>
+        <ListingLink job={job} label={m.flow__listing()} />
         <Label>{m.flow__notes()}</Label>
         <Textarea
           aria-label={m.flow__notes()}
@@ -165,7 +164,12 @@ export function Tracker() {
             </span>
           ),
       },
-      { id: 'company', header: m.forms__tableCompany(), accessorFn: (j) => j.company },
+      {
+        id: 'company',
+        header: m.forms__tableCompany(),
+        accessorFn: (j) => j.company,
+        cell: ({ row }) => <CompanyLink jobId={row.original.id} />,
+      },
       {
         id: 'score',
         header: m.flow__score(),
@@ -227,16 +231,7 @@ export function Tracker() {
         id: 'source',
         header: m.flow__source(),
         accessorFn: (j) => j.source,
-        cell: ({ row: { original: j } }) => (
-          <a
-            href={j.url}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-          >
-            {asI18n(j.source)} <ArrowUpRight className="size-3.5" />
-          </a>
-        ),
+        cell: ({ row: { original: j } }) => <ListingLink job={j} />,
       },
       { id: 'applied', header: m.flow__date(), accessorFn: (j) => j.applied },
       {
@@ -251,13 +246,11 @@ export function Tracker() {
       cols.push({
         id: 'c' + i,
         header: asI18n(head),
-        accessorFn: (j) => j.cells[i] ?? '',
+        accessorFn: (j) => listingValue(j, i),
         cell: ({ row: { original: j } }) => {
-          const value = j.cells[i] ?? ''
-          return i === 9 ? (
-            <a href={j.url} target="_blank" rel="noreferrer" className="underline">
-              {m.flow__listing()}
-            </a>
+          const value = listingValue(j, i)
+          return i === 9 || i === 17 ? (
+            <ListingLink job={j} label={i === 17 ? j.id : m.flow__listing()} />
           ) : (
             <div className="max-w-72 min-w-20 whitespace-normal">{asI18n(value)}</div>
           )

@@ -27,7 +27,13 @@ export type JobRecord = {
   company: string
   title: string
   url: string
-  review?: { market?: string; location?: string }
+  review?: {
+    age?: string
+    pay?: string | null
+    market?: string
+    location?: string
+    companySources?: import('./scout.schemas.js').PostingReview['companySources']
+  }
   versions: { path: string; saved: string }[]
 }
 

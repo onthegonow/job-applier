@@ -1,3 +1,4 @@
+import { CompanySources } from './company.schemas.js'
 import { z } from 'zod'
 
 export const linkedInJobUrl = /^https:\/\/www\.linkedin\.com\/jobs\/view\/([0-9]+)\/?$/
@@ -24,6 +25,7 @@ export const postingReviewSchema = z.object({
   direct: z.number().int().nonnegative().nullish(),
   contact: z.string().nullish(),
   mutual: z.number().int().nonnegative().nullish(),
+  companySources: CompanySources.optional(),
   fundingEvidence: z.string().nullish(),
   track: z.boolean().optional(),
 })

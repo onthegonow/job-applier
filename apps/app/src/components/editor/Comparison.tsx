@@ -1,3 +1,8 @@
+import { ListingLink } from '../ListingLink'
+import { useState } from 'react'
+import { createPortal } from 'react-dom'
+import { CompanyLink } from '../CompanySheet'
+import { useJob } from '@/lib/tracker'
 import type { ReactNode, Ref } from 'react'
 import { ArrowLeftRight } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -95,9 +100,16 @@ export function PostingPane({
   source?: Ref<HTMLIFrameElement>
   onReady?: () => void
 }) {
+  const { job } = useJob()
+  const [heading, setHeading] = useState<HTMLElement | null>(null)
   return (
     <DocumentPane
-      toolbar={picker ?? <h2 className="text-sm font-semibold">{m.job__description()}</h2>}
+      toolbar={
+        <>
+          {picker ?? <h2 className="text-sm font-semibold">{m.job__description()}</h2>}
+          {job && <ListingLink job={job} />}
+        </>
+      }
     >
       {archive.data ? (
         <iframe
@@ -107,8 +119,32 @@ export function PostingPane({
           sandbox="allow-same-origin"
           className="absolute inset-0 size-full border-0"
           onLoad={(event) => {
-            event.currentTarget.contentDocument?.addEventListener('click', (ev) => {
-              if ((ev.target as Element).closest('a')) ev.preventDefault()
+            const doc = event.currentTarget.contentDocument
+            const target = doc?.querySelector<HTMLElement>('h1 + h2')
+            if (
+              job &&
+              target &&
+              target.textContent?.trim().toLowerCase() === job.company.trim().toLowerCase()
+            ) {
+              target.replaceChildren()
+              setHeading(target)
+            }
+            // Keep the archive sandboxed. Only the two posting references open the trusted job URL.
+            const sourceLabel = doc?.querySelector('header > small:first-child')
+            const original = doc?.querySelector('header > small:last-child a')
+            if (doc && job && sourceLabel && original) {
+              const link = doc.createElement('a')
+              link.textContent = sourceLabel.textContent
+              link.href = job.url
+              sourceLabel.replaceChildren(link)
+              original.setAttribute('href', job.url)
+            }
+            doc?.addEventListener('click', (ev) => {
+              const anchor = (ev.target as Element).closest('a')
+              if (!anchor) return
+              ev.preventDefault()
+              if (job && (anchor === original || sourceLabel?.contains(anchor)))
+                window.open(job.url, '_blank', 'noopener,noreferrer')
             })
             onReady?.()
           }}
@@ -118,6 +154,7 @@ export function PostingPane({
       ) : (
         m.job__loading()
       )}
+      {heading && job && createPortal(<CompanyLink jobId={job.id} />, heading)}
     </DocumentPane>
   )
 }

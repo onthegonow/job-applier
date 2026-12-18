@@ -1,3 +1,4 @@
+import { CompanyLink } from '@/components/CompanySheet'
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Archive, ArrowUpRight, FileCheck2, RefreshCw } from 'lucide-react'
@@ -270,10 +271,13 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
               </option>
               {jobs.data?.jobs.map((job) => (
                 <option value={job.id} key={job.id}>
-                  {m.run__jobTitle({ company: job.company, title: job.title })}
+                  {picked === job.id
+                    ? job.title
+                    : m.run__jobTitle({ company: job.company, title: job.title })}
                 </option>
               ))}
             </NativeSelect>
+            {picked && <CompanyLink jobId={picked} />}
             {jobs.isError && (
               <p className="text-sm text-muted-foreground">{m.run__readWithConnector()}</p>
             )}

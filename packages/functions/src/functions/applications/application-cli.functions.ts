@@ -64,13 +64,20 @@ export const confirmLocalReceipt = pikkuSessionlessFunc({
     'Read the observed submission receipt from standard input and confirm the pending attempt.',
   input: AttemptInput,
   output: AttemptOutput,
-  func: async (_, { id, approvedHash }) => {
+  func: async ({ logger }, { id, approvedHash }, { rpc }) => {
     process.stdin.setEncoding('utf8')
     let receipt = ''
     for await (const part of process.stdin) {
       receipt += part
       if (receipt.length > 32_000) throw new Error('The receipt exceeds 32,000 characters.')
     }
-    return { result: await logApplicationAttempt(id, approvedHash, receipt) }
+    const result = await logApplicationAttempt(id, approvedHash, receipt)
+    if (result === 'submitted')
+      await rpc
+        .startWorkflow('reconcileApplications', {})
+        .catch(() =>
+          logger.warn('The confirmed receipt will be processed on the next recovery run.'),
+        )
+    return { result }
   },
 })

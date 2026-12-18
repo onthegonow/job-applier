@@ -54,9 +54,13 @@ export const reviewScoutBatch = pikkuSessionlessFunc({
   input: reviewScoutBatchInput,
   errors: [BadRequestError],
   output: reviewScoutBatchOutput,
-  func: async (_services, { batchId, reviews }) => {
+  func: async ({ logger }, { batchId, reviews }, { rpc }) => {
     try {
-      return await reviewArchivedBatch(batchId, reviews)
+      const reviewed = await reviewArchivedBatch(batchId, reviews)
+      await rpc
+        .startWorkflow('reconcileApplications', {})
+        .catch(() => logger.warn('Reviewed jobs queued for recovery.'))
+      return reviewed
     } catch (error) {
       throw new BadRequestError(
         error instanceof Error ? error.message : 'Check the capture and review inputs.',

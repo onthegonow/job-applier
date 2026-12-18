@@ -1,3 +1,4 @@
+import { CompanyLink } from '@/components/CompanySheet'
 import { useJob } from '@/lib/tracker'
 import {
   Comparison,
@@ -400,7 +401,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                       <div className="text-sm">
                         {draft.date}
                         <p className="font-medium">
-                          {draft.company} · {draft.title}
+                          <CompanyLink jobId={id} name={draft.company} /> · {draft.title}
                         </p>
                       </div>
                       {mode === 'edit' ? (

@@ -1,3 +1,5 @@
+import { JobIdLink } from '@/components/ListingLink'
+import { CompanyLink } from '@/components/CompanySheet'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -99,8 +101,18 @@ function QuestionCatalog() {
           </a>
         ),
       },
-      { id: 'company', accessorFn: (row) => row.company, header: m.forms__tableCompany() },
-      { id: 'jobId', accessorFn: (row) => row.jobId, header: m.run__jobId() },
+      {
+        id: 'company',
+        accessorFn: (row) => row.company,
+        header: m.forms__tableCompany(),
+        cell: ({ row }) => <CompanyLink jobId={row.original.jobId} />,
+      },
+      {
+        id: 'jobId',
+        accessorFn: (row) => row.jobId,
+        header: m.run__jobId(),
+        cell: ({ row }) => <JobIdLink id={row.original.jobId} />,
+      },
       {
         id: 'question',
         accessorFn: (row) => row.question,

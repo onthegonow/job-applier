@@ -28,7 +28,14 @@ export const changeJobTracker = pikkuSessionlessFunc({
   auth: false,
   input: TrackerChange,
   output: TrackerRow,
-  func: async ({ kysely, catalogSheets }, data) => updateTracker(kysely, catalogSheets, data),
+  func: async ({ kysely, catalogSheets, logger }, data, { rpc }) => {
+    const { ticket, ...row } = await updateTracker(kysely, catalogSheets, data)
+    if (ticket)
+      await rpc
+        .startWorkflow('researchCompany', ticket)
+        .catch(() => logger.warn('Research is queued for recovery after a workflow start failure.'))
+    return row
+  },
 })
 export const getBrowserRequest = pikkuSessionlessFunc({
   description: 'Verify the exact form and revisions before a requested browser fill.',

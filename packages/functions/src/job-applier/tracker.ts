@@ -1,3 +1,4 @@
+import { companyIdFor, queueCompany, indexRecords, type ImportedJob } from './companies.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Kysely } from 'kysely'
@@ -9,6 +10,7 @@ import type { GoogleSheetsGateway } from './google-sheets.js'
 import {
   jobApplierPaths,
   loadCatalog,
+  digest,
   readJson,
   applicationFolder,
   defaultRegion,
@@ -102,16 +104,13 @@ function localCells(id: string, job: ArchiveJob) {
     '',
   ].map((c) => String(c ?? ''))
 }
-export async function readTracker(
-  db: DBConnection,
-  store: GoogleSheetsGateway,
-  paths = jobApplierPaths(),
-) {
-  const [sheets, states, questions] = await Promise.all([
-    db.selectFrom('jobApplierWorkbook').selectAll().where('name', '!=', 'Job Boards').execute(),
-    db.selectFrom('jobApplierTracker').selectAll().execute(),
-    listSubmissionQuestionTable(store, undefined, paths),
-  ])
+// Only the durable import step consumes scouting files and workbook values.
+export async function importJobs(db: DBConnection, paths = jobApplierPaths()) {
+  const sheets = await db
+    .selectFrom('jobApplierWorkbook')
+    .selectAll()
+    .where('name', 'in', ['Networking', 'Opportunities'])
+    .execute()
   const grids = sheets.map((s) => JSON.parse(s.gridJson) as Grid)
   const data = (name: string) => grids.find((s) => s.name === name)
   const grid = data('Opportunities')
@@ -119,7 +118,7 @@ export async function readTracker(
   for (const row of grid?.display.slice(1) ?? [])
     if (/^\d+$/.test(row[17])) sources.set(row[17], row)
   const catalog: Record<string, ArchiveJob> = loadCatalog(paths)
-  const jobs: Row[] = []
+  const jobs: ImportedJob[] = []
   for (const id of new Set([...sources.keys(), ...Object.keys(catalog)])) {
     const job = catalog[id]
     const original = sources.get(id)
@@ -137,56 +136,133 @@ export async function readTracker(
       job?.source?.trim() || (/(^|\.)linkedin\.com$/i.test(domain) ? 'LinkedIn' : domain)
     cells[9] = source
     const contact = data('Networking')?.display.find((row) => row[10] === id)
-    const saved = states.find((row) => row.jobId === id)
-    const fields = questions.filter((q) => q.jobId === id)
-    const cover = coverStatus(fields)
-    const target = readJson<{ application?: string; submitted?: { confirmed?: string } }>(
-      join(applicationFolder(id, paths), 'target.json'),
-      {},
-    )
-    const state: RecordState = saved
-      ? JobState.parse(JSON.parse(saved.dataJson))
-      : {
-          completed: [],
-          selected: /^true$/i.test(cells[24] ?? ''),
-          status: cells[3] || 'New',
-          applied: cells[18] ?? '',
-          notes: cells[19] ?? '',
-          lead: contact?.[1] || job?.review?.contact || '',
-          profile: validLink(contact?.[7]),
-          message: '',
-          requests: [],
-          lastAction: '',
-        }
-    if (target.submitted?.confirmed && !state.applied) {
-      state.applied = target.submitted.confirmed.slice(0, 10)
-      state.status = 'Applied'
+    const state: RecordState = {
+      completed: [],
+      selected: /^true$/i.test(cells[24] ?? ''),
+      status: cells[3] || 'New',
+      applied: cells[18] ?? '',
+      notes: cells[19] ?? '',
+      lead: contact?.[1] || job?.review?.contact || '',
+      profile: validLink(contact?.[7]),
+      message: '',
+      requests: [],
+      lastAction: '',
     }
     const score = Number(cells[2])
-    cells[3] = state.status
-    cells[18] = state.applied
-    cells[19] = state.notes
-    cells[24] = String(state.selected)
-    const region = job ? defaultRegion(job) : ''
     jobs.push({
       ...state,
       id,
-      version: saved?.version ?? 0,
-      title: cells[0],
-      company: cells[1],
-      location: cells[7] ?? '',
-      score: cells[2] && Number.isFinite(score) ? score : null,
+      cells,
       url,
       source,
-      region,
-      application: validLink(target.application) || validLink(fields[0]?.formUrl),
+      captureHash: digest(JSON.stringify(job ?? original)),
+      title: cells[0],
+      company: cells[1],
+      companyId: companyIdFor(cells[1]),
+      ageAtCapture: cells[15] || null,
+      compensation: cells[12] || null,
+      location: cells[7] ?? '',
+      score: cells[2] && Number.isFinite(score) ? score : null,
+      region: job ? defaultRegion(job) : '',
       archived: Boolean(job?.versions.length),
+    })
+  }
+  return indexRecords(db, jobs, paths)
+}
+
+export async function readTracker(
+  db: DBConnection,
+  store: GoogleSheetsGateway,
+  paths = jobApplierPaths(),
+) {
+  const [sheets, records] = await Promise.all([
+    db.selectFrom('jobApplierWorkbook').selectAll().where('name', '!=', 'Job Boards').execute(),
+    db
+      .selectFrom('jobApplierJobs as j')
+      .innerJoin('jobApplierCompanies as c', 'j.companyId', 'c.companyId')
+      .innerJoin('jobApplierApplications as a', 'a.jobId', 'j.jobId')
+      .selectAll('j')
+      .select(['c.name as company', 'a.version', 'a.dataJson'])
+      .execute(),
+  ])
+  const grids = sheets.map((s) => JSON.parse(s.gridJson) as Grid)
+  const questions = await listSubmissionQuestionTable(
+    store,
+    undefined,
+    paths,
+    Object.fromEntries(records.map((j) => [j.jobId, j])),
+  )
+  const jobs: Row[] = records.map((record) => {
+    const {
+      jobId: id,
+      company,
+      companyId,
+      title,
+      score,
+      location,
+      listingUrl: url,
+      source,
+      ageAtCapture,
+      compensation,
+      version,
+    } = record
+    const state = JobState.parse(JSON.parse(record.dataJson))
+    const details: Record<string, string> = JSON.parse(record.detailsJson)
+    const cells = [
+      title,
+      company,
+      score,
+      state.status,
+      details.direct,
+      details.fit,
+      details.industry,
+      location,
+      details.workplace,
+      source,
+      details.match,
+      details.check,
+      compensation,
+      details.entered,
+      details.seen,
+      ageAtCapture,
+      record.archivePath,
+      id,
+      state.applied,
+      state.notes,
+      details.lastResponse,
+      details.response,
+      details.mutuals,
+      details.locationFit,
+      state.selected,
+    ].map((c) => String(c ?? ''))
+    const fields = questions.filter((q) => q.jobId === id)
+    const cover = coverStatus(fields)
+    const target = readJson<{ application?: string }>(
+      join(applicationFolder(id, paths), 'target.json'),
+      {},
+    )
+    return {
+      ...state,
+      id,
+      company,
+      companyId,
+      title,
+      score,
+      location,
+      url,
+      source,
+      ageAtCapture,
+      compensation,
+      version,
       cells,
+      region: record.region === 'US' ? 'US' : record.region === 'EU' ? 'EU' : '',
+      archived: !!record.archived,
+      application: validLink(target.application) || validLink(fields[0]?.formUrl),
       cover,
       pages: new Set(fields.map((f) => f.formId)).size,
       ...completion(state.completed, cover),
-    })
-  }
+    }
+  })
   return {
     jobs,
     headers: [...trackerHeaders],
@@ -269,21 +345,25 @@ export async function updateTracker(
     })
     next.lastAction = ''
   }
+  if (next.status === 'Applied' && !next.applied)
+    next.applied = new Date().toISOString().slice(0, 10)
+
   const version = change.version + 1,
     dataJson = JSON.stringify(next)
-  const written = await db
-    .insertInto('jobApplierTracker')
-    .values({ jobId: current.id, version, dataJson })
-    .onConflict((c) =>
-      c
-        .column('jobId')
-        .doUpdateSet({ version, dataJson })
-        .where('jobApplierTracker.version', '=', change.version),
-    )
-    .returning('version')
-    .executeTakeFirst()
-  if (!written) throw new ConflictError('A newer tracker change was saved.')
-  return { ...current, ...next, version, ...completion(next.completed, current.cover) }
+  const row = { ...current, ...next, version, ...completion(next.completed, current.cover) }
+  const ticket = await db.transaction().execute(async (tx) => {
+    const submitted = !current.applied && !!next.applied && next.status === 'Applied'
+    const written = await tx
+      .updateTable('jobApplierApplications')
+      .set({ version, dataJson })
+      .where('jobId', '=', current.id)
+      .where('version', '=', change.version)
+      .returning('version')
+      .executeTakeFirst()
+    if (!written) throw new ConflictError('A newer tracker change was saved.')
+    return submitted ? queueCompany(tx, row) : undefined
+  })
+  return { ...row, ticket }
 }
 export async function browserWork(
   db: DBConnection,

@@ -45,7 +45,7 @@
   "local__label": "Local workspace",
   "job__masters": "Edit main résumés",
   "job__branch": "{region} - {company}",
-  "job__onSave": "Edits save to this {company} role only. Main résumés stay unchanged.",
+  "job__onSave": "Edits save to this role only. Main résumés stay unchanged.",
   "job__masterEdit": "Editing main résumés. Changes apply to future job copies.",
   "job__reference": "Main résumé · Read only",
   "job__euRegion": "EU",
@@ -365,5 +365,18 @@
   "flow__bandHigh": "70+",
   "flow__bandGood": "60–69",
   "flow__bandFair": "50–59",
-  "flow__bandLow": "Below 50"
+  "flow__bandLow": "Below 50",
+  "co__close": "Close company profile",
+  "co__move": "Drag to either side",
+  "co__summary": "Overview",
+  "co__industry": "Industry",
+  "co__product": "Product",
+  "co__financing": "Funding and financing",
+  "co__employees": "Estimated employees",
+  "co__unknown": "Unknown",
+  "co__source": "View source",
+  "co__pending": "Checking public sources…",
+  "co__checked": "Checked {date}",
+  "co__after": "Company research starts when you record a submission.",
+  "co__missing": "No verified company website available."
 }
