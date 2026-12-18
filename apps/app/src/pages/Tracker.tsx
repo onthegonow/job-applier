@@ -5,6 +5,7 @@ import { Link } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Database, Share2, RefreshCw } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
+import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
 import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
@@ -129,9 +130,10 @@ function band(score: number | null) {
 }
 export function Tracker() {
   const { data, isError, refetch, isFetching } = useTracker()
-  const [tab, setTab] = useState(() =>
-    sessionStorage.getItem('tracker-tab') === 'boards' ? 'boards' : 'jobs',
-  )
+  const [tab, setTab] = useState<string>(() => {
+    const saved = sessionStorage.getItem('tracker-tab')
+    return saved === 'boards' || saved === 'stats' ? saved : 'jobs'
+  })
   const [share, showShare] = useState(false)
   const [group, pick] = useState<Group>(
     () => (sessionStorage.getItem('tracker-group') as Group) || 'all',
@@ -310,7 +312,11 @@ export function Tracker() {
         <TabsList>
           <TabsTrigger value="jobs">{m.flow__jobs()}</TabsTrigger>
           <TabsTrigger value="boards">{m.flow__boards()}</TabsTrigger>
+          <TabsTrigger value="stats">{m.stats__tab()}</TabsTrigger>
         </TabsList>
+        <TabsContent value="stats" className="min-w-0">
+          <RoleStats jobs={data.jobs} />
+        </TabsContent>
         <TabsContent value="boards">
           <JobBoards />
         </TabsContent>

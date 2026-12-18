@@ -153,3 +153,28 @@
     }
   }
 }
+
+@layer components {
+  .pay-row {
+    grid-template-columns: 1fr auto;
+    @media (width >= theme(--breakpoint-md)) {
+      grid-template-columns: minmax(12rem, 1fr) minmax(5rem, 1fr) 9rem;
+    }
+  }
+  .stats-panels {
+    grid-template-columns: minmax(0, 1fr);
+    @media (width >= theme(--breakpoint-lg)) {
+      grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+    }
+  }
+  .stats-range {
+    inset-inline-start: var(--start, 0%);
+    width: var(--share);
+  }
+  .stats-segment {
+    flex: var(--share);
+  }
+  .stats-height {
+    height: var(--share);
+  }
+}
