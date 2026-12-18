@@ -8,6 +8,17 @@ export const Criterion = z.object({
   quote: z.string().min(1),
   group: z.enum(['core', 'preferred']),
 })
+export const Citation = z.object({
+  criterion: Criterion,
+  quote: z.string().min(1).max(50000).regex(/\S/),
+  start: z.number().int().nonnegative(),
+})
+export const Citations = z.array(Citation)
+export const CitationChange = Subject.extend({
+  action: z.enum(['add', 'remove']),
+  citation: Citation,
+  text: z.string().max(50000).optional(),
+})
 export const AssessmentInput = Subject.extend({
   text: z.string().min(1).max(50000).regex(/\S/),
   criteria: z.array(Criterion).min(1).max(200),
@@ -23,10 +34,17 @@ export const AssessmentResult = Subject.extend({
   findings: z.array(AssessmentFinding),
 })
 export const AssessmentView = AssessmentInput.extend({
+  criteria: z
+    .array(Criterion.extend({ priorityQuotes: z.array(z.string()).optional() }))
+    .min(1)
+    .max(200),
   revision: z.string(),
   findings: z.array(AssessmentFinding),
   pending: z.boolean(),
 })
-export const AssessmentResponse = z.object({ review: AssessmentView.nullable() })
+export const AssessmentResponse = z.object({
+  review: AssessmentView.nullable(),
+  citations: Citations,
+})
 export const PendingAssessments = z.object({ requests: z.array(Subject) })
 export const NoAssessmentInput = z.object({})

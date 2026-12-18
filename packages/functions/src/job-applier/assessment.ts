@@ -2,6 +2,9 @@ import { join } from 'node:path'
 import type { z } from 'zod'
 import {
   AssessmentView,
+  Citations,
+  type CitationChange,
+  type Criterion,
   type Subject,
   type AssessmentResult,
   type AssessmentInput,
@@ -24,6 +27,54 @@ export function assessment(key: Key, paths = jobApplierPaths()) {
   const data = readJson<unknown>(file(key, paths), null)
   return data ? AssessmentView.parse(data) : null
 }
+const citationFile = (key: Key, paths = jobApplierPaths()) =>
+  join(applicationFolder(key.jobId, paths), 'citations-' + key.document + '.json')
+function citations(key: Key, paths = jobApplierPaths()) {
+  return Citations.parse(readJson(citationFile(key, paths), []))
+}
+export function readReview(key: Key, paths = jobApplierPaths()) {
+  return { review: assessment(key, paths), citations: citations(key, paths) }
+}
+type Requirement = z.infer<typeof Criterion>
+const matches = (a: Requirement, b: Requirement) =>
+  a.text === b.text && a.quote === b.quote && a.group === b.group
+
+function currentPassage(citation: z.infer<typeof Citations>[number], text: string) {
+  const { quote, start } = citation
+  if (text.startsWith(quote, start)) return true
+  const at = text.indexOf(quote)
+  return at >= 0 && at === text.lastIndexOf(quote)
+}
+
+// Individual changes commute across different passages and replay safely under the job lock.
+export async function changeCitation(
+  input: z.infer<typeof CitationChange>,
+  paths = jobApplierPaths(),
+) {
+  loadJob(input.jobId, paths)
+  return lockedApplication(applicationFolder(input.jobId, paths), () => {
+    const saved = citations(input, paths)
+    const { citation, action, text } = input
+    const index = saved.findIndex(
+      (c) =>
+        matches(c.criterion, citation.criterion) &&
+        c.quote === citation.quote &&
+        (c.start === citation.start ||
+          (action === 'add' &&
+            text &&
+            currentPassage(c, text) &&
+            text.indexOf(c.quote) === text.lastIndexOf(c.quote))),
+    )
+    if (action === 'add') {
+      if (!text?.startsWith(citation.quote, citation.start))
+        throw new Error('Select an exact passage from this document.')
+      if (index === -1) saved.push(citation)
+    } else if (index !== -1) saved.splice(index, 1)
+    writeJson(citationFile(input, paths), saved)
+    return { review: assessment(input, paths), citations: saved }
+  })
+}
+
 export function pendingAssessments(paths = jobApplierPaths()) {
   const requests: Key[] = []
   for (const jobId of Object.keys(loadCatalog(paths)))
@@ -41,14 +92,26 @@ export async function requestAssessment(
 ) {
   loadJob(input.jobId, paths)
   return lockedApplication(applicationFolder(input.jobId, paths), () => {
+    const saved = citations(input, paths)
+    const criteria = input.criteria.map((criterion) => ({
+      ...criterion,
+      priorityQuotes: [
+        ...new Set(
+          saved
+            .filter((c) => matches(c.criterion, criterion) && currentPassage(c, input.text))
+            .map((c) => c.quote),
+        ),
+      ],
+    }))
     const review = AssessmentView.parse({
       ...input,
+      criteria,
       revision: randomUUID(),
       findings: [],
       pending: true,
     })
     writeJson(file(input, paths), review)
-    return { review }
+    return { review, citations: saved }
   })
 }
 export async function completeAssessment(
@@ -76,6 +139,6 @@ export async function completeAssessment(
       )
     const result = { ...review, findings, pending: false }
     writeJson(file(input, paths), result)
-    return { review: result }
+    return { review: result, citations: citations(input, paths) }
   })
 }

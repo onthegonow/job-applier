@@ -4,6 +4,7 @@ import {
   readExtractionContext,
   applyReviewedExtraction,
   readDocumentAssessment,
+  editDocumentCitation,
   requestDocumentAssessment,
   finishDocumentAssessment,
   listPendingAssessments,
@@ -48,6 +49,14 @@ wireHTTP({
   method: 'post',
   route: '/editor/assessment/pending',
   func: listPendingAssessments,
+  auth: false,
+  middleware: [localOperator],
+})
+
+wireHTTP({
+  method: 'post',
+  route: '/editor/assessment/citation',
+  func: editDocumentCitation,
   auth: false,
   middleware: [localOperator],
 })

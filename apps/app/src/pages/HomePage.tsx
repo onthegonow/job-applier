@@ -1,3 +1,8 @@
+import {
+  AttributionProvider,
+  useAttribution,
+  type DocumentKind,
+} from '@/components/editor/Attribution'
 import { useJob } from '@/lib/tracker'
 import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
@@ -17,9 +22,14 @@ export function HomePage() {
   const { id, job } = useJob()
   const name = job?.company.trim() ?? ''
   const company = /^[A-Z]{7,}$/.test(name) ? name.charAt(0) + name.slice(1).toLowerCase() : name
-  return <Editor key={id} id={id} company={company} />
+  return (
+    <AttributionProvider key={id} jobId={id}>
+      <Editor id={id} company={company} />
+    </AttributionProvider>
+  )
 }
 function Editor({ id, company }: { id: string; company: string }) {
+  const attribution = useAttribution()
   const jobId = id || undefined
   const client = useQueryClient()
   const { archive, items, fromSheet } = useRequirements(id)
@@ -119,6 +129,7 @@ function Editor({ id, company }: { id: string; company: string }) {
             disabled={busy}
             aria-label={side === 'left' ? m.job__left() : m.job__right()}
             onChange={(e) => {
+              attribution.select()
               const selected = e.target.value as Pair['left']
               if (selected === pair[side === 'left' ? 'right' : 'left']) swap()
               else select({ ...pair, [side]: selected })
@@ -135,6 +146,8 @@ function Editor({ id, company }: { id: string; company: string }) {
           <PostingPane key={key} picker={picker} archive={archive} />
         ) : (
           <Draft
+            kind={key}
+            text={texts[key]}
             key={key}
             picker={picker}
             region={region}
@@ -157,6 +170,8 @@ function Editor({ id, company }: { id: string; company: string }) {
 }
 
 function Draft({
+  kind,
+  text,
   picker,
   region,
   title,
@@ -166,6 +181,8 @@ function Draft({
   report,
   onText,
 }: {
+  kind: DocumentKind
+  text?: string
   picker: ReactNode
   region: Region
   title: string
@@ -315,6 +332,7 @@ function Draft({
             if ((event.target as Element).closest('a')) event.preventDefault()
           })
           doc.addEventListener('keydown', (e) => {
+            if (doc.querySelector('[data-attributing]')) return
             if (e.key === 'Enter' && !e.shiftKey) {
               e.preventDefault()
               ;(e.target as HTMLElement).blur()
@@ -367,6 +385,8 @@ function Draft({
   }, [region, jobId, readOnly, epoch])
   return (
     <DocumentPane
+      kind={kind}
+      text={text}
       toolbar={
         <>
           {picker}

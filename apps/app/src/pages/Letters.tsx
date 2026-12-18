@@ -1,3 +1,4 @@
+import { AttributionProvider, useAttribution } from '@/components/editor/Attribution'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useJob } from '@/lib/tracker'
 import {
@@ -37,9 +38,15 @@ export function Letters() {
         {job?.cover === 'unknown' ? m.flow__unknown() : m.flow__skip()}
       </p>
     )
-  return <Letter key={id} id={id} initial={job.region} />
+  return (
+    <AttributionProvider key={id} jobId={id}>
+      <Letter id={id} initial={job.region} />
+    </AttributionProvider>
+  )
 }
 function Letter({ id, initial }: { id: string; initial: string }) {
+  const attribution = useAttribution()
+  const marking = attribution.active?.kind === 'letter'
   const [layout, setLayout] = useState<ComparisonMode>('both')
   const [swapped, swap] = useState(false)
   const { archive, items, fromSheet } = useRequirements(id)
@@ -166,6 +173,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   async function run(action: 'generate' | 'export' | 'preview', newRegion?: Region) {
     if (!draft || dirty || working) return
     if (action === 'generate' && !window.confirm(m.job__replace())) return
+    attribution.select()
     setWorking(true)
     fail('')
     done(false)
@@ -205,6 +213,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     }
   }
   const chooseRow = (number: number) => {
+    attribution.select()
     focus(number)
     toggle(false)
     view('citation')
@@ -270,6 +279,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
         draft && (
           <>
             <CoveragePanel
+              kind="letter"
+              onBegin={() => {
+                if (layout === postingSide) setLayout(postingSide === 'left' ? 'right' : 'left')
+                focus(0)
+              }}
               rows={rows}
               fromSheet={fromSheet}
               review={review}
@@ -346,6 +360,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
         ) : (
           <DocumentPane
             key="letter"
+            kind="letter"
+            text={text}
             toolbar={
               draft && (
                 <>
@@ -356,7 +372,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                       size="sm"
                       aria-pressed={mode === tab}
                       disabled={tab === 'preview' && disabled}
-                      onClick={() => (tab === 'preview' ? void run('preview') : view(tab))}
+                      onClick={() => {
+                        attribution.select()
+                        if (tab === 'preview') void run('preview')
+                        else view(tab)
+                      }}
                     >
                       {m[`job__${tab}`]()}
                     </Button>
@@ -391,7 +411,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
 
               {draft && (
                 <>
-                  {mode === 'preview' ? (
+                  {!marking && mode === 'preview' ? (
                     <img
                       src={'data:image/png;base64,' + img}
                       alt={m.job__preview()}
@@ -411,7 +431,14 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                           <CompanyLink jobId={id} name={draft.company} /> · {draft.title}
                         </p>
                       </div>
-                      {mode === 'edit' ? (
+                      {marking ? (
+                        <div
+                          data-letter-body
+                          className="whitespace-pre-wrap text-base leading-relaxed"
+                        >
+                          {text}
+                        </div>
+                      ) : mode === 'edit' ? (
                         <Textarea
                           ref={field}
                           rows={25}
@@ -453,7 +480,14 @@ function Citations({
   active: number
   pick: (n: number) => void
 }) {
-  const refs = rows.flatMap((row) => row.refs.map((r) => ({ ...r, row })))
+  const refs = rows.flatMap((row) => {
+    const selected = (row.citations ?? [])
+      .filter((c) => c.offset >= 0)
+      .map((c) => ({ quote: c.quote, start: c.offset, end: c.offset + c.quote.length }))
+    return [...selected, ...row.refs.filter((ref) => !selected.some((c) => c.end === ref.end))].map(
+      (r) => ({ ...r, row }),
+    )
+  })
   const stops = Array.from(
     new Set([0, text.length, ...refs.flatMap((r) => [r.start, r.end])]),
   ).sort((a, b) => a - b)
@@ -475,7 +509,7 @@ function Citations({
                   className="mx-1 cursor-pointer align-super text-xs font-semibold text-primary underline"
                   title={row.quote}
                   aria-label={m.job__reviewDetails({ number: row.number })}
-                  key={row.number}
+                  key={row.number + ':' + end}
                   onClick={() => pick(row.number)}
                 >
                   {m.job__refnum({ number: row.number })}

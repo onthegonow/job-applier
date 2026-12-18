@@ -1,3 +1,4 @@
+import { CitationSurface, type DocumentKind, useAttribution } from './Attribution'
 import { ListingLink } from '../ListingLink'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -35,6 +36,7 @@ export function Comparison({
   coverage?: ReactNode
   children: ReactNode
 }) {
+  const { select } = useAttribution()
   return (
     <div className="mx-auto flex max-w-screen-2xl flex-col gap-2 pt-2 md:h-full">
       <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2">
@@ -46,7 +48,10 @@ export function Comparison({
             variant="outline"
             aria-label={m.job__swap()}
             title={m.job__swap()}
-            onClick={onSwap}
+            onClick={() => {
+              if (mode !== 'both') select()
+              onSwap()
+            }}
             disabled={busy}
           >
             <ArrowLeftRight />
@@ -56,7 +61,10 @@ export function Comparison({
             aria-label={m.job__both()}
             disabled={busy}
             value={mode}
-            onChange={(event) => onMode(event.currentTarget.value as ComparisonMode)}
+            onChange={(event) => {
+              select()
+              onMode(event.currentTarget.value as ComparisonMode)
+            }}
           >
             {(['both', 'left', 'right'] as const).map((key) => (
               <option key={key} value={key}>
@@ -80,12 +88,28 @@ export function Comparison({
   )
 }
 
-export function DocumentPane({ toolbar, children }: { toolbar: ReactNode; children: ReactNode }) {
+export function DocumentPane({
+  toolbar,
+  children,
+  kind,
+  text,
+}: {
+  kind?: DocumentKind
+  text?: string
+  toolbar: ReactNode
+  children: ReactNode
+}) {
   return (
     <section className="row-span-2 grid min-h-0 min-w-0 grid-rows-subgrid">
       <div className="flex min-h-8 flex-wrap items-center gap-1">{toolbar}</div>
       <div className="relative min-h-0 overflow-hidden rounded-lg border bg-background shadow-sm max-md:h-112">
-        {children}
+        {kind ? (
+          <CitationSurface kind={kind} text={text ?? ''}>
+            {children}
+          </CitationSurface>
+        ) : (
+          children
+        )}
       </div>
     </section>
   )

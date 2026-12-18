@@ -1,3 +1,12 @@
+import {
+  HighlightButton,
+  CitationList,
+  useAttribution,
+  useReview,
+  evidenceFor,
+  type Evidence,
+  type DocumentKind,
+} from './Attribution'
 import { DataTable } from '@/components/DataTable'
 import { useMemo, useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -18,6 +27,7 @@ export type Requirement = {
 export type Finding = Requirement & {
   reason: string
   status: Level
+  citations?: Evidence
   refs: { quote: string; start: number; end: number }[]
 }
 export function useRequirements(jobId: string) {
@@ -60,6 +70,8 @@ export function evaluate(items: Requirement[], text: string): Finding[] {
   return coverage.analyze(items, text)
 }
 export function CoveragePanel({
+  kind,
+  onBegin,
   rows,
   review,
   toggle,
@@ -69,6 +81,8 @@ export function CoveragePanel({
   onSelect,
   children,
 }: {
+  kind: DocumentKind
+  onBegin?: () => void
   rows: Finding[]
   review: boolean
   controls: React.ReactNode
@@ -120,14 +134,24 @@ export function CoveragePanel({
       {review && (
         <div className="order-last min-w-0 basis-full max-h-60 overflow-auto text-sm">
           {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
-          <Review rows={rows} onSelect={onSelect} />
+          <Review kind={kind} onBegin={onBegin} rows={rows} onSelect={onSelect} />
         </div>
       )}
       {children}
     </div>
   )
 }
-function Review({ rows, onSelect }: { rows: Finding[]; onSelect?: (n: number) => void }) {
+function Review({
+  rows,
+  onSelect,
+  kind,
+  onBegin,
+}: {
+  kind: DocumentKind
+  onBegin?: () => void
+  rows: Finding[]
+  onSelect?: (n: number) => void
+}) {
   return (
     <DataTable
       rows={rows}
@@ -136,38 +160,44 @@ function Review({ rows, onSelect }: { rows: Finding[]; onSelect?: (n: number) =>
         {
           accessorKey: 'number',
           header: m.job__item(),
-          cell: ({ row: { original: r } }) =>
-            onSelect ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                aria-label={m.job__reviewDetails({ number: r.number })}
-                onClick={() => onSelect(r.number)}
-              >
-                {m.job__rownum({ number: r.number })}
-              </Button>
-            ) : (
-              r.number
-            ),
+          cell: ({ row: { original: r } }) => (
+            <div className="flex items-center gap-1">
+              <HighlightButton kind={kind} row={r} onBegin={onBegin} />
+              {onSelect ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  aria-label={m.job__reviewDetails({ number: r.number })}
+                  onClick={() => onSelect(r.number)}
+                >
+                  {m.job__rownum({ number: r.number })}
+                </Button>
+              ) : (
+                r.number
+              )}
+            </div>
+          ),
         },
         {
           id: 'requirement',
           header: m.job__requirement(),
-          accessorFn: (r) =>
-            [r.text, r.quote, r.reason, ...r.refs.map((ref) => ref.quote)].join(' '),
+          accessorFn: (r) => [r.text, r.quote, r.reason].join(' '),
           cell: ({ row: { original: r } }) => (
             <div className="min-w-40 space-y-1">
               <p>{r.text}</p>
               {r.text !== r.quote && (
                 <blockquote className="text-xs text-muted-foreground">{r.quote}</blockquote>
               )}
-              {r.refs.map((ref) => (
-                <p key={ref.start} className="text-xs text-muted-foreground">
-                  {ref.quote}
-                </p>
-              ))}
               <p className="text-xs text-muted-foreground">{r.reason}</p>
             </div>
+          ),
+        },
+        {
+          id: 'citations',
+          header: m.cite__column(),
+          accessorFn: (r) => [...(r.citations ?? []), ...r.refs].map((c) => c.quote).join(' '),
+          cell: ({ row: { original: r } }) => (
+            <CitationList kind={kind} row={r} entries={r.citations ?? []} />
           ),
         },
         { id: 'status', header: m.job__level(), accessorFn: (r) => m[`job__${r.status}`]() },
@@ -176,7 +206,6 @@ function Review({ rows, onSelect }: { rows: Finding[]; onSelect?: (n: number) =>
   )
 }
 
-type DocumentKind = 'us' | 'eu' | 'us-main' | 'eu-main' | 'letter'
 export function useAssessment(
   jobId: string,
   document: DocumentKind,
@@ -186,15 +215,11 @@ export function useAssessment(
 ) {
   const client = useQueryClient()
   const key = ['assessment', jobId, document]
-  const query = useQuery({
-    queryKey: key,
-    enabled: !!jobId,
-    retry: false,
-    queryFn: () => desktop.post('/editor/assessment/read', { jobId, document }),
-    refetchInterval: (state) => (state.state.data?.review?.pending ? 4000 : false),
-  })
+  const { saving, active, select } = useAttribution()
+  const query = useReview(jobId, document)
   const criteria = items.map(({ text, quote, group }) => ({ text, quote, group }))
   const request = useMutation({
+    scope: { id: 'citations-' + jobId },
     mutationFn: () =>
       desktop.post('/editor/assessment/request', { jobId, document, text, criteria }),
     onSuccess: (result) => client.setQueryData(key, result),
@@ -252,6 +277,19 @@ export function useAssessment(
       })),
     }))
   }, [document, initial, items, model, review])
+  const attributed = useMemo(
+    () =>
+      rows.map((row) => ({
+        ...row,
+        refs: previous !== text && stale ? [] : row.refs,
+        citations: evidenceFor(row, query.data?.citations ?? [], text),
+      })),
+    [rows, previous, text, stale, query.data?.citations],
+  )
+  const evidenceChanged = attributed.some((row, i) => {
+    const current = [...new Set(row.citations.filter((c) => c.offset >= 0).map((c) => c.quote))]
+    return JSON.stringify(current) !== JSON.stringify(review?.criteria[i]?.priorityQuotes ?? [])
+  })
   const controls = (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <Button
@@ -263,27 +301,36 @@ export function useAssessment(
           !items.length ||
           busy ||
           request.isPending ||
-          (review?.pending && !stale)
+          saving ||
+          query.isPending ||
+          (review?.pending && !stale && !evidenceChanged)
         }
-        onClick={() => request.mutate()}
+        onClick={() => {
+          select()
+          request.mutate()
+        }}
       >
         {m.job__recalculate()}
       </Button>
       <span role="status" className="empty:hidden">
         {request.isError || query.isError
           ? m.job__recalcFailed()
-          : stale
-            ? m.job__lastScore()
-            : review?.pending
-              ? m.job__pending()
-              : model
-                ? m.job__llm()
-                : null}
+          : active?.kind === document
+            ? null
+            : evidenceChanged
+              ? m.cite__dirty()
+              : stale
+                ? m.job__lastScore()
+                : review?.pending
+                  ? m.job__pending()
+                  : model
+                    ? m.job__llm()
+                    : null}
       </span>
     </div>
   )
   return {
-    rows: previous !== text && stale ? rows.map((r) => ({ ...r, refs: [] })) : rows,
+    rows: attributed,
     controls,
   }
 }
@@ -310,6 +357,7 @@ export function ResumeChecklist({
   if (!rows.length) return null
   return (
     <CoveragePanel
+      kind={region}
       title={title}
       controls={controls}
       rows={rows}

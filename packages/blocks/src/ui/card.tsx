@@ -11,6 +11,8 @@ const cardVariants = cva(
         default: '',
         flush: 'pt-0',
         highlight: 'border-primary',
+        notice:
+          'flex-row items-center gap-2 rounded-none border-0 border-b bg-primary px-3 py-1 text-xs text-primary-foreground',
         interactive: 'cursor-pointer transition-colors hover:bg-accent/50',
       },
     },

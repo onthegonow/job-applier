@@ -1,6 +1,7 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   Subject,
+  CitationChange,
   AssessmentInput,
   AssessmentResult,
   AssessmentResponse,
@@ -8,7 +9,8 @@ import {
   NoAssessmentInput,
 } from '../../job-applier/assessment.schemas.js'
 import {
-  assessment,
+  readReview,
+  changeCitation,
   requestAssessment,
   completeAssessment,
   pendingAssessments,
@@ -42,7 +44,14 @@ export const readDocumentAssessment = pikkuSessionlessFunc({
   readonly: true,
   input: Subject,
   output: AssessmentResponse,
-  func: async (_, data) => ({ review: assessment(data) }),
+  func: async (_, data) => readReview(data),
+})
+export const editDocumentCitation = pikkuSessionlessFunc({
+  description: 'Save or remove one selected passage independently of scoring and document edits.',
+  auth: false,
+  input: CitationChange,
+  output: AssessmentResponse,
+  func: async (_, data) => changeCitation(data),
 })
 export const requestDocumentAssessment = pikkuSessionlessFunc({
   description: 'Queue one explicitly requested assessment of a saved draft.',
