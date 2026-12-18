@@ -39,7 +39,7 @@ export function Comparison({
   const { select } = useAttribution()
   return (
     <div className="mx-auto flex max-w-screen-2xl flex-col gap-2 pt-2 md:h-full">
-      <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2">
+      <div className="relative flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2 has-[[data-review-toggle=shared]]:pe-12">
         {coverage}
         {hasJob && <SheetReview />}
         <div className="flex items-center gap-1">

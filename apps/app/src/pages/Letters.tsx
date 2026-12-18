@@ -68,7 +68,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [working, setWorking] = useState(false)
   const [failure, fail] = useState('')
   const [exported, done] = useState(false)
-  const [review, toggle] = useState(false)
+  const [review, toggle] = useState(true)
   const [active, focus] = useState(0)
   const source = useRef<HTMLIFrameElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)

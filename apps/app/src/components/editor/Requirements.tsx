@@ -8,7 +8,8 @@ import {
   type DocumentKind,
 } from './Attribution'
 import { DataTable } from '@/components/DataTable'
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { desktop } from '@/lib/desktop'
@@ -92,12 +93,18 @@ export function CoveragePanel({
   toggle: () => void
   fromSheet: boolean
 }) {
+  const reviewId = useId()
+  const label = review ? m.job__hide() : m.job__review()
   const core = rows.filter((r) => r.group === 'core'),
     optional = rows.filter((r) => r.group === 'preferred')
   const count = (arr: Finding[], level: Level = 'covered') =>
     arr.filter((r) => r.status === level).length
   return (
-    <div className={title ? 'flex min-w-0 flex-wrap items-center gap-2' : 'contents'}>
+    <div
+      className={
+        title ? 'relative flex min-w-0 flex-wrap items-center gap-2 self-start pe-10' : 'contents'
+      }
+    >
       <div className="me-auto space-y-1">
         <h3
           className="text-sm font-semibold"
@@ -127,12 +134,26 @@ export function CoveragePanel({
       </div>
       {controls}
       {!!rows.length && (
-        <Button size="sm" variant="outline" aria-expanded={review} onClick={toggle}>
-          {review ? m.job__hide() : m.job__review()}
-        </Button>
+        <div
+          data-review-toggle={title ? 'draft' : 'shared'}
+          className={title ? 'absolute end-0 top-1' : 'absolute end-2 top-3'}
+        >
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            title={label}
+            aria-label={title ? m.job__draftReviewLabel({ label, title }) : label}
+            aria-expanded={review}
+            aria-controls={review ? reviewId : undefined}
+            onClick={toggle}
+          >
+            <ChevronDown aria-hidden="true" className={review ? 'rotate-180' : undefined} />
+          </Button>
+        </div>
       )}
-      {review && (
-        <div className="order-last min-w-0 basis-full max-h-60 overflow-auto text-sm">
+      {!!rows.length && review && (
+        <div id={reviewId} className="order-last min-w-0 basis-full max-h-60 overflow-auto text-sm">
           {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
           <Review kind={kind} onBegin={onBegin} rows={rows} onSelect={onSelect} />
         </div>
@@ -352,7 +373,7 @@ export function ResumeChecklist({
   region: Exclude<DocumentKind, 'letter'>
   busy: boolean
 }) {
-  const [show, set] = useState(false)
+  const [show, set] = useState(true)
   const { rows, controls } = useAssessment(jobId, region, text, items, busy)
   if (!rows.length) return null
   return (
