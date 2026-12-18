@@ -105,7 +105,7 @@ export function CoveragePanel({
         title ? 'relative flex min-w-0 flex-wrap items-center gap-2 self-start pe-10' : 'contents'
       }
     >
-      <div className="me-auto space-y-1">
+      <div className="requirement-summary me-auto space-y-1">
         <h3
           className="text-sm font-semibold"
           title={fromSheet ? m.job__sourced() : m.job__fallback()}
@@ -153,7 +153,10 @@ export function CoveragePanel({
         </div>
       )}
       {!!rows.length && review && (
-        <div id={reviewId} className="order-last min-w-0 basis-full max-h-60 overflow-auto text-sm">
+        <div
+          id={reviewId}
+          className="requirement-review order-last min-w-0 basis-full max-h-60 overflow-auto text-sm"
+        >
           {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
           <Review kind={kind} onBegin={onBegin} rows={rows} onSelect={onSelect} />
         </div>
@@ -221,7 +224,14 @@ function Review({
             <CitationList kind={kind} row={r} entries={r.citations ?? []} />
           ),
         },
-        { id: 'status', header: m.job__level(), accessorFn: (r) => m[`job__${r.status}`]() },
+        {
+          id: 'status',
+          header: m.job__level(),
+          accessorFn: (r) => m[`job__${r.status}`](),
+          cell: ({ row }) => (
+            <span data-coverage={row.original.status}>{m[`job__${row.original.status}`]()}</span>
+          ),
+        },
       ]}
     />
   )

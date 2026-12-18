@@ -104,7 +104,7 @@ export function DataTable<T>({
   const pages = Math.max(1, table.getPageCount())
   return (
     <div className="min-w-0 space-y-2">
-      <div className="flex flex-wrap items-center gap-2">
+      <div data-table-tools className="flex flex-wrap items-center gap-2">
         <Input
           className="max-w-56"
           aria-label={m.table__search({ label })}
@@ -115,18 +115,25 @@ export function DataTable<T>({
             table.firstPage()
           }}
         />
-        <Button size="sm" variant="outline" aria-expanded={filters} onClick={() => show(!filters)}>
+        <Button
+          size="sm"
+          variant="outline"
+          title={m.table__filters()}
+          aria-expanded={filters}
+          onClick={() => show(!filters)}
+        >
           <ListFilter />
-          {m.table__filters()}
+          <span>{m.table__filters()}</span>
         </Button>
         <Button
           size="sm"
           variant="outline"
+          title={m.table__columns()}
           aria-expanded={customize}
           onClick={() => toggle(!customize)}
         >
           <Columns3 />
-          {m.table__columns()}
+          <span>{m.table__columns()}</span>
         </Button>
         {(current.globalFilter ||
           current.columnFilters.length > 0 ||
@@ -259,7 +266,7 @@ export function DataTable<T>({
           {table.getRowModel().rows.map((row) => (
             <TableRow key={row.id}>
               {row.getVisibleCells().map((cell) => (
-                <TableCell key={cell.id}>
+                <TableCell key={cell.id} data-column={cell.column.id}>
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}
                 </TableCell>
               ))}

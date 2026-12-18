@@ -5,12 +5,14 @@ import { createPortal } from 'react-dom'
 import { CompanyLink } from '../CompanySheet'
 import { useJob } from '@/lib/tracker'
 import type { ReactNode, Ref } from 'react'
-import { ArrowLeftRight } from 'lucide-react'
+import { ArrowLeftRight, PanelLeft, PanelTop } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
 import { SheetReview } from './SheetReview'
 import type { useRequirements } from './Requirements'
+
+const positionKey = 'job-applier:requirements-position'
 
 export type ComparisonMode = 'both' | 'left' | 'right'
 export function visibleSides(mode: ComparisonMode) {
@@ -37,43 +39,87 @@ export function Comparison({
   children: ReactNode
 }) {
   const { select } = useAttribution()
+  const [position, setPosition] = useState(() => {
+    try {
+      return localStorage.getItem(positionKey) === 'top' ? 'top' : 'left'
+    } catch {
+      return 'left'
+    }
+  })
   return (
-    <div className="mx-auto flex max-w-screen-2xl flex-col gap-2 pt-2 md:h-full">
-      <div className="relative flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2 has-[[data-review-toggle=shared]]:pe-12">
-        {coverage}
-        {hasJob && <SheetReview />}
-        <div className="flex items-center gap-1">
-          <Button
-            size="icon-sm"
-            variant="outline"
-            aria-label={m.job__swap()}
-            title={m.job__swap()}
-            onClick={() => {
-              if (mode !== 'both') select()
-              onSwap()
-            }}
-            disabled={busy}
+    <div
+      data-requirements-position={position}
+      className="mx-auto flex max-w-screen-2xl flex-col gap-2 pt-2 md:h-full"
+    >
+      <div className="comparison-bar relative flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2 has-[[data-review-toggle=shared]]:pe-12">
+        <div className="comparison-coverage contents">{coverage}</div>
+        <div className="comparison-tools contents">
+          <div
+            role="group"
+            aria-label={m.job__position()}
+            className="requirements-position hidden items-center gap-0.5 rounded-lg bg-muted p-0.5"
           >
-            <ArrowLeftRight />
-          </Button>
-          <NativeSelect
-            size="sm"
-            aria-label={m.job__both()}
-            disabled={busy}
-            value={mode}
-            onChange={(event) => {
-              select()
-              onMode(event.currentTarget.value as ComparisonMode)
-            }}
-          >
-            {(['both', 'left', 'right'] as const).map((key) => (
-              <option key={key} value={key}>
-                {m[`job__${key}`]()}
-              </option>
-            ))}
-          </NativeSelect>
+            {(['top', 'left'] as const).map((value) => {
+              const Icon = value === 'top' ? PanelTop : PanelLeft
+              const label = value === 'top' ? m.job__positionTop() : m.job__positionLeft()
+              return (
+                <Button
+                  key={value}
+                  size="sm"
+                  variant={position === value ? 'outline' : 'ghost'}
+                  aria-pressed={position === value}
+                  title={label}
+                  aria-label={label}
+                  className="h-7"
+                  onClick={() => {
+                    setPosition(value)
+                    try {
+                      localStorage.setItem(positionKey, value)
+                    } catch {
+                      // The layout still works when browser storage is disabled.
+                    }
+                  }}
+                >
+                  <Icon />
+                  {value === 'top' ? m.job__topLayout() : m.job__leftLayout()}
+                </Button>
+              )
+            })}
+          </div>
+          {hasJob && <SheetReview />}
+          <div className="flex items-center gap-1">
+            <Button
+              size="icon-sm"
+              variant="outline"
+              aria-label={m.job__swap()}
+              title={m.job__swap()}
+              onClick={() => {
+                if (mode !== 'both') select()
+                onSwap()
+              }}
+              disabled={busy}
+            >
+              <ArrowLeftRight />
+            </Button>
+            <NativeSelect
+              size="sm"
+              aria-label={m.job__both()}
+              disabled={busy}
+              value={mode}
+              onChange={(event) => {
+                select()
+                onMode(event.currentTarget.value as ComparisonMode)
+              }}
+            >
+              {(['both', 'left', 'right'] as const).map((key) => (
+                <option key={key} value={key}>
+                  {m[`job__${key}`]()}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+          {actions}
         </div>
-        {actions}
       </div>
       <div
         className={

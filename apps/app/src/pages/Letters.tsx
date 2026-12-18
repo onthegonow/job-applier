@@ -295,7 +295,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
               }}
             >
               {selected && (
-                <div className="order-last min-w-0 basis-full max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
+                <div className="requirement-detail order-last min-w-0 basis-full max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
                   <strong>
                     {selected.number} · {m[`job__${selected.status}`]()}
                   </strong>
@@ -325,7 +325,14 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                         {m.job__clear()}
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" onClick={() => focus(0)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        focus(0)
+                        toggle(true)
+                      }}
+                    >
                       {m.job__close()}
                     </Button>
                   </div>

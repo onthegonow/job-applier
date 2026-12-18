@@ -37,3 +37,120 @@
     }
   }
 }
+
+/* Keep the same table and document frames mounted when switching layouts. */
+@media (width >= theme(--breakpoint-lg)) {
+  .comparison-bar:has([data-review-toggle]) .requirements-position {
+    display: flex;
+  }
+
+  [data-requirements-position='left']:has(.requirement-review, .requirement-detail) {
+    display: grid;
+    grid-template-columns: clamp(21rem, 27%, 26rem) minmax(0, 1fr);
+    grid-template-rows: auto minmax(14rem, 1fr);
+    column-gap: calc(var(--spacing) * 3);
+
+    .comparison-bar {
+      display: contents;
+    }
+
+    .comparison-tools,
+    .comparison-coverage {
+      @apply flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-background px-3 py-2;
+    }
+    .comparison-tools {
+      @apply justify-end;
+    }
+    .requirements-position {
+      @apply me-auto;
+    }
+    .comparison-coverage {
+      @apply relative row-span-2 min-h-0 content-start overflow-auto;
+    }
+    .requirement-summary {
+      @apply w-full pe-9 text-balance;
+    }
+    .requirement-review {
+      @apply max-h-none overflow-visible;
+    }
+
+    .comparison-coverage:has([data-review-toggle='shared']) {
+      @apply flex-col flex-nowrap items-stretch;
+      .requirement-review,
+      .requirement-detail {
+        @apply min-h-40 flex-1 overflow-auto;
+      }
+    }
+
+    /* In a two-draft comparison each checklist keeps its own toggle. */
+    .comparison-coverage > .grid {
+      @apply grid-cols-1 divide-y;
+    }
+    .comparison-coverage > .grid > div {
+      @apply pe-0 pb-2;
+    }
+
+    .requirement-review [data-table-tools] {
+      @apply gap-1;
+      input {
+        @apply h-8 min-w-24 flex-1 text-xs;
+      }
+      button[aria-expanded] {
+        @apply size-8 px-0 aria-expanded:bg-muted;
+        span {
+          @apply sr-only;
+        }
+      }
+    }
+    .requirement-review [role='group'] > .grid {
+      @apply grid-cols-2;
+    }
+    .requirement-review table,
+    .requirement-review thead,
+    .requirement-review tbody {
+      @apply block;
+    }
+    .requirement-review thead tr {
+      @apply flex flex-wrap justify-between;
+    }
+    .requirement-review th {
+      @apply h-auto min-w-0 p-0;
+      button {
+        @apply h-8 gap-0.5 px-0.5 text-xs text-muted-foreground;
+        svg {
+          @apply size-3;
+        }
+      }
+      &:has(input) {
+        @apply w-1/2 px-1;
+      }
+    }
+    .requirement-review tbody tr {
+      @apply grid grid-cols-[auto_1fr] items-center gap-y-1 py-3;
+    }
+    .requirement-review td {
+      @apply col-span-full min-w-0 p-0 wrap-anywhere;
+      &[data-column='number'] {
+        @apply col-span-1 col-start-1 row-start-1 text-xs font-medium;
+      }
+      &[data-column='status'] {
+        @apply col-span-1 col-start-2 row-start-1 justify-self-end;
+      }
+      &[data-column='citations']:has(> :empty) {
+        @apply hidden;
+      }
+    }
+    [data-coverage] {
+      @apply rounded-md bg-muted px-2 py-1 text-xs font-medium;
+      &[data-coverage='covered'] {
+        @apply bg-score-high text-score-ink;
+      }
+      &[data-coverage='partial'] {
+        @apply bg-score-fair text-score-ink;
+      }
+      &[data-coverage='missing'] {
+        @apply bg-score-low text-score-ink;
+      }
+    }
+  }
+}
