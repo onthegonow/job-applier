@@ -31,6 +31,8 @@ export function DataTable<T>({
   columns,
   label,
   initialSorting = [],
+  onRowSelect,
+  selectedRow,
   getRowId,
   remember,
   hidden = [],
@@ -40,6 +42,8 @@ export function DataTable<T>({
   rows: T[]
   columns: ColumnDef<T>[]
   label: string
+  onRowSelect?: (row: T) => void
+  selectedRow?: T
   initialSorting?: SortingState
   getRowId?: (row: T, index: number) => string
 }) {
@@ -264,7 +268,21 @@ export function DataTable<T>({
         </TableHeader>
         <TableBody>
           {table.getRowModel().rows.map((row) => (
-            <TableRow key={row.id}>
+            <TableRow
+              key={row.id}
+              aria-selected={onRowSelect ? selectedRow === row.original : undefined}
+              data-state={selectedRow === row.original ? 'selected' : undefined}
+              className={onRowSelect ? 'cursor-pointer' : undefined}
+              onClick={
+                onRowSelect
+                  ? (event) => {
+                      if ((event.target as Element).closest('button, a, input, textarea, select'))
+                        return
+                      onRowSelect(row.original)
+                    }
+                  : undefined
+              }
+            >
               {row.getVisibleCells().map((cell) => (
                 <TableCell key={cell.id} data-column={cell.column.id}>
                   {flexRender(cell.column.columnDef.cell, cell.getContext())}

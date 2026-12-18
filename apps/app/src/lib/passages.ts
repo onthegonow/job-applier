@@ -49,11 +49,8 @@ export function readSelection(root: HTMLElement, text: string) {
 }
 
 type Passage = { quote: string; start: number }
-export function paint(root: HTMLElement, text: string, passages: Passage[]) {
+export function paint(root: HTMLElement, text: string, passages: Passage[], reveal = false) {
   const doc = root.ownerDocument
-  const win = doc.defaultView
-  if (!win?.CSS.highlights || !win.Highlight) return
-  const key = 'job-evidence'
   const ranges: Range[] = []
   if (passages.length) {
     const chars = points(root, text)
@@ -69,8 +66,73 @@ export function paint(root: HTMLElement, text: string, passages: Passage[]) {
       ranges.push(r)
     }
   }
-  win.CSS.highlights.set(key, new win.Highlight(...ranges))
+  return highlight(root, ranges, reveal)
+}
+
+// A posting can split one quote across bold text, links and list items.
+// Keep DOM positions for every non-space character so the archive stays intact.
+export function markPosting(article: HTMLElement, quote: string) {
+  const doc = article.ownerDocument
+  const walker = doc.createTreeWalker(article, NodeFilter.SHOW_TEXT)
+  const positions: { node: Text; offset: number }[] = []
+  const normalize = (value: string) =>
+    visible(value).replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[–—]/g, '-')
+  let plain = ''
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text
+    if (!node.parentElement?.getClientRects().length) continue
+    for (let offset = 0; offset < node.length; offset++) {
+      const value = normalize(node.data[offset])
+      plain += value
+      for (let i = 0; i < value.length; i++) positions.push({ node, offset })
+    }
+  }
+  const phrase = normalize(quote)
+  const start = plain.indexOf(phrase)
+  if (!phrase || start < 0) return
+  const first = positions[start],
+    last = positions[start + phrase.length - 1]
+  const range = doc.createRange()
+  range.setStart(first.node, first.offset)
+  range.setEnd(last.node, last.offset + 1)
+  return highlight(article, [range], true)
+}
+
+function highlight(root: HTMLElement, ranges: Range[], reveal: boolean) {
+  const doc = root.ownerDocument
+  const win = doc.defaultView
+  if (!win || !ranges.length) return
+  const key = 'job-evidence'
+  const style = doc.createElement('style')
+  const colors = getComputedStyle(document.documentElement)
+  style.textContent =
+    '::highlight(job-evidence){background-color:' +
+    colors.getPropertyValue('--color-score-fair') +
+    ';color:' +
+    colors.getPropertyValue('--color-score-ink') +
+    '}'
+  doc.head.append(style)
+  if (win.CSS.highlights && win.Highlight) {
+    win.CSS.highlights.set(key, new win.Highlight(...ranges))
+  } else if (reveal) {
+    doc.getSelection()?.removeAllRanges()
+    doc.getSelection()?.addRange(ranges[0])
+  }
+  if (reveal) {
+    const rect = ranges[0].getBoundingClientRect()
+    const scroller = root.closest<HTMLElement>('[data-letter-scroll]')
+    const bounds = scroller?.getBoundingClientRect()
+    const height = scroller?.clientHeight ?? win.innerHeight
+    const offset = rect.top - (bounds?.top ?? 0)
+    if (offset < 0 || offset + rect.height > height) {
+      const viewport = scroller ?? win
+      viewport.scrollBy(0, offset - height / 3)
+    }
+  }
   return () => {
-    win.CSS.highlights.delete(key)
+    style.remove()
+    win.CSS.highlights?.delete(key)
+    const selection = doc.getSelection()
+    if (selection?.rangeCount && selection.getRangeAt(0) === ranges[0]) selection.removeAllRanges()
   }
 }

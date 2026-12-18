@@ -71,12 +71,14 @@
       @apply w-full pe-9 text-balance;
     }
     .requirement-review {
-      @apply max-h-none overflow-visible;
+      @apply max-h-96;
     }
 
     .comparison-coverage:has([data-review-toggle='shared']) {
       @apply flex-col flex-nowrap items-stretch;
-      .requirement-review,
+      .requirement-review {
+        @apply min-h-72 max-h-none flex-1;
+      }
       .requirement-detail {
         @apply min-h-40 flex-1 overflow-auto;
       }
@@ -135,9 +137,6 @@
       }
       &[data-column='status'] {
         @apply col-span-1 col-start-2 row-start-1 justify-self-end;
-      }
-      &[data-column='citations']:has(> :empty) {
-        @apply hidden;
       }
     }
     [data-coverage] {

@@ -1,6 +1,7 @@
 import {
   HighlightButton,
   CitationList,
+  matches,
   useAttribution,
   useReview,
   evidenceFor,
@@ -9,7 +10,7 @@ import {
 } from './Attribution'
 import { DataTable } from '@/components/DataTable'
 import { useId, useMemo, useState } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, X } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { desktop } from '@/lib/desktop'
@@ -94,6 +95,19 @@ export function CoveragePanel({
   fromSheet: boolean
 }) {
   const reviewId = useId()
+  const { preview, active, select } = useAttribution()
+  const target = preview ?? active
+  const selected =
+    target?.kind === kind ? rows.find((r) => matches(r, target.criterion)) : undefined
+  function inspect(row: Finding) {
+    if (preview && selected === row) {
+      select()
+      return
+    }
+    onBegin?.()
+    const { number, text, quote, group, refs } = row
+    select({ kind, number, criterion: { text, quote, group }, refs })
+  }
   const label = review ? m.job__hide() : m.job__review()
   const core = rows.filter((r) => r.group === 'core'),
     optional = rows.filter((r) => r.group === 'preferred')
@@ -146,7 +160,10 @@ export function CoveragePanel({
             aria-label={title ? m.job__draftReviewLabel({ label, title }) : label}
             aria-expanded={review}
             aria-controls={review ? reviewId : undefined}
-            onClick={toggle}
+            onClick={() => {
+              if (selected) select()
+              toggle()
+            }}
           >
             <ChevronDown aria-hidden="true" className={review ? 'rotate-180' : undefined} />
           </Button>
@@ -155,10 +172,52 @@ export function CoveragePanel({
       {!!rows.length && review && (
         <div
           id={reviewId}
-          className="requirement-review order-last min-w-0 basis-full max-h-60 overflow-auto text-sm"
+          className="requirement-review @container order-last flex min-h-0 min-w-0 basis-full max-h-60 text-sm"
         >
-          {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
-          <Review kind={kind} onBegin={onBegin} rows={rows} onSelect={onSelect} />
+          <div className="flex min-w-0 flex-1 flex-col gap-2 @3xl:flex-row">
+            <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+              {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
+              <Review
+                kind={kind}
+                onBegin={onBegin}
+                rows={rows}
+                inspect={inspect}
+                selected={selected}
+              />
+            </div>
+            {selected && (
+              <section
+                key={selected.number}
+                aria-label={m.cite__detail({ number: selected.number })}
+                className="max-h-36 min-w-0 overflow-auto border-t @3xl:max-h-none @3xl:w-2/5 @3xl:border-s @3xl:border-t-0 @3xl:ps-3"
+              >
+                <div className="sticky top-0 flex items-center justify-between bg-background">
+                  <h4 className="text-sm font-semibold">
+                    {m.cite__detail({ number: selected.number })}
+                  </h4>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    aria-label={m.job__close()}
+                    onClick={() => select()}
+                  >
+                    <X />
+                  </Button>
+                </div>
+                <CitationList kind={kind} row={selected} entries={selected.citations ?? []} />
+                {onSelect && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="mt-2"
+                    onClick={() => onSelect(selected.number)}
+                  >
+                    {m.job__reviewDetails({ number: selected.number })}
+                  </Button>
+                )}
+              </section>
+            )}
+          </div>
         </div>
       )}
       {children}
@@ -166,20 +225,24 @@ export function CoveragePanel({
   )
 }
 function Review({
+  inspect,
+  selected,
   rows,
-  onSelect,
   kind,
   onBegin,
 }: {
   kind: DocumentKind
   onBegin?: () => void
   rows: Finding[]
-  onSelect?: (n: number) => void
+  inspect: (row: Finding) => void
+  selected?: Finding
 }) {
   return (
     <DataTable
       rows={rows}
       label={m.job__matrix()}
+      onRowSelect={inspect}
+      selectedRow={selected}
       columns={[
         {
           accessorKey: 'number',
@@ -187,18 +250,7 @@ function Review({
           cell: ({ row: { original: r } }) => (
             <div className="flex items-center gap-1">
               <HighlightButton kind={kind} row={r} onBegin={onBegin} />
-              {onSelect ? (
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  aria-label={m.job__reviewDetails({ number: r.number })}
-                  onClick={() => onSelect(r.number)}
-                >
-                  {m.job__rownum({ number: r.number })}
-                </Button>
-              ) : (
-                r.number
-              )}
+              {m.job__rownum({ number: r.number })}
             </div>
           ),
         },
@@ -208,20 +260,20 @@ function Review({
           accessorFn: (r) => [r.text, r.quote, r.reason].join(' '),
           cell: ({ row: { original: r } }) => (
             <div className="min-w-40 space-y-1">
-              <p>{r.text}</p>
+              <Button
+                variant="ghost"
+                size="cell"
+                aria-pressed={selected === r}
+                aria-label={m.cite__inspect({ number: r.number, text: r.text })}
+                onClick={() => inspect(r)}
+              >
+                {asI18n(r.text)}
+              </Button>
               {r.text !== r.quote && (
                 <blockquote className="text-xs text-muted-foreground">{r.quote}</blockquote>
               )}
               <p className="text-xs text-muted-foreground">{r.reason}</p>
             </div>
-          ),
-        },
-        {
-          id: 'citations',
-          header: m.cite__column(),
-          accessorFn: (r) => [...(r.citations ?? []), ...r.refs].map((c) => c.quote).join(' '),
-          cell: ({ row: { original: r } }) => (
-            <CitationList kind={kind} row={r} entries={r.citations ?? []} />
           ),
         },
         {

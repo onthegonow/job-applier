@@ -21,6 +21,7 @@ const read = (jobId: string, document: DocumentKind) =>
   desktop.post('/editor/assessment/read', { jobId, document })
 type Citation = Awaited<ReturnType<typeof read>>['citations'][number]
 type Target = { kind: DocumentKind; number: number; criterion: Citation['criterion'] }
+type Preview = Target & { refs: Finding['refs'] }
 type Change = {
   document: DocumentKind
   action: 'add' | 'remove'
@@ -28,7 +29,7 @@ type Change = {
   text?: string
 }
 const key = (id: string, kind: DocumentKind) => ['assessment', id, kind]
-const matches = (a: Citation['criterion'], b: Citation['criterion']) =>
+export const matches = (a: Citation['criterion'], b: Citation['criterion']) =>
   a.text === b.text && a.quote === b.quote && a.group === b.group
 export function useReview(jobId: string, kind: DocumentKind, watch = true) {
   return useQuery({
@@ -42,7 +43,8 @@ export function useReview(jobId: string, kind: DocumentKind, watch = true) {
 type Controller = {
   jobId: string
   active?: Target
-  select: (target?: Target) => void
+  preview?: Preview
+  select: (target?: Target | Preview) => void
   change: (update: Change) => void
   saving: boolean
 }
@@ -53,7 +55,9 @@ export function useAttribution() {
   return value
 }
 export function AttributionProvider({ jobId, children }: { jobId: string; children: ReactNode }) {
-  const [active, select] = useState<Target>()
+  const [target, select] = useState<Target | Preview>()
+  const preview = target && 'refs' in target ? target : undefined
+  const active = preview ? undefined : target
   const client = useQueryClient()
   const mutationKey = ['citations', jobId]
   const saving = useIsMutating({ mutationKey }) > 0
@@ -70,7 +74,7 @@ export function AttributionProvider({ jobId, children }: { jobId: string; childr
     onError: (_, change) => setFailed(change),
   })
   useEffect(() => {
-    if (!active) return
+    if (!target) return
     const stop = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
@@ -90,9 +94,9 @@ export function AttributionProvider({ jobId, children }: { jobId: string; childr
       document.removeEventListener('load', bind, true)
       for (const doc of docs) doc.removeEventListener('keydown', stop, true)
     }
-  }, [active])
+  }, [target])
   return (
-    <Mode.Provider value={{ jobId, active, select, change: update.mutate, saving }}>
+    <Mode.Provider value={{ jobId, active, preview, select, change: update.mutate, saving }}>
       {failed && (
         <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
           {m.cite__error()}
@@ -165,8 +169,9 @@ export function CitationList({
   const { change } = useAttribution()
   const other = row.refs.filter((r) => !entries.some((e) => e.quote === r.quote))
   return (
-    <div className="min-w-40 max-w-md space-y-1 break-words text-xs">
-      {!!entries.length && <span className="sr-only">{m.cite__yours()}</span>}
+    <div className="space-y-1 break-words text-xs">
+      {!entries.length && <p className="text-muted-foreground">{m.cite__empty()}</p>}
+      {!!entries.length && <p className="font-medium">{m.cite__yours()}</p>}
       {entries.map(({ offset, ...citation }, i) => {
         const label = m.cite__clear({ index: i + 1, number: row.number })
         return (
@@ -214,7 +219,8 @@ export function CitationSurface({
   text: string
   children: ReactNode
 }) {
-  const { jobId, active, select, change } = useAttribution()
+  const { jobId, active, preview, select, change } = useAttribution()
+  const viewed = preview?.kind === kind ? preview : undefined
   const target = active?.kind === kind ? active : undefined
   const { data } = useReview(jobId, kind, false)
   const surface = useRef<HTMLDivElement>(null)
@@ -234,25 +240,16 @@ export function CitationSurface({
       surface.current?.querySelector<HTMLElement>('[data-letter-body]')
     if (!root || !text) return
     const doc = root.ownerDocument
-    const style = doc.createElement('style')
-    const colors = getComputedStyle(document.documentElement)
-    style.textContent =
-      '::highlight(job-evidence){background-color:' +
-      colors.getPropertyValue('--color-score-fair') +
-      ';color:' +
-      colors.getPropertyValue('--color-score-ink') +
-      '}'
-    doc.head.append(style)
-    const passages = (data?.citations ?? []).filter(
-      (c) => !target || matches(c.criterion, target.criterion),
+    const focused = target ?? viewed
+    const saved = (data?.citations ?? []).filter(
+      (c) => focused && matches(c.criterion, focused.criterion),
     )
-    const clear = paint(root, text, passages)
-    if (!target)
-      return () => {
-        clear?.()
-        style.remove()
-      }
-    style.textContent +=
+    const passages = viewed && !saved.length ? viewed.refs : saved
+    const clear = paint(root, text, passages, !!viewed)
+    if (!target) return clear
+    const style = doc.createElement('style')
+    doc.head.append(style)
+    style.textContent =
       '[data-attributing],[data-attributing] *{cursor:url("data:image/svg+xml,' +
       cursor +
       '") 2 25, crosshair!important;user-select:text!important;-webkit-user-select:text!important;outline:none!important}'
@@ -293,7 +290,7 @@ export function CitationSurface({
       clear?.()
       style.remove()
     }
-  }, [kind, target, text, change, data?.citations, loaded])
+  }, [kind, target, viewed, text, change, data?.citations, loaded])
   return (
     <div className="absolute inset-0 flex min-h-0 flex-col">
       {target && (

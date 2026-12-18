@@ -1,10 +1,11 @@
 import { CitationSurface, type DocumentKind, useAttribution } from './Attribution'
 import { ListingLink } from '../ListingLink'
-import { useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
+import { markPosting } from '@/lib/passages'
 import { createPortal } from 'react-dom'
 import { CompanyLink } from '../CompanySheet'
 import { useJob } from '@/lib/tracker'
-import type { ReactNode, Ref } from 'react'
+import type { ReactNode } from 'react'
 import { ArrowLeftRight, PanelLeft, PanelTop } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect } from '@project/blocks/ui/native-select'
@@ -164,15 +165,26 @@ export function DocumentPane({
 export function PostingPane({
   archive,
   picker,
-  source,
-  onReady,
+  selectedQuote,
 }: {
   archive: ReturnType<typeof useRequirements>['archive']
   picker?: ReactNode
-  source?: Ref<HTMLIFrameElement>
-  onReady?: () => void
+  selectedQuote?: string
 }) {
   const { job } = useJob()
+  const { preview, active } = useAttribution()
+  const quote = (preview ?? active)?.criterion.quote ?? selectedQuote
+  const [article, setArticle] = useState<HTMLElement | null>(null)
+  const [missing, markMissing] = useState<string>()
+  useLayoutEffect(() => {
+    if (!article || !quote) return
+    const clear = markPosting(article, quote)
+    const frame = requestAnimationFrame(() => markMissing(clear ? undefined : quote))
+    return () => {
+      cancelAnimationFrame(frame)
+      clear?.()
+    }
+  }, [article, quote])
   const [heading, setHeading] = useState<HTMLElement | null>(null)
   return (
     <DocumentPane
@@ -180,13 +192,17 @@ export function PostingPane({
         <>
           {picker ?? <h2 className="text-sm font-semibold">{m.job__description()}</h2>}
           {job && <ListingLink job={job} />}
+          {quote && quote === missing && (
+            <span role="status" className="text-xs text-muted-foreground">
+              {m.job__sourceMissing()}
+            </span>
+          )}
         </>
       }
     >
       {archive.data ? (
         <iframe
           title={m.job__archive()}
-          ref={source}
           srcDoc={archive.data.html}
           sandbox="allow-same-origin"
           className="absolute inset-0 size-full border-0"
@@ -218,7 +234,7 @@ export function PostingPane({
               if (job && (anchor === original || sourceLabel?.contains(anchor)))
                 window.open(job.url, '_blank', 'noopener,noreferrer')
             })
-            onReady?.()
+            setArticle(doc?.querySelector('article') ?? null)
           }}
         />
       ) : archive.error ? (

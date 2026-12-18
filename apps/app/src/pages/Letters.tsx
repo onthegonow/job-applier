@@ -47,6 +47,7 @@ export function Letters() {
 function Letter({ id, initial }: { id: string; initial: string }) {
   const attribution = useAttribution()
   const marking = attribution.active?.kind === 'letter'
+  const inspecting = attribution.preview?.kind === 'letter'
   const [layout, setLayout] = useState<ComparisonMode>('both')
   const [swapped, swap] = useState(false)
   const { archive, items, fromSheet } = useRequirements(id)
@@ -70,10 +71,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [exported, done] = useState(false)
   const [review, toggle] = useState(true)
   const [active, focus] = useState(0)
-  const source = useRef<HTMLIFrameElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
   const [manual, override] = useState<Record<string, Override>>({})
-  const [ready, loaded] = useState(0)
   const dirty = !!draft && text !== draft.text
   usePendingEdit(dirty || working)
   useEffect(() => {
@@ -115,41 +114,6 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     [assessment.rows, text, manual],
   )
   const selected = rows.find((row) => row.number === active)
-  const [missing, markMissing] = useState(false)
-  const quote = selected?.quote
-  useEffect(() => {
-    const doc = source.current?.contentDocument
-    const article = doc?.querySelector('article')
-    if (!doc || !article) return
-    doc.getSelection()?.removeAllRanges()
-    if (!quote) return
-    const walker = doc.createTreeWalker(article, NodeFilter.SHOW_TEXT)
-    const positions: { node: Node; offset: number }[] = []
-    let plain = ''
-    while (walker.nextNode()) {
-      const node = walker.currentNode
-      for (let i = 0; i < (node.nodeValue?.length ?? 0); i++) {
-        const c = node.nodeValue![i]
-        if (/\s/.test(c)) continue
-        plain += c
-        positions.push({ node, offset: i })
-      }
-    }
-    const phrase = quote.replace(/\s/g, '')
-    const start = plain.indexOf(phrase)
-    const first = positions[start],
-      last = positions[start + phrase.length - 1]
-    const missingFrame = requestAnimationFrame(() => markMissing(!first || !last))
-    if (!first || !last) return () => cancelAnimationFrame(missingFrame)
-    const range = doc.createRange()
-    range.setStart(first.node, first.offset)
-    range.setEnd(last.node, last.offset + 1)
-    doc.getSelection()?.addRange(range)
-    const rect = range.getBoundingClientRect()
-    doc.defaultView?.scrollBy(0, rect.top - 100)
-    return () => cancelAnimationFrame(missingFrame)
-  }, [quote, ready])
-
   function assess(status?: Finding['status']) {
     if (!selected) return
     const next = { ...manual }
@@ -301,7 +265,6 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                   </strong>
                   <blockquote>{selected.quote}</blockquote>
                   <p className="text-xs text-muted-foreground">{selected.reason}</p>
-                  {missing && <p>{m.job__sourceMissing()}</p>}
                   <div className="flex flex-wrap gap-2">
                     {mode !== 'edit' ? (
                       <Button size="sm" variant="outline" onClick={() => view('edit')}>
@@ -358,12 +321,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     >
       {panes.map((side) =>
         side === postingSide ? (
-          <PostingPane
-            key="posting"
-            archive={archive}
-            source={source}
-            onReady={() => loaded((n) => n + 1)}
-          />
+          <PostingPane key="posting" archive={archive} selectedQuote={selected?.quote} />
         ) : (
           <DocumentPane
             key="letter"
@@ -404,7 +362,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
               )
             }
           >
-            <div className="absolute inset-0 overflow-auto">
+            <div data-letter-scroll className="absolute inset-0 overflow-auto">
               {!region && <p>{m.job__choose()}</p>}
               {first.error && (
                 <p role="alert">
@@ -418,7 +376,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
 
               {draft && (
                 <>
-                  {!marking && mode === 'preview' ? (
+                  {!marking && !inspecting && mode === 'preview' ? (
                     <img
                       src={'data:image/png;base64,' + img}
                       alt={m.job__preview()}
@@ -438,7 +396,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                           <CompanyLink jobId={id} name={draft.company} /> · {draft.title}
                         </p>
                       </div>
-                      {marking ? (
+                      {marking || inspecting ? (
                         <div
                           data-letter-body
                           className="whitespace-pre-wrap text-base leading-relaxed"
