@@ -75,31 +75,36 @@ function Editor({ id, company }: { id: string; company: string }) {
   const drafts = sides.map((side) => pair[side]).filter((key) => key !== 'posting')
   return (
     <Comparison
-      title={m.nav__home()}
       hasJob={!!id}
       busy={busy}
       mode={pair.mode}
-      help={id ? m.job__onSave() : m.job__masterEdit()}
       actions={failed && <span role="alert">{m.job__failure()}</span>}
       onSwap={swap}
       onMode={(mode) => select({ ...pair, mode })}
       coverage={
-        id &&
-        drafts.length > 0 && (
-          <div className={drafts.length === 2 ? 'grid shrink-0 gap-3 md:grid-cols-2' : 'shrink-0'}>
-            {drafts.map((key) => (
-              <ResumeChecklist
-                key={key}
-                title={drafts.length === 2 ? options.get(key) : undefined}
-                region={key}
-                jobId={id}
-                busy={busy}
-                items={items}
-                text={texts[key] ?? ''}
-                fromSheet={fromSheet}
-              />
-            ))}
-          </div>
+        !id ? (
+          <span className="me-auto text-xs text-muted-foreground">{m.job__masterEdit()}</span>
+        ) : (
+          drafts.length > 0 && (
+            <div
+              className={
+                drafts.length === 2 ? 'grid min-w-0 basis-full gap-3 md:grid-cols-2' : 'contents'
+              }
+            >
+              {drafts.map((key) => (
+                <ResumeChecklist
+                  key={key}
+                  title={drafts.length === 2 ? options.get(key) : undefined}
+                  region={key}
+                  jobId={id}
+                  busy={busy}
+                  items={items}
+                  text={texts[key] ?? ''}
+                  fromSheet={fromSheet}
+                />
+              ))}
+            </div>
+          )
         )
       }
     >

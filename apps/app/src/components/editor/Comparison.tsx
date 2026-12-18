@@ -7,7 +7,7 @@ import type { ReactNode, Ref } from 'react'
 import { ArrowLeftRight } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect } from '@project/blocks/ui/native-select'
-import { asI18n, m } from '@/i18n/messages'
+import { m } from '@/i18n/messages'
 import { SheetReview } from './SheetReview'
 import type { useRequirements } from './Requirements'
 
@@ -17,8 +17,6 @@ export function visibleSides(mode: ComparisonMode) {
 }
 
 export function Comparison({
-  title,
-  help,
   actions,
   hasJob,
   busy,
@@ -28,8 +26,6 @@ export function Comparison({
   coverage,
   children,
 }: {
-  title: string
-  help?: ReactNode
   actions?: ReactNode
   hasJob: boolean
   busy: boolean
@@ -41,30 +37,36 @@ export function Comparison({
 }) {
   return (
     <div className="mx-auto flex max-w-screen-2xl flex-col gap-2 pt-2 md:h-full">
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        <h1 className="text-xl font-semibold">{asI18n(title)}</h1>
-        <span className="me-auto text-xs text-muted-foreground">{help}</span>
-        {actions}
-        <Button size="sm" variant="outline" onClick={onSwap} disabled={busy}>
-          <ArrowLeftRight />
-          {m.job__swap()}
-        </Button>
-        <NativeSelect
-          size="sm"
-          aria-label={m.job__both()}
-          disabled={busy}
-          value={mode}
-          onChange={(event) => onMode(event.currentTarget.value as ComparisonMode)}
-        >
-          {(['both', 'left', 'right'] as const).map((key) => (
-            <option key={key} value={key}>
-              {m[`job__${key}`]()}
-            </option>
-          ))}
-        </NativeSelect>
+      <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2">
+        {coverage}
         {hasJob && <SheetReview />}
+        <div className="flex items-center gap-1">
+          <Button
+            size="icon-sm"
+            variant="outline"
+            aria-label={m.job__swap()}
+            title={m.job__swap()}
+            onClick={onSwap}
+            disabled={busy}
+          >
+            <ArrowLeftRight />
+          </Button>
+          <NativeSelect
+            size="sm"
+            aria-label={m.job__both()}
+            disabled={busy}
+            value={mode}
+            onChange={(event) => onMode(event.currentTarget.value as ComparisonMode)}
+          >
+            {(['both', 'left', 'right'] as const).map((key) => (
+              <option key={key} value={key}>
+                {m[`job__${key}`]()}
+              </option>
+            ))}
+          </NativeSelect>
+        </div>
+        {actions}
       </div>
-      {coverage}
       <div
         className={
           mode === 'both'

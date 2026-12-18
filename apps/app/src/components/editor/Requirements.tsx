@@ -83,41 +83,42 @@ export function CoveragePanel({
   const count = (arr: Finding[], level: Level = 'covered') =>
     arr.filter((r) => r.status === level).length
   return (
-    <div className="min-w-0 shrink-0 space-y-2 rounded-lg border bg-background px-3 py-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="me-auto space-y-1">
-          <h3 className="text-sm font-semibold">
-            {title && <span className="me-2 text-muted-foreground">{asI18n(title)}</span>}
-            {core.length
-              ? m.job__coreCounts({ matched: count(core), total: core.length })
-              : m.job__unscored()}
-          </h3>
-          <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-            <span>{fromSheet ? m.job__sourced() : m.job__fallback()}</span>
-            {!!core.length && (
-              <>
-                <span>
-                  {m.job__partial()} · {count(core, 'partial')}
-                </span>
-                <span>
-                  {m.job__missing()} · {count(core, 'missing')}
-                </span>
-              </>
-            )}
-            {!!optional.length && (
-              <span>{m.job__extra({ matched: count(optional), total: optional.length })}</span>
-            )}
-          </div>
+    <div className={title ? 'flex min-w-0 flex-wrap items-center gap-2' : 'contents'}>
+      <div className="me-auto space-y-1">
+        <h3
+          className="text-sm font-semibold"
+          title={fromSheet ? m.job__sourced() : m.job__fallback()}
+        >
+          {title && <span className="me-2 text-muted-foreground">{asI18n(title)}</span>}
+          {core.length
+            ? m.job__coreCounts({ matched: count(core), total: core.length })
+            : m.job__unscored()}
+        </h3>
+        <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
+          <span className="sr-only">{fromSheet ? m.job__sourced() : m.job__fallback()}</span>
+          {!!core.length && (
+            <>
+              <span>
+                {m.job__partial()} · {count(core, 'partial')}
+              </span>
+              <span>
+                {m.job__missing()} · {count(core, 'missing')}
+              </span>
+            </>
+          )}
+          {!!optional.length && (
+            <span>{m.job__extra({ matched: count(optional), total: optional.length })}</span>
+          )}
         </div>
-        {controls}
-        {!!rows.length && (
-          <Button size="sm" variant="outline" aria-expanded={review} onClick={toggle}>
-            {review ? m.job__hide() : m.job__review()}
-          </Button>
-        )}
       </div>
+      {controls}
+      {!!rows.length && (
+        <Button size="sm" variant="outline" aria-expanded={review} onClick={toggle}>
+          {review ? m.job__hide() : m.job__review()}
+        </Button>
+      )}
       {review && (
-        <div className="max-h-60 overflow-auto text-sm">
+        <div className="order-last min-w-0 basis-full max-h-60 overflow-auto text-sm">
           {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
           <Review rows={rows} onSelect={onSelect} />
         </div>
@@ -268,7 +269,7 @@ export function useAssessment(
       >
         {m.job__recalculate()}
       </Button>
-      <span role="status">
+      <span role="status" className="empty:hidden">
         {request.isError || query.isError
           ? m.job__recalcFailed()
           : stale
@@ -277,7 +278,7 @@ export function useAssessment(
               ? m.job__pending()
               : model
                 ? m.job__llm()
-                : m.job__estimate()}
+                : null}
       </span>
     </div>
   )

@@ -22,6 +22,7 @@ const buttonVariants = cva(
         sm: 'h-8 gap-1.5 px-3 has-[>svg]:px-2.5',
         lg: 'h-10 px-6 has-[>svg]:px-4',
         icon: 'size-9',
+        'icon-sm': 'size-8',
         inline: 'h-auto justify-start p-0 text-start whitespace-normal underline',
         tile: 'h-auto flex-col gap-2 py-6',
         row: 'h-9 justify-start gap-3 px-4',

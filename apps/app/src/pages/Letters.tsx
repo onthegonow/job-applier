@@ -214,15 +214,13 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const panes = visibleSides(layout)
   return (
     <Comparison
-      title={m.nav__letters()}
       busy={disabled}
       hasJob
       mode={layout}
       onMode={setLayout}
       onSwap={() => swap((prev) => !prev)}
-      help={draft && m.job__count({ count: text.match(/\S+/g)?.length ?? 0 })}
       actions={
-        <>
+        <div className="flex flex-wrap items-center gap-2">
           <NativeSelect
             size="sm"
             value={draft?.region ?? region}
@@ -234,9 +232,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
               else choose(choice)
             }}
           >
-            <option disabled value="">
-              {m.job__select()}
-            </option>
+            {!draft && !region && (
+              <option disabled value="">
+                {m.job__select()}
+              </option>
+            )}
             {(['EU', 'US'] as const).map((value) => (
               <option key={value} value={value}>
                 {value}
@@ -264,7 +264,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
               </Button>
             </>
           )}
-        </>
+        </div>
       }
       coverage={
         draft && (
@@ -281,7 +281,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
               }}
             >
               {selected && (
-                <div className="max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
+                <div className="order-last min-w-0 basis-full max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
                   <strong>
                     {selected.number} · {m[`job__${selected.status}`]()}
                   </strong>
@@ -318,9 +318,13 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                 </div>
               )}
             </CoveragePanel>
-            {draft.stale && <p role="status">{m.job__stale()}</p>}
+            {draft.stale && (
+              <p className="order-last basis-full" role="status">
+                {m.job__stale()}
+              </p>
+            )}
             {failure && (
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="order-last basis-full text-sm text-destructive">
                 {failure} {dirty && m.job__unsavedLetter()}
                 <Button size="sm" variant="outline" onClick={() => fail('')}>
                   {m.job__retry()}
@@ -357,7 +361,10 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                       {m[`job__${tab}`]()}
                     </Button>
                   ))}
-                  <span role="status" className="ms-auto text-xs text-muted-foreground">
+                  <span className="ms-auto text-xs text-muted-foreground">
+                    {m.job__count({ count: text.match(/\S+/g)?.length ?? 0 })}
+                  </span>
+                  <span role="status" className="ms-2 text-xs text-muted-foreground">
                     {working
                       ? m.job__saving()
                       : dirty
