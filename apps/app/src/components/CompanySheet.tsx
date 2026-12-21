@@ -1,3 +1,4 @@
+import { usePaneChoice } from '@/lib/pane'
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Building2, ExternalLink, GripHorizontal } from 'lucide-react'
@@ -92,7 +93,7 @@ function Source({ url, label }: { url?: string; label?: string }) {
 }
 
 function Profile({ selection, restore }: { selection: Selection; restore: () => void }) {
-  const [side, snap] = useState<'left' | 'right'>('right')
+  const [side, snap] = usePaneChoice('company-side', 'right', ['left', 'right'] as const)
   const panel = useRef<HTMLDivElement>(null)
   const drag = useRef<{ start: number; left: number; id: number } | undefined>(undefined)
   const { companyId, name } = selection

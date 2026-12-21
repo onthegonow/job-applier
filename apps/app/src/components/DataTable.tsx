@@ -95,14 +95,23 @@ export function DataTable<T>({
     filtered = table.getFilteredRowModel().rows.length
   const { sorting, columnFilters, globalFilter } = current
   useEffect(() => {
-    if (remember)
+    if (!remember) return
+    try {
       sessionStorage.setItem(
         remember,
         JSON.stringify({ sorting, columnFilters, globalFilter, open: filters }),
       )
+    } catch {
+      // Filters still work in memory if storage is disabled.
+    }
   }, [remember, sorting, columnFilters, globalFilter, filters])
   useEffect(() => {
-    if (visibilityKey) localStorage.setItem(visibilityKey, JSON.stringify(current.columnVisibility))
+    if (!visibilityKey) return
+    try {
+      localStorage.setItem(visibilityKey, JSON.stringify(current.columnVisibility))
+    } catch {
+      // Keep the table usable without persistent preferences.
+    }
   }, [visibilityKey, current.columnVisibility])
   const page = current.pagination.pageIndex + 1
   const pages = Math.max(1, table.getPageCount())

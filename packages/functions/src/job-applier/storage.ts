@@ -246,3 +246,33 @@ export function documentStem(name?: string): string {
       .slice(0, 60) || 'Resume'
   )
 }
+
+// Compiled desktop builds cannot resolve PDFKit's data files or the native
+// canvas module inside Bun's virtual filesystem. A local installation can
+// point to its existing Bun runtime to render with the workspace dependencies.
+export function desktopLetter(draft: import('./pdf.js').PrintableLetter, preview: boolean) {
+  const bun = process.env.JOB_APPLIER_RENDER_BUN
+  if (!bun) return undefined
+  const renderer = join(
+    jobApplierPaths().root,
+    'packages/functions/src/job-applier/letter-renderer.ts',
+  )
+  return new Promise<Buffer>((resolve, reject) => {
+    const child = execFile(
+      bun,
+      [renderer],
+      {
+        encoding: 'buffer',
+        env: { HOME: process.env.HOME, PATH: process.env.PATH },
+        timeout: 15_000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      (error, output) => {
+        if (error) reject(new Error('The local PDF renderer could not render this letter.'))
+        else resolve(output)
+      },
+    )
+    child.stdin?.on('error', reject)
+    child.stdin?.end(JSON.stringify({ draft, preview }))
+  })
+}

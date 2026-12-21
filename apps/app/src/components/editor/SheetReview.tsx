@@ -1,3 +1,4 @@
+import { usePaneOpen } from '@/lib/pane'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
@@ -5,8 +6,8 @@ import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { DataTable } from '@/components/DataTable'
 
-export function SheetReview() {
-  const [open, expand] = useState(false)
+export function SheetReview({ paneKey }: { paneKey: string }) {
+  const [open, expand] = usePaneOpen(paneKey + ':answers', false)
   const [copied, mark] = useState('')
   const facts = useQuery({
     queryKey: ['approved-evidence'],

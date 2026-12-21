@@ -1,3 +1,4 @@
+import { usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { AttributionProvider, useAttribution } from '@/components/editor/Attribution'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useJob } from '@/lib/tracker'
@@ -39,7 +40,7 @@ export function Letters() {
       </p>
     )
   return (
-    <AttributionProvider key={id} jobId={id}>
+    <AttributionProvider step="letter" key={id} jobId={id}>
       <Letter id={id} initial={job.region} />
     </AttributionProvider>
   )
@@ -48,8 +49,13 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const attribution = useAttribution()
   const marking = attribution.active?.kind === 'letter'
   const inspecting = attribution.preview?.kind === 'letter'
-  const [layout, setLayout] = useState<ComparisonMode>('both')
-  const [swapped, swap] = useState(false)
+  const { paneKey } = attribution
+  const [layout, setLayout] = usePaneChoice<ComparisonMode>(paneKey + ':layout', 'both', [
+    'both',
+    'left',
+    'right',
+  ])
+  const [swapped, swap] = usePaneOpen(paneKey + ':swapped', false)
   const { archive, items, fromSheet } = useRequirements(id)
   const [region, choose] = useState(initial as Region | '')
   const first = useQuery({
@@ -64,12 +70,27 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [edit, write] = useState<string>()
   const draft = saved ?? first.data
   const text = edit ?? draft?.text ?? ''
-  const [mode, view] = useState<Mode>('citation')
-  const [img, preview] = useState('')
+  const [mode, view] = usePaneChoice<Mode>(paneKey + ':view', 'citation', [
+    'citation',
+    'edit',
+    'preview',
+  ])
+  const scroll = usePaneScroll(paneKey + ':' + mode)
+  const showingPreview = !marking && !inspecting && mode === 'preview'
+  const image = useQuery({
+    queryKey: ['letter-preview', id, draft?.version],
+    enabled:
+      !!draft && showingPreview && (layout === 'both' || layout === (swapped ? 'left' : 'right')),
+    queryFn: () =>
+      desktop.post('/editor/printCoverLetter', { action: 'preview', id, version: draft!.version }),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+  })
   const [working, setWorking] = useState(false)
   const [failure, fail] = useState('')
   const [exported, done] = useState(false)
-  const [review, toggle] = useState(true)
+  const [review, toggle] = usePaneOpen(paneKey + ':expanded', true)
   const [active, focus] = useState(0)
   const field = useRef<HTMLTextAreaElement>(null)
   const [manual, override] = useState<Record<string, Override>>({})
@@ -134,7 +155,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     override(next)
     view('citation')
   }
-  async function run(action: 'generate' | 'export' | 'preview', newRegion?: Region) {
+  async function run(action: 'generate' | 'export', newRegion?: Region) {
     if (!draft || dirty || working) return
     if (action === 'generate' && !window.confirm(m.job__replace())) return
     attribution.select()
@@ -159,16 +180,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
           id,
           version: draft.version,
         })
-        if (action === 'preview') {
-          preview(result.base64)
-          view('preview')
-        } else {
-          const a = document.createElement('a')
-          a.href = 'data:application/pdf;base64,' + result.base64
-          a.download = draft.contact.name.replace(/\s+/g, '-') + '-Cover-Letter.pdf'
-          a.click()
-          done(true)
-        }
+        const a = document.createElement('a')
+        a.href = 'data:application/pdf;base64,' + result.base64
+        a.download = draft.contact.name.replace(/\s+/g, '-') + '-Cover-Letter.pdf'
+        a.click()
+        done(true)
       }
     } catch (error) {
       fail(error instanceof Error ? error.message : m.job__failure())
@@ -191,7 +207,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
       hasJob
       mode={layout}
       onMode={setLayout}
-      onSwap={() => swap((prev) => !prev)}
+      onSwap={() => swap(!swapped)}
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <NativeSelect
@@ -339,8 +355,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                       disabled={tab === 'preview' && disabled}
                       onClick={() => {
                         attribution.select()
-                        if (tab === 'preview') void run('preview')
-                        else view(tab)
+                        view(tab)
                       }}
                     >
                       {m[`job__${tab}`]()}
@@ -362,7 +377,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
               )
             }
           >
-            <div data-letter-scroll className="absolute inset-0 overflow-auto">
+            <div
+              ref={draft && (!showingPreview || image.data) ? scroll : undefined}
+              data-letter-scroll
+              className="absolute inset-0 overflow-auto"
+            >
               {!region && <p>{m.job__choose()}</p>}
               {first.error && (
                 <p role="alert">
@@ -376,12 +395,20 @@ function Letter({ id, initial }: { id: string; initial: string }) {
 
               {draft && (
                 <>
-                  {!marking && !inspecting && mode === 'preview' ? (
-                    <img
-                      src={'data:image/png;base64,' + img}
-                      alt={m.job__preview()}
-                      className="w-full"
-                    />
+                  {showingPreview ? (
+                    image.data ? (
+                      <img
+                        src={'data:image/png;base64,' + image.data.base64}
+                        alt={m.job__preview()}
+                        className="w-full"
+                      />
+                    ) : image.isError ? (
+                      <Button variant="outline" onClick={() => void image.refetch()}>
+                        {m.job__retry()}
+                      </Button>
+                    ) : (
+                      <p role="status">{m.job__loading()}</p>
+                    )
                   ) : (
                     <div className="space-y-5 p-6 xl:p-10">
                       <div className="border-b pb-3">

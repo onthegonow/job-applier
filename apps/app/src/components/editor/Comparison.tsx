@@ -1,3 +1,4 @@
+import { readPane, usePaneChoice, usePaneScroll } from '@/lib/pane'
 import { CitationSurface, type DocumentKind, useAttribution } from './Attribution'
 import { ListingLink } from '../ListingLink'
 import { useLayoutEffect, useState } from 'react'
@@ -12,8 +13,6 @@ import { NativeSelect } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
 import { SheetReview } from './SheetReview'
 import type { useRequirements } from './Requirements'
-
-const positionKey = 'job-applier:requirements-position'
 
 export type ComparisonMode = 'both' | 'left' | 'right'
 export function visibleSides(mode: ComparisonMode) {
@@ -39,14 +38,12 @@ export function Comparison({
   coverage?: ReactNode
   children: ReactNode
 }) {
-  const { select } = useAttribution()
-  const [position, setPosition] = useState(() => {
-    try {
-      return localStorage.getItem(positionKey) === 'top' ? 'top' : 'left'
-    } catch {
-      return 'left'
-    }
-  })
+  const { select, paneKey } = useAttribution()
+  const [position, setPosition] = usePaneChoice(
+    paneKey + ':position',
+    readPane('requirements-position') === 'top' ? 'top' : 'left',
+    ['top', 'left'] as const,
+  )
   return (
     <div
       data-requirements-position={position}
@@ -72,14 +69,7 @@ export function Comparison({
                   title={label}
                   aria-label={label}
                   className="h-7"
-                  onClick={() => {
-                    setPosition(value)
-                    try {
-                      localStorage.setItem(positionKey, value)
-                    } catch {
-                      // The layout still works when browser storage is disabled.
-                    }
-                  }}
+                  onClick={() => setPosition(value)}
                 >
                   <Icon />
                   {value === 'top' ? m.job__topLayout() : m.job__leftLayout()}
@@ -87,7 +77,7 @@ export function Comparison({
               )
             })}
           </div>
-          {hasJob && <SheetReview />}
+          {hasJob && <SheetReview paneKey={paneKey} />}
           <div className="flex items-center gap-1">
             <Button
               size="icon-sm"
@@ -172,7 +162,8 @@ export function PostingPane({
   selectedQuote?: string
 }) {
   const { job } = useJob()
-  const { preview, active } = useAttribution()
+  const { preview, active, paneKey } = useAttribution()
+  const scroll = usePaneScroll(paneKey + ':posting')
   const quote = (preview ?? active)?.criterion.quote ?? selectedQuote
   const [article, setArticle] = useState<HTMLElement | null>(null)
   const [missing, markMissing] = useState<string>()
@@ -202,6 +193,7 @@ export function PostingPane({
     >
       {archive.data ? (
         <iframe
+          ref={scroll}
           title={m.job__archive()}
           srcDoc={archive.data.html}
           sandbox="allow-same-origin"

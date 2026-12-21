@@ -1,3 +1,4 @@
+import { usePaneOpen, usePaneScroll } from '@/lib/pane'
 import {
   HighlightButton,
   CitationList,
@@ -5,11 +6,12 @@ import {
   useAttribution,
   useReview,
   evidenceFor,
+  evidenceKey,
   type Evidence,
   type DocumentKind,
 } from './Attribution'
 import { DataTable } from '@/components/DataTable'
-import { useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
@@ -95,7 +97,15 @@ export function CoveragePanel({
   fromSheet: boolean
 }) {
   const reviewId = useId()
-  const { preview, active, select } = useAttribution()
+  const { preview, active, select, paneKey, restore } = useAttribution()
+  const scroll = usePaneScroll(paneKey + ':' + kind + ':table')
+  useEffect(() => {
+    if (!restore || !review) return
+    const row = rows.find((item) => evidenceKey(kind, item) === restore)
+    if (!row) return
+    const { number, text, quote, group, refs } = row
+    select({ kind, number, criterion: { text, quote, group }, refs })
+  }, [restore, review, rows, kind, select])
   const target = preview ?? active
   const selected =
     target?.kind === kind ? rows.find((r) => matches(r, target.criterion)) : undefined
@@ -175,7 +185,7 @@ export function CoveragePanel({
           className="requirement-review @container order-last flex min-h-0 min-w-0 basis-full max-h-60 text-sm"
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2 @3xl:flex-row">
-            <div className="min-h-0 min-w-0 flex-1 overflow-auto">
+            <div ref={scroll} className="min-h-0 min-w-0 flex-1 overflow-auto">
               {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
               <Review
                 kind={kind}
@@ -237,8 +247,10 @@ function Review({
   inspect: (row: Finding) => void
   selected?: Finding
 }) {
+  const { paneKey } = useAttribution()
   return (
     <DataTable
+      remember={paneKey + ':' + kind + ':requirements'}
       rows={rows}
       label={m.job__matrix()}
       onRowSelect={inspect}
@@ -435,7 +447,8 @@ export function ResumeChecklist({
   region: Exclude<DocumentKind, 'letter'>
   busy: boolean
 }) {
-  const [show, set] = useState(true)
+  const { paneKey } = useAttribution()
+  const [show, set] = usePaneOpen(paneKey + ':' + region + ':expanded', true)
   const { rows, controls } = useAssessment(jobId, region, text, items, busy)
   if (!rows.length) return null
   return (

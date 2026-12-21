@@ -1,6 +1,8 @@
+import { readPane, writePane } from '@/lib/pane'
 import {
   createContext,
   useContext,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -42,6 +44,8 @@ export function useReview(jobId: string, kind: DocumentKind, watch = true) {
 }
 type Controller = {
   jobId: string
+  paneKey: string
+  restore: string | null
   active?: Target
   preview?: Preview
   select: (target?: Target | Preview) => void
@@ -54,8 +58,29 @@ export function useAttribution() {
   if (!value) throw new Error('Missing citation provider')
   return value
 }
-export function AttributionProvider({ jobId, children }: { jobId: string; children: ReactNode }) {
-  const [target, select] = useState<Target | Preview>()
+export function AttributionProvider({
+  jobId,
+  children,
+  step,
+}: {
+  jobId: string
+  children: ReactNode
+  step: 'resume' | 'letter'
+}) {
+  const paneKey = 'pane:' + (jobId || 'main') + ':' + step
+  const [target, setTarget] = useState<Target | Preview>()
+  const [restore, setRestore] = useState(() => readPane(paneKey + ':evidence'))
+  const select = useCallback(
+    (next?: Target | Preview) => {
+      setTarget(next)
+      setRestore(null)
+      writePane(
+        paneKey + ':evidence',
+        next && 'refs' in next ? evidenceKey(next.kind, next.criterion) : '',
+      )
+    },
+    [paneKey],
+  )
   const preview = target && 'refs' in target ? target : undefined
   const active = preview ? undefined : target
   const client = useQueryClient()
@@ -94,9 +119,11 @@ export function AttributionProvider({ jobId, children }: { jobId: string; childr
       document.removeEventListener('load', bind, true)
       for (const doc of docs) doc.removeEventListener('keydown', stop, true)
     }
-  }, [target])
+  }, [target, select])
   return (
-    <Mode.Provider value={{ jobId, active, preview, select, change: update.mutate, saving }}>
+    <Mode.Provider
+      value={{ jobId, paneKey, restore, active, preview, select, change: update.mutate, saving }}
+    >
       {failed && (
         <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
           {m.cite__error()}
@@ -115,6 +142,15 @@ export function AttributionProvider({ jobId, children }: { jobId: string; childr
       {children}
     </Mode.Provider>
   )
+}
+
+// Match the same criterion after reordering without persisting its text or citations.
+export function evidenceKey(kind: DocumentKind, row: Citation['criterion']) {
+  let hash = 0
+  for (const ch of JSON.stringify([row.text, row.quote, row.group])) {
+    hash = (Math.imul(hash, 31) + ch.charCodeAt(0)) | 0
+  }
+  return kind + ':' + hash
 }
 
 export function evidenceFor(row: Finding, saved: Citation[], text: string) {

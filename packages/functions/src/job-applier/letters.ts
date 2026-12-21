@@ -4,6 +4,7 @@ import { load } from 'cheerio'
 import { assembleResume } from './resumes.js'
 import {
   pathExists,
+  desktopLetter,
   readPrivate,
   realPath,
   applicationFolder,
@@ -400,9 +401,16 @@ export async function letters(
     ) {
       throw new Error('Sources changed. Review and refresh the draft before export.')
     }
-    const { renderLetterPdf, previewLetterPdf } = await import('./pdf.js')
-    const data = await renderLetterPdf(current)
-    if (action === 'preview') return previewLetterPdf(data)
+    const local = desktopLetter(current, action === 'preview')
+    let data: Buffer
+    if (local) {
+      data = await local
+      if (action === 'preview') return data
+    } else {
+      const { renderLetterPdf, previewLetterPdf } = await import('./pdf.js')
+      data = await renderLetterPdf(current)
+      if (action === 'preview') return previewLetterPdf(data)
+    }
 
     const name = current.contact.name.trim().replace(/\s+/g, '-')
     if (!name || /[/\\\0]/.test(name)) throw new Error('Invalid name.')

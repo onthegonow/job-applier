@@ -1,3 +1,4 @@
+import { usePaneScroll } from '@/lib/pane'
 import {
   AttributionProvider,
   useAttribution,
@@ -6,7 +7,7 @@ import {
 import { useJob } from '@/lib/tracker'
 import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Undo2, Redo2 } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -23,7 +24,7 @@ export function HomePage() {
   const name = job?.company.trim() ?? ''
   const company = /^[A-Z]{7,}$/.test(name) ? name.charAt(0) + name.slice(1).toLowerCase() : name
   return (
-    <AttributionProvider key={id} jobId={id}>
+    <AttributionProvider step="resume" key={id} jobId={id}>
       <Editor id={id} company={company} />
     </AttributionProvider>
   )
@@ -210,6 +211,15 @@ function Draft({
   } | null>(null)
   const [epoch, reset] = useState(0)
   const dirty = useRef(false)
+  const { paneKey } = useAttribution()
+  const scroll = usePaneScroll(paneKey + ':' + kind)
+  const bindFrame = useCallback(
+    (node: HTMLIFrameElement | null) => {
+      frame.current = node
+      return scroll(node)
+    },
+    [scroll],
+  )
   useEffect(() => report(dirty.current), [report, status])
   useEffect(() => {
     const el = frame.current!
@@ -273,8 +283,28 @@ function Draft({
         conflicts = data.conflicts
         if (!conflicts.length)
           for (const [id, value] of batch) if (changes.get(id) === value) changes.delete(id)
+        // An external edit can add a bullet with a new field. Rebuild the iframe
+        // only after local edits have been committed and the caret has left it.
+        const keys = Object.keys(data.fields)
+        if (keys.length !== nodes.size || keys.some((key) => !nodes.has(key))) {
+          if (
+            !changes.size &&
+            !composing &&
+            !conflicts.length &&
+            !el.contentDocument?.activeElement?.closest('[contenteditable]')
+          ) {
+            dirty.current = false
+            reset((v) => v + 1)
+            return
+          }
+        }
         for (const [id, node] of nodes) {
-          if (!changes.has(id) && !composing && node.textContent !== data.fields[id])
+          if (
+            Object.hasOwn(data.fields, id) &&
+            !changes.has(id) &&
+            !composing &&
+            node.textContent !== data.fields[id]
+          )
             node.textContent = data.fields[id]
         }
         fields = data.fields
@@ -425,7 +455,7 @@ function Draft({
     >
       <iframe
         title={title}
-        ref={frame}
+        ref={bindFrame}
         sandbox="allow-same-origin"
         width="816"
         height="1056"
