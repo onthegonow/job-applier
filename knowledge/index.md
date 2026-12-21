@@ -97,3 +97,4 @@ Spec: https://github.com/GoogleCloudPlatform/knowledge-catalog/tree/main/okf
 ## Sections
 
 - [Entities](entities/index.md)
+- [Decisions](decisions/index.md)

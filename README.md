@@ -45,13 +45,22 @@ Extract `.deploy/standalone/root-dist.zip` and run the following from the extrac
 
 ```sh
 export HOST=127.0.0.1 PORT=7104
+export FRONTEND_URL="http://$HOST:$PORT"
 export JOB_APPLIER_ROOT="$HOME/.job-applier" PIKKU_DATA_DIR="$HOME/.job-applier/db"
 mkdir -p "$JOB_APPLIER_ROOT" "$PIKKU_DATA_DIR"
 ./root db migrate
 ./root
 ```
 
-Open [Job Applier](http://127.0.0.1:7104/app). The executable serves the frontend and API on one port. Stop the dev server first or choose a free port. The default paths above start with empty data. For existing data, use the directory containing `local/` and `outputs/` as `JOB_APPLIER_ROOT` and the existing Pikku data directory as `PIKKU_DATA_DIR`. The standalone API uses `/editor/tracker` in place of the development proxy’s `/api/editor/tracker`. Better Auth keeps `/api/auth/*` in both modes.
+Open [Job Applier](http://127.0.0.1:7104/app). The executable serves the frontend and API on one port. Stop the dev server first or choose a free port and set `FRONTEND_URL` to match it. The default paths above start with empty data. For existing data, use the directory containing `local/` and `outputs/` as `JOB_APPLIER_ROOT` and the existing Pikku data directory as `PIKKU_DATA_DIR`. The standalone API uses `/editor/tracker` in place of the development proxy’s `/api/editor/tracker`. Better Auth keeps `/api/auth/*` in both modes.
+
+## Releases and updates
+
+The editor checks [private GitHub Releases](https://github.com/onthegonow/opportunity-scout/releases) on startup and daily while open. It uses the local GitHub CLI session. Sign in with `gh auth login` if needed. The version button opens a manual check and download link even when the automatic check is unavailable. **Remind me tomorrow** defers that version for 24 hours. Updates never install or restart the app automatically.
+
+Download the ZIP for your platform and compare its SHA-256 digest with the release’s `SHA256SUMS`. Extract the ZIP into a new directory. Finish editing, stop the old server and back up both data directories. Keep the existing environment settings, including the same `BETTER_AUTH_SECRET`, `JOB_APPLIER_ROOT` and `PIKKU_DATA_DIR`. Run `./root db migrate` followed by `./root` from the new `root-dist` directory. Keep the previous executable and backup until you have verified your data.
+
+To prepare a release, update the version in the root `package.json` and commit it. The **Release** workflow’s manual run takes a matching tag such as `v0.0.1` and tests Linux x64 and macOS Apple Silicon packages without publishing. Pushing a matching stable version tag publishes both tested ZIPs and checksums to GitHub Releases once both builds pass.
 
 ## Verify
 

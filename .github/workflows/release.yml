@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Dry run only. Enter the matching package tag, e.g. v0.0.1.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: .github/scripts/release-version.sh "$TAG"
+
+  packages:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            platform: linux-x64
+          - runner: macos-15
+            platform: macos-arm64
+    uses: ./.github/workflows/ci.yml
+    with:
+      runner: ${{ matrix.runner }}
+      artifact: ${{ matrix.platform }}
+
+  release:
+    needs: packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: Prepare the two tested packages
+        run: |
+          for platform in linux-x64 macos-arm64; do
+            mv "$platform/root-dist.zip" "job-applier-$TAG-$platform.zip"
+          done
+          sha256sum job-applier-*.zip > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish only on a matching pushed tag
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Job Applier $TAG" --generate-notes job-applier-*.zip SHA256SUMS

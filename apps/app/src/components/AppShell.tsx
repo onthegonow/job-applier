@@ -1,3 +1,4 @@
+import { AppUpdates } from './AppUpdates'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { BriefcaseBusiness, ChartPie, Table2, Workflow } from 'lucide-react'
@@ -84,6 +85,7 @@ export function AppShell() {
                   {m.flow__done({ done: current.done, total: current.total })}
                 </span>
               )}
+              <AppUpdates />
               {path === '/app/workflows' ? (
                 <Link className="text-sm" to="/app/resume" search={{ jobId: id || 'main' }}>
                   {m.nav__home()}

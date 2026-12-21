@@ -8,10 +8,18 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      artifact:
+        type: string
+        required: true
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ${{ inputs.runner || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,7 +46,14 @@ jobs:
         run: bun run format:check
 
       - name: Use the runner Chrome for résumé rendering
-        run: echo "PRINT_CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          else
+            chrome="$(command -v google-chrome)"
+          fi
+          test -x "$chrome"
+          echo "PRINT_CHROMIUM=$chrome" >> "$GITHUB_ENV"
 
       - name: Unit tests
         run: bun test --pass-with-no-tests
@@ -58,6 +73,7 @@ jobs:
           set -euo pipefail
           BETTER_AUTH_SECRET="$(openssl rand -hex 32)"
           export BETTER_AUTH_SECRET
+          export FRONTEND_URL="http://$HOST:$PORT"
           mkdir -p "$JOB_APPLIER_ROOT" "$PIKKU_DATA_DIR"
           unzip -q .deploy/standalone/root-dist.zip -d "$RUNNER_TEMP"
           cd "$RUNNER_TEMP/root-dist"
@@ -72,6 +88,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: standalone
+          name: ${{ inputs.artifact || 'standalone' }}
           path: .deploy/standalone/root-dist.zip
           if-no-files-found: error
