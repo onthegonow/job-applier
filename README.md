@@ -31,6 +31,28 @@ Open [the editor](http://127.0.0.1:7104/app). Keep the UI and backend on loopbac
 
 Each app table uses TanStack Table for sorting, search and per-column filtering. Open **Forms** to edit question wording and answers, review revision history, and follow the job title back to the saved posting.
 
+## Standalone build
+
+After local setup, run the following in a clean checkout. Review the plan before applying it.
+
+```sh
+bun run build
+bunx --bun pikku deploy plan -p standalone
+bunx --bun pikku deploy apply -p standalone --runtime bun
+```
+
+Extract `.deploy/standalone/root-dist.zip` and run the following from the extracted `root-dist` directory. CI builds for Linux. Build locally for macOS. Set `BETTER_AUTH_SECRET` to a persistent random secret of at least 32 bytes before starting.
+
+```sh
+export HOST=127.0.0.1 PORT=7104
+export JOB_APPLIER_ROOT="$HOME/.job-applier" PIKKU_DATA_DIR="$HOME/.job-applier/db"
+mkdir -p "$JOB_APPLIER_ROOT" "$PIKKU_DATA_DIR"
+./root db migrate
+./root
+```
+
+Open [Job Applier](http://127.0.0.1:7104/app). The executable serves the frontend and API on one port. Stop the dev server first or choose a free port. The default paths above start with empty data. For existing data, use the directory containing `local/` and `outputs/` as `JOB_APPLIER_ROOT` and the existing Pikku data directory as `PIKKU_DATA_DIR`. The standalone API uses `/editor/tracker` in place of the development proxy’s `/api/editor/tracker`. Better Auth keeps `/api/auth/*` in both modes.
+
 ## Verify
 
 ```sh

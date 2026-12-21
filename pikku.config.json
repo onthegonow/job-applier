@@ -92,7 +92,9 @@
       "cwd": "apps/app",
       "primary": true,
       "deploy": true,
-      "kind": "ssr",
+      "kind": "spa",
+      "dist": "dist/client",
+      "serve": { "urlPrefix": "/", "spaFallback": true },
       "dev": {
         "command": ["bun", "run", "dev"],
         "port": 7104,

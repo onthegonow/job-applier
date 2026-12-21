@@ -8,11 +8,6 @@ import { pikkuVite } from '@pikku/vite'
 
 const base = process.env.PIKKUSTUDIO_FRONTEND_BASE || '/'
 
-// Plain TanStack Start config (Node target) — used for local sandbox dev. This
-// template is deploy-provider agnostic: it ships NO @cloudflare/vite-plugin. At
-// deploy, cloud CI injects the CF adapter (vite.config.cf.ts merges cloudflare()
-// on top of this config) to emit the CF Workers SSR bundle. Do not add cloudflare
-// here — that would double-apply it and couple the template to a provider.
 export default defineConfig({
   base,
   plugins: [
@@ -20,7 +15,8 @@ export default defineConfig({
     // on message edits. Must run first.
     paraglideVitePlugin({ project: './project.inlang', outdir: './src/paraglide' }),
     tailwindcss(),
-    tanstackStart(),
+    // Pikku serves index.html for client routes in the standalone executable.
+    tanstackStart({ spa: { enabled: true, prerender: { outputPath: '/index.html' } } }),
     // Reads pikku.config.json: the data-testid stamping browser scenarios address
     // controls by, and (dev only) the cross-site session relay Better Auth needs
     // in the console's preview iframe.

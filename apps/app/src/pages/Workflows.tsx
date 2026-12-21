@@ -8,6 +8,7 @@ import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { asI18n, m } from '@/i18n/messages'
+import { apiUrl } from '@/lib/api'
 import { desktop } from '@/lib/desktop'
 
 const rememberedRun = 'job-applier:workflow-run'
@@ -161,7 +162,11 @@ function DiscoveryCard({ onStart }: { onStart: (id: string) => void }) {
           </Button>
           {intake.data && (
             <Button asChild variant="link">
-              <a href={intake.data.path} target="_blank" rel="noreferrer">
+              <a
+                href={apiUrl() + intake.data.path.replace(/^\/api\//, '/')}
+                target="_blank"
+                rel="noreferrer"
+              >
                 {m.run__openIntake()}
                 <ArrowUpRight aria-hidden="true" />
               </a>
@@ -485,7 +490,7 @@ function ReviewGate({
           <a
             target="_blank"
             rel="noreferrer"
-            href={'/api/job-applier/runs/' + encodeURIComponent(runId) + '/resume'}
+            href={`${apiUrl()}/job-applier/runs/${encodeURIComponent(runId)}/resume`}
           >
             {m.run__openResume()}
             <ArrowUpRight aria-hidden="true" />
