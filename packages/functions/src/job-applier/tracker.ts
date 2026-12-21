@@ -1,3 +1,4 @@
+import { resumeEvidence, saveResumeEvidence } from './resume-evidence.js'
 import { companyIdFor, queueCompany, indexRecords, type ImportedJob } from './companies.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -351,6 +352,11 @@ export async function updateTracker(
   const version = change.version + 1,
     dataJson = JSON.stringify(next)
   const row = { ...current, ...next, version, ...completion(next.completed, current.cover) }
+  const completing = !current.completed.includes('resume') && next.completed.includes('resume')
+  const evidence =
+    completing && current.archived
+      ? await resumeEvidence(store, paths, current.id, version, change.resumeCriteria)
+      : []
   const ticket = await db.transaction().execute(async (tx) => {
     const submitted = !current.applied && !!next.applied && next.status === 'Applied'
     const written = await tx
@@ -361,6 +367,7 @@ export async function updateTracker(
       .returning('version')
       .executeTakeFirst()
     if (!written) throw new ConflictError('A newer tracker change was saved.')
+    await saveResumeEvidence(tx, evidence)
     return submitted ? queueCompany(tx, row) : undefined
   })
   return { ...row, ticket }

@@ -1,14 +1,16 @@
+import { useState } from 'react'
 import { AppUpdates } from './AppUpdates'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { BriefcaseBusiness, ChartPie, Table2, Workflow } from 'lucide-react'
 import { m } from '@/i18n/messages'
 import { Steps } from './layout/nav'
-import { useJob, useTracker, jobName } from '@/lib/tracker'
+import { ResumeBusy, useJob, useTracker, jobName } from '@/lib/tracker'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { Button } from '@project/blocks/ui/button'
 import { cn } from '@project/blocks/lib/utils'
 export function AppShell() {
+  const [resumeBusy, setResumeBusy] = useState(false)
   const path = useRouterState({ select: (s) => s.location.pathname })
   const nav = useNavigate()
   const query = useTracker()
@@ -102,7 +104,7 @@ export function AppShell() {
               )}
             </div>
           </div>
-          {workflow && current && <Steps job={current} />}
+          {workflow && current && <Steps job={current} resumeBusy={resumeBusy} />}
         </header>
         <main key={path + id} className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6">
           {query.isError && workflow ? (
@@ -112,7 +114,9 @@ export function AppShell() {
           ) : workflow && !current && path !== '/app/resume' ? (
             <Link to="/app">{m.nav__tracker()}</Link>
           ) : (
-            <Outlet />
+            <ResumeBusy.Provider value={setResumeBusy}>
+              <Outlet />
+            </ResumeBusy.Provider>
           )}
         </main>
       </div>

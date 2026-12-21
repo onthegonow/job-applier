@@ -36,7 +36,7 @@ export function readReview(key: Key, paths = jobApplierPaths()) {
   return { review: assessment(key, paths), citations: citations(key, paths) }
 }
 type Requirement = z.infer<typeof Criterion>
-const matches = (a: Requirement, b: Requirement) =>
+export const matches = (a: Requirement, b: Requirement) =>
   a.text === b.text && a.quote === b.quote && a.group === b.group
 
 function currentPassage(citation: z.infer<typeof Citations>[number], text: string) {

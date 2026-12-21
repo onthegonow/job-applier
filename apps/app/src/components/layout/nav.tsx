@@ -1,3 +1,5 @@
+import { useIsMutating } from '@tanstack/react-query'
+import { useRequirements } from '@/components/editor/Requirements'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { FileText, ListChecks, Mail, Users } from 'lucide-react'
 import { m } from '@/i18n/messages'
@@ -12,14 +14,22 @@ export function useNavItems() {
     { step: 'outreach', to: '/app/outreach', label: m.nav__outreach(), Icon: Users },
   ] as const
 }
-export function Steps({ job }: { job: Job }) {
+export function Steps({ job, resumeBusy }: { job: Job; resumeBusy: boolean }) {
+  const { items: criteria, loading } = useRequirements(
+    job.completed.includes('resume') ? '' : job.id,
+  )
+  const savingCitations = useIsMutating({ mutationKey: ['citations', job.id] }) > 0
   const path = useRouterState({ select: (s) => s.location.pathname })
   const change = useChange()
   function toggle(step: Step) {
     const completed = job.completed.includes(step)
       ? job.completed.filter((s) => s !== step)
       : [...job.completed, step]
-    change.mutate({ jobId: job.id, version: job.version, patch: { completed } })
+    const resumeCriteria =
+      step === 'resume' && completed.includes('resume')
+        ? criteria.map(({ text, quote, group }) => ({ text, quote, group }))
+        : undefined
+    change.mutate({ jobId: job.id, version: job.version, patch: { completed }, resumeCriteria })
   }
   const items = useNavItems()
   return (
@@ -42,7 +52,11 @@ export function Steps({ job }: { job: Job }) {
               <Checkbox
                 aria-label={m.flow__mark({ step: label })}
                 checked={checked && !inactive}
-                disabled={inactive || change.isPending}
+                disabled={
+                  inactive ||
+                  change.isPending ||
+                  (step === 'resume' && !checked && (resumeBusy || savingCitations || loading))
+                }
                 onCheckedChange={() => toggle(step)}
               />
               <Link

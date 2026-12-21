@@ -36,6 +36,7 @@ const keyOf = (value: string) =>
   normalize(value)
     .toLocaleLowerCase('en')
     .replace(/[.,:;!?]+$/u, '')
+export const requirementId = (text: string) => digest(keyOf(text))
 const numbers = (value: string) =>
   Array.from(normalize(value).matchAll(/\d+(?:\.\d+)?%?/gu), ([n]) => n)
     .sort()
@@ -323,7 +324,7 @@ export async function analyzeJobRequirements(
     const catalogEntry =
       exact.get(normalized) ??
       (match && numbers(match.text) === numbers(requirement.text) ? match : undefined)
-    const id = catalogEntry?.id ?? digest(normalized)
+    const id = catalogEntry?.id ?? requirementId(requirement.text)
     const original = originals.get(id)
     const row =
       proposed.get(id) ??

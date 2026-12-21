@@ -1,3 +1,4 @@
+import { Criterion } from './assessment.schemas.js'
 import { CompanyId } from './company.schemas.js'
 import { z } from 'zod'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
@@ -54,6 +55,7 @@ export const TrackerData = z.object({
 export const TrackerChange = z.object({
   jobId: JobId,
   version: z.number().int().min(0),
+  resumeCriteria: z.array(Criterion).max(200).optional(),
   patch: JobState.omit({ requests: true, lastAction: true }).partial().optional(),
   request: Kind.optional(),
   formId: FormId.optional(),

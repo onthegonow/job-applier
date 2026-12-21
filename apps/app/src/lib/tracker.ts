@@ -1,3 +1,4 @@
+import { createContext } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { desktop } from './desktop'
@@ -6,7 +7,9 @@ export type TrackerData = Awaited<ReturnType<typeof read>>
 export type Job = TrackerData['jobs'][number]
 export type Step = Job['completed'][number]
 export type RequestItem = Job['requests'][number]
+export const ResumeBusy = createContext<(busy: boolean) => void>(() => {})
 export type Change = {
+  resumeCriteria?: { text: string; quote: string; group: 'core' | 'preferred' }[]
   jobId: string
   version: number
   patch?: Partial<

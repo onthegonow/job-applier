@@ -8,6 +8,12 @@ Use the local app at http://127.0.0.1:7104. Start it with `bun run dev` if neede
 
 Do not sync, push, pull or reconcile automatically. Local catalog dirty markers do not authorize a push. Only on the user's explicit export request, follow the Google Sheets skill. POST {} to /api/editor/tracker. Create a separate private spreadsheet with title, company, score, location, listing URL, status and completed and total steps. Write cell contents as data, verify the result and link the copy. Exclude private answers, paths, contacts, messages and notes. Leave the original workbook and permissions unchanged.
 
+## Reuse résumé evidence
+
+Checking the résumé step stores each requirement, its posting quote and the corresponding saved highlights in SQLite in the same transaction as the tracker change. Unchecking leaves the last completed snapshot available. Checking again replaces it for the displayed résumé versions. Ordinary edits and completion do not request an assessment.
+
+When asked to suggest résumé edits or callouts, read the local `job_applier_resume_callouts` view. Match by `requirement_id` or read the requirement and posting quote for equivalent wording. Join `job_applier_jobs` on `job_id` for context. Verify the selected passage against the current draft and the new role before proposing it. The view excludes changed or ambiguous passages at capture time. The `job_applier_resume_evidence` table retains those original highlights and requirements without evidence for review. Keep both local.
+
 ## Apply explicit review requests
 
 POST /api/editor/assessment/pending with {}. For each requested jobId and document, POST those two fields to /api/editor/assessment/read. Assess only an explicitly pending revision. Autosaves do not authorize a fresh assessment.

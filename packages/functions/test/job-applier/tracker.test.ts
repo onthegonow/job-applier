@@ -9,7 +9,12 @@ import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { sql } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
-import { jobApplierPaths, writeJson } from '../../src/job-applier/storage.js'
+import {
+  jobApplierPaths,
+  writeJson,
+  writePrivate,
+  loadCatalog,
+} from '../../src/job-applier/storage.js'
 import {
   captureSubmissionForm,
   getSubmissionForm,
@@ -35,6 +40,7 @@ async function setup() {
     '0015-company-summary.sql',
     '0016-job-listing-details.sql',
     '0017-job-record.sql',
+    '0018-resume-evidence.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),
@@ -392,4 +398,76 @@ void test('tracker reads Jobs and preserves edits when a capture is replayed', a
   await importJobs(db, paths)
   assert.equal((await tracker())?.title, 'New role title')
   assert.equal((await tracker())?.notes, 'Saved progress')
+})
+
+void test('résumé completion saves highlighted evidence atomically and rechecking replaces it', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const catalog = loadCatalog(paths)
+  const path = 'archive/42/post.html'
+  catalog['42'].versions.push({ path, saved: 'today' })
+  writePrivate(
+    join(paths.opportunities, path),
+    '<article><p>Requirements</p><p>Lead teams</p><p>Write briefs</p></article>',
+  )
+  writeJson(join(paths.opportunities, 'jobs.json'), catalog)
+  await importJobs(db, paths)
+  const base = join(paths.local, 'applications/42')
+  const template = '<div class="page"><p><span data-field="t1"></span></p></div>'
+  writePrivate(join(base, 'resumes/eu/template.html'), template)
+  writeJson(join(base, 'resumes/eu/draft.json'), { t1: 'Launched products and led teams.' })
+  const criterion = { text: 'Lead teams', quote: 'Lead teams', group: 'core' as const }
+  const resumeCriteria = [
+    criterion,
+    criterion,
+    { text: 'Write briefs', quote: 'Write briefs', group: 'preferred' as const },
+  ]
+  const file = join(base, 'citations-eu.json')
+  writeJson(
+    file,
+    ['Launched products', 'led teams', 'Outdated'].map((quote, start) => ({
+      criterion,
+      quote,
+      start,
+    })),
+  )
+  const check = (version: number, checked = true) =>
+    updateTracker(
+      db,
+      store,
+      { jobId: '42', version, patch: { completed: checked ? ['resume'] : [] }, resumeCriteria },
+      paths,
+    )
+  const get = () =>
+    db.selectFrom('jobApplierResumeEvidence').selectAll().orderBy('importance').execute()
+  const original = (await readTracker(db, store, paths)).jobs.find((j) => j.id === '42')!
+  const first = await check(original.version)
+  const rows = await get()
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].jobId, '42')
+  assert.equal(rows[0].document, 'eu')
+  assert.equal(rows[1].passagesJson, '[]')
+  assert.deepEqual(
+    JSON.parse(rows[0].passagesJson).map((p: { current: boolean }) => p.current),
+    [true, true, false],
+  )
+  const calls = await sql`select passage from job_applier_resume_callouts order by passage`.execute(
+    db,
+  )
+  assert.deepEqual(calls.rows, [{ passage: 'Launched products' }, { passage: 'led teams' }])
+  writeJson(file, [])
+  const second = await check(first.version, false)
+  assert.deepEqual(await get(), rows)
+  await assert.rejects(check(original.version))
+  await sql`create trigger block_save before insert on job_applier_resume_evidence begin select raise(abort,'test failure'); end`.execute(
+    db,
+  )
+  await assert.rejects(check(second.version))
+  assert.deepEqual(await get(), rows)
+  await sql`drop trigger block_save`.execute(db)
+  await check(second.version)
+  assert.deepEqual(
+    (await get()).map((r) => r.passagesJson),
+    ['[]', '[]'],
+  )
 })
