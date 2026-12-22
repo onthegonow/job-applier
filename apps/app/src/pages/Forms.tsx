@@ -1,6 +1,6 @@
 import { JobIdLink } from '@/components/ListingLink'
 import { CompanyLink } from '@/components/CompanySheet'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, History, ShieldAlert } from 'lucide-react'
@@ -317,6 +317,15 @@ function EmployerPages({ job }: { job: Job }) {
     retry: false,
   })
   const pending = job.requests.find((r) => r.kind === 'capture')
+  const lastCapture = useRef(pending?.token)
+  useEffect(() => {
+    if (lastCapture.current && !pending) {
+      void client.invalidateQueries({ queryKey: ['submission-forms', job.id] })
+      void client.invalidateQueries({ queryKey: ['submission-questions'] })
+      void client.invalidateQueries({ queryKey: ['submission-form'] })
+    }
+    lastCapture.current = pending?.token
+  }, [pending, client, job.id])
   const list = [...(pages.data?.forms ?? [])].reverse()
   const [picked, pick] = useState('')
   const current = list.find((page) => page.formId === picked) ?? list.at(-1)
@@ -332,6 +341,14 @@ function EmployerPages({ job }: { job: Job }) {
     <>
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="me-auto text-xl font-semibold">{m.flow__formName()}</h1>
+        {job.threadId && !job.requests.length && (
+          <Button size="sm" variant="link" asChild>
+            <a href={'codex://threads/' + job.threadId}>
+              {m.codex__open()}
+              <ExternalLink />
+            </a>
+          </Button>
+        )}
         {url && (
           <Button size="sm" variant="outline" asChild>
             <a href={url} target="_blank" rel="noreferrer">
@@ -357,7 +374,12 @@ function EmployerPages({ job }: { job: Job }) {
         <p className="rounded-lg border bg-background p-5 text-sm">{m.flow__captureHint()}</p>
       ) : null}
       {change.isError || pages.isError ? <p role="alert">{m.flow__error()}</p> : null}
-      {job.lastAction && <p role="status">{asI18n(job.lastAction)}</p>}
+      <div className="flex flex-wrap items-center gap-3 text-sm" role="status">
+        {job.lastAction && <span>{asI18n(job.lastAction)}</span>}
+        {job.cover === 'allowed' && (
+          <span className="font-medium text-primary">{m.flow__detected()}</span>
+        )}
+      </div>
       {list.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           {list.map((page, index) => (
@@ -422,7 +444,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
     return a?.scope === 'job' ? a : undefined
   }
   const value = (f: Field): Answer =>
-    edits[f.questionId] ?? latest(f)?.answer ?? f.suggestion?.answer ?? ''
+    edits[f.questionId] ?? (latest(f) ? (latest(f)?.answer ?? '') : (f.suggestion?.answer ?? ''))
   const manualField = (f: Field) =>
     manual(f) ||
     fields.filter((x) => x.questionId === f.questionId).length > 1 ||
@@ -437,24 +459,20 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
     mark(false)
     fail('')
   }
-  usePendingEdit(working)
-  useEffect(() => {
-    if (!Object.keys(edits).length) return
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = true
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [edits])
-  async function save(fill: boolean) {
-    if (working) return
-    lock(true)
+  const dirty = Object.keys(edits).length > 0
+  const [saving, setSaving] = useState(false)
+  const ready = !!page.data && !!answers.data
+  usePendingEdit(dirty || saving)
+  async function save(fill: boolean, automatic = false) {
+    if (saving) return
+    setSaving(true)
+    lock(!automatic)
     fail('')
     mark(false)
     const ids: string[] = []
     try {
       for (const f of usable) {
+        if (automatic && !Object.hasOwn(edits, f.questionId)) continue
         const answer = value(f)
         const previous = latest(f)
         const input = {
@@ -465,11 +483,11 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
           expectedQuestionVersion: f.questionVersion,
         }
         if (!nonempty(answer)) {
-          if (previous?.answer && Object.hasOwn(edits, f.questionId))
+          if ((previous?.answer || f.suggestion) && Object.hasOwn(edits, f.questionId))
             await desktop.post('/forms/answers', {
               ...input,
               action: 'revoke',
-              expectedAnswerId: previous.answerId,
+              expectedAnswerId: previous?.answerId,
             })
           continue
         }
@@ -504,14 +522,17 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
         })
       if (fill && !ids.length) fail(m.flow__nothing())
       else mark(true)
-      await answers.refetch()
-      set({})
-      client.removeQueries({ queryKey: key, exact: true })
+      await answers.refetch({ throwOnError: true })
+      const retain = (values: Values) =>
+        Object.fromEntries(Object.entries(values).filter(([id, v]) => edits[id] !== v))
+      client.setQueryData<Values>(key, (current) => retain(current ?? {}))
+      set(retain)
     } catch {
       fail(m.flow__fillError())
       await answers.refetch()
     } finally {
       lock(false)
+      setSaving(false)
       for (const k of [
         'submission-questions',
         'submission-answer-history',
@@ -521,6 +542,12 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
         void client.invalidateQueries({ queryKey: [k] })
     }
   }
+  const autosave = useEffectEvent(() => void save(false, true))
+  useEffect(() => {
+    if (!dirty || !ready || saving || failed) return
+    const timer = setTimeout(() => autosave(), 400)
+    return () => clearTimeout(timer)
+  }, [dirty, edits, ready, saving, failed])
   if (page.isError || answers.isError) return <p role="alert">{m.flow__error()}</p>
   if (!page.data || !answers.data) return m.job__loading()
   return (
@@ -530,6 +557,13 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
         {fields.map((field, i) => {
           const id = 'question-' + field.fieldId
           const answer = value(field)
+          const suggested =
+            !manualField(field) &&
+            !latest(field) &&
+            !Object.hasOwn(edits, field.questionId) &&
+            field.suggestion
+          const prompt =
+            entries.find((row) => row.fieldId === field.fieldId)?.observedQuestion || field.label
           const multi = field.kind === 'multiselect' || field.kind === 'checkbox'
           const selected = Array.isArray(answer) ? answer : answer ? [answer] : []
           const text = Array.isArray(answer) ? answer.join('\n') : answer
@@ -539,9 +573,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
               key={field.fieldId}
             >
               <div className="space-y-1">
-                <Label htmlFor={id}>
-                  {m.flow__numbered({ num: i + 1, question: field.label })}
-                </Label>
+                <Label htmlFor={id}>{m.flow__numbered({ num: i + 1, question: prompt })}</Label>
                 <div className="text-xs text-muted-foreground">
                   {field.required ? m.flow__required() : m.flow__optional()}
                 </div>
@@ -549,65 +581,76 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
                   <p className="text-xs leading-5 text-muted-foreground">{asI18n(field.context)}</p>
                 )}
               </div>
-              {manualField(field) ? (
-                <div className="flex items-center gap-2 rounded-md bg-muted p-3 text-sm text-muted-foreground">
-                  <ShieldAlert className="size-4 shrink-0" />
-                  {field.kind === 'file' ? m.flow__file() : m.flow__manual()}
-                </div>
-              ) : field.options.length && multi ? (
-                <div className="space-y-2" role="group" aria-label={field.label}>
-                  {field.options.map((option, n) => (
-                    <Label key={option} className="items-start">
-                      <Checkbox
-                        disabled={working}
-                        id={n ? id + '-' + n : id}
-                        checked={selected.includes(option)}
-                        onCheckedChange={(v) =>
-                          update(
-                            field,
-                            v ? [...selected, option] : selected.filter((o) => o !== option),
-                          )
-                        }
-                      />
-                      {asI18n(option)}
-                    </Label>
-                  ))}
-                </div>
-              ) : field.options.length ? (
-                <NativeSelect
-                  id={id}
-                  disabled={working}
-                  value={text}
-                  onChange={(event) => update(field, event.target.value)}
-                >
-                  <option value="">{m.flow__pick()}</option>
-                  {field.options.map((option) => (
-                    <option key={option} value={option}>
-                      {asI18n(option)}
-                    </option>
-                  ))}
-                </NativeSelect>
-              ) : field.kind === 'textarea' ? (
-                <Textarea
-                  id={id}
-                  rows={4}
-                  disabled={working}
-                  value={text}
-                  onChange={(event) => update(field, event.target.value)}
-                />
-              ) : (
-                <Input
-                  id={id}
-                  disabled={working}
-                  type={
-                    ['email', 'url', 'date', 'number', 'tel'].includes(field.kind)
-                      ? field.kind
-                      : 'text'
-                  }
-                  value={text}
-                  onChange={(event) => update(field, event.target.value)}
-                />
-              )}
+              <div className="min-w-0 space-y-1.5">
+                {suggested && (
+                  <div
+                    className="flex items-center justify-end gap-1 text-right text-xs font-medium text-primary"
+                    title={suggested.sourceLabel}
+                  >
+                    <History className="size-3.5" aria-hidden="true" />
+                    {m.flow__suggested()}
+                  </div>
+                )}
+                {manualField(field) ? (
+                  <div className="flex items-center gap-2 rounded-md bg-muted p-3 text-sm text-muted-foreground">
+                    <ShieldAlert className="size-4 shrink-0" />
+                    {field.kind === 'file' ? m.flow__file() : m.flow__manual()}
+                  </div>
+                ) : field.options.length && multi ? (
+                  <div className="space-y-2" role="group" aria-label={field.label}>
+                    {field.options.map((option, n) => (
+                      <Label key={option} className="items-start">
+                        <Checkbox
+                          disabled={working}
+                          id={n ? id + '-' + n : id}
+                          checked={selected.includes(option)}
+                          onCheckedChange={(v) =>
+                            update(
+                              field,
+                              v ? [...selected, option] : selected.filter((o) => o !== option),
+                            )
+                          }
+                        />
+                        {asI18n(option)}
+                      </Label>
+                    ))}
+                  </div>
+                ) : field.options.length ? (
+                  <NativeSelect
+                    id={id}
+                    disabled={working}
+                    value={text}
+                    onChange={(event) => update(field, event.target.value)}
+                  >
+                    <option value="">{m.flow__pick()}</option>
+                    {field.options.map((option) => (
+                      <option key={option} value={option}>
+                        {asI18n(option)}
+                      </option>
+                    ))}
+                  </NativeSelect>
+                ) : field.kind === 'textarea' ? (
+                  <Textarea
+                    id={id}
+                    rows={4}
+                    disabled={working}
+                    value={text}
+                    onChange={(event) => update(field, event.target.value)}
+                  />
+                ) : (
+                  <Input
+                    id={id}
+                    disabled={working}
+                    type={
+                      ['email', 'url', 'date', 'number', 'tel'].includes(field.kind)
+                        ? field.kind
+                        : 'text'
+                    }
+                    value={text}
+                    onChange={(event) => update(field, event.target.value)}
+                  />
+                )}
+              </div>
             </div>
           )
         })}
@@ -616,7 +659,12 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
         <span className="me-auto max-w-lg text-xs leading-5 text-muted-foreground">
           {m.flow__fillHint()}
         </span>
-        {saved && (
+        {(saving || (dirty && !failed)) && (
+          <span role="status" className="text-sm">
+            {m.job__saving()}
+          </span>
+        )}
+        {saved && !saving && !dirty && (
           <span role="status" className="text-sm">
             {m.flow__saved()}
           </span>
@@ -626,11 +674,11 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
             {asI18n(failed)}
           </span>
         )}
-        <Button variant="outline" disabled={working} onClick={() => void save(false)}>
+        <Button variant="outline" disabled={saving} onClick={() => void save(false)}>
           {m.flow__answers()}
         </Button>
         <Button
-          disabled={working || !usable.some((f) => nonempty(value(f)))}
+          disabled={saving || !!queued || !usable.some((f) => nonempty(value(f)))}
           onClick={() => void save(true)}
         >
           {m.flow__fill()}
@@ -862,6 +910,7 @@ function AnswerEditor({
     onSuccess: async () => {
       await Promise.all([
         client.invalidateQueries({ queryKey: historyKey }),
+        client.invalidateQueries({ queryKey: ['submission', jobId] }),
         client.invalidateQueries({ queryKey: ['submission-form', jobId, formId] }),
         client.invalidateQueries({ queryKey: ['approved-form-evidence'] }),
         client.invalidateQueries({ queryKey: ['submission-questions'] }),
@@ -869,6 +918,14 @@ function AnswerEditor({
     },
   })
 
+  const pending = changed && (valid || !!latest?.answer)
+  usePendingEdit(pending || revision.isPending)
+  const { mutate, isPending, isError } = revision
+  useEffect(() => {
+    if (!pending || isPending || isError) return
+    const timer = setTimeout(() => mutate(valid ? 'save' : 'revoke'), 500)
+    return () => clearTimeout(timer)
+  }, [draft, pending, valid, mutate, isPending, isError])
   return (
     <div className="space-y-2">
       {field.options.length && multi ? (

@@ -13,6 +13,10 @@ POST /api/editor/tracker with {}. Match the exact LinkedIn job ID, title, compan
 
 ## Handle an explicit browser request
 
+The installed desktop server starts a Pikku workflow on each explicit capture, fill, outreach draft or document reanalysis. It resumes the job’s Codex thread. Check POST /editor/codex/status with jobId and requestId before any manual fallback. Never duplicate a queued, running or completed action. The standalone server uses paths without the development /api prefix.
+
+Capture saves ordered field occurrences, original prompts, options, form URL and links to matching approved answer revisions in SQLite. Matching uses question metadata. Never put answer values into captures. Review suggestions in the form. Autosave writes local drafts only. Save and fill out authorizes the displayed answers for that job and page. Files, consent, sensitive fields and submission stay manual.
+
 Use only the requested job and token. POST /api/editor/browser-request with jobId and token. Check kind, job, employer and destination against Brave before doing any work. A cancelled, replaced or stale request must stop. Do not process other queued browser requests. Never submit, advance a page, send an invitation or send a message.
 
 - For capture, read all fields on the current page as described below, including optional and conditional fields. POST /api/forms/capture with jobId and capture containing url and fields. Each field has label, kind, required, context and options. Verify the formId and count using GET /api/forms/jobs/ID/FORMID. When the user advances to a later page, capture newly visible questions the same way. Keep earlier pages.

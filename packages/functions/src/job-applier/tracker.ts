@@ -1,3 +1,4 @@
+import { enqueue, stopRun } from './codex-queue.js'
 import { resumeEvidence, saveResumeEvidence } from './resume-evidence.js'
 import { companyIdFor, queueCompany, indexRecords, type ImportedJob } from './companies.js'
 import { randomUUID } from 'node:crypto'
@@ -41,14 +42,14 @@ type ArchiveJob = JobRecord & {
 const coverPattern =
   /\b(?:cover[\s-]*letter|motivation(?:al)? letter|letter of motivation|anschreiben|lettre de motivation)\b/i
 export function coverStatus(
-  fields: Pick<Questions[number], 'observedQuestion' | 'kind'>[],
+  fields: (Pick<Questions[number], 'observedQuestion' | 'kind'> & { context?: string })[],
 ): Row['cover'] {
   return fields.some(
-    ({ kind, observedQuestion }) =>
+    ({ kind, observedQuestion, context }) =>
       ['file', 'text', 'textarea', 'url'].includes(kind) &&
-      coverPattern.test(observedQuestion) &&
-      !/\b(?:do not|don’t|don't|cannot|no cover letter(?:s)? (?:accepted|allowed)|not accepted|not permitted)\b/i.test(
-        observedQuestion,
+      coverPattern.test([observedQuestion, context].join(' ')) &&
+      !/\b(?:do not (?:accept|submit|attach|upload|include|send)|don’t (?:accept|submit|attach|upload|include|send)|don't (?:accept|submit|attach|upload|include|send)|cannot|no cover letter(?:s)? (?:accepted|allowed)|not accepted|not permitted|not allowed|not supported)\b/i.test(
+        [observedQuestion, context].join(' '),
       ),
   )
     ? 'allowed'
@@ -176,7 +177,7 @@ export async function readTracker(
   store: GoogleSheetsGateway,
   paths = jobApplierPaths(),
 ) {
-  const [sheets, records] = await Promise.all([
+  const [sheets, records, threads] = await Promise.all([
     db.selectFrom('jobApplierWorkbook').selectAll().where('name', '!=', 'Job Boards').execute(),
     db
       .selectFrom('jobApplierJobs as j')
@@ -184,6 +185,12 @@ export async function readTracker(
       .innerJoin('jobApplierApplications as a', 'a.jobId', 'j.jobId')
       .selectAll('j')
       .select(['c.name as company', 'a.version', 'a.dataJson'])
+      .execute(),
+    db
+      .selectFrom('jobApplierCodexRuns')
+      .select(['jobId', 'threadId'])
+      .where('threadId', 'is not', null)
+      .orderBy('updatedAt', 'asc')
       .execute(),
   ])
   const grids = sheets.map((s) => JSON.parse(s.gridJson) as Grid)
@@ -193,6 +200,7 @@ export async function readTracker(
     paths,
     Object.fromEntries(records.map((j) => [j.jobId, j])),
   )
+  const latestThread = new Map(threads.map((t) => [t.jobId, t.threadId]))
   const jobs: Row[] = records.map((record) => {
     const {
       jobId: id,
@@ -244,6 +252,7 @@ export async function readTracker(
     )
     return {
       ...state,
+      threadId: latestThread.get(id) ?? undefined,
       id,
       company,
       companyId,
@@ -306,6 +315,7 @@ export async function updateTracker(
   store: GoogleSheetsGateway,
   change: z.infer<typeof TrackerChange>,
   paths = jobApplierPaths(),
+  fromWorker = false,
 ) {
   const current = (await readTracker(db, store, paths)).jobs.find((j) => j.id === change.jobId)
   if (!current || current.version !== change.version)
@@ -368,9 +378,19 @@ export async function updateTracker(
       .executeTakeFirst()
     if (!written) throw new ConflictError('A newer tracker change was saved.')
     await saveResumeEvidence(tx, evidence)
+    if (change.finish && !fromWorker) await stopRun(tx, change.finish.token)
+    if (change.request) {
+      for (const prior of current.requests)
+        if (!next.requests.some((r) => r.token === prior.token)) await stopRun(tx, prior.token)
+      const request = next.requests.at(-1)!
+      await enqueue(tx, { jobId: current.id, requestId: request.token, kind: request.kind })
+    }
     return submitted ? queueCompany(tx, row) : undefined
   })
-  return { ...row, ticket }
+  const action = change.request
+    ? { jobId: current.id, requestId: next.requests.at(-1)!.token }
+    : undefined
+  return { ...row, ticket, action }
 }
 export async function browserWork(
   db: DBConnection,

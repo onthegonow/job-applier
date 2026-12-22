@@ -1,6 +1,6 @@
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -274,5 +274,18 @@ export function desktopLetter(draft: import('./pdf.js').PrintableLetter, preview
     )
     child.stdin?.on('error', reject)
     child.stdin?.end(JSON.stringify({ draft, preview }))
+  })
+}
+
+// Use the desktop installation first. A shell npm shim may be stale or missing.
+export function openCodex(root: string) {
+  const bundled =
+    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
+  const binary = process.env.JOB_APPLIER_CODEX_BIN || (existsSync(bundled) ? bundled : 'codex')
+  const { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } = process.env
+  return spawn(binary, ['app-server', '--listen', 'stdio://'], {
+    cwd: root,
+    env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME },
+    stdio: ['pipe', 'pipe', 'pipe'],
   })
 }

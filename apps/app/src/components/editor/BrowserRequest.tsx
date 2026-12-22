@@ -1,3 +1,4 @@
+import { useCodexStatus, CodexNotice } from './CodexStatus'
 import { useState } from 'react'
 import { Copy, Clock3 } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -25,6 +26,7 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
 }
 export function RequestNotice({ job, item }: { job: Job; item: RequestItem }) {
   const change = useChange()
+  const status = useCodexStatus(job.id, item.token)
   const prompt = m.flow__prompt({
     kind: item.kind,
     title: job.title,
@@ -35,9 +37,24 @@ export function RequestNotice({ job, item }: { job: Job; item: RequestItem }) {
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/50 p-3 text-sm">
       <Clock3 className="size-4" />
-      <strong>{m.flow__waitCodex()}</strong>
-      <span className="text-muted-foreground">{m.flow__queuedHint()}</span>
-      <CopyButton text={prompt} label={m.flow__copy()} />
+      <CodexNotice status={status} />
+      {status.data?.state === 'blocked' && (
+        <>
+          {item.kind !== 'fill' && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={change.isPending}
+              onClick={() =>
+                change.mutate({ jobId: job.id, version: job.version, request: item.kind })
+              }
+            >
+              {m.job__retry()}
+            </Button>
+          )}
+          <CopyButton text={prompt} label={m.flow__copy()} />
+        </>
+      )}
       <Button
         size="sm"
         variant="ghost"

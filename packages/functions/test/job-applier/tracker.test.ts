@@ -1,3 +1,7 @@
+import { executeCodex } from '../../src/job-applier/codex-actions.js'
+import type { Turn } from '../../src/job-applier/codex-client.js'
+import { enqueue, claim, recoverRuns, status } from '../../src/job-applier/codex-queue.js'
+import { readReview, requestAssessment } from '../../src/job-applier/assessment.js'
 import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
 import { researchWebsite, publicPage } from '../../src/job-applier/company-research.js'
 import { test } from 'node:test'
@@ -41,6 +45,7 @@ async function setup() {
     '0016-job-listing-details.sql',
     '0017-job-record.sql',
     '0018-resume-evidence.sql',
+    '0019-codex-runs.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),
@@ -470,4 +475,93 @@ void test('résumé completion saves highlighted evidence atomically and recheck
     (await get()).map((r) => r.passagesJson),
     ['[]', '[]'],
   )
+})
+
+void test('Codex capture persists all fields and enables optional letter, then resumes the same thread for review', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const jobId = '42'
+  const result = await updateTracker(db, store, { jobId, version: 0, request: 'capture' }, paths)
+  const ticket = result.action!
+  const threadId = crypto.randomUUID()
+  const capture = async (turn: Turn) => {
+    await turn.ready(threadId)
+    return {
+      company: 'Example',
+      title: 'Head of Product',
+      url: 'https://example.org/apply',
+      fields: [
+        { label: 'Your experience', kind: 'number', required: true },
+        { label: 'Upload', context: 'Cover letter (optional)', kind: 'file', required: false },
+      ],
+    }
+  }
+  assert.equal((await executeCodex(db, store, ticket, paths, capture)).state, 'done')
+  assert.equal(
+    (await executeCodex(db, store, ticket, paths, async () => assert.fail())).state,
+    'done',
+  )
+  const saved = await readTracker(db, store, paths)
+  const row = saved.jobs.find((j) => j.id === jobId)!
+  assert.equal(row.pages, 1)
+  assert.equal(row.cover, 'allowed')
+  assert.equal(row.total, 4)
+  assert.equal(row.requests.length, 0)
+  const fields = await sql`select * from job_applier_application_fields where job_id='42'`.execute(
+    db,
+  )
+  assert.equal(fields.rows.length, 2)
+  const key = { jobId, document: 'eu' as const }
+  const { review } = await requestAssessment(
+    {
+      ...key,
+      text: 'Managed people.',
+      criteria: [{ text: 'Lead a team', quote: 'Lead a team', group: 'core' }],
+    },
+    paths,
+  )
+  const run = { ...key, kind: 'review' as const, requestId: review.revision }
+  await enqueue(db, run)
+  const completed = await executeCodex(db, store, run, paths, async (turn) => {
+    assert.equal(turn.threadId, threadId)
+    assert.match(turn.prompt, /Managed people/)
+    return {
+      findings: [
+        { number: 1, status: 'covered', quotes: ['Managed people.'], reason: 'Direct evidence.' },
+      ],
+    }
+  })
+  assert.equal(completed.state, 'done')
+  assert.equal(readReview(key, paths).review?.pending, false)
+})
+void test('cancelled capture and a mismatched job cannot write questions', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const jobId = '42'
+  const task = await updateTracker(db, store, { jobId, version: 0, request: 'capture' }, paths)
+  const stale = task.action!
+  const active = (await updateTracker(db, store, { jobId, version: 1, request: 'capture' }, paths))
+    .action!
+  assert.equal(
+    (await executeCodex(db, store, stale, paths, async () => assert.fail())).state,
+    'cancelled',
+  )
+  await executeCodex(db, store, active, paths, async () => ({
+    company: 'Example',
+    title: 'Other job',
+    url: 'https://example.org/apply',
+    fields: [{ label: 'Test', kind: 'text', required: true }],
+  }))
+  assert.equal((await status(db, active)).reason, 'tab')
+  assert.equal((await readTracker(db, store, paths)).jobs.find((j) => j.id === jobId)?.pages, 0)
+})
+void test('an interrupted fill requires manual review and another explicit action', async (t) => {
+  const { db, close } = await setup()
+  t.after(close)
+  const task = { jobId: '42', requestId: crypto.randomUUID(), kind: 'fill' as const }
+  await enqueue(db, task)
+  await claim(db, task)
+  await db.updateTable('jobApplierCodexRuns').set({ updatedAt: 1 }).execute()
+  assert.deepEqual(await recoverRuns(db), [])
+  assert.equal((await status(db, task)).state, 'blocked')
 })

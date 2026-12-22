@@ -1,3 +1,4 @@
+import { enqueue } from '../../job-applier/codex-queue.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   Subject,
@@ -58,7 +59,15 @@ export const requestDocumentAssessment = pikkuSessionlessFunc({
   auth: false,
   input: AssessmentInput,
   output: AssessmentResponse,
-  func: async (_, data) => requestAssessment(data),
+  func: async ({ kysely, logger }, data, { rpc }) => {
+    const saved = await requestAssessment(data)
+    const ticket = { jobId: data.jobId, requestId: saved.review.revision }
+    await enqueue(kysely, { ...ticket, kind: 'review', document: data.document })
+    await rpc
+      .startWorkflow('dispatchCodex', ticket)
+      .catch(() => logger.warn('Assessment queued for recovery.'))
+    return saved
+  },
 })
 export const finishDocumentAssessment = pikkuSessionlessFunc({
   description: 'Check Codex coverage and exact citations against the requested document revision.',

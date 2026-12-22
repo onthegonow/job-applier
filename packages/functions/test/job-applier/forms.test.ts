@@ -282,3 +282,64 @@ void test('editing a question invalidates old approvals but retains the original
   )
   assert.equal((await listAnswerHistory(f.sheets, '42', formId, field.questionId)).length, 2)
 })
+
+void test('maps approved residence without confusing citizenship, restores the map and honors revocation', async (t) => {
+  const f = fixture()
+  t.after(f.cleanup)
+  const capture = async (jobId: string, fields: unknown[]) =>
+    captureSubmissionForm(
+      f.sheets,
+      CaptureInput.parse({ jobId, capture: { url: 'https://example.org/' + jobId, fields } }),
+      f.paths,
+    )
+  const field = { label: 'Home Country', kind: 'text', required: true }
+  const source = await capture('42', [field])
+  const [original] = (await getSubmissionForm(f.sheets, '42', source.formId, f.paths)).fields
+  const base = {
+    jobId: '42',
+    formId: source.formId,
+    questionId: original.questionId,
+    scope: 'job' as const,
+  }
+  const draft = await reviseSubmissionAnswer(
+    f.sheets,
+    { ...base, action: 'save', answer: 'Germany' },
+    f.paths,
+  )
+  const prompts = [
+    {
+      ...field,
+      label: 'What is your country of residence:',
+      kind: 'select',
+      options: ['Germany', 'France'],
+    },
+    { ...field, label: 'Country of citizenship', matchedQuestionId: original.questionId },
+    { ...field, label: 'Country of residence', kind: 'select', options: ['France', 'Italy'] },
+  ]
+  const pending = await capture('43', [field])
+  assert.equal(
+    (await getSubmissionForm(f.sheets, '43', pending.formId, f.paths)).fields[0].suggestion,
+    undefined,
+  )
+  const approved = await reviseSubmissionAnswer(
+    f.sheets,
+    { ...base, action: 'approve', expectedAnswerId: draft.answerId },
+    f.paths,
+  )
+  const target = await capture('43', prompts)
+  const read = async () => (await getSubmissionForm(f.sheets, '43', target.formId, f.paths)).fields
+  assert.deepEqual(
+    (await read()).map((row) => row.suggestion?.answer),
+    ['Germany', undefined, undefined],
+  )
+  assert.equal((await read())[0].suggestion?.sourceLabel, 'Home Country')
+  assert.equal((await capture('43', prompts)).duplicate, true)
+  assert.ok(JSON.stringify(f.matrix[2][13]).includes(approved.answerId))
+  assert.equal((await read())[0].suggestion?.requiresReview, true)
+  await reviseSubmissionAnswer(
+    f.sheets,
+    { ...base, expectedAnswerId: approved.answerId, action: 'revoke' },
+    f.paths,
+  )
+  assert.equal((await read())[0].suggestion, undefined)
+})

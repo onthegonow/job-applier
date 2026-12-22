@@ -25,6 +25,7 @@ export const JobState = z.object({
   lastAction: z.string().max(1000),
 })
 export const TrackerRow = JobState.extend({
+  threadId: z.string().uuid().optional(),
   id: JobId,
   version: z.number(),
   title: z.string(),

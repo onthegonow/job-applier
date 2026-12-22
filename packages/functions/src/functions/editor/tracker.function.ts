@@ -29,7 +29,11 @@ export const changeJobTracker = pikkuSessionlessFunc({
   input: TrackerChange,
   output: TrackerRow,
   func: async ({ kysely, catalogSheets, logger }, data, { rpc }) => {
-    const { ticket, ...row } = await updateTracker(kysely, catalogSheets, data)
+    const { ticket, action, ...row } = await updateTracker(kysely, catalogSheets, data)
+    if (action)
+      await rpc
+        .startWorkflow('dispatchCodex', action)
+        .catch(() => logger.warn('Codex request queued for recovery.'))
     if (ticket)
       await rpc
         .startWorkflow('researchCompany', ticket)

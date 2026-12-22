@@ -1,3 +1,4 @@
+import { useCodexStatus, CodexNotice } from './CodexStatus'
 import { usePaneOpen, usePaneScroll } from '@/lib/pane'
 import {
   HighlightButton,
@@ -320,6 +321,7 @@ export function useAssessment(
     onSuccess: (result) => client.setQueryData(key, result),
   })
   const review = query.data?.review
+  const codex = useCodexStatus(jobId, review?.pending ? review.revision : undefined)
   // Keep the initial estimate fixed through autosaves. An explicit request creates
   // a new, revision-bound model review. Old offsets are never used on changed text.
   const [initial, remember] = useState('')
@@ -398,7 +400,7 @@ export function useAssessment(
           request.isPending ||
           saving ||
           query.isPending ||
-          (review?.pending && !stale && !evidenceChanged)
+          (review?.pending && codex.data?.state !== 'blocked' && !stale && !evidenceChanged)
         }
         onClick={() => {
           select()
@@ -408,19 +410,17 @@ export function useAssessment(
         {m.job__recalculate()}
       </Button>
       <span role="status" className="empty:hidden">
-        {request.isError || query.isError
-          ? m.job__recalcFailed()
-          : active?.kind === document
-            ? null
-            : evidenceChanged
-              ? m.cite__dirty()
-              : stale
-                ? m.job__lastScore()
-                : review?.pending
-                  ? m.job__pending()
-                  : model
-                    ? m.job__llm()
-                    : null}
+        {request.isError || query.isError ? (
+          m.job__recalcFailed()
+        ) : review?.pending ? (
+          <CodexNotice status={codex} />
+        ) : active?.kind === document ? null : evidenceChanged ? (
+          m.cite__dirty()
+        ) : stale ? (
+          m.job__lastScore()
+        ) : model ? (
+          m.job__llm()
+        ) : null}
       </span>
     </div>
   )

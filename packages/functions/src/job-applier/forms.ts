@@ -54,6 +54,7 @@ type Occurrence = {
   required: boolean
   capturedAt: string
   observedLabel?: string
+  match?: { questionId: string; answerId: string; targetVersion: string }
 }
 type Question = {
   row: number
@@ -95,8 +96,31 @@ function redacted(text: string): string {
   return clear(text.replace(new RegExp(personalValue.source, 'gi'), '[redacted]'))
 }
 
+function contactKey(label: string) {
+  const cleanLabel = normalize(label)
+    .replace(/[?.:*]+$/, '')
+    .trim()
+    .replace(/^(?:(?:what is|what’s|what's|please (?:provide|enter|select)) )?(?:your )?/, '')
+  if (
+    /^(?:home country|country of (?:current )?residence|current country|country (?:you (?:currently )?live in|of residency)|country where you live)$/.test(
+      cleanLabel,
+    )
+  )
+    return 'residence'
+  if (/^(?:e-?mail(?: address)?)$/.test(cleanLabel)) return 'email'
+  if (/^(?:phone|mobile|telephone)(?: number)?$/.test(cleanLabel)) return 'phone'
+  if (/^linkedin(?: profile)?(?: url| link)?$/.test(cleanLabel)) return 'linkedin'
+  if (
+    /^(?:first name|last name|full name|home address|city|country|postcode|zip code)$/.test(
+      cleanLabel,
+    )
+  )
+    return cleanLabel
+  return ''
+}
+
 function classification(label: string, context: string, kind: Kind): Level {
-  if (kind === 'file' || secrets.test(label)) return 'blocked'
+  if (kind === 'file' || secrets.test(label + ' ' + context)) return 'blocked'
   if (sensitive.test(label + ' ' + context)) return 'sensitive'
   if (
     /\b(?:salary|pay|sponsor|work authori[sz]|visa|notice period|start date|relocat|this role|this company|this position|why us|how did you hear|office location|preferred location)\w*/i.test(
@@ -104,6 +128,7 @@ function classification(label: string, context: string, kind: Kind): Level {
     )
   )
     return 'job-specific'
+  if (contactKey(label)) return 'contact'
   if (
     /^(?:first name|last name|surname|full name|name|email(?: address)?|phone(?: number)?|mobile(?: number)?|linkedin(?: url| profile)?|home address|address|postcode|zip code|city|country)$/i.test(
       normalize(label),
@@ -120,7 +145,7 @@ function classification(label: string, context: string, kind: Kind): Level {
   return 'job-specific'
 }
 
-function formUrl(url: string): string {
+export function formUrl(url: string): string {
   const clean = new URL(url)
   if (clean.protocol !== 'https:' || clean.username || clean.password)
     throw new BadRequestError('Use an HTTPS application form URL.')
@@ -364,12 +389,22 @@ export async function captureSubmissionForm(
     const options = unique((field.options ?? []).map(redacted).filter(Boolean))
     const id = questionSignature(label, field.kind, context, options)
     const level = classification(label, context, field.kind)
-    return { label, context, options, kind: field.kind, required: field.required, id, level }
+    return {
+      label,
+      context,
+      options,
+      kind: field.kind,
+      required: field.required,
+      id,
+      level,
+      matchedQuestionId: field.matchedQuestionId,
+    }
   })
   const formId = hash([url, fields.map((field) => [field.id, field.required])])
   const file = archiveRelative(formId)
   return lockedApplication(join(paths.local, 'submission-forms'), async () => {
     const all = await questions(sheets)
+    const sources = answerSources(all)
     const byId = new Map(all.map((q) => [q.id, q]))
     const aliases = new Map(
       all.flatMap((q) =>
@@ -416,7 +451,9 @@ export async function captureSubmissionForm(
             item.formId === formId && item.jobId === data.jobId && item.position === position,
         )
       ) {
+        const match = matchSource(sources, q, field.matchedQuestionId)
         q.occurrences.push({
+          match,
           jobId: data.jobId,
           formId,
           position,
@@ -508,16 +545,86 @@ function usableAnswer(answer: unknown, level: Level): answer is NonNullable<Revi
   return values.length > 0 && values.every((value) => safeAnswerValue(value, level))
 }
 
-function suggestion(q: Question, jobId: string) {
+// A capture maps a field to an approved revision. Only metadata leaves the database
+// for matching. A revoked, edited or conflicting source never supplies a value.
+function answerSources(all: Question[]) {
+  return all.flatMap((q) => {
+    if (q.level !== 'professional' && q.level !== 'contact') return []
+    const answers = [currentAnswer(q, 'global', '')]
+    if (q.level === 'contact') {
+      for (const id of q.jobs) answers.push(currentAnswer(q, 'job', id))
+    }
+    const approved = answers.filter(
+      (a): a is Revision => a?.state === 'approved' && usableAnswer(a.answer, q.level),
+    )
+    if (new Set(approved.map((a) => JSON.stringify(a.answer))).size !== 1) return []
+    return [{ q, revision: approved[0] }]
+  })
+}
+type Sources = ReturnType<typeof answerSources>
+export async function matchingQuestions(store: GoogleSheetsGateway) {
+  return answerSources(await questions(store)).map(({ q }) => ({
+    id: q.id,
+    label: q.label,
+    context: q.context,
+    kind: q.kind,
+  }))
+}
+function compatible(q: Question, revision: Revision) {
+  const answer = revision.answer
+  if (!usableAnswer(answer, q.level)) return
+  const many = q.kind === 'multiselect' || q.kind === 'checkbox'
+  if (many !== Array.isArray(answer)) return
+  if (q.kind === 'number' && !Number.isFinite(Number(answer))) return
+  const values = Array.isArray(answer) ? answer : [answer]
+  if (!q.options.length) return answer
+  const matched = values.map((value) =>
+    q.options.find((opt) => normalize(opt) === normalize(value)),
+  )
+  if (!matched.every((v): v is string => !!v)) return
+  return many ? matched : matched[0]
+}
+function matchSource(sources: Sources, target: Question, proposed?: string) {
+  if (
+    !['contact', 'professional'].includes(target.level) ||
+    /\b(?:citizenship|nationality|birth|consent|attest|certify|sponsor|visa|work authori|relocat|agree to|terms of|privacy policy)\w*/i.test(
+      target.label + ' ' + target.context,
+    )
+  )
+    return
+  const key = contactKey(target.label)
+  const matches = sources.filter(({ q }) => {
+    if (target.level !== q.level) return false
+    if (key) return key === contactKey(q.label)
+    return q.id === proposed || q.id === target.id
+  })
+  if (!matches.length || new Set(matches.map((m) => JSON.stringify(m.revision.answer))).size !== 1)
+    return
+  const { q, revision } = matches[0]
+  if (!compatible(target, revision)) return
+  return { questionId: q.id, answerId: revision.answerId, targetVersion: target.version }
+}
+function suggestion(q: Question, entry: Occurrence, sources: Sources) {
   if (['blocked', 'sensitive'].includes(q.level)) return undefined
-  const local = currentAnswer(q, 'job', jobId)
-  const match = local ?? currentAnswer(q, 'global', jobId)
-  if (match?.state !== 'approved' || !usableAnswer(match.answer, q.level)) return undefined
+  const local = currentAnswer(q, 'job', entry.jobId)
+  const mapping = entry.match
+  const source =
+    mapping?.targetVersion === q.version
+      ? sources.find(
+          (s) => s.q.id === mapping.questionId && s.revision.answerId === mapping.answerId,
+        )
+      : undefined
+  const match = local ?? currentAnswer(q, 'global', entry.jobId) ?? source?.revision
+  if (match?.state !== 'approved') return
+  const answer = compatible(q, match)
+  if (!answer) return
+  const linked = match === source?.revision
   return {
+    sourceLabel: linked ? source!.q.label : q.label,
     answerId: match.answerId,
-    answer: match.answer,
+    answer,
     scope: match.scope,
-    requiresReview: q.level !== 'professional' || match.scope !== 'global',
+    requiresReview: linked || q.level !== 'professional' || match.scope !== 'global',
     sourceJobId: match.sourceJobId,
   }
 }
@@ -533,6 +640,7 @@ export async function getSubmissionForm(
   if (!entries.length)
     throw new NotFoundError('No matching submission form is recorded for this job.')
   const record = summary(formId, entries)
+  const sources = answerSources(all)
   const fields = entries.map(({ q, entry }) => ({
     fieldId: hash([formId, entry.position]),
     questionId: q.id,
@@ -543,7 +651,7 @@ export async function getSubmissionForm(
     required: entry.required,
     context: q.context,
     options: q.options,
-    suggestion: suggestion(q, jobId),
+    suggestion: suggestion(q, entry, sources),
   }))
   const file = archiveFile(formId, paths)
   const html = pathExists(file)
@@ -605,7 +713,7 @@ export async function reviseSubmissionAnswer(
       data.action === 'save' ? 'draft' : data.action === 'approve' ? 'approved' : 'revoked'
     const answer = state === 'revoked' ? null : (data.answer ?? last?.answer ?? null)
     if (state !== 'revoked' && answer === null) throw new Error('Provide an answer to save.')
-    if (data.action !== 'save' && !last)
+    if (data.action === 'approve' && !last)
       throw new Error('Save an answer before approving or revoking it.')
     if (
       state === 'approved' &&

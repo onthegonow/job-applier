@@ -32,6 +32,7 @@ export const Classification = z.enum([
   'blocked',
 ])
 export const CaptureField = z.object({
+  matchedQuestionId: FormId.optional(),
   label: z.string().max(800),
   kind: FormKind,
   required: z.boolean(),
@@ -74,6 +75,7 @@ export const AnswerRevision = z.object({
   revision: z.number(),
 })
 export const AnswerSuggestion = z.object({
+  sourceLabel: z.string(),
   answerId: FormId,
   answer: EditableAnswer,
   scope: AnswerScope,

@@ -46,7 +46,7 @@ export function Steps({ job, resumeBusy }: { job: Job; resumeBusy: boolean }) {
                 path === to
                   ? 'border-primary bg-muted/60 text-foreground'
                   : 'text-muted-foreground',
-                !inactive && 'hover:bg-muted',
+                inactive ? 'bg-muted/40 text-muted-foreground' : 'hover:bg-muted',
               )}
             >
               <Checkbox
@@ -69,13 +69,11 @@ export function Steps({ job, resumeBusy }: { job: Job; resumeBusy: boolean }) {
                 <Icon className="hidden size-4 shrink-0 lg:block" />
                 <span className="flex flex-col">
                   <span className="text-xs">{m.flow__step({ number: i + 1 })}</span>
-                  <span className="font-medium">{label}</span>
-                </span>
-                {inactive && (
-                  <span className="ms-auto hidden text-xs lg:block">
-                    {job.cover === 'unknown' ? m.flow__wait() : m.flow__notNeeded()}
+                  <span className="flex flex-wrap items-baseline gap-x-2 font-medium">
+                    {label}
+                    {inactive && <span className="text-xs font-normal">{m.flow__wait()}</span>}
                   </span>
-                )}
+                </span>
               </Link>
             </div>
           )
