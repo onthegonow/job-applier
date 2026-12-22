@@ -69,7 +69,9 @@ export function AttributionProvider({
 }) {
   const paneKey = 'pane:' + (jobId || 'main') + ':' + step
   const [target, setTarget] = useState<Target | Preview>()
-  const [restore, setRestore] = useState(() => readPane(paneKey + ':evidence'))
+  const [restore, setRestore] = useState(() =>
+    step === 'resume' ? readPane(paneKey + ':evidence') : null,
+  )
   const select = useCallback(
     (next?: Target | Preview) => {
       setTarget(next)

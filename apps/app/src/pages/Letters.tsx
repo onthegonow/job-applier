@@ -1,3 +1,5 @@
+import { createEditHistory, historyShortcut } from '@/lib/edit-history'
+import { HistoryButtons } from '@/components/editor/HistoryButtons'
 import { useNavigate } from '@tanstack/react-router'
 import { usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { AttributionProvider, useAttribution } from '@/components/editor/Attribution'
@@ -10,7 +12,7 @@ import {
   visibleSides,
   type ComparisonMode,
 } from '@/components/editor/Comparison'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, FileDown, RefreshCw } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -72,11 +74,13 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [edit, write] = useState<string>()
   const draft = saved ?? first.data
   const text = edit ?? draft?.text ?? ''
-  const [mode, view] = usePaneChoice<Mode>(paneKey + ':view', 'citation', [
-    'citation',
-    'edit',
-    'preview',
-  ])
+  const [mode, view] = useState<Mode>('edit')
+  const [history] = useState(createEditHistory)
+  const caret = useRef<number | null>(null)
+  const flush = useRef<(() => void) | null>(null)
+  const [conflict, setConflict] = useState<Draft>()
+  const [composing, setComposing] = useState(false)
+  const [generating, setGenerating] = useState(false)
   const scroll = usePaneScroll(paneKey + ':' + mode)
   const showingPreview = !marking && !inspecting && mode === 'preview'
   const image = useQuery({
@@ -97,10 +101,45 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const field = useRef<HTMLTextAreaElement>(null)
   const [manual, override] = useState<Record<string, Override>>({})
   const dirty = !!draft && text !== draft.text
-  usePendingEdit(dirty || working)
+  usePendingEdit(dirty || working || !!conflict)
+  function changeText(next: string) {
+    write(next)
+    done(false)
+    fail('')
+  }
+  function revert(forward: boolean) {
+    if (composing || generating) return
+    const step = history.revert(forward, () => text)
+    if (!step) return
+    let end = step.value.length
+    let prev = text.length
+    while (end && prev && text[prev - 1] === step.value[end - 1]) {
+      end--
+      prev--
+    }
+    caret.current = end
+    changeText(step.value)
+  }
+  useLayoutEffect(() => {
+    if (caret.current === null) return
+    field.current?.focus()
+    field.current?.setSelectionRange(caret.current, caret.current)
+    caret.current = null
+  }, [text])
+  function resolve(mine: boolean) {
+    if (!conflict) return
+    if (!mine) {
+      history.record('letter', text, conflict.text)
+      changeText(conflict.text)
+    }
+    save(conflict)
+    setConflict(undefined)
+  }
   useEffect(() => {
-    if (!dirty || working || !draft || failure) return
-    const timeout = window.setTimeout(() => {
+    if (!dirty || working || !draft || failure || composing || conflict) return
+    const commit = () => {
+      clearTimeout(timeout)
+      flush.current = null
       setWorking(true)
       void desktop
         .post('/editor/editCoverLetter', {
@@ -111,12 +150,25 @@ function Letter({ id, initial }: { id: string; initial: string }) {
           text,
         })
         .then(save)
-        .catch(() => fail(m.job__failedSave()))
+        .catch(async () => {
+          // A lost response can mean our write succeeded. Never retry over another edit.
+          const latest = await open(id, draft.region).catch(() => undefined)
+          if (latest && latest.version !== draft.version) {
+            if (latest.text === text) save(latest)
+            else setConflict(latest)
+          } else fail(m.job__failedSave())
+        })
         .finally(() => setWorking(false))
-    }, 550)
-    return () => clearTimeout(timeout)
-  }, [dirty, working, draft, text, id, failure])
-  const assessment = useAssessment(id, 'letter', text, items, dirty || working)
+    }
+    const timeout = window.setTimeout(commit, 450)
+    flush.current = commit
+    return () => {
+      clearTimeout(timeout)
+      flush.current = null
+    }
+  }, [dirty, working, draft, text, id, failure, composing, conflict])
+  const disabled = working || dirty || !!conflict || composing
+  const assessment = useAssessment(id, 'letter', text, items, disabled)
   const rows = useMemo(
     () =>
       assessment.rows.map((row) => {
@@ -158,10 +210,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     view('citation')
   }
   async function run(action: 'generate' | 'export', newRegion?: Region) {
-    if (!draft || dirty || working) return
+    if (!draft || disabled) return
     if (action === 'generate' && !window.confirm(m.job__replace())) return
     attribution.select()
     setWorking(true)
+    setGenerating(action === 'generate')
     fail('')
     done(false)
     try {
@@ -175,7 +228,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
         save(result)
         write(undefined)
         override({})
-        view('citation')
+        history.clear()
+        view('edit')
       } else {
         const result = await desktop.post('/editor/printCoverLetter', {
           action,
@@ -191,6 +245,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     } catch (error) {
       fail(error instanceof Error ? error.message : m.job__failure())
     } finally {
+      setGenerating(false)
       setWorking(false)
     }
   }
@@ -200,7 +255,6 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     toggle(false)
     view('citation')
   }
-  const disabled = working || dirty
   const postingSide = swapped ? 'right' : 'left'
   const panes = visibleSides(layout)
   return (
@@ -335,6 +389,17 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                 {m.job__stale()}
               </p>
             )}
+            {conflict && (
+              <div role="alert" className="order-last flex basis-full items-center gap-2 text-sm">
+                {m.job__conflict()}
+                <Button size="sm" onClick={() => resolve(true)}>
+                  {m.job__mine()}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => resolve(false)}>
+                  {m.job__theirs()}
+                </Button>
+              </div>
+            )}
             {failure && (
               <p role="alert" className="order-last basis-full text-sm text-destructive">
                 {failure} {dirty && m.job__unsavedLetter()}
@@ -358,12 +423,12 @@ function Letter({ id, initial }: { id: string; initial: string }) {
             toolbar={
               draft && (
                 <>
-                  {(['citation', 'edit', 'preview'] as const).map((tab) => (
+                  {(['edit', 'citation', 'preview'] as const).map((tab) => (
                     <Button
                       key={tab}
-                      variant={mode === tab ? 'secondary' : 'ghost'}
+                      variant={!marking && !inspecting && mode === tab ? 'secondary' : 'ghost'}
                       size="sm"
-                      aria-pressed={mode === tab}
+                      aria-pressed={!marking && !inspecting && mode === tab}
                       disabled={tab === 'preview' && disabled}
                       onClick={() => {
                         attribution.select()
@@ -373,14 +438,15 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                       {m[`job__${tab}`]()}
                     </Button>
                   ))}
+                  {mode === 'edit' && !marking && !inspecting && <HistoryButtons revert={revert} />}
                   <span className="ms-auto text-xs text-muted-foreground">
                     {m.job__count({ count: text.match(/\S+/g)?.length ?? 0 })}
                   </span>
                   <span role="status" className="ms-2 text-xs text-muted-foreground">
-                    {working
-                      ? m.job__saving()
-                      : dirty
-                        ? m.job__unsaved()
+                    {conflict || (failure && dirty)
+                      ? m.job__unsaved()
+                      : working || dirty
+                        ? m.job__saving()
                         : exported
                           ? m.job__prepared()
                           : m.job__saved()}
@@ -449,10 +515,19 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                           aria-label={m.job__letter()}
                           maxLength={12000}
                           value={text}
+                          readOnly={generating}
+                          onCompositionStart={() => setComposing(true)}
+                          onCompositionEnd={() => setComposing(false)}
+                          onKeyDown={(e) => {
+                            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                              e.preventDefault()
+                              flush.current?.()
+                            } else historyShortcut(e.nativeEvent, revert)
+                          }}
+                          onBlur={() => flush.current?.()}
                           onChange={(e) => {
-                            write(e.target.value)
-                            done(false)
-                            fail('')
+                            history.record('letter', text, e.target.value)
+                            changeText(e.target.value)
                           }}
                         />
                       ) : (

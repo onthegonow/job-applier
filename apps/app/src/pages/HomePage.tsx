@@ -17,7 +17,8 @@ import {
   useState,
 } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Undo2, Redo2 } from 'lucide-react'
+import { createEditHistory, historyShortcut } from '@/lib/edit-history'
+import { HistoryButtons } from '@/components/editor/HistoryButtons'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
@@ -245,9 +246,7 @@ function Draft({
     let fields: Record<string, string> = {}
     let conflicts: string[] = []
     const nodes = new Map<string, HTMLElement>()
-    type Edit = { key: string; old: string; next: string }
-    const undo: Edit[] = [],
-      redo: Edit[] = []
+    const history = createEditHistory()
     const changes = new Map<string, string>()
     let timer: number
     function fit() {
@@ -333,14 +332,11 @@ function Draft({
       }
     }
     function revert(forward: boolean) {
-      const step = (forward ? redo : undo).pop()
+      const step = history.revert(forward, (key) => nodes.get(key)?.textContent)
       if (!step) return
       const node = nodes.get(step.key)!
-      if (node.textContent !== (forward ? step.old : step.next)) return
-      const value = forward ? step.next : step.old
-      node.textContent = value
-      queue(step.key, value)
-      ;(forward ? undo : redo).push(step)
+      node.textContent = step.value
+      queue(step.key, step.value)
       node.focus()
     }
     actions.current = {
@@ -380,10 +376,7 @@ function Draft({
               e.preventDefault()
               ;(e.target as HTMLElement).blur()
             }
-            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
-              e.preventDefault()
-              revert(e.shiftKey)
-            }
+            historyShortcut(e, revert)
           })
           for (const node of doc.querySelectorAll<HTMLElement>('[data-field]')) {
             const key = node.dataset.field!
@@ -400,8 +393,7 @@ function Draft({
             node.oninput = () => {
               const next = node.innerText,
                 old = changes.get(key) ?? fields[key]
-              undo.push({ key, old, next })
-              redo.length = 0
+              history.record(key, old, next)
               queue(key, next)
             }
             node.onblur = () => void sync()
@@ -434,18 +426,7 @@ function Draft({
         <>
           {picker}
           <span className="sr-only">{readOnly ? m.job__reference() : m.job__tip()}</span>
-          {!readOnly && (
-            <>
-              <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(false)}>
-                <Undo2 />
-                {m.job__undo()}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => actions.current?.undo(true)}>
-                <Redo2 />
-                {m.job__redo()}
-              </Button>
-            </>
-          )}
+          {!readOnly && <HistoryButtons revert={(forward) => actions.current?.undo(forward)} />}
           <span
             className="ms-auto text-xs text-muted-foreground"
             title={readOnly ? m.job__reference() : m.job__tip()}
