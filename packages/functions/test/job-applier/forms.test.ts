@@ -16,7 +16,7 @@ import {
   reviseSubmissionAnswer,
 } from '../../src/job-applier/forms.js'
 import type { GoogleSheetsGateway } from '../../src/job-applier/google-sheets.js'
-import { jobApplierPaths, writeJson } from '../../src/job-applier/storage.js'
+import { digest, jobApplierPaths, writeJson, writePrivate } from '../../src/job-applier/storage.js'
 
 function fixture() {
   const paths = jobApplierPaths(mkdtempSync(join(tmpdir(), 'form-catalog-test-')))
@@ -342,4 +342,55 @@ void test('maps approved residence without confusing citizenship, restores the m
     f.paths,
   )
   assert.equal((await read())[0].suggestion, undefined)
+})
+
+void test('résumé-derived drafts suggest a saved fact on another form without approving a fill', async (t) => {
+  const f = fixture()
+  t.after(f.cleanup)
+  const raw = JSON.stringify({ t1: 'Example City' })
+  writePrivate(join(f.paths.local, 'cv-editor', 'template.html'), '<span data-field="t1"></span>')
+  writePrivate(join(f.paths.local, 'cv-editor', 'draft.json'), raw)
+  const capture = async (jobId: string, label: string) => {
+    const data = CaptureInput.parse({
+      jobId,
+      capture: {
+        url: 'https://example.org/' + jobId,
+        fields: [{ label, kind: 'text', required: true }],
+      },
+    })
+    const { formId } = await captureSubmissionForm(f.sheets, data, f.paths)
+    return getSubmissionForm(f.sheets, jobId, formId, f.paths)
+  }
+  const first = await capture('42', 'Location')
+  const base = {
+    jobId: '42',
+    formId: first.formId,
+    questionId: first.fields[0].questionId,
+    action: 'save' as const,
+    scope: 'job' as const,
+    answer: 'Example City',
+  }
+  const source = { region: 'eu' as const, fields: ['t1'], version: digest(raw) }
+  await assert.rejects(
+    reviseSubmissionAnswer(
+      f.sheets,
+      { ...base, resumeSource: { ...source, version: digest('outdated') } },
+      f.paths,
+    ),
+  )
+  const saved = await reviseSubmissionAnswer(f.sheets, { ...base, resumeSource: source }, f.paths)
+  assert.equal(saved.state, 'draft')
+  const second = await capture('43', 'Current location')
+  assert.equal(second.fields[0].suggestion?.answer, 'Example City')
+  assert.equal(second.fields[0].suggestion?.requiresReview, true)
+  assert.equal((await listSubmissionQuestionTable(f.sheets, '43', f.paths))[0].answer, undefined)
+  await reviseSubmissionAnswer(
+    f.sheets,
+    { ...base, answer: 'Change', expectedAnswerId: saved.answerId },
+    f.paths,
+  )
+  assert.equal(
+    (await getSubmissionForm(f.sheets, '43', second.formId, f.paths)).fields[0].suggestion,
+    undefined,
+  )
 })

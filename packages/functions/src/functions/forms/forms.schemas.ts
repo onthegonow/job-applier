@@ -60,7 +60,16 @@ export const FormSummary = z.object({
   localHtmlFile: z.string(),
 })
 export const FormListOutput = z.object({ forms: z.array(FormSummary) })
+export const ResumeSource = z.object({
+  region: z.enum(['eu', 'us']),
+  version: FormId,
+  fields: z
+    .array(z.string().regex(/^t[0-9]+$/))
+    .min(1)
+    .max(25),
+})
 export const AnswerRevision = z.object({
+  resumeSource: ResumeSource.optional(),
   answerId: FormId,
   questionId: FormId,
   state: AnswerState,
@@ -96,6 +105,7 @@ export const FormField = z.object({
 })
 export const FormDetail = FormSummary.extend({ html: z.string(), fields: z.array(FormField) })
 export const AnswerInput = FormRef.extend({
+  resumeSource: ResumeSource.optional(),
   questionId: FormId,
   action: z.enum(['save', 'approve', 'revoke']),
   scope: AnswerScope,

@@ -348,6 +348,7 @@
   "flow__cancel": "Cancel request",
   "flow__copy": "Copy Codex request",
   "flow__detected": "Cover letter field detected",
+  "flow__fromResume": "Suggested from résumé",
   "flow__suggested": "Suggested from saved answers",
   "flow__answers": "Save answers",
   "flow__review": "Review in Brave",

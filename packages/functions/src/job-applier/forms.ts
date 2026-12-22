@@ -1,3 +1,4 @@
+import { editorSnapshot } from './drafts.js'
 import { BadRequestError, ConflictError, NotFoundError, PayloadTooLargeError } from '#pikku/error'
 import { join } from 'node:path'
 import type { z } from 'zod'
@@ -107,6 +108,7 @@ function contactKey(label: string) {
     )
   )
     return 'residence'
+  if (/^(?:location|current location|city and country)$/.test(cleanLabel)) return 'location'
   if (/^(?:e-?mail(?: address)?)$/.test(cleanLabel)) return 'email'
   if (/^(?:phone|mobile|telephone)(?: number)?$/.test(cleanLabel)) return 'phone'
   if (/^linkedin(?: profile)?(?: url| link)?$/.test(cleanLabel)) return 'linkedin'
@@ -128,6 +130,8 @@ function classification(label: string, context: string, kind: Kind): Level {
     )
   )
     return 'job-specific'
+  if (/^which best describes your current working style[?]?$/i.test(normalize(label)))
+    return 'professional'
   if (contactKey(label)) return 'contact'
   if (
     /^(?:first name|last name|surname|full name|name|email(?: address)?|phone(?: number)?|mobile(?: number)?|linkedin(?: url| profile)?|home address|address|postcode|zip code|city|country)$/i.test(
@@ -545,17 +549,21 @@ function usableAnswer(answer: unknown, level: Level): answer is NonNullable<Revi
   return values.length > 0 && values.every((value) => safeAnswerValue(value, level))
 }
 
-// A capture maps a field to an approved revision. Only metadata leaves the database
+// A capture maps a field to an approved or résumé-sourced revision. Only metadata leaves the database
 // for matching. A revoked, edited or conflicting source never supplies a value.
 function answerSources(all: Question[]) {
   return all.flatMap((q) => {
     if (q.level !== 'professional' && q.level !== 'contact') return []
     const answers = [currentAnswer(q, 'global', '')]
-    if (q.level === 'contact') {
-      for (const id of q.jobs) answers.push(currentAnswer(q, 'job', id))
+    for (const id of q.jobs) {
+      const row = currentAnswer(q, 'job', id)
+      if (q.level === 'contact' || row?.resumeSource) answers.push(row)
     }
     const approved = answers.filter(
-      (a): a is Revision => a?.state === 'approved' && usableAnswer(a.answer, q.level),
+      (a): a is Revision =>
+        !!a &&
+        (a.state === 'approved' || (a.state === 'draft' && !!a.resumeSource)) &&
+        usableAnswer(a.answer, q.level),
     )
     if (new Set(approved.map((a) => JSON.stringify(a.answer))).size !== 1) return []
     return [{ q, revision: approved[0] }]
@@ -615,7 +623,12 @@ function suggestion(q: Question, entry: Occurrence, sources: Sources) {
         )
       : undefined
   const match = local ?? currentAnswer(q, 'global', entry.jobId) ?? source?.revision
-  if (match?.state !== 'approved') return
+  if (
+    !match ||
+    (match.state !== 'approved' &&
+      !(match.state === 'draft' && match.resumeSource && match === source?.revision))
+  )
+    return
   const answer = compatible(q, match)
   if (!answer) return
   const linked = match === source?.revision
@@ -694,6 +707,22 @@ export async function reviseSubmissionAnswer(
     if (!q) throw new NotFoundError('Question is absent from this form.')
     if (q.level === 'blocked' || q.level === 'sensitive')
       throw new Error('Handle this field in the employer form. Its answer is private.')
+    if (data.resumeSource) {
+      if (
+        data.action !== 'save' ||
+        data.scope !== 'job' ||
+        !data.answer ||
+        q.level === 'job-specific'
+      )
+        throw new BadRequestError('Only reusable résumé facts can supply a draft.')
+      const source = data.resumeSource
+      const snapshot = editorSnapshot(source.region, paths.root, data.jobId)
+      if (
+        digest(snapshot.raw) !== source.version ||
+        source.fields.some((key) => !snapshot.fields[key]?.trim())
+      )
+        throw new ConflictError('Verify the résumé version and cited fields before saving.')
+    }
     if (data.scope === 'global' && q.level === 'job-specific')
       throw new Error('This answer requires per-job review.')
     if (
@@ -747,6 +776,7 @@ export async function reviseSubmissionAnswer(
       questionId: q.id,
       questionVersion: q.version,
       questionText: q.label,
+      resumeSource: data.action === 'approve' ? last?.resumeSource : data.resumeSource,
       scope: data.scope,
       sourceJobId: data.jobId,
       state,

@@ -557,6 +557,10 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
         {fields.map((field, i) => {
           const id = 'question-' + field.fieldId
           const answer = value(field)
+          const mapped =
+            !manualField(field) &&
+            !Object.hasOwn(edits, field.questionId) &&
+            latest(field)?.resumeSource
           const suggested =
             !manualField(field) &&
             !latest(field) &&
@@ -582,6 +586,11 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
                 )}
               </div>
               <div className="min-w-0 space-y-1.5">
+                {mapped && (
+                  <div className="text-right text-xs font-medium text-primary">
+                    {m.flow__fromResume()}
+                  </div>
+                )}
                 {suggested && (
                   <div
                     className="flex items-center justify-end gap-1 text-right text-xs font-medium text-primary"
