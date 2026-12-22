@@ -28,6 +28,7 @@ import {
 import {
   captureSubmissionForm,
   getSubmissionForm,
+  listSubmissionForms,
   reviseSubmissionAnswer,
 } from '../../src/job-applier/forms.js'
 import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
@@ -517,6 +518,12 @@ void test('Codex capture persists all fields and enables optional letter, then r
     db,
   )
   assert.equal(fields.rows.length, 2)
+  const [form] = await listSubmissionForms(store, jobId)
+  const page = await getSubmissionForm(store, jobId, form.formId, paths)
+  assert.deepEqual(
+    page.fields.map((f) => f.acceptsLetter),
+    [false, true],
+  )
   const key = { jobId, document: 'eu' as const }
   const { review } = await requestAssessment(
     {

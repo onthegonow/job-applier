@@ -1,9 +1,11 @@
+import { useNavigate } from '@tanstack/react-router'
+import { readPane, writePane, usePaneScroll } from '@/lib/pane'
 import { JobIdLink } from '@/components/ListingLink'
 import { CompanyLink } from '@/components/CompanySheet'
-import { useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, History, ShieldAlert } from 'lucide-react'
+import { ExternalLink, History, Mail, ShieldAlert } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@project/blocks/ui/card'
 import { Label } from '@project/blocks/ui/label'
@@ -59,7 +61,7 @@ export function Forms() {
   const { job } = useJob()
   return (
     <div className="mx-auto max-w-5xl space-y-4 py-5">
-      {job && <EmployerPages job={job} key={job.id} />}
+      {job && <EmployerPages job={job} key={job.id + ':' + job.pages} />}
       <details className="rounded-lg border bg-background p-4">
         <summary className="cursor-pointer text-sm font-medium">{m.flow__library()}</summary>
         <QuestionCatalog />
@@ -197,6 +199,7 @@ function QuestionCatalog() {
               formId={selected.formId}
               jobId={selected.jobId}
               field={{
+                acceptsLetter: false,
                 fieldId: selected.fieldId,
                 questionId: selected.questionId,
                 questionVersion: selected.questionVersion,
@@ -327,7 +330,12 @@ function EmployerPages({ job }: { job: Job }) {
     lastCapture.current = pending?.token
   }, [pending, client, job.id])
   const list = [...(pages.data?.forms ?? [])].reverse()
-  const [picked, pick] = useState('')
+  const selectionKey = 'submission-page:' + job.id + ':' + job.pages
+  const [picked, setPicked] = useState(() => readPane(selectionKey) ?? '')
+  function pick(formId: string) {
+    writePane(selectionKey, formId)
+    setPicked(formId)
+  }
   const current = list.find((page) => page.formId === picked) ?? list.at(-1)
   function refresh() {
     void client.invalidateQueries({ queryKey: ['submission'] })
@@ -431,6 +439,12 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
     queryFn: () => desktop.get('/forms/questions', { jobId: job.id }),
     retry: false,
   })
+  const navigate = useNavigate()
+  const trackScroll = usePaneScroll('submission:' + job.id + ':' + formId)
+  const attachScroll = useCallback(
+    (node: HTMLDivElement | null) => trackScroll(node?.closest('main') ?? null),
+    [trackScroll],
+  )
   const key = ['field-edits', job.id, formId]
   const [edits, set] = useState<Values>(() => client.getQueryData<Values>(key) ?? {})
   const [failed, fail] = useState('')
@@ -551,7 +565,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
   if (page.isError || answers.isError) return <p role="alert">{m.flow__error()}</p>
   if (!page.data || !answers.data) return m.job__loading()
   return (
-    <div className="space-y-4">
+    <div ref={attachScroll} className="space-y-4">
       {queued && <RequestNotice job={job} item={queued} />}
       <div className="divide-y rounded-xl border bg-background px-5 shadow-sm">
         {fields.map((field, i) => {
@@ -577,7 +591,9 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
               key={field.fieldId}
             >
               <div className="space-y-1">
-                <Label htmlFor={id}>{m.flow__numbered({ num: i + 1, question: prompt })}</Label>
+                <Label htmlFor={manualField(field) ? undefined : id}>
+                  {m.flow__numbered({ num: i + 1, question: prompt })}
+                </Label>
                 <div className="text-xs text-muted-foreground">
                   {field.required ? m.flow__required() : m.flow__optional()}
                 </div>
@@ -599,6 +615,19 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
                     <History className="size-3.5" aria-hidden="true" />
                     {m.flow__suggested()}
                   </div>
+                )}
+                {field.acceptsLetter && job.cover === 'allowed' && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={saving || dirty}
+                    onClick={() => {
+                      void navigate({ to: '/app/letters', search: { jobId: job.id } })
+                    }}
+                  >
+                    <Mail />
+                    {m.flow__generateLetter()}
+                  </Button>
                 )}
                 {manualField(field) ? (
                   <div className="flex items-center gap-2 rounded-md bg-muted p-3 text-sm text-muted-foreground">

@@ -7,7 +7,7 @@ import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
 import { ConflictError } from '#pikku/error'
-import { listSubmissionQuestionTable } from './forms.js'
+import { isCoverLetterField, listSubmissionQuestionTable } from './forms.js'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import {
   jobApplierPaths,
@@ -39,23 +39,10 @@ type ArchiveJob = JobRecord & {
   score?: number | null
   review?: Partial<PostingReview>
 }
-const coverPattern =
-  /\b(?:cover[\s-]*letter|motivation(?:al)? letter|letter of motivation|anschreiben|lettre de motivation)\b/i
 export function coverStatus(
   fields: (Pick<Questions[number], 'observedQuestion' | 'kind'> & { context?: string })[],
 ): Row['cover'] {
-  return fields.some(
-    ({ kind, observedQuestion, context }) =>
-      ['file', 'text', 'textarea', 'url'].includes(kind) &&
-      coverPattern.test([observedQuestion, context].join(' ')) &&
-      !/\b(?:do not (?:accept|submit|attach|upload|include|send)|don’t (?:accept|submit|attach|upload|include|send)|don't (?:accept|submit|attach|upload|include|send)|cannot|no cover letter(?:s)? (?:accepted|allowed)|not accepted|not permitted|not allowed|not supported)\b/i.test(
-        [observedQuestion, context].join(' '),
-      ),
-  )
-    ? 'allowed'
-    : fields.length
-      ? 'unavailable'
-      : 'unknown'
+  return fields.some(isCoverLetterField) ? 'allowed' : fields.length ? 'unavailable' : 'unknown'
 }
 export async function permitsLetter(store: GoogleSheetsGateway, id: string) {
   return coverStatus(await listSubmissionQuestionTable(store, id)) === 'allowed'

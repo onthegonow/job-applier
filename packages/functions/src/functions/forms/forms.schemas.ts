@@ -92,6 +92,7 @@ export const AnswerSuggestion = z.object({
   sourceJobId: z.string().nullable(),
 })
 export const FormField = z.object({
+  acceptsLetter: z.boolean(),
   fieldId: FormId,
   questionId: FormId,
   label: z.string(),

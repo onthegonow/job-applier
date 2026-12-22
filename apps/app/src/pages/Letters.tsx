@@ -1,3 +1,4 @@
+import { useNavigate } from '@tanstack/react-router'
 import { usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { AttributionProvider, useAttribution } from '@/components/editor/Attribution'
 import { CompanyLink } from '@/components/CompanySheet'
@@ -11,7 +12,7 @@ import {
 } from '@/components/editor/Comparison'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { FileDown, RefreshCw } from 'lucide-react'
+import { ArrowLeft, FileDown, RefreshCw } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { Textarea } from '@project/blocks/ui/textarea'
@@ -46,6 +47,7 @@ export function Letters() {
   )
 }
 function Letter({ id, initial }: { id: string; initial: string }) {
+  const navigate = useNavigate()
   const attribution = useAttribution()
   const marking = attribution.active?.kind === 'letter'
   const inspecting = attribution.preview?.kind === 'letter'
@@ -210,6 +212,16 @@ function Letter({ id, initial }: { id: string; initial: string }) {
       onSwap={() => swap(!swapped)}
       actions={
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={() => void navigate({ to: '/app/forms', search: { jobId: id } })}
+          >
+            <ArrowLeft />
+            {m.flow__backToForm()}
+          </Button>
           <NativeSelect
             size="sm"
             value={draft?.region ?? region}

@@ -26,6 +26,26 @@ import {
   writePrivate,
 } from './storage.js'
 
+const coverPattern =
+  /\b(?:cover[\s-]*letter|motivation(?:al)? letter|letter of motivation|anschreiben|lettre de motivation)\b/i
+export function isCoverLetterField({
+  kind,
+  observedQuestion,
+  context,
+}: {
+  kind: Kind
+  observedQuestion: string
+  context?: string
+}) {
+  return (
+    ['file', 'text', 'textarea', 'url'].includes(kind) &&
+    coverPattern.test([observedQuestion, context].join(' ')) &&
+    !/\b(?:do not (?:accept|submit|attach|upload|include|send)|don’t (?:accept|submit|attach|upload|include|send)|don't (?:accept|submit|attach|upload|include|send)|cannot|no cover letter(?:s)? (?:accepted|allowed)|not accepted|not permitted|not allowed|not supported)\b/i.test(
+      [observedQuestion, context].join(' '),
+    )
+  )
+}
+
 export const QuestionsTab = 'Application Submission Questions'
 export const QuestionHeaders = [
   'Question ID',
@@ -664,6 +684,11 @@ export async function getSubmissionForm(
     required: entry.required,
     context: q.context,
     options: q.options,
+    acceptsLetter: isCoverLetterField({
+      kind: q.kind,
+      observedQuestion: entry.observedLabel ?? q.label,
+      context: q.context,
+    }),
     suggestion: suggestion(q, entry, sources),
   }))
   const file = archiveFile(formId, paths)
