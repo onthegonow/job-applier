@@ -1,6 +1,12 @@
 import { executeCodex } from '../../src/job-applier/codex-actions.js'
 import type { Turn } from '../../src/job-applier/codex-client.js'
-import { enqueue, claim, recoverRuns, status } from '../../src/job-applier/codex-queue.js'
+import {
+  enqueue,
+  claim,
+  recoverRuns,
+  status,
+  decideBrave,
+} from '../../src/job-applier/codex-queue.js'
 import { readReview, requestAssessment } from '../../src/job-applier/assessment.js'
 import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
 import { researchWebsite, publicPage } from '../../src/job-applier/company-research.js'
@@ -564,4 +570,49 @@ void test('an interrupted fill requires manual review and another explicit actio
   await db.updateTable('jobApplierCodexRuns').set({ updatedAt: 1 }).execute()
   assert.deepEqual(await recoverRuns(db), [])
   assert.equal((await status(db, task)).state, 'blocked')
+})
+
+void test('Brave access requires a decision for this job and pending challenge and cannot be replayed', async (t) => {
+  const { db, close } = await setup()
+  t.after(close)
+  const ticket = { jobId: '42', requestId: crypto.randomUUID(), kind: 'capture' as const }
+  await enqueue(db, ticket)
+  await claim(db, ticket)
+  const challenge = crypto.randomUUID()
+  const reason = 'brave:' + challenge
+  await db
+    .updateTable('jobApplierCodexRuns')
+    .set({ reason })
+    .where('requestId', '=', ticket.requestId)
+    .execute()
+  await decideBrave(db, { ...ticket, jobId: '43', challenge, allow: true })
+  await decideBrave(db, { ...ticket, challenge: crypto.randomUUID(), allow: true })
+  assert.equal((await status(db, ticket)).reason, reason)
+  await decideBrave(db, { ...ticket, challenge, allow: false })
+  await decideBrave(db, { ...ticket, challenge, allow: true })
+  assert.equal((await status(db, ticket)).reason, 'deny:' + challenge)
+})
+void test('an outreach request saves a draft on the intended job without marking it applied', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const request = await updateTracker(
+    db,
+    store,
+    { jobId: '42', version: 0, request: 'lead' },
+    paths,
+  )
+  const result = await executeCodex(db, store, request.action!, paths, async (turn) => {
+    assert.match(turn.prompt, /Never send or connect/)
+    return {
+      lead: 'Sample',
+      profile: 'https://www.linkedin.com/in/example/',
+      message: 'Draft only',
+    }
+  })
+  assert.equal(result.state, 'done')
+  const rows = (await readTracker(db, store, paths)).jobs
+  const job = rows.find((j) => j.id === '42')!
+  assert.equal(job.message, 'Draft only')
+  assert.equal(job.applied, '')
+  assert.equal(rows.find((j) => j.id === '43')?.message, '')
 })

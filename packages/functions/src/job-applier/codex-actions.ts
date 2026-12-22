@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, type JobApplierPaths } from './storage.js'
@@ -56,6 +57,25 @@ export async function executeCodex(
       await active()
       await edit().set({ threadId: id, updatedAt: Date.now() }).execute()
     },
+  }
+  if (run.kind !== 'review') {
+    turn.requestBrave = async () => {
+      const challenge = randomUUID()
+      const waiting = 'brave:' + challenge
+      await active()
+      await edit().set({ reason: waiting, updatedAt: Date.now() }).execute()
+      const limit = Date.now() + 120000
+      while (Date.now() < limit && !control.signal.aborted) {
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        const row = await lookup(db, ticket)
+        if (row?.state !== 'running' || row.attempts !== attempt) return block('cancelled')
+        if (row.reason === waiting) continue
+        const allowed = row.reason === 'allow:' + challenge
+        await edit().set({ reason: null, updatedAt: Date.now() }).execute()
+        return allowed
+      }
+      return false
+    }
   }
   try {
     const result = await perform(db, store, paths, run, turn, call, active)
