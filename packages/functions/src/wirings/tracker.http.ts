@@ -1,6 +1,7 @@
 import { wireHTTP } from '#pikku/http'
 import {
   readJobTracker,
+  readSubmittedApplication,
   getJobBoards,
   changeJobTracker,
   getBrowserRequest,
@@ -42,5 +43,13 @@ wireHTTP({
   route: '/editor/focus-application',
   auth: false,
   func: focusApplication,
+  middleware: [localOperator],
+})
+
+wireHTTP({
+  method: 'post',
+  route: '/editor/submission',
+  auth: false,
+  func: readSubmittedApplication,
   middleware: [localOperator],
 })

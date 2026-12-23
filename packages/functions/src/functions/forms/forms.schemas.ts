@@ -69,6 +69,7 @@ export const ResumeSource = z.object({
     .max(25),
 })
 export const AnswerRevision = z.object({
+  linkedQuestionId: FormId.optional(),
   resumeSource: ResumeSource.optional(),
   answerId: FormId,
   questionId: FormId,
@@ -92,6 +93,7 @@ export const AnswerSuggestion = z.object({
   sourceJobId: z.string().nullable(),
 })
 export const FormField = z.object({
+  observedLabel: z.string().optional(),
   acceptsLetter: z.boolean(),
   fieldId: FormId,
   questionId: FormId,

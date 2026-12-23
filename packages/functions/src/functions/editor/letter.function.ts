@@ -1,3 +1,4 @@
+import { editApplication } from '../../job-applier/submission.js'
 import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 import {
@@ -37,7 +38,7 @@ export const editCoverLetter = pikkuSessionlessFunc({
   func: async ({ catalogSheets, kysely, logger }, { id, action, ...data }, { rpc }) => {
     if (!(await permitsLetter(catalogSheets, id)))
       throw new Error('Capture the employer’s cover letter field first.')
-    const saved = await letters(action, id, data)
+    const saved = await editApplication(kysely, id, () => letters(action, id, data))
     if (action === 'save') {
       for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, id)) {
         await rpc
@@ -54,7 +55,9 @@ export const printCoverLetter = pikkuSessionlessFunc({
   auth: false,
   input: PrintLetterInput,
   output: PrintLetterOutput,
-  func: async (_, { id, action, version }) => ({
-    base64: (await letters(action, id, { version })).toString('base64'),
+  func: async ({ kysely }, { id, action, version }) => ({
+    base64: (await editApplication(kysely, id, () => letters(action, id, { version }))).toString(
+      'base64',
+    ),
   }),
 })

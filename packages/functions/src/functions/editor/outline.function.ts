@@ -1,3 +1,4 @@
+import { editApplication, assertOpen } from '../../job-applier/submission.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 
 import {
@@ -51,7 +52,7 @@ export const changeLetterOutline = pikkuSessionlessFunc({
   func: async ({ catalogSheets, kysely }, data) => {
     if (!(await permitsLetter(catalogSheets, data.id)))
       throw Error('Capture the cover letter field first.')
-    await saveOutline(data)
+    await editApplication(kysely, data.id, () => saveOutline(data))
     return (await context({ catalogSheets, kysely }, data)).view
   },
 })
@@ -61,6 +62,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
   input: StartGeneration,
   output: WorkflowRunOutput,
   func: async ({ catalogSheets, kysely, workflowService }, data, { rpc }) => {
+    await assertOpen(kysely, data.id)
     if (!workflowService) throw Error('Workflow storage unavailable.')
     const services = { catalogSheets, kysely }
     const resume = data.document === 'resume' ? await resumeContext(services, data) : null

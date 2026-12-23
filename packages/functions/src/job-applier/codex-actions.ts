@@ -1,3 +1,4 @@
+import { editApplication, assertOpen } from './submission.js'
 import {
   pendingField,
   recordField,
@@ -134,6 +135,7 @@ async function perform(
     await active()
     return result
   }
+  if (kind !== 'lead') await assertOpen(db, jobId)
   if (kind === 'review') {
     if (!document) return block('review')
     const key = { jobId, document }
@@ -146,7 +148,12 @@ async function perform(
       criteria: review.criteria.map((c, i) => ({ ...c, number: i + 1 })),
     })
     const findings = AssessmentResult.pick({ findings: true }).parse(result)
-    await completeAssessment({ ...key, revision: requestId, ...findings }, paths)
+    await editApplication(
+      db,
+      jobId,
+      () => completeAssessment({ ...key, revision: requestId, ...findings }, paths),
+      paths,
+    )
     return { state: 'done' as const }
   }
   const current = () => browserWork(db, store, { jobId, token: requestId }, paths)
@@ -180,7 +187,12 @@ async function perform(
     if (application && new URL(application).origin !== new URL(data.capture.url).origin)
       block('tab')
     await current()
-    const saved = await captureSubmissionForm(store, data, paths)
+    const saved = await editApplication(
+      db,
+      jobId,
+      () => captureSubmissionForm(store, data, paths),
+      paths,
+    )
     const verified = await getSubmissionForm(store, jobId, saved.formId, paths)
     if (verified.fields.length !== data.capture.fields.length) block('review')
     result = 'Captured ' + verified.fields.length + ' application fields.'
@@ -202,7 +214,12 @@ async function perform(
       await active()
       const action = await plans.get(number)!()
       await turn.saveProgress!(progress)
-      return { number, attempt: attempts, label: page.fields[number - 1].label, action }
+      return {
+        number,
+        attempt: attempts,
+        label: page.fields[number - 1].observedLabel ?? page.fields[number - 1].label,
+        action,
+      }
     }
     turn.approveFill = async (visible) => {
       if (formUrl(visible) !== page.formUrl || page.formUrl.includes('[redacted]'))
@@ -224,14 +241,16 @@ async function perform(
     const output = await ask({
       ...input,
       application: page.formUrl,
-      fields: page.fields.map(({ label, kind, required, context, options }, index) => ({
-        number: index + 1,
-        label,
-        kind,
-        required,
-        context,
-        options,
-      })),
+      fields: page.fields.map(
+        ({ label, observedLabel, kind, required, context, options }, index) => ({
+          number: index + 1,
+          label: observedLabel ?? label,
+          kind,
+          required,
+          context,
+          options,
+        }),
+      ),
     })
     const answer = z
       .object({

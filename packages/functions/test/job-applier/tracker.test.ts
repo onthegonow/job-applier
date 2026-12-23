@@ -1,3 +1,4 @@
+import { editApplication, readSubmission } from '../../src/job-applier/submission.js'
 import { trackerActivity } from '../../src/job-applier/activity.js'
 import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
 import { executeCodex } from '../../src/job-applier/codex-actions.js'
@@ -51,6 +52,7 @@ async function setup() {
     '0019-codex-runs.sql',
     '0020-narrative-links.sql',
     '0021-fill-progress.sql',
+    '0022-submissions.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),
@@ -814,4 +816,75 @@ void test('browser verification survives a closed handoff and invalidates only a
   )
   assert.equal((await row()).lastAction, '')
   await assert.rejects(updateTracker(db, store, { jobId, version: 1, verification }, paths))
+})
+
+void test('tray confirmation freezes the verified revision and steps once, leaving outreach open', async (t) => {
+  const { db, store, paths, capture, close } = await setup()
+  t.after(close)
+  const jobId = '42'
+  const { formId } = await capture('Years of experience', 'number')
+  const {
+    fields: [field],
+  } = await getSubmissionForm(store, jobId, formId, paths)
+  const meta = { jobId, formId, questionId: field.questionId, scope: 'job' as const }
+  const draft = await reviseSubmissionAnswer(store, { ...meta, action: 'save', answer: '7' }, paths)
+  const { answerId } = await reviseSubmissionAnswer(
+    store,
+    { ...meta, action: 'approve', expectedAnswerId: draft.answerId },
+    paths,
+  )
+  const confirm = (version: number) =>
+    updateTracker(db, store, { jobId, version, confirmSubmission: true }, paths)
+  await assert.rejects(confirm(0))
+  const ready = await updateTracker(
+    db,
+    store,
+    {
+      jobId,
+      version: 0,
+      verification: {
+        formId,
+        url: 'https://example.org/apply',
+        fieldIds: [field.fieldId],
+        answerIds: [answerId],
+        nextAction: 'submit',
+      },
+    },
+    paths,
+  )
+  const saved = await confirm(ready.version)
+  assert.match(saved.applied, /^\d{4}-\d{2}-\d{2}$/)
+  assert.ok(Date.parse(saved.submittedAt!))
+  assert.equal(saved.status, 'Applied')
+  const { version } = saved
+  await assert.rejects(confirm(version))
+  await assert.rejects(
+    updateTracker(db, store, { jobId, version, patch: { applied: '', status: 'New' } }, paths),
+  )
+  await assert.rejects(
+    updateTracker(db, store, { jobId, version, patch: { completed: ['resume'] } }, paths),
+  )
+  await assert.rejects(updateTracker(db, store, { jobId, version, request: 'capture' }, paths))
+  await assert.rejects(
+    editApplication(db, jobId, async () => assert.fail('write after confirmation'), paths),
+    /locked/,
+  )
+  await editApplication(db, '43', async () => {}, paths)
+  const outreach = await updateTracker(
+    db,
+    store,
+    { jobId, version, patch: { completed: ['outreach'], message: 'Draft' } },
+    paths,
+  )
+  assert.equal(outreach.submittedAt, saved.submittedAt)
+  assert.equal(outreach.message, 'Draft')
+  await reviseSubmissionAnswer(
+    store,
+    { ...meta, action: 'save', answer: '8', expectedAnswerId: answerId },
+    paths,
+  )
+  const { snapshot } = await readSubmission(db, store, jobId)
+  assert.equal(snapshot?.pages[0].fields[0].answer, '7')
+  assert.equal(snapshot?.pages[0].fields[0].verified, true)
+  assert.equal((await db.selectFrom('jobApplierSubmissions').selectAll().execute()).length, 1)
 })

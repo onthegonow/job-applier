@@ -11,7 +11,7 @@ import {
   AlertDialogFooter,
 } from '@project/blocks/ui/alert-dialog'
 import { m } from '@/i18n/messages'
-import { PendingEditsContext } from '@/lib/desktop'
+import { PendingEditsContext, PendingSaveContext } from '@/lib/desktop'
 
 // One prompt even if the current letter, outline and form each have pending work.
 export function PendingEdits({ children }: { children: ReactNode }) {
@@ -32,7 +32,7 @@ export function PendingEdits({ children }: { children: ReactNode }) {
   })
   return (
     <PendingEditsContext.Provider value={register}>
-      {children}
+      <PendingSaveContext.Provider value={dirty}>{children}</PendingSaveContext.Provider>
       <AlertDialog open={blocker.status === 'blocked'}>
         <AlertDialogContent onEscapeKeyDown={() => blocker.reset?.()}>
           <AlertDialogHeader>

@@ -1,3 +1,4 @@
+import { editApplication } from '../../job-applier/submission.js'
 import { jobApplierPaths } from '../../job-applier/storage.js'
 import {
   ComparisonInput,
@@ -42,8 +43,10 @@ export const saveResume = pikkuSessionlessFunc({
   auth: false,
   input: SaveResumeInput,
   output: ResumeData,
-  func: async ({ catalogSheets }, { region, changes, jobId }) => {
-    const saved = await resume(region, changes, undefined, jobId)
+  func: async ({ catalogSheets, kysely }, { region, changes, jobId }) => {
+    const saved = await editApplication(kysely, jobId, () =>
+      resume(region, changes, undefined, jobId),
+    )
     if (!saved.conflicts.length) await catalogSheets.requestSync()
     return saved
   },

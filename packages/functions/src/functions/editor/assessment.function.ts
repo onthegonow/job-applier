@@ -1,3 +1,4 @@
+import { editApplication } from '../../job-applier/submission.js'
 import { enqueue } from '../../job-applier/codex-queue.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
@@ -37,7 +38,8 @@ export const applyReviewedExtraction = pikkuSessionlessFunc({
   auth: false,
   input: ExtractionRequest,
   output: RequirementCheckpoint,
-  func: async ({ catalogSheets }, data) => acceptExtraction(catalogSheets, data),
+  func: async ({ catalogSheets, kysely }, data) =>
+    editApplication(kysely, data.jobId, () => acceptExtraction(catalogSheets, data)),
 })
 export const readDocumentAssessment = pikkuSessionlessFunc({
   description: 'Read the last requested assessment for this document.',
@@ -52,7 +54,7 @@ export const editDocumentCitation = pikkuSessionlessFunc({
   auth: false,
   input: CitationChange,
   output: AssessmentResponse,
-  func: async (_, data) => changeCitation(data),
+  func: async ({ kysely }, data) => editApplication(kysely, data.jobId, () => changeCitation(data)),
 })
 export const requestDocumentAssessment = pikkuSessionlessFunc({
   description: 'Queue one explicitly requested assessment of a saved draft.',
@@ -60,7 +62,7 @@ export const requestDocumentAssessment = pikkuSessionlessFunc({
   input: AssessmentInput,
   output: AssessmentResponse,
   func: async ({ kysely, logger }, data, { rpc }) => {
-    const saved = await requestAssessment(data)
+    const saved = await editApplication(kysely, data.jobId, () => requestAssessment(data))
     const ticket = { jobId: data.jobId, requestId: saved.review.revision }
     await enqueue(kysely, { ...ticket, kind: 'review', document: data.document })
     await rpc
@@ -74,7 +76,8 @@ export const finishDocumentAssessment = pikkuSessionlessFunc({
   auth: false,
   input: AssessmentResult,
   output: AssessmentResponse,
-  func: async (_, data) => completeAssessment(data),
+  func: async ({ kysely }, data) =>
+    editApplication(kysely, data.jobId, () => completeAssessment(data)),
 })
 export const listPendingAssessments = pikkuSessionlessFunc({
   description: 'List explicit document review requests awaiting Codex.',

@@ -16,10 +16,9 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { DataTable } from '@/components/DataTable'
 import { CopyButton } from '@/components/editor/BrowserRequest'
-import { useTracker, useChange, jobName, type Job } from '@/lib/tracker'
+import { isSubmitted as applied, useTracker, useChange, jobName, type Job } from '@/lib/tracker'
 import { asI18n, m } from '@/i18n/messages'
 import { cn } from '@project/blocks/lib/utils'
-const applied = (job: Job) => !!job.applied || /^applied$/i.test(job.status)
 const active = (job: Job) =>
   job.selected || job.done > 0 || job.pages > 0 || job.requests.length > 0 || !!job.message
 function Priority({ job }: { job: Job }) {
@@ -42,8 +41,7 @@ function Status({ job }: { job: Job }) {
   const edit = useChange()
   const choices = [
     ...new Set([
-      m.flow__new(),
-      m.flow__inReview(),
+      ...(applied(job) ? [] : [m.flow__new(), m.flow__inReview()]),
       m.flow__applied(),
       m.flow__interview(),
       m.flow__offer(),
@@ -61,23 +59,7 @@ function Status({ job }: { job: Job }) {
         disabled={edit.isPending}
         onChange={(event) => {
           const status = event.target.value
-          const date = new Date()
-          const day = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
-            .toISOString()
-            .slice(0, 10)
-          edit.mutate({
-            jobId: job.id,
-            version: job.version,
-            patch: {
-              status,
-              applied:
-                status === m.flow__applied()
-                  ? job.applied || day
-                  : status === m.flow__new()
-                    ? ''
-                    : job.applied,
-            },
-          })
+          edit.mutate({ jobId: job.id, version: job.version, patch: { status } })
         }}
       >
         {choices.map((c) => (

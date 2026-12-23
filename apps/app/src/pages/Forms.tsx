@@ -15,7 +15,7 @@ import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { desktop, usePendingEdit } from '@/lib/desktop'
-import { useJob, useChange, type Job } from '@/lib/tracker'
+import { isSubmitted, useJob, useChange, type Job } from '@/lib/tracker'
 import { FieldStatus, useCodexStatus } from '@/components/editor/CodexStatus'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Input } from '@project/blocks/ui/input'
@@ -77,6 +77,8 @@ function questionRowId(row: QuestionRow) {
 }
 
 function QuestionCatalog() {
+  const { jobs } = useJob()
+  const locked = useMemo(() => new Set(jobs.filter(isSubmitted).map((j) => j.id)), [jobs])
   const { data, isPending, isError, isFetching, refetch } = useQuery({
     queryKey: ['submission-questions'],
     queryFn: readQuestions,
@@ -84,7 +86,9 @@ function QuestionCatalog() {
   })
   const [picked, setPicked] = useState('')
   const detail = useRef<HTMLDivElement>(null)
-  const selected = data?.records.find((row) => questionRowId(row) === picked)
+  const selected = data?.records.find(
+    (row) => !locked.has(row.jobId) && questionRowId(row) === picked,
+  )
   const hasSelection = Boolean(selected)
   useEffect(() => {
     if (hasSelection) detail.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
@@ -118,9 +122,12 @@ function QuestionCatalog() {
         id: 'question',
         accessorFn: (row) => row.question,
         header: m.forms__question(),
-        cell: ({ row }) => (
-          <CatalogQuestion key={row.original.questionVersion} row={row.original} />
-        ),
+        cell: ({ row }) =>
+          locked.has(row.original.jobId) ? (
+            asI18n(row.original.observedQuestion)
+          ) : (
+            <CatalogQuestion key={row.original.questionVersion} row={row.original} />
+          ),
       },
       {
         id: 'answer',
@@ -138,6 +145,7 @@ function QuestionCatalog() {
                 type="button"
                 size="sm"
                 variant="ghost"
+                disabled={locked.has(row.jobId)}
                 onClick={() => setPicked(questionRowId(row))}
               >
                 {m.forms__editAnswer()}
@@ -152,7 +160,7 @@ function QuestionCatalog() {
         header: m.forms__answerState(),
       },
     ],
-    [],
+    [locked],
   )
 
   return (

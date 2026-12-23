@@ -1,3 +1,4 @@
+import { editApplication } from '../../job-applier/submission.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { readTracker } from '../../job-applier/tracker.js'
 import {
@@ -24,16 +25,14 @@ export const reviewJobRequirements = pikkuSessionlessFunc({
     if (
       source === 'tracker' &&
       !(await readTracker(kysely, catalogSheets)).jobs.some(
-        (j) => j.id === jobId && j.selected && j.archived,
+        (j) => j.id === jobId && !j.applied && j.selected && j.archived,
       )
     )
       throw new Error('Select an archived job in Tracker before starting.')
-    const result = await analyzeJobRequirements(
-      catalogSheets,
-      jobId,
-      requirementsModel,
-      undefined,
-      { selection: 'manual' },
+    const result = await editApplication(kysely, jobId, () =>
+      analyzeJobRequirements(catalogSheets, jobId, requirementsModel, undefined, {
+        selection: 'manual',
+      }),
     )
     return result
   },
@@ -52,7 +51,7 @@ export const listSelectedApplications = pikkuSessionlessFunc({
   output: SelectedJobsOutput,
   func: async ({ kysely, catalogSheets }) => ({
     jobs: (await readTracker(kysely, catalogSheets)).jobs
-      .filter((j) => j.selected && j.archived)
+      .filter((j) => !j.applied && j.selected && j.archived)
       .map(({ id, company, title }) => ({ id, company, title })),
   }),
 })
@@ -62,5 +61,6 @@ export const setRequirementPriority = pikkuSessionlessFunc({
   auth: false,
   input: RankRequirements,
   output: JobRequirements,
-  func: async ({ catalogSheets }, input) => rankRequirements(catalogSheets, input),
+  func: async ({ catalogSheets, kysely }, input) =>
+    editApplication(kysely, input.jobId, () => rankRequirements(catalogSheets, input)),
 })

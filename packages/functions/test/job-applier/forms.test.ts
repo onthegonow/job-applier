@@ -336,12 +336,42 @@ void test('maps approved residence without confusing citizenship, restores the m
   assert.equal((await capture('43', prompts)).duplicate, true)
   assert.ok(JSON.stringify(f.matrix[2][13]).includes(approved.answerId))
   assert.equal((await read())[0].suggestion?.requiresReview, true)
+  const occurrence = (await read())[0]
+  const link = {
+    jobId: '43',
+    formId: target.formId,
+    questionId: occurrence.questionId,
+    scope: 'job' as const,
+  }
+  const acceptance = await reviseSubmissionAnswer(
+    f.sheets,
+    { ...link, action: 'save', answer: 'Germany' },
+    f.paths,
+  )
+  const reused = await reviseSubmissionAnswer(
+    f.sheets,
+    { ...link, action: 'approve', expectedAnswerId: acceptance.answerId },
+    f.paths,
+  )
+  assert.equal(reused.answerId, approved.answerId)
+  assert.equal(reused.linkedQuestionId, original.questionId)
+  assert.equal(reused.formId, target.formId)
+  assert.deepEqual(JSON.parse(String(f.matrix[2][14] || '[]')), [])
+  const row = async () =>
+    (await listSubmissionQuestionTable(f.sheets, '43', f.paths)).find(
+      (r) => r.fieldId === occurrence.fieldId,
+    )!
+  assert.equal((await row()).answer?.state, 'approved')
+  assert.equal((await row()).observedQuestion, prompts[0].label)
+  assert.deepEqual((await row()).options, ['Germany', 'France'])
+
   await reviseSubmissionAnswer(
     f.sheets,
     { ...base, expectedAnswerId: approved.answerId, action: 'revoke' },
     f.paths,
   )
   assert.equal((await read())[0].suggestion, undefined)
+  assert.equal((await row()).answer, undefined)
 })
 
 void test('résumé-derived drafts suggest a saved fact on another form without approving a fill', async (t) => {

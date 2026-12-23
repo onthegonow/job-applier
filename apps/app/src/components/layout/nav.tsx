@@ -6,7 +6,7 @@ import { m } from '@/i18n/messages'
 import { cn } from '@project/blocks/lib/utils'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
-import { useChange, type Job, type Step } from '@/lib/tracker'
+import { isSubmitted, useChange, type Job, type Step } from '@/lib/tracker'
 export function useNavItems() {
   return [
     { step: 'resume', to: '/app/resume', label: m.nav__home(), Icon: FileText },
@@ -17,7 +17,7 @@ export function useNavItems() {
 }
 export function Steps({ job, documentBusy }: { job: Job; documentBusy: boolean }) {
   const { items: criteria, loading } = useRequirements(
-    job.completed.includes('resume') ? '' : job.id,
+    isSubmitted(job) || job.completed.includes('resume') ? '' : job.id,
   )
   const savingCitations = useIsMutating({ mutationKey: ['citations', job.id] }) > 0
   const path = useRouterState({ select: (s) => s.location.pathname })
@@ -55,6 +55,7 @@ export function Steps({ job, documentBusy }: { job: Job; documentBusy: boolean }
                 checked={checked && !inactive}
                 disabled={
                   inactive ||
+                  (step !== 'outreach' && isSubmitted(job)) ||
                   change.isPending ||
                   (!checked &&
                     ((step === 'resume' && (savingCitations || loading)) ||

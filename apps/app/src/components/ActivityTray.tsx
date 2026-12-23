@@ -146,7 +146,7 @@ function useEntries(data?: TrackerData, current?: Job) {
               <p className="text-sm text-muted-foreground">{asI18n(job.lastAction)}</p>
             )}
             <div className="flex flex-wrap items-center gap-1">
-              {ready && <ReviewAndSubmit jobId={job.id} />}
+              {ready && <ReviewAndSubmit job={job} />}
               {job.threadId && <ThreadLink id={job.threadId} />}
             </div>
           </>
@@ -188,7 +188,10 @@ export function ActivityTray({
     (warning ? m.activity__attention() : state === 'last' ? m.activity__title() : first.label)
   return (
     <>
-      <UploadHelp failure={failure} intro={intro && current?.id !== ready?.id} ready={ready} />
+      <UploadHelp
+        failure={failure}
+        intro={intro && !current?.applied && current?.id !== ready?.id}
+      />
       <Popover>
         <PopoverTrigger asChild>
           <Button

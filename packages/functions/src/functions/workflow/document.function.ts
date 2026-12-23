@@ -1,3 +1,4 @@
+import { editApplication } from '../../job-applier/submission.js'
 import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { DocumentContext, Written, Proposal } from '../../job-applier/outline.schemas.js'
@@ -29,7 +30,7 @@ export const reviewAndAmendDocument = pikkuSessionlessFunc({
       const plan = await resumeContext(services, data)
       if (plan.view.contextHash !== data.contextHash || plan.view.version !== data.version)
         return result
-      const saved = await adoptResume(plan, result)
+      const saved = await editApplication(kysely, data.id, () => adoptResume(plan, result))
       await indexPassages(kysely, data, result, saved.version)
       return { ...result, appliedVersion: saved.version }
     }
@@ -39,7 +40,9 @@ export const reviewAndAmendDocument = pikkuSessionlessFunc({
       readDraft(data.id, jobApplierPaths()).version !== data.version
     )
       return result
-    const saved = await adoptLetter(result, data.requirements)
+    const saved = await editApplication(kysely, data.id, () =>
+      adoptLetter(result, data.requirements),
+    )
     for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, data.id)) {
       await rpc
         .startWorkflow('refreshLetterPdf', pdf)

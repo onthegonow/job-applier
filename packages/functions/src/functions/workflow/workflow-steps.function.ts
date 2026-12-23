@@ -1,3 +1,4 @@
+import { editApplication } from '../../job-applier/submission.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 import { z } from 'zod'
 import { pikkuSessionlessFunc } from '#pikku/function'
@@ -39,12 +40,9 @@ export const prepareApplicationPacket = pikkuSessionlessFunc({
     'Prepare a local application packet from the selected archived posting and regional materials.',
   input: StartApplicationInput,
   output: ResumeCheckpoint,
-  func: async ({ catalogSheets }, { jobId, region }) => {
-    const packet = await prepareApplication(
-      jobId,
-      region,
-      undefined,
-      await permitsLetter(catalogSheets, jobId),
+  func: async ({ catalogSheets, kysely }, { jobId, region }) => {
+    const packet = await editApplication(kysely, jobId, async () =>
+      prepareApplication(jobId, region, undefined, await permitsLetter(catalogSheets, jobId)),
     )
     return { jobId, resumeSha256: packet.resumeSha256, letterVersion: packet.letterVersion }
   },

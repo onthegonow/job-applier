@@ -5,6 +5,8 @@ import { desktop } from './desktop'
 const read = () => desktop.post('/editor/tracker', {})
 export type TrackerData = Awaited<ReturnType<typeof read>>
 export type Job = TrackerData['jobs'][number]
+export const isSubmitted = (job: Pick<Job, 'applied' | 'status'>) =>
+  !!job.applied || job.status === 'Applied'
 export type Step = Job['completed'][number]
 export type RequestItem = Job['requests'][number]
 export const DocumentBusy = createContext<(busy: boolean) => void>(() => {})
@@ -16,6 +18,7 @@ export function useDocumentBusy(busy: boolean) {
   }, [busy, report])
 }
 export type Change = {
+  confirmSubmission?: true
   resumeCriteria?: { text: string; quote: string; group: 'core' | 'preferred' }[]
   jobId: string
   version: number

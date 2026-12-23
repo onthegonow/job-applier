@@ -23,6 +23,7 @@ export const JobState = z.object({
   completed: z.array(Step),
   status: z.string().max(120),
   applied: z.string().max(100),
+  submittedAt: z.string().optional(),
   selected: z.boolean(),
   notes: z.string().max(8000),
   lead: z.string().max(200),
@@ -86,8 +87,9 @@ export const TrackerChange = z.object({
   jobId: JobId,
   version: z.number().int().min(0),
   resumeCriteria: z.array(Criterion).max(200).optional(),
+  confirmSubmission: z.literal(true).optional(),
   verification: FillVerification.optional(),
-  patch: JobState.omit({ requests: true, lastAction: true, verifiedPages: true })
+  patch: JobState.omit({ submittedAt: true, requests: true, lastAction: true, verifiedPages: true })
     .partial()
     .optional(),
   request: Kind.optional(),
@@ -118,3 +120,32 @@ export const BrowserWork = z.object({
 export const JobBoardDirectory = z.object({
   boards: z.array(z.object({ id: z.string(), cells: z.array(z.string()), url: z.string() })),
 })
+
+export const SubmissionSnapshot = z.object({
+  region: z.enum(['us', 'eu']),
+  resume: z.string(),
+  resumeHash: z.string().optional(),
+  letter: z.string(),
+  letterVersion: z.string(),
+  pages: z.array(
+    z.object({
+      formId: FormId,
+      url: z.string(),
+      fields: z.array(
+        z.object({
+          fieldId: FormId,
+          questionId: FormId,
+          label: z.string(),
+          context: z.string(),
+          required: z.boolean(),
+          kind: z.string(),
+          options: z.array(z.string()),
+          verified: z.boolean(),
+          answerId: FormId.optional(),
+          answer: EditableAnswer.optional(),
+        }),
+      ),
+    }),
+  ),
+})
+export const SubmissionView = z.object({ snapshot: SubmissionSnapshot.nullable() })

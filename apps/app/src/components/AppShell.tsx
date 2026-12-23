@@ -1,3 +1,4 @@
+import { SubmittedView } from './SubmittedView'
 import { PendingEdits } from './PendingEdits'
 import { useState } from 'react'
 import { ActivityTray } from './ActivityTray'
@@ -7,7 +8,7 @@ import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-route
 import { BriefcaseBusiness, ChartPie, Table2, Workflow } from 'lucide-react'
 import { m } from '@/i18n/messages'
 import { Steps } from './layout/nav'
-import { DocumentBusy, useJob, useTracker, jobName } from '@/lib/tracker'
+import { isSubmitted, DocumentBusy, useJob, useTracker, jobName } from '@/lib/tracker'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Button } from '@project/blocks/ui/button'
 
@@ -124,6 +125,10 @@ export function AppShell() {
               <Button asChild variant="link">
                 <Link to="/app">{m.nav__tracker()}</Link>
               </Button>
+            ) : current &&
+              isSubmitted(current) &&
+              ['/app/resume', '/app/letters', '/app/forms'].includes(path) ? (
+              <SubmittedView job={current} path={path} />
             ) : (
               <DocumentBusy.Provider value={setDocumentBusy}>
                 <Outlet />

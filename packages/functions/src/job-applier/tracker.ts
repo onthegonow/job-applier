@@ -1,3 +1,4 @@
+import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
 import { enqueue, stopRun } from './codex-queue.js'
 import { resumeEvidence, saveResumeEvidence } from './resume-evidence.js'
@@ -239,7 +240,7 @@ export async function readTracker(
       state.selected,
     ].map((c) => String(c ?? ''))
     const fields = questions.filter((q) => q.jobId === id)
-    for (const receipt of state.verifiedPages ?? []) {
+    for (const receipt of isSubmitted(state) ? [] : (state.verifiedPages ?? [])) {
       const confirmed = receipt.fields.filter(({ fieldId, answerId }) =>
         fields.some(
           (f) =>
@@ -280,7 +281,7 @@ export async function readTracker(
       application: validLink(target.application) || validLink(fields[0]?.formUrl),
       cover,
       letterPdf:
-        cover === 'allowed' && state.completed.includes('letter')
+        !isSubmitted(state) && cover === 'allowed' && state.completed.includes('letter')
           ? letterPdfStatus(id, paths)
           : undefined,
       pages: new Set(fields.map((f) => f.formId)).size,
@@ -301,7 +302,11 @@ export function verifiedAnswers(fields: Questions, formId: string, ids: string[]
   const selected = fields.filter(
     (f) => f.formId === formId && f.answer && ids.includes(f.answer.answerId),
   )
-  if (!ids.length || selected.length !== ids.length || new Set(ids).size !== ids.length)
+  if (
+    !ids.length ||
+    JSON.stringify(selected.map((f) => f.answer!.answerId).sort()) !==
+      JSON.stringify([...ids].sort())
+  )
     throw new ConflictError('The selected answers have changed. Recheck the form.')
   return selected.map((f) => {
     const a = f.answer
@@ -333,11 +338,61 @@ export async function updateTracker(
   paths = jobApplierPaths(),
   fromWorker = false,
 ) {
+  if (change.confirmSubmission || change.patch?.status === 'Applied' || change.patch?.applied)
+    return applicationWrite(
+      change.jobId,
+      () => commitTracker(db, store, change, paths, fromWorker),
+      paths,
+    )
+  return commitTracker(db, store, change, paths, fromWorker)
+}
+async function commitTracker(
+  db: DBConnection,
+  store: GoogleSheetsGateway,
+  change: z.infer<typeof TrackerChange>,
+  paths: ReturnType<typeof jobApplierPaths>,
+  fromWorker: boolean,
+) {
   const current = (await readTracker(db, store, paths)).jobs.find((j) => j.id === change.jobId)
   if (!current || current.version !== change.version)
     throw new ConflictError('The tracker changed. Refresh and retry.')
   const next = JobState.parse({ ...current, ...change.patch })
   next.completed = [...new Set(next.completed)]
+  if (isSubmitted(current)) {
+    if (
+      change.confirmSubmission ||
+      change.verification ||
+      (change.request && change.request !== 'lead') ||
+      next.applied !== current.applied ||
+      (change.patch?.status &&
+        ['New', 'Preparing', 'In review', 'In Review'].includes(next.status)) ||
+      (['resume', 'form', 'letter'] as const).some(
+        (step) => current.completed.includes(step) !== next.completed.includes(step),
+      )
+    )
+      throw new ConflictError('Submitted applications cannot be reopened.')
+  }
+  const submitting =
+    !isSubmitted(current) &&
+    (!!change.confirmSubmission || next.status === 'Applied' || !!next.applied)
+  if (submitting) {
+    if (
+      change.request ||
+      change.finish ||
+      change.verification ||
+      current.requests.some((r) => r.kind !== 'lead')
+    )
+      throw new ConflictError('Finish or cancel the active browser request first.')
+    if (change.confirmSubmission && !/^Ready to submit/i.test(current.lastAction))
+      throw new ConflictError('Recheck the application before recording it.')
+    const now = new Date()
+    next.status = 'Applied'
+    next.submittedAt = now.toISOString()
+    next.applied = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
+      .toISOString()
+      .slice(0, 10)
+    next.lastAction = 'Submitted · ' + next.applied
+  }
   if (change.patch?.completed?.includes('letter') && current.cover !== 'allowed')
     throw new Error('No cover letter field found.')
   if (
@@ -436,8 +491,7 @@ export async function updateTracker(
     })
     next.lastAction = ''
   }
-  if (next.status === 'Applied' && !next.applied)
-    next.applied = new Date().toISOString().slice(0, 10)
+  const snapshot = submitting ? await snapshotSubmission(store, current, paths) : undefined
 
   const version = change.version + 1,
     dataJson = JSON.stringify(next)
@@ -448,7 +502,6 @@ export async function updateTracker(
       ? await resumeEvidence(store, paths, current.id, version, change.resumeCriteria)
       : []
   const ticket = await db.transaction().execute(async (tx) => {
-    const submitted = !current.applied && !!next.applied && next.status === 'Applied'
     const written = await tx
       .updateTable('jobApplierApplications')
       .set({ version, dataJson })
@@ -457,6 +510,23 @@ export async function updateTracker(
       .returning('version')
       .executeTakeFirst()
     if (!written) throw new ConflictError('A newer tracker change was saved.')
+    if (snapshot) {
+      await tx
+        .insertInto('jobApplierSubmissions')
+        .values({
+          jobId: current.id,
+          submittedAt: next.submittedAt!,
+          snapshotJson: JSON.stringify(snapshot),
+        })
+        .execute()
+      await tx
+        .updateTable('jobApplierCodexRuns')
+        .set({ state: 'cancelled', updatedAt: Date.now() })
+        .where('jobId', '=', current.id)
+        .where('kind', '!=', 'lead')
+        .where('state', 'in', ['running', 'queued', 'blocked'])
+        .execute()
+    }
     await saveResumeEvidence(tx, evidence)
     if (change.finish && !fromWorker) await stopRun(tx, change.finish.token)
     if (change.request) {
@@ -465,7 +535,7 @@ export async function updateTracker(
       const request = next.requests.at(-1)!
       await enqueue(tx, { jobId: current.id, requestId: request.token, kind: request.kind })
     }
-    return submitted ? queueCompany(tx, row) : undefined
+    return submitting ? queueCompany(tx, row) : undefined
   })
   const action = change.request
     ? { jobId: current.id, requestId: next.requests.at(-1)!.token }
@@ -482,6 +552,7 @@ export async function browserWork(
   const job = (await readTracker(db, store, paths)).jobs.find((j) => j.id === input.jobId)
   const request = job?.requests.find((r) => r.token === input.token)
   if (!job || !request) throw new ConflictError('Browser request is no longer pending.')
+  if (request.kind !== 'lead' && isSubmitted(job)) throw new ConflictError('Application submitted.')
   const answers =
     request.kind === 'fill' && request.formId
       ? verifiedAnswers(

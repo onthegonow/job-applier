@@ -1,9 +1,11 @@
+import { readSubmission } from '../../job-applier/submission.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
 import { trackerActivity } from '../../job-applier/activity.js'
 import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   TrackerInput,
+  SubmissionView,
   FocusApplicationInput,
   FocusApplicationResult,
   JobBoardDirectory,
@@ -85,4 +87,14 @@ export const getJobBoards = pikkuSessionlessFunc({
   input: TrackerInput,
   output: JobBoardDirectory,
   func: async ({ kysely }) => readJobBoards(kysely),
+})
+
+export const readSubmittedApplication = pikkuSessionlessFunc({
+  description: 'Read the immutable application saved when the applicant confirmed submission.',
+  auth: false,
+  readonly: true,
+  input: FocusApplicationInput,
+  output: SubmissionView,
+  func: async ({ kysely, catalogSheets }, { jobId }) =>
+    readSubmission(kysely, catalogSheets, jobId),
 })

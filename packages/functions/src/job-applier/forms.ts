@@ -75,6 +75,9 @@ type Occurrence = {
   required: boolean
   capturedAt: string
   observedLabel?: string
+  observedOptions?: string[]
+  observedContext?: string
+  binding?: { state: 'draft' | 'approved'; changedAt: string; sourceId: string }
   match?: { questionId: string; answerId: string; targetVersion: string }
 }
 type Question = {
@@ -424,10 +427,20 @@ export async function captureSubmissionForm(
       matchedQuestionId: field.matchedQuestionId,
     }
   })
-  const formId = hash([url, fields.map((field) => [field.id, field.required])])
-  const file = archiveRelative(formId)
+  const baseId = hash([url, fields.map((field) => [field.id, field.required])])
   return lockedApplication(join(paths.local, 'submission-forms'), async () => {
     const all = await questions(sheets)
+    const prior = formEntries(all, data.jobId, baseId)
+    const variant = prior.some(
+      ({ q, entry }, i) =>
+        fields[i]?.label !== (entry.observedLabel ?? q.label) ||
+        fields[i]?.context !== (entry.observedContext ?? q.context) ||
+        JSON.stringify(fields[i]?.options) !== JSON.stringify(entry.observedOptions ?? q.options),
+    )
+    const formId = variant
+      ? hash([baseId, fields.map((f) => [f.label, f.context, f.options])])
+      : baseId
+    const file = archiveRelative(formId)
     const sources = answerSources(all)
     const byId = new Map(all.map((q) => [q.id, q]))
     const aliases = new Map(
@@ -484,6 +497,8 @@ export async function captureSubmissionForm(
           required: field.required,
           capturedAt: now,
           observedLabel: field.label,
+          observedContext: field.context,
+          observedOptions: field.options,
         })
       }
       q.seen = now
@@ -632,10 +647,40 @@ function matchSource(sources: Sources, target: Question, proposed?: string) {
   if (!compatible(target, revision)) return
   return { questionId: q.id, answerId: revision.answerId, targetVersion: target.version }
 }
+// One immutable approved source. Each occurrence records only its own acceptance.
+function boundAnswer(q: Question, entry: Occurrence, sources: Sources): Revision | undefined {
+  const binding = entry.binding
+  const link = entry.match
+  if (!binding || !link || link.targetVersion !== q.version || binding.sourceId !== link.answerId)
+    return
+  const source = sources.find(
+    (s) => s.q.id === link.questionId && s.revision.answerId === link.answerId,
+  )
+  if (!source || source.revision.state !== 'approved') return
+  const answer = compatible({ ...q, options: entry.observedOptions ?? q.options }, source.revision)
+  if (!answer) return
+  return {
+    questionId: q.id,
+    questionVersion: q.version,
+    questionText: entry.observedLabel ?? q.label,
+    answerId: link.answerId,
+    linkedQuestionId: link.questionId,
+    scope: 'job',
+    sourceJobId: entry.jobId,
+    formId: entry.formId,
+    state: binding.state,
+    changedAt: binding.changedAt,
+    revision: source.revision.revision,
+    answer,
+  }
+}
 function suggestion(q: Question, entry: Occurrence, sources: Sources) {
   if (['blocked', 'sensitive'].includes(q.level)) return undefined
-  const local = currentAnswer(q, 'job', entry.jobId)
-  const mapping = entry.match
+  const local = entry.binding
+    ? boundAnswer(q, entry, sources)
+    : currentAnswer(q, 'job', entry.jobId)
+  if (entry.binding && !local) return
+  const mapping = entry.match ?? matchSource(sources, q)
   const source =
     mapping?.targetVersion === q.version
       ? sources.find(
@@ -649,7 +694,7 @@ function suggestion(q: Question, entry: Occurrence, sources: Sources) {
       !(match.state === 'draft' && match.resumeSource && match === source?.revision))
   )
     return
-  const answer = compatible(q, match)
+  const answer = compatible({ ...q, options: entry.observedOptions ?? q.options }, match)
   if (!answer) return
   const linked = match === source?.revision
   return {
@@ -682,8 +727,9 @@ export async function getSubmissionForm(
     kind: q.kind,
     classification: q.level,
     required: entry.required,
-    context: q.context,
-    options: q.options,
+    context: entry.observedContext ?? q.context,
+    options: entry.observedOptions ?? q.options,
+    observedLabel: entry.observedLabel ?? q.label,
     acceptsLetter: isCoverLetterField({
       kind: q.kind,
       observedQuestion: entry.observedLabel ?? q.label,
@@ -711,9 +757,10 @@ export async function listAnswerHistory(
   questionId: string,
 ) {
   const all = await questions(sheets)
-  const target = formEntries(all, jobId, formId).find(({ q }) => q.id === questionId)?.q
-  if (!target) throw new NotFoundError('Question is absent from this form.')
-  return target.history
+  const occurrence = formEntries(all, jobId, formId).find(({ q }) => q.id === questionId)
+  if (!occurrence) throw new NotFoundError('Question is absent from this form.')
+  const linked = boundAnswer(occurrence.q, occurrence.entry, answerSources(all))
+  return [...occurrence.q.history, ...(linked ? [linked] : [])]
     .filter(
       (row) =>
         row.questionId === questionId && (row.scope === 'global' || row.sourceJobId === jobId),
@@ -728,8 +775,12 @@ export async function reviseSubmissionAnswer(
 ): Promise<Revision> {
   return lockedApplication(join(paths.local, 'submission-forms'), async () => {
     const all = await questions(sheets)
-    const q = formEntries(all, data.jobId, data.formId).find(({ q }) => q.id === data.questionId)?.q
-    if (!q) throw new NotFoundError('Question is absent from this form.')
+    const occurrence = formEntries(all, data.jobId, data.formId).find(
+      ({ q }) => q.id === data.questionId,
+    )
+    if (!occurrence) throw new NotFoundError('Question is absent from this form.')
+    const { q, entry } = occurrence
+    const sources = answerSources(all)
     if (q.level === 'blocked' || q.level === 'sensitive')
       throw new Error('Handle this field in the employer form. Its answer is private.')
     if (data.resumeSource) {
@@ -760,7 +811,10 @@ export async function reviseSubmissionAnswer(
       )
     }
     const previous = latest(q.history, q.id, data.scope, data.jobId)
-    const last = currentAnswer(q, data.scope, data.jobId)
+    const last =
+      data.scope === 'job' && entry.binding
+        ? boundAnswer(q, entry, sources)
+        : currentAnswer(q, data.scope, data.jobId)
     if (data.expectedAnswerId !== last?.answerId)
       throw new ConflictError('Answer changed. Refresh its history before editing.')
     const state =
@@ -786,6 +840,34 @@ export async function reviseSubmissionAnswer(
     }
     if (last?.state === state && JSON.stringify(last.answer) === JSON.stringify(answer)) return last
 
+    if (data.scope === 'job') {
+      const mapping = entry.match ?? matchSource(sources, q)
+      const source = sources.find(
+        (s) => s.q.id === mapping?.questionId && s.revision.answerId === mapping.answerId,
+      )
+      if (
+        state !== 'revoked' &&
+        !data.resumeSource &&
+        mapping?.targetVersion === q.version &&
+        source?.revision.state === 'approved' &&
+        !(
+          source.q.id === q.id &&
+          source.revision.scope === 'job' &&
+          source.revision.sourceJobId === data.jobId
+        ) &&
+        JSON.stringify(
+          compatible({ ...q, options: entry.observedOptions ?? q.options }, source.revision),
+        ) === JSON.stringify(answer)
+      ) {
+        entry.match = mapping
+        entry.binding = { state, sourceId: mapping.answerId, changedAt: new Date().toISOString() }
+        const linked = boundAnswer(q, entry, sources)
+        if (!linked) throw new ConflictError('The source answer changed.')
+        await sheets.write([questionUpdate(q)])
+        return linked
+      }
+      delete entry.binding
+    }
     const revision = (previous?.revision ?? 0) + 1
     const answerId = hash([
       q.id,
@@ -841,14 +923,16 @@ export async function listSubmissionQuestionTable(
   jobs: Record<string, { title: string; company: string }> = loadCatalog(paths),
 ): Promise<z.infer<typeof QuestionTableRow>[]> {
   const all = await questions(sheets)
+  const sources = answerSources(all)
   return all
     .flatMap((q) =>
       q.occurrences
         .filter((entry) => !jobId || entry.jobId === jobId)
         .map((entry) => {
           const job = jobs[entry.jobId]
-          const latestAnswer =
-            currentAnswer(q, 'job', entry.jobId) ?? currentAnswer(q, 'global', entry.jobId)
+          const latestAnswer = entry.binding
+            ? boundAnswer(q, entry, sources)
+            : (currentAnswer(q, 'job', entry.jobId) ?? currentAnswer(q, 'global', entry.jobId))
           const answer =
             latestAnswer &&
             !['blocked', 'sensitive'].includes(q.level) &&
@@ -868,9 +952,9 @@ export async function listSubmissionQuestionTable(
             formUrl: q.urls[q.forms.indexOf(entry.formId)] ?? '',
             kind: q.kind,
             classification: q.level,
-            context: q.context,
+            context: entry.observedContext ?? q.context,
             required: entry.required,
-            options: q.options,
+            options: entry.observedOptions ?? q.options,
             answer,
           }
         }),
@@ -957,4 +1041,10 @@ export async function editSubmissionQuestion(
     await sheets.write([questionUpdate(q)])
     return { questionId: q.id, questionVersion: q.version, question: q.label, invalidatedAnswers }
   })
+}
+
+// Resolve only IDs chosen by a stored submission, never the latest value of a shared question.
+export async function historicalAnswers(store: GoogleSheetsGateway) {
+  const all = await questions(store)
+  return new Map(all.flatMap((q) => q.history.map((r) => [r.answerId, r.answer] as const)))
 }

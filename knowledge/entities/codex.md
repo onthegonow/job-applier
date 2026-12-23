@@ -1,7 +1,7 @@
 ---
 type: entity
 title: Job Applier Codex actions
-resource: func:focusApplication, func:runCodexTurn, func:getCodexStatus, func:recoverCodexTurns, func:dispatchCodex, workflow:dispatchCodex
+resource: func:readSubmittedApplication, func:focusApplication, func:runCodexTurn, func:getCodexStatus, func:recoverCodexTurns, func:dispatchCodex, workflow:dispatchCodex
 ---
 
 # Job Applier Codex actions
@@ -18,7 +18,10 @@ An active browser request authorizes browser access for that task. Use available
 - When the user selects Save and fill out, check the exact live page and approved answer revisions again before entering answers. Give the agent one field at a time, including checked PDFs and the required recruitment privacy acknowledgment. Persist only the field number, status, attempt count, timestamp and issue category. Warn after 30 seconds without activity and ask the same turn to diagnose. Recheck before retrying and stop after three attempts per field. Report readiness only when all assignments and required fields are verified, validation passes and Next or Submit is visible. Never advance, submit or send outreach.
 - When the user requests an assessment, score the requested document revision using all requirements and verify the cited passages before saving.
 - When Brave reports that the extension lacks access to file URLs, show the setup instructions and documentation link again. Continue with unrelated fields. Never count an incomplete upload as ready.
-- When a user switches screens, the pinned activity tray keeps pending jobs and their progress visible. A verified final page adds a single Review and submit action. The action stays after the toast closes. Show in browser focuses a matching open macOS tab without reloading or submitting it.
+- When a user switches screens, the pinned activity tray keeps pending jobs and their progress visible. A verified final page adds a single Review and submit action. The tray alone displays this action. Show in browser focuses a matching open macOS tab without reloading or submitting it.
+
+- When the user confirms an external submission in the tray, record the local date and timestamp once, preserve the saved documents and original questions with answer revision IDs, and lock steps 1–3. Outreach stays editable. Confirmation never submits to the employer.
+- When a user accepts an unchanged reusable answer, store its revision ID on the original form field. Editing a job-specific answer leaves other applications unchanged.
 
 ## Local form fixture
 

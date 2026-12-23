@@ -1,3 +1,4 @@
+import { editApplication } from '../../job-applier/submission.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   captureSubmissionForm,
@@ -32,7 +33,8 @@ export const captureLocalSubmissionForm = pikkuSessionlessFunc({
     'Archive a redacted application form and deduplicate its questions in the local catalog.',
   input: CaptureInput,
   output: CaptureOutput,
-  func: async ({ catalogSheets }, data) => captureSubmissionForm(catalogSheets, data),
+  func: async ({ catalogSheets, kysely }, data) =>
+    editApplication(kysely, data.jobId, () => captureSubmissionForm(catalogSheets, data)),
 })
 
 export const listLocalSubmissionForms = pikkuSessionlessFunc({
@@ -56,7 +58,8 @@ export const editLocalSubmissionAnswer = pikkuSessionlessFunc({
   description: 'Save, approve or revoke an exact answer revision in the tracker.',
   input: AnswerInput,
   output: AnswerRevision,
-  func: async ({ catalogSheets }, data) => reviseSubmissionAnswer(catalogSheets, data),
+  func: async ({ catalogSheets, kysely }, data) =>
+    editApplication(kysely, data.jobId, () => reviseSubmissionAnswer(catalogSheets, data)),
 })
 
 export const listLocalSubmissionAnswerHistory = pikkuSessionlessFunc({
@@ -81,7 +84,7 @@ export const captureLocalSubmissionFormFromStdin = pikkuSessionlessFunc({
     'Read redacted form fields from standard input and capture them for the tracked job.',
   input: FormListInput,
   output: CaptureOutput,
-  func: async ({ catalogSheets }, { jobId }) => {
+  func: async ({ catalogSheets, kysely }, { jobId }) => {
     process.stdin.setEncoding('utf8')
     let input = ''
     for await (const part of process.stdin) {
@@ -89,7 +92,7 @@ export const captureLocalSubmissionFormFromStdin = pikkuSessionlessFunc({
       if (input.length > 250_000) throw new Error('The form capture exceeds 250,000 characters.')
     }
     const data = CaptureInput.parse({ jobId, capture: JSON.parse(input) })
-    return captureSubmissionForm(catalogSheets, data)
+    return editApplication(kysely, jobId, () => captureSubmissionForm(catalogSheets, data))
   },
 })
 

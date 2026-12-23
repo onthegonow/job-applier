@@ -7,9 +7,10 @@ type Db = SingletonServices['kysely']
 export async function completedLetters(db: Db, id?: string) {
   let query = db.selectFrom('jobApplierApplications').select(['jobId', 'dataJson'])
   if (id) query = query.where('jobId', '=', id)
-  return (await query.execute()).filter((row) =>
-    JobState.parse(JSON.parse(row.dataJson)).completed.includes('letter'),
-  )
+  return (await query.execute()).filter((row) => {
+    const job = JobState.parse(JSON.parse(row.dataJson))
+    return !job.applied && job.status !== 'Applied' && job.completed.includes('letter')
+  })
 }
 
 // The checked step is the durable intent. Reconcile it against the actual file

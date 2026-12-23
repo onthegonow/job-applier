@@ -1,3 +1,4 @@
+import { editApplication } from '../../job-applier/submission.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
@@ -29,8 +30,10 @@ export const inspectApplicationPreparation = pikkuSessionlessFunc({
   description: 'Prepare a local application packet for inspection.',
   input: PrepareInput,
   output: ApplicationReviewOutput,
-  func: async ({ catalogSheets }, { id, region }) =>
-    prepareApplication(id, region, undefined, await permitsLetter(catalogSheets, id)),
+  func: async ({ catalogSheets, kysely }, { id, region }) =>
+    editApplication(kysely, id, async () =>
+      prepareApplication(id, region, undefined, await permitsLetter(catalogSheets, id)),
+    ),
 })
 
 export const checkLocalApplication = pikkuSessionlessFunc({
@@ -54,8 +57,8 @@ export const recordLocalAttempt = pikkuSessionlessFunc({
   description: 'Record a pending local application attempt for a reviewed PDF hash.',
   input: AttemptInput,
   output: AttemptOutput,
-  func: async (_, { id, approvedHash }) => ({
-    result: await logApplicationAttempt(id, approvedHash),
+  func: async ({ kysely }, { id, approvedHash }) => ({
+    result: await editApplication(kysely, id, () => logApplicationAttempt(id, approvedHash)),
   }),
 })
 
