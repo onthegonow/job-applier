@@ -1,7 +1,8 @@
 import { createEditHistory, historyShortcut } from '@/lib/edit-history'
 import { HistoryButtons } from '@/components/editor/HistoryButtons'
 import { useNavigate } from '@tanstack/react-router'
-import { usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
+import { opposite } from '@/lib/comparison'
+import { usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { AttributionProvider, useAttribution } from '@/components/editor/Attribution'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useJob } from '@/lib/tracker'
@@ -54,12 +55,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const marking = attribution.active?.kind === 'letter'
   const inspecting = attribution.preview?.kind === 'letter'
   const { paneKey } = attribution
-  const [layout, setLayout] = usePaneChoice<ComparisonMode>(paneKey + ':layout', 'both', [
-    'both',
-    'left',
-    'right',
-  ])
   const [swapped, swap] = usePaneOpen(paneKey + ':swapped', false)
+  const postingSide = swapped ? 'right' : 'left'
+  const documentSide = opposite(postingSide)
+  const [layout, setLayout] = useState<ComparisonMode>(documentSide)
+  const panes = visibleSides(layout)
   const { archive, items, fromSheet } = useRequirements(id)
   const [region, choose] = useState(initial as Region | '')
   const first = useQuery({
@@ -85,8 +85,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const showingPreview = !marking && !inspecting && mode === 'preview'
   const image = useQuery({
     queryKey: ['letter-preview', id, draft?.version],
-    enabled:
-      !!draft && showingPreview && (layout === 'both' || layout === (swapped ? 'left' : 'right')),
+    enabled: !!draft && showingPreview && panes.includes(documentSide),
     queryFn: () =>
       desktop.post('/editor/printCoverLetter', { action: 'preview', id, version: draft!.version }),
     retry: false,
@@ -255,12 +254,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     toggle(false)
     view('citation')
   }
-  const postingSide = swapped ? 'right' : 'left'
-  const panes = visibleSides(layout)
   return (
     <Comparison
       busy={disabled}
-      hasJob
+      showingPosting={panes.includes(postingSide)}
+      togglePosting={() => setLayout(panes.includes(postingSide) ? documentSide : 'both')}
       mode={layout}
       onMode={setLayout}
       onSwap={() => swap(!swapped)}
@@ -327,7 +325,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
             <CoveragePanel
               kind="letter"
               onBegin={() => {
-                if (layout === postingSide) setLayout(postingSide === 'left' ? 'right' : 'left')
+                if (layout === postingSide) setLayout(documentSide)
                 focus(0)
               }}
               rows={rows}

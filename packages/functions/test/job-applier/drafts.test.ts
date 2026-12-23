@@ -77,12 +77,12 @@ void test('job drafts fork only after a changed save, stay tied to one job and r
   assert.deepEqual(comparison(undefined, root, '42'), {
     left: 'posting',
     right: 'eu',
-    mode: 'both',
+    mode: 'right',
   })
   assert.deepEqual(comparison(undefined, root, '43'), {
     left: 'posting',
     right: 'us',
-    mode: 'both',
+    mode: 'right',
   })
   const read = (id: string) => resume('eu', undefined, root, id)
   assert.equal((await read('42')).branched, false)

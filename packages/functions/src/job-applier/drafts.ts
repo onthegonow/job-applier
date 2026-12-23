@@ -45,7 +45,7 @@ export function comparison(next?: Pair, root = jobApplierPaths().root, jobId?: s
     ? {
         left: 'posting',
         right: defaultRegion(loadJob(jobId, jobApplierPaths(root))) === 'EU' ? 'eu' : 'us',
-        mode: 'both',
+        mode: 'right',
       }
     : { left: 'us', right: 'eu', mode: 'both' }
   const valid = (key: DraftName) =>

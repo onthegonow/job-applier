@@ -13,15 +13,17 @@ import { NativeSelect } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
 import { SheetReview } from './SheetReview'
 import type { useRequirements } from './Requirements'
+import type { ComparisonMode } from '@/lib/comparison'
 
-export type ComparisonMode = 'both' | 'left' | 'right'
+export type { ComparisonMode } from '@/lib/comparison'
 export function visibleSides(mode: ComparisonMode) {
   return (['left', 'right'] as const).filter((side) => mode === 'both' || mode === side)
 }
 
 export function Comparison({
   actions,
-  hasJob,
+  showingPosting,
+  togglePosting,
   busy,
   mode,
   onMode,
@@ -30,7 +32,8 @@ export function Comparison({
   children,
 }: {
   actions?: ReactNode
-  hasJob: boolean
+  showingPosting: boolean
+  togglePosting?: () => void
   busy: boolean
   mode: ComparisonMode
   onMode: (mode: ComparisonMode) => void
@@ -38,6 +41,7 @@ export function Comparison({
   coverage?: ReactNode
   children: ReactNode
 }) {
+  const { job } = useJob()
   const { select, paneKey } = useAttribution()
   const [position, setPosition] = usePaneChoice(
     paneKey + ':position',
@@ -50,7 +54,23 @@ export function Comparison({
       className="mx-auto flex max-w-screen-2xl flex-col gap-2 pt-2 md:h-full"
     >
       <div className="comparison-bar relative flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2 has-[[data-review-toggle=shared]]:pe-12">
-        <div className="comparison-coverage contents">{coverage}</div>
+        <div className="comparison-coverage contents">
+          {coverage}
+          {job && togglePosting && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                aria-expanded={showingPosting}
+                disabled={busy}
+                onClick={togglePosting}
+              >
+                {showingPosting ? m.job__hideDescription() : m.job__showDescription()}
+              </Button>
+              <ListingLink job={job} />
+            </div>
+          )}
+        </div>
         <div className="comparison-tools contents">
           <div
             role="group"
@@ -77,7 +97,7 @@ export function Comparison({
               )
             })}
           </div>
-          {hasJob && <SheetReview paneKey={paneKey} />}
+          {job && <SheetReview paneKey={paneKey} />}
           <div className="flex items-center gap-1">
             <Button
               size="icon-sm"
@@ -182,7 +202,6 @@ export function PostingPane({
       toolbar={
         <>
           {picker ?? <h2 className="text-sm font-semibold">{m.job__description()}</h2>}
-          {job && <ListingLink job={job} />}
           {quote && quote === missing && (
             <span role="status" className="text-xs text-muted-foreground">
               {m.job__sourceMissing()}

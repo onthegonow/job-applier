@@ -1,3 +1,4 @@
+import { initialMode, postingSide, withPosting } from '@/lib/comparison'
 import { usePaneScroll } from '@/lib/pane'
 import {
   AttributionProvider,
@@ -51,7 +52,9 @@ function Editor({ id, company }: { id: string; company: string }) {
     refetchOnWindowFocus: false,
   })
   const [selection, set] = useState<Pair>()
-  const pair = selection ?? data
+  const [previewPosting, setPreviewPosting] = useState(false)
+  const savedPair = selection ?? (data && { ...data, mode: initialMode(data) })
+  const pair = savedPair && (previewPosting ? withPosting(savedPair) : savedPair)
   const options = new Map<Pair['left'], string>()
   if (id) options.set('posting', m.job__description())
   for (const r of ['us', 'eu'] as const) {
@@ -84,6 +87,7 @@ function Editor({ id, company }: { id: string; company: string }) {
     )
   function select(next: Pair) {
     const view = { left: next.left, right: next.right, mode: next.mode }
+    setPreviewPosting(false)
     set(view)
     setPending(true)
     setFailed(false)
@@ -97,10 +101,20 @@ function Editor({ id, company }: { id: string; company: string }) {
   }
   const swap = () => select({ ...pair, left: pair.right, right: pair.left })
   const sides = visibleSides(pair.mode)
+  const posting = postingSide(pair)
+  const showingPosting = !!posting && sides.includes(posting)
+  const togglePosting = () => {
+    if (showingPosting && !previewPosting) {
+      set({ ...pair, mode: initialMode(pair) })
+    } else {
+      setPreviewPosting(!previewPosting)
+    }
+  }
   const drafts = sides.map((side) => pair[side]).filter((key) => key !== 'posting')
   return (
     <Comparison
-      hasJob={!!id}
+      showingPosting={showingPosting}
+      togglePosting={id ? togglePosting : undefined}
       busy={busy}
       mode={pair.mode}
       actions={failed && <span role="alert">{m.job__failure()}</span>}
@@ -113,7 +127,9 @@ function Editor({ id, company }: { id: string; company: string }) {
           drafts.length > 0 && (
             <div
               className={
-                drafts.length === 2 ? 'grid min-w-0 basis-full gap-3 md:grid-cols-2' : 'contents'
+                drafts.length === 2
+                  ? 'order-last grid min-w-0 basis-full gap-3 md:grid-cols-2'
+                  : 'contents'
               }
             >
               {drafts.map((key) => (

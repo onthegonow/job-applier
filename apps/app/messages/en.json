@@ -97,6 +97,8 @@
   "job__export": "Export PDF",
   "job__regenerate": "Regenerate",
   "job__replace": "Replace this letter with a new draft? Your current text stays in local history.",
+  "job__showDescription": "Show job description",
+  "job__hideDescription": "Hide job description",
   "job__description": "Job description",
   "job__letter": "Cover letter",
   "job__source": "LinkedIn · Saved {date}",
