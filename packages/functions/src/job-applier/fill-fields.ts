@@ -7,7 +7,10 @@ import { z } from 'zod'
 import { type JobState } from './tracker.schemas.js'
 
 type Page = Awaited<ReturnType<typeof getSubmissionForm>>
-type Work = Awaited<ReturnType<typeof browserWork>>
+type Work = Pick<
+  Awaited<ReturnType<typeof browserWork>>,
+  'answers' | 'jobId' | 'title' | 'company' | 'application'
+>
 type Job = z.infer<typeof JobState>
 
 export function planFields(page: Page, work: Work, job: Job, paths: JobApplierPaths) {

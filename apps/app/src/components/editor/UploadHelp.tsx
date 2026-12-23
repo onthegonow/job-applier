@@ -40,7 +40,7 @@ export function UploadHelp({
   ready?: Job
 }) {
   const jobId = ready?.id
-  const receipt = ready?.lastFill?.requestId ?? jobId
+  const receipt = ready?.verifiedPages?.[0]?.receiptId ?? jobId
   useEffect(() => {
     if (!jobId || !receipt || readPane('ready:' + jobId) === receipt) return
     const remember = () => writePane('ready:' + jobId, receipt)

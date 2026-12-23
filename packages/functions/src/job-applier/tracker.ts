@@ -8,7 +8,13 @@ import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
 import { ConflictError } from '#pikku/error'
-import { isCoverLetterField, listSubmissionQuestionTable } from './forms.js'
+import { planFields } from './fill-fields.js'
+import {
+  getSubmissionForm,
+  formUrl,
+  isCoverLetterField,
+  listSubmissionQuestionTable,
+} from './forms.js'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import {
   jobApplierPaths,
@@ -233,6 +239,22 @@ export async function readTracker(
       state.selected,
     ].map((c) => String(c ?? ''))
     const fields = questions.filter((q) => q.jobId === id)
+    for (const receipt of state.verifiedPages ?? []) {
+      const confirmed = receipt.fields.filter(({ fieldId, answerId }) =>
+        fields.some(
+          (f) =>
+            f.formId === receipt.formId &&
+            f.fieldId === fieldId &&
+            (!answerId || (f.answer?.answerId === answerId && f.answer.state === 'approved')),
+        ),
+      )
+      if (
+        confirmed.length !== receipt.fields.length &&
+        /ready (?:to submit|for Next)/i.test(state.lastAction)
+      )
+        state.lastAction = ''
+      receipt.fields = confirmed
+    }
     const cover = coverStatus(fields)
     const target = readJson<{ application?: string }>(
       join(applicationFolder(id, paths), 'target.json'),
@@ -295,6 +317,7 @@ export function verifiedAnswers(fields: Questions, formId: string, ids: string[]
       throw new ConflictError('Only reviewed job answers may be filled automatically.')
     return {
       fieldId: f.fieldId,
+      answerId: a.answerId,
       label: f.observedQuestion,
       context: f.context,
       kind: f.kind,
@@ -325,11 +348,72 @@ export async function updateTracker(
   if (change.finish) {
     if (!next.requests.some((r) => r.token === change.finish?.token))
       throw new ConflictError('The browser request was superseded.')
-    const finished = next.requests.find((r) => r.token === change.finish?.token)
-    if (fromWorker && finished?.kind === 'fill' && finished.formId)
-      next.lastFill = { formId: finished.formId, requestId: finished.token }
+    if (
+      /ready (?:to submit|for Next)/i.test(change.finish.result) &&
+      next.requests.some((r) => r.token === change.finish?.token && r.kind === 'fill') &&
+      !change.verification
+    )
+      throw new ConflictError('Verify the filled fields before completing this request.')
     next.requests = next.requests.filter((r) => r.token !== change.finish?.token)
     next.lastAction = change.finish.result
+  }
+  // A browser handoff and a background worker commit the same per-page receipt.
+  // Never infer filled rows from a saved answer or a page-level status string.
+  if (change.verification) {
+    const { formId, fieldIds, answerIds, url, nextAction } = change.verification
+    const pending = current.requests.find((r) => r.kind === 'fill' && r.formId === formId)
+    if (
+      change.patch ||
+      change.request ||
+      current.applied ||
+      current.status === 'Applied' ||
+      pending?.token !== change.finish?.token ||
+      (pending &&
+        (pending.answerIds.length !== answerIds.length ||
+          !pending.answerIds.every((id) => answerIds.includes(id))))
+    )
+      throw new ConflictError('The fill request changed.')
+    const page = await getSubmissionForm(store, current.id, formId, paths)
+    const answers = verifiedAnswers(
+      await listSubmissionQuestionTable(store, current.id, paths),
+      formId,
+      answerIds,
+    )
+    const plan = planFields(
+      page,
+      {
+        answers,
+        jobId: current.id,
+        company: current.company,
+        title: current.title,
+        application: page.formUrl,
+      },
+      current,
+      paths,
+    )
+    if (
+      formUrl(url) !== page.formUrl ||
+      page.formUrl.includes('[redacted]') ||
+      plan.size !== fieldIds.length ||
+      new Set(fieldIds).size !== plan.size ||
+      page.fields.some(
+        (f, i) =>
+          (f.required && !plan.has(i + 1)) || plan.has(i + 1) !== fieldIds.includes(f.fieldId),
+      )
+    )
+      throw new ConflictError('The verified fields do not match this form.')
+    const fields = fieldIds.map((fieldId) => ({
+      fieldId,
+      answerId: answers.find((a) => a.fieldId === fieldId)?.answerId,
+    }))
+    next.verifiedPages = [
+      { formId, receiptId: pending?.token ?? randomUUID(), fields },
+      ...(next.verifiedPages ?? []).filter((p) => p.formId !== formId),
+    ]
+    next.lastAction =
+      nextAction === 'next'
+        ? 'Page complete – ready for Next. After advancing, use Capture next page.'
+        : 'Ready to submit – form complete'
   }
   if (change.request) {
     const kind = change.request

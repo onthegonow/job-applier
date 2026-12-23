@@ -665,6 +665,12 @@ void test('a fill verifies the URL and reports continuation without advancing or
       return { valid: true, review: true, nextAction }
     })
     assert.equal(result.state, nextAction === 'unknown' ? 'blocked' : 'done')
+    if (nextAction !== 'unknown') {
+      const saved = (await row()).verifiedPages![0]
+      assert.equal(saved.formId, formId)
+      assert.equal(saved.receiptId, queued.action!.requestId)
+      assert.deepEqual(saved.fields, [{ fieldId: fields[0].fieldId, answerId: approved.answerId }])
+    }
     assert.match((await status(db, queued.action!)).reason ?? (await row()).lastAction, expected)
     assert.equal((await row()).applied, '')
   }
@@ -737,4 +743,75 @@ void test('reusable notes deduplicate evidence across rankings and never recycle
     { body, kind: 'dictation', requirements: [1] },
   ])
   assert.deepEqual(await savedNotes(db, '43', ['C']), [])
+})
+
+void test('browser verification survives a closed handoff and invalidates only a changed answer', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const jobId = '42'
+  const url = 'https://example.org/apply'
+  const { formId } = await captureSubmissionForm(
+    store,
+    {
+      jobId,
+      capture: {
+        url,
+        fields: [
+          { label: 'Autofill from resume', kind: 'file', required: false },
+          { label: 'Years of experience', kind: 'number', required: true },
+          {
+            label: 'Privacy Policy',
+            kind: 'radio',
+            required: true,
+            context: 'Processing for recruitment purposes',
+            options: ['Yes', 'No'],
+          },
+        ],
+      },
+    },
+    paths,
+  )
+  const { fields } = await getSubmissionForm(store, jobId, formId, paths)
+  const meta = { jobId, formId, questionId: fields[1].questionId, scope: 'job' as const }
+  const draft = await reviseSubmissionAnswer(store, { ...meta, action: 'save', answer: '7' }, paths)
+  const approved = await reviseSubmissionAnswer(
+    store,
+    { ...meta, action: 'approve', expectedAnswerId: draft.answerId },
+    paths,
+  )
+  const fieldIds = fields.slice(1).map((f) => f.fieldId)
+  const verification = {
+    formId,
+    url,
+    fieldIds,
+    nextAction: 'submit' as const,
+    answerIds: [approved.answerId],
+  }
+  const save = (data: typeof verification) =>
+    updateTracker(db, store, { jobId, version: 0, verification: data }, paths)
+  for (const invalid of [
+    { fieldIds: fieldIds.slice(0, 1) },
+    { fieldIds: fields.map((f) => f.fieldId) },
+    { fieldIds: [fieldIds[1], fieldIds[1]] },
+    { url: 'https://example.org/other' },
+  ])
+    await assert.rejects(save({ ...verification, ...invalid }))
+  await save(verification)
+  const row = async () => (await readTracker(db, store, paths)).jobs.find((j) => j.id === jobId)!
+  assert.deepEqual(
+    (await row()).verifiedPages![0].fields.map((f) => f.fieldId),
+    fieldIds,
+  )
+  assert.match((await row()).lastAction, /Ready to submit/)
+  await reviseSubmissionAnswer(
+    store,
+    { ...meta, action: 'save', answer: '8', expectedAnswerId: approved.answerId },
+    paths,
+  )
+  assert.deepEqual(
+    (await row()).verifiedPages![0].fields.map((f) => f.fieldId),
+    [fieldIds[1]],
+  )
+  assert.equal((await row()).lastAction, '')
+  await assert.rejects(updateTracker(db, store, { jobId, version: 1, verification }, paths))
 })

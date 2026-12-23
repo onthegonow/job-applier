@@ -2,6 +2,7 @@ import { queryOptions, useQuery } from '@tanstack/react-query'
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { Button } from '@project/blocks/ui/button'
+import { Checkbox } from '@project/blocks/ui/checkbox'
 import { ExternalLink } from 'lucide-react'
 
 export function codexStatus(jobId: string, requestId?: string, poll = true) {
@@ -19,7 +20,18 @@ export function useCodexStatus(jobId: string, requestId?: string, poll = true) {
 }
 export type Status = ReturnType<typeof useCodexStatus>
 type Progress = NonNullable<NonNullable<Status['data']>['progress']>
-export function FieldStatus({ field }: { field: Progress['fields'][number] }) {
+export function FieldStatus({
+  field,
+}: {
+  field: Pick<Progress['fields'][number], 'state' | 'number' | 'issue'>
+}) {
+  if (field.state === 'filled' || field.state === 'existing')
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground">
+        <Checkbox variant="filled" checked disabled aria-hidden="true" />
+        {m.forms__filled()}
+      </span>
+    )
   const issue =
     field.issue &&
     (field.state === 'error' || field.state === 'retrying' || field.state === 'filling')

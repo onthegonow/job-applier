@@ -20,6 +20,7 @@
 }
 
 @theme {
+  --color-filled: oklch(0.49 0.13 151);
   --color-score-high: oklch(0.934 0.065 151);
   --color-score-good: oklch(0.933 0.043 243);
   --color-score-fair: oklch(0.947 0.075 90);

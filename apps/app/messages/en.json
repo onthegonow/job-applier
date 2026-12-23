@@ -295,6 +295,7 @@
   "codex__verifying": "Checking the completed page…",
   "codex__filling": "Filling field {number}",
   "codex__waiting": "Field {number} queued",
+  "forms__filled": "Filled",
   "codex__filled": "Field {number} filled",
   "codex__existing": "Field {number} already filled",
   "codex__error": "Field {number} error",

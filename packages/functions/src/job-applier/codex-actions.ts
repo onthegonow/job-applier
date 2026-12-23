@@ -6,7 +6,7 @@ import {
   type Progress,
 } from './fill-progress.js'
 import { planFields } from './fill-fields.js'
-import { JobState } from './tracker.schemas.js'
+import { JobState, type FillVerification } from './tracker.schemas.js'
 import { z } from 'zod'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, type JobApplierPaths } from './storage.js'
@@ -164,6 +164,7 @@ async function perform(
   const input = { jobId, title, company, url, application, applied }
   let patch: { lead: string; profile: string; message: string } | undefined
   let result: string
+  let verification: z.infer<typeof FillVerification> | undefined
   if (kind === 'capture') {
     const output = await ask({ ...input, savedQuestions: await matchingQuestions(store) })
     const observed = z.object({ company: z.string(), title: z.string() }).parse(output)
@@ -246,10 +247,15 @@ async function perform(
           ? 'fileAccess'
           : 'incomplete',
       )
-    result =
-      answer.nextAction === 'next'
-        ? 'Page complete – ready for Next. After advancing, use Capture next page.'
-        : 'Ready to submit – form complete'
+    if (answer.nextAction === 'unknown') return block('incomplete')
+    verification = {
+      formId,
+      url: page.formUrl,
+      answerIds: work.request.answerIds,
+      fieldIds: progress.fields.map((f) => page.fields[f.number - 1].fieldId),
+      nextAction: answer.nextAction,
+    }
+    result = ''
   } else {
     patch = z
       .object({
@@ -265,7 +271,7 @@ async function perform(
   await updateTracker(
     db,
     store,
-    { jobId, version: latest.version, patch, finish: { token: requestId, result } },
+    { jobId, version: latest.version, patch, verification, finish: { token: requestId, result } },
     paths,
     true,
   )

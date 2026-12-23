@@ -12,6 +12,13 @@ const Request = z.object({
   answerIds: z.array(FormId),
   createdAt: z.string(),
 })
+export const FillVerification = z.object({
+  formId: FormId,
+  url: z.string().url(),
+  fieldIds: z.array(FormId).min(1).max(250),
+  answerIds: z.array(FormId).max(250),
+  nextAction: z.enum(['next', 'submit']),
+})
 export const JobState = z.object({
   completed: z.array(Step),
   status: z.string().max(120),
@@ -22,7 +29,15 @@ export const JobState = z.object({
   profile: z.string().max(1000),
   message: z.string().max(6000),
   requests: z.array(Request),
-  lastFill: z.object({ formId: FormId, requestId: z.string().uuid() }).optional(),
+  verifiedPages: z
+    .array(
+      z.object({
+        formId: FormId,
+        receiptId: z.string().uuid(),
+        fields: z.array(z.object({ fieldId: FormId, answerId: FormId.optional() })),
+      }),
+    )
+    .optional(),
   lastAction: z.string().max(1000),
 })
 export const TrackerRow = JobState.extend({
@@ -71,7 +86,10 @@ export const TrackerChange = z.object({
   jobId: JobId,
   version: z.number().int().min(0),
   resumeCriteria: z.array(Criterion).max(200).optional(),
-  patch: JobState.omit({ requests: true, lastAction: true }).partial().optional(),
+  verification: FillVerification.optional(),
+  patch: JobState.omit({ requests: true, lastAction: true, verifiedPages: true })
+    .partial()
+    .optional(),
   request: Kind.optional(),
   formId: FormId.optional(),
   answerIds: z.array(FormId).max(250).optional(),

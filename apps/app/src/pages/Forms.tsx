@@ -438,8 +438,8 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
   const [saved, mark] = useState(false)
   const [working, lock] = useState(false)
   const queued = job.requests.find((r) => r.kind === 'fill' && r.formId === formId)
-  const previous = job.lastFill?.formId === formId ? job.lastFill.requestId : undefined
-  const fillStatus = useCodexStatus(job.id, queued?.token ?? previous, false)
+  const receipt = job.verifiedPages?.find((p) => p.formId === formId)
+  const fillStatus = useCodexStatus(job.id, queued?.token, false)
   const entries = answers.data?.records.filter((r) => r.formId === formId) ?? []
   const fields = page.data?.fields ?? []
   const latest = (f: Field) => {
@@ -526,6 +526,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
       if (fill && !ids.length) fail(m.flow__nothing())
       else mark(!fill)
       await answers.refetch({ throwOnError: true })
+      if (receipt && dirty) void client.invalidateQueries({ queryKey: ['tracker'] })
       const retain = (values: Values) =>
         Object.fromEntries(Object.entries(values).filter(([id, v]) => edits[id] !== v))
       client.setQueryData<Values>(key, (current) => retain(current ?? {}))
@@ -557,7 +558,12 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
     <div ref={attachScroll} className="space-y-4">
       <div className="divide-y rounded-xl border bg-background px-5 shadow-sm">
         {fields.map((field, i) => {
-          const report = fillStatus.data?.progress?.fields.find((f) => f.number === i + 1)
+          const verified = receipt?.fields.find((f) => f.fieldId === field.fieldId)
+          const report = queued
+            ? fillStatus.data?.progress?.fields.find((f) => f.number === i + 1)
+            : verified && (!verified.answerId || verified.answerId === latest(field)?.answerId)
+              ? { number: i + 1, state: 'filled' as const }
+              : undefined
           const id = 'question-' + field.fieldId
           const answer = value(field)
           const mapped =
@@ -586,10 +592,12 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
                 <Label id={id + '-prompt'} htmlFor={manualField(field) ? undefined : id}>
                   {m.flow__numbered({ num: i + 1, question: prompt })}
                 </Label>
-                <div className="text-xs text-muted-foreground">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {field.required ? m.flow__required() : m.flow__optional()}
+                  {report && !Object.hasOwn(edits, field.questionId) && (
+                    <FieldStatus field={report} />
+                  )}
                 </div>
-                {report && !dirty && !saved && <FieldStatus field={report} />}
                 {field.context && (
                   <p className="text-xs leading-5 text-muted-foreground">{asI18n(field.context)}</p>
                 )}
