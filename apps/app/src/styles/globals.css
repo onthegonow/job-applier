@@ -178,3 +178,9 @@
     height: var(--share);
   }
 }
+
+@layer components {
+  .requirement-review tr[data-drop] {
+    @apply bg-accent outline-2 -outline-offset-2 outline-primary;
+  }
+}

@@ -1,7 +1,12 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { readTracker } from '../../job-applier/tracker.js'
-import { analyzeJobRequirements, getReviewedRequirements } from '../../job-applier/requirements.js'
 import {
+  analyzeJobRequirements,
+  editorRequirements,
+  rankRequirements,
+} from '../../job-applier/requirements.js'
+import {
+  RankRequirements,
   AnalyzeJobInput,
   ReviewJobRequirementInput,
   JobRequirements,
@@ -38,7 +43,7 @@ export const getJobRequirements = pikkuSessionlessFunc({
   description: 'Read the selected posting’s exact requirement evidence from the local catalog.',
   input: AnalyzeJobInput,
   output: JobRequirements,
-  func: async ({ catalogSheets }, { jobId }) => getReviewedRequirements(catalogSheets, jobId),
+  func: async ({ catalogSheets }, { jobId }) => editorRequirements(catalogSheets, jobId),
 })
 
 export const listSelectedApplications = pikkuSessionlessFunc({
@@ -50,4 +55,12 @@ export const listSelectedApplications = pikkuSessionlessFunc({
       .filter((j) => j.selected && j.archived)
       .map(({ id, company, title }) => ({ id, company, title })),
   }),
+})
+
+export const setRequirementPriority = pikkuSessionlessFunc({
+  description: 'Save a complete per-posting qualification order against the displayed revision.',
+  auth: false,
+  input: RankRequirements,
+  output: JobRequirements,
+  func: async ({ catalogSheets }, input) => rankRequirements(catalogSheets, input),
 })

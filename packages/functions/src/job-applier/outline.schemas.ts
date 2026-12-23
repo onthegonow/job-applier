@@ -1,0 +1,91 @@
+import { z } from 'zod'
+import { JobKey, LetterRegion } from './letter.schemas.js'
+import { AssessmentFinding } from './assessment.schemas.js'
+import { RequirementQuote } from './requirement.schemas.js'
+
+export const SectionKey = z.enum(['opening', 'primary', 'secondary', 'distinct', 'closing'])
+export const Section = z.object({ key: SectionKey, instruction: z.string().trim().min(1).max(900) })
+export const Outline = z.array(Section).length(5)
+export const OutlineKey = JobKey.extend({ region: LetterRegion })
+export const OutlineSave = OutlineKey.extend({
+  scope: z.enum(['default', 'job', 'inherit']),
+  sections: Outline,
+  revision: z.string(),
+})
+export const SectionPlan = Section.extend({
+  criteria: z.array(z.string()),
+  evidence: z.array(z.string()),
+})
+export const OutlineView = OutlineKey.extend({
+  defaults: Outline,
+  custom: z.boolean(),
+  sections: z.array(SectionPlan),
+  revision: z.string(),
+  contextHash: z.string(),
+  runId: z.string().nullable(),
+})
+export const DocumentKey = OutlineKey.extend({ document: z.enum(['letter', 'resume']) })
+export const ResumePlan = OutlineKey.extend({
+  branched: z.boolean(),
+  version: z.string(),
+  contextHash: z.string(),
+  runId: z.string().nullable(),
+})
+export const EditableField = z.object({ field: z.string(), text: z.string() })
+export const Changes = z
+  .array(EditableField.extend({ text: z.string().trim().min(1).max(4000) }))
+  .max(100)
+export const GenerationKey = DocumentKey.extend({ version: z.string(), contextHash: z.string() })
+export const StartGeneration = GenerationKey.extend({ replace: z.boolean() })
+export const DocumentContext = GenerationKey.extend({
+  sourceHash: z.string(),
+  company: z.string(),
+  title: z.string(),
+  name: z.string(),
+  resume: z.string(),
+  description: z.string(),
+  profileFacts: z.array(z.string()),
+  companyInfo: z.string(),
+  requirements: z.array(RequirementQuote),
+  sections: z.array(SectionPlan),
+  years: z.string(),
+  source: z.string(),
+  notes: z.string(),
+  editable: z.array(EditableField),
+  lines: z.array(z.string()),
+})
+export const Written = DocumentContext.extend({
+  text: z.string().min(1).max(50000),
+  changes: Changes,
+})
+export const Critique = z.object({
+  opening: z.string().min(1),
+  proof: z.string().min(1),
+  stiffness: z.string().min(1),
+  flow: z.string().min(1),
+  specificity: z.string().min(1),
+  coverage: z.string().min(1),
+  accuracy: z.string().min(1),
+  economy: z.string().min(1),
+})
+export const Verification = z.object({
+  openingSupported: z.boolean(),
+  factsSupported: z.boolean(),
+  concerns: z.array(z.string().min(1)),
+  findings: z.array(AssessmentFinding),
+})
+export const Proposal = GenerationKey.extend({
+  source: z.string(),
+  text: z.string(),
+  changes: Changes,
+  critique: Critique,
+  validation: Verification,
+  eligible: z.boolean(),
+  appliedVersion: z.string().optional(),
+})
+export const GenerationStatus = z.object({
+  status: z.string(),
+  step: z.string(),
+  proposal: Proposal.optional(),
+})
+export const GenerationRun = DocumentKey.extend({ runId: z.string().min(1).max(128) })

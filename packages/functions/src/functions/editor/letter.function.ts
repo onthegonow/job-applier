@@ -29,7 +29,7 @@ export const getJobArchive = pikkuSessionlessFunc({
   func: async (_, { id }) => ({ html: await readArchive(id) }),
 })
 export const editCoverLetter = pikkuSessionlessFunc({
-  description: 'Open, revise or explicitly regenerate a versioned cover letter.',
+  description: 'Open or revise a versioned cover letter.',
   auth: false,
   input: LetterCommand,
   output: LetterDraft,
@@ -37,7 +37,7 @@ export const editCoverLetter = pikkuSessionlessFunc({
     if (!(await permitsLetter(catalogSheets, id)))
       throw new Error('Capture the employer’s cover letter field first.')
     const saved = await letters(action, id, data)
-    if (action === 'save' || action === 'generate') await catalogSheets.requestSync()
+    if (action === 'save') await catalogSheets.requestSync()
     return saved
   },
 })

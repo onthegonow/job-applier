@@ -109,16 +109,27 @@ export async function resume(
   changes?: Changes,
   root = jobApplierPaths().root,
   jobId?: string,
+  expectedVersion?: string,
+  baseSource?: string,
 ) {
   const paths = jobApplierPaths(root)
   if (jobId !== undefined) loadJob(jobId, paths)
   function apply() {
     const { folder, saved, template, raw, fields, branched } = editorSnapshot(region, root, jobId)
+    if (baseSource) {
+      if (!jobId) throw Error('Generate only a job copy.')
+      const main = editorSnapshot(region, root)
+      if (template !== main.template || baseSource !== digest(main.template + main.raw))
+        throw Error('The main résumé template changed. Refresh first.')
+      Object.assign(fields, main.fields)
+    }
     let forked = branched
     const conflicts: string[] = []
     let version = digest(raw)
+    if (expectedVersion && version !== expectedVersion)
+      throw Error('The saved résumé has changed. Generate a fresh proposal.')
     if (changes) {
-      let changed = false
+      let changed = !!baseSource
       for (const [key, pair] of Object.entries(changes)) {
         if (
           !Object.hasOwn(fields, key) ||

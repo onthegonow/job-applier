@@ -1,3 +1,4 @@
+import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
 import { executeCodex } from '../../src/job-applier/codex-actions.js'
 import type { Turn } from '../../src/job-applier/codex-client.js'
 import {
@@ -53,6 +54,7 @@ async function setup() {
     '0017-job-record.sql',
     '0018-resume-evidence.sql',
     '0019-codex-runs.sql',
+    '0020-narrative-links.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),
@@ -622,4 +624,48 @@ void test('an outreach request saves a draft on the intended job without marking
   assert.equal(job.message, 'Draft only')
   assert.equal(job.applied, '')
   assert.equal(rows.find((j) => j.id === '43')?.message, '')
+})
+
+void test('reusable notes deduplicate evidence across rankings and never recycle drafts as facts', async (t) => {
+  const { db, close } = await setup()
+  t.after(close)
+  const body = 'I led two PMs.'
+  const requirements = ['A', 'B'].map((id) => ({
+    id,
+    text: 'criterion ' + id,
+    quote: 'posting ' + id,
+    importance: 'required' as const,
+    kind: 'qualification' as const,
+  }))
+  const snapshot = { id: '42', document: 'letter' as const, sourceHash: 'archive', requirements }
+  const finding = {
+    validation: {
+      findings: [1, 2].map((number) => ({
+        number,
+        status: 'covered' as const,
+        reason: 'Evidence',
+        quotes: [body],
+      })),
+    },
+  }
+  for (let i = 0; i < 2; i++) await indexPassages(db, snapshot, finding, 'rev')
+  const narratives = await db.selectFrom('jobApplierNarratives').selectAll().execute()
+  assert.equal(narratives.length, 1)
+  const links = await db.selectFrom('jobApplierNarrativeLinks').selectAll().execute()
+  assert.equal(links.length, 2)
+  assert.deepEqual(await savedNotes(db, '42', ['B', 'A']), [])
+  for (const row of links)
+    await db
+      .insertInto('jobApplierNarrativeLinks')
+      .values({ ...row, kind: 'dictation' })
+      .execute()
+  await db
+    .insertInto('jobApplierNarrativeLinks')
+    .values({ ...links[0], kind: 'exclusion' })
+    .execute()
+  assert.equal((await savedNotes(db, '42', ['A'])).length, 2)
+  assert.deepEqual(await savedNotes(db, '43', ['B']), [
+    { body, kind: 'dictation', requirements: [1] },
+  ])
+  assert.deepEqual(await savedNotes(db, '43', ['C']), [])
 })

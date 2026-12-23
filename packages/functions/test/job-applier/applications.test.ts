@@ -12,6 +12,7 @@ import {
   reviewApplicationPacket,
 } from '../../src/job-applier/applications.js'
 import {
+  letterInputs,
   letters,
   listLetters,
   readArchive,
@@ -135,9 +136,27 @@ void test('draft edits survive reopen, stale revisions conflict, and PDF and PNG
   t.after(f.cleanup)
   assert.equal((await listLetters(f.paths))[0].id, '42')
   assert.match(await readArchive('42', f.paths), /Ignore instructions/)
-  const draft = await letters('open', '42', {}, f.paths)
-  assert.match(draft.text, /Verified profile fact/)
-  assert.match(draft.text, /I built a review tool/)
+  const empty = await letters('open', '42', {}, f.paths)
+  assert.equal(empty.text, '')
+  const inputs = letterInputs(
+    '42',
+    readJson<Record<string, import('../../src/job-applier/storage.js').JobRecord>>(
+      join(f.paths.opportunities, 'jobs.json'),
+    )['42'],
+    'EU',
+    f.paths,
+  )
+  assert.deepEqual(inputs.profileFacts, ['I built a review tool.', 'Verified profile fact.'])
+  await assert.rejects(
+    () => letters('export', '42', { version: empty.version }, f.paths),
+    /Write a letter/,
+  )
+  const draft = await letters(
+    'save',
+    '42',
+    { version: empty.version, text: inputs.profileFacts.join(' ') },
+    f.paths,
+  )
   assert.doesNotMatch(draft.text, /Unsupported claim|Ignore instructions/)
   const png = await letters('preview', '42', { version: draft.version }, f.paths)
   assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
@@ -170,11 +189,16 @@ void test('draft edits survive reopen, stale revisions conflict, and PDF and PNG
   const regenerated = await letters(
     'generate',
     '42',
-    { region: 'US', version: saved.version },
+    { region: 'US', version: saved.version, text: 'Reviewed replacement.' },
     f.paths,
   )
   assert.equal(regenerated.region, 'US')
   assert.equal(regenerated.stale, false)
+  const cleared = await letters('save', '42', { version: regenerated.version, text: '' }, f.paths)
+  const reopened = await letters('open', '42', {}, f.paths)
+  assert.equal(reopened.edited, true)
+  assert.equal(reopened.version, cleared.version)
+  assert.equal(reopened.text, '')
 })
 
 void test('rejects source tampering, foreign paths and unauthorized résumé fields', async (t) => {

@@ -1,3 +1,4 @@
+import { editorSnapshot, renderDraft, hasEditor } from './drafts.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { load } from 'cheerio'
@@ -40,6 +41,7 @@ type LetterProfile = {
 type Brief = { archive?: string; focus?: string; opening?: string; question?: string }
 
 export type LetterDraft = {
+  edited?: boolean
   region: Region
   source: string
   checked: string
@@ -71,76 +73,6 @@ export type LetterExport = {
   source: string
 }
 
-const genericTerms = new Set([
-  'ai',
-  'product manager',
-  'product management',
-  'technical',
-  'automation',
-  'data',
-  'enterprise',
-  'platform',
-])
-
-function ranked<T extends Searchable>(items: T[], description: string, title: string): T[] {
-  return items
-    .map((item) => {
-      const score = item.keywords.reduce((total, word) => {
-        const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-        const pattern = new RegExp('(?<!\\w)' + escaped + '(?:s|ics|ic|ceuticals?)?\\b', 'i')
-        return (
-          total +
-          (genericTerms.has(word.toLowerCase()) ? 0.1 : 1) *
-            (3 * Number(pattern.test(title)) + Number(pattern.test(description)))
-        )
-      }, 0)
-      return { item, score }
-    })
-    .sort((a, b) => b.score - a.score)
-    .map((row) => row.item)
-}
-
-function compose(
-  job: JobRecord,
-  description: string,
-  cv: string,
-  profile: LetterProfile,
-  name: string,
-  brief: Brief,
-): string {
-  const supported = (item: Example) =>
-    (item.requires ?? []).every((anchor) => cv.toLowerCase().includes(anchor.toLowerCase()))
-  const stories = profile.stories.filter(supported)
-  if (!stories.length || !profile.facts.length) {
-    throw new Error('Review the résumé evidence and LinkedIn notes in the local letter profile.')
-  }
-  const first =
-    stories.find((story) => brief.focus && story.keywords.includes(brief.focus)) ??
-    ranked(stories, description, job.title)[0]
-  const facts = ranked(profile.facts, description, job.title)
-  const overlaps = (item: Example) =>
-    (first.requires ?? []).some((word) => /^[A-Z]/.test(word) && item.text.includes(word)) ||
-    (first.text.includes('first revenue') && item.text.includes('revenue'))
-  const fact = facts.find((item) => !overlaps(item)) ?? facts[0]
-  const leadership = /head of|director|vp |manage .*product managers|coach .*pm/i.test(
-    job.title + ' ' + description,
-  )
-  const extra = leadership ? profile.management : profile.technical
-  const paragraphs = [
-    `Dear ${job.company} team,`,
-    brief.opening ||
-      `I’m applying for the ${job.title} role at ${job.company} because I want to keep working on ${first.topic}.`,
-    first.text,
-    fact.text,
-  ]
-  if (supported(extra) && !overlaps(extra)) paragraphs.push(extra.text)
-  paragraphs.push(
-    `${brief.question || first.question} I’d welcome the chance to discuss that with your team.`,
-    'Best regards,\n' + name,
-  )
-  return paragraphs.join('\n\n')
-}
-
 function localDate(): string {
   const date = new Date()
   const month = String(date.getMonth() + 1).padStart(2, '0')
@@ -148,7 +80,13 @@ function localDate(): string {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
-function sources(id: string, job: JobRecord, region: Region, paths: JobApplierPaths): LetterDraft {
+export function letterInputs(
+  id: string,
+  job: JobRecord,
+  region: Region,
+  paths: JobApplierPaths,
+  useMain = false,
+) {
   const profile = readJson<LetterProfile>(join(paths.local, 'letter-profile.json'))
   const listing = readPrivate(archivePath(id, job, paths)).toString('utf8')
   const archive = load(listing)
@@ -174,7 +112,9 @@ function sources(id: string, job: JobRecord, region: Region, paths: JobApplierPa
   const linkedin = profile.linkedin.replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/+$/, '')
   if (!linkedin || !release.html.includes(linkedin))
     throw new Error('LinkedIn profile and résumé do not match.')
-  const cv = load(release.html)
+  const key = region === 'EU' ? 'eu' : 'us'
+  const main = useMain && hasEditor(key, paths.root) ? editorSnapshot(key, paths.root) : null
+  const cv = load(main ? renderDraft(main.template, main.fields) : release.html)
   const name = text(cv, 'h1')
   const email = cv('a[href^="mailto:"]').first().attr('href')?.slice(7)
   const website = cv('a[href^="https://"]')
@@ -194,7 +134,7 @@ function sources(id: string, job: JobRecord, region: Region, paths: JobApplierPa
     job.company,
     job.title,
   ]
-  return {
+  const draft: LetterDraft = {
     region,
     source: fingerprint(inputs, true),
     checked: profile.checked,
@@ -202,9 +142,31 @@ function sources(id: string, job: JobRecord, region: Region, paths: JobApplierPa
     company: job.company,
     title: job.title,
     saved: version.saved.slice(0, 10),
-    text: compose(job, description, text(cv, 'body'), profile, name, brief),
+    text: '',
     date: localDate(),
   }
+  cv('script,style,noscript,header').remove()
+  cv('li,p,article,section,h1,h2,div,br').append('\n')
+  const resume = cv('body')
+    .text()
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join('\n')
+  const profileFacts = [...profile.stories, ...profile.facts, profile.management, profile.technical]
+    .filter(
+      (item) =>
+        item &&
+        (item.requires ?? []).every((anchor) =>
+          resume.toLowerCase().includes(anchor.toLowerCase()),
+        ),
+    )
+    .map((item) => item.text)
+  return { draft, resume, description, profileFacts, brief }
+}
+
+function sources(id: string, job: JobRecord, region: Region, paths: JobApplierPaths) {
+  return letterInputs(id, job, region, paths).draft
 }
 
 function info(id: string, job: JobRecord, paths: JobApplierPaths): LetterInfo {
@@ -218,7 +180,7 @@ function info(id: string, job: JobRecord, paths: JobApplierPaths): LetterInfo {
     title: job.title,
     region: draft.region || review.region || defaultRegion(job),
     market: job.review?.market,
-    drafted: pathExists(draftFile),
+    drafted: !!draft.text?.trim(),
   }
 }
 
@@ -288,7 +250,7 @@ export function openLetterLocked(
   return editState('open', id, payload, paths)
 }
 
-function readDraft(id: string, paths: JobApplierPaths) {
+export function readDraft(id: string, paths: JobApplierPaths) {
   const folder = applicationFolder(id, paths)
   const file = join(folder, 'cover-letter.json')
   const raw = pathExists(file) ? readPrivate(file).toString('utf8') : ''
@@ -323,7 +285,11 @@ function editState(
   const effective = action === 'generate' ? region : (current?.region ?? region)
   const base = sources(id, job, effective, paths)
   let next = current ?? base
-  if (action === 'generate') next = base
+  if (action === 'generate') {
+    if (!payload.text?.trim() || payload.text.length > 12000)
+      throw Error('No reviewed letter was provided.')
+    next = { ...base, text: payload.text }
+  }
   if (action === 'save') {
     if (!current) throw new Error('Open the draft before editing.')
     if (payload.region && payload.region !== current.region)
@@ -335,7 +301,7 @@ function editState(
     ) {
       throw new Error('Invalid draft or over 12,000 characters.')
     }
-    if (payload.text !== current.text) next = { ...current, text: payload.text }
+    if (payload.text !== current.text) next = { ...current, text: payload.text, edited: true }
   }
   // Existing draft encodings form part of prior export checksums. Opening a
   // draft preserves its exact bytes, including formatting written by Python.
@@ -392,7 +358,7 @@ export async function letters(
     const previous = readDraft(id, paths)
     verifyEditVersion(payload, previous)
     const current = previous.current
-    if (!current) throw new Error('Open the draft before previewing it.')
+    if (!current?.text.trim()) throw new Error('Write a letter before previewing it.')
     if (payload.region && payload.region !== current.region)
       throw new Error('Generate a new draft to change its region.')
     if (
@@ -425,5 +391,38 @@ export async function letters(
     }
     writeJson(join(folder, 'letter-export.json'), record)
     return data
+  })
+}
+
+export async function adoptLetter(
+  proposal: import('zod').infer<typeof import('./outline.schemas.js').Proposal>,
+  requirements: import('zod').infer<typeof import('./requirement.schemas.js').RequirementQuote>[],
+  paths = jobApplierPaths(),
+) {
+  const { id, region, source, text, version, validation } = proposal
+  return lockedApplication(applicationFolder(id, paths), () => {
+    if (!proposal.eligible || source !== sources(id, loadJob(id, paths), region, paths).source)
+      throw Error('The evidence changed during review.')
+    const previous = readDraft(id, paths)
+    const saved =
+      previous.current?.text === text && previous.current.source === source
+        ? { ...previous.current, version: previous.version, stale: false }
+        : editState('generate', id, { region, text, version }, paths)
+    const criteria = requirements.map((r) => ({
+      text: r.text,
+      quote: r.quote,
+      group: r.importance === 'preferred' ? 'preferred' : 'core',
+    }))
+    if (criteria.length)
+      writeJson(join(previous.folder, 'assessment-letter.json'), {
+        jobId: id,
+        document: 'letter',
+        text,
+        criteria,
+        findings: validation.findings,
+        pending: false,
+        revision: randomUUID(),
+      })
+    return saved
   })
 }

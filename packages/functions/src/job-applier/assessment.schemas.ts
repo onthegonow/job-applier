@@ -34,6 +34,7 @@ export const AssessmentResult = Subject.extend({
   findings: z.array(AssessmentFinding),
 })
 export const AssessmentView = AssessmentInput.extend({
+  bodyOnly: z.boolean().optional(),
   criteria: z
     .array(Criterion.extend({ priorityQuotes: z.array(z.string()).optional() }))
     .min(1)

@@ -1,3 +1,5 @@
+import { GenerateButton } from '@/components/editor/Generation'
+import { LetterOutline, useLetterOutline } from '@/components/editor/LetterOutline'
 import { createEditHistory, historyShortcut } from '@/lib/edit-history'
 import { HistoryButtons } from '@/components/editor/HistoryButtons'
 import { useNavigate } from '@tanstack/react-router'
@@ -15,7 +17,7 @@ import {
 } from '@/components/editor/Comparison'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeft, FileDown, RefreshCw } from 'lucide-react'
+import { ArrowLeft, FileDown } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect } from '@project/blocks/ui/native-select'
 import { Textarea } from '@project/blocks/ui/textarea'
@@ -33,7 +35,7 @@ const open = (id: string, region: Region) =>
   desktop.post('/editor/editCoverLetter', { action: 'open', id, region })
 type Draft = Awaited<ReturnType<typeof open>>
 type Override = { quote: string; status: Finding['status']; context: string }
-type Mode = 'citation' | 'edit' | 'preview'
+type Mode = 'outline' | 'citation' | 'edit' | 'preview'
 
 export function Letters() {
   const { id, job } = useJob()
@@ -60,7 +62,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const documentSide = opposite(postingSide)
   const [layout, setLayout] = useState<ComparisonMode>(documentSide)
   const panes = visibleSides(layout)
-  const { archive, items, fromSheet } = useRequirements(id)
+  const { archive, items, fromSheet, error: requirementsError } = useRequirements(id)
   const [region, choose] = useState(initial as Region | '')
   const first = useQuery({
     queryKey: ['letter', id, region],
@@ -80,7 +82,10 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const flush = useRef<(() => void) | null>(null)
   const [conflict, setConflict] = useState<Draft>()
   const [composing, setComposing] = useState(false)
-  const [generating, setGenerating] = useState(false)
+  const [proposalRegion, changeRegion] = useState<Region>()
+  const existing = !!(draft?.edited || draft?.text.trim())
+  const outline = useLetterOutline(id, proposalRegion ?? draft?.region, draft?.version, existing)
+  const generating = outline.running
   const scroll = usePaneScroll(paneKey + ':' + mode)
   const showingPreview = !marking && !inspecting && mode === 'preview'
   const image = useQuery({
@@ -96,7 +101,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [failure, fail] = useState('')
   const [exported, done] = useState(false)
   const [review, toggle] = usePaneOpen(paneKey + ':expanded', true)
-  const [active, focus] = useState(0)
+  const [selectedId, setSelectedId] = useState('')
+  const focus = (number: number) => setSelectedId(items.find((r) => r.number === number)?.id ?? '')
   const field = useRef<HTMLTextAreaElement>(null)
   const [manual, override] = useState<Record<string, Override>>({})
   const dirty = !!draft && text !== draft.text
@@ -166,7 +172,43 @@ function Letter({ id, initial }: { id: string; initial: string }) {
       flush.current = null
     }
   }, [dirty, working, draft, text, id, failure, composing, conflict])
-  const disabled = working || dirty || !!conflict || composing
+  const completed = outline.generation.result
+  useEffect(() => {
+    if (
+      !completed?.appliedVersion ||
+      !draft ||
+      draft.version !== completed.version ||
+      draft.version === completed.appliedVersion ||
+      dirty ||
+      working ||
+      conflict
+    )
+      return
+    let cancelled = false
+    void open(id, completed.region)
+      .then((next) => {
+        if (cancelled) return
+        if (next.version !== completed.appliedVersion) {
+          setConflict(next)
+          return
+        }
+        history.record('letter', draft.text, next.text)
+        save(next)
+        write(undefined)
+        override({})
+        setSelectedId('')
+        done(false)
+        fail('')
+        view('edit')
+      })
+      .catch(() => {
+        if (!cancelled) fail(m.job__failure())
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [completed, id, dirty, draft, working, conflict, history])
+  const disabled = working || dirty || !!conflict || composing || generating
   const assessment = useAssessment(id, 'letter', text, items, disabled)
   const rows = useMemo(
     () =>
@@ -187,7 +229,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
       }),
     [assessment.rows, text, manual],
   )
-  const selected = rows.find((row) => row.number === active)
+  const selected = rows.find((row) => row.id === selectedId)
+  const active = selected?.number ?? 0
   function assess(status?: Finding['status']) {
     if (!selected) return
     const next = { ...manual }
@@ -208,43 +251,31 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     override(next)
     view('citation')
   }
-  async function run(action: 'generate' | 'export', newRegion?: Region) {
+  function showOutline() {
+    attribution.select()
+    if (layout === postingSide) setLayout(documentSide)
+    view('outline')
+  }
+  async function exportLetter() {
     if (!draft || disabled) return
-    if (action === 'generate' && !window.confirm(m.job__replace())) return
     attribution.select()
     setWorking(true)
-    setGenerating(action === 'generate')
     fail('')
     done(false)
     try {
-      if (action === 'generate') {
-        const result = await desktop.post('/editor/editCoverLetter', {
-          action,
-          id,
-          version: draft.version,
-          region: newRegion ?? draft.region,
-        })
-        save(result)
-        write(undefined)
-        override({})
-        history.clear()
-        view('edit')
-      } else {
-        const result = await desktop.post('/editor/printCoverLetter', {
-          action,
-          id,
-          version: draft.version,
-        })
-        const a = document.createElement('a')
-        a.href = 'data:application/pdf;base64,' + result.base64
-        a.download = draft.contact.name.replace(/\s+/g, '-') + '-Cover-Letter.pdf'
-        a.click()
-        done(true)
-      }
+      const result = await desktop.post('/editor/printCoverLetter', {
+        action: 'export',
+        id,
+        version: draft.version,
+      })
+      const a = document.createElement('a')
+      a.href = 'data:application/pdf;base64,' + result.base64
+      a.download = draft.contact.name.replace(/\s+/g, '-') + '-Cover-Letter.pdf'
+      a.click()
+      done(true)
     } catch (error) {
       fail(error instanceof Error ? error.message : m.job__failure())
     } finally {
-      setGenerating(false)
       setWorking(false)
     }
   }
@@ -276,13 +307,16 @@ function Letter({ id, initial }: { id: string; initial: string }) {
           </Button>
           <NativeSelect
             size="sm"
-            value={draft?.region ?? region}
-            disabled={disabled}
+            value={proposalRegion ?? draft?.region ?? region}
+            title={m.outline__region()}
+            disabled={disabled || outline.busy || !!outline.edits || outline.running}
             aria-label={m.job__region()}
             onChange={(event) => {
               const choice = event.target.value as Region
-              if (draft) void run('generate', choice)
-              else choose(choice)
+              if (draft) {
+                changeRegion(choice)
+                showOutline()
+              } else choose(choice)
             }}
           >
             {!draft && !region && (
@@ -298,19 +332,23 @@ function Letter({ id, initial }: { id: string; initial: string }) {
           </NativeSelect>
           {draft && (
             <>
+              <GenerateButton
+                state={outline.generation}
+                existing={existing}
+                disabled={
+                  disabled ||
+                  outline.busy ||
+                  !!outline.edits ||
+                  outline.scope === 'default' ||
+                  !items.length ||
+                  outline.query.isFetching
+                }
+                onStart={showOutline}
+              />
               <Button
-                variant="outline"
                 size="sm"
-                disabled={disabled}
-                onClick={() => void run('generate')}
-              >
-                <RefreshCw />
-                {m.job__regenerate()}
-              </Button>
-              <Button
-                size="sm"
-                disabled={disabled || draft.stale}
-                onClick={() => void run('export')}
+                disabled={disabled || draft.stale || !text.trim()}
+                onClick={() => void exportLetter()}
               >
                 <FileDown />
                 {m.job__export()}
@@ -322,6 +360,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
       coverage={
         draft && (
           <>
+            {requirementsError && <p role="alert">{m.run__requirementsError()}</p>}
             <CoveragePanel
               kind="letter"
               onBegin={() => {
@@ -421,13 +460,13 @@ function Letter({ id, initial }: { id: string; initial: string }) {
             toolbar={
               draft && (
                 <>
-                  {(['edit', 'citation', 'preview'] as const).map((tab) => (
+                  {(['edit', 'outline', 'citation', 'preview'] as const).map((tab) => (
                     <Button
                       key={tab}
                       variant={!marking && !inspecting && mode === tab ? 'secondary' : 'ghost'}
                       size="sm"
                       aria-pressed={!marking && !inspecting && mode === tab}
-                      disabled={tab === 'preview' && disabled}
+                      disabled={tab === 'preview' && (disabled || !text.trim())}
                       onClick={() => {
                         attribution.select()
                         view(tab)
@@ -471,7 +510,9 @@ function Letter({ id, initial }: { id: string; initial: string }) {
 
               {draft && (
                 <>
-                  {showingPreview ? (
+                  {mode === 'outline' && !marking && !inspecting ? (
+                    <LetterOutline state={outline} version={draft.version} />
+                  ) : showingPreview ? (
                     image.data ? (
                       <img
                         src={'data:image/png;base64,' + image.data.base64}

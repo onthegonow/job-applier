@@ -36,7 +36,9 @@ export function DataTable<T>({
   getRowId,
   remember,
   hidden = [],
+  unpaged = false,
 }: {
+  unpaged?: boolean
   hidden?: string[]
   remember?: string
   rows: T[]
@@ -85,7 +87,7 @@ export function DataTable<T>({
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
+    getPaginationRowModel: unpaged ? undefined : getPaginationRowModel(),
     defaultColumn: { filterFn: 'includesString', sortingFn: 'alphanumeric', sortDescFirst: false },
     getColumnCanGlobalFilter: (column) => !!column.accessorFn,
     globalFilterFn: 'includesString',
@@ -114,7 +116,7 @@ export function DataTable<T>({
     }
   }, [visibilityKey, current.columnVisibility])
   const page = current.pagination.pageIndex + 1
-  const pages = Math.max(1, table.getPageCount())
+  const pages = unpaged ? 1 : Math.max(1, table.getPageCount())
   return (
     <div className="min-w-0 space-y-2">
       <div data-table-tools className="flex flex-wrap items-center gap-2">
@@ -279,6 +281,7 @@ export function DataTable<T>({
           {table.getRowModel().rows.map((row) => (
             <TableRow
               key={row.id}
+              data-row-id={row.id}
               aria-selected={onRowSelect ? selectedRow === row.original : undefined}
               data-state={selectedRow === row.original ? 'selected' : undefined}
               className={onRowSelect ? 'cursor-pointer' : undefined}

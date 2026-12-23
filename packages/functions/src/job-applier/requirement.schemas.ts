@@ -8,6 +8,7 @@ export const RequirementQuote = z.object({
   quote: z.string(),
   importance: RequirementImportance,
   kind: RequirementKind,
+  rank: z.number().int().positive().optional(),
 })
 
 export const JobRequirements = z.object({
@@ -56,4 +57,10 @@ export const PostingContext = AnalyzeJobInput.extend({
   posting: z.string(),
   catalog: z.array(z.object({ id: z.string(), text: z.string() })),
   status: z.string(),
+})
+
+export const RankRequirements = AnalyzeJobInput.extend({
+  sourceHash: z.string(),
+  previous: z.array(z.string()).max(500),
+  order: z.array(z.string()).min(1).max(500),
 })

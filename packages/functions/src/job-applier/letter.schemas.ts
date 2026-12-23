@@ -18,12 +18,13 @@ export const LetterCatalog = z.object({
 export const ArchiveDocument = z.object({ html: z.string() })
 export const LetterCommand = z.object({
   id: JobId,
-  action: z.enum(['open', 'save', 'generate']),
+  action: z.enum(['open', 'save']),
   region: LetterRegion.optional(),
   version: z.string().optional(),
   text: z.string().max(12000).optional(),
 })
 export const LetterDraft = z.object({
+  edited: z.boolean().optional(),
   region: LetterRegion,
   source: z.string(),
   checked: z.string(),

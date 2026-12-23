@@ -1,7 +1,7 @@
 ---
 type: entity
 title: Application documents
-resource: func:editDocumentCitation, func:readDocumentAssessment, func:listPendingAssessments, func:finishDocumentAssessment, func:requestDocumentAssessment, func:buildResumeSnapshot, func:listOpportunities, func:getJobArchive, func:editCoverLetter, func:printCoverLetter, func:getComparison, func:saveComparison, func:getResume, func:saveResume
+resource: workflow:generateReviewedDocument, func:readLetterOutline, func:changeLetterOutline, func:startDocumentGeneration, func:getDocumentGeneration, func:readResumePlan, func:generateReviewedDocument, func:generateDocument, func:reviewAndAmendDocument, func:editDocumentCitation, func:readDocumentAssessment, func:listPendingAssessments, func:finishDocumentAssessment, func:requestDocumentAssessment, func:buildResumeSnapshot, func:listOpportunities, func:getJobArchive, func:editCoverLetter, func:printCoverLetter, func:getComparison, func:saveComparison, func:getResume, func:saveResume
 ---
 
 # Application documents
@@ -14,6 +14,12 @@ A save protects the current work. A separate explicit assessment request capture
 
 ## Citation scenarios
 
-- Activate a requirement’s highlighter in either editor. The selected document shows a persistent instruction and a pen cursor. Select two separate passages. Both appear in the citation column and remain associated with this job, document and requirement after a reload.
+- Activate a requirement’s highlighter in either editor. The selected document shows a persistent instruction and a pen cursor. Select two separate passages. Both appear in the selected requirement’s detail view and remain associated with this job, document and requirement after a reload.
 - Press Escape inside the document or elsewhere in the editor. Attribution stops. Remove a passage with its clear button without changing the document, other citations or the score.
 - Choose Reanalyze. The pending Codex review prioritizes the selected passages that still occur in the current draft. Changed or deleted passages are flagged, excluded from review and remain removable. Draft edits and attribution never request a review or change a PDF.
+
+## Generating a résumé or letter
+
+The user chooses a default outline or a job-specific copy. Generating freezes the regional evidence, posting, current priorities and instructions. The two durable steps are Generate and Review and amend. The independent reviewer returns an edited proposal, an eight-part critique and exact evidence for the amended letter in one call. Manual edits never trigger generation. Both document types share the same workflow. The first generation fills the matching job copy. Regeneration from the regional main requires confirmation. A newer revision or unsupported claim blocks the write.
+
+The standalone build uses the Pikku SQLite workflow service. Interrupting the reviewer leaves the writer’s checkpoint intact. A recovery sweep can reclaim an expired step. A click while the run is active returns the original run ID. A changed document, outline, source or priority list prevents a late result from replacing current work.

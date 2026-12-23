@@ -1,0 +1,140 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { writeDocument, reviewAndAmend } from '../../src/job-applier/document-model.js'
+import { DocumentContext } from '../../src/job-applier/outline.schemas.js'
+import type { Turn } from '../../src/job-applier/codex-client.js'
+
+const evidence = 'Signed five customers.'
+const résumé = '12 years in product.\n' + evidence
+const first = 'In 12 years in product, I built a team and signed five customers.'
+function source(document: 'resume' | 'letter') {
+  return DocumentContext.parse({
+    id: '42',
+    region: 'EU',
+    document,
+    version: 'v',
+    contextHash: 'context',
+    company: 'Example',
+    title: 'Product lead',
+    name: 'Alex',
+    resume: résumé,
+    description: 'Manage B2B software.',
+    profileFacts: [],
+    companyInfo: '',
+    sections: [],
+    years: '12',
+    source: 'source',
+    sourceHash: 'archive',
+    notes: '',
+    requirements: [
+      {
+        id: 'one',
+        text: 'Sell B2B',
+        quote: 'Sell B2B',
+        importance: 'required',
+        kind: 'qualification',
+        rank: 1,
+      },
+    ],
+    editable: [{ field: 'summary', text: '12 years in product.' }],
+    lines: ['summary', 'sales'],
+  })
+}
+function review(quote: string) {
+  return {
+    critique: Object.fromEntries(
+      [
+        'opening',
+        'proof',
+        'stiffness',
+        'flow',
+        'specificity',
+        'coverage',
+        'accuracy',
+        'economy',
+      ].map((k) => [k, 'Reviewed']),
+    ),
+    validation: {
+      openingSupported: true,
+      factsSupported: true,
+      concerns: [],
+      findings: [{ number: 1, status: 'covered', reason: 'Proof', quotes: [quote] }],
+    },
+  }
+}
+for (const type of ['resume', 'letter'] as const) {
+  void test(
+    type + ' uses one writer and one reviewer who amends and cites final wording',
+    async () => {
+      const inputs = source(type)
+      const turns: Turn[] = []
+      const call = async (turn: Turn) => {
+        turns.push(turn)
+        const amended = turns.length === 2
+        const text = amended ? first : 'First pass with room for improvement.'
+        const output =
+          type === 'letter'
+            ? { text: 'Dear team,\n\n' + text }
+            : { changes: [{ field: 'summary', text }] }
+        return amended ? { ...output, ...review(first) } : output
+      }
+      const written = await writeDocument(inputs, call)
+      const result = await reviewAndAmend(written, call)
+      assert.equal(turns.length, 2)
+      assert.match(turns[0].name, /Generate$/)
+      assert.match(turns[1].name, /Review and amend$/)
+      assert.match(turns[1].prompt, /First pass/)
+      assert.ok(result.eligible)
+      assert.equal(
+        result.text,
+        type === 'letter' ? 'Dear team,\n\n' + first : first + '\n' + evidence,
+      )
+      assert.equal(Object.keys(result.critique).length, 8)
+      assert.notEqual(turns[0].requestId, turns[1].requestId)
+    },
+  )
+}
+void test('review cannot fill a letter with unverified years, a late opening, or unsupported facts', async () => {
+  const data = await writeDocument(source('letter'), async () => ({ text: first }))
+  for (const text of [
+    'In 25 years I led a team. ' + evidence,
+    'Hello. ' + first + ' ' + evidence,
+  ]) {
+    const result = await reviewAndAmend(data, async () => ({ text, ...review(evidence) }))
+    assert.equal(result.eligible, false)
+  }
+  const output = review(first)
+  output.validation.factsSupported = false
+  assert.equal(
+    (await reviewAndAmend(data, async () => ({ text: first, ...output }))).eligible,
+    false,
+  )
+})
+void test('rejects review omissions and evidence invented or removed during revision', async () => {
+  const data = await writeDocument(source('letter'), async () => ({ text: first + ' ' + evidence }))
+  const output = review(evidence)
+  await assert.rejects(
+    reviewAndAmend(data, async () => ({ text: first, ...output })),
+    /exact passages/,
+  )
+  output.validation.findings = []
+  await assert.rejects(
+    reviewAndAmend(data, async () => ({ text: first, ...output })),
+    /exact passages/,
+  )
+})
+void test('résumé writer and reviewer cannot modify contact fields or duplicate edits', async () => {
+  const input = source('resume')
+  const contact = { field: 'phone', text: 'no' }
+  await assert.rejects(
+    writeDocument(input, async () => ({ changes: [contact] })),
+    /Invalid résumé field/,
+  )
+  const draft = await writeDocument(input, async () => ({ changes: [] }))
+  for (const changes of [[contact], [...input.editable, ...input.editable]]) {
+    await assert.rejects(
+      reviewAndAmend(draft, async () => ({ changes, ...review(evidence) })),
+      /Invalid résumé field/,
+    )
+  }
+})

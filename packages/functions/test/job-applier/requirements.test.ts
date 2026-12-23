@@ -179,3 +179,62 @@ void test('uses fixed Google endpoints and raw Sheets values, and sends only pos
   })
   assert.throws(() => requirementExtractor('http://evil.example', 'model'), /HTTPS endpoint/)
 })
+
+void test('rank is job-specific, survives reopening, preserves shared evidence and rejects stale reorders', async (t) => {
+  const { root, paths } = syntheticJobs()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { gateway } = syntheticSheets()
+  const { editorRequirements, rankRequirements } =
+    await import('../../src/job-applier/requirements.js')
+  for (const jobId of ['42', '43'])
+    writePrivate(
+      join(paths.opportunities, 'archive', jobId, 'job.html'),
+      '<article><h2>Qualifications</h2><ul><li>Own delivery.</li><li>Must manage two PMs.</li></ul></article>',
+    )
+  const offline = await editorRequirements(gateway, '42', paths)
+  assert.equal(offline.requirements[0].text, 'Must manage two PMs.')
+  const order = offline.requirements.map((r) => r.id)
+  const first = {
+    jobId: '42',
+    sourceHash: offline.sourceHash,
+    previous: order,
+    order: order.slice().reverse(),
+  }
+  const updated = await rankRequirements(gateway, first, paths)
+  assert.equal(updated.requirements[0].text, 'Own delivery.')
+  await rankRequirements(gateway, first, paths)
+  await assert.rejects(
+    rankRequirements(gateway, { ...first, previous: order, order }, paths),
+    /another editor/,
+  )
+  await assert.rejects(
+    rankRequirements(gateway, { ...first, order: [order[0], order[0]] }, paths),
+    /changed/,
+  )
+  for (const id of ['42', '43']) {
+    await analyzeJobRequirements(
+      gateway,
+      id,
+      {
+        model: 'fixture',
+        extract: async () => ({
+          requirements: offline.requirements.map((r) => ({ ...r, existingId: null })),
+        }),
+      },
+      paths,
+    )
+  }
+  assert.deepEqual(
+    (await getReviewedRequirements(gateway, '42', paths)).requirements.map((r) => r.id),
+    first.order,
+  )
+  assert.deepEqual(
+    (await getReviewedRequirements(gateway, '43', paths)).requirements.map((r) => r.id),
+    order,
+  )
+  assert.deepEqual(
+    (await getReviewedRequirements(gateway, '42', paths)).requirements.map((r) => r.rank),
+    [1, 2],
+  )
+  await assert.rejects(rankRequirements(gateway, { ...first, sourceHash: 'bad' }, paths), /changed/)
+})

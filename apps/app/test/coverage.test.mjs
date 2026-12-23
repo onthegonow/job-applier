@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import coverage from '../src/lib/coverage.js'
-const { collect, extract, analyze } = coverage
+import { collect, extract } from '../../../packages/functions/src/job-applier/extract.js'
+const { analyze } = coverage
 const heading = (text) => ({ text, list: false })
 const bullet = (text) => ({ text, list: true })
 const match = (req, text) => analyze([bullet(req)], text)[0]

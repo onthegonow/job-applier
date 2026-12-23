@@ -11,10 +11,11 @@ import {
   type Evidence,
   type DocumentKind,
 } from './Attribution'
+import { PriorityHandle } from './PriorityHandle'
 import { DataTable } from '@/components/DataTable'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { desktop } from '@/lib/desktop'
 import coverage from '@/lib/coverage.js'
@@ -23,6 +24,7 @@ import { asI18n, m } from '@/i18n/messages'
 type Group = 'core' | 'preferred'
 type Level = 'covered' | 'partial' | 'missing'
 export type Requirement = {
+  id: string
   text: string
   quote: string
   number: number
@@ -49,26 +51,25 @@ export function useRequirements(jobId: string) {
     queryFn: () => desktop.get('/job-applier/requirements/:jobId', { jobId }),
   })
   const fromSheet = sheet.data?.status === 'ready'
-  const items = useMemo<Requirement[]>(() => {
-    if (!archive.data) return []
-    const article = new DOMParser()
-      .parseFromString(archive.data.html, 'text/html')
-      .querySelector('article')
-    if (!article) return []
-    const lines = coverage.collect(article)
-    if (sheet.data?.status === 'ready')
-      return Array.from(new Map(sheet.data.requirements.map((row) => [row.id, row])).values()).map(
-        (row, i) => ({
-          text: row.text,
-          quote: row.quote,
-          number: i + 1,
-          group: row.importance === 'preferred' ? 'preferred' : 'core',
-          nodes: [],
-        }),
-      )
-    return coverage.extract(lines).map((item) => ({ ...item, quote: item.text }))
-  }, [archive.data, sheet.data])
-  return { archive, items, fromSheet, loading: sheet.isPending || archive.isPending }
+  const items = useMemo<Requirement[]>(
+    () =>
+      (sheet.data?.requirements ?? []).map((row, i) => ({
+        id: row.id,
+        text: row.text,
+        quote: row.quote,
+        number: i + 1,
+        group: row.importance === 'preferred' ? 'preferred' : 'core',
+        nodes: [],
+      })),
+    [sheet.data],
+  )
+  return {
+    archive,
+    items,
+    fromSheet,
+    error: sheet.isError,
+    loading: sheet.isPending || archive.isPending,
+  }
 }
 
 export function evaluate(items: Requirement[], text: string): Finding[] {
@@ -248,57 +249,101 @@ function Review({
   inspect: (row: Finding) => void
   selected?: Finding
 }) {
-  const { paneKey } = useAttribution()
+  const { paneKey, jobId, select, active } = useAttribution()
+  const client = useQueryClient()
+  const rankKey = ['rank', jobId]
+  const pending = useIsMutating({ mutationKey: rankKey }) > 0
+  const reorder = useMutation({
+    mutationKey: rankKey,
+    mutationFn: async (order: string[]) => {
+      const source = client.getQueryData<{ sourceHash: string }>(['requirements', jobId])
+      if (!source) throw Error()
+      return desktop.post('/editor/requirements/rank', {
+        jobId,
+        sourceHash: source.sourceHash,
+        previous: rows.map((r) => r.id),
+        order,
+      })
+    },
+    onSuccess: (result) => {
+      select()
+      client.setQueryData(['requirements', jobId], result)
+      void client.invalidateQueries({ queryKey: ['outline', jobId] })
+      void client.invalidateQueries({ queryKey: ['workflow-requirements', jobId] })
+    },
+    onError: () => void client.invalidateQueries({ queryKey: ['requirements', jobId] }),
+  })
   return (
-    <DataTable
-      remember={paneKey + ':' + kind + ':requirements'}
-      rows={rows}
-      label={m.job__matrix()}
-      onRowSelect={inspect}
-      selectedRow={selected}
-      columns={[
-        {
-          accessorKey: 'number',
-          header: m.job__item(),
-          cell: ({ row: { original: r } }) => (
-            <div className="flex items-center gap-1">
-              <HighlightButton kind={kind} row={r} onBegin={onBegin} />
-              {m.job__rownum({ number: r.number })}
-            </div>
-          ),
-        },
-        {
-          id: 'requirement',
-          header: m.job__requirement(),
-          accessorFn: (r) => [r.text, r.quote, r.reason].join(' '),
-          cell: ({ row: { original: r } }) => (
-            <div className="min-w-40 space-y-1">
-              <Button
-                variant="ghost"
-                size="cell"
-                aria-pressed={selected === r}
-                aria-label={m.cite__inspect({ number: r.number, text: r.text })}
-                onClick={() => inspect(r)}
-              >
-                {asI18n(r.text)}
-              </Button>
-              {r.text !== r.quote && (
-                <blockquote className="text-xs text-muted-foreground">{r.quote}</blockquote>
-              )}
-              <p className="text-xs text-muted-foreground">{r.reason}</p>
-            </div>
-          ),
-        },
-        {
-          id: 'status',
-          header: m.job__level(),
-          accessorFn: (r) => m[`job__${r.status}`](),
-          cell: ({ row }) => (
-            <span data-coverage={row.original.status}>{m[`job__${row.original.status}`]()}</span>
-          ),
-        },
-      ]}
-    />
+    <>
+      {reorder.isError && <p role="alert">{m.rank__error()}</p>}
+      {pending && <p role="status">{m.rank__saving()}</p>}
+      <DataTable
+        unpaged
+        getRowId={(row) => row.id}
+        remember={paneKey + ':' + kind + ':requirements'}
+        rows={rows}
+        label={m.job__matrix()}
+        onRowSelect={inspect}
+        selectedRow={selected}
+        columns={[
+          {
+            accessorKey: 'number',
+            header: m.job__item(),
+            enableHiding: false,
+            cell: ({ table, row: { original: r } }) => (
+              <div className="flex items-center gap-1">
+                <PriorityHandle
+                  position={r.number}
+                  disabled={!!active || pending}
+                  sorted={table
+                    .getState()
+                    .sorting.some((sort) => sort.id !== 'number' || sort.desc)}
+                  onMove={(to) => {
+                    const ids = rows.map((item) => item.id)
+                    const [moved] = ids.splice(r.number - 1, 1)
+                    ids.splice(to - 1, 0, moved)
+                    reorder.mutate(ids)
+                  }}
+                  count={rows.length}
+                />
+                <HighlightButton kind={kind} row={r} onBegin={onBegin} />
+                {m.job__rownum({ number: r.number })}
+              </div>
+            ),
+          },
+          {
+            id: 'requirement',
+            header: m.job__requirement(),
+            accessorFn: (r) => [r.text, r.quote, r.reason].join(' '),
+            cell: ({ row: { original: r } }) => (
+              <div className="min-w-40 space-y-1">
+                <Button
+                  variant="ghost"
+                  size="cell"
+                  aria-pressed={selected === r}
+                  aria-label={m.cite__inspect({ number: r.number, text: r.text })}
+                  onClick={() => inspect(r)}
+                >
+                  {asI18n(r.text)}
+                </Button>
+                {r.text !== r.quote && (
+                  <blockquote className="text-xs text-muted-foreground">{r.quote}</blockquote>
+                )}
+                <p className="text-xs text-muted-foreground">{r.reason}</p>
+              </div>
+            ),
+          },
+          {
+            id: 'status',
+            header: m.job__level(),
+            accessorFn: (r) => m[`job__${r.status}`](),
+            cell: ({ row }) => (
+              <span data-coverage={row.original.status}>{m[`job__${row.original.status}`]()}</span>
+            ),
+          },
+        ]}
+      />
+    </>
   )
 }
 
@@ -308,6 +353,7 @@ export function useAssessment(
   text: string,
   items: Requirement[],
   busy: boolean,
+  revision?: string,
 ) {
   const client = useQueryClient()
   const key = ['assessment', jobId, document]
@@ -326,33 +372,37 @@ export function useAssessment(
   // a new, revision-bound model review. Old offsets are never used on changed text.
   const [initial, remember] = useState('')
   if (!initial && text) remember(text)
+  // A rank change must never move a finding to another qualification.
+  const indexes = useMemo(
+    () => items.map((item) => review?.criteria.findIndex((c) => matches(c, item)) ?? -1),
+    [review, items],
+  )
   const sameCriteria =
-    review &&
-    review.criteria.length === items.length &&
-    review.criteria.every(
-      (c, i) =>
-        c.quote === items[i]?.quote && c.text === items[i]?.text && c.group === items[i]?.group,
-    )
+    review && review.criteria.length === items.length && indexes.every((i) => i >= 0)
   const model = !!review && !review.pending && sameCriteria
-  const previous = model ? review.text : initial
-  const stale = review ? review.text !== text || !sameCriteria : initial !== text
+  // The model sees only the body. Compare the saved field revision so CSS
+  // capitalization, separators and the private header cannot invalidate a review.
+  const bodyMatches = review?.bodyOnly && revision === review.revision
+  const previous = model ? (bodyMatches ? text : review.text) : initial
+  const stale = review ? (!bodyMatches && review.text !== text) || !sameCriteria : initial !== text
   const rows = useMemo<Finding[]>(() => {
     if (model && review)
       return items.map((item, i) => {
-        const finding = review.findings[i]
+        const finding = review.findings[indexes[i]]
         return {
           ...item,
           status: finding.status,
           reason: finding.reason,
           refs: finding.quotes
             .map((quote) => {
-              const start = review.text.indexOf(quote)
+              const start = previous.indexOf(quote)
               return { start, end: start + quote.length, quote }
             })
             .filter((ref) => ref.start >= 0),
         }
       })
-    if (!initial) return []
+    if (!initial)
+      return items.map((item) => ({ ...item, status: 'missing' as const, reason: '', refs: [] }))
     const narrative =
       document === 'letter'
         ? initial
@@ -373,7 +423,7 @@ export function useAssessment(
         quote: initial.includes(ref.quote) ? ref.quote : ref.quote.replace(/^I /, ''),
       })),
     }))
-  }, [document, initial, items, model, review])
+  }, [document, initial, items, model, review, indexes, previous])
   const attributed = useMemo(
     () =>
       rows.map((row) => ({
@@ -385,7 +435,9 @@ export function useAssessment(
   )
   const evidenceChanged = attributed.some((row, i) => {
     const current = [...new Set(row.citations.filter((c) => c.offset >= 0).map((c) => c.quote))]
-    return JSON.stringify(current) !== JSON.stringify(review?.criteria[i]?.priorityQuotes ?? [])
+    return (
+      JSON.stringify(current) !== JSON.stringify(review?.criteria[indexes[i]]?.priorityQuotes ?? [])
+    )
   })
   const controls = (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -434,6 +486,7 @@ export function ResumeChecklist({
   title,
   items,
   text,
+  revision,
   fromSheet,
   jobId,
   region,
@@ -441,6 +494,7 @@ export function ResumeChecklist({
 }: {
   items: Requirement[]
   text: string
+  revision?: string
   fromSheet: boolean
   jobId: string
   title?: string
@@ -449,7 +503,7 @@ export function ResumeChecklist({
 }) {
   const { paneKey } = useAttribution()
   const [show, set] = usePaneOpen(paneKey + ':' + region + ':expanded', true)
-  const { rows, controls } = useAssessment(jobId, region, text, items, busy)
+  const { rows, controls } = useAssessment(jobId, region, text, items, busy, revision)
   if (!rows.length) return null
   return (
     <CoveragePanel

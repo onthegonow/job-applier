@@ -1,0 +1,127 @@
+import { pikkuSessionlessFunc } from '#pikku/function'
+
+import {
+  OutlineKey,
+  OutlineSave,
+  OutlineView,
+  StartGeneration,
+  ResumePlan,
+  GenerationStatus,
+  GenerationRun,
+  Proposal,
+} from '../../job-applier/outline.schemas.js'
+
+import { WorkflowRunOutput } from '../workflow/workflow.schemas.js'
+import { saveOutline, runPath, lockedPlan } from '../../job-applier/outline.js'
+import { permitsLetter } from '../../job-applier/tracker.js'
+
+import {
+  jobApplierPaths,
+  lockedApplication,
+  readJson,
+  writeJson,
+} from '../../job-applier/storage.js'
+import { join } from 'node:path'
+
+import { context, resumeContext } from '../../job-applier/document-context.js'
+import { readDraft } from '../../job-applier/letters.js'
+export const readResumePlan = pikkuSessionlessFunc({
+  description: 'Identify the active résumé revision and the regional main used for generation.',
+  auth: false,
+  readonly: true,
+  input: OutlineKey,
+  output: ResumePlan,
+  func: async ({ catalogSheets, kysely }, data) =>
+    (await resumeContext({ catalogSheets, kysely }, data)).view,
+})
+export const readLetterOutline = pikkuSessionlessFunc({
+  description: 'Load the reusable outline, job-specific instructions and current evidence.',
+  auth: false,
+  readonly: true,
+  input: OutlineKey,
+  output: OutlineView,
+  func: async ({ catalogSheets, kysely }, data) =>
+    (await context({ catalogSheets, kysely }, data)).view,
+})
+export const changeLetterOutline = pikkuSessionlessFunc({
+  description: 'Save a reusable or job-specific outline without changing any letter.',
+  auth: false,
+  input: OutlineSave,
+  output: OutlineView,
+  func: async ({ catalogSheets, kysely }, data) => {
+    if (!(await permitsLetter(catalogSheets, data.id)))
+      throw Error('Capture the cover letter field first.')
+    await saveOutline(data)
+    return (await context({ catalogSheets, kysely }, data)).view
+  },
+})
+export const startDocumentGeneration = pikkuSessionlessFunc({
+  description: 'Start one reviewed proposal per job. Reuse an active run on duplicate clicks.',
+  auth: false,
+  input: StartGeneration,
+  output: WorkflowRunOutput,
+  func: async ({ catalogSheets, kysely, workflowService }, data, { rpc }) => {
+    if (!workflowService) throw Error('Workflow storage unavailable.')
+    const services = { catalogSheets, kysely }
+    const resume = data.document === 'resume' ? await resumeContext(services, data) : null
+    const snapshot = resume?.snapshot ?? lockedPlan(await context(services, data), data)
+    const previousDocument = resume ? null : readDraft(data.id, jobApplierPaths())
+    if (
+      snapshot.version !== data.version ||
+      snapshot.contextHash !== data.contextHash ||
+      !snapshot.requirements.length ||
+      (previousDocument && previousDocument.version !== data.version)
+    )
+      throw Error('Refresh the document and its priorities before generating.')
+    if (
+      !data.replace &&
+      (previousDocument?.current?.edited ||
+        previousDocument?.current?.text.trim() ||
+        resume?.view.branched)
+    )
+      throw Error('Confirm before replacing a draft.')
+    return lockedApplication(
+      join(jobApplierPaths().local, 'document-starts', data.id),
+      async () => {
+        const file = runPath(data)
+        const previous = readJson<string | null>(file, null)
+        const status = previous ? await workflowService.getRunStatus(previous) : null
+        if (
+          previous &&
+          status &&
+          !status.completedAt &&
+          !['failed', 'cancelled', 'completed', 'succeeded'].includes(status.status)
+        )
+          return { runId: previous }
+        const run = await rpc.startWorkflow('generateReviewedDocument', snapshot)
+        writeJson(file, run.runId)
+        return run
+      },
+    )
+  },
+})
+export const getDocumentGeneration = pikkuSessionlessFunc({
+  description: 'Show the current review stage and the saved proposal for this application.',
+  auth: false,
+  readonly: true,
+  input: GenerationRun,
+  output: GenerationStatus,
+  func: async ({ workflowService }, data) => {
+    const { id, runId } = data
+    if (!workflowService || readJson(runPath(data), null) !== runId)
+      throw Error('Unknown document run.')
+    const status = await workflowService.getRunStatus(runId)
+    if (!status) throw Error('No workflow status.')
+    const result = Proposal.safeParse(status.output)
+    return {
+      status: result.success
+        ? 'ready'
+        : status.completedAt || ['failed', 'cancelled'].includes(status.status)
+          ? 'failed'
+          : 'running',
+      step:
+        status.steps.find((s) => s.status === 'running')?.name ?? status.steps.at(-1)?.name ?? '',
+      proposal: result.success && result.data.id === id ? result.data : undefined,
+    }
+  },
+})

@@ -1,3 +1,4 @@
+import { ResumeGeneration } from '@/components/editor/Generation'
 import { initialMode, postingSide, withPosting } from '@/lib/comparison'
 import { usePaneScroll } from '@/lib/pane'
 import {
@@ -43,8 +44,8 @@ function Editor({ id, company }: { id: string; company: string }) {
   const attribution = useAttribution()
   const jobId = id || undefined
   const client = useQueryClient()
-  const { archive, items, fromSheet } = useRequirements(id)
-  const [texts, setTexts] = useState<Record<string, string>>({})
+  const { archive, items, fromSheet, error: requirementsError } = useRequirements(id)
+  const [texts, setTexts] = useState<Record<string, { text: string; revision: string }>>({})
   const queryKey = ['comparison', id]
   const { data, error, refetch } = useQuery({
     queryKey,
@@ -117,7 +118,13 @@ function Editor({ id, company }: { id: string; company: string }) {
       togglePosting={id ? togglePosting : undefined}
       busy={busy}
       mode={pair.mode}
-      actions={failed && <span role="alert">{m.job__failure()}</span>}
+      actions={
+        requirementsError ? (
+          <span role="alert">{m.run__requirementsError()}</span>
+        ) : (
+          failed && <span role="alert">{m.job__failure()}</span>
+        )
+      }
       onSwap={swap}
       onMode={(mode) => select({ ...pair, mode })}
       coverage={
@@ -140,7 +147,8 @@ function Editor({ id, company }: { id: string; company: string }) {
                   jobId={id}
                   busy={busy}
                   items={items}
-                  text={texts[key] ?? ''}
+                  text={texts[key]?.text ?? ''}
+                  revision={texts[key]?.revision}
                   fromSheet={fromSheet}
                 />
               ))}
@@ -178,7 +186,7 @@ function Editor({ id, company }: { id: string; company: string }) {
         ) : (
           <Draft
             kind={key}
-            text={texts[key]}
+            text={texts[key]?.text}
             key={key}
             picker={picker}
             region={region}
@@ -186,8 +194,12 @@ function Editor({ id, company }: { id: string; company: string }) {
             jobId={readOnly ? undefined : jobId}
             readOnly={readOnly}
             onBranch={() => markBranch(region)}
-            onText={(text) =>
-              setTexts((prev) => (prev[key] === text ? prev : { ...prev, [key]: text }))
+            onText={(text, revision) =>
+              setTexts((prev) =>
+                prev[key]?.text === text && prev[key]?.revision === revision
+                  ? prev
+                  : { ...prev, [key]: { text, revision } },
+              )
             }
             report={(value) => {
               if (!readOnly)
@@ -220,7 +232,7 @@ function Draft({
   jobId?: string
   readOnly: boolean
   onBranch: () => void
-  onText: (text: string) => void
+  onText: (text: string, revision: string) => void
   report: (changed: boolean) => void
 }) {
   const changeText = useRef(onText)
@@ -240,6 +252,7 @@ function Draft({
     retry: () => void
   } | null>(null)
   const [epoch, reset] = useState(0)
+  const [version, setVersion] = useState('')
   const dirty = useRef(false)
   const { paneKey } = useAttribution()
   const scroll = usePaneScroll(paneKey + ':' + kind)
@@ -260,6 +273,7 @@ function Draft({
       blocked = false,
       composing = false
     let fields: Record<string, string> = {}
+    let revision = ''
     let conflicts: string[] = []
     const nodes = new Map<string, HTMLElement>()
     const history = createEditHistory()
@@ -269,7 +283,7 @@ function Draft({
       const doc = el.contentDocument
       const page = doc?.querySelector('.page')
       if (!doc || !page || disposed) return
-      changeText.current((page as HTMLElement).innerText)
+      changeText.current((page as HTMLElement).innerText, changes.size ? '' : revision)
       const end =
         (page.lastElementChild?.getBoundingClientRect().bottom ?? 0) -
         page.getBoundingClientRect().top
@@ -307,6 +321,8 @@ function Draft({
             })
           : await read()
         if (disposed) return
+        revision = data.version
+        setVersion(revision)
         if (data.branched) branch.current()
         conflicts = data.conflicts
         if (!conflicts.length)
@@ -374,6 +390,8 @@ function Draft({
     void read()
       .then((data) => {
         if (disposed) return
+        revision = data.version
+        setVersion(revision)
         if (data.branched) branch.current()
         fields = data.fields
         el.onload = () => {
@@ -441,6 +459,14 @@ function Draft({
       toolbar={
         <>
           {picker}
+          {jobId && !readOnly && !!version && (
+            <ResumeGeneration
+              id={jobId}
+              version={version}
+              region={region === 'eu' ? 'EU' : 'US'}
+              disabled={status !== 'saved'}
+            />
+          )}
           <span className="sr-only">{readOnly ? m.job__reference() : m.job__tip()}</span>
           {!readOnly && <HistoryButtons revert={(forward) => actions.current?.undo(forward)} />}
           <span
