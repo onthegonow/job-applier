@@ -30,16 +30,17 @@ export function JobBoards() {
       const value = board.cells[i]
       if (i === 1 && board.url)
         return (
-          <a
-            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-            href={board.url}
-            aria-label={m.flow__boardVisit({ name: board.cells[0] })}
-            rel="noreferrer"
-            target="_blank"
-          >
-            {m.flow__boardOpen()}
-            <ArrowUpRight className="size-3.5" />
-          </a>
+          <Button asChild size="cell" variant="link">
+            <a
+              href={board.url}
+              aria-label={m.flow__boardVisit({ name: board.cells[0] })}
+              rel="noreferrer"
+              target="_blank"
+            >
+              {m.flow__boardOpen()}
+              <ArrowUpRight className="size-3.5" />
+            </a>
+          </Button>
         )
       if (i === 1 && !value)
         return <span className="text-muted-foreground">{m.flow__boardMissing()}</span>

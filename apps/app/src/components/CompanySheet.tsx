@@ -130,8 +130,10 @@ function Profile({ selection, restore }: { selection: Selection; restore: () => 
       }}
     >
       <SheetHeader>
-        <div
-          className="me-7 flex cursor-grab touch-none select-none items-center gap-2 active:cursor-grabbing"
+        <Button
+          type="button"
+          variant="ghost"
+          size="cell"
           onPointerDown={(event) => {
             if (!panel.current || !event.isPrimary || event.button !== 0) return
             drag.current = {
@@ -159,27 +161,24 @@ function Profile({ selection, restore }: { selection: Selection; restore: () => 
           }}
           onLostPointerCapture={reset}
           onPointerCancel={reset}
+          aria-label={m.co__move()}
+          title={m.co__move()}
+          className="me-7 cursor-grab touch-none select-none active:cursor-grabbing"
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault()
+              snap(event.key === 'ArrowLeft' ? 'left' : 'right')
+            }
+          }}
+          onClick={(event) => {
+            if (event.detail === 0) snap(side === 'left' ? 'right' : 'left')
+          }}
         >
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={m.co__move()}
-            title={m.co__move()}
-            className="shrink-0 cursor-grab touch-none select-none active:cursor-grabbing"
-            onKeyDown={(event) => {
-              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                event.preventDefault()
-                snap(event.key === 'ArrowLeft' ? 'left' : 'right')
-              }
-            }}
-            onClick={(event) => {
-              if (event.detail === 0) snap(side === 'left' ? 'right' : 'left')
-            }}
-          >
-            <GripHorizontal />
-          </Button>
-          <SheetDescription>{m.co__move()}</SheetDescription>
-        </div>
+          <GripHorizontal />
+          <SheetDescription asChild>
+            <span>{m.co__move()}</span>
+          </SheetDescription>
+        </Button>
         <div className="mt-3 flex items-center gap-3">
           <span className="flex size-11 shrink-0 items-center justify-center rounded-lg bg-muted text-primary">
             <Building2 className="size-6" />

@@ -1,3 +1,4 @@
+import { PendingEdits } from './PendingEdits'
 import { useState } from 'react'
 import { AppUpdates } from './AppUpdates'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
@@ -6,9 +7,9 @@ import { BriefcaseBusiness, ChartPie, Table2, Workflow } from 'lucide-react'
 import { m } from '@/i18n/messages'
 import { Steps } from './layout/nav'
 import { ResumeBusy, useJob, useTracker, jobName } from '@/lib/tracker'
-import { NativeSelect } from '@project/blocks/ui/native-select'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Button } from '@project/blocks/ui/button'
-import { cn } from '@project/blocks/lib/utils'
+
 export function AppShell() {
   const [resumeBusy, setResumeBusy] = useState(false)
   const path = useRouterState({ select: (s) => s.location.pathname })
@@ -20,106 +21,115 @@ export function AppShell() {
   const workflow = !home && path !== '/app/workflows'
   const current = job?.archived ? job : undefined
   return (
-    <CompanyProvider>
-      <div className="flex h-dvh flex-col bg-muted/40">
-        <header className="shrink-0 border-b bg-background">
-          <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
-            <div className="flex items-center gap-1">
-              {(
-                [
-                  { tab: undefined, Icon: Table2, label: m.nav__tracker() },
-                  { tab: 'stats', Icon: ChartPie, label: m.nav__stats() },
-                ] as const
-              ).map(({ tab, Icon, label }) => {
-                const selected = home && stats === (tab === 'stats')
-                return (
-                  <Link
-                    key={tab ?? 'jobs'}
-                    to="/app"
-                    search={{ tab }}
-                    activeOptions={{ exact: true }}
-                    aria-current={selected ? 'page' : undefined}
-                    className={cn(
-                      'flex items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold',
-                      selected ? 'bg-primary text-primary-foreground' : 'bg-muted hover:bg-accent',
-                    )}
-                  >
-                    <Icon aria-hidden className="size-4" />
-                    {label}
-                  </Link>
-                )
-              })}
-            </div>
-            <span className="hidden items-center gap-2 font-heading text-base font-semibold lg:flex">
-              <BriefcaseBusiness className="size-4" />
-              {m.app__name()}
-            </span>
-            {workflow && current && <CompanyLink jobId={current.id} />}
-            {workflow && query.data && (
-              <NativeSelect
-                className="max-w-56 md:max-w-72 xl:max-w-lg"
-                aria-label={m.job__pick()}
-                value={current?.id ?? 'main'}
-                onChange={(event) => {
-                  const next = event.currentTarget.value
-                  void nav({
-                    to:
-                      next === 'main'
-                        ? '/app/resume'
-                        : (path as '/app/resume' | '/app/letters' | '/app/forms' | '/app/outreach'),
-                    search: { jobId: next },
-                  })
-                }}
-              >
-                <option value="main">{m.job__masters()}</option>
-                {jobs
-                  .filter((j) => j.archived)
-                  .map((j) => (
-                    <option key={j.id} value={j.id}>
-                      {current?.id === j.id ? j.title : jobName(j)}
-                    </option>
-                  ))}
-              </NativeSelect>
-            )}
-            <div className="ms-auto flex items-center gap-3">
-              {workflow && current && (
-                <span className="hidden text-sm font-medium text-muted-foreground sm:block">
-                  {m.flow__done({ done: current.done, total: current.total })}
-                </span>
-              )}
-              <AppUpdates />
-              {path === '/app/workflows' ? (
-                <Link className="text-sm" to="/app/resume" search={{ jobId: id || 'main' }}>
-                  {m.nav__home()}
-                </Link>
-              ) : (
-                <Link
-                  to="/app/workflows"
-                  title={m.nav__runs()}
-                  className="flex items-center gap-2 rounded-md p-2 text-sm text-muted-foreground hover:bg-muted"
+    <PendingEdits>
+      <CompanyProvider>
+        <div className="flex h-dvh flex-col bg-muted/40">
+          <header className="shrink-0 border-b bg-background">
+            <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    { tab: undefined, Icon: Table2, label: m.nav__tracker() },
+                    { tab: 'stats', Icon: ChartPie, label: m.nav__stats() },
+                  ] as const
+                ).map(({ tab, Icon, label }) => {
+                  const selected = home && stats === (tab === 'stats')
+                  return (
+                    <Button
+                      key={tab ?? 'jobs'}
+                      asChild
+                      variant={selected ? 'default' : 'secondary'}
+                    >
+                      <Link
+                        to="/app"
+                        search={{ tab }}
+                        activeOptions={{ exact: true }}
+                        aria-current={selected ? 'page' : undefined}
+                      >
+                        <Icon aria-hidden className="size-4" />
+                        {label}
+                      </Link>
+                    </Button>
+                  )
+                })}
+              </div>
+              <span className="hidden items-center gap-2 font-heading text-base font-semibold lg:flex">
+                <BriefcaseBusiness className="size-4" />
+                {m.app__name()}
+              </span>
+              {workflow && current && <CompanyLink jobId={current.id} />}
+              {workflow && query.data && (
+                <NativeSelect
+                  className="max-w-56 md:max-w-72 xl:max-w-lg"
+                  aria-label={m.job__pick()}
+                  value={current?.id ?? 'main'}
+                  onChange={(event) => {
+                    const next = event.currentTarget.value
+                    void nav({
+                      to:
+                        next === 'main'
+                          ? '/app/resume'
+                          : (path as
+                              | '/app/resume'
+                              | '/app/letters'
+                              | '/app/forms'
+                              | '/app/outreach'),
+                      search: { jobId: next },
+                    })
+                  }}
                 >
-                  <Workflow className="size-4" />
-                  <span className="hidden md:inline">{m.flow__tools()}</span>
-                </Link>
+                  <NativeSelectOption value="main">{m.job__masters()}</NativeSelectOption>
+                  {jobs
+                    .filter((j) => j.archived)
+                    .map((j) => (
+                      <NativeSelectOption key={j.id} value={j.id}>
+                        {current?.id === j.id ? j.title : jobName(j)}
+                      </NativeSelectOption>
+                    ))}
+                </NativeSelect>
               )}
+              <div className="ms-auto flex items-center gap-3">
+                {workflow && current && (
+                  <span className="hidden text-sm font-medium text-muted-foreground sm:block">
+                    {m.flow__done({ done: current.done, total: current.total })}
+                  </span>
+                )}
+                <AppUpdates />
+                {path === '/app/workflows' ? (
+                  <Button asChild variant="link" size="sm">
+                    <Link to="/app/resume" search={{ jobId: id || 'main' }}>
+                      {m.nav__home()}
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button asChild variant="ghost" size="sm">
+                    <Link to="/app/workflows" title={m.nav__runs()}>
+                      <Workflow className="size-4" />
+                      <span className="hidden md:inline">{m.flow__tools()}</span>
+                    </Link>
+                  </Button>
+                )}
+              </div>
             </div>
-          </div>
-          {workflow && current && <Steps job={current} resumeBusy={resumeBusy} />}
-        </header>
-        <main key={path + id} className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6">
-          {query.isError && workflow ? (
-            <Button onClick={() => void query.refetch()}>{m.job__retry()}</Button>
-          ) : query.isPending && workflow ? (
-            m.job__loading()
-          ) : workflow && !current && path !== '/app/resume' ? (
-            <Link to="/app">{m.nav__tracker()}</Link>
-          ) : (
-            <ResumeBusy.Provider value={setResumeBusy}>
-              <Outlet />
-            </ResumeBusy.Provider>
-          )}
-        </main>
-      </div>
-    </CompanyProvider>
+            {workflow && current && <Steps job={current} resumeBusy={resumeBusy} />}
+          </header>
+          <main key={path + id} className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6">
+            {query.isError && workflow ? (
+              <Button onClick={() => void query.refetch()}>{m.job__retry()}</Button>
+            ) : query.isPending && workflow ? (
+              m.job__loading()
+            ) : workflow && !current && path !== '/app/resume' ? (
+              <Button asChild variant="link">
+                <Link to="/app">{m.nav__tracker()}</Link>
+              </Button>
+            ) : (
+              <ResumeBusy.Provider value={setResumeBusy}>
+                <Outlet />
+              </ResumeBusy.Provider>
+            )}
+          </main>
+        </div>
+      </CompanyProvider>
+    </PendingEdits>
   )
 }

@@ -1,3 +1,4 @@
+import { Disclosure } from '@/components/Disclosure'
 import { useNavigate } from '@tanstack/react-router'
 import { readPane, writePane, usePaneScroll } from '@/lib/pane'
 import { JobIdLink } from '@/components/ListingLink'
@@ -9,7 +10,7 @@ import { ExternalLink, History, Mail, ShieldAlert } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@project/blocks/ui/card'
 import { Label } from '@project/blocks/ui/label'
-import { NativeSelect } from '@project/blocks/ui/native-select'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { useJob, useChange, type Job } from '@/lib/tracker'
@@ -62,10 +63,9 @@ export function Forms() {
   return (
     <div className="mx-auto max-w-5xl space-y-4 py-5">
       {job && <EmployerPages job={job} key={job.id + ':' + job.pages} />}
-      <details className="rounded-lg border bg-background p-4">
-        <summary className="cursor-pointer text-sm font-medium">{m.flow__library()}</summary>
+      <Disclosure panel label={m.flow__library()}>
         <QuestionCatalog />
-      </details>
+      </Disclosure>
     </div>
   )
 }
@@ -95,12 +95,9 @@ function QuestionCatalog() {
         accessorFn: (row) => row.title,
         header: m.forms__tableJob(),
         cell: ({ row: { original: row } }) => (
-          <a
-            className="text-primary underline-offset-2 hover:underline"
-            href={'/app/forms?jobId=' + encodeURIComponent(row.jobId)}
-          >
-            {asI18n(row.title)}
-          </a>
+          <Button asChild size="cell" variant="link">
+            <a href={'/app/forms?jobId=' + encodeURIComponent(row.jobId)}>{asI18n(row.title)}</a>
+          </Button>
         ),
       },
       {
@@ -406,10 +403,9 @@ function EmployerPages({ job }: { job: Job }) {
       {current && (
         <>
           <ApplicationPage key={current.formId} job={job} formId={current.formId} />
-          <details className="rounded-lg border bg-background p-4">
-            <summary className="cursor-pointer text-sm font-medium">{m.flow__advanced()}</summary>
+          <Disclosure panel label={m.flow__advanced()}>
             <FormReview key={current.formId} jobId={job.id} formId={current.formId} />
-          </details>
+          </Disclosure>
         </>
       )}
     </>
@@ -660,11 +656,11 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
                     value={text}
                     onChange={(event) => update(field, event.target.value)}
                   >
-                    <option value="">{m.flow__pick()}</option>
+                    <NativeSelectOption value="">{m.flow__pick()}</NativeSelectOption>
                     {field.options.map((option) => (
-                      <option key={option} value={option}>
+                      <NativeSelectOption key={option} value={option}>
                         {asI18n(option)}
-                      </option>
+                      </NativeSelectOption>
                     ))}
                   </NativeSelect>
                 ) : field.kind === 'textarea' ? (
@@ -783,11 +779,11 @@ function FormReview({ jobId, formId }: { jobId: string; formId: string }) {
               className="max-w-80"
             >
               {form.fields.map((item) => (
-                <option key={item.fieldId} value={item.fieldId}>
+                <NativeSelectOption key={item.fieldId} value={item.fieldId}>
                   {item.required
                     ? m.forms__requiredLabel({ label: item.label })
                     : asI18n(item.label)}
-                </option>
+                </NativeSelectOption>
               ))}
             </NativeSelect>
           </div>
@@ -850,8 +846,10 @@ function QuestionReview({ jobId, formId, field }: { jobId: string; formId: strin
             setScope(event.currentTarget.value === 'global' && reusable ? 'global' : 'job')
           }
         >
-          <option value="job">{m.forms__scopeJob()}</option>
-          {reusable && <option value="global">{m.forms__scopeGlobal()}</option>}
+          <NativeSelectOption value="job">{m.forms__scopeJob()}</NativeSelectOption>
+          {reusable && (
+            <NativeSelectOption value="global">{m.forms__scopeGlobal()}</NativeSelectOption>
+          )}
         </NativeSelect>
         {scope === 'global' && (
           <p className="text-xs text-muted-foreground">{m.forms__scopeHelp()}</p>
@@ -882,8 +880,7 @@ function QuestionReview({ jobId, formId, field }: { jobId: string; formId: strin
         />
       )}
       {!!revisions.length && (
-        <details className="rounded-md border p-3">
-          <summary className="cursor-pointer text-sm font-medium">{m.forms__history()}</summary>
+        <Disclosure panel label={m.forms__history()}>
           <ol className="mt-2 max-h-80 divide-y overflow-auto">
             {revisions.map((revision) => (
               <li className="space-y-1 py-2 text-sm" key={revision.answerId}>
@@ -901,7 +898,7 @@ function QuestionReview({ jobId, formId, field }: { jobId: string; formId: strin
               </li>
             ))}
           </ol>
-        </details>
+        </Disclosure>
       )}
     </>
   )
@@ -1003,11 +1000,11 @@ function AnswerEditor({
               disabled={revision.isPending}
               onChange={(event) => setDraft(event.currentTarget.value)}
             >
-              <option value="">{m.forms__chooseOption()}</option>
+              <NativeSelectOption value="">{m.forms__chooseOption()}</NativeSelectOption>
               {field.options.map((option) => (
-                <option key={option} value={option}>
+                <NativeSelectOption key={option} value={option}>
                   {asI18n(option)}
-                </option>
+                </NativeSelectOption>
               ))}
             </NativeSelect>
           ) : (

@@ -1,3 +1,4 @@
+import { Disclosure } from '@/components/Disclosure'
 import { useGeneration, ReviewReport } from './Generation'
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
@@ -210,16 +211,13 @@ export function LetterOutline({
                 </div>
               )}
               {link && link.evidence.length > 0 && (
-                <details className="text-xs">
-                  <summary className="cursor-pointer font-medium text-muted-foreground">
-                    {m.outline__evidence()}
-                  </summary>
+                <Disclosure label={m.outline__evidence()}>
                   {link.evidence.map((q) => (
                     <blockquote key={q} className="mt-2 border-s-2 ps-2 leading-relaxed">
                       {asI18n(q)}
                     </blockquote>
                   ))}
-                </details>
+                </Disclosure>
               )}
             </CardContent>
           </Card>

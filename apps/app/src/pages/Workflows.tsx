@@ -1,3 +1,4 @@
+import { Disclosure } from '@/components/Disclosure'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -6,7 +7,7 @@ import { Button } from '@project/blocks/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@project/blocks/ui/card'
 import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
-import { NativeSelect } from '@project/blocks/ui/native-select'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { asI18n, m } from '@/i18n/messages'
 import { apiUrl } from '@/lib/api'
 import { desktop } from '@/lib/desktop'
@@ -267,19 +268,19 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
                 setManualId('')
               }}
             >
-              <option value="">
+              <NativeSelectOption value="">
                 {jobs.isPending
                   ? m.job__loading()
                   : jobs.data?.jobs.length
                     ? m.run__chooseJob()
                     : m.run__noChecked()}
-              </option>
+              </NativeSelectOption>
               {jobs.data?.jobs.map((job) => (
-                <option value={job.id} key={job.id}>
+                <NativeSelectOption value={job.id} key={job.id}>
                   {picked === job.id
                     ? job.title
                     : m.run__jobTitle({ company: job.company, title: job.title })}
-                </option>
+                </NativeSelectOption>
               ))}
             </NativeSelect>
             {picked && <CompanyLink jobId={picked} />}
@@ -313,9 +314,9 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
                 setRegion(value === 'EU' || value === 'US' ? value : '')
               }}
             >
-              <option value="">{m.run__auto()}</option>
-              <option value="EU">{m.job__euRegion()}</option>
-              <option value="US">{m.job__usRegion()}</option>
+              <NativeSelectOption value="">{m.run__auto()}</NativeSelectOption>
+              <NativeSelectOption value="EU">{m.job__euRegion()}</NativeSelectOption>
+              <NativeSelectOption value="US">{m.job__usRegion()}</NativeSelectOption>
             </NativeSelect>
           </div>
           <Button type="submit" disabled={!validJob || prepare.isPending}>
@@ -436,8 +437,7 @@ function Requirements({ jobId }: { jobId: string }) {
   })
   const report = query.data
   return (
-    <details className="rounded-md border p-3">
-      <summary className="cursor-pointer text-sm font-medium">{m.run__requirements()}</summary>
+    <Disclosure panel label={m.run__requirements()}>
       {query.isPending && <p className="mt-2 text-sm text-muted-foreground">{m.job__loading()}</p>}
       {query.isError && (
         <p className="mt-2 text-sm text-muted-foreground">{m.run__requirementsError()}</p>
@@ -461,7 +461,7 @@ function Requirements({ jobId }: { jobId: string }) {
           ))}
         </ul>
       )}
-    </details>
+    </Disclosure>
   )
 }
 

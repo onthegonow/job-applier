@@ -1,3 +1,12 @@
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogTitle,
+  AlertDialogDescription,
+  AlertDialogHeader,
+  AlertDialogFooter,
+} from '@project/blocks/ui/alert-dialog'
 import { GenerateButton } from '@/components/editor/Generation'
 import { LetterOutline, useLetterOutline } from '@/components/editor/LetterOutline'
 import { createEditHistory, historyShortcut } from '@/lib/edit-history'
@@ -19,9 +28,9 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, FileDown } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
-import { NativeSelect } from '@project/blocks/ui/native-select'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Textarea } from '@project/blocks/ui/textarea'
-import { m } from '@/i18n/messages'
+import { m, asI18n } from '@/i18n/messages'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import {
   useRequirements,
@@ -104,6 +113,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [selectedId, setSelectedId] = useState('')
   const focus = (number: number) => setSelectedId(items.find((r) => r.number === number)?.id ?? '')
   const field = useRef<HTMLTextAreaElement>(null)
+  const [needSelection, showSelection] = useState(false)
+  const download = useRef<HTMLAnchorElement>(null)
   const [manual, override] = useState<Record<string, Override>>({})
   const dirty = !!draft && text !== draft.text
   usePendingEdit(dirty || working || !!conflict)
@@ -243,7 +254,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
           : (node?.value.slice(node.selectionStart, node.selectionEnd).trim() ?? '')
       const context = text.split('\n').find((line) => line.includes(quote))
       if (status !== 'missing' && (!quote || !context)) {
-        window.alert(m.job__selectText())
+        showSelection(true)
         return
       }
       next[selected.text] = { quote, context: context ?? '', status }
@@ -268,7 +279,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
         id,
         version: draft.version,
       })
-      const a = document.createElement('a')
+      const a = download.current
+      if (!a) return
       a.href = 'data:application/pdf;base64,' + result.base64
       a.download = draft.contact.name.replace(/\s+/g, '-') + '-Cover-Letter.pdf'
       a.click()
@@ -286,304 +298,324 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     view('citation')
   }
   return (
-    <Comparison
-      busy={disabled}
-      showingPosting={panes.includes(postingSide)}
-      togglePosting={() => setLayout(panes.includes(postingSide) ? documentSide : 'both')}
-      mode={layout}
-      onMode={setLayout}
-      onSwap={() => swap(!swapped)}
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            onClick={() => void navigate({ to: '/app/forms', search: { jobId: id } })}
-          >
-            <ArrowLeft />
-            {m.flow__backToForm()}
-          </Button>
-          <NativeSelect
-            size="sm"
-            value={proposalRegion ?? draft?.region ?? region}
-            title={m.outline__region()}
-            disabled={disabled || outline.busy || !!outline.edits || outline.running}
-            aria-label={m.job__region()}
-            onChange={(event) => {
-              const choice = event.target.value as Region
-              if (draft) {
-                changeRegion(choice)
-                showOutline()
-              } else choose(choice)
-            }}
-          >
-            {!draft && !region && (
-              <option disabled value="">
-                {m.job__select()}
-              </option>
-            )}
-            {(['EU', 'US'] as const).map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </NativeSelect>
-          {draft && (
-            <>
-              <GenerateButton
-                state={outline.generation}
-                existing={existing}
-                disabled={
-                  disabled ||
-                  outline.busy ||
-                  !!outline.edits ||
-                  outline.scope === 'default' ||
-                  !items.length ||
-                  outline.query.isFetching
-                }
-                onStart={showOutline}
-              />
-              <Button
-                size="sm"
-                disabled={disabled || draft.stale || !text.trim()}
-                onClick={() => void exportLetter()}
-              >
-                <FileDown />
-                {m.job__export()}
-              </Button>
-            </>
-          )}
-        </div>
-      }
-      coverage={
-        draft && (
-          <>
-            {requirementsError && <p role="alert">{m.run__requirementsError()}</p>}
-            <CoveragePanel
-              kind="letter"
-              onBegin={() => {
-                if (layout === postingSide) setLayout(documentSide)
-                focus(0)
-              }}
-              rows={rows}
-              fromSheet={fromSheet}
-              review={review}
-              controls={assessment.controls}
-              onSelect={chooseRow}
-              toggle={() => {
-                toggle(!review)
-                focus(0)
+    <>
+      <AlertDialog open={needSelection} onOpenChange={showSelection}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{m.job__selectText()}</AlertDialogTitle>
+            <AlertDialogDescription>{m.job__selectionHint()}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction>{m.job__close()}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <div hidden>
+        <Button asChild>
+          <a ref={download}>{m.job__export()}</a>
+        </Button>
+      </div>
+      <Comparison
+        busy={disabled}
+        showingPosting={panes.includes(postingSide)}
+        togglePosting={() => setLayout(panes.includes(postingSide) ? documentSide : 'both')}
+        mode={layout}
+        onMode={setLayout}
+        onSwap={() => swap(!swapped)}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={() => void navigate({ to: '/app/forms', search: { jobId: id } })}
+            >
+              <ArrowLeft />
+              {m.flow__backToForm()}
+            </Button>
+            <NativeSelect
+              size="sm"
+              value={proposalRegion ?? draft?.region ?? region}
+              title={m.outline__region()}
+              disabled={disabled || outline.busy || !!outline.edits || outline.running}
+              aria-label={m.job__region()}
+              onChange={(event) => {
+                const choice = event.target.value as Region
+                if (draft) {
+                  changeRegion(choice)
+                  showOutline()
+                } else choose(choice)
               }}
             >
-              {selected && (
-                <div className="requirement-detail order-last min-w-0 basis-full max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
-                  <strong>
-                    {selected.number} · {m[`job__${selected.status}`]()}
-                  </strong>
-                  <blockquote>{selected.quote}</blockquote>
-                  <p className="text-xs text-muted-foreground">{selected.reason}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {mode !== 'edit' ? (
-                      <Button size="sm" variant="outline" onClick={() => view('edit')}>
-                        {m.job__manual()}
-                      </Button>
-                    ) : (
-                      <>
-                        <Button size="sm" onClick={() => assess('covered')}>
-                          {m.job__mark()}
+              {!draft && !region && (
+                <NativeSelectOption disabled value="">
+                  {m.job__select()}
+                </NativeSelectOption>
+              )}
+              {(['EU', 'US'] as const).map((value) => (
+                <NativeSelectOption key={value} value={value}>
+                  {value}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            {draft && (
+              <>
+                <GenerateButton
+                  state={outline.generation}
+                  existing={existing}
+                  disabled={
+                    disabled ||
+                    outline.busy ||
+                    !!outline.edits ||
+                    outline.scope === 'default' ||
+                    !items.length ||
+                    outline.query.isFetching
+                  }
+                  onStart={showOutline}
+                />
+                <Button
+                  size="sm"
+                  disabled={disabled || draft.stale || !text.trim()}
+                  onClick={() => void exportLetter()}
+                >
+                  <FileDown />
+                  {m.job__export()}
+                </Button>
+              </>
+            )}
+          </div>
+        }
+        coverage={
+          draft && (
+            <>
+              {requirementsError && <p role="alert">{m.run__requirementsError()}</p>}
+              <CoveragePanel
+                kind="letter"
+                onBegin={() => {
+                  if (layout === postingSide) setLayout(documentSide)
+                  focus(0)
+                }}
+                rows={rows}
+                fromSheet={fromSheet}
+                review={review}
+                controls={assessment.controls}
+                onSelect={chooseRow}
+                toggle={() => {
+                  toggle(!review)
+                  focus(0)
+                }}
+              >
+                {selected && (
+                  <div className="requirement-detail order-last min-w-0 basis-full max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
+                    <strong>
+                      {selected.number} · {m[`job__${selected.status}`]()}
+                    </strong>
+                    <blockquote>{selected.quote}</blockquote>
+                    <p className="text-xs text-muted-foreground">{selected.reason}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {mode !== 'edit' ? (
+                        <Button size="sm" variant="outline" onClick={() => view('edit')}>
+                          {m.job__manual()}
                         </Button>
-                        <Button size="sm" variant="outline" onClick={() => assess('partial')}>
-                          {m.job__some()}
-                        </Button>
-                      </>
-                    )}
-                    <Button size="sm" variant="outline" onClick={() => assess('missing')}>
-                      {m.job__miss()}
-                    </Button>
-                    {manual[selected.text] && (
-                      <Button size="sm" variant="outline" onClick={() => assess()}>
-                        {m.job__clear()}
+                      ) : (
+                        <>
+                          <Button size="sm" onClick={() => assess('covered')}>
+                            {m.job__mark()}
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => assess('partial')}>
+                            {m.job__some()}
+                          </Button>
+                        </>
+                      )}
+                      <Button size="sm" variant="outline" onClick={() => assess('missing')}>
+                        {m.job__miss()}
                       </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        focus(0)
-                        toggle(true)
-                      }}
-                    >
-                      {m.job__close()}
-                    </Button>
+                      {manual[selected.text] && (
+                        <Button size="sm" variant="outline" onClick={() => assess()}>
+                          {m.job__clear()}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          focus(0)
+                          toggle(true)
+                        }}
+                      >
+                        {m.job__close()}
+                      </Button>
+                    </div>
                   </div>
+                )}
+              </CoveragePanel>
+              {draft.stale && (
+                <p className="order-last basis-full" role="status">
+                  {m.job__stale()}
+                </p>
+              )}
+              {conflict && (
+                <div role="alert" className="order-last flex basis-full items-center gap-2 text-sm">
+                  {m.job__conflict()}
+                  <Button size="sm" onClick={() => resolve(true)}>
+                    {m.job__mine()}
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => resolve(false)}>
+                    {m.job__theirs()}
+                  </Button>
                 </div>
               )}
-            </CoveragePanel>
-            {draft.stale && (
-              <p className="order-last basis-full" role="status">
-                {m.job__stale()}
-              </p>
-            )}
-            {conflict && (
-              <div role="alert" className="order-last flex basis-full items-center gap-2 text-sm">
-                {m.job__conflict()}
-                <Button size="sm" onClick={() => resolve(true)}>
-                  {m.job__mine()}
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => resolve(false)}>
-                  {m.job__theirs()}
-                </Button>
-              </div>
-            )}
-            {failure && (
-              <p role="alert" className="order-last basis-full text-sm text-destructive">
-                {failure} {dirty && m.job__unsavedLetter()}
-                <Button size="sm" variant="outline" onClick={() => fail('')}>
-                  {m.job__retry()}
-                </Button>
-              </p>
-            )}
-          </>
-        )
-      }
-    >
-      {panes.map((side) =>
-        side === postingSide ? (
-          <PostingPane key="posting" archive={archive} selectedQuote={selected?.quote} />
-        ) : (
-          <DocumentPane
-            key="letter"
-            kind="letter"
-            text={text}
-            toolbar={
-              draft && (
-                <>
-                  {(['edit', 'outline', 'citation', 'preview'] as const).map((tab) => (
-                    <Button
-                      key={tab}
-                      variant={!marking && !inspecting && mode === tab ? 'secondary' : 'ghost'}
-                      size="sm"
-                      aria-pressed={!marking && !inspecting && mode === tab}
-                      disabled={tab === 'preview' && (disabled || !text.trim())}
-                      onClick={() => {
-                        attribution.select()
-                        view(tab)
-                      }}
-                    >
-                      {m[`job__${tab}`]()}
-                    </Button>
-                  ))}
-                  {mode === 'edit' && !marking && !inspecting && <HistoryButtons revert={revert} />}
-                  <span className="ms-auto text-xs text-muted-foreground">
-                    {m.job__count({ count: text.match(/\S+/g)?.length ?? 0 })}
-                  </span>
-                  <span role="status" className="ms-2 text-xs text-muted-foreground">
-                    {conflict || (failure && dirty)
-                      ? m.job__unsaved()
-                      : working || dirty
-                        ? m.job__saving()
-                        : exported
-                          ? m.job__prepared()
-                          : m.job__saved()}
-                  </span>
-                </>
-              )
-            }
-          >
-            <div
-              ref={draft && (!showingPreview || image.data) ? scroll : undefined}
-              data-letter-scroll
-              className="absolute inset-0 overflow-auto"
-            >
-              {!region && <p>{m.job__choose()}</p>}
-              {first.error && (
-                <p role="alert">
-                  {first.error.message}
-                  <Button variant="outline" onClick={() => void first.refetch()}>
+              {failure && (
+                <p role="alert" className="order-last basis-full text-sm text-destructive">
+                  {failure} {dirty && m.job__unsavedLetter()}
+                  <Button size="sm" variant="outline" onClick={() => fail('')}>
                     {m.job__retry()}
                   </Button>
                 </p>
               )}
-              {!!region && first.isPending && <p>{m.job__loading()}</p>}
-
-              {draft && (
-                <>
-                  {mode === 'outline' && !marking && !inspecting ? (
-                    <LetterOutline state={outline} version={draft.version} />
-                  ) : showingPreview ? (
-                    image.data ? (
-                      <img
-                        src={'data:image/png;base64,' + image.data.base64}
-                        alt={m.job__preview()}
-                        className="w-full"
-                      />
-                    ) : image.isError ? (
-                      <Button variant="outline" onClick={() => void image.refetch()}>
-                        {m.job__retry()}
+            </>
+          )
+        }
+      >
+        {panes.map((side) =>
+          side === postingSide ? (
+            <PostingPane key="posting" archive={archive} selectedQuote={selected?.quote} />
+          ) : (
+            <DocumentPane
+              key="letter"
+              kind="letter"
+              text={text}
+              toolbar={
+                draft && (
+                  <>
+                    {(['edit', 'outline', 'citation', 'preview'] as const).map((tab) => (
+                      <Button
+                        key={tab}
+                        variant={!marking && !inspecting && mode === tab ? 'secondary' : 'ghost'}
+                        size="sm"
+                        aria-pressed={!marking && !inspecting && mode === tab}
+                        disabled={tab === 'preview' && (disabled || !text.trim())}
+                        onClick={() => {
+                          attribution.select()
+                          view(tab)
+                        }}
+                      >
+                        {m[`job__${tab}`]()}
                       </Button>
-                    ) : (
-                      <p role="status">{m.job__loading()}</p>
-                    )
-                  ) : (
-                    <div className="space-y-5 p-6 xl:p-10">
-                      <div className="border-b pb-3">
-                        <h3 className="text-xl font-semibold">{draft.contact.name}</h3>
-                        <div className="text-sm text-muted-foreground">
-                          {draft.contact.email} · {draft.contact.website}
-                        </div>
-                      </div>
-                      <div className="text-sm">
-                        {draft.date}
-                        <p className="font-medium">
-                          <CompanyLink jobId={id} name={draft.company} /> · {draft.title}
-                        </p>
-                      </div>
-                      {marking || inspecting ? (
-                        <div
-                          data-letter-body
-                          className="whitespace-pre-wrap text-base leading-relaxed"
-                        >
-                          {text}
-                        </div>
-                      ) : mode === 'edit' ? (
-                        <Textarea
-                          ref={field}
-                          rows={25}
-                          aria-label={m.job__letter()}
-                          maxLength={12000}
-                          value={text}
-                          readOnly={generating}
-                          onCompositionStart={() => setComposing(true)}
-                          onCompositionEnd={() => setComposing(false)}
-                          onKeyDown={(e) => {
-                            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                              e.preventDefault()
-                              flush.current?.()
-                            } else historyShortcut(e.nativeEvent, revert)
-                          }}
-                          onBlur={() => flush.current?.()}
-                          onChange={(e) => {
-                            history.record('letter', text, e.target.value)
-                            changeText(e.target.value)
-                          }}
-                        />
-                      ) : (
-                        <Citations rows={rows} text={text} active={active} pick={chooseRow} />
-                      )}
-                    </div>
-                  )}
-                  <p className="px-6 pb-5 text-xs text-muted-foreground xl:px-10">
-                    {m.job__profile({ region: draft.region, date: draft.checked })}
+                    ))}
+                    {mode === 'edit' && !marking && !inspecting && (
+                      <HistoryButtons revert={revert} />
+                    )}
+                    <span className="ms-auto text-xs text-muted-foreground">
+                      {m.job__count({ count: text.match(/\S+/g)?.length ?? 0 })}
+                    </span>
+                    <span role="status" className="ms-2 text-xs text-muted-foreground">
+                      {conflict || (failure && dirty)
+                        ? m.job__unsaved()
+                        : working || dirty
+                          ? m.job__saving()
+                          : exported
+                            ? m.job__prepared()
+                            : m.job__saved()}
+                    </span>
+                  </>
+                )
+              }
+            >
+              <div
+                ref={draft && (!showingPreview || image.data) ? scroll : undefined}
+                data-letter-scroll
+                className="absolute inset-0 overflow-auto"
+              >
+                {!region && <p>{m.job__choose()}</p>}
+                {first.error && (
+                  <p role="alert">
+                    {first.error.message}
+                    <Button variant="outline" onClick={() => void first.refetch()}>
+                      {m.job__retry()}
+                    </Button>
                   </p>
-                </>
-              )}
-            </div>
-          </DocumentPane>
-        ),
-      )}
-    </Comparison>
+                )}
+                {!!region && first.isPending && <p>{m.job__loading()}</p>}
+
+                {draft && (
+                  <>
+                    {mode === 'outline' && !marking && !inspecting ? (
+                      <LetterOutline state={outline} version={draft.version} />
+                    ) : showingPreview ? (
+                      image.data ? (
+                        <img
+                          src={'data:image/png;base64,' + image.data.base64}
+                          alt={m.job__preview()}
+                          className="w-full"
+                        />
+                      ) : image.isError ? (
+                        <Button variant="outline" onClick={() => void image.refetch()}>
+                          {m.job__retry()}
+                        </Button>
+                      ) : (
+                        <p role="status">{m.job__loading()}</p>
+                      )
+                    ) : (
+                      <div className="space-y-5 p-6 xl:p-10">
+                        <div className="border-b pb-3">
+                          <h3 className="text-xl font-semibold">{draft.contact.name}</h3>
+                          <div className="text-sm text-muted-foreground">
+                            {draft.contact.email} · {draft.contact.website}
+                          </div>
+                        </div>
+                        <div className="text-sm">
+                          {draft.date}
+                          <p className="font-medium">
+                            <CompanyLink jobId={id} name={draft.company} /> · {draft.title}
+                          </p>
+                        </div>
+                        {marking || inspecting ? (
+                          <div
+                            data-letter-body
+                            className="whitespace-pre-wrap text-base leading-relaxed"
+                          >
+                            {text}
+                          </div>
+                        ) : mode === 'edit' ? (
+                          <Textarea
+                            ref={field}
+                            rows={25}
+                            aria-label={m.job__letter()}
+                            maxLength={12000}
+                            value={text}
+                            readOnly={generating}
+                            onCompositionStart={() => setComposing(true)}
+                            onCompositionEnd={() => setComposing(false)}
+                            onKeyDown={(e) => {
+                              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+                                e.preventDefault()
+                                flush.current?.()
+                              } else historyShortcut(e.nativeEvent, revert)
+                            }}
+                            onBlur={() => flush.current?.()}
+                            onChange={(e) => {
+                              history.record('letter', text, e.target.value)
+                              changeText(e.target.value)
+                            }}
+                          />
+                        ) : (
+                          <Citations rows={rows} text={text} active={active} pick={chooseRow} />
+                        )}
+                      </div>
+                    )}
+                    <p className="px-6 pb-5 text-xs text-muted-foreground xl:px-10">
+                      {m.job__profile({ region: draft.region, date: draft.checked })}
+                    </p>
+                  </>
+                )}
+              </div>
+            </DocumentPane>
+          ),
+        )}
+      </Comparison>
+    </>
   )
 }
 
@@ -622,16 +654,18 @@ function Citations({
             {refs
               .filter((r) => r.end === end)
               .map(({ row }) => (
-                <button
+                <Button
+                  variant="link"
+                  size="inline"
                   type="button"
-                  className="mx-1 cursor-pointer align-super text-xs font-semibold text-primary underline"
-                  title={row.quote}
+                  className="mx-1 align-super"
+                  title={asI18n(row.quote)}
                   aria-label={m.job__reviewDetails({ number: row.number })}
                   key={row.number + ':' + end}
                   onClick={() => pick(row.number)}
                 >
                   {m.job__refnum({ number: row.number })}
-                </button>
+                </Button>
               ))}
           </Fragment>
         )

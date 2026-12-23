@@ -10,7 +10,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
-import { NativeSelect } from '@project/blocks/ui/native-select'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Card, CardContent, CardHeader, CardTitle } from '@project/blocks/ui/card'
 import { cn } from '@project/blocks/lib/utils'
 import { asI18n, m } from '@/i18n/messages'
@@ -287,11 +287,11 @@ export function RoleStats({ jobs }: { jobs: Job[] }) {
           value={market}
           onChange={(event) => chooseMarket(event.currentTarget.value)}
         >
-          <option value="all">{m.stats__allMarkets()}</option>
+          <NativeSelectOption value="all">{m.stats__allMarkets()}</NativeSelectOption>
           {choices.map((place) => (
-            <option key={place} value={place}>
+            <NativeSelectOption key={place} value={place}>
               {marketName(place)}
-            </option>
+            </NativeSelectOption>
           ))}
         </NativeSelect>
       </div>

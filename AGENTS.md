@@ -1,13 +1,28 @@
 # Frontend rules
 
-- UI is Tailwind v4 over shadcn components in `packages/blocks/src/ui`. Use the component for the job;
-  add a missing one from `apps/app` with `npx shadcn@latest add <name>`, then make it lint-clean (strings through `m.*()`, flow-relative classes).
-- Every colour, radius and font comes from `packages/theme/theme.css` tokens. Change the look with
-  the preset files in `packages/theme/themes` (they name the Google Fonts to load), never by editing `theme.css` or adding literals.
-- After any UI change run `bun run lint` in `apps/app` and fix every error. `@shadcn/lint` names what to use
-  instead; do not add disable comments.
-- User-visible strings go through `m.*()` from `@/i18n/messages`; `react/jsx-no-literals` enforces it.
-- Layout classes are flow-relative (`ms-*`, `pe-*`, `start-*`, `text-start`) so RTL works.
+**Build every screen with shadcn/ui. Never hand-roll a control.** This applies to every route, modal, table cell, editor, error state and future feature. Import shared components from `@project/blocks/ui/*`. The source of truth is `packages/blocks/src/ui`.
+
+## How to build a screen
+
+1. Reuse an existing shadcn component. Compose screens and feature components in `apps/app/src`. Keep reusable variants, accessibility behavior and primitive implementations in the shared UI package.
+2. If a component is missing, run `npx shadcn@latest add <name>` from `apps/app`. Review the generated diff, preserve existing variants and use the repository’s theme tokens. Extend a shared shadcn primitive when a new variant is needed. Moving a hand-built widget into the shared directory does not make it shadcn.
+3. Use `Button asChild` for router links and external anchors, `NativeSelect` with `NativeSelectOption` for selects, `Collapsible` for disclosures, and `Dialog`, `AlertDialog` or `Sheet` for overlays. Put click, drag and keyboard actions on shared components. Use shadcn inputs for document edits, including the shared inline `Textarea` variant.
+4. Never build controls with raw HTML, clickable layout elements, direct Radix imports in app code, browser alert/confirm/prompt calls, imperative DOM widgets or another component library. Do not copy component styles into a page or bypass the checks.
+
+## Narrow exceptions
+
+- TanStack Start, Router, Query and Table handle routing, state, data, sorting and filtering. Render the navigation, table and every user-facing control through shadcn.
+- Semantic HTML for layout, headings, prose and form containers is fine. Use Tailwind v4 for layout, Lucide for icons and React for composition. Layout elements must stay noninteractive.
+- Saved HTML, résumé print templates and PDF previews may preserve their document markup. Selection, highlighting, scrolling and printing may use browser APIs. Any interactive UI added to those documents still uses shared shadcn controls. Browser-owned file pickers and tab-close warnings remain native.
+
+These exceptions cover infrastructure and content only. Every control that Job Applier owns must use shadcn.
+
+## Styling and enforcement
+
+- Every colour, radius and font comes from `packages/theme/theme.css` tokens. Change the preset files in `packages/theme/themes`. Never edit generated `theme.css` or add literal colours.
+- User-visible strings go through `m.*()` and external data through `asI18n()`. Keep layout classes flow-relative (`ms-*`, `pe-*`, `start-*`, `text-start`) for RTL.
+- Run `bun run lint` in both the root and `apps/app` after frontend changes. The shadcn linter checks styling. [The control audit](apps/app/test/controls.test.mjs) checks app source for raw controls, unwrapped links, native prompts and direct primitive imports. It also runs before the root build. Fix violations at their source. Never add disable comments or weaken the guard to pass a build.
+- Check keyboard access, focus and behavior in the running app. A passing lint result alone cannot establish that every runtime interaction uses shared controls.
 
 ## Checks before you stop
 

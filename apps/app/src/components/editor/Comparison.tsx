@@ -9,8 +9,8 @@ import { useJob } from '@/lib/tracker'
 import type { ReactNode } from 'react'
 import { ArrowLeftRight, PanelLeft, PanelTop } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
-import { NativeSelect } from '@project/blocks/ui/native-select'
-import { m } from '@/i18n/messages'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
+import { asI18n, m } from '@/i18n/messages'
 import { SheetReview } from './SheetReview'
 import type { useRequirements } from './Requirements'
 import type { ComparisonMode } from '@/lib/comparison'
@@ -123,9 +123,9 @@ export function Comparison({
               }}
             >
               {(['both', 'left', 'right'] as const).map((key) => (
-                <option key={key} value={key}>
+                <NativeSelectOption key={key} value={key}>
                   {m[`job__${key}`]()}
-                </option>
+                </NativeSelectOption>
               ))}
             </NativeSelect>
           </div>
@@ -196,6 +196,7 @@ export function PostingPane({
       clear?.()
     }
   }, [article, quote])
+  const [sources, setSources] = useState<{ target: Element; label: string }[]>([])
   const [heading, setHeading] = useState<HTMLElement | null>(null)
   return (
     <DocumentPane
@@ -228,23 +229,21 @@ export function PostingPane({
               target.replaceChildren()
               setHeading(target)
             }
-            // Keep the archive sandboxed. Only the two posting references open the trusted job URL.
+            // The archive remains inert. Only React portals expose trusted destinations.
             const sourceLabel = doc?.querySelector('header > small:first-child')
             const original = doc?.querySelector('header > small:last-child a')
+            const references = []
             if (doc && job && sourceLabel && original) {
-              const link = doc.createElement('a')
-              link.textContent = sourceLabel.textContent
-              link.href = job.url
-              sourceLabel.replaceChildren(link)
-              original.setAttribute('href', job.url)
+              const slot = doc.createElement('span')
+              references.push(
+                { target: sourceLabel, label: sourceLabel.textContent ?? job.source },
+                { target: slot, label: original.textContent ?? job.source },
+              )
+              sourceLabel.replaceChildren()
+              original.replaceWith(slot)
             }
-            doc?.addEventListener('click', (ev) => {
-              const anchor = (ev.target as Element).closest('a')
-              if (!anchor) return
-              ev.preventDefault()
-              if (job && (anchor === original || sourceLabel?.contains(anchor)))
-                window.open(job.url, '_blank', 'noopener,noreferrer')
-            })
+            doc?.querySelectorAll('a[href]').forEach((a) => a.removeAttribute('href'))
+            setSources(references)
             setArticle(doc?.querySelector('article') ?? null)
           }}
         />
@@ -253,6 +252,26 @@ export function PostingPane({
       ) : (
         m.job__loading()
       )}
+      {job &&
+        sources.map(({ target, label }, index) =>
+          createPortal(
+            <Button asChild variant="link" size="inline">
+              <a
+                href={job.url}
+                rel="noreferrer"
+                target="_blank"
+                onClick={(e) => {
+                  e.preventDefault()
+                  window.open(job.url, '_blank', 'noopener,noreferrer')
+                }}
+              >
+                {asI18n(label)}
+              </a>
+            </Button>,
+            target,
+            String(index),
+          ),
+        )}
       {heading && job && createPortal(<CompanyLink jobId={job.id} />, heading)}
     </DocumentPane>
   )

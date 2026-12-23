@@ -1,3 +1,5 @@
+import { createPortal } from 'react-dom'
+import { Textarea } from '@project/blocks/ui/textarea'
 import { ResumeGeneration } from '@/components/editor/Generation'
 import { initialMode, postingSide, withPosting } from '@/lib/comparison'
 import { usePaneScroll } from '@/lib/pane'
@@ -22,7 +24,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createEditHistory, historyShortcut } from '@/lib/edit-history'
 import { HistoryButtons } from '@/components/editor/HistoryButtons'
 import { Button } from '@project/blocks/ui/button'
-import { NativeSelect } from '@project/blocks/ui/native-select'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 
@@ -175,9 +177,9 @@ function Editor({ id, company }: { id: string; company: string }) {
             }}
           >
             {Array.from(options).map(([key, title]) => (
-              <option key={key} value={key}>
+              <NativeSelectOption key={key} value={key}>
                 {title}
-              </option>
+              </NativeSelectOption>
             ))}
           </NativeSelect>
         )
@@ -242,6 +244,7 @@ function Draft({
     branch.current = onBranch
   }, [onText, onBranch])
   const frame = useRef<HTMLIFrameElement>(null)
+  const [fieldsUI, renderFields] = useState<ReactNode>(null)
   const [status, setStatus] = useState<'loading' | 'saving' | 'saved' | 'failure' | 'conflict'>(
     'loading',
   )
@@ -399,11 +402,10 @@ function Draft({
           const style = doc.createElement('style')
           style.textContent = readOnly
             ? 'html{overflow-x:hidden;overflow-y:auto} [data-field]{white-space:pre-wrap}'
-            : 'html{overflow-x:hidden;overflow-y:auto} [data-field]{cursor:text;white-space:pre-wrap} [data-field]:is(:focus,:hover){outline:1px dashed currentColor} [data-field]:empty:after{content:"＋"}'
+            : 'html{overflow-x:hidden;overflow-y:auto} [data-slot=textarea]{cursor:text;white-space:pre-wrap} [data-slot=textarea]:is(:focus,:hover){outline:1px dashed currentColor} [data-slot=textarea]:empty:after{content:"＋"}'
           doc.head.append(style)
-          doc.addEventListener('click', (event) => {
-            if ((event.target as Element).closest('a')) event.preventDefault()
-          })
+          // Contact details are editable fields in this preview. Export uses the original links.
+          doc.querySelectorAll('a[href]').forEach((a) => a.removeAttribute('href'))
           doc.addEventListener('keydown', (e) => {
             if (doc.querySelector('[data-attributing]')) return
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -412,29 +414,57 @@ function Draft({
             }
             historyShortcut(e, revert)
           })
-          for (const node of doc.querySelectorAll<HTMLElement>('[data-field]')) {
-            const key = node.dataset.field!
-            nodes.set(key, node)
-            if (readOnly) continue
-            node.contentEditable = 'plaintext-only'
-            node.addEventListener('compositionstart', () => {
-              composing = true
-            })
-            node.addEventListener('compositionend', () => {
-              composing = false
-              queue(key, node.innerText)
-            })
-            node.oninput = () => {
-              const next = node.innerText,
-                old = changes.get(key) ?? fields[key]
-              history.record(key, old, next)
-              queue(key, next)
-            }
-            node.onblur = () => void sync()
+          const slots = Array.from(doc.querySelectorAll<HTMLElement>('[data-field]'))
+          function ready() {
+            if (disposed || nodes.size !== slots.length) return
+            observer.observe(paper)
+            fit()
+            setStatus('saved')
           }
-          observer.observe(paper)
-          fit()
-          setStatus('saved')
+          if (readOnly) {
+            for (const slot of slots) nodes.set(slot.dataset.field!, slot)
+            ready()
+            return
+          }
+          renderFields(
+            slots.map((slot, i) => {
+              const key = slot.dataset.field!
+              slot.replaceChildren()
+              return createPortal(
+                <Textarea
+                  asChild
+                  aria-label={m.job__resumeField({ number: i + 1 })}
+                  ref={(node) => {
+                    if (!node) {
+                      nodes.delete(key)
+                      return
+                    }
+                    node.textContent = fields[key]
+                    nodes.set(key, node)
+                    ready()
+                  }}
+                  onCompositionStart={() => {
+                    composing = true
+                  }}
+                  onCompositionEnd={(e) => {
+                    composing = false
+                    queue(key, e.currentTarget.innerText)
+                  }}
+                  onInput={(e) => {
+                    const next = e.currentTarget.innerText,
+                      old = changes.get(key) ?? fields[key]
+                    history.record(key, old, next)
+                    queue(key, next)
+                  }}
+                  onBlur={() => void sync()}
+                >
+                  <span />
+                </Textarea>,
+                slot,
+                key,
+              )
+            }),
+          )
         }
         el.srcdoc = data.html
       })
@@ -497,6 +527,7 @@ function Draft({
         height="1056"
         className="absolute origin-top-left border-0"
       />
+      {fieldsUI}
     </DocumentPane>
   )
 }

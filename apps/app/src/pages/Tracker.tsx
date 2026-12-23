@@ -1,3 +1,4 @@
+import { Disclosure } from '@/components/Disclosure'
 import { ListingLink } from '@/components/ListingLink'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useState, useMemo } from 'react'
@@ -11,7 +12,7 @@ import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { Label } from '@project/blocks/ui/label'
-import { NativeSelect } from '@project/blocks/ui/native-select'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { DataTable } from '@/components/DataTable'
 import { CopyButton } from '@/components/editor/BrowserRequest'
@@ -80,9 +81,9 @@ function Status({ job }: { job: Job }) {
         }}
       >
         {choices.map((c) => (
-          <option key={c} value={c}>
+          <NativeSelectOption key={c} value={c}>
             {asI18n(c)}
-          </option>
+          </NativeSelectOption>
         ))}
       </NativeSelect>
       {edit.isError && <span role="alert">{m.flow__error()}</span>}
@@ -98,8 +99,7 @@ function Details({ job }: { job: Job }) {
   const edit = useChange()
   const [notes, set] = useState(job.notes)
   return (
-    <details className="min-w-32">
-      <summary className="cursor-pointer text-sm">{m.flow__details()}</summary>
+    <Disclosure className="min-w-32" label={m.flow__details()}>
       <div className="mt-2 grid w-64 gap-2 whitespace-normal text-sm">
         <ListingLink job={job} label={m.flow__listing()} />
         <Label>{m.flow__notes()}</Label>
@@ -117,7 +117,7 @@ function Details({ job }: { job: Job }) {
         </Button>
         {edit.isError && <span role="alert">{m.flow__error()}</span>}
       </div>
-    </details>
+    </Disclosure>
   )
 }
 type Group = 'all' | 'active' | 'applied' | 'finished' | 'priority'
@@ -151,13 +151,11 @@ export function Tracker() {
         accessorFn: (j) => j.title,
         cell: ({ row: { original: j } }) =>
           j.archived ? (
-            <Link
-              to="/app/resume"
-              search={{ jobId: j.id }}
-              className="block min-w-44 max-w-64 whitespace-normal font-semibold leading-5 text-primary hover:underline"
-            >
-              {asI18n(j.title)}
-            </Link>
+            <Button asChild size="cell" variant="link" className="min-w-44 max-w-64">
+              <Link to="/app/resume" search={{ jobId: j.id }}>
+                {asI18n(j.title)}
+              </Link>
+            </Button>
           ) : (
             <span>
               {asI18n(j.title)} · {m.flow__noArchive()}

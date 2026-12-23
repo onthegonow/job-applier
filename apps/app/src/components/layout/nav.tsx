@@ -4,6 +4,7 @@ import { Link, useRouterState } from '@tanstack/react-router'
 import { FileText, ListChecks, Mail, Users } from 'lucide-react'
 import { m } from '@/i18n/messages'
 import { cn } from '@project/blocks/lib/utils'
+import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { useChange, type Job, type Step } from '@/lib/tracker'
 export function useNavItems() {
@@ -59,22 +60,23 @@ export function Steps({ job, resumeBusy }: { job: Job; resumeBusy: boolean }) {
                 }
                 onCheckedChange={() => toggle(step)}
               />
-              <Link
-                className="flex min-w-0 flex-1 items-center gap-2 py-2.5"
-                to={to}
-                search={{ jobId: job.id }}
-                disabled={inactive}
-                aria-current={path === to ? 'step' : undefined}
-              >
-                <Icon className="hidden size-4 shrink-0 lg:block" />
-                <span className="flex flex-col">
-                  <span className="text-xs">{m.flow__step({ number: i + 1 })}</span>
-                  <span className="flex flex-wrap items-baseline gap-x-2 font-medium">
-                    {label}
-                    {inactive && <span className="text-xs font-normal">{m.flow__wait()}</span>}
+              <Button asChild variant="ghost" size="step" className="min-w-0 flex-1">
+                <Link
+                  to={to}
+                  search={{ jobId: job.id }}
+                  disabled={inactive}
+                  aria-current={path === to ? 'step' : undefined}
+                >
+                  <Icon className="hidden size-4 shrink-0 lg:block" />
+                  <span className="flex flex-col">
+                    <span className="text-xs">{m.flow__step({ number: i + 1 })}</span>
+                    <span className="flex flex-wrap items-baseline gap-x-2 font-medium">
+                      {label}
+                      {inactive && <span className="text-xs font-normal">{m.flow__wait()}</span>}
+                    </span>
                   </span>
-                </span>
-              </Link>
+                </Link>
+              </Button>
             </div>
           )
         })}

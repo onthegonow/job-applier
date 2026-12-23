@@ -1,3 +1,4 @@
+import { Disclosure } from '@/components/Disclosure'
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
@@ -164,8 +165,7 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
           total: result.validation.findings.length,
         })}
       </p>
-      <details>
-        <summary className="cursor-pointer font-medium">{m.outline__critical()}</summary>
+      <Disclosure label={m.outline__critical()}>
         <dl className="mt-2 space-y-2 text-xs">
           {(Object.keys(result.critique) as (keyof typeof result.critique)[]).map((k) => {
             const finding = result.critique[k]
@@ -177,7 +177,7 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
             )
           })}
         </dl>
-      </details>
+      </Disclosure>
       {!!result.validation.concerns.length && (
         <div>
           <h4 className="font-medium">{m.outline__concerns()}</h4>

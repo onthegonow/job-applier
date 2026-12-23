@@ -9,6 +9,7 @@ const cardVariants = cva(
     variants: {
       variant: {
         default: '',
+        panel: 'gap-2 rounded-lg p-4 shadow-none',
         flush: 'pt-0',
         highlight: 'border-primary',
         notice:

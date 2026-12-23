@@ -1,14 +1,14 @@
 import { PikkuFetch } from '@sdk/api/pikku-fetch.gen'
 import { apiUrl } from '@/lib/api'
-import { useBlocker } from '@tanstack/react-router'
-import { m } from '@/i18n/messages'
+import { createContext, useContext, useLayoutEffect } from 'react'
 
 export const desktop = new PikkuFetch()
 desktop.setServerUrl(apiUrl())
 
+export const PendingEditsContext = createContext<(() => () => void) | null>(null)
 export function usePendingEdit(dirty: boolean) {
-  useBlocker({
-    shouldBlockFn: () => dirty && !window.confirm(m.job__stay()),
-    enableBeforeUnload: dirty,
-  })
+  const register = useContext(PendingEditsContext)
+  useLayoutEffect(() => {
+    if (dirty) return register?.()
+  }, [dirty, register])
 }

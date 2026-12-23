@@ -2,6 +2,8 @@
 
 A local Pikku app for finding product roles, reviewing US and EU résumé drafts, composing cited cover letters and preparing applications. Codex operates the browser and the connected Google Sheet on demand. No background agent submits jobs.
 
+**[Frontend runbook](AGENTS.md#frontend-rules)** — Build every screen and control with shared shadcn/ui components. Never hand-roll widgets. TanStack handles routing, data and table behavior. All visible controls still use shadcn.
+
 ## Run locally
 
 Use Bun 1.4 and a current Node 24 installation. The existing private checkout contains the configured workspace. A code-only checkout needs the private inputs described in [the plan](PLAN.md) to display real jobs or résumés.
@@ -86,14 +88,15 @@ bun audit
 The Tailwind v4 + shadcn/ui Pikku Studio Cloud starter, self-contained: `pikku.config.json`, `db`, `emails` and `knowledge` at the root, the backend in `packages/functions`, `apps/app` (TanStack Start) and `packages/theme` (`themes/<id>.json`, `active.json`,
 generated `theme.css`). `bunfig.toml` pins bun's hoisted linker; see AGENTS.md for first run.
 
-## The loop
+## Frontend development
+
+Follow the [frontend runbook](AGENTS.md#frontend-rules) for all changes. Compose screens in `apps/app/src` using `@project/blocks/ui/*`. Add missing shadcn components from `apps/app` and review any shared component changes. Theme presets live in `packages/theme/themes`.
 
 ```bash
-# edit packages/theme/themes/<id>.json and active.json; theme.css is generated from them
-npx shadcn@latest add dialog                       # from apps/app; lands in packages/blocks/src/ui
-bun run lint                                        # @shadcn/lint + react/jsx-no-literals
+# From the repository root
+bun run lint
+(cd apps/app && bun run lint)
+bun test apps/app/test/controls.test.mjs
 ```
 
-UI is `packages/blocks/src/ui/*` (shadcn, `@project/blocks`, yours to edit) styled by tokens in `theme.css`. Colours the theme has no
-field for go in a stylesheet you add and import from `src/styles/globals.css`. Components with stories are visible in the studio Library view;
-bespoke app components stay in `apps/app/src/components`.
+The root build and both lint commands run the control audit. The runbook lists the remaining Pikku and TypeScript checks.

@@ -1,3 +1,4 @@
+import { Disclosure } from '@/components/Disclosure'
 import type { ErrorComponentProps } from '@tanstack/react-router'
 import { Button } from '@project/blocks/ui/button'
 import { m } from '@/i18n/messages'
@@ -10,12 +11,11 @@ export function DefaultErrorPage({ error, reset }: ErrorComponentProps) {
       <div>
         <Button onClick={reset}>{m.error__retry()}</Button>
       </div>
-      <details className="text-sm text-muted-foreground">
-        <summary>{m.error__details()}</summary>
+      <Disclosure label={m.error__details()}>
         <pre className="mt-2 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
           {error instanceof Error ? error.message : String(error)}
         </pre>
-      </details>
+      </Disclosure>
     </main>
   )
 }
