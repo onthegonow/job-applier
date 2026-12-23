@@ -30,13 +30,15 @@ export function recordField(progress: Progress, report: Report, now = Date.now()
   if (!field || field.number !== report.number) throw Error('Unexpected field report')
   progress.activityAt = now
   if (report.state === 'error') {
-    field.issue = report.issue ?? 'browser'
-    if (field.attempts < 3) {
+    field.issue =
+      field.issue === 'fileAccess' ? field.issue : (report.issue ?? field.issue ?? 'browser')
+    if (field.issue !== 'fileAccess' && field.attempts < 3) {
       field.state = 'retrying'
       field.attempts++
       return
     }
   }
+  if (report.state !== 'error') delete field.issue
   field.state = report.state
   const next = progress.fields.find((f) => f.state === 'waiting')
   if (next) {

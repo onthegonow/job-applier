@@ -5,9 +5,9 @@ import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { usePendingEdit } from '@/lib/desktop'
-import { m, asI18n } from '@/i18n/messages'
+import { m } from '@/i18n/messages'
 import { useJob, useChange, type Job } from '@/lib/tracker'
-import { CopyButton, RequestNotice } from '@/components/editor/BrowserRequest'
+import { CopyButton } from '@/components/editor/BrowserRequest'
 export function Outreach() {
   const { job } = useJob()
   return job ? <Lead key={job.id} job={job} /> : null
@@ -73,8 +73,6 @@ function Lead({ job }: { job: Job }) {
             </Button>
           )}
         </div>
-        {pending && <RequestNotice job={job} item={pending} />}
-        {job.lastAction && <p className="text-sm">{asI18n(job.lastAction)}</p>}
       </section>
       <section className="space-y-4 rounded-xl border bg-background p-5">
         <h2 className="text-xl font-semibold">{m.flow__draft()}</h2>

@@ -1,7 +1,7 @@
 import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
-import { idleSeconds } from './fill-progress.js'
+import { idleSeconds, pendingField } from './fill-progress.js'
 import { FillProgress, CodexRun, CodexStatus, type CodexTicket } from './codex.schemas.js'
 export type Ticket = z.infer<typeof CodexTicket>
 export type Run = z.infer<typeof CodexRun>
@@ -39,6 +39,11 @@ export async function status(db: Store, ticket: Ticket) {
     const progress = row.progressJson
       ? FillProgress.parse(JSON.parse(row.progressJson))
       : { activityAt: row.updatedAt, fields: [] }
+    const field = pendingField(progress)
+    if (field && row.state === 'blocked') {
+      field.state = 'error'
+      field.issue ??= row.reason === 'fileAccess' ? 'fileAccess' : 'browser'
+    }
     return CodexStatus.parse({ ...row, progress, idleSeconds: idleSeconds(progress) })
   }
   return CodexStatus.parse(row ?? { state: 'blocked', threadId: null, reason: 'legacy' })

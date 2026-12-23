@@ -1,6 +1,6 @@
-import { useCodexStatus, CodexNotice } from './CodexStatus'
+import { type Status, CodexNotice } from './CodexStatus'
 import { useState } from 'react'
-import { Copy, Clock3 } from 'lucide-react'
+import { Copy } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { asI18n, m } from '@/i18n/messages'
 import { useChange, type Job, type RequestItem } from '@/lib/tracker'
@@ -24,12 +24,18 @@ export function CopyButton({ text, label }: { text: string; label: string }) {
     </Button>
   )
 }
-export function RequestNotice({ job, item }: { job: Job; item: RequestItem }) {
+export function RequestNotice({
+  job,
+  item,
+  status,
+}: {
+  job: Job
+  item: RequestItem
+  status: Status
+}) {
   const change = useChange()
-  const status = useCodexStatus(job.id, item.token)
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/50 p-3 text-sm">
-      <Clock3 className="size-4" />
+    <div className="flex flex-wrap items-center gap-2 text-sm">
       <CodexNotice status={status} />
       {status.data?.state === 'blocked' && (
         <Button

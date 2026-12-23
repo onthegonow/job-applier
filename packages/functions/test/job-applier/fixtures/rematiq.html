@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; style-src 'unsafe-inline'"
+    />
+    <title>Rematiq application test fixture</title>
+    <style>
+      body {
+        font: 16px/1.5 system-ui;
+        max-width: 42rem;
+        margin: auto;
+        padding: 2rem;
+      }
+      fieldset {
+        margin-bottom: 1rem;
+        padding: 1rem;
+      }
+      label,
+      small {
+        display: block;
+      }
+      input:not([type='checkbox'], [type='radio']) {
+        font: inherit;
+        width: 95%;
+      }
+      button {
+        font: inherit;
+        padding: 0.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Head of Product</h1>
+    <p>Rematiq test fixture · Use synthetic data only. Files stay in this browser.</p>
+    <form autocomplete="off"></form>
+    <output role="status"></output>
+    <script type="module">
+      // Simulate employer HTML, independent of the Job Applier frontend.
+      const form = document.querySelector('form')
+      const data = await (await fetch('./rematiq-page-one.json')).json()
+      function add(parent, tag, props = {}) {
+        const el = Object.assign(document.createElement(tag), props)
+        parent.append(el)
+        return el
+      }
+      for (const [i, field] of data.fields.entries()) {
+        const row = add(form, 'fieldset')
+        const name = 'field-' + (i + 1)
+        const label = add(row, 'legend', {
+          id: name,
+          textContent: field.label + (field.required ? '*' : ''),
+        })
+        if (field.context) add(row, 'small', { textContent: field.context })
+        if (field.options.length) {
+          for (const option of field.options) {
+            const wrap = add(row, 'label')
+            add(wrap, 'input', { type: field.kind, name, value: option, required: field.required })
+            wrap.append(' ' + option)
+          }
+        } else {
+          const input = add(row, 'input', {
+            name,
+            type: field.kind === 'select' ? 'text' : field.kind,
+            required: field.required,
+          })
+          input.setAttribute('aria-labelledby', label.id)
+          if (field.kind === 'file') input.accept = '.pdf'
+          if (field.kind === 'select') {
+            input.placeholder = 'Start typing...'
+            input.setAttribute('list', 'cities')
+            const cities = add(row, 'datalist', { id: 'cities' })
+            for (const value of ['Berlin, Germany', 'Paris, France', 'London, United Kingdom'])
+              add(cities, 'option', { value })
+          }
+        }
+      }
+      add(form, 'button', {
+        type: 'button',
+        textContent: location.hash === '#next' ? 'Next' : 'Submit Application',
+      }).onclick = () => {
+        document.querySelector('output').textContent = form.reportValidity()
+          ? 'Test complete. Nothing sent.'
+          : 'Test incomplete.'
+      }
+      form.onsubmit = (e) => e.preventDefault()
+    </script>
+  </body>
+</html>

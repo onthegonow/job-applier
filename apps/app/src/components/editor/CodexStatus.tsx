@@ -1,20 +1,24 @@
-import { useQuery } from '@tanstack/react-query'
+import { queryOptions, useQuery } from '@tanstack/react-query'
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { Button } from '@project/blocks/ui/button'
 import { ExternalLink } from 'lucide-react'
 
-export function useCodexStatus(jobId: string, requestId?: string) {
-  return useQuery({
+export function codexStatus(jobId: string, requestId?: string, poll = true) {
+  return queryOptions({
     queryKey: ['codex-status', jobId, requestId],
     enabled: !!requestId,
     queryFn: () => desktop.post('/editor/codex/status', { jobId, requestId: requestId! }),
     refetchInterval: ({ state }) =>
-      ['done', 'blocked', 'cancelled'].includes(state.data?.state ?? '') ? false : 2000,
+      !poll || ['done', 'blocked', 'cancelled'].includes(state.data?.state ?? '') ? false : 2000,
     retry: 1,
   })
 }
-type Progress = NonNullable<NonNullable<ReturnType<typeof useCodexStatus>['data']>['progress']>
+export function useCodexStatus(jobId: string, requestId?: string, poll = true) {
+  return useQuery(codexStatus(jobId, requestId, poll))
+}
+export type Status = ReturnType<typeof useCodexStatus>
+type Progress = NonNullable<NonNullable<Status['data']>['progress']>
 export function FieldStatus({ field }: { field: Progress['fields'][number] }) {
   const issue =
     field.issue &&
@@ -35,7 +39,7 @@ export function FieldStatus({ field }: { field: Progress['fields'][number] }) {
   )
 }
 
-export function CodexNotice({ status }: { status: ReturnType<typeof useCodexStatus> }) {
+export function CodexNotice({ status }: { status: Status }) {
   const run = status.data
   const blocked = run?.state === 'blocked'
   const progress = run?.progress
@@ -49,6 +53,8 @@ export function CodexNotice({ status }: { status: ReturnType<typeof useCodexStat
       m.codex__workspace()
     ) : run.reason === 'tab' ? (
       m.codex__tab()
+    ) : run.reason === 'fileAccess' ? (
+      m.codex__issue_fileAccess()
     ) : run.reason === 'browser' || run.reason === 'permission' ? (
       m.codex__browser()
     ) : run.reason === 'interrupted' ? (
@@ -88,14 +94,18 @@ export function CodexNotice({ status }: { status: ReturnType<typeof useCodexStat
           {m.codex__stalled({ seconds: run.idleSeconds })}
         </span>
       )}
-      {run?.threadId && (
-        <Button size="sm" variant="link" asChild>
-          <a href={'codex://threads/' + run.threadId}>
-            {m.codex__open()}
-            <ExternalLink />
-          </a>
-        </Button>
-      )}
+      {run?.threadId && <ThreadLink id={run.threadId} />}
     </span>
+  )
+}
+
+export function ThreadLink({ id }: { id: string }) {
+  return (
+    <Button size="sm" variant="link" asChild>
+      <a href={'codex://threads/' + id}>
+        {m.codex__open()}
+        <ExternalLink />
+      </a>
+    </Button>
   )
 }

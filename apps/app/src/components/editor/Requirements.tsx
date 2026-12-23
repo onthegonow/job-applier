@@ -1,4 +1,4 @@
-import { useCodexStatus, CodexNotice } from './CodexStatus'
+import { useCodexStatus } from './CodexStatus'
 import { usePaneOpen, usePaneScroll } from '@/lib/pane'
 import {
   HighlightButton,
@@ -364,7 +364,10 @@ export function useAssessment(
     scope: { id: 'citations-' + jobId },
     mutationFn: () =>
       desktop.post('/editor/assessment/request', { jobId, document, text, criteria }),
-    onSuccess: (result) => client.setQueryData(key, result),
+    onSuccess: (result) => {
+      client.setQueryData(key, result)
+      void client.invalidateQueries({ queryKey: ['tracker'] })
+    },
   })
   const review = query.data?.review
   const codex = useCodexStatus(jobId, review?.pending ? review.revision : undefined)
@@ -462,17 +465,17 @@ export function useAssessment(
         {m.job__recalculate()}
       </Button>
       <span role="status" className="empty:hidden">
-        {request.isError || query.isError ? (
-          m.job__recalcFailed()
-        ) : review?.pending ? (
-          <CodexNotice status={codex} />
-        ) : active?.kind === document ? null : evidenceChanged ? (
-          m.cite__dirty()
-        ) : stale ? (
-          m.job__lastScore()
-        ) : model ? (
-          m.job__llm()
-        ) : null}
+        {request.isError || query.isError
+          ? m.job__recalcFailed()
+          : review?.pending || active?.kind === document
+            ? null
+            : evidenceChanged
+              ? m.cite__dirty()
+              : stale
+                ? m.job__lastScore()
+                : model
+                  ? m.job__llm()
+                  : null}
       </span>
     </div>
   )

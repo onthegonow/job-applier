@@ -1,7 +1,11 @@
+import { focusApplicationTab } from '../../job-applier/storage.js'
+import { trackerActivity } from '../../job-applier/activity.js'
 import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   TrackerInput,
+  FocusApplicationInput,
+  FocusApplicationResult,
   JobBoardDirectory,
   TrackerChange,
   TrackerData,
@@ -22,7 +26,20 @@ export const readJobTracker = pikkuSessionlessFunc({
   readonly: true,
   input: TrackerInput,
   output: TrackerData,
-  func: async ({ kysely, catalogSheets }) => readTracker(kysely, catalogSheets),
+  func: async ({ kysely, catalogSheets, workflowRunService }) => {
+    const data = await readTracker(kysely, catalogSheets)
+    return { ...data, activity: await trackerActivity(kysely, data.jobs, workflowRunService) }
+  },
+})
+export const focusApplication = pikkuSessionlessFunc({
+  description: 'Bring the unique matching application tab to the front without reloading it.',
+  auth: false,
+  input: FocusApplicationInput,
+  output: FocusApplicationResult,
+  func: async ({ kysely, catalogSheets }, { jobId }) => {
+    const job = (await readTracker(kysely, catalogSheets)).jobs.find((j) => j.id === jobId)
+    return { focused: !!job && !job.applied && (await focusApplicationTab(job.application)) }
+  },
 })
 export const changeJobTracker = pikkuSessionlessFunc({
   description: 'Record a versioned change to a job or queue an explicit browser request.',

@@ -10,6 +10,7 @@ export const FieldIssue = z.enum([
   'unavailable',
   'mismatch',
   'upload',
+  'fileAccess',
 ])
 export const FieldReport = z
   .object({

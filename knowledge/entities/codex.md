@@ -1,7 +1,7 @@
 ---
 type: entity
 title: Job Applier Codex actions
-resource: func:runCodexTurn, func:getCodexStatus, func:recoverCodexTurns, func:dispatchCodex, workflow:dispatchCodex
+resource: func:focusApplication, func:runCodexTurn, func:getCodexStatus, func:recoverCodexTurns, func:dispatchCodex, workflow:dispatchCodex
 ---
 
 # Job Applier Codex actions
@@ -17,3 +17,9 @@ An active browser request authorizes browser access for that task. Use available
 - When the user edits or clears an answer, save the change locally without starting a browser action. Reopening the page restores saved [form evidence](evidence.md).
 - When the user selects Save and fill out, check the exact live page and approved answer revisions again before entering answers. Give the agent one field at a time, including checked PDFs and the required recruitment privacy acknowledgment. Persist only the field number, status, attempt count, timestamp and issue category. Warn after 30 seconds without activity and ask the same turn to diagnose. Recheck before retrying and stop after three attempts per field. Report readiness only when all assignments and required fields are verified, validation passes and Next or Submit is visible. Never advance, submit or send outreach.
 - When the user requests an assessment, score the requested document revision using all requirements and verify the cited passages before saving.
+- When Brave reports that the extension lacks access to file URLs, show the setup instructions and documentation link again. Continue with unrelated fields. Never count an incomplete upload as ready.
+- When a user switches screens, the pinned activity tray keeps pending jobs and their progress visible. A verified final page adds a single Review and submit action. The action stays after the toast closes. Show in browser focuses a matching open macOS tab without reloading or submitting it.
+
+## Local form fixture
+
+Serve `packages/functions/test/job-applier/fixtures` on loopback with `python3 -m http.server 17413 --bind 127.0.0.1` from that directory. Use synthetic data at `http://127.0.0.1:17413/rematiq.html`. Load with the fragment `#next` to test a continuation page. No form data leaves the page.

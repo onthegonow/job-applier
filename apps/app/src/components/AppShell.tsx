@@ -1,5 +1,6 @@
 import { PendingEdits } from './PendingEdits'
 import { useState } from 'react'
+import { ActivityTray } from './ActivityTray'
 import { AppUpdates } from './AppUpdates'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
@@ -24,7 +25,7 @@ export function AppShell() {
     <PendingEdits>
       <CompanyProvider>
         <div className="flex h-dvh flex-col bg-muted/40">
-          <header className="shrink-0 border-b bg-background">
+          <header className="relative shrink-0 border-b bg-background">
             <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
               <div className="flex items-center gap-1">
                 {(
@@ -53,14 +54,14 @@ export function AppShell() {
                   )
                 })}
               </div>
-              <span className="hidden items-center gap-2 font-heading text-base font-semibold lg:flex">
+              <span className="hidden items-center gap-2 font-heading text-base font-semibold 2xl:flex">
                 <BriefcaseBusiness className="size-4" />
                 {m.app__name()}
               </span>
               {workflow && current && <CompanyLink jobId={current.id} />}
               {workflow && query.data && (
                 <NativeSelect
-                  className="max-w-56 md:max-w-72 xl:max-w-lg"
+                  className="max-w-52 md:max-w-64 xl:max-w-72"
                   aria-label={m.job__pick()}
                   value={current?.id ?? 'main'}
                   onChange={(event) => {
@@ -88,7 +89,8 @@ export function AppShell() {
                     ))}
                 </NativeSelect>
               )}
-              <div className="ms-auto flex items-center gap-3">
+              <div className="ms-auto flex flex-wrap items-center gap-2">
+                <ActivityTray data={query.data} current={current} intro={path === '/app/forms'} />
                 {workflow && current && (
                   <span className="hidden text-sm font-medium text-muted-foreground sm:block">
                     {m.flow__done({ done: current.done, total: current.total })}

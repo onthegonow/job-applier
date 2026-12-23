@@ -1,3 +1,4 @@
+import { browserIssue, steeringReplies } from '../../src/job-applier/codex-client.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -93,4 +94,47 @@ void test('three unsuccessful attempts leave an error and allow the remaining fi
   assert.equal(pendingField(p)?.number, 5)
   recordField(p, { number: 5, state: 'filled' })
   assert.equal(verifiedPage(p, [4], 'next', true), false)
+})
+
+void test('file URL permission is distinct from an interaction limit, generic permission failure, or help text on a page', () => {
+  const message = 'To enable file upload, enable "Allow access to file URLs."'
+  assert.equal(browserIssue({ status: 'failed', error: { message } }), 'fileAccess')
+  assert.equal(
+    browserIssue({
+      status: 'completed',
+      result: { isError: true, content: [{ type: 'text', text: message }] },
+    }),
+    'fileAccess',
+  )
+  assert.equal(
+    browserIssue({ status: 'completed', result: { content: [{ type: 'text', text: message }] } }),
+    undefined,
+  )
+  assert.equal(
+    browserIssue({ status: 'failed', error: { message: 'permission denied' } }),
+    'browser',
+  )
+  assert.equal(
+    browserIssue({
+      status: 'failed',
+      error: { message: 'input_required did not complete within 10 MRTR rounds' },
+    }),
+    'interactionLimit',
+  )
+  const p = startProgress([4, 6])
+  p.fields[0].issue = 'fileAccess'
+  recordField(p, { number: 4, state: 'error', issue: 'upload' })
+  assert.equal(p.fields[0].issue, 'fileAccess')
+  assert.equal(p.fields[0].state, 'error')
+  assert.equal(pendingField(p)?.number, 6)
+  assert.equal(verifiedPage(p, [4], 'submit', true), false)
+})
+
+void test('the 30s diagnostic reply does not terminate a fill as an unauthorized tool call', () => {
+  const replies = steeringReplies()
+  replies.add(4)
+  assert.equal(replies.consume(4, 'mcpServer/elicitation/request'), false)
+  assert.equal(replies.consume(5), false)
+  assert.equal(replies.consume(4), true)
+  assert.equal(replies.consume(4), false)
 })

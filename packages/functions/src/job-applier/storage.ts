@@ -1,3 +1,4 @@
+import { focusScript } from './focus-application.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
 import { execFile, spawn } from 'node:child_process'
@@ -294,4 +295,20 @@ export function openCodex(root: string) {
     env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
+}
+
+export async function focusApplicationTab(target: string) {
+  if (process.platform !== 'darwin' || !target || target.includes('[redacted]')) return false
+  try {
+    const url = new URL(target)
+    if (url.protocol !== 'https:' || url.username || url.password) return false
+    const { stdout } = await promisify(execFile)(
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', '-e', focusScript, target],
+      { timeout: 30000, maxBuffer: 1024 },
+    )
+    return stdout.trim() === 'true'
+  } catch {
+    return false
+  }
 }

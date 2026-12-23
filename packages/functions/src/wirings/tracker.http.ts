@@ -4,6 +4,7 @@ import {
   getJobBoards,
   changeJobTracker,
   getBrowserRequest,
+  focusApplication,
 } from '../functions/editor/tracker.function.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 wireHTTP({
@@ -33,5 +34,13 @@ wireHTTP({
   route: '/editor/tracker/boards',
   auth: false,
   func: getJobBoards,
+  middleware: [localOperator],
+})
+
+wireHTTP({
+  method: 'post',
+  route: '/editor/focus-application',
+  auth: false,
+  func: focusApplication,
   middleware: [localOperator],
 })

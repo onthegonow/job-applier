@@ -1,0 +1,77 @@
+import type { SingletonServices } from '#pikku/function'
+import type { z } from 'zod'
+import { Subject } from './assessment.schemas.js'
+import { assessment } from './assessment.js'
+import type { Store } from './codex-queue.js'
+import { DocumentKey } from './outline.schemas.js'
+import { runPath } from './outline.js'
+import { readJson, jobApplierPaths } from './storage.js'
+import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
+
+// Return only display metadata. Workflow inputs include private application documents.
+export async function trackerActivity(
+  db: Store,
+  jobs: z.infer<typeof TrackerRow>[],
+  runs?: Pick<NonNullable<SingletonServices['workflowRunService']>, 'listRuns' | 'getRunSteps'>,
+  paths = jobApplierPaths(),
+) {
+  const activity: z.infer<typeof TrackerActivity>[] = []
+  const ids = new Set(jobs.map((j) => j.id))
+  const [reviews, companies, generating] = await Promise.all([
+    db
+      .selectFrom('jobApplierCodexRuns')
+      .select(['jobId', 'state', 'document', 'threadId', 'requestId'])
+      .where('kind', '=', 'review')
+      .where('state', 'in', ['queued', 'running', 'blocked'])
+      .execute(),
+    db
+      .selectFrom('jobApplierCompanies')
+      .select('companyId')
+      .where('researchDue', 'is not', null)
+      .execute(),
+    runs?.listRuns({ workflowName: 'generateReviewedDocument', status: 'running' }) ?? [],
+  ])
+  for (const { jobId, state: rawState, document, threadId, requestId } of reviews) {
+    const state = String(rawState)
+    const key = Subject.safeParse({ jobId, document })
+    if (!ids.has(jobId) || !key.success) continue
+    const saved = assessment(key.data, paths)
+    if (
+      saved?.pending &&
+      saved.revision === requestId &&
+      (state === 'queued' || state === 'running' || state === 'blocked')
+    )
+      activity.push({
+        jobId,
+        kind: 'review',
+        state,
+        document: key.data.document,
+        threadId: threadId ?? undefined,
+        requestId,
+      })
+  }
+  for (const { companyId } of companies) {
+    const job =
+      jobs.find((j) => j.companyId === companyId && j.applied) ??
+      jobs.find((j) => j.companyId === companyId)
+    if (job) activity.push({ jobId: job.id, kind: 'company', state: 'queued' })
+  }
+  for (const run of generating) {
+    const key = DocumentKey.safeParse(run.input)
+    if (
+      !key.success ||
+      !ids.has(key.data.id) ||
+      readJson<string | null>(runPath(key.data, paths), null) !== run.id
+    )
+      continue
+    const steps = await runs!.getRunSteps(run.id)
+    activity.push({
+      jobId: key.data.id,
+      kind: 'generation',
+      document: key.data.document,
+      state: 'running',
+      step: steps.find((s) => s.status === 'running')?.stepName ?? steps.at(-1)?.stepName,
+    })
+  }
+  return activity
+}

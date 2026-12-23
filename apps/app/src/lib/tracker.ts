@@ -40,7 +40,8 @@ export function useTracker() {
     refetchInterval: (state) =>
       state.state.data?.jobs.some((j) => j.letterPdf === 'pending')
         ? 2000
-        : state.state.data?.jobs.some((j) => j.requests.length || j.letterPdf === 'failed')
+        : state.state.data?.activity?.length ||
+            state.state.data?.jobs.some((j) => j.requests.length || j.letterPdf === 'failed')
           ? 5000
           : false,
   })

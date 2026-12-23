@@ -49,7 +49,19 @@ export const TrackerRow = JobState.extend({
   total: z.number(),
 })
 export const TrackerInput = z.object({})
+export const FocusApplicationInput = z.object({ jobId: JobId })
+export const FocusApplicationResult = z.object({ focused: z.boolean() })
+export const TrackerActivity = z.object({
+  jobId: JobId,
+  kind: z.enum(['review', 'generation', 'company']),
+  document: z.string().optional(),
+  state: z.enum(['queued', 'running', 'blocked']),
+  step: z.string().optional(),
+  threadId: z.string().uuid().optional(),
+  requestId: z.string().uuid().optional(),
+})
 export const TrackerData = z.object({
+  activity: z.array(TrackerActivity).optional(),
   jobs: z.array(TrackerRow),
   headers: z.array(z.string()),
   importedAt: z.string(),

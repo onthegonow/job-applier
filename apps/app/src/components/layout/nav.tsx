@@ -74,11 +74,6 @@ export function Steps({ job, documentBusy }: { job: Job; documentBusy: boolean }
                     <span className="text-xs">{m.flow__step({ number: i + 1 })}</span>
                     <span className="flex flex-wrap items-baseline gap-x-2 font-medium">
                       {label}
-                      {step === 'letter' && checked && job.letterPdf && (
-                        <span role="status" className="text-xs text-muted-foreground">
-                          {m[`flow__pdf_${job.letterPdf}`]()}
-                        </span>
-                      )}
                       {inactive && <span className="text-xs font-normal">{m.flow__wait()}</span>}
                     </span>
                   </span>

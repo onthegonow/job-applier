@@ -1,3 +1,4 @@
+import { trackerActivity } from '../../src/job-applier/activity.js'
 import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
 import { executeCodex } from '../../src/job-applier/codex-actions.js'
 import { browserPermission, type Turn } from '../../src/job-applier/codex-client.js'
@@ -543,7 +544,13 @@ void test('Codex capture persists all fields and enables optional letter, then r
   )
   const run = { ...key, kind: 'review' as const, requestId: review.revision }
   await enqueue(db, run)
+  const activity = () => trackerActivity(db, saved.jobs, undefined, paths)
+  const pending = (await activity()).find((a) => a.requestId === review.revision)
+  assert.equal(pending?.state, 'queued')
+  assert.equal(pending?.document, 'eu')
+  assert.ok(!JSON.stringify(pending).includes('Managed people'))
   const completed = await executeCodex(db, store, run, paths, async (turn) => {
+    assert.equal((await activity()).find((a) => a.requestId === review.revision)?.state, 'running')
     assert.equal(turn.verifyBrowserTask, undefined)
     assert.equal(turn.threadId, threadId)
     assert.match(turn.prompt, /Managed people/)
@@ -555,6 +562,7 @@ void test('Codex capture persists all fields and enables optional letter, then r
   })
   assert.equal(completed.state, 'done')
   assert.equal(readReview(key, paths).review?.pending, false)
+  assert.ok(!(await activity()).some((a) => a.requestId === review.revision))
 })
 void test('cancelled capture and a mismatched job cannot write questions', async (t) => {
   const { db, store, paths, close } = await setup()

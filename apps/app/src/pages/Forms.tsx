@@ -17,7 +17,6 @@ import { Textarea } from '@project/blocks/ui/textarea'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { useJob, useChange, type Job } from '@/lib/tracker'
 import { FieldStatus, useCodexStatus } from '@/components/editor/CodexStatus'
-import { RequestNotice } from '@/components/editor/BrowserRequest'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Input } from '@project/blocks/ui/input'
 import { DataTable } from '@/components/DataTable'
@@ -349,14 +348,6 @@ function EmployerPages({ job }: { job: Job }) {
     <>
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="me-auto text-xl font-semibold">{m.flow__formName()}</h1>
-        {job.threadId && !job.requests.length && (
-          <Button size="sm" variant="link" asChild>
-            <a href={'codex://threads/' + job.threadId}>
-              {m.codex__open()}
-              <ExternalLink />
-            </a>
-          </Button>
-        )}
         {url && (
           <Button size="sm" variant="outline" asChild>
             <a href={url} target="_blank" rel="noreferrer">
@@ -376,14 +367,11 @@ function EmployerPages({ job }: { job: Job }) {
           {current ? m.flow__next() : m.flow__capture()}
         </Button>
       </div>
-      {pending ? (
-        <RequestNotice item={pending} job={job} />
-      ) : !current && !pages.isPending ? (
+      {!pending && !current && !pages.isPending ? (
         <p className="rounded-lg border bg-background p-5 text-sm">{m.flow__captureHint()}</p>
       ) : null}
       {change.isError || pages.isError ? <p role="alert">{m.flow__error()}</p> : null}
       <div className="flex flex-wrap items-center gap-3 text-sm" role="status">
-        {job.lastAction && <span>{asI18n(job.lastAction)}</span>}
         {job.cover === 'allowed' && (
           <span className="font-medium text-primary">{m.flow__detected()}</span>
         )}
@@ -451,7 +439,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
   const [working, lock] = useState(false)
   const queued = job.requests.find((r) => r.kind === 'fill' && r.formId === formId)
   const previous = job.lastFill?.formId === formId ? job.lastFill.requestId : undefined
-  const fillStatus = useCodexStatus(job.id, queued?.token ?? previous)
+  const fillStatus = useCodexStatus(job.id, queued?.token ?? previous, false)
   const entries = answers.data?.records.filter((r) => r.formId === formId) ?? []
   const fields = page.data?.fields ?? []
   const latest = (f: Field) => {
@@ -710,13 +698,9 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
         })}
       </div>
       <div className="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3 shadow-sm">
-        {queued ? (
-          <RequestNotice job={job} item={queued} />
-        ) : (
-          <span role="status" className="me-auto max-w-lg text-xs leading-5 text-muted-foreground">
-            {job.lastAction && !dirty && !saved ? asI18n(job.lastAction) : m.flow__fillHint()}
-          </span>
-        )}
+        <span className="me-auto max-w-lg text-xs leading-5 text-muted-foreground">
+          {m.flow__fillHint()}
+        </span>
         {(saving || (dirty && !failed)) && (
           <span role="status" className="text-sm">
             {m.job__saving()}

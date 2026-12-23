@@ -52,11 +52,13 @@ export function useGeneration(
         contextHash: plan!.contextHash,
         replace,
       }),
-    onSuccess: ({ runId }) =>
+    onSuccess: ({ runId }) => {
+      void client.invalidateQueries({ queryKey: ['tracker'] })
       client.setQueriesData<Plan>(
         { queryKey: key, exact: document === 'resume' },
         (old) => old && { ...old, runId },
-      ),
+      )
+    },
   })
   const result = status.data?.proposal
   useEffect(() => {
@@ -159,10 +161,7 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
         {m.outline__unavailable()}
       </Button>
     )
-  if (running)
-    return (
-      <p role="status">{status.data?.step ? asI18n(status.data.step) : m.outline__loading()}</p>
-    )
+  if (running) return null
   if (status.data?.status === 'failed')
     return <p role="alert">{m.outline__failed({ step: status.data.step })}</p>
   if (!result) return null

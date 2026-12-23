@@ -78,6 +78,39 @@ export function browserPermission(params: unknown, threadId: string, turnId: str
   return data?.threadId === threadId && (data.turnId === null || data.turnId === turnId)
 }
 
+// Match the extension's explicit diagnostic only. Never persist raw tool output.
+export function browserIssue(item: {
+  status: string
+  error?: { message?: string }
+  result?: { isError?: boolean; content?: { type: string; text?: string }[] }
+}): Issue | undefined {
+  const failed = item.status === 'failed' || item.result?.isError === true
+  if (!failed) return
+  const errors = [
+    item.error?.message,
+    ...(item.result?.content ?? []).filter((c) => c.type === 'text').map((c) => c.text),
+  ]
+  if (
+    errors.some((message) =>
+      /allow access to file urls|file URL access (?:is )?(?:disabled|denied|not enabled)|chrome-extension#upload-files/i.test(
+        message ?? '',
+      ),
+    )
+  )
+    return 'fileAccess'
+  return errors.some((message) => /MRTR|input_required/.test(message ?? ''))
+    ? 'interactionLimit'
+    : 'browser'
+}
+
+export function steeringReplies() {
+  const pending = new Set<number>()
+  return {
+    add: (id: number) => pending.add(id),
+    consume: (id: number, method?: string) => method === undefined && pending.delete(id),
+  }
+}
+
 // A new stdio connection for each turn. The durable per-job thread is resumed by ID.
 export async function codexTurn(input: Turn) {
   const child = openCodex(input.root)
@@ -92,6 +125,7 @@ export async function codexTurn(input: Turn) {
     child.kill()
   }
   const deadline = setTimeout(stop, input.approveFill ? 15 * 60_000 : 5 * 60_000)
+  const pendingSteers = steeringReplies()
   let watchdog: ReturnType<typeof setInterval> | undefined
   let lastAction = Date.now(),
     warned = false
@@ -172,8 +206,10 @@ export async function codexTurn(input: Turn) {
         if (elapsed > 120000) return stop()
         if (elapsed < idleWarningMs || warned) return
         warned = true
+        const steerId = ++id
+        pendingSteers.add(steerId)
         send({
-          id: ++id,
+          id: steerId,
           method: 'turn/steer',
           params: {
             threadId,
@@ -193,6 +229,8 @@ export async function codexTurn(input: Turn) {
     while (true) {
       const { id: call, method, params } = await next()
       if (call != null) {
+        // A watchdog reply is JSON-RPC response traffic, never a permission request.
+        if (pendingSteers.consume(call, method)) continue
         if (
           method === 'mcpServer/elicitation/request' &&
           input.verifyBrowserTask &&
@@ -233,12 +271,7 @@ export async function codexTurn(input: Turn) {
         params.item.type === 'mcpToolCall' &&
         params.item.server === 'cua_repl'
       ) {
-        const issue =
-          params.item.status === 'failed'
-            ? /MRTR|input_required/.test(params.item.error?.message ?? '')
-              ? 'interactionLimit'
-              : 'browser'
-            : undefined
+        const issue = browserIssue(params.item)
         activity()
         await input.browserEvent(issue)
       }
@@ -259,7 +292,7 @@ export async function codexTurn(input: Turn) {
         } catch {
           throw new ActionError('response')
         }
-        if (['browser', 'workspace', 'tab', 'review'].includes(data?.blocked))
+        if (['browser', 'workspace', 'tab', 'review', 'fileAccess'].includes(data?.blocked))
           throw new ActionError(data.blocked)
         if (input.approveFill && !authorized) throw new ActionError('review')
         return data as unknown
