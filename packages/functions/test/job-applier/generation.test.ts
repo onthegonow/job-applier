@@ -67,6 +67,7 @@ for (const type of ['resume', 'letter'] as const) {
     type + ' uses one writer and one reviewer who amends and cites final wording',
     async () => {
       const inputs = source(type)
+      if (type === 'letter') inputs.voiceReference = 'Here is how I sound.'
       const turns: Turn[] = []
       const call = async (turn: Turn) => {
         turns.push(turn)
@@ -80,7 +81,16 @@ for (const type of ['resume', 'letter'] as const) {
       }
       const written = await writeDocument(inputs, call)
       const result = await reviewAndAmend(written, call)
-      assert.equal(turns.length, 2)
+      assert.deepEqual(
+        turns.map((t) => t.effort),
+        ['medium', 'high'],
+      )
+      for (const turn of turns) {
+        const payload = JSON.parse(turn.prompt.split('\n').at(-1)!)
+        assert.equal(payload.voiceReference, inputs.voiceReference)
+        if (type === 'letter') assert.match(turn.prompt, /writing sample only/)
+      }
+      if (type === 'letter') assert.match(turns[1].prompt, /abrupt jump/)
       assert.match(turns[0].name, /Generate$/)
       assert.match(turns[1].name, /Review and amend$/)
       assert.match(turns[1].prompt, /First pass/)
@@ -94,11 +104,25 @@ for (const type of ['resume', 'letter'] as const) {
     },
   )
 }
+void test('a two-sentence opening can lead with the work before naming verified years', async () => {
+  const text =
+    'Dear team,\n\nI built our sales team and signed five customers. That was my first product launch in 12 years in software.'
+  const data = await writeDocument(source('letter'), async () => ({ text }))
+  const result = await reviewAndAmend(data, async () => ({
+    text,
+    ...review('signed five customers'),
+  }))
+  assert.ok(result.eligible)
+  const rejected = review('signed five customers')
+  rejected.validation.openingSupported = false
+  assert.equal((await reviewAndAmend(data, async () => ({ text, ...rejected }))).eligible, false)
+})
 void test('review cannot fill a letter with unverified years, a late opening, or unsupported facts', async () => {
   const data = await writeDocument(source('letter'), async () => ({ text: first }))
   for (const text of [
     'In 25 years I led a team. ' + evidence,
-    'Hello. ' + first + ' ' + evidence,
+    'Hello. Thank you. ' + first + ' ' + evidence,
+    'Dear team,\n\nA generic introduction.\n\n' + first + ' ' + evidence,
   ]) {
     const result = await reviewAndAmend(data, async () => ({ text, ...review(evidence) }))
     assert.equal(result.eligible, false)

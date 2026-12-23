@@ -33,7 +33,7 @@ const standard: Sections = [
   {
     key: 'opening',
     instruction:
-      'In one sentence, give my years of experience, show how I already do this job and prove success with a concrete result.',
+      'Open with the work I already do that matters most here. Give my years of experience and show one concrete result in one or two short sentences.',
   },
   {
     key: 'primary',
@@ -162,6 +162,7 @@ export async function planLetter(
     name: draft.contact.name,
     resume,
     profileFacts: [...profileFacts, ...answers],
+    voiceReference: readJson<{ text?: string }>(join(paths.local, 'letter-voice.json'), {}).text,
     description,
     requirements,
     companyInfo,

@@ -8,6 +8,7 @@ export type Turn = {
   name: string
   threadId?: string
   prompt: string
+  effort?: 'medium' | 'high'
   requestId: string
   signal: AbortSignal
   ready: (threadId: string) => Promise<void>
@@ -111,7 +112,7 @@ export async function codexTurn(input: Turn) {
       threadId,
       clientUserMessageId: input.requestId,
       input: [{ type: 'text', text: input.prompt, text_elements: [] }],
-      effort: 'medium',
+      effort: input.effort ?? 'medium',
     })
     let answer = ''
     while (true) {

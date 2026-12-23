@@ -19,6 +19,7 @@ import {
   verifiedLetterExport,
   verifyLetterRevision,
 } from '../../src/job-applier/letters.js'
+import { planLetter } from '../../src/job-applier/outline.js'
 import { assembleResume, buildResume } from '../../src/job-applier/resumes.js'
 import {
   digest,
@@ -284,3 +285,23 @@ void test(
     await assert.rejects(checkApplication('42', prepared.sha256, f.paths), /changed/)
   },
 )
+
+void test('the private voice sample changes the letter snapshot without becoming evidence', async (t) => {
+  const f = fixture()
+  t.after(f.cleanup)
+  const plan = () =>
+    planLetter(
+      { id: '42', region: 'EU' },
+      { companyInfo: '', requirements: [], sourceHash: 'archive', notes: [], answers: [] },
+      f.paths,
+    )
+  const original = await plan()
+  assert.equal(original.facts.voiceReference, undefined)
+  const text = 'I would describe that week this way.'
+  writeJson(join(f.paths.local, 'letter-voice.json'), { text })
+  const next = await plan()
+  assert.equal(next.facts.voiceReference, text)
+  assert.notEqual(next.view.contextHash, original.view.contextHash)
+  assert.deepEqual({ ...next.facts, voiceReference: undefined }, original.facts)
+  assert.ok(!JSON.stringify(next.view).includes(text))
+})

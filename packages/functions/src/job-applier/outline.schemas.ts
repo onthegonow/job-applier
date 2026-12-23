@@ -45,6 +45,7 @@ export const DocumentContext = GenerationKey.extend({
   resume: z.string(),
   description: z.string(),
   profileFacts: z.array(z.string()),
+  voiceReference: z.string().trim().min(1).max(12000).optional(),
   companyInfo: z.string(),
   requirements: z.array(RequirementQuote),
   sections: z.array(SectionPlan),
