@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { load } from 'cheerio'
 import { assembleResume } from './resumes.js'
 import {
+  archiveLetterPdf,
   pathExists,
   desktopLetter,
   readPrivate,
@@ -222,19 +223,16 @@ export async function verifiedLetterExport(
 ): Promise<LetterExport> {
   const folder = applicationFolder(id, paths)
   return lockedApplication(folder, () => {
-    const record = readJson<LetterExport>(join(folder, 'letter-export.json'))
-    const draft = readPrivate(join(folder, 'cover-letter.json')).toString('utf8')
-    const pdf = realPath(record.pdf)
+    const draft = readDraft(id, paths)
+    const record = currentPdf(id, draft, paths)
     if (
+      !record ||
       record.region !== region ||
-      record.version !== digest(draft) ||
-      record.source !== sources(id, loadJob(id, paths), region, paths).source ||
-      !within(pdf, realPath(join(paths.applier, id))) ||
-      digest(readPrivate(pdf)) !== record.sha256
+      record.source !== sources(id, loadJob(id, paths), region, paths).source
     ) {
       throw new Error('Letter changed. Preview and export it again before attaching.')
     }
-    return { ...record, pdf }
+    return record
   })
 }
 
@@ -313,6 +311,10 @@ function editState(
         previous.raw,
       )
     }
+    // Retire only our own verified file before committing a newer revision.
+    // The attachment path must never keep pointing at an older draft.
+    const obsolete = currentPdf(id, previous, paths)
+    if (obsolete) archiveLetterPdf(previous.folder, obsolete.pdf, previous.version)
     writePrivate(previous.file, raw)
   }
   return { ...next, version: digest(raw), stale: next.source !== base.source }
@@ -367,31 +369,135 @@ export async function letters(
     ) {
       throw new Error('Sources changed. Review and refresh the draft before export.')
     }
-    const local = desktopLetter(current, action === 'preview')
-    let data: Buffer
-    if (local) {
-      data = await local
-      if (action === 'preview') return data
-    } else {
-      const { renderLetterPdf, previewLetterPdf } = await import('./pdf.js')
-      data = await renderLetterPdf(current)
-      if (action === 'preview') return previewLetterPdf(data)
-    }
-
-    const name = current.contact.name.trim().replace(/\s+/g, '-')
-    if (!name || /[/\\\0]/.test(name)) throw new Error('Invalid name.')
-    const path = join(paths.applier, id, 'output/pdf', name + '-Cover-Letter.pdf')
-    writePrivate(path, data)
-    const record: LetterExport = {
-      pdf: path,
-      sha256: digest(data),
-      version: previous.version,
-      region: current.region,
-      source: current.source,
-    }
-    writeJson(join(folder, 'letter-export.json'), record)
+    const data = await render(current, action === 'preview')
+    if (action === 'export') publish(id, current, previous.version, data, paths)
     return data
   })
+}
+
+async function render(current: LetterDraft, preview: boolean) {
+  const local = desktopLetter(current, preview)
+  if (local) return local
+  const { renderLetterPdf, previewLetterPdf } = await import('./pdf.js')
+  const pdf = await renderLetterPdf(current)
+  return preview ? previewLetterPdf(pdf) : pdf
+}
+function pdfPath(id: string, current: LetterDraft, paths: JobApplierPaths) {
+  const name = current.contact.name.trim().replace(/\s+/g, '-')
+  if (!name || /[/\\\0]/.test(name)) throw new Error('Invalid name.')
+  return join(paths.applier, id, 'output/pdf', name + '-Cover-Letter.pdf')
+}
+function publish(
+  id: string,
+  current: LetterDraft,
+  version: string,
+  data: Buffer,
+  paths: JobApplierPaths,
+) {
+  const path = pdfPath(id, current, paths)
+  writePrivate(path, data)
+  const record: LetterExport = {
+    pdf: path,
+    sha256: digest(data),
+    version,
+    region: current.region,
+    source: current.source,
+  }
+  writeJson(join(applicationFolder(id, paths), 'letter-export.json'), record)
+}
+
+type Snapshot = ReturnType<typeof readDraft>
+function currentPdf(id: string, draft: Snapshot, paths: JobApplierPaths) {
+  const { current, version, folder } = draft
+  if (!current?.text.trim()) return
+  try {
+    const record = readJson<LetterExport | null>(join(folder, 'letter-export.json'), null)
+    if (
+      !record ||
+      record.version !== version ||
+      record.region !== current.region ||
+      record.source !== current.source ||
+      record.pdf !== pdfPath(id, current, paths)
+    )
+      return
+    const pdf = realPath(record.pdf)
+    if (
+      !within(pdf, realPath(join(paths.applier, id))) ||
+      digest(readPrivate(pdf)) !== record.sha256
+    )
+      return
+    return { ...record, pdf }
+  } catch {
+    // Missing or damaged files are recoverable from the saved editor revision.
+    return
+  }
+}
+
+function pdfTask(folder: string) {
+  return join(folder, 'letter-pdf-task.json')
+}
+function taskState(draft: Snapshot) {
+  const task = readJson<{ version: string; state: 'failed' | 'queued'; at: number } | null>(
+    pdfTask(draft.folder),
+    null,
+  )
+  if (
+    task?.version === draft.version &&
+    Date.now() - task.at < (task.state === 'failed' ? 300000 : 20000)
+  )
+    return task.state
+}
+
+export function letterPdfStatus(id: string, paths = jobApplierPaths()) {
+  const draft = readDraft(id, paths)
+  if (!draft.current?.text.trim()) return 'empty'
+  if (currentPdf(id, draft, paths)) return 'ready'
+  return taskState(draft) === 'failed' ? 'failed' : 'pending'
+}
+
+// A short lease coalesces overlapping recovery scans. Explicit changes can
+// immediately retry a checked revision even if a previous attempt failed.
+export function claimLetterPdf(id: string, explicit: boolean, paths = jobApplierPaths()) {
+  const folder = applicationFolder(id, paths)
+  return lockedApplication(folder, () => {
+    const draft = readDraft(id, paths)
+    if (
+      !draft.current?.text.trim() ||
+      currentPdf(id, draft, paths) ||
+      (!explicit && taskState(draft))
+    )
+      return
+    const { version } = draft
+    writeJson(pdfTask(folder), { version, state: 'queued', at: Date.now() })
+    return { id, version }
+  })
+}
+
+// Local rendering never approves a changed source for submission. The original
+// source stays bound to the PDF and verifiedLetterExport checks it at handoff.
+export async function syncLetterPdf(
+  id: string,
+  version: string,
+  enabled: () => Promise<boolean>,
+  paths = jobApplierPaths(),
+) {
+  const draft = readDraft(id, paths)
+  const { current, folder } = draft
+  if (!current?.text.trim() || draft.version !== version || !(await enabled())) return 'skipped'
+  if (currentPdf(id, draft, paths)) return 'ready'
+  try {
+    const data = await render(current, false)
+    return await lockedApplication(folder, async () => {
+      const latest = readDraft(id, paths)
+      if (latest.version !== version || !(await enabled())) return 'skipped' as const
+      if (!currentPdf(id, latest, paths)) publish(id, current, version, data, paths)
+      return 'ready' as const
+    })
+  } catch (error) {
+    if (readDraft(id, paths).version === version)
+      writeJson(pdfTask(folder), { version, state: 'failed', at: Date.now() })
+    throw error
+  }
 }
 
 export async function adoptLetter(

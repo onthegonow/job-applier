@@ -8,18 +8,10 @@ import {
   useAttribution,
   type DocumentKind,
 } from '@/components/editor/Attribution'
-import { ResumeBusy, useJob } from '@/lib/tracker'
+import { useDocumentBusy, useJob } from '@/lib/tracker'
 import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
-import {
-  type ReactNode,
-  useContext,
-  useLayoutEffect,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createEditHistory, historyShortcut } from '@/lib/edit-history'
 import { HistoryButtons } from '@/components/editor/HistoryButtons'
@@ -76,11 +68,7 @@ function Editor({ id, company }: { id: string; company: string }) {
   const [pending, setPending] = useState(false)
   const [dirty, setDirty] = useState({ us: false, eu: false })
   const busy = dirty.us || dirty.eu || pending
-  const reportBusy = useContext(ResumeBusy)
-  useLayoutEffect(() => {
-    reportBusy(busy || !pair || !data)
-    return () => reportBusy(false)
-  }, [busy, pair, data, reportBusy])
+  useDocumentBusy(busy || !pair || !data)
   usePendingEdit(busy)
   if (!pair || !data)
     return error ? (

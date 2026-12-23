@@ -43,3 +43,6 @@ export const PrintLetterInput = z.object({
   version: z.string(),
 })
 export const PrintLetterOutput = z.object({ base64: z.string() })
+
+export const LetterPdfTicket = JobKey.extend({ version: z.string().regex(/^[0-9a-f]{64}$/) })
+export const LetterPdfResult = z.object({ state: z.enum(['skipped', 'ready']) })

@@ -1,4 +1,4 @@
-import { createContext } from 'react'
+import { createContext, useContext, useLayoutEffect } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useRouterState } from '@tanstack/react-router'
 import { desktop } from './desktop'
@@ -7,7 +7,14 @@ export type TrackerData = Awaited<ReturnType<typeof read>>
 export type Job = TrackerData['jobs'][number]
 export type Step = Job['completed'][number]
 export type RequestItem = Job['requests'][number]
-export const ResumeBusy = createContext<(busy: boolean) => void>(() => {})
+export const DocumentBusy = createContext<(busy: boolean) => void>(() => {})
+export function useDocumentBusy(busy: boolean) {
+  const report = useContext(DocumentBusy)
+  useLayoutEffect(() => {
+    report(busy)
+    return () => report(false)
+  }, [busy, report])
+}
 export type Change = {
   resumeCriteria?: { text: string; quote: string; group: 'core' | 'preferred' }[]
   jobId: string
@@ -31,7 +38,11 @@ export function useTracker() {
     staleTime: 1500,
     retry: false,
     refetchInterval: (state) =>
-      state.state.data?.jobs.some((j) => j.requests.length) ? 5000 : false,
+      state.state.data?.jobs.some((j) => j.letterPdf === 'pending')
+        ? 2000
+        : state.state.data?.jobs.some((j) => j.requests.length || j.letterPdf === 'failed')
+          ? 5000
+          : false,
   })
 }
 export function useChange() {

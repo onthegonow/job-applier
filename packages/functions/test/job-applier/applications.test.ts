@@ -1,6 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, mkdirSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  mkdirSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,6 +21,9 @@ import {
 } from '../../src/job-applier/applications.js'
 import {
   letterInputs,
+  claimLetterPdf,
+  letterPdfStatus,
+  syncLetterPdf,
   letters,
   listLetters,
   readArchive,
@@ -304,4 +315,87 @@ void test('the private voice sample changes the letter snapshot without becoming
   assert.notEqual(next.view.contextHash, original.view.contextHash)
   assert.deepEqual({ ...next.facts, voiceReference: undefined }, original.facts)
   assert.ok(!JSON.stringify(next.view).includes(text))
+})
+
+void test('completed letter PDF follows only the latest saved revision, even after retries', async (t) => {
+  const f = fixture()
+  t.after(f.cleanup)
+  const { paths } = f
+  const ready = async () => true
+  const sync = (version: string, enabled = ready) => syncLetterPdf('42', version, enabled, paths)
+  const edit = (version: string, text: string) => letters('save', '42', { version, text }, paths)
+  const empty = await letters('open', '42', { region: 'EU' }, paths)
+  assert.equal(letterPdfStatus('42', paths), 'empty')
+  const first = await edit(empty.version, 'My first draft.')
+  const tickets = await Promise.all([
+    claimLetterPdf('42', false, paths),
+    claimLetterPdf('42', false, paths),
+  ])
+  assert.deepEqual(tickets.filter(Boolean), [{ id: '42', version: first.version }])
+  assert.equal(await sync(first.version, async () => false), 'skipped')
+  assert.equal(letterPdfStatus('42', paths), 'pending')
+  assert.equal(await sync(first.version), 'ready')
+  const record = await verifiedLetterExport('42', 'EU', paths)
+  const second = await edit(first.version, 'Here is my final draft.')
+  assert.equal(existsSync(record.pdf), false)
+  assert.equal(await sync(first.version), 'skipped')
+  let checked = true
+  assert.equal(
+    await sync(second.version, async () => {
+      const was = checked
+      checked = false
+      return was
+    }),
+    'skipped',
+  )
+  assert.equal(existsSync(record.pdf), false)
+  assert.equal(await sync(second.version), 'ready')
+  assert.equal(await sync(first.version), 'skipped')
+  const saved = await verifiedLetterExport('42', 'EU', paths)
+  assert.equal(saved.version, second.version)
+  assert.notEqual(saved.sha256, record.sha256)
+  assert.equal(await sync(second.version), 'ready')
+  assert.deepEqual(await verifiedLetterExport('42', 'EU', paths), saved)
+  writePrivate(saved.pdf, 'damaged')
+  assert.equal(letterPdfStatus('42', paths), 'pending')
+  assert.equal(await sync(second.version), 'ready')
+  assert.equal(letterPdfStatus('42', paths), 'ready')
+  const cleared = await edit(second.version, '')
+  assert.equal(await sync(cleared.version), 'skipped')
+  assert.equal(existsSync(record.pdf), false)
+})
+
+void test('a background PDF cannot approve changed sources or overwrite a concurrent edit', async (t) => {
+  const f = fixture()
+  t.after(f.cleanup)
+  const { paths } = f
+  const empty = await letters('open', '42', { region: 'EU' }, paths)
+  const draft = await letters(
+    'save',
+    '42',
+    { version: empty.version, text: 'Original draft.' },
+    paths,
+  )
+  let next = draft
+  let calls = 0
+  const enabled = async () => {
+    if (++calls === 1)
+      next = await letters(
+        'save',
+        '42',
+        { version: draft.version, text: 'Edited during rendering.' },
+        paths,
+      )
+    return true
+  }
+  assert.equal(await syncLetterPdf('42', draft.version, enabled, paths), 'skipped')
+  assert.equal(letterPdfStatus('42', paths), 'pending')
+  writePrivate(f.archive, '<article>Revised posting.</article>')
+  assert.equal(await syncLetterPdf('42', next.version, async () => true, paths), 'ready')
+  assert.equal((await letters('open', '42', {}, paths)).version, next.version)
+  await assert.rejects(() => verifiedLetterExport('42', 'EU', paths), /Letter changed/)
+  await assert.rejects(
+    () => letters('export', '42', { version: next.version }, paths),
+    /Sources changed/,
+  )
 })

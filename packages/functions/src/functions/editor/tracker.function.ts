@@ -1,3 +1,4 @@
+import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   TrackerInput,
@@ -29,7 +30,17 @@ export const changeJobTracker = pikkuSessionlessFunc({
   input: TrackerChange,
   output: TrackerRow,
   func: async ({ kysely, catalogSheets, logger }, data, { rpc }) => {
-    const { ticket, action, ...row } = await updateTracker(kysely, catalogSheets, data)
+    const { ticket, action, letterChecked, ...row } = await updateTracker(
+      kysely,
+      catalogSheets,
+      data,
+    )
+    if (letterChecked)
+      for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, row.id)) {
+        await rpc
+          .startWorkflow('refreshLetterPdf', pdf)
+          .catch(() => logger.warn('Cover letter PDF queued for recovery.'))
+      }
     if (action)
       await rpc
         .startWorkflow('dispatchCodex', action)

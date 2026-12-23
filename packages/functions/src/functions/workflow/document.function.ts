@@ -1,3 +1,4 @@
+import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { DocumentContext, Written, Proposal } from '../../job-applier/outline.schemas.js'
 import { writeDocument, reviewAndAmend } from '../../job-applier/document-model.js'
@@ -20,7 +21,7 @@ export const reviewAndAmendDocument = pikkuSessionlessFunc({
   auth: false,
   input: Written,
   output: Proposal,
-  func: async ({ catalogSheets, kysely }, data) => {
+  func: async ({ catalogSheets, kysely, logger }, data, { rpc }) => {
     const result = await reviewAndAmend(data)
     if (!result.eligible) return result
     const services = { catalogSheets, kysely }
@@ -39,6 +40,11 @@ export const reviewAndAmendDocument = pikkuSessionlessFunc({
     )
       return result
     const saved = await adoptLetter(result, data.requirements)
+    for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, data.id)) {
+      await rpc
+        .startWorkflow('refreshLetterPdf', pdf)
+        .catch(() => logger.warn('Cover letter PDF queued for recovery.'))
+    }
     await indexPassages(kysely, data, result, saved.version)
     return { ...result, appliedVersion: saved.version }
   },

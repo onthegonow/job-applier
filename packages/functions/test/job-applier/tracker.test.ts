@@ -159,6 +159,15 @@ void test('three required steps in any order, with a fourth only when an employe
     paths,
   )
   assert.equal(complete.done, 4)
+  assert.equal(complete.letterChecked, true)
+  const updated = await updateTracker(
+    db,
+    store,
+    { jobId: '42', version: complete.version, patch: { notes: 'Reviewed' } },
+    paths,
+  )
+  assert.equal(updated.letterChecked, false)
+  assert.equal(updated.letterPdf, 'empty')
   assert.equal(complete.applied, '')
 })
 void test('a fill handoff only accepts approved answers for that job and fails closed on edits and completed requests', async (t) => {

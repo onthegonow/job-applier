@@ -43,7 +43,7 @@ Check the specific product and employer, select a defensible example, show concr
 
 Use Citations and the requirements chevron to check qualification coverage against the archived wording. Treat automatic scores as estimates. Review the strongest missing or partial requirements against verified work history, and leave unsupported qualifications unclaimed. Keep review citations out of the final letter.
 
-Preview does not export. Export only when the user requests it. For an approved attachment, run `bun run job-applier check-letter ID` and verify the checksum and the current application alongside the CV. Stop on any mismatch. Show the rendered letter to the user before attaching. Use only the dedicated cover letter input and verify the filename. A request to draft is separate from permission to upload or submit.
+Checking Cover letter complete enables automatic local PDF rendering for the latest saved revision until unchecked. Preview does not export. Download only on request. For an approved attachment, run `bun run job-applier check-letter ID` and verify the checksum and the current application alongside the CV. Stop on any mismatch. Show the rendered letter to the user before attaching. Use only the dedicated cover letter input and verify the filename. A request to draft is separate from permission to upload or submit.
 
 ## Fill, then stop
 

@@ -1,3 +1,4 @@
+import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 import {
   JobKey,
@@ -33,11 +34,18 @@ export const editCoverLetter = pikkuSessionlessFunc({
   auth: false,
   input: LetterCommand,
   output: LetterDraft,
-  func: async ({ catalogSheets }, { id, action, ...data }) => {
+  func: async ({ catalogSheets, kysely, logger }, { id, action, ...data }, { rpc }) => {
     if (!(await permitsLetter(catalogSheets, id)))
       throw new Error('Capture the employer’s cover letter field first.')
     const saved = await letters(action, id, data)
-    if (action === 'save') await catalogSheets.requestSync()
+    if (action === 'save') {
+      for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, id)) {
+        await rpc
+          .startWorkflow('refreshLetterPdf', pdf)
+          .catch(() => logger.warn('Cover letter PDF queued for recovery.'))
+      }
+      await catalogSheets.requestSync()
+    }
     return saved
   },
 })

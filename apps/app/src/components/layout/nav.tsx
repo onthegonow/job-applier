@@ -15,7 +15,7 @@ export function useNavItems() {
     { step: 'outreach', to: '/app/outreach', label: m.nav__outreach(), Icon: Users },
   ] as const
 }
-export function Steps({ job, resumeBusy }: { job: Job; resumeBusy: boolean }) {
+export function Steps({ job, documentBusy }: { job: Job; documentBusy: boolean }) {
   const { items: criteria, loading } = useRequirements(
     job.completed.includes('resume') ? '' : job.id,
   )
@@ -56,7 +56,9 @@ export function Steps({ job, resumeBusy }: { job: Job; resumeBusy: boolean }) {
                 disabled={
                   inactive ||
                   change.isPending ||
-                  (step === 'resume' && !checked && (resumeBusy || savingCitations || loading))
+                  (!checked &&
+                    ((step === 'resume' && (savingCitations || loading)) ||
+                      (documentBusy && path === to)))
                 }
                 onCheckedChange={() => toggle(step)}
               />
@@ -72,6 +74,11 @@ export function Steps({ job, resumeBusy }: { job: Job; resumeBusy: boolean }) {
                     <span className="text-xs">{m.flow__step({ number: i + 1 })}</span>
                     <span className="flex flex-wrap items-baseline gap-x-2 font-medium">
                       {label}
+                      {step === 'letter' && checked && job.letterPdf && (
+                        <span role="status" className="text-xs text-muted-foreground">
+                          {m[`flow__pdf_${job.letterPdf}`]()}
+                        </span>
+                      )}
                       {inactive && <span className="text-xs font-normal">{m.flow__wait()}</span>}
                     </span>
                   </span>

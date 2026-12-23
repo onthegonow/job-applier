@@ -25,6 +25,7 @@ export const JobState = z.object({
   lastAction: z.string().max(1000),
 })
 export const TrackerRow = JobState.extend({
+  letterPdf: z.enum(['empty', 'pending', 'ready', 'failed']).optional(),
   threadId: z.string().uuid().optional(),
   id: JobId,
   version: z.number(),

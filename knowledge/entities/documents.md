@@ -1,7 +1,7 @@
 ---
 type: entity
 title: Application documents
-resource: workflow:generateReviewedDocument, func:readLetterOutline, func:changeLetterOutline, func:startDocumentGeneration, func:getDocumentGeneration, func:readResumePlan, func:generateReviewedDocument, func:generateDocument, func:reviewAndAmendDocument, func:editDocumentCitation, func:readDocumentAssessment, func:listPendingAssessments, func:finishDocumentAssessment, func:requestDocumentAssessment, func:buildResumeSnapshot, func:listOpportunities, func:getJobArchive, func:editCoverLetter, func:printCoverLetter, func:getComparison, func:saveComparison, func:getResume, func:saveResume
+resource: workflow:refreshLetterPdf, func:refreshLetterPdf, func:renderCompletedLetter, func:recoverLetterPdfs, workflow:generateReviewedDocument, func:readLetterOutline, func:changeLetterOutline, func:startDocumentGeneration, func:getDocumentGeneration, func:readResumePlan, func:generateReviewedDocument, func:generateDocument, func:reviewAndAmendDocument, func:editDocumentCitation, func:readDocumentAssessment, func:listPendingAssessments, func:finishDocumentAssessment, func:requestDocumentAssessment, func:buildResumeSnapshot, func:listOpportunities, func:getJobArchive, func:editCoverLetter, func:printCoverLetter, func:getComparison, func:saveComparison, func:getResume, func:saveResume
 ---
 
 # Application documents
@@ -16,7 +16,11 @@ A save protects the current work. A separate explicit assessment request capture
 
 - Activate a requirement’s highlighter in either editor. The selected document shows a persistent instruction and a pen cursor. Select two separate passages. Both appear in the selected requirement’s detail view and remain associated with this job, document and requirement after a reload.
 - Press Escape inside the document or elsewhere in the editor. Attribution stops. Remove a passage with its clear button without changing the document, other citations or the score.
-- Choose Reanalyze. The pending Codex review prioritizes the selected passages that still occur in the current draft. Changed or deleted passages are flagged, excluded from review and remain removable. Draft edits and attribution never request a review or change a PDF.
+- Choose Reanalyze. The pending Codex review prioritizes the selected passages that still occur in the current draft. Changed or deleted passages are flagged, excluded from review and remain removable. Draft edits and attribution never request a review.
+
+## Completed cover letters
+
+Checking the letter step queues a local PDF render. Further saves and accepted generations keep it current while checked. The worker ignores superseded revisions and verifies completion and form eligibility again before publication. A minute schedule repairs missing, damaged and outdated PDFs, including interrupted requests. A current PDF does not approve any source change or authorize an upload.
 
 ## Generating a résumé or letter
 

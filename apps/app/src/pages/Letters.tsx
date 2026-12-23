@@ -16,7 +16,7 @@ import { opposite } from '@/lib/comparison'
 import { usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { AttributionProvider, useAttribution } from '@/components/editor/Attribution'
 import { CompanyLink } from '@/components/CompanySheet'
-import { useJob } from '@/lib/tracker'
+import { useDocumentBusy, useJob } from '@/lib/tracker'
 import {
   Comparison,
   DocumentPane,
@@ -25,7 +25,7 @@ import {
   type ComparisonMode,
 } from '@/components/editor/Comparison'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, FileDown } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
@@ -62,6 +62,9 @@ export function Letters() {
 }
 function Letter({ id, initial }: { id: string; initial: string }) {
   const navigate = useNavigate()
+  const client = useQueryClient()
+  const { job } = useJob()
+  const checked = job?.completed.includes('letter')
   const attribution = useAttribution()
   const marking = attribution.active?.kind === 'letter'
   const inspecting = attribution.preview?.kind === 'letter'
@@ -210,6 +213,10 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     }
   }, [applying, completed, id, dirty, draft, working, conflict, history, failure])
   const disabled = working || dirty || !!conflict || composing || generating
+  useDocumentBusy(disabled || !draft || !text.trim())
+  useEffect(() => {
+    if (checked && saved?.version) void client.invalidateQueries({ queryKey: ['tracker'] })
+  }, [checked, saved?.version, client])
   const assessment = useAssessment(id, 'letter', text, items, disabled)
   const rows = useMemo(
     () =>

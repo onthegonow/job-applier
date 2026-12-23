@@ -106,6 +106,12 @@ export function writePrivate(path: string, data: Buffer | string): void {
   }
 }
 
+export function archiveLetterPdf(folder: string, file: string, version: string): void {
+  const history = join(folder, 'letter-history')
+  mkdirSync(history, { recursive: true, mode: 0o700 })
+  renameSync(file, join(history, version + '.pdf'))
+}
+
 export function writeJson(path: string, value: unknown): void {
   writePrivate(path, JSON.stringify(value, null, 2))
 }

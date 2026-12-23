@@ -1,3 +1,4 @@
+import { letterPdfStatus } from './letters.js'
 import { enqueue, stopRun } from './codex-queue.js'
 import { resumeEvidence, saveResumeEvidence } from './resume-evidence.js'
 import { companyIdFor, queueCompany, indexRecords, type ImportedJob } from './companies.js'
@@ -256,6 +257,10 @@ export async function readTracker(
       archived: !!record.archived,
       application: validLink(target.application) || validLink(fields[0]?.formUrl),
       cover,
+      letterPdf:
+        cover === 'allowed' && state.completed.includes('letter')
+          ? letterPdfStatus(id, paths)
+          : undefined,
       pages: new Set(fields.map((f) => f.formId)).size,
       ...completion(state.completed, cover),
     }
@@ -377,7 +382,8 @@ export async function updateTracker(
   const action = change.request
     ? { jobId: current.id, requestId: next.requests.at(-1)!.token }
     : undefined
-  return { ...row, ticket, action }
+  const letterChecked = !current.completed.includes('letter') && next.completed.includes('letter')
+  return { ...row, ticket, action, letterChecked }
 }
 export async function browserWork(
   db: DBConnection,
