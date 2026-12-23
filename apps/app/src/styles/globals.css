@@ -79,8 +79,17 @@
       .requirement-review {
         @apply min-h-72 max-h-none flex-1;
       }
+      /* Full-row notices must size to their content in the vertical pane. */
+      > [role='status'],
+      > [role='alert'],
       .requirement-detail {
-        @apply min-h-40 flex-1 overflow-auto;
+        @apply flex-none;
+      }
+      > [role='status'] {
+        @apply border-t pt-2 text-xs text-muted-foreground;
+      }
+      > [role='alert'] {
+        @apply flex-wrap;
       }
     }
 
