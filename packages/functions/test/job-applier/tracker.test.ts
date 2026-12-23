@@ -1,3 +1,4 @@
+import { refreshOpportunities, listScoutJobs } from '../../src/job-applier/scout.js'
 import { editApplication, readSubmission } from '../../src/job-applier/submission.js'
 import { trackerActivity } from '../../src/job-applier/activity.js'
 import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
@@ -30,6 +31,7 @@ import {
 } from '../../src/job-applier/forms.js'
 import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
 import {
+  archiveTrackerJobs,
   readTracker,
   importJobs,
   readJobBoards,
@@ -887,4 +889,75 @@ void test('tray confirmation freezes the verified revision and steps once, leavi
   assert.equal(snapshot?.pages[0].fields[0].answer, '7')
   assert.equal(snapshot?.pages[0].fields[0].verified, true)
   assert.equal((await db.selectFrom('jobApplierSubmissions').selectAll().execute()).length, 1)
+})
+
+void test('archived opportunities stay discoverable by ID and restore with their star and progress', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const jobId = '123456'
+  const file = join(paths.opportunities, 'jobs.json')
+  writeJson(file, {})
+  writeJson(join(paths.local, 'profile.json'), { markets: {}, priority: [], networkCap: 1 })
+  const scout = async (text: string) => {
+    const body = 'About the job ' + text.repeat(30)
+    refreshOpportunities(
+      [
+        {
+          title: 'Product Lead',
+          header: 'Example\nProduct Lead\nCity · 2 days ago\nApply',
+          url: 'https://www.linkedin.com/jobs/view/' + jobId + '/',
+          body,
+          html: '<p>' + body + '</p>',
+        },
+      ],
+      {},
+      paths,
+    )
+    await importJobs(db, paths)
+  }
+  const lookup = async () => {
+    const results = (await readTracker(db, store, paths)).jobs.filter((j) => j.id === jobId)
+    assert.equal(results.length, 1)
+    return results[0]
+  }
+  await scout('Design products. ')
+  const starred = await updateTracker(
+    db,
+    store,
+    { jobId, version: 0, patch: { selected: true, notes: 'Follow up', completed: ['form'] } },
+    paths,
+  )
+  const hide = { jobs: [{ jobId, version: starred.version }], hidden: true }
+  assert.equal((await archiveTrackerJobs(db, hide)).changed, 1)
+  assert.equal((await archiveTrackerJobs(db, hide)).changed, 0)
+  await scout('Design products. ')
+  assert.equal(listScoutJobs(paths)[0].versions.length, 1)
+  await scout('Design new products. ')
+  assert.equal(listScoutJobs(paths)[0].versions.length, 2)
+  const hidden = await lookup()
+  assert.equal(hidden.hiddenFromTracker, true)
+  assert.equal(hidden.archived, true)
+  await archiveTrackerJobs(db, { jobs: [{ jobId, version: hidden.version }], hidden: false })
+  const restored = await lookup()
+  assert.equal(restored.hiddenFromTracker, false)
+  assert.equal(restored.selected, true)
+  assert.deepEqual(restored.completed, ['form'])
+  assert.equal(restored.notes, 'Follow up')
+})
+
+void test('bulk archive rolls back if another tab changes any selected job', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const jobs = ['42', '43'].map((jobId) => ({ jobId, version: 0 }))
+  await updateTracker(db, store, { ...jobs[1], patch: { notes: 'Changed' } }, paths)
+  await assert.rejects(archiveTrackerJobs(db, { jobs, hidden: true }), /tracker changed/)
+  const all = (await readTracker(db, store, paths)).jobs
+  assert.ok(all.every((j) => !j.hiddenFromTracker))
+  assert.equal(all.find((j) => j.id === '42')?.version, 0)
+  jobs[1].version = 1
+  assert.equal((await archiveTrackerJobs(db, { jobs, hidden: true })).changed, 2)
+  assert.equal(
+    (await readTracker(db, store, paths)).jobs.filter((j) => j.hiddenFromTracker).length,
+    2,
+  )
 })

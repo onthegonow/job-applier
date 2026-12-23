@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   flexRender,
   getCoreRowModel,
   getFilteredRowModel,
+  getGroupedRowModel,
   getPaginationRowModel,
   getSortedRowModel,
   useReactTable,
@@ -31,6 +32,9 @@ export function DataTable<T>({
   columns,
   label,
   initialSorting = [],
+  selection,
+  groupBy,
+  firstGroup,
   onRowSelect,
   selectedRow,
   getRowId,
@@ -44,6 +48,13 @@ export function DataTable<T>({
   rows: T[]
   columns: ColumnDef<T>[]
   label: string
+  groupBy?: string
+  firstGroup?: string
+  selection?: {
+    label: (row: T) => string
+    actions: (selected: T[], clear: () => void) => ReactNode
+    disabled?: boolean
+  }
   onRowSelect?: (row: T) => void
   selectedRow?: T
   initialSorting?: SortingState
@@ -73,7 +84,25 @@ export function DataTable<T>({
     }
   })
   const [filters, show] = useState(restored.open ?? false)
+  const grouping = useMemo(() => (groupBy ? [groupBy] : []), [groupBy])
   const table = useReactTable({
+    state: { grouping },
+    groupedColumnMode: false,
+    autoResetExpanded: false,
+    enableRowSelection: !!selection,
+    getGroupedRowModel: getGroupedRowModel(),
+    // Sort the jobs within each group. Only jobs count towards the page size,
+    // so a section heading always appears beside its first visible job.
+    getExpandedRowModel: (instance) => () => {
+      const model = instance.getPreExpandedRowModel()
+      if (!instance.getState().grouping.length) return model
+      const groups = [...model.rows].sort(
+        (a, b) =>
+          Number(b.groupingValue === firstGroup) - Number(a.groupingValue === firstGroup) ||
+          String(a.groupingValue).localeCompare(String(b.groupingValue)),
+      )
+      return { ...model, rows: groups.flatMap((group) => group.subRows) }
+    },
     data: rows,
     columns,
     getRowId,
@@ -115,6 +144,8 @@ export function DataTable<T>({
       // Keep the table usable without persistent preferences.
     }
   }, [visibilityKey, current.columnVisibility])
+  const model = table.getRowModel()
+  const selected = selection ? table.getFilteredSelectedRowModel().rows : []
   const page = current.pagination.pageIndex + 1
   const pages = unpaged ? 1 : Math.max(1, table.getPageCount())
   return (
@@ -165,6 +196,18 @@ export function DataTable<T>({
           >
             {m.table__reset()}
           </Button>
+        )}
+        {selection?.actions(
+          selected.map((row) => row.original),
+          () => {
+            table.resetRowSelection()
+            table.firstPage()
+          },
+        )}
+        {!!selected.length && (
+          <span className="text-sm font-medium" aria-live="polite">
+            {m.table__selected({ count: selected.length })}
+          </span>
         )}
         <span className="ms-auto text-xs text-muted-foreground" aria-live="polite">
           {m.table__count({ visible: filtered, total: rows.length })}
@@ -221,6 +264,22 @@ export function DataTable<T>({
         <TableHeader>
           {table.getHeaderGroups().map((group) => (
             <TableRow key={group.id}>
+              {selection && (
+                <TableHead className="w-8">
+                  <Checkbox
+                    aria-label={m.table__selectAll()}
+                    disabled={selection.disabled || !filtered}
+                    checked={
+                      selected.length === 0
+                        ? false
+                        : selected.length === filtered
+                          ? true
+                          : 'indeterminate'
+                    }
+                    onCheckedChange={(value) => table.toggleAllRowsSelected(value === true)}
+                  />
+                </TableHead>
+              )}
               {group.headers.map((header) => {
                 const column = header.column,
                   sorted = column.getIsSorted()
@@ -278,30 +337,75 @@ export function DataTable<T>({
           ))}
         </TableHeader>
         <TableBody>
-          {table.getRowModel().rows.map((row) => (
-            <TableRow
-              key={row.id}
-              data-row-id={row.id}
-              aria-selected={onRowSelect ? selectedRow === row.original : undefined}
-              data-state={selectedRow === row.original ? 'selected' : undefined}
-              className={onRowSelect ? 'cursor-pointer' : undefined}
-              onClick={
-                onRowSelect
-                  ? (event) => {
-                      if ((event.target as Element).closest('button, a, input, textarea, select'))
-                        return
-                      onRowSelect(row.original)
-                    }
-                  : undefined
-              }
-            >
-              {row.getVisibleCells().map((cell) => (
-                <TableCell key={cell.id} data-column={cell.column.id}>
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                </TableCell>
-              ))}
-            </TableRow>
-          ))}
+          {model.rows.map((row, index) => {
+            const heading =
+              row.parentId && model.rows[index - 1]?.parentId !== row.parentId
+                ? model.rowsById[row.parentId]
+                : undefined
+            const groupLabel =
+              typeof heading?.groupingValue === 'string' ? heading.groupingValue : ''
+            const isSelected = selection
+              ? row.getIsSelected()
+              : onRowSelect
+                ? selectedRow === row.original
+                : undefined
+            const selectable = selection ? !selection.disabled : !!onRowSelect
+            return (
+              <Fragment key={row.id}>
+                {heading && (
+                  <TableRow data-group={heading.id}>
+                    <TableHead
+                      scope="rowgroup"
+                      colSpan={row.getVisibleCells().length + Number(!!selection)}
+                    >
+                      <span className="font-semibold">
+                        {groupLabel ? asI18n(groupLabel) : m.flow__unspecified()}
+                      </span>
+                      <span className="ms-2 text-xs tabular-nums text-muted-foreground">
+                        {heading.subRows.length}
+                      </span>
+                    </TableHead>
+                  </TableRow>
+                )}
+                <TableRow
+                  data-row-id={row.id}
+                  aria-selected={isSelected}
+                  data-state={isSelected ? 'selected' : undefined}
+                  className={selectable ? 'cursor-pointer' : undefined}
+                  onClick={
+                    selectable
+                      ? (event) => {
+                          if (
+                            (event.target as Element).closest(
+                              'button, a, input, textarea, select, label, [role="button"], [role="checkbox"]',
+                            )
+                          )
+                            return
+                          if (selection) row.toggleSelected()
+                          else onRowSelect?.(row.original)
+                        }
+                      : undefined
+                  }
+                >
+                  {selection && (
+                    <TableCell>
+                      <Checkbox
+                        aria-label={selection.label(row.original)}
+                        disabled={selection.disabled}
+                        checked={row.getIsSelected()}
+                        onCheckedChange={(value) => row.toggleSelected(value === true)}
+                      />
+                    </TableCell>
+                  )}
+                  {row.getVisibleCells().map((cell) => (
+                    <TableCell key={cell.id} data-column={cell.column.id}>
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    </TableCell>
+                  ))}
+                </TableRow>
+              </Fragment>
+            )
+          })}
         </TableBody>
       </Table>
       {!filtered && (

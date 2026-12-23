@@ -4,7 +4,7 @@ import { CompanyLink } from '@/components/CompanySheet'
 import { useState, useMemo } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Database, Share2, RefreshCw } from 'lucide-react'
+import { Archive, ArchiveRestore, Database, Share2, RefreshCw, Star } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
 import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
@@ -13,26 +13,49 @@ import { Input } from '@project/blocks/ui/input'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
-import { Checkbox } from '@project/blocks/ui/checkbox'
+import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
 import { CopyButton } from '@/components/editor/BrowserRequest'
-import { isSubmitted as applied, useTracker, useChange, jobName, type Job } from '@/lib/tracker'
+import {
+  isSubmitted as applied,
+  useTracker,
+  useChange,
+  useArchiveJobs,
+  jobName,
+  type Job,
+} from '@/lib/tracker'
 import { asI18n, m } from '@/i18n/messages'
 import { cn } from '@project/blocks/lib/utils'
-const active = (job: Job) =>
-  job.selected || job.done > 0 || job.pages > 0 || job.requests.length > 0 || !!job.message
+const started = (job: Job) =>
+  applied(job) ||
+  job.done > 0 ||
+  job.pages > 0 ||
+  job.requests.length > 0 ||
+  !!job.message ||
+  [m.flow__inReview(), m.flow__interview(), m.flow__offer()].some((status) => status === job.status)
+const groupingOptions = ['progress', 'company', 'status', 'location', 'source', 'none'] as const
 function Priority({ job }: { job: Job }) {
   const edit = useChange()
   return (
     <>
-      <Checkbox
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="-my-1.5"
         aria-label={m.flow__priority({ title: jobName(job) })}
-        checked={job.selected}
+        aria-pressed={job.selected}
         disabled={edit.isPending}
-        onCheckedChange={(value) =>
-          edit.mutate({ jobId: job.id, version: job.version, patch: { selected: value === true } })
+        onClick={() =>
+          edit.mutate({ jobId: job.id, version: job.version, patch: { selected: !job.selected } })
         }
-      />
+      >
+        <Star
+          className={cn(
+            'size-5',
+            job.selected ? 'fill-priority text-chart-3' : 'text-muted-foreground',
+          )}
+        />
+      </Button>
       {edit.isError && <span role="alert">{m.flow__error()}</span>}
     </>
   )
@@ -102,7 +125,7 @@ function Details({ job }: { job: Job }) {
     </Disclosure>
   )
 }
-type Group = 'all' | 'active' | 'applied' | 'finished' | 'priority'
+type Group = 'all' | 'active' | 'applied' | 'finished' | 'priority' | 'archived'
 function band(score: number | null) {
   if (score === null) return 'bg-muted text-muted-foreground'
   if (score >= 70) return 'bg-score-high text-score-ink'
@@ -114,6 +137,8 @@ export function Tracker() {
   const { data, isError, refetch, isFetching } = useTracker()
   const { tab = 'jobs' } = useSearch({ from: '/app/' })
   const navigate = useNavigate()
+  const archive = useArchiveJobs()
+  const [groupBy, setGroupBy] = usePaneChoice('tracker-group-by', 'progress', groupingOptions)
   const [share, showShare] = useState(false)
   const [group, pick] = useState<Group>(
     () => (sessionStorage.getItem('tracker-group') as Group) || 'all',
@@ -173,6 +198,7 @@ export function Tracker() {
       {
         id: 'progress',
         header: m.flow__progress(),
+        getGroupingValue: (j) => (started(j) ? m.flow__active() : m.flow__notStarted()),
         accessorFn: (j) => j.done + '/' + j.total,
         sortingFn: (a, b) =>
           a.original.done / a.original.total - b.original.done / b.original.total,
@@ -241,14 +267,17 @@ export function Tracker() {
   }, [data])
   if (isError) return <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
   if (!data) return m.job__loading()
+  const visible = data.jobs.filter((j) => !j.hiddenFromTracker)
   const groups = [
-    ['all', m.flow__jobs(), data.jobs],
-    ['priority', m.flow__prioritized(), data.jobs.filter((j) => j.selected)],
-    ['active', m.flow__active(), data.jobs.filter((j) => active(j) && j.done < j.total)],
-    ['applied', m.flow__applied(), data.jobs.filter(applied)],
-    ['finished', m.flow__finished(), data.jobs.filter((j) => j.done === j.total)],
+    ['all', m.flow__jobs(), visible],
+    ['priority', m.flow__prioritized(), visible.filter((j) => j.selected)],
+    ['active', m.flow__active(), visible.filter((j) => started(j) && j.done < j.total)],
+    ['applied', m.flow__applied(), visible.filter(applied)],
+    ['finished', m.flow__finished(), visible.filter((j) => j.done === j.total)],
+    ['archived', m.flow__archived(), data.jobs.filter((j) => j.hiddenFromTracker)],
   ] as const
-  const rows = (groups.find((g) => g[0] === group)?.[2] ?? data.jobs).filter(
+  const restoring = group === 'archived'
+  const rows = (groups.find((g) => g[0] === group)?.[2] ?? visible).filter(
     (j) => !min || (j.score ?? -1) >= Number(min),
   )
   return (
@@ -306,6 +335,7 @@ export function Tracker() {
                   variant={group === key ? 'default' : 'outline'}
                   aria-pressed={group === key}
                   onClick={() => {
+                    archive.reset()
                     pick(key)
                     sessionStorage.setItem('tracker-group', key)
                   }}
@@ -317,6 +347,21 @@ export function Tracker() {
             </div>
             <div className="rounded-xl border bg-background p-3 shadow-sm">
               <div className="mb-3 flex flex-wrap items-center gap-3">
+                <Label htmlFor="group-by">{m.flow__groupBy()}</Label>
+                <NativeSelect
+                  id="group-by"
+                  value={groupBy}
+                  onChange={(event) => setGroupBy(event.currentTarget.value as typeof groupBy)}
+                >
+                  <NativeSelectOption value="progress">
+                    {m.flow__groupProgress()}
+                  </NativeSelectOption>
+                  <NativeSelectOption value="company">{m.forms__tableCompany()}</NativeSelectOption>
+                  <NativeSelectOption value="status">{m.flow__status()}</NativeSelectOption>
+                  <NativeSelectOption value="location">{m.flow__location()}</NativeSelectOption>
+                  <NativeSelectOption value="source">{m.flow__source()}</NativeSelectOption>
+                  <NativeSelectOption value="none">{m.flow__ungrouped()}</NativeSelectOption>
+                </NativeSelect>
                 <Label htmlFor="minimum-score">{m.flow__min()}</Label>
                 <Input
                   type="number"
@@ -346,7 +391,44 @@ export function Tracker() {
                 </div>
               </div>
               <DataTable
+                key={group}
                 remember="opportunities"
+                unpaged
+                groupBy={groupBy === 'none' ? undefined : groupBy}
+                firstGroup={m.flow__active()}
+                selection={{
+                  label: (j) => m.flow__select({ title: jobName(j) }),
+                  disabled: archive.isPending,
+                  actions: (selected, clear) => (
+                    <>
+                      <Button
+                        size="sm"
+                        variant={selected.length ? 'default' : 'outline'}
+                        disabled={!selected.length || archive.isPending}
+                        onClick={() =>
+                          archive.mutate(
+                            {
+                              jobs: selected.map((job) => ({
+                                jobId: job.id,
+                                version: job.version,
+                              })),
+                              hidden: !restoring,
+                            },
+                            { onSuccess: clear },
+                          )
+                        }
+                      >
+                        {restoring ? <ArchiveRestore /> : <Archive />}
+                        {restoring ? m.flow__restore() : m.flow__archive()}
+                      </Button>
+                      {archive.isError && (
+                        <span role="alert" className="text-sm text-destructive">
+                          {m.flow__archiveFailed()}
+                        </span>
+                      )}
+                    </>
+                  ),
+                }}
                 hidden={columns.flatMap((c) => (c.id && /^c\d+$/.test(c.id) ? [c.id] : []))}
                 label={m.nav__tracker()}
                 rows={rows}

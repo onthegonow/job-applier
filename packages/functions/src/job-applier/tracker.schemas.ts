@@ -25,6 +25,7 @@ export const JobState = z.object({
   applied: z.string().max(100),
   submittedAt: z.string().optional(),
   selected: z.boolean(),
+  hiddenFromTracker: z.boolean().optional(),
   notes: z.string().max(8000),
   lead: z.string().max(200),
   profile: z.string().max(1000),
@@ -83,13 +84,24 @@ export const TrackerData = z.object({
   importedAt: z.string(),
   tabs: z.array(z.object({ name: z.string(), rows: z.number() })),
 })
+export const TrackerArchiveInput = z.object({
+  jobs: z.array(z.object({ jobId: JobId, version: z.number().int().min(0) })).min(1),
+  hidden: z.boolean(),
+})
+export const TrackerArchiveResult = z.object({ changed: z.number().int().min(0) })
 export const TrackerChange = z.object({
   jobId: JobId,
   version: z.number().int().min(0),
   resumeCriteria: z.array(Criterion).max(200).optional(),
   confirmSubmission: z.literal(true).optional(),
   verification: FillVerification.optional(),
-  patch: JobState.omit({ submittedAt: true, requests: true, lastAction: true, verifiedPages: true })
+  patch: JobState.omit({
+    hiddenFromTracker: true,
+    submittedAt: true,
+    requests: true,
+    lastAction: true,
+    verifiedPages: true,
+  })
     .partial()
     .optional(),
   request: Kind.optional(),

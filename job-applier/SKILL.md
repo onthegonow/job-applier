@@ -9,7 +9,7 @@ Resolve this skill directory with realpath and work from its parent. Follow the 
 
 ## Choose a job
 
-POST /api/editor/tracker with {}. Match the exact LinkedIn job ID, title, company, status and applied date. For batch preparation, use only selected archived jobs. Check outputs/opportunity-scout/jobs.json, the latest archive and the live posting. Resolve closed positions, repeat applications, ambiguous work locations and pending submissions before acting. Use available browsers for discovery. Capture and fill in the dedicated Brave window marked by the pinned http://127.0.0.1:7104/app#job-applier-window tracker. Create it if absent. Reuse the matching tab and preserve its answers. If none matches, open only the verified application URL there. When setting local/applications/ID/target.json use the exact observed HTTPS application URL in "application" and preserve all other fields.
+POST /api/editor/tracker with {}. Match the exact LinkedIn job ID, title, company, status and applied date. For batch preparation, use only visible, starred jobs with saved HTML that have not been submitted. Check outputs/opportunity-scout/jobs.json, the latest archive and the live posting. Resolve closed positions, repeat applications, ambiguous work locations and pending submissions before acting. Use available browsers for discovery. Capture and fill in the dedicated Brave window marked by the pinned http://127.0.0.1:7104/app#job-applier-window tracker. Create it if absent. Reuse the matching tab and preserve its answers. If none matches, open only the verified application URL there. When setting local/applications/ID/target.json use the exact observed HTTPS application URL in "application" and preserve all other fields.
 
 ## Handle an explicit browser request
 

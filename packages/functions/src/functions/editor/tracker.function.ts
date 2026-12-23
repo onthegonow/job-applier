@@ -5,6 +5,8 @@ import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   TrackerInput,
+  TrackerArchiveInput,
+  TrackerArchiveResult,
   SubmissionView,
   FocusApplicationInput,
   FocusApplicationResult,
@@ -16,6 +18,7 @@ import {
   BrowserWork,
 } from '../../job-applier/tracker.schemas.js'
 import {
+  archiveTrackerJobs,
   readJobBoards,
   readTracker,
   updateTracker,
@@ -23,7 +26,8 @@ import {
 } from '../../job-applier/tracker.js'
 
 export const readJobTracker = pikkuSessionlessFunc({
-  description: 'Load the local tracker with saved job progress and outstanding browser requests.',
+  description:
+    'Load all local postings for deduplication, including hidden rows, progress and browser requests.',
   auth: false,
   readonly: true,
   input: TrackerInput,
@@ -32,6 +36,13 @@ export const readJobTracker = pikkuSessionlessFunc({
     const data = await readTracker(kysely, catalogSheets)
     return { ...data, activity: await trackerActivity(kysely, data.jobs, workflowRunService) }
   },
+})
+export const setTrackerArchive = pikkuSessionlessFunc({
+  description: 'Archive or restore selected opportunities without removing them from discovery.',
+  auth: false,
+  input: TrackerArchiveInput,
+  output: TrackerArchiveResult,
+  func: async ({ kysely }, data) => archiveTrackerJobs(kysely, data),
 })
 export const focusApplication = pikkuSessionlessFunc({
   description: 'Bring the unique matching application tab to the front without reloading it.',

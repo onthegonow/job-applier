@@ -82,7 +82,7 @@ export function AppShell() {
                 >
                   <NativeSelectOption value="main">{m.job__masters()}</NativeSelectOption>
                   {jobs
-                    .filter((j) => j.archived)
+                    .filter((j) => j.archived && (!j.hiddenFromTracker || j.id === current?.id))
                     .map((j) => (
                       <NativeSelectOption key={j.id} value={j.id}>
                         {current?.id === j.id ? j.title : jobName(j)}
@@ -116,7 +116,10 @@ export function AppShell() {
             </div>
             {workflow && current && <Steps job={current} documentBusy={documentBusy} />}
           </header>
-          <main key={path + id} className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6">
+          <main
+            key={workflow ? path + id : path}
+            className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6"
+          >
             {query.isError && workflow ? (
               <Button onClick={() => void query.refetch()}>{m.job__retry()}</Button>
             ) : query.isPending && workflow ? (

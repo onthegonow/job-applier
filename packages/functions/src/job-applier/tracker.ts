@@ -31,6 +31,7 @@ import { trackerHeaders } from './sheets-plan.js'
 import {
   JobState,
   type TrackerChange,
+  type TrackerArchiveInput,
   type TrackerRow,
   type BrowserWorkInput,
 } from './tracker.schemas.js'
@@ -331,6 +332,42 @@ export function verifiedAnswers(fields: Questions, formId: string, ids: string[]
     }
   })
 }
+// Visibility belongs to the tracker, independent of the saved HTML and discovery index.
+// One transaction prevents partial bulk actions when another tab edits a selected job.
+export async function archiveTrackerJobs(
+  db: DBConnection,
+  { jobs, hidden }: z.infer<typeof TrackerArchiveInput>,
+) {
+  return db.transaction().execute(async (tx) => {
+    let changed = 0
+    for (const { jobId, version } of jobs) {
+      const row = await tx
+        .selectFrom('jobApplierApplications')
+        .select(['dataJson', 'version'])
+        .where('jobId', '=', jobId)
+        .executeTakeFirst()
+      if (!row) throw new ConflictError('Job not found. Refresh the tracker.')
+      const state = JobState.parse(JSON.parse(row.dataJson))
+      if (!!state.hiddenFromTracker === hidden) continue
+      if (version !== row.version)
+        throw new ConflictError('The tracker changed. Refresh and retry.')
+      const written = await tx
+        .updateTable('jobApplierApplications')
+        .set({
+          version: version + 1,
+          dataJson: JSON.stringify({ ...state, hiddenFromTracker: hidden }),
+        })
+        .where('jobId', '=', jobId)
+        .where('version', '=', version)
+        .returning('jobId')
+        .executeTakeFirst()
+      if (!written) throw new ConflictError('A newer tracker change was saved.')
+      changed++
+    }
+    return { changed }
+  })
+}
+
 export async function updateTracker(
   db: DBConnection,
   store: GoogleSheetsGateway,

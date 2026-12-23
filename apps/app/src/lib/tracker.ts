@@ -49,6 +49,15 @@ export function useTracker() {
           : false,
   })
 }
+export function useArchiveJobs() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (input: { jobs: { jobId: string; version: number }[]; hidden: boolean }) =>
+      desktop.post('/editor/tracker/archive', input),
+    onSettled: () => client.invalidateQueries({ queryKey: key }),
+  })
+}
+
 export function useChange() {
   const client = useQueryClient()
   return useMutation({
@@ -67,13 +76,14 @@ export function useJob() {
   const requested = useRouterState({ select: (s) => s.location.search.jobId })
   const preferred = requested ?? localStorage.getItem('letter-job')
   const jobs = data?.jobs ?? []
+  const visible = jobs.filter((j) => !j.hiddenFromTracker)
   const job =
     requested === 'main'
       ? undefined
-      : (jobs.find((j) => j.id === preferred) ??
-        jobs.find((j) => j.selected && j.archived) ??
-        jobs.find((j) => j.pages && j.archived) ??
-        jobs.find((j) => j.archived))
+      : ((requested ? jobs : visible).find((j) => j.id === preferred) ??
+        visible.find((j) => j.selected && j.archived) ??
+        visible.find((j) => j.pages && j.archived) ??
+        visible.find((j) => j.archived))
   return { job, id: job?.id ?? '', jobs }
 }
 export const jobName = (job: Job) => job.company + ' · ' + job.title

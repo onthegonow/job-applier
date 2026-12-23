@@ -25,7 +25,7 @@ export const reviewJobRequirements = pikkuSessionlessFunc({
     if (
       source === 'tracker' &&
       !(await readTracker(kysely, catalogSheets)).jobs.some(
-        (j) => j.id === jobId && !j.applied && j.selected && j.archived,
+        (j) => j.id === jobId && !j.hiddenFromTracker && !j.applied && j.selected && j.archived,
       )
     )
       throw new Error('Select an archived job in Tracker before starting.')
@@ -51,7 +51,7 @@ export const listSelectedApplications = pikkuSessionlessFunc({
   output: SelectedJobsOutput,
   func: async ({ kysely, catalogSheets }) => ({
     jobs: (await readTracker(kysely, catalogSheets)).jobs
-      .filter((j) => !j.applied && j.selected && j.archived)
+      .filter((j) => !j.hiddenFromTracker && !j.applied && j.selected && j.archived)
       .map(({ id, company, title }) => ({ id, company, title })),
   }),
 })

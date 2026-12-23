@@ -1,6 +1,7 @@
 import { wireHTTP } from '#pikku/http'
 import {
   readJobTracker,
+  setTrackerArchive,
   readSubmittedApplication,
   getJobBoards,
   changeJobTracker,
@@ -13,6 +14,13 @@ wireHTTP({
   route: '/editor/tracker',
   auth: false,
   func: readJobTracker,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/editor/tracker/archive',
+  auth: false,
+  func: setTrackerArchive,
   middleware: [localOperator],
 })
 wireHTTP({
