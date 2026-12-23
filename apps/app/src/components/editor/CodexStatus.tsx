@@ -20,17 +20,19 @@ export function CodexNotice({ status }: { status: ReturnType<typeof useCodexStat
   const hint = status.isError
     ? m.flow__error()
     : blocked
-      ? run.reason === 'tab'
-        ? m.codex__tab()
-        : run.reason === 'browser' || run.reason === 'permission'
-          ? m.codex__browser()
-          : run.reason === 'interrupted'
-            ? m.codex__interrupted()
-            : run.reason === 'connection'
-              ? m.codex__connection()
-              : run.reason === 'legacy'
-                ? m.flow__queuedHint()
-                : m.codex__review()
+      ? run.reason === 'workspace'
+        ? m.codex__workspace()
+        : run.reason === 'tab'
+          ? m.codex__tab()
+          : run.reason === 'browser' || run.reason === 'permission'
+            ? m.codex__browser()
+            : run.reason === 'interrupted'
+              ? m.codex__interrupted()
+              : run.reason === 'connection'
+                ? m.codex__connection()
+                : run.reason === 'legacy'
+                  ? m.flow__queuedHint()
+                  : m.codex__review()
       : run?.state === 'running'
         ? m.codex__running()
         : run?.state === 'done'

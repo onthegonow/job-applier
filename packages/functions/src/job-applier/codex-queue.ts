@@ -1,7 +1,7 @@
 import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
-import { type BraveDecision, CodexRun, CodexStatus, type CodexTicket } from './codex.schemas.js'
+import { CodexRun, CodexStatus, type CodexTicket } from './codex.schemas.js'
 export type Ticket = z.infer<typeof CodexTicket>
 export type Run = z.infer<typeof CodexRun>
 export type Store = Kysely<DB>
@@ -109,19 +109,4 @@ export async function recoverRuns(db: Store) {
     .orderBy('updatedAt')
     .limit(12)
     .execute()
-}
-
-// A browser permission belongs to one outstanding App Server prompt. A retry or
-// resumed run must never inherit the previous decision.
-export async function decideBrave(db: Store, input: z.infer<typeof BraveDecision>) {
-  const { jobId, requestId, challenge, allow } = input
-  await db
-    .updateTable(table)
-    .set({ reason: (allow ? 'allow:' : 'deny:') + challenge, updatedAt: Date.now() })
-    .where('jobId', '=', jobId)
-    .where('requestId', '=', requestId)
-    .where('state', '=', 'running')
-    .where('reason', '=', 'brave:' + challenge)
-    .execute()
-  return status(db, input)
 }

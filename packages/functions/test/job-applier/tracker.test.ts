@@ -1,13 +1,7 @@
 import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
 import { executeCodex } from '../../src/job-applier/codex-actions.js'
-import type { Turn } from '../../src/job-applier/codex-client.js'
-import {
-  enqueue,
-  claim,
-  recoverRuns,
-  status,
-  decideBrave,
-} from '../../src/job-applier/codex-queue.js'
+import { browserPermission, type Turn } from '../../src/job-applier/codex-client.js'
+import { enqueue, claim, recoverRuns, status } from '../../src/job-applier/codex-queue.js'
 import { readReview, requestAssessment } from '../../src/job-applier/assessment.js'
 import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
 import { researchWebsite, publicPage } from '../../src/job-applier/company-research.js'
@@ -503,6 +497,8 @@ void test('Codex capture persists all fields and enables optional letter, then r
   const ticket = result.action!
   const threadId = crypto.randomUUID()
   const capture = async (turn: Turn) => {
+    await turn.verifyBrowserTask!()
+    assert.match(turn.prompt, /job-applier-window/)
     await turn.ready(threadId)
     return {
       company: 'Example',
@@ -547,6 +543,7 @@ void test('Codex capture persists all fields and enables optional letter, then r
   const run = { ...key, kind: 'review' as const, requestId: review.revision }
   await enqueue(db, run)
   const completed = await executeCodex(db, store, run, paths, async (turn) => {
+    assert.equal(turn.verifyBrowserTask, undefined)
     assert.equal(turn.threadId, threadId)
     assert.match(turn.prompt, /Managed people/)
     return {
@@ -590,25 +587,75 @@ void test('an interrupted fill requires manual review and another explicit actio
   assert.equal((await status(db, task)).state, 'blocked')
 })
 
-void test('Brave access requires a decision for this job and pending challenge and cannot be replayed', async (t) => {
-  const { db, close } = await setup()
+void test('browser access matches only Computer Use browser prompts for the active turn', () => {
+  const request = {
+    threadId: 'thread',
+    turnId: 'turn',
+    serverName: 'cua_repl',
+    mode: 'form',
+    message: 'Allow Computer Use to use "Brave Browser"?',
+    requestedSchema: { type: 'object', properties: {} },
+  }
+  const check = (change: object) => browserPermission({ ...request, ...change }, 'thread', 'turn')
+  assert.ok(check({}))
+  assert.ok(check({ turnId: null, message: 'Allow Computer Use to use "Google Chrome"?' }))
+  for (const other of [
+    { threadId: 'other' },
+    { turnId: 'other' },
+    { serverName: 'other' },
+    { mode: 'url' },
+    { message: 'Allow Computer Use to use "Terminal"?' },
+    { requestedSchema: { type: 'object', properties: { password: {} } } },
+  ]) {
+    assert.equal(check(other), false)
+  }
+})
+void test('a fill verifies the URL and reports continuation without advancing or submitting', async (t) => {
+  const { db, store, paths, capture, close } = await setup()
   t.after(close)
-  const ticket = { jobId: '42', requestId: crypto.randomUUID(), kind: 'capture' as const }
-  await enqueue(db, ticket)
-  await claim(db, ticket)
-  const challenge = crypto.randomUUID()
-  const reason = 'brave:' + challenge
-  await db
-    .updateTable('jobApplierCodexRuns')
-    .set({ reason })
-    .where('requestId', '=', ticket.requestId)
-    .execute()
-  await decideBrave(db, { ...ticket, jobId: '43', challenge, allow: true })
-  await decideBrave(db, { ...ticket, challenge: crypto.randomUUID(), allow: true })
-  assert.equal((await status(db, ticket)).reason, reason)
-  await decideBrave(db, { ...ticket, challenge, allow: false })
-  await decideBrave(db, { ...ticket, challenge, allow: true })
-  assert.equal((await status(db, ticket)).reason, 'deny:' + challenge)
+  const jobId = '42'
+  const { formId } = await capture('Years of experience in product management', 'number')
+  const { fields } = await getSubmissionForm(store, jobId, formId, paths)
+  const meta = { jobId, formId, questionId: fields[0].questionId, scope: 'job' as const }
+  const draft = await reviseSubmissionAnswer(store, { ...meta, action: 'save', answer: '7' }, paths)
+  const approved = await reviseSubmissionAnswer(
+    store,
+    { ...meta, action: 'approve', expectedAnswerId: draft.answerId },
+    paths,
+  )
+  const row = async () => (await readTracker(db, store, paths)).jobs.find((j) => j.id === jobId)!
+  for (const [nextAction, expected] of [
+    ['next', /Capture next page/],
+    ['submit', /Submit is visible/],
+    ['unknown', /Could not determine/],
+  ] as const) {
+    const queued = await updateTracker(
+      db,
+      store,
+      {
+        jobId,
+        version: (await row()).version,
+        request: 'fill',
+        formId,
+        answerIds: [approved.answerId],
+      },
+      paths,
+    )
+    const result = await executeCodex(db, store, queued.action!, paths, async (turn) => {
+      await turn.verifyBrowserTask!()
+      assert.match(turn.prompt, /job-applier-window/)
+      assert.match(turn.prompt, /Never advance or submit/)
+      await assert.rejects(turn.approveFill!('https://example.org/other'), /tab/)
+      assert.equal(
+        ((await turn.approveFill!('https://example.org/apply')) as { answer: string }[])[0].answer,
+        '7',
+      )
+      return { filled: 1, review: true, nextAction }
+    })
+    assert.equal(result.state, 'done')
+    assert.match((await row()).lastAction, expected)
+    assert.equal((await row()).applied, '')
+  }
 })
 void test('an outreach request saves a draft on the intended job without marking it applied', async (t) => {
   const { db, store, paths, close } = await setup()
@@ -620,6 +667,7 @@ void test('an outreach request saves a draft on the intended job without marking
     paths,
   )
   const result = await executeCodex(db, store, request.action!, paths, async (turn) => {
+    await turn.verifyBrowserTask!()
     assert.match(turn.prompt, /Never send or connect/)
     return {
       lead: 'Sample',

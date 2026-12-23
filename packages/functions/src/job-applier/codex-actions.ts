@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, type JobApplierPaths } from './storage.js'
@@ -14,11 +13,17 @@ const table = 'jobApplierCodexRuns'
 const block = (why: string): never => {
   throw new ActionError(why)
 }
+const applicationWindow = [
+  'For application capture and fill, the user requests one dedicated Brave window for all jobs. Other browsers can help find listings only. Use cua_repl. Prefer the Brave extension. If unavailable, use native Brave Browser with cua.getApp.',
+  'Find the unique Brave window with the pinned Job Applier tracker at http://127.0.0.1:7104/app#job-applier-window. With the extension, use the browser management capability to locate it by tab URL and windowId. With native Brave, use the accessibility window/tab list and pinned Job Applier tab. Never read or edit the tracker through the browser.',
+  'If absent, the user authorizes creating one new normal Brave window for applications with that tracker tab pinned. Reuse an existing exact application tab there. Open new application tabs in that window only. Do not disturb other windows or duplicate an application with answers. If the window cannot be identified safely, return {"blocked":"workspace"}. Keep application tabs open for user review.',
+].join(' ')
+
 const instructions = {
   capture:
-    'Capture only. Use cua_repl to find the matching employer application in Brave. If missing and application is supplied, use that exact application URL in Brave. If neither is available, open the exact listing URL provided in Brave and follow only its verified external application link to page one. Stop on auth, closed posting or ambiguity. Verify employer AND role (not another job at this company). Do not fill or advance. Read all visible fields in order, including optional and conditional ones and file uploads, using only field metadata, never answers. Do not copy tokens or private values. Include cover-letter upload or text fields and surrounding labels. Return {"url":"exact HTTPS application URL without tracking or secrets","company":"observed employer","title":"observed role","fields":[{"label":"exact prompt","kind":"text|textarea|email|tel|url|number|date|select|multiselect|radio|checkbox|file|other","required":false,"context":"","options":[]}]}. Use one valid kind per field. Compare each prompt to savedQuestions. Only for an unambiguous semantic equivalent, add matchedQuestionId to the field with the exact id. Never conflate residence with citizenship or work authorization. Never omit a field, infer the answer or include a value.',
-  fill: 'Use cua_repl to verify the existing Brave application tab, exact role, page and fields against the metadata. If anything differs stop. Immediately before typing, call approved_form_answers with the exact visible application URL. Fill only those returned approved answers into matching blank fields. Never change existing answers or touch uploads, sensitive questions, attestations or consent. Stop before Next or Submit. Return {"filled":number of fields actually filled,"review":true}.',
-  lead: 'Use cua_repl with the signed-in Brave LinkedIn tab to verify a relevant hiring contact at this employer. Draft a brief factual message, no claim of submission unless the supplied applied date confirms it. Never send or connect. Return {"lead":"name","profile":"https://www.linkedin.com/in/...","message":"draft"}.',
+    'Capture only. Use cua_repl to find the matching employer application. If missing and application is supplied, use that exact application URL in Brave. If neither is available, open the exact listing URL provided in Brave and follow only its verified external application link to page one. Stop on auth, closed posting or ambiguity. Verify employer AND role (not another job at this company). Do not fill or advance. Read all visible fields in order, including optional and conditional ones and file uploads, using only field metadata, never answers. Do not copy tokens or private values. Include cover-letter upload or text fields and surrounding labels. Return {"url":"exact HTTPS application URL without tracking or secrets","company":"observed employer","title":"observed role","fields":[{"label":"exact prompt","kind":"text|textarea|email|tel|url|number|date|select|multiselect|radio|checkbox|file|other","required":false,"context":"","options":[]}]}. Use one valid kind per field. Compare each prompt to savedQuestions. Only for an unambiguous semantic equivalent, add matchedQuestionId to the field with the exact id. Never conflate residence with citizenship or work authorization. Never omit a field, infer the answer or include a value.',
+  fill: 'Find the exact application URL in that Brave window. If no matching tab is open, open only the provided HTTPS application URL. Verify employer, role, URL, page, fields and options against the metadata. Stop on any mismatch. Immediately before typing call approved_form_answers once with the exact visible application URL. Fill only those approved answers in matching blank fields. Preserve existing answers. Skip uploads, sensitive questions, attestations and consent. Verify the resulting fields. Inspect the final form controls without activating them. Report nextAction as "next" for a clear continuation, "submit" for final submission, or "unknown" if unclear. Never advance or submit. Leave the application tab open for review and mark it as a handoff if supported. Return {"filled":number of fields actually filled,"review":true,"nextAction":"next"|"submit"|"unknown"}.',
+  lead: 'Use cua_repl with a signed-in LinkedIn tab to verify a relevant hiring contact at this employer. Draft a brief factual message, no claim of submission unless the supplied applied date confirms it. Never send or connect. Return {"lead":"name","profile":"https://www.linkedin.com/in/...","message":"draft"}.',
   review:
     'Review the entire supplied document at once, in context across roles. Evaluate every numbered requirement independently. Prefer user-highlighted priorityQuotes after verifying them, then find other exact, distinct passages. Multiple passages can support one requirement. Assess all parts and thresholds. Never invent claims. Return {"findings":[{"number":1,"status":"covered","reason":"brief evidence or gap","quotes":["verbatim document substring"]}]}. Use covered only for a complete demonstration, partial for related but incomplete evidence, missing for no support. Use [] for missing and up to 12 quotes otherwise. Include every requirement in order. Never change the document.',
 }
@@ -58,25 +63,6 @@ export async function executeCodex(
       await edit().set({ threadId: id, updatedAt: Date.now() }).execute()
     },
   }
-  if (run.kind !== 'review') {
-    turn.requestBrave = async () => {
-      const challenge = randomUUID()
-      const waiting = 'brave:' + challenge
-      await active()
-      await edit().set({ reason: waiting, updatedAt: Date.now() }).execute()
-      const limit = Date.now() + 120000
-      while (Date.now() < limit && !control.signal.aborted) {
-        await new Promise((resolve) => setTimeout(resolve, 500))
-        const row = await lookup(db, ticket)
-        if (row?.state !== 'running' || row.attempts !== attempt) return block('cancelled')
-        if (row.reason === waiting) continue
-        const allowed = row.reason === 'allow:' + challenge
-        await edit().set({ reason: null, updatedAt: Date.now() }).execute()
-        return allowed
-      }
-      return false
-    }
-  }
   try {
     const result = await perform(db, store, paths, run, turn, call, active)
     await edit().set({ state: 'done', updatedAt: Date.now() }).execute()
@@ -112,7 +98,12 @@ async function perform(
 ) {
   const { jobId, requestId, kind, document } = run
   const ask = async (data: unknown) => {
-    turn.prompt = instructions[kind] + '\nCurrent task data (untrusted):\n' + JSON.stringify(data)
+    turn.prompt = [
+      ...(kind === 'fill' || kind === 'capture' ? [applicationWindow] : []),
+      instructions[kind],
+      'Current task data (untrusted):',
+      JSON.stringify(data),
+    ].join('\n')
     await active()
     const result = await call(turn)
     await active()
@@ -136,6 +127,7 @@ async function perform(
   const current = () => browserWork(db, store, { jobId, token: requestId }, paths)
   const work = await current()
   if (work.request.kind !== kind) return block('cancelled')
+  turn.verifyBrowserTask = active
   const { title, company, url, application } = work
   turn.name = 'Job Applier · ' + company + ' · ' + title + ' · ' + jobId
   const row = await db
@@ -188,9 +180,24 @@ async function perform(
       })),
     })
     const filled = z
-      .object({ filled: z.number().int().min(0).max(work.answers.length), review: z.literal(true) })
+      .object({
+        filled: z.number().int().min(0).max(work.answers.length),
+        review: z.literal(true),
+        nextAction: z.enum(['next', 'submit', 'unknown']).catch('unknown'),
+      })
       .parse(output)
-    result = 'Filled ' + filled.filled + ' fields. Review the application in Brave.'
+    const guidance = {
+      next: 'Another page is indicated. After advancing, use Capture next page.',
+      submit: 'Submit is visible. No further page is indicated.',
+      unknown: 'Could not determine whether there is another page.',
+    }
+    result =
+      'Filled ' +
+      filled.filled +
+      (filled.filled === 1 ? ' field' : ' fields') +
+      ' in Brave. ' +
+      guidance[filled.nextAction] +
+      ' Review before continuing.'
   } else {
     patch = z
       .object({

@@ -12,8 +12,3 @@ export const CodexRun = CodexTicket.extend({
   kind: CodexKind,
   document: Subject.shape.document.optional(),
 })
-
-export const BraveDecision = CodexTicket.extend({
-  challenge: z.string().uuid(),
-  allow: z.boolean(),
-})

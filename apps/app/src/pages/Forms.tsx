@@ -533,7 +533,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
           answerIds: ids,
         })
       if (fill && !ids.length) fail(m.flow__nothing())
-      else mark(true)
+      else mark(!fill)
       await answers.refetch({ throwOnError: true })
       const retain = (values: Values) =>
         Object.fromEntries(Object.entries(values).filter(([id, v]) => edits[id] !== v))
@@ -564,7 +564,6 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
   if (!page.data || !answers.data) return m.job__loading()
   return (
     <div ref={attachScroll} className="space-y-4">
-      {queued && <RequestNotice job={job} item={queued} />}
       <div className="divide-y rounded-xl border bg-background px-5 shadow-sm">
         {fields.map((field, i) => {
           const id = 'question-' + field.fieldId
@@ -700,15 +699,19 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
         })}
       </div>
       <div className="sticky bottom-0 flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3 shadow-sm">
-        <span className="me-auto max-w-lg text-xs leading-5 text-muted-foreground">
-          {m.flow__fillHint()}
-        </span>
+        {queued ? (
+          <RequestNotice job={job} item={queued} />
+        ) : (
+          <span role="status" className="me-auto max-w-lg text-xs leading-5 text-muted-foreground">
+            {job.lastAction && !dirty && !saved ? asI18n(job.lastAction) : m.flow__fillHint()}
+          </span>
+        )}
         {(saving || (dirty && !failed)) && (
           <span role="status" className="text-sm">
             {m.job__saving()}
           </span>
         )}
-        {saved && !saving && !dirty && (
+        {saved && !queued && !saving && !dirty && (
           <span role="status" className="text-sm">
             {m.flow__saved()}
           </span>

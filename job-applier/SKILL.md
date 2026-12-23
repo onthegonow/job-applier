@@ -1,6 +1,6 @@
 ---
 name: job-applier
-description: Review a selected Job Applier opportunity, capture or fill a form in Brave on demand, prepare documents and draft private LinkedIn outreach. Leave submission and sending to the user.
+description: Review a selected Job Applier opportunity, capture or fill a form in an available browser on demand, prepare documents and draft private LinkedIn outreach. Leave submission and sending to the user.
 ---
 
 # Job Applier
@@ -9,7 +9,7 @@ Resolve this skill directory with realpath and work from its parent. Follow the 
 
 ## Choose a job
 
-POST /api/editor/tracker with {}. Match the exact LinkedIn job ID, title, company, status and applied date. For batch preparation, use only selected archived jobs. Check outputs/opportunity-scout/jobs.json, the latest archive and the live posting. Resolve closed positions, repeat applications, ambiguous work locations and pending submissions before acting. Reuse an existing Brave tab and preserve its answers. When setting local/applications/ID/target.json use the exact observed HTTPS application URL in "application" and preserve all other fields.
+POST /api/editor/tracker with {}. Match the exact LinkedIn job ID, title, company, status and applied date. For batch preparation, use only selected archived jobs. Check outputs/opportunity-scout/jobs.json, the latest archive and the live posting. Resolve closed positions, repeat applications, ambiguous work locations and pending submissions before acting. Use available browsers for discovery. Capture and fill in the dedicated Brave window marked by the pinned http://127.0.0.1:7104/app#job-applier-window tracker. Create it if absent. Reuse the matching tab and preserve its answers. If none matches, open only the verified application URL there. When setting local/applications/ID/target.json use the exact observed HTTPS application URL in "application" and preserve all other fields.
 
 ## Handle an explicit browser request
 
@@ -17,10 +17,10 @@ The installed desktop server starts a Pikku workflow on each explicit capture, f
 
 Capture saves ordered field occurrences, original prompts, options, form URL and links to matching approved answer revisions in SQLite. Matching uses question metadata. Never put answer values into captures. Review suggestions in the form. Autosave writes local drafts only. Save and fill out authorizes the displayed answers for that job and page. Files, consent, sensitive fields and submission stay manual.
 
-Use only the requested job and token. POST /api/editor/browser-request with jobId and token. Check kind, job, employer and destination against Brave before doing any work. A cancelled, replaced or stale request must stop. Do not process other queued browser requests. Never submit, advance a page, send an invitation or send a message.
+Use only the requested job and token. POST /api/editor/browser-request with jobId and token. Check kind, job, employer and destination against the live browser before doing any work. A cancelled, replaced or stale request must stop. Do not process other queued browser requests. Never submit, advance a page, send an invitation or send a message.
 
 - For capture, read all fields on the current page as described below, including optional and conditional fields. POST /api/forms/capture with jobId and capture containing url and fields. Each field has label, kind, required, context and options. Verify the formId and count using GET /api/forms/jobs/ID/FORMID. When the user advances to a later page, capture newly visible questions the same way. Keep earlier pages.
-- For fill, compare the live page to GET /api/forms/jobs/ID/FORMID and re-read the exact token immediately before entry. Use only its approved answers. Match the original question, type, context and choices. Stop on any mismatch and capture changed fields for review. Fill blank controls only. Leave existing responses, consent, uploads, sensitive fields and ambiguous questions to the user. Verify the entered values and show the page for final review. If additional questions appeared, capture them without answering them.
+- For fill, compare the live page to GET /api/forms/jobs/ID/FORMID and re-read the exact token immediately before entry. Use only its approved answers. Match the original question, type, context and choices. Stop on any mismatch and capture changed fields for review. Fill blank controls only. Report which browser was used and whether the page shows Next, Submit or neither. Leave existing responses, consent, uploads, sensitive fields and ambiguous questions to the user. Verify the entered values and show the page for final review. If additional questions appeared, capture them without answering them.
 - For lead, use the signed-in LinkedIn browser to verify a relevant hiring contact or teammate and their current employer and role. Use the existing contact as a lead to check. Draft a concise private message with verified experience relevant to the position. Mention an application only after confirmed submission. Preserve user edits. Return the name, LinkedIn /in/ URL and draft in patch.lead, patch.profile and patch.message. If no lead is verified, report that and omit the patch.
 
 After successful work re-read Tracker. POST /api/editor/tracker/change with jobId, current version, optional patch and finish containing token and a brief result without private answers. Do not overwrite concurrent edits. Verify the result. Leave step checkboxes to the user. All jobs require résumé, submission form and LinkedIn outreach in any order. A letter counts only when the captured form offers one. The user submits the application and sends messages.

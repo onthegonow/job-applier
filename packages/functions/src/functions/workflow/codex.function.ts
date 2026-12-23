@@ -1,12 +1,7 @@
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
-import {
-  BraveDecision,
-  CodexResult,
-  CodexStatus,
-  CodexTicket,
-} from '../../job-applier/codex.schemas.js'
+import { CodexResult, CodexStatus, CodexTicket } from '../../job-applier/codex.schemas.js'
 import { executeCodex } from '../../job-applier/codex-actions.js'
-import { decideBrave, recoverRuns, status } from '../../job-applier/codex-queue.js'
+import { recoverRuns, status } from '../../job-applier/codex-queue.js'
 
 export const runCodexTurn = pikkuSessionlessFunc({
   description:
@@ -28,12 +23,4 @@ export const recoverCodexTurns = pikkuVoidFunc({
   func: async ({ kysely }, _data, { rpc }) => {
     for (const ticket of await recoverRuns(kysely)) await rpc.startWorkflow('dispatchCodex', ticket)
   },
-})
-
-export const respondToBrave = pikkuSessionlessFunc({
-  description: 'Respond to a single pending Brave Computer Use permission prompt.',
-  auth: false,
-  input: BraveDecision,
-  output: CodexStatus,
-  func: async ({ kysely }, data) => decideBrave(kysely, data),
 })
