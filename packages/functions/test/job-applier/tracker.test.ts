@@ -49,6 +49,7 @@ async function setup() {
     '0018-resume-evidence.sql',
     '0019-codex-runs.sql',
     '0020-narrative-links.sql',
+    '0021-fill-progress.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),
@@ -626,8 +627,8 @@ void test('a fill verifies the URL and reports continuation without advancing or
   const row = async () => (await readTracker(db, store, paths)).jobs.find((j) => j.id === jobId)!
   for (const [nextAction, expected] of [
     ['next', /Capture next page/],
-    ['submit', /Submit is visible/],
-    ['unknown', /Could not determine/],
+    ['submit', /Ready to submit/],
+    ['unknown', /incomplete/],
   ] as const) {
     const queued = await updateTracker(
       db,
@@ -646,14 +647,17 @@ void test('a fill verifies the URL and reports continuation without advancing or
       assert.match(turn.prompt, /job-applier-window/)
       assert.match(turn.prompt, /Never advance or submit/)
       await assert.rejects(turn.approveFill!('https://example.org/other'), /tab/)
-      assert.equal(
-        ((await turn.approveFill!('https://example.org/apply')) as { answer: string }[])[0].answer,
-        '7',
-      )
-      return { filled: 1, review: true, nextAction }
+      const assignment = (await turn.approveFill!('https://example.org/apply')) as {
+        number: number
+        action: { answer: string }
+      }
+      assert.equal(assignment.action.answer, '7')
+      assert.equal((await status(db, queued.action!)).progress?.fields[0].state, 'filling')
+      assert.deepEqual(await turn.reportField!({ number: 1, state: 'filled' }), { done: true })
+      return { valid: true, review: true, nextAction }
     })
-    assert.equal(result.state, 'done')
-    assert.match((await row()).lastAction, expected)
+    assert.equal(result.state, nextAction === 'unknown' ? 'blocked' : 'done')
+    assert.match((await status(db, queued.action!)).reason ?? (await row()).lastAction, expected)
     assert.equal((await row()).applied, '')
   }
 })

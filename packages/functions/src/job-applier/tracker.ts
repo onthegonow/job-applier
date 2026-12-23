@@ -294,6 +294,7 @@ export function verifiedAnswers(fields: Questions, formId: string, ids: string[]
     )
       throw new ConflictError('Only reviewed job answers may be filled automatically.')
     return {
+      fieldId: f.fieldId,
       label: f.observedQuestion,
       context: f.context,
       kind: f.kind,
@@ -324,6 +325,9 @@ export async function updateTracker(
   if (change.finish) {
     if (!next.requests.some((r) => r.token === change.finish?.token))
       throw new ConflictError('The browser request was superseded.')
+    const finished = next.requests.find((r) => r.token === change.finish?.token)
+    if (fromWorker && finished?.kind === 'fill' && finished.formId)
+      next.lastFill = { formId: finished.formId, requestId: finished.token }
     next.requests = next.requests.filter((r) => r.token !== change.finish?.token)
     next.lastAction = change.finish.result
   }

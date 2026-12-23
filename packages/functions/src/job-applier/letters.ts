@@ -225,10 +225,13 @@ export async function verifiedLetterExport(
   return lockedApplication(folder, () => {
     const draft = readDraft(id, paths)
     const record = currentPdf(id, draft, paths)
+    const source = sources(id, loadJob(id, paths), region, paths).source
+    const reviewed = readJson<string | null>(join(folder, 'letter-upload-review.json'), null)
     if (
       !record ||
       record.region !== region ||
-      record.source !== sources(id, loadJob(id, paths), region, paths).source
+      (record.source !== source &&
+        reviewed !== fingerprint([id, region, source, draft.version, record.sha256]))
     ) {
       throw new Error('Letter changed. Preview and export it again before attaching.')
     }

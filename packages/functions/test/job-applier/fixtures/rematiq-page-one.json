@@ -1,0 +1,113 @@
+{
+  "url": "https://example.org/apply",
+  "fields": [
+    {
+      "label": "Autofill from resume",
+      "kind": "file",
+      "required": false,
+      "context": "Upload your resume here to autofill key application fields.",
+      "options": []
+    },
+    {
+      "label": "Name",
+      "kind": "text",
+      "required": true,
+      "context": "",
+      "options": []
+    },
+    {
+      "label": "Email",
+      "kind": "email",
+      "required": true,
+      "context": "",
+      "options": []
+    },
+    {
+      "label": "Resume",
+      "kind": "file",
+      "required": true,
+      "context": "",
+      "options": []
+    },
+    {
+      "label": "Cover Letter",
+      "kind": "file",
+      "required": false,
+      "context": "",
+      "options": []
+    },
+    {
+      "label": "Location",
+      "kind": "select",
+      "required": true,
+      "context": "",
+      "options": []
+    },
+    {
+      "label": "Which of the following best describes your product experience?",
+      "kind": "checkbox",
+      "required": false,
+      "context": "select all that apply",
+      "options": [
+        "B2B enterprise software",
+        "AI/ML products",
+        "Product ownership across multiple squads",
+        "Regulated or compliance-heavy industries",
+        "Other"
+      ]
+    },
+    {
+      "label": "How many Product Managers have you directly managed at the same time?",
+      "kind": "radio",
+      "required": true,
+      "context": "",
+      "options": ["3 or more", "1–2", "none"]
+    },
+    {
+      "label": "Which best describes your current working style?",
+      "kind": "radio",
+      "required": true,
+      "context": "",
+      "options": [
+        "I’m still highly hands-on in discovery, product definition and prioritization",
+        "I combine hands-on product work with team leadership",
+        "I primarily lead through PMs and focus on strategy/management"
+      ]
+    },
+    {
+      "label": "LinkedIn profile",
+      "kind": "url",
+      "required": false,
+      "context": "Please share a link to your LinkedIn profile.",
+      "options": []
+    },
+    {
+      "label": "What are your salary expectations?",
+      "kind": "text",
+      "required": true,
+      "context": "",
+      "options": []
+    },
+    {
+      "label": "What's your ideal start date?",
+      "kind": "text",
+      "required": true,
+      "context": "",
+      "options": []
+    },
+    {
+      "label": "Are you comfortable working from our Berlin-Mitte office typically four days per week?",
+      "kind": "radio",
+      "required": true,
+      "context": "",
+      "options": ["Yes", "No"]
+    },
+    {
+      "label": "Privacy Policy",
+      "kind": "radio",
+      "required": true,
+      "context": "I acknowledge my application data is processed for recruitment purposes.",
+      "options": ["Yes", "No"]
+    }
+  ]
+}

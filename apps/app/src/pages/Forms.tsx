@@ -16,6 +16,7 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { Textarea } from '@project/blocks/ui/textarea'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { useJob, useChange, type Job } from '@/lib/tracker'
+import { FieldStatus, useCodexStatus } from '@/components/editor/CodexStatus'
 import { RequestNotice } from '@/components/editor/BrowserRequest'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Input } from '@project/blocks/ui/input'
@@ -449,6 +450,8 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
   const [saved, mark] = useState(false)
   const [working, lock] = useState(false)
   const queued = job.requests.find((r) => r.kind === 'fill' && r.formId === formId)
+  const previous = job.lastFill?.formId === formId ? job.lastFill.requestId : undefined
+  const fillStatus = useCodexStatus(job.id, queued?.token ?? previous)
   const entries = answers.data?.records.filter((r) => r.formId === formId) ?? []
   const fields = page.data?.fields ?? []
   const latest = (f: Field) => {
@@ -566,6 +569,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
     <div ref={attachScroll} className="space-y-4">
       <div className="divide-y rounded-xl border bg-background px-5 shadow-sm">
         {fields.map((field, i) => {
+          const report = fillStatus.data?.progress?.fields.find((f) => f.number === i + 1)
           const id = 'question-' + field.fieldId
           const answer = value(field)
           const mapped =
@@ -597,6 +601,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
                 <div className="text-xs text-muted-foreground">
                   {field.required ? m.flow__required() : m.flow__optional()}
                 </div>
+                {report && !dirty && !saved && <FieldStatus field={report} />}
                 {field.context && (
                   <p className="text-xs leading-5 text-muted-foreground">{asI18n(field.context)}</p>
                 )}
@@ -637,7 +642,13 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
                 {manualField(field) ? (
                   <div className="flex items-center gap-2 rounded-md bg-muted p-3 text-sm text-muted-foreground">
                     <ShieldAlert className="size-4 shrink-0" />
-                    {field.kind === 'file' ? m.flow__file() : m.flow__manual()}
+                    {target
+                      ? m.flow__file()
+                      : /auto[ -]?fill/i.test(prompt)
+                        ? m.flow__skipAutofill()
+                        : /^privacy (policy|notice)/i.test(prompt)
+                          ? m.flow__automatic()
+                          : m.flow__manual()}
                   </div>
                 ) : field.options.length && multi ? (
                   <div className="space-y-2" role="group" aria-label={field.label}>

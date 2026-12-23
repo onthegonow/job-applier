@@ -1,7 +1,8 @@
 import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
-import { CodexRun, CodexStatus, type CodexTicket } from './codex.schemas.js'
+import { idleSeconds } from './fill-progress.js'
+import { FillProgress, CodexRun, CodexStatus, type CodexTicket } from './codex.schemas.js'
 export type Ticket = z.infer<typeof CodexTicket>
 export type Run = z.infer<typeof CodexRun>
 export type Store = Kysely<DB>
@@ -34,6 +35,12 @@ export function lookup(db: Store, ticket: Ticket) {
 }
 export async function status(db: Store, ticket: Ticket) {
   const row = await lookup(db, ticket)
+  if (row?.kind === 'fill') {
+    const progress = row.progressJson
+      ? FillProgress.parse(JSON.parse(row.progressJson))
+      : { activityAt: row.updatedAt, fields: [] }
+    return CodexStatus.parse({ ...row, progress, idleSeconds: idleSeconds(progress) })
+  }
   return CodexStatus.parse(row ?? { state: 'blocked', threadId: null, reason: 'legacy' })
 }
 export async function stopRun(db: Store, requestId: string) {
@@ -67,11 +74,14 @@ export async function claim(db: Store, ticket: Ticket) {
       .returningAll()
       .executeTakeFirst()
     if (!row) return
+    // Dynamic tools are registered at thread creation. Reuse a field-aware
+    // thread for subsequent fills, including retries, but never a legacy one.
     const previous = await tx
       .selectFrom(table)
       .select('threadId')
       .where('jobId', '=', ticket.jobId)
       .where('threadId', 'is not', null)
+      .$if(row.kind === 'fill', (q) => q.where('progressJson', 'is not', null))
       .orderBy('updatedAt', 'desc')
       .executeTakeFirst()
     return {

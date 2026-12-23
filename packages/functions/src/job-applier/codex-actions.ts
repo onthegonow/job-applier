@@ -1,3 +1,12 @@
+import {
+  pendingField,
+  recordField,
+  startProgress,
+  verifiedPage,
+  type Progress,
+} from './fill-progress.js'
+import { planFields } from './fill-fields.js'
+import { JobState } from './tracker.schemas.js'
 import { z } from 'zod'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, type JobApplierPaths } from './storage.js'
@@ -22,7 +31,12 @@ const applicationWindow = [
 const instructions = {
   capture:
     'Capture only. Use cua_repl to find the matching employer application. If missing and application is supplied, use that exact application URL in Brave. If neither is available, open the exact listing URL provided in Brave and follow only its verified external application link to page one. Stop on auth, closed posting or ambiguity. Verify employer AND role (not another job at this company). Do not fill or advance. Read all visible fields in order, including optional and conditional ones and file uploads, using only field metadata, never answers. Do not copy tokens or private values. Include cover-letter upload or text fields and surrounding labels. Return {"url":"exact HTTPS application URL without tracking or secrets","company":"observed employer","title":"observed role","fields":[{"label":"exact prompt","kind":"text|textarea|email|tel|url|number|date|select|multiselect|radio|checkbox|file|other","required":false,"context":"","options":[]}]}. Use one valid kind per field. Compare each prompt to savedQuestions. Only for an unambiguous semantic equivalent, add matchedQuestionId to the field with the exact id. Never conflate residence with citizenship or work authorization. Never omit a field, infer the answer or include a value.',
-  fill: 'Find the exact application URL in that Brave window. If no matching tab is open, open only the provided HTTPS application URL. Verify employer, role, URL, page, fields and options against the metadata. Stop on any mismatch. Immediately before typing call approved_form_answers once with the exact visible application URL. Fill only those approved answers in matching blank fields. Preserve existing answers. Skip uploads, sensitive questions, attestations and consent. Verify the resulting fields. Inspect the final form controls without activating them. Report nextAction as "next" for a clear continuation, "submit" for final submission, or "unknown" if unclear. Never advance or submit. Leave the application tab open for review and mark it as a handoff if supported. Return {"filled":number of fields actually filled,"review":true,"nextAction":"next"|"submit"|"unknown"}.',
+  fill: [
+    'Verify the exact application URL, company, job and page fields. Reuse the matching tab or open the exact provided URL there if missing. Never refresh a partially filled form. Stop on mismatch.',
+    'Call approved_form_answers once with the visible URL. It returns ONE field. For each assignment verify the original label, type, choices and blank state. Enter only the supplied answer or file. The user authorizes the listed PDF uploads and the specifically supplied recruitment privacy acknowledgment. No other consent. Never use resume autofill. Read file-uploads guidance before uploads. Check filenames after uploading.',
+    'Use ONE field per cua_repl call. Never loop over fields in a browser tool. Limit native tool calls to at most 5 interactions each. On an error, report it promptly, wait for the retry assignment and inspect the field again. Retry only if it is still blank. If already correct, report existing. Do not overwrite or duplicate. Verify before declaring filled. For a multiselect check every requested choice.',
+    'After each field call report_form_field with number and state filled, existing, or error plus an issue code. It returns the next assignment, including retries. Continue until done. No values in reports. When done, inspect all required fields, uploads, validation errors and the last action. Never advance or submit. Keep this tab open. Return {"review":true,"valid":boolean,"nextAction":"submit"|"next"|"unknown"} with valid true only for a complete form.',
+  ].join(' '),
   lead: 'Use cua_repl with a signed-in LinkedIn tab to verify a relevant hiring contact at this employer. Draft a brief factual message, no claim of submission unless the supplied applied date confirms it. Never send or connect. Return {"lead":"name","profile":"https://www.linkedin.com/in/...","message":"draft"}.',
   review:
     'Review the entire supplied document at once, in context across roles. Evaluate every numbered requirement independently. Prefer user-highlighted priorityQuotes after verifying them, then find other exact, distinct passages. Multiple passages can support one requirement. Assess all parts and thresholds. Never invent claims. Return {"findings":[{"number":1,"status":"covered","reason":"brief evidence or gap","quotes":["verbatim document substring"]}]}. Use covered only for a complete demonstration, partial for related but incomplete evidence, missing for no support. Use [] for missing and up to 12 quotes otherwise. Include every requirement in order. Never change the document.',
@@ -51,10 +65,20 @@ export async function executeCodex(
       .where('requestId', '=', requestId)
       .where('attempts', '=', attempt)
       .where('state', '=', 'running')
+  const progress = startProgress([])
   const turn: Turn = {
     root: paths.root,
     requestId,
     signal: control.signal,
+    saveProgress:
+      run.kind === 'fill'
+        ? async (data: Progress) => {
+            await active()
+            await edit()
+              .set({ progressJson: JSON.stringify(data), updatedAt: Date.now() })
+              .execute()
+          }
+        : undefined,
     threadId,
     prompt: '',
     name: 'Job Applier · ' + jobId,
@@ -64,6 +88,7 @@ export async function executeCodex(
     },
   }
   try {
+    if (turn.saveProgress) await turn.saveProgress(progress)
     const result = await perform(db, store, paths, run, turn, call, active)
     await edit().set({ state: 'done', updatedAt: Date.now() }).execute()
     return result
@@ -162,16 +187,44 @@ async function perform(
     const formId = work.request.formId
     if (!formId) return block('review')
     const page = await getSubmissionForm(store, jobId, formId, paths)
-    turn.approveFill = async (visible) => {
+    const job = JobState.parse(JSON.parse(row.dataJson))
+    if (job.applied || job.status === 'Applied') return block('review')
+    const plans = planFields(page, work, job, paths)
+    let progress = startProgress([])
+    const assignment = async () => {
       await active()
+      await current()
+      const field = pendingField(progress)
+      if (!field) return { done: true }
+      const { number, attempts } = field
+      if (attempts > 1) await new Promise((resolve) => setTimeout(resolve, 1000 * (attempts - 1)))
+      await active()
+      const action = await plans.get(number)!()
+      await turn.saveProgress!(progress)
+      return { number, attempt: attempts, label: page.fields[number - 1].label, action }
+    }
+    turn.approveFill = async (visible) => {
       if (formUrl(visible) !== page.formUrl || page.formUrl.includes('[redacted]'))
         return block('tab')
-      return (await current()).answers
+      progress = startProgress([...plans.keys()])
+      return assignment()
+    }
+    turn.reportField = async (report) => {
+      recordField(progress, report)
+      await turn.saveProgress!(progress)
+      return assignment()
+    }
+    turn.browserEvent = async (issue) => {
+      const field = pendingField(progress)
+      if (issue && field) field.issue = issue
+      progress.activityAt = Date.now()
+      await turn.saveProgress!(progress)
     }
     const output = await ask({
       ...input,
       application: page.formUrl,
-      fields: page.fields.map(({ label, kind, required, context, options }) => ({
+      fields: page.fields.map(({ label, kind, required, context, options }, index) => ({
+        number: index + 1,
         label,
         kind,
         required,
@@ -179,25 +232,20 @@ async function perform(
         options,
       })),
     })
-    const filled = z
+    const answer = z
       .object({
-        filled: z.number().int().min(0).max(work.answers.length),
         review: z.literal(true),
-        nextAction: z.enum(['next', 'submit', 'unknown']).catch('unknown'),
+        valid: z.boolean(),
+        nextAction: z.enum(['next', 'submit', 'unknown']),
       })
       .parse(output)
-    const guidance = {
-      next: 'Another page is indicated. After advancing, use Capture next page.',
-      submit: 'Submit is visible. No further page is indicated.',
-      unknown: 'Could not determine whether there is another page.',
-    }
+    const required = page.fields.flatMap((f, i) => (f.required ? [i + 1] : []))
+    if (!verifiedPage(progress, required, answer.nextAction, answer.valid))
+      return block('incomplete')
     result =
-      'Filled ' +
-      filled.filled +
-      (filled.filled === 1 ? ' field' : ' fields') +
-      ' in Brave. ' +
-      guidance[filled.nextAction] +
-      ' Review before continuing.'
+      answer.nextAction === 'next'
+        ? 'Page complete – ready for Next. After advancing, use Capture next page.'
+        : 'Ready to submit – form complete'
   } else {
     patch = z
       .object({

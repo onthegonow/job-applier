@@ -22,6 +22,7 @@ export const JobState = z.object({
   profile: z.string().max(1000),
   message: z.string().max(6000),
   requests: z.array(Request),
+  lastFill: z.object({ formId: FormId, requestId: z.string().uuid() }).optional(),
   lastAction: z.string().max(1000),
 })
 export const TrackerRow = JobState.extend({
