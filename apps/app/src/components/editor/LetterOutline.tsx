@@ -32,7 +32,7 @@ export function useLetterOutline(
     retry: false,
   })
   const plan = query.data
-  const generation = useGeneration(id, region, 'letter', version, plan)
+  const generation = useGeneration(id, region, 'letter', version, query)
   const sections = edits?.sections ?? (scope === 'default' ? plan?.defaults : plan?.sections) ?? []
   const rankPending = useIsMutating({ mutationKey: ['rank', id] }) > 0
   const save = useMutation({
@@ -55,7 +55,6 @@ export function useLetterOutline(
     set({ sections, revision: edits?.revision ?? plan!.revision })
   }
   const busy = save.isPending || generation.generate.isPending || rankPending
-  const running = generation.running
   usePendingEdit(!!edits || busy)
   return {
     scope,
@@ -68,8 +67,7 @@ export function useLetterOutline(
       set(undefined)
       save.reset()
     },
-    busy,
-    running,
+    busy: busy || generation.locked,
     generation,
     save,
     query,

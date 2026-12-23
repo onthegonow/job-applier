@@ -94,7 +94,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [proposalRegion, changeRegion] = useState<Region>()
   const existing = !!(draft?.edited || draft?.text.trim())
   const outline = useLetterOutline(id, proposalRegion ?? draft?.region, draft?.version, existing)
-  const generating = outline.running
+  const { locked: generating, applying, result: completed } = outline.generation
   const scroll = usePaneScroll(paneKey + ':' + mode)
   const showingPreview = !marking && !inspecting && mode === 'preview'
   const image = useQuery({
@@ -183,18 +183,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
       flush.current = null
     }
   }, [dirty, working, draft, text, id, failure, composing, conflict])
-  const completed = outline.generation.result
   useEffect(() => {
-    if (
-      !completed?.appliedVersion ||
-      !draft ||
-      draft.version !== completed.version ||
-      draft.version === completed.appliedVersion ||
-      dirty ||
-      working ||
-      conflict
-    )
-      return
+    if (!applying || !completed || !draft || failure || dirty || working || conflict) return
     let cancelled = false
     void open(id, completed.region)
       .then((next) => {
@@ -218,7 +208,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     return () => {
       cancelled = true
     }
-  }, [completed, id, dirty, draft, working, conflict, history])
+  }, [applying, completed, id, dirty, draft, working, conflict, history, failure])
   const disabled = working || dirty || !!conflict || composing || generating
   const assessment = useAssessment(id, 'letter', text, items, disabled)
   const rows = useMemo(
@@ -338,7 +328,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
               size="sm"
               value={proposalRegion ?? draft?.region ?? region}
               title={m.outline__region()}
-              disabled={disabled || outline.busy || !!outline.edits || outline.running}
+              disabled={disabled || outline.busy || !!outline.edits}
               aria-label={m.job__region()}
               onChange={(event) => {
                 const choice = event.target.value as Region
@@ -372,7 +362,10 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                     !items.length ||
                     outline.query.isFetching
                   }
-                  onStart={showOutline}
+                  onStart={() => {
+                    fail('')
+                    showOutline()
+                  }}
                 />
                 <Button
                   size="sm"
@@ -505,19 +498,21 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                       </Button>
                     ))}
                     {mode === 'edit' && !marking && !inspecting && (
-                      <HistoryButtons revert={revert} />
+                      <HistoryButtons disabled={generating} revert={revert} />
                     )}
                     <span className="ms-auto text-xs text-muted-foreground">
                       {m.job__count({ count: text.match(/\S+/g)?.length ?? 0 })}
                     </span>
                     <span role="status" className="ms-2 text-xs text-muted-foreground">
-                      {conflict || (failure && dirty)
-                        ? m.job__unsaved()
-                        : working || dirty
-                          ? m.job__saving()
-                          : exported
-                            ? m.job__prepared()
-                            : m.job__saved()}
+                      {generating
+                        ? m.gen__busy()
+                        : conflict || (failure && dirty)
+                          ? m.job__unsaved()
+                          : working || dirty
+                            ? m.job__saving()
+                            : exported
+                              ? m.job__prepared()
+                              : m.job__saved()}
                     </span>
                   </>
                 )
@@ -585,7 +580,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                             aria-label={m.job__letter()}
                             maxLength={12000}
                             value={text}
-                            readOnly={generating}
+                            disabled={generating}
                             onCompositionStart={() => setComposing(true)}
                             onCompositionEnd={() => setComposing(false)}
                             onKeyDown={(e) => {

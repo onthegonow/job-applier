@@ -6,6 +6,8 @@ import { Button } from '@project/blocks/ui/button'
 import {
   Dialog,
   DialogContent,
+  DialogTrigger,
+  DialogClose,
   DialogHeader,
   DialogTitle,
   DialogDescription,
@@ -22,7 +24,7 @@ export function useGeneration(
   region: Region | undefined,
   document: Document,
   version: string | undefined,
-  plan: Plan | undefined,
+  query: { data: Plan | undefined; isPending: boolean },
 ) {
   const client = useQueryClient()
   const rankPending = useIsMutating({ mutationKey: ['rank', id] }) > 0
@@ -30,13 +32,15 @@ export function useGeneration(
     document === 'resume'
       ? ['outline', id, region, document, version]
       : ['outline', id, region, document]
+  const plan = query.data
   const runId = plan?.runId
   const status = useQuery({
     queryKey: ['generation', id, document, region, runId],
     enabled: !!runId,
     queryFn: () =>
       desktop.post('/editor/generation/status', { id, document, region: region!, runId: runId! }),
-    refetchInterval: (q) => (q.state.data?.status === 'running' ? 1800 : false),
+    refetchInterval: (q) =>
+      q.state.status === 'error' || q.state.data?.status === 'running' ? 1800 : false,
   })
   const generate = useMutation({
     mutationFn: (replace: boolean) =>
@@ -62,14 +66,21 @@ export function useGeneration(
     })
     void client.invalidateQueries({ queryKey: ['outline', id] })
   }, [result?.appliedVersion, client, id, document, region])
+  // A completed run can reach the client before its new document does.
+  const applying =
+    !!result?.appliedVersion && result.version === version && result.appliedVersion !== version
   const running =
-    generate.isPending || (!!runId && (status.isPending || status.data?.status === 'running'))
+    generate.isPending ||
+    applying ||
+    (!!runId && (status.isPending || status.isError || status.data?.status === 'running'))
   return {
     document,
     region,
     generate,
     status,
     result,
+    applying,
+    locked: running || (!!id && !!version && query.isPending),
     running,
     blocked: rankPending || running || !plan || !version,
   }
@@ -94,42 +105,49 @@ export function GenerateButton({
     onStart?.()
     generate.mutate(existing)
   }
+  const letter = document === 'letter'
+  const trigger = (
+    <Button
+      variant="outline"
+      size="sm"
+      disabled={disabled || blocked}
+      onClick={existing ? undefined : start}
+    >
+      <RefreshCw className={running ? 'animate-spin' : undefined} />
+      {running
+        ? m.gen__busy()
+        : letter
+          ? existing
+            ? m.job__regenerate()
+            : m.outline__generate()
+          : existing
+            ? m.gen__redo()
+            : m.gen__resume()}
+    </Button>
+  )
+  if (!existing) return trigger
   return (
-    <>
-      <Button
-        variant="outline"
-        size="sm"
-        disabled={disabled || blocked}
-        onClick={() => (existing ? show(true) : start())}
-      >
-        <RefreshCw className={running ? 'animate-spin' : undefined} />
-        {running
-          ? m.gen__busy()
-          : document === 'resume'
-            ? existing
-              ? m.gen__redo()
-              : m.gen__resume()
-            : existing
-              ? m.job__regenerate()
-              : m.outline__generate()}
-      </Button>
-      <Dialog open={confirm} onOpenChange={show}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>{m.gen__title()}</DialogTitle>
-            <DialogDescription>{m.gen__message({ region: region ?? '' })}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => show(false)}>
-              {m.gen__keep()}
-            </Button>
-            <Button disabled={disabled || blocked} onClick={start}>
-              {m.gen__replace()}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
+    <Dialog open={confirm} onOpenChange={show}>
+      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      <DialogContent closeLabel={m.job__close()}>
+        <DialogHeader>
+          <DialogTitle>
+            <span className="block pe-6">{letter ? m.gen__letterTitle() : m.gen__title()}</span>
+          </DialogTitle>
+          <DialogDescription>
+            {letter ? m.gen__letterMessage() : m.gen__message({ region: region ?? '' })}
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline">{letter ? m.gen__letterKeep() : m.gen__keep()}</Button>
+          </DialogClose>
+          <Button disabled={disabled || blocked} onClick={start}>
+            {letter ? m.gen__letterReplace() : m.gen__replace()}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   )
 }
 export function ReviewReport({ state, version }: { state: State; version?: string }) {
@@ -190,24 +208,25 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
   )
 }
 
-export function ResumeGeneration({
-  id,
-  region,
-  version,
-  disabled,
-}: {
-  id: string
-  region: Region
-  version: string
-  disabled: boolean
-}) {
-  const [report, show] = useState(false)
+export function useResumeGeneration(id: string, region: Region, version: string) {
   const plan = useQuery({
     queryKey: ['outline', id, region, 'resume', version],
     queryFn: () => desktop.post('/editor/generation/resume', { id, region }),
+    enabled: !!id && !!version,
+    placeholderData: (last) => (last?.id === id && last.region === region ? last : undefined),
     retry: false,
   })
-  const state = useGeneration(id, region, 'resume', version, plan.data)
+  const state = useGeneration(id, region, 'resume', version, plan)
+  return { plan, state, version }
+}
+
+export function ResumeGeneration({
+  plan,
+  state,
+  version,
+  disabled,
+}: ReturnType<typeof useResumeGeneration> & { disabled: boolean }) {
+  const [report, show] = useState(false)
   return (
     <>
       <GenerateButton

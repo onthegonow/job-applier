@@ -1,4 +1,7 @@
 import * as React from 'react'
+import { XIcon } from 'lucide-react'
+import type { I18nString } from '@pikku/react'
+import { Button } from './button'
 import { cn } from '@project/blocks/lib/utils'
 
 import * as DialogPrimitive from '@radix-ui/react-dialog'
@@ -38,8 +41,9 @@ function DialogOverlay({
 function DialogContent({
   className,
   children,
+  closeLabel,
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content>) {
+}: React.ComponentProps<typeof DialogPrimitive.Content> & { closeLabel?: I18nString }) {
   return (
     <DialogPortal data-slot="dialog-portal">
       <DialogOverlay />
@@ -52,6 +56,19 @@ function DialogContent({
         {...props}
       >
         {children}
+        {closeLabel && (
+          <DialogClose asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="absolute top-3 end-3"
+              aria-label={closeLabel}
+            >
+              <XIcon aria-hidden="true" />
+            </Button>
+          </DialogClose>
+        )}
       </DialogPrimitive.Content>
     </DialogPortal>
   )

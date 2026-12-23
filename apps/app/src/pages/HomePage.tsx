@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom'
 import { Textarea } from '@project/blocks/ui/textarea'
-import { ResumeGeneration } from '@/components/editor/Generation'
+import { ResumeGeneration, useResumeGeneration } from '@/components/editor/Generation'
 import { initialMode, postingSide, withPosting } from '@/lib/comparison'
 import { usePaneScroll } from '@/lib/pane'
 import {
@@ -256,6 +256,15 @@ function Draft({
   } | null>(null)
   const [epoch, reset] = useState(0)
   const [version, setVersion] = useState('')
+  const generation = useResumeGeneration(
+    readOnly ? '' : (jobId ?? ''),
+    region === 'eu' ? 'EU' : 'US',
+    version,
+  )
+  const generating = generation.state.locked
+  useEffect(() => {
+    if (generation.state.applying) actions.current?.retry()
+  }, [generation.state.applying])
   const dirty = useRef(false)
   const { paneKey } = useAttribution()
   const scroll = usePaneScroll(paneKey + ':' + kind)
@@ -490,21 +499,25 @@ function Draft({
         <>
           {picker}
           {jobId && !readOnly && !!version && (
-            <ResumeGeneration
-              id={jobId}
-              version={version}
-              region={region === 'eu' ? 'EU' : 'US'}
-              disabled={status !== 'saved'}
-            />
+            <ResumeGeneration {...generation} disabled={status !== 'saved'} />
           )}
           <span className="sr-only">{readOnly ? m.job__reference() : m.job__tip()}</span>
-          {!readOnly && <HistoryButtons revert={(forward) => actions.current?.undo(forward)} />}
+          {!readOnly && (
+            <HistoryButtons
+              disabled={generating}
+              revert={(forward) => actions.current?.undo(forward)}
+            />
+          )}
           <span
             className="ms-auto text-xs text-muted-foreground"
             title={readOnly ? m.job__reference() : m.job__tip()}
             role="status"
           >
-            {readOnly && status === 'saved' ? m.job__reference() : m[`job__${status}`]()}
+            {generating && status === 'saved'
+              ? m.gen__busy()
+              : readOnly && status === 'saved'
+                ? m.job__reference()
+                : m[`job__${status}`]()}
           </span>
           {status === 'failure' && (
             <Button onClick={() => actions.current?.retry()}>{m.job__retry()}</Button>
@@ -520,6 +533,8 @@ function Draft({
       }
     >
       <iframe
+        inert={generating}
+        aria-busy={generating}
         title={title}
         ref={bindFrame}
         sandbox="allow-same-origin"
