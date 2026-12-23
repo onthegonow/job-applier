@@ -12,6 +12,7 @@ import {
   Fragment,
   useRef,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useState,
   type CSSProperties,
@@ -67,10 +68,14 @@ export function DataTable<T>({
   remember,
   hidden = [],
   adjustable = false,
+  fillColumn,
+  extraFilter,
   striped,
   unpaged = false,
 }: {
   adjustable?: boolean
+  fillColumn?: string
+  extraFilter?: { control: ReactNode; active: boolean; reset: () => void }
   striped?: boolean
   unpaged?: boolean
   hidden?: string[]
@@ -140,6 +145,14 @@ export function DataTable<T>({
       allColumns.map((c) => c.id ?? ''),
     ),
   )
+  const [fillWidth, setFillWidth] = useState(0)
+  const sizedColumns = useMemo(
+    () =>
+      fillColumn && fillWidth
+        ? allColumns.map((c) => (c.id === fillColumn ? { ...c, size: fillWidth } : c))
+        : allColumns,
+    [allColumns, fillColumn, fillWidth],
+  )
   const [filters, show] = useState(restored.open ?? false)
   const grouping = useMemo(() => (groupBy ? [groupBy] : []), [groupBy])
   const table = useReactTable({
@@ -161,7 +174,7 @@ export function DataTable<T>({
       return { ...model, rows: groups.flatMap((group) => group.subRows) }
     },
     data: rows,
-    columns: allColumns,
+    columns: sizedColumns,
     enableColumnResizing: adjustable,
     columnResizeMode: 'onChange',
     enableColumnPinning: adjustable,
@@ -201,6 +214,21 @@ export function DataTable<T>({
     columnPinning,
     columnSizingInfo,
   } = current
+  // Stretch the default only. TanStack keeps explicit user sizes and pin offsets authoritative.
+  const fill = fillColumn ? table.getColumn(fillColumn) : undefined
+  const otherColumnsWidth =
+    fill?.getIsVisible() && columnSizing[fill.id] === undefined
+      ? table.getTotalSize() - fill.getSize()
+      : null
+  useLayoutEffect(() => {
+    const node = container.current
+    if (!node || otherColumnsWidth === null) return
+    const resize = () => setFillWidth(Math.max(1, node.clientWidth - otherColumnsWidth))
+    resize()
+    const observer = new ResizeObserver(resize)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [otherColumnsWidth])
   const drag = useColumnDrag(table)
   useEffect(() => {
     if (layoutKey && !columnSizingInfo.isResizingColumn)
@@ -252,6 +280,7 @@ export function DataTable<T>({
           <ListFilter />
           <span>{m.table__filters()}</span>
         </Button>
+        {(filters || extraFilter?.active) && extraFilter?.control}
         <Button
           size="sm"
           variant="outline"
@@ -262,13 +291,15 @@ export function DataTable<T>({
           <Columns3 />
           <span>{m.table__columns()}</span>
         </Button>
-        {(current.globalFilter ||
+        {(extraFilter?.active ||
+          current.globalFilter ||
           current.columnFilters.length > 0 ||
           current.sorting.length > 0) && (
           <Button
             size="sm"
             variant="ghost"
             onClick={() => {
+              extraFilter?.reset()
               table.resetSorting(true)
               table.setGlobalFilter('')
               table.resetColumnFilters(true)

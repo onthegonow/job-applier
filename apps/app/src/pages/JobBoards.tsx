@@ -59,6 +59,7 @@ export function JobBoards() {
         striped
         unpaged
         remember="job-boards"
+        fillColumn="board6"
         label={m.flow__boards()}
         rows={rows}
         columns={columns}

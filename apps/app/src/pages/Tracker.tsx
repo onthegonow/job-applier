@@ -1,10 +1,10 @@
-import { Disclosure } from '@/components/Disclosure'
+import { usePendingEdit } from '@/lib/desktop'
 import { ListingLink } from '@/components/ListingLink'
 import { CompanyLink } from '@/components/CompanySheet'
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useRef, useEffect, useEffectEvent } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import type { ColumnDef } from '@tanstack/react-table'
-import { Archive, ArchiveRestore, Database, Share2, RefreshCw, Star } from 'lucide-react'
+import type { CellContext, ColumnDef } from '@tanstack/react-table'
+import { Archive, ArchiveRestore, Share2, RefreshCw, Star } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
 import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
@@ -100,29 +100,71 @@ function listingValue(job: Job, column: number) {
   if (column === 15) return job.ageAtCapture ?? ''
   return job.cells[column] ?? ''
 }
-function Details({ job }: { job: Job }) {
+// Keep the cell component stable when the tracker refreshes during typing.
+function NotesCell({ row: { original: job } }: CellContext<Job, unknown>) {
   const edit = useChange()
-  const [notes, set] = useState(job.notes)
+  const [draft, setDraft] = useState<string>()
+  const latest = useRef<string | undefined>(undefined)
+  const saving = useRef(false)
+  usePendingEdit(draft !== undefined && (draft !== job.notes || edit.isPending))
+
+  async function save() {
+    if (saving.current || latest.current === undefined) return
+    saving.current = true
+    try {
+      // Edits made during a request must use the version returned by that request.
+      let current = job
+      while (latest.current !== current.notes) {
+        const notes = latest.current
+        current = await edit.mutateAsync({
+          jobId: job.id,
+          version: current.version,
+          patch: { notes },
+        })
+      }
+      latest.current = undefined
+      setDraft(undefined)
+    } catch {
+      // Keep the draft in the cell for retry after the tracker refetches.
+    } finally {
+      saving.current = false
+    }
+  }
+  const autosave = useEffectEvent(() => void save())
+  useEffect(() => {
+    if (draft === undefined || edit.isError) return
+    const timer = setTimeout(autosave, 400)
+    return () => clearTimeout(timer)
+  }, [draft, edit.isError])
   return (
-    <Disclosure label={m.flow__details()}>
-      <div className="mt-2 grid min-w-0 gap-2 whitespace-normal text-sm">
-        <ListingLink job={job} label={m.flow__listing()} />
-        <Label>{m.flow__notes()}</Label>
-        <Textarea
-          aria-label={m.flow__notes()}
-          value={notes}
-          onChange={(e) => set(e.target.value)}
-        />
-        <Button
-          size="sm"
-          disabled={edit.isPending || job.notes === notes}
-          onClick={() => edit.mutate({ jobId: job.id, version: job.version, patch: { notes } })}
-        >
-          {m.flow__save()}
-        </Button>
-        {edit.isError && <span role="alert">{m.flow__error()}</span>}
-      </div>
-    </Disclosure>
+    <>
+      <Textarea
+        variant="cell"
+        rows={1}
+        maxLength={8000}
+        aria-label={m.flow__notesFor({ title: jobName(job) })}
+        placeholder={m.flow__addNote()}
+        value={draft ?? job.notes}
+        onChange={(e) => {
+          if (edit.isError) edit.reset()
+          latest.current = e.target.value
+          setDraft(e.target.value)
+        }}
+        onBlur={() => {
+          if (!edit.isError) void save()
+        }}
+        aria-busy={edit.isPending}
+        aria-invalid={edit.isError}
+      />
+      {edit.isError && (
+        <div role="alert" className="text-sm text-destructive">
+          {m.flow__noteFailed()}
+          <Button size="sm" variant="link" onClick={() => void save()}>
+            {m.job__retry()}
+          </Button>
+        </div>
+      )}
+    </>
   )
 }
 type Group = 'all' | 'active' | 'applied' | 'finished' | 'priority' | 'archived'
@@ -156,7 +198,7 @@ export function Tracker() {
       },
       {
         id: 'title',
-        size: 214,
+        size: 172,
         minSize: 90,
         header: m.forms__tableJob(),
         accessorFn: (j) => j.title,
@@ -175,7 +217,7 @@ export function Tracker() {
       },
       {
         id: 'company',
-        size: 143,
+        size: 126,
         minSize: 80,
         header: m.forms__tableCompany(),
         accessorFn: (j) => j.company,
@@ -205,7 +247,7 @@ export function Tracker() {
       },
       {
         id: 'progress',
-        size: 130,
+        size: 120,
         minSize: 94,
         header: m.flow__progress(),
         getGroupingValue: (j) => (started(j) ? m.flow__active() : m.flow__notStarted()),
@@ -230,7 +272,7 @@ export function Tracker() {
                   />
                 ))}
             </div>
-            <span className="text-xs tabular-nums">
+            <span className="text-xs whitespace-nowrap tabular-nums">
               {m.flow__count({ done: j.done, total: j.total })}
             </span>
           </div>
@@ -238,7 +280,7 @@ export function Tracker() {
       },
       {
         id: 'status',
-        size: 133,
+        size: 128,
         minSize: 112,
         header: m.flow__status(),
         accessorFn: (j) => j.status,
@@ -246,7 +288,7 @@ export function Tracker() {
       },
       {
         id: 'location',
-        size: 120,
+        size: 103,
         minSize: 84,
         header: m.flow__location(),
         accessorFn: (j) => j.location,
@@ -267,24 +309,32 @@ export function Tracker() {
         accessorFn: (j) => j.applied,
       },
       {
+        id: 'listing',
+        size: 87,
+        minSize: 85,
+        header: m.flow__listing(),
+        accessorFn: (j) => j.url,
+        cell: ({ row }) => <ListingLink job={row.original} label={m.flow__listing()} />,
+      },
+      {
         id: 'notes',
-        size: 128,
+        size: 135,
         minSize: 112,
         header: m.flow__notes(),
         accessorFn: (j) => j.notes,
-        cell: ({ row }) => <Details job={row.original} />,
+        cell: NotesCell,
       },
     ]
     data?.headers.forEach((head, i) => {
-      if ([0, 1, 2, 3, 7, 18, 19, 24].includes(i)) return
+      if ([0, 1, 2, 3, 7, 9, 18, 19, 24].includes(i)) return
       cols.push({
         id: 'c' + i,
         header: asI18n(head),
         accessorFn: (j) => listingValue(j, i),
         cell: ({ row: { original: j } }) => {
           const value = listingValue(j, i)
-          return i === 9 || i === 17 ? (
-            <ListingLink job={j} label={i === 17 ? j.id : m.flow__listing()} />
+          return i === 17 ? (
+            <ListingLink job={j} label={j.id} />
           ) : (
             <div className="whitespace-normal">{asI18n(value)}</div>
           )
@@ -293,7 +343,7 @@ export function Tracker() {
     })
     return cols
   }, [data])
-  if (isError) return <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
+  if (isError && !data) return <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
   if (!data) return m.job__loading()
   const visible = data.jobs.filter((j) => !j.hiddenFromTracker)
   const groups = [
@@ -304,6 +354,11 @@ export function Tracker() {
     ['finished', m.flow__finished(), visible.filter((j) => j.done === j.total)],
     ['archived', m.flow__archived(), data.jobs.filter((j) => j.hiddenFromTracker)],
   ] as const
+  function changeGroup(next: Group) {
+    archive.reset()
+    pick(next)
+    sessionStorage.setItem('tracker-group', next)
+  }
   const restoring = group === 'archived'
   const rows = (groups.find((g) => g[0] === group)?.[2] ?? visible).filter(
     (j) => !min || (j.score ?? -1) >= Number(min),
@@ -355,132 +410,118 @@ export function Tracker() {
           <JobBoards />
         </TabsContent>
         <TabsContent value="jobs" className="min-w-0">
-          <div className="space-y-4">
-            <div className="flex flex-wrap gap-2">
-              {groups.map(([key, label, items]) => (
-                <Button
-                  key={key}
-                  variant={group === key ? 'default' : 'outline'}
-                  aria-pressed={group === key}
-                  onClick={() => {
-                    archive.reset()
-                    pick(key)
-                    sessionStorage.setItem('tracker-group', key)
-                  }}
-                >
-                  {label}
-                  <span className="font-semibold tabular-nums">{items.length}</span>
-                </Button>
-              ))}
-            </div>
-            <div className="rounded-xl border bg-background p-3 shadow-sm">
-              <div className="mb-3 flex flex-wrap items-center gap-3">
-                <Label htmlFor="group-by">{m.flow__groupBy()}</Label>
-                <NativeSelect
-                  id="group-by"
-                  value={groupBy}
-                  onChange={(event) => setGroupBy(event.currentTarget.value as typeof groupBy)}
-                >
-                  <NativeSelectOption value="progress">
-                    {m.flow__groupProgress()}
-                  </NativeSelectOption>
-                  <NativeSelectOption value="company">{m.forms__tableCompany()}</NativeSelectOption>
-                  <NativeSelectOption value="status">{m.flow__status()}</NativeSelectOption>
-                  <NativeSelectOption value="location">{m.flow__location()}</NativeSelectOption>
-                  <NativeSelectOption value="source">{m.flow__source()}</NativeSelectOption>
-                  <NativeSelectOption value="none">{m.flow__ungrouped()}</NativeSelectOption>
-                </NativeSelect>
-                <Label htmlFor="minimum-score">{m.flow__min()}</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  id="minimum-score"
-                  className="w-24"
-                  value={min}
-                  onChange={(e) => {
-                    setMin(e.target.value)
-                    sessionStorage.setItem('tracker-min', e.target.value)
-                  }}
-                />
-                <div className="ms-auto flex flex-wrap gap-2 text-xs font-medium">
-                  {(
-                    [
-                      [70, m.flow__bandHigh()],
-                      [60, m.flow__bandGood()],
-                      [50, m.flow__bandFair()],
-                      [0, m.flow__bandLow()],
-                    ] as const
-                  ).map(([threshold, name]) => (
-                    <span key={threshold} className={cn('rounded-md px-2 py-1', band(threshold))}>
-                      {name}
-                    </span>
-                  ))}
-                </div>
-              </div>
-              <DataTable
-                key={group}
-                adjustable
-                remember="opportunities"
-                unpaged
-                groupBy={groupBy === 'none' ? undefined : groupBy}
-                firstGroup={m.flow__active()}
-                selection={{
-                  label: (j) => m.flow__select({ title: jobName(j) }),
-                  disabled: archive.isPending,
-                  actions: (selected, clear) => (
-                    <>
-                      <Button
-                        size="sm"
-                        variant={selected.length ? 'default' : 'outline'}
-                        disabled={!selected.length || archive.isPending}
-                        onClick={() =>
-                          archive.mutate(
-                            {
-                              jobs: selected.map((job) => ({
-                                jobId: job.id,
-                                version: job.version,
-                              })),
-                              hidden: !restoring,
-                            },
-                            { onSuccess: clear },
-                          )
-                        }
-                      >
-                        {restoring ? <ArchiveRestore /> : <Archive />}
-                        {restoring ? m.flow__restore() : m.flow__archive()}
-                      </Button>
-                      {archive.isError && (
-                        <span role="alert" className="text-sm text-destructive">
-                          {m.flow__archiveFailed()}
-                        </span>
-                      )}
-                    </>
-                  ),
+          <div className="rounded-xl border bg-background p-3 shadow-sm">
+            <div className="mb-3 flex flex-wrap items-center gap-3">
+              <Label htmlFor="group-by">{m.flow__groupBy()}</Label>
+              <NativeSelect
+                id="group-by"
+                value={groupBy}
+                onChange={(event) => setGroupBy(event.currentTarget.value as typeof groupBy)}
+              >
+                <NativeSelectOption value="progress">{m.flow__groupProgress()}</NativeSelectOption>
+                <NativeSelectOption value="company">{m.forms__tableCompany()}</NativeSelectOption>
+                <NativeSelectOption value="status">{m.flow__status()}</NativeSelectOption>
+                <NativeSelectOption value="location">{m.flow__location()}</NativeSelectOption>
+                <NativeSelectOption value="source">{m.flow__source()}</NativeSelectOption>
+                <NativeSelectOption value="none">{m.flow__ungrouped()}</NativeSelectOption>
+              </NativeSelect>
+              <Label htmlFor="minimum-score">{m.flow__min()}</Label>
+              <Input
+                type="number"
+                min={0}
+                max={100}
+                id="minimum-score"
+                className="w-24"
+                value={min}
+                onChange={(e) => {
+                  setMin(e.target.value)
+                  sessionStorage.setItem('tracker-min', e.target.value)
                 }}
-                hidden={columns.flatMap((c) => (c.id && /^c\d+$/.test(c.id) ? [c.id] : []))}
-                label={m.nav__tracker()}
-                rows={rows}
-                columns={columns}
-                getRowId={(row) => row.id}
-                initialSorting={[{ id: 'score', desc: true }]}
               />
+              <div className="ms-auto flex flex-wrap gap-2 text-xs font-medium">
+                {(
+                  [
+                    [70, m.flow__bandHigh()],
+                    [60, m.flow__bandGood()],
+                    [50, m.flow__bandFair()],
+                    [0, m.flow__bandLow()],
+                  ] as const
+                ).map(([threshold, name]) => (
+                  <span key={threshold} className={cn('rounded-md px-2 py-1', band(threshold))}>
+                    {name}
+                  </span>
+                ))}
+              </div>
             </div>
+            <DataTable
+              key={group}
+              extraFilter={{
+                active: group !== 'all',
+                reset: () => changeGroup('all'),
+                control: (
+                  <NativeSelect
+                    size="sm"
+                    aria-label={m.table__filter({ name: m.flow__jobs() })}
+                    value={group}
+                    onChange={(event) => changeGroup(event.currentTarget.value as Group)}
+                  >
+                    {groups.map(([key, label]) => (
+                      <NativeSelectOption key={key} value={key}>
+                        {label}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                ),
+              }}
+              adjustable
+              remember="opportunities"
+              fillColumn="notes"
+              unpaged
+              groupBy={groupBy === 'none' ? undefined : groupBy}
+              firstGroup={m.flow__active()}
+              selection={{
+                label: (j) => m.flow__select({ title: jobName(j) }),
+                disabled: archive.isPending,
+                actions: (selected, clear) => (
+                  <>
+                    <Button
+                      size="sm"
+                      variant={selected.length ? 'default' : 'outline'}
+                      disabled={!selected.length || archive.isPending}
+                      onClick={() =>
+                        archive.mutate(
+                          {
+                            jobs: selected.map((job) => ({
+                              jobId: job.id,
+                              version: job.version,
+                            })),
+                            hidden: !restoring,
+                          },
+                          { onSuccess: clear },
+                        )
+                      }
+                    >
+                      {restoring ? <ArchiveRestore /> : <Archive />}
+                      {restoring ? m.flow__restore() : m.flow__archive()}
+                    </Button>
+                    {archive.isError && (
+                      <span role="alert" className="text-sm text-destructive">
+                        {m.flow__archiveFailed()}
+                      </span>
+                    )}
+                  </>
+                ),
+              }}
+              hidden={columns.flatMap((c) => (c.id && /^c\d+$/.test(c.id) ? [c.id] : []))}
+              label={m.nav__tracker()}
+              rows={rows}
+              columns={columns}
+              getRowId={(row) => row.id}
+              initialSorting={[{ id: 'score', desc: true }]}
+            />
           </div>
         </TabsContent>
       </Tabs>
-      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <Database className="size-4" />
-        {m.flow__localOnly()}
-        {data.importedAt && (
-          <span>
-            {m.flow__imported({
-              tabs: data.tabs.length,
-              date: new Date(data.importedAt).toLocaleDateString(),
-            })}
-          </span>
-        )}
-      </div>
     </div>
   )
 }
