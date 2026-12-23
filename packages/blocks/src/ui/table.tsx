@@ -37,12 +37,18 @@ function TableFooter({ className, ...props }: React.ComponentProps<'tfoot'>) {
   )
 }
 
-function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
+function TableRow({
+  className,
+  striped,
+  ...props
+}: React.ComponentProps<'tr'> & { striped?: boolean }) {
   return (
     <tr
       data-slot="table-row"
       className={cn(
         'border-b transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-primary/10 data-[group]:border-t data-[group]:bg-muted/70',
+        striped &&
+          'even:bg-linear-to-r even:from-primary/10 even:to-primary/5 hover:bg-primary/10 dark:even:from-primary/25 dark:even:to-primary/15',
         className,
       )}
       {...props}

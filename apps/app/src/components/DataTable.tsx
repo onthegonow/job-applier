@@ -40,8 +40,10 @@ export function DataTable<T>({
   getRowId,
   remember,
   hidden = [],
+  striped,
   unpaged = false,
 }: {
+  striped?: boolean
   unpaged?: boolean
   hidden?: string[]
   remember?: string
@@ -368,6 +370,7 @@ export function DataTable<T>({
                   </TableRow>
                 )}
                 <TableRow
+                  striped={striped}
                   data-row-id={row.id}
                   aria-selected={isSelected}
                   data-state={isSelected ? 'selected' : undefined}

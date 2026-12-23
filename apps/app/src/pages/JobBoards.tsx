@@ -65,6 +65,7 @@ export function JobBoards() {
         {m.flow__boardSummary({ count: rows.length })}
       </p>
       <DataTable
+        striped
         unpaged
         remember="job-boards"
         label={m.flow__boards()}
