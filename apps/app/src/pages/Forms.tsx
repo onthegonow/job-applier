@@ -1,12 +1,14 @@
 import { Disclosure } from '@/components/Disclosure'
-import { useNavigate } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
+import { useNavItems } from '@/components/layout/nav'
+import { documentStep } from '@/lib/form-document'
 import { readPane, writePane, usePaneScroll } from '@/lib/pane'
 import { JobIdLink } from '@/components/ListingLink'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, History, Mail, ShieldAlert } from 'lucide-react'
+import { Check, ExternalLink, History, ShieldAlert } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@project/blocks/ui/card'
 import { Label } from '@project/blocks/ui/label'
@@ -435,7 +437,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
     queryFn: () => desktop.get('/forms/questions', { jobId: job.id }),
     retry: false,
   })
-  const navigate = useNavigate()
+  const steps = useNavItems()
   const trackScroll = usePaneScroll('submission:' + job.id + ':' + formId)
   const attachScroll = useCallback(
     (node: HTMLDivElement | null) => trackScroll(node?.closest('main') ?? null),
@@ -578,6 +580,9 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
             field.suggestion
           const prompt =
             entries.find((row) => row.fieldId === field.fieldId)?.observedQuestion || field.label
+          const step = documentStep(field, prompt, job.cover === 'allowed')
+          const target = step && steps.find((item) => item.step === step)
+          const complete = step && job.completed.includes(step)
           const multi = field.kind === 'multiselect' || field.kind === 'checkbox'
           const selected = Array.isArray(answer) ? answer : answer ? [answer] : []
           const text = Array.isArray(answer) ? answer.join('\n') : answer
@@ -587,7 +592,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
               key={field.fieldId}
             >
               <div className="space-y-1">
-                <Label htmlFor={manualField(field) ? undefined : id}>
+                <Label id={id + '-prompt'} htmlFor={manualField(field) ? undefined : id}>
                   {m.flow__numbered({ num: i + 1, question: prompt })}
                 </Label>
                 <div className="text-xs text-muted-foreground">
@@ -612,17 +617,22 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
                     {m.flow__suggested()}
                   </div>
                 )}
-                {field.acceptsLetter && job.cover === 'allowed' && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={saving || dirty}
-                    onClick={() => {
-                      void navigate({ to: '/app/letters', search: { jobId: job.id } })
-                    }}
-                  >
-                    <Mail />
-                    {m.flow__generateLetter()}
+                {target && (
+                  <Button asChild size="sm" variant={complete ? 'success' : 'default'}>
+                    <Link
+                      to={target.to}
+                      search={{ jobId: job.id }}
+                      disabled={saving || dirty}
+                      aria-describedby={id + '-prompt'}
+                      title={target.label}
+                    >
+                      {complete ? <Check /> : <target.Icon />}
+                      {complete
+                        ? m.flow__documentReady()
+                        : step === 'resume'
+                          ? m.gen__resume()
+                          : m.flow__generateLetter()}
+                    </Link>
                   </Button>
                 )}
                 {manualField(field) ? (

@@ -348,6 +348,7 @@
   "flow__prompt": "Use Job Applier to handle my pending {kind} request for {title} at {company}, job {id}, token {token}. Verify the job and exact request first. Use my existing Brave tab. Preserve existing answers. Stop for my final review. Never submit or send a message.",
   "flow__manual": "Complete this directly in Brave.",
   "flow__generateLetter": "Generate cover letter",
+  "flow__documentReady": "Ready for submission",
   "flow__backToForm": "Back to submission form",
   "flow__file": "Attach the reviewed file in Brave.",
   "flow__optional": "Optional",
