@@ -280,6 +280,7 @@
   "nav__tracker": "Tracker",
   "nav__stats": "Job Stats",
   "flow__step": "Step {number}",
+  "flow__stepComplete": "Step {number} · Complete",
   "flow__mark": "Mark {step} complete",
   "flow__done": "{done} of {total} steps",
   "flow__notNeeded": "Not requested",

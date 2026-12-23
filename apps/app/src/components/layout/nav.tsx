@@ -38,41 +38,50 @@ export function Steps({ job, documentBusy }: { job: Job; documentBusy: boolean }
       <nav className="mx-auto grid max-w-screen-2xl grid-cols-2 px-3 sm:grid-cols-4 md:px-6">
         {items.map(({ step, label, to, Icon }, i) => {
           const inactive = step === 'letter' && job.cover !== 'allowed'
-          const checked = job.completed.includes(step)
+          const complete = !inactive && job.completed.includes(step)
+          const current = path === to
           return (
             <div
               key={step}
               className={cn(
                 'flex min-w-0 items-center gap-2 border-b-2 border-transparent px-2 text-sm sm:px-3',
-                path === to
-                  ? 'border-primary bg-muted/60 text-foreground'
-                  : 'text-muted-foreground',
-                inactive ? 'bg-muted/40 text-muted-foreground' : 'hover:bg-muted',
+                inactive && 'bg-muted/40 text-muted-foreground',
+                !inactive && !complete && 'text-muted-foreground hover:bg-muted',
+                !complete && current && !inactive && 'border-primary bg-muted/60 text-foreground',
+                complete && 'bg-score-high/40 text-score-ink hover:bg-score-high/75',
+                complete && current && 'border-filled bg-score-high hover:bg-score-high',
               )}
             >
               <Checkbox
                 aria-label={m.flow__mark({ step: label })}
-                checked={checked && !inactive}
+                variant={complete ? 'filled' : 'default'}
+                checked={complete}
                 disabled={
                   inactive ||
                   (step !== 'outreach' && isSubmitted(job)) ||
                   change.isPending ||
-                  (!checked &&
+                  (!complete &&
                     ((step === 'resume' && (savingCitations || loading)) ||
-                      (documentBusy && path === to)))
+                      (documentBusy && current)))
                 }
                 onCheckedChange={() => toggle(step)}
               />
-              <Button asChild variant="ghost" size="step" className="min-w-0 flex-1">
+              <Button asChild variant="navigation" size="step" className="min-w-0 flex-1">
                 <Link
                   to={to}
                   search={{ jobId: job.id }}
                   disabled={inactive}
-                  aria-current={path === to ? 'step' : undefined}
+                  aria-current={current ? 'step' : undefined}
                 >
-                  <Icon className="hidden size-4 shrink-0 lg:block" />
+                  <Icon
+                    className={cn('hidden size-4 shrink-0 lg:block', complete && 'text-filled')}
+                  />
                   <span className="flex flex-col">
-                    <span className="text-xs">{m.flow__step({ number: i + 1 })}</span>
+                    <span className={cn('text-xs', complete && 'text-filled')}>
+                      {complete
+                        ? m.flow__stepComplete({ number: i + 1 })
+                        : m.flow__step({ number: i + 1 })}
+                    </span>
                     <span className="flex flex-wrap items-baseline gap-x-2 font-medium">
                       {label}
                       {inactive && <span className="text-xs font-normal">{m.flow__wait()}</span>}
