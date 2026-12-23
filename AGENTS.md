@@ -2,6 +2,8 @@
 
 **Build every screen with shadcn/ui. Never hand-roll a control.** This applies to every route, modal, table cell, editor, error state and future feature. Import shared components from `@project/blocks/ui/*`. The source of truth is `packages/blocks/src/ui`.
 
+Our standard shadcn/ui setup uses the New York style, Tailwind CSS v4 for styling and responsive layout, and Lucide for icons. Compose components with React. Place interactive icons inside a shared shadcn control with an accessible label.
+
 ## How to build a screen
 
 1. Reuse an existing shadcn component. Compose screens and feature components in `apps/app/src`. Keep reusable variants, accessibility behavior and primitive implementations in the shared UI package.
@@ -12,7 +14,7 @@
 ## Narrow exceptions
 
 - TanStack Start, Router, Query and Table handle routing, state, data, sorting and filtering. Render the navigation, table and every user-facing control through shadcn.
-- Semantic HTML for layout, headings, prose and form containers is fine. Use Tailwind v4 for layout, Lucide for icons and React for composition. Layout elements must stay noninteractive.
+- Semantic HTML for layout, headings, prose and form containers is fine. Layout elements must stay noninteractive.
 - Saved HTML, résumé print templates and PDF previews may preserve their document markup. Selection, highlighting, scrolling and printing may use browser APIs. Any interactive UI added to those documents still uses shared shadcn controls. Browser-owned file pickers and tab-close warnings remain native.
 
 These exceptions cover infrastructure and content only. Every control that Job Applier owns must use shadcn.

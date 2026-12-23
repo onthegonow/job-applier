@@ -2,7 +2,7 @@
 
 A local Pikku app for finding product roles, reviewing US and EU résumé drafts, composing cited cover letters and preparing applications. Codex operates the browser and the connected Google Sheet on demand. No background agent submits jobs.
 
-**[Frontend runbook](AGENTS.md#frontend-rules)** — Build every screen and control with shared shadcn/ui components. Never hand-roll widgets. TanStack handles routing, data and table behavior. All visible controls still use shadcn.
+**[Frontend runbook](AGENTS.md#frontend-rules)** — Build every screen and control with shared shadcn/ui components. Never hand-roll widgets. Our standard shadcn setup uses Tailwind CSS v4 for layout and styling and Lucide for icons. TanStack handles routing, data and table behavior. All visible controls still use shadcn.
 
 ## Run locally
 
