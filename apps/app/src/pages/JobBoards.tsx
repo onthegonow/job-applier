@@ -25,6 +25,8 @@ export function JobBoards() {
   const columns: ColumnDef<Board>[] = labels.map((header, i) => ({
     id: 'board' + i,
     header,
+    size: [216, 138, 150, 155, 183, 376, 208][i],
+    minSize: i === 1 ? 116 : 80,
     accessorFn: (row) => (i === 1 ? row.url || row.cells[i] : row.cells[i]),
     cell: ({ row: { original: board } }) => {
       const value = board.cells[i]
@@ -44,19 +46,7 @@ export function JobBoards() {
         )
       if (i === 1 && !value)
         return <span className="text-muted-foreground">{m.flow__boardMissing()}</span>
-      return (
-        <div
-          className={
-            i === 5
-              ? 'min-w-72 max-w-96 whitespace-normal'
-              : i === 0
-                ? 'min-w-44 max-w-60 font-medium whitespace-normal'
-                : 'min-w-28 max-w-60 whitespace-normal'
-          }
-        >
-          {asI18n(value)}
-        </div>
-      )
+      return <div className={i === 0 ? 'font-medium' : undefined}>{asI18n(value)}</div>
     },
   }))
   return (
@@ -65,6 +55,7 @@ export function JobBoards() {
         {m.flow__boardSummary({ count: rows.length })}
       </p>
       <DataTable
+        adjustable
         striped
         unpaged
         remember="job-boards"

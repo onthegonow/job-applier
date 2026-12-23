@@ -1,4 +1,22 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { readPane, writePane } from '@/lib/pane'
+import { orderedColumns, readLayout } from '@/lib/table-layout'
+import {
+  ColumnTools,
+  ResizeHandle,
+  columnName,
+  fitColumns,
+  pinOffset,
+  useColumnDrag,
+} from './ColumnLayout'
+import {
+  Fragment,
+  useRef,
+  useEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
 import {
   flexRender,
   getCoreRowModel,
@@ -12,7 +30,15 @@ import {
   type VisibilityState,
   type ColumnFiltersState,
 } from '@tanstack/react-table'
-import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, ListFilter } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Columns3,
+  ListFilter,
+  MoveHorizontal,
+  Pin,
+} from 'lucide-react'
 import {
   Table,
   TableBody,
@@ -40,9 +66,11 @@ export function DataTable<T>({
   getRowId,
   remember,
   hidden = [],
+  adjustable = false,
   striped,
   unpaged = false,
 }: {
+  adjustable?: boolean
   striped?: boolean
   unpaged?: boolean
   hidden?: string[]
@@ -85,6 +113,33 @@ export function DataTable<T>({
       return defaults
     }
   })
+  const container = useRef<HTMLDivElement>(null)
+  const layoutKey = adjustable && remember ? 'layout:' + remember : ''
+  const selectableRows = !!selection
+  const allColumns = useMemo<ColumnDef<T>[]>(
+    () =>
+      selectableRows
+        ? [
+            {
+              id: 'rowPicker',
+              header: m.table__selection(),
+              size: 44,
+              minSize: 40,
+              enableHiding: false,
+              enableSorting: false,
+              enableColumnFilter: false,
+            },
+            ...columns,
+          ]
+        : columns,
+    [columns, selectableRows],
+  )
+  const [layout] = useState(() =>
+    readLayout(
+      layoutKey ? readPane(layoutKey) : null,
+      allColumns.map((c) => c.id ?? ''),
+    ),
+  )
   const [filters, show] = useState(restored.open ?? false)
   const grouping = useMemo(() => (groupBy ? [groupBy] : []), [groupBy])
   const table = useReactTable({
@@ -106,9 +161,13 @@ export function DataTable<T>({
       return { ...model, rows: groups.flatMap((group) => group.subRows) }
     },
     data: rows,
-    columns,
+    columns: allColumns,
+    enableColumnResizing: adjustable,
+    columnResizeMode: 'onChange',
+    enableColumnPinning: adjustable,
     getRowId,
     initialState: {
+      ...layout,
       columnVisibility: initialVisibility,
       globalFilter: restored.globalFilter ?? '',
       columnFilters: restored.columnFilters ?? [],
@@ -119,14 +178,34 @@ export function DataTable<T>({
     getFilteredRowModel: getFilteredRowModel(),
     getSortedRowModel: getSortedRowModel(),
     getPaginationRowModel: unpaged ? undefined : getPaginationRowModel(),
-    defaultColumn: { filterFn: 'includesString', sortingFn: 'alphanumeric', sortDescFirst: false },
+    defaultColumn: {
+      minSize: 76,
+      maxSize: 1200,
+      size: 168,
+      filterFn: 'includesString',
+      sortingFn: 'alphanumeric',
+      sortDescFirst: false,
+    },
     getColumnCanGlobalFilter: (column) => !!column.accessorFn,
     globalFilterFn: 'includesString',
     autoResetPageIndex: false,
   })
   const current = table.getState(),
     filtered = table.getFilteredRowModel().rows.length
-  const { sorting, columnFilters, globalFilter } = current
+  const {
+    sorting,
+    columnFilters,
+    globalFilter,
+    columnOrder,
+    columnSizing,
+    columnPinning,
+    columnSizingInfo,
+  } = current
+  const drag = useColumnDrag(table)
+  useEffect(() => {
+    if (layoutKey && !columnSizingInfo.isResizingColumn)
+      writePane(layoutKey, JSON.stringify({ columnOrder, columnSizing, columnPinning }))
+  }, [layoutKey, columnOrder, columnSizing, columnPinning, columnSizingInfo.isResizingColumn])
   useEffect(() => {
     if (!remember) return
     try {
@@ -151,7 +230,7 @@ export function DataTable<T>({
   const page = current.pagination.pageIndex + 1
   const pages = unpaged ? 1 : Math.max(1, table.getPageCount())
   return (
-    <div className="min-w-0 space-y-2">
+    <div ref={container} className="min-w-0 space-y-2">
       <div data-table-tools className="flex flex-wrap items-center gap-2">
         <Input
           className="max-w-56"
@@ -221,30 +300,57 @@ export function DataTable<T>({
           aria-label={m.table__columns()}
           className="space-y-3 rounded-lg border bg-muted/40 p-3"
         >
-          <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
-            {table.getAllLeafColumns().map((column) => {
-              const name =
-                typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id
+          {adjustable && <p className="text-sm text-muted-foreground">{m.table__layoutHelp()}</p>}
+          <div
+            className={
+              adjustable
+                ? 'grid max-h-80 gap-x-6 gap-y-1 overflow-auto xl:grid-cols-2'
+                : 'grid gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5'
+            }
+          >
+            {(adjustable ? orderedColumns(table) : table.getAllLeafColumns()).map((column) => {
+              const name = columnName(column)
               return (
-                <Label key={column.id}>
-                  <Checkbox
-                    checked={column.getIsVisible()}
-                    disabled={
-                      !column.getCanHide() ||
-                      (column.getIsVisible() && table.getVisibleLeafColumns().length === 1)
-                    }
-                    onCheckedChange={(v) => {
-                      if (v !== true) column.setFilterValue(undefined)
-                      column.toggleVisibility(v === true)
-                      table.firstPage()
-                    }}
-                  />
-                  {asI18n(name)}
-                </Label>
+                <div
+                  key={column.id}
+                  className={
+                    adjustable
+                      ? 'flex flex-wrap items-center justify-between gap-1 border-b py-1'
+                      : 'contents'
+                  }
+                >
+                  <Label>
+                    <Checkbox
+                      checked={column.getIsVisible()}
+                      disabled={
+                        !column.getCanHide() ||
+                        (column.getIsVisible() &&
+                          table.getVisibleLeafColumns().filter((c) => c.getCanHide()).length === 1)
+                      }
+                      onCheckedChange={(v) => {
+                        if (v !== true) column.setFilterValue(undefined)
+                        column.toggleVisibility(v === true)
+                        table.firstPage()
+                      }}
+                    />
+                    {asI18n(name)}
+                  </Label>
+                  {adjustable && <ColumnTools table={table} column={column} />}
+                </div>
               )
             })}
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {adjustable && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => fitColumns(table, container.current)}
+              >
+                <MoveHorizontal />
+                {m.table__fit()}
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={() => table.setColumnVisibility({})}>
               {m.table__all()}
             </Button>
@@ -252,6 +358,9 @@ export function DataTable<T>({
               size="sm"
               variant="ghost"
               onClick={() => {
+                table.resetColumnOrder(true)
+                table.resetColumnSizing(true)
+                table.resetColumnPinning(true)
                 table.setColumnVisibility(Object.fromEntries(hidden.map((id) => [id, false])))
                 table.setColumnFilters((prev) => prev.filter((f) => !hidden.includes(f.id)))
                 table.firstPage()
@@ -262,31 +371,22 @@ export function DataTable<T>({
           </div>
         </div>
       )}
-      <Table aria-label={label}>
+      <Table
+        aria-label={label}
+        adjustable={adjustable}
+        style={
+          adjustable
+            ? ({ '--grid-width': table.getTotalSize() + 'px' } as CSSProperties)
+            : undefined
+        }
+      >
         <TableHeader>
           {table.getHeaderGroups().map((group) => (
             <TableRow key={group.id}>
-              {selection && (
-                <TableHead className="w-8">
-                  <Checkbox
-                    aria-label={m.table__selectAll()}
-                    disabled={selection.disabled || !filtered}
-                    checked={
-                      selected.length === 0
-                        ? false
-                        : selected.length === filtered
-                          ? true
-                          : 'indeterminate'
-                    }
-                    onCheckedChange={(value) => table.toggleAllRowsSelected(value === true)}
-                  />
-                </TableHead>
-              )}
               {group.headers.map((header) => {
                 const column = header.column,
                   sorted = column.getIsSorted()
-                const name =
-                  typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id
+                const name = columnName(column)
                 const filter = column.getFilterValue()
                 const heading = flexRender(column.columnDef.header, header.getContext())
                 const Icon =
@@ -294,6 +394,16 @@ export function DataTable<T>({
                 return (
                   <TableHead
                     key={header.id}
+                    {...(adjustable ? drag(column) : {})}
+                    data-pinned={column.getIsPinned() || undefined}
+                    style={
+                      adjustable
+                        ? ({
+                            '--column-width': column.getSize() + 'px',
+                            '--pin-offset': pinOffset(column),
+                          } as CSSProperties)
+                        : undefined
+                    }
                     aria-sort={
                       sorted === 'asc'
                         ? 'ascending'
@@ -304,25 +414,44 @@ export function DataTable<T>({
                             : undefined
                     }
                   >
-                    {column.getCanSort() ? (
+                    {column.id === 'rowPicker' && selection ? (
+                      <Checkbox
+                        aria-label={m.table__selectAll()}
+                        disabled={selection.disabled || !filtered}
+                        checked={
+                          selected.length === 0
+                            ? false
+                            : selected.length === filtered
+                              ? true
+                              : 'indeterminate'
+                        }
+                        onCheckedChange={(value) => table.toggleAllRowsSelected(value === true)}
+                      />
+                    ) : column.getCanSort() ? (
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size={adjustable ? 'column' : 'sm'}
+                        title={adjustable ? m.table__columnHint({ name }) : undefined}
                         aria-label={m.table__sort({ name })}
                         onClick={(event) => {
                           column.getToggleSortingHandler()?.(event)
                           table.firstPage()
                         }}
                       >
-                        <span>{heading}</span>
-                        <Icon />
+                        {column.getIsPinned() && <Pin className="size-3" />}
+                        <span className="truncate">{heading}</span>
+                        <Icon className="size-3.5" />
+                        {sorted && sorting.length > 1 && (
+                          <span className="text-xs">{column.getSortIndex() + 1}</span>
+                        )}
                       </Button>
                     ) : (
                       heading
                     )}
+                    {adjustable && <ResizeHandle table={table} header={header} />}
                     {filters && column.getCanFilter() && (
                       <Input
-                        className="mb-2 min-w-24"
+                        className={adjustable ? 'mb-2' : 'mb-2 min-w-24'}
                         value={typeof filter === 'string' ? filter : ''}
                         aria-label={m.table__filter({ name })}
                         placeholder={asI18n(name)}
@@ -356,10 +485,7 @@ export function DataTable<T>({
               <Fragment key={row.id}>
                 {heading && (
                   <TableRow data-group={heading.id}>
-                    <TableHead
-                      scope="rowgroup"
-                      colSpan={row.getVisibleCells().length + Number(!!selection)}
-                    >
+                    <TableHead scope="rowgroup" colSpan={row.getVisibleCells().length}>
                       <span className="font-semibold">
                         {groupLabel ? asI18n(groupLabel) : m.flow__unspecified()}
                       </span>
@@ -390,19 +516,27 @@ export function DataTable<T>({
                       : undefined
                   }
                 >
-                  {selection && (
-                    <TableCell>
-                      <Checkbox
-                        aria-label={selection.label(row.original)}
-                        disabled={selection.disabled}
-                        checked={row.getIsSelected()}
-                        onCheckedChange={(value) => row.toggleSelected(value === true)}
-                      />
-                    </TableCell>
-                  )}
                   {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id} data-column={cell.column.id}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    <TableCell
+                      key={cell.id}
+                      data-column={cell.column.id}
+                      data-pinned={cell.column.getIsPinned() || undefined}
+                      style={
+                        cell.column.getIsPinned()
+                          ? ({ '--pin-offset': pinOffset(cell.column) } as CSSProperties)
+                          : undefined
+                      }
+                    >
+                      {selection && cell.column.id === 'rowPicker' ? (
+                        <Checkbox
+                          aria-label={selection.label(row.original)}
+                          disabled={selection.disabled}
+                          checked={row.getIsSelected()}
+                          onCheckedChange={(value) => row.toggleSelected(value === true)}
+                        />
+                      ) : (
+                        flexRender(cell.column.columnDef.cell, cell.getContext())
+                      )}
                     </TableCell>
                   ))}
                 </TableRow>

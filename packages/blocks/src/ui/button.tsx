@@ -28,6 +28,10 @@ const buttonVariants = cva(
         icon: 'size-9',
         'icon-sm': 'size-8',
         step: 'h-auto justify-start py-2.5 px-0 text-start whitespace-normal',
+        column:
+          'h-8 max-w-full touch-pan-y cursor-grab gap-1 px-0 select-none active:cursor-grabbing',
+        resize:
+          'absolute inset-y-0 end-0 z-10 h-full w-2.5 touch-none cursor-col-resize rounded-none select-none after:h-1/2 after:w-px after:bg-input hover:after:bg-primary focus-visible:after:bg-primary data-[resizing]:after:bg-primary',
         cell: 'h-auto justify-start p-0 text-start whitespace-normal',
         inline: 'h-auto justify-start p-0 text-start whitespace-normal underline',
         tile: 'h-auto flex-col gap-2 py-6',

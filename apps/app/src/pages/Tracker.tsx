@@ -104,8 +104,8 @@ function Details({ job }: { job: Job }) {
   const edit = useChange()
   const [notes, set] = useState(job.notes)
   return (
-    <Disclosure className="min-w-32" label={m.flow__details()}>
-      <div className="mt-2 grid w-64 gap-2 whitespace-normal text-sm">
+    <Disclosure label={m.flow__details()}>
+      <div className="mt-2 grid min-w-0 gap-2 whitespace-normal text-sm">
         <ListingLink job={job} label={m.flow__listing()} />
         <Label>{m.flow__notes()}</Label>
         <Textarea
@@ -148,17 +148,21 @@ export function Tracker() {
     const cols: ColumnDef<Job>[] = [
       {
         id: 'selected',
+        size: 118,
+        minSize: 54,
         header: m.flow__prioritized(),
         accessorFn: (j) => j.selected,
         cell: ({ row }) => <Priority job={row.original} />,
       },
       {
         id: 'title',
+        size: 214,
+        minSize: 90,
         header: m.forms__tableJob(),
         accessorFn: (j) => j.title,
         cell: ({ row: { original: j } }) =>
           j.archived ? (
-            <Button asChild size="cell" variant="link" className="min-w-44 max-w-64">
+            <Button asChild size="cell" variant="link" className="max-w-full">
               <Link to="/app/resume" search={{ jobId: j.id }}>
                 {asI18n(j.title)}
               </Link>
@@ -171,12 +175,16 @@ export function Tracker() {
       },
       {
         id: 'company',
+        size: 143,
+        minSize: 80,
         header: m.forms__tableCompany(),
         accessorFn: (j) => j.company,
         cell: ({ row }) => <CompanyLink jobId={row.original.id} />,
       },
       {
         id: 'score',
+        size: 87,
+        minSize: 78,
         header: m.flow__score(),
         accessorFn: (j) => j.score,
         sortingFn: 'basic',
@@ -197,6 +205,8 @@ export function Tracker() {
       },
       {
         id: 'progress',
+        size: 130,
+        minSize: 94,
         header: m.flow__progress(),
         getGroupingValue: (j) => (started(j) ? m.flow__active() : m.flow__notStarted()),
         accessorFn: (j) => j.done + '/' + j.total,
@@ -228,20 +238,38 @@ export function Tracker() {
       },
       {
         id: 'status',
+        size: 133,
+        minSize: 112,
         header: m.flow__status(),
         accessorFn: (j) => j.status,
         cell: ({ row }) => <Status job={row.original} />,
       },
-      { id: 'location', header: m.flow__location(), accessorFn: (j) => j.location },
+      {
+        id: 'location',
+        size: 120,
+        minSize: 84,
+        header: m.flow__location(),
+        accessorFn: (j) => j.location,
+      },
       {
         id: 'source',
+        size: 159,
+        minSize: 111,
         header: m.flow__source(),
         accessorFn: (j) => j.source,
         cell: ({ row: { original: j } }) => <ListingLink job={j} />,
       },
-      { id: 'applied', header: m.flow__date(), accessorFn: (j) => j.applied },
+      {
+        id: 'applied',
+        size: 132,
+        minSize: 85,
+        header: m.flow__date(),
+        accessorFn: (j) => j.applied,
+      },
       {
         id: 'notes',
+        size: 128,
+        minSize: 112,
         header: m.flow__notes(),
         accessorFn: (j) => j.notes,
         cell: ({ row }) => <Details job={row.original} />,
@@ -258,7 +286,7 @@ export function Tracker() {
           return i === 9 || i === 17 ? (
             <ListingLink job={j} label={i === 17 ? j.id : m.flow__listing()} />
           ) : (
-            <div className="max-w-72 min-w-20 whitespace-normal">{asI18n(value)}</div>
+            <div className="whitespace-normal">{asI18n(value)}</div>
           )
         },
       })
@@ -392,6 +420,7 @@ export function Tracker() {
               </div>
               <DataTable
                 key={group}
+                adjustable
                 remember="opportunities"
                 unpaged
                 groupBy={groupBy === 'none' ? undefined : groupBy}
