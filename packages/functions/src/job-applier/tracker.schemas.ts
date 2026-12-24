@@ -70,7 +70,7 @@ export const FocusApplicationInput = z.object({ jobId: JobId })
 export const FocusApplicationResult = z.object({ focused: z.boolean() })
 export const TrackerActivity = z.object({
   jobId: JobId,
-  kind: z.enum(['review', 'generation', 'company']),
+  kind: z.enum(['review', 'generation', 'company', 'outreach']),
   document: z.string().optional(),
   state: z.enum(['queued', 'running', 'blocked']),
   step: z.string().optional(),

@@ -103,7 +103,7 @@ function useEntries(data?: TrackerData, current?: Job) {
       job,
       label,
       state: activity.state,
-      to: letter ? '/app/letters' : '/app/resume',
+      to: activity.kind === 'outreach' ? '/app/outreach' : letter ? '/app/letters' : '/app/resume',
       detail: (
         <div className="text-sm text-muted-foreground">
           {activity.step

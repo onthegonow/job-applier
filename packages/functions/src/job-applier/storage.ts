@@ -285,14 +285,18 @@ export function desktopLetter(draft: import('./pdf.js').PrintableLetter, preview
 }
 
 // Use the desktop installation first. A shell npm shim may be stale or missing.
-export function openCodex(root: string) {
+function codexCommand(root: string) {
   const bundled =
     '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
   const binary = process.env.JOB_APPLIER_CODEX_BIN || (existsSync(bundled) ? bundled : 'codex')
   const { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } = process.env
+  return { binary, options: { cwd: root, env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } } }
+}
+
+export function openCodex(root: string) {
+  const { binary, options } = codexCommand(root)
   return spawn(binary, ['app-server', '--listen', 'stdio://'], {
-    cwd: root,
-    env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME },
+    ...options,
     stdio: ['pipe', 'pipe', 'pipe'],
   })
 }
@@ -311,4 +315,20 @@ export async function focusApplicationTab(target: string) {
   } catch {
     return false
   }
+}
+
+// A cancelled or timed-out turn may already have killed the stdio connection.
+// Cleanup must never replay a browser action or mask its original result.
+export async function archiveCodexThread(root: string, threadId: string) {
+  const { binary, options } = codexCommand(root)
+  for (const delay of [0, 400, 1200]) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+    try {
+      await promisify(execFile)(binary, ['archive', threadId], { ...options, timeout: 5000 })
+      return
+    } catch {
+      // The app server can briefly hold the thread lock after shutting down.
+    }
+  }
+  process.emitWarning('Job Applier could not archive its background thread ' + threadId)
 }

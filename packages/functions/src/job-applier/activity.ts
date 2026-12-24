@@ -1,3 +1,4 @@
+import { queue } from './outreach.js'
 import type { SingletonServices } from '#pikku/function'
 import type { z } from 'zod'
 import { Subject } from './assessment.schemas.js'
@@ -17,6 +18,25 @@ export async function trackerActivity(
 ) {
   const activity: z.infer<typeof TrackerActivity>[] = []
   const ids = new Set(jobs.map((j) => j.id))
+  const q = queue()
+  for (const [jobId, b] of Object.entries(q.boards)) {
+    if (!ids.has(jobId)) continue
+    const pending = b.leads.filter((l) =>
+      ['queued', 'sending', 'blocked', 'uncertain'].includes(l.state),
+    )
+    if (b.search || q.run?.jobId === jobId || pending.length || b.error)
+      activity.push({
+        jobId,
+        kind: 'outreach',
+        state:
+          q.run?.jobId === jobId || pending.some((l) => l.state === 'sending')
+            ? 'running'
+            : b.search || pending.some((l) => l.state === 'queued')
+              ? 'queued'
+              : 'blocked',
+        step: pending.map((l) => l.name + ' · ' + l.state).join(', ') || undefined,
+      })
+  }
   const [reviews, companies, generating] = await Promise.all([
     db
       .selectFrom('jobApplierCodexRuns')

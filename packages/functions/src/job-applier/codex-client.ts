@@ -2,10 +2,24 @@ import { FieldIssue, FieldReport } from './codex.schemas.js'
 import { idleWarningMs, type Progress, type Report, type Issue } from './fill-progress.js'
 import { createInterface } from 'node:readline'
 import { z } from 'zod'
-import { openCodex } from './storage.js'
+import { archiveCodexThread, openCodex } from './storage.js'
 
 export class ActionError extends Error {}
+const checkpoint = z.object({
+  revision: z.string().uuid(),
+  account: z.string(),
+  profile: z.string(),
+  action: z.enum(['claim', 'sent']),
+  thread: z.string().optional(),
+})
+const outreachTool = {
+  type: 'function',
+  name: 'outreach_checkpoint',
+  description: 'Claim exact approved text just before sending or record visible confirmation.',
+  inputSchema: z.toJSONSchema(checkpoint),
+}
 export type Turn = {
+  checkpoint?: (args: z.infer<typeof checkpoint>) => Promise<unknown>
   root: string
   name: string
   threadId?: string
@@ -117,6 +131,7 @@ export async function codexTurn(input: Turn) {
   child.stderr.resume()
   const lines = createInterface({ input: child.stdout })
   const iterator = lines[Symbol.asyncIterator]()
+  let ownedThread: string | undefined
   let id = 0,
     stopped = false,
     authorized = false
@@ -155,6 +170,18 @@ export async function codexTurn(input: Turn) {
       const msg = await next()
       if (msg.method && msg.id != null) throw new ActionError('permission')
       if (msg.id !== id) continue
+      // Only reopen a saved per-job thread when Codex explicitly reports it archived.
+      if (
+        method === 'thread/resume' &&
+        !ownedThread &&
+        input.threadId &&
+        /session .* is archived/i.test(msg.error?.message ?? '')
+      ) {
+        const threadId = z.string().uuid().parse(input.threadId)
+        await request('thread/unarchive', { threadId })
+        ownedThread = threadId
+        return request(method, params, retry)
+      }
       // A just-finished local writer can take a moment to release the thread.
       // Retry the attach only, never replay a turn or take over an active writer.
       if (
@@ -179,7 +206,13 @@ export async function codexTurn(input: Turn) {
       cwd: input.root,
       sandbox: 'read-only',
       approvalPolicy: input.verifyBrowserTask ? 'on-request' : 'never',
-      developerInstructions: instructions,
+      developerInstructions: input.checkpoint
+        ? instructions
+            .replace('send, connect,', '')
+            .concat(
+              ' Only send or connect once per successful outreach_checkpoint claim with its exact recipient, channel and text.',
+            )
+        : instructions,
       config: {
         'features.shell_tool': false,
         'features.multi_agent': false,
@@ -188,9 +221,13 @@ export async function codexTurn(input: Turn) {
     }
     const result = input.threadId
       ? await request('thread/resume', { ...options, threadId: input.threadId, excludeTurns: true })
-      : await request('thread/start', { ...options, dynamicTools: [tool, reportTool] })
+      : await request('thread/start', {
+          ...options,
+          dynamicTools: input.checkpoint ? [outreachTool] : [tool, reportTool],
+        })
     const threadId = z.string().uuid().parse(result.thread.id)
     if (input.threadId && input.threadId !== threadId) throw new ActionError('connection')
+    ownedThread = threadId
     await input.ready(threadId)
     const { turn } = await request('turn/start', {
       threadId,
@@ -247,7 +284,9 @@ export async function codexTurn(input: Turn) {
         )
           throw new ActionError('permission')
         let answers: unknown
-        if (params.tool === 'approved_form_answers' && input.approveFill && !authorized) {
+        if (params.tool === 'outreach_checkpoint' && input.checkpoint) {
+          answers = await input.checkpoint(checkpoint.parse(params.arguments))
+        } else if (params.tool === 'approved_form_answers' && input.approveFill && !authorized) {
           answers = await input.approveFill(z.string().url().parse(params.arguments.url))
           authorized = true
         } else if (params.tool === 'report_form_field' && input.reportField && authorized) {
@@ -316,5 +355,6 @@ export async function codexTurn(input: Turn) {
         child.stdin.end()
       })
     }
+    if (ownedThread) await archiveCodexThread(input.root, ownedThread)
   }
 }
