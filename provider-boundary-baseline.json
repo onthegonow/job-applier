@@ -20,8 +20,6 @@
   "packages/functions/src/job-applier/google-sheets.ts": 1,
   "packages/functions/src/job-applier/inbox.ts": 4,
   "packages/functions/src/job-applier/mail-agent.ts": 5,
-  "packages/functions/src/job-applier/outreach-run.ts": 2,
-  "packages/functions/src/job-applier/outreach-search.ts": 3,
   "packages/functions/src/job-applier/requirements.ts": 1,
   "packages/functions/src/job-applier/storage.ts": 7,
   "packages/functions/src/job-applier/submission.ts": 1,

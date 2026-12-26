@@ -1,10 +1,19 @@
-// Ends the app while a message is being sent, and starts it again on the same data. A stand-in
-// assistant records every press of Send. `kill-restart.test.ts` does this once to the real server.
+// Outreach with both kinds of assistant: one that finishes inside the step that asks it, and one
+// that collects its task and calls the app while it works. The app and the worker are stopped at
+// every moment of a send. Whatever happens, a message is sent at most once.
+// `kill-restart.test.ts` kills the real server once.
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sql } from 'kysely'
+import { z } from 'zod'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
+import type { Provider, TaskError, TaskRequest } from '../../src/providers/contract.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
+import { storedTask } from '../../src/providers/stored-task.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
+import { answerStep, type StepCall } from '../../src/providers/task-steps.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 
 const account = 'https://www.linkedin.com/in/synthetic-me/'
@@ -19,67 +28,123 @@ const lead = (name: string, state = 'draft') => ({
   state,
   revision: crypto.randomUUID(),
 })
+const moments = ['opened', 'claimed', 'verified', 'sent'] as const
+type Moment = (typeof moments)[number]
+type Request = TaskRequest<unknown>
+type Call = (call: StepCall) => Promise<unknown>
+const Reply = z.object({ text: z.string().optional(), sendAllowed: z.boolean().optional() })
+const messages = Object.fromEntries(
+  ['timeout', 'cancelled', 'invalid_output', 'interrupted', 'unknown_outcome'].map((c) => [c, c]),
+) as Record<TaskError['code'], string>
 
-// `mode` names the moment the assistant stops answering. Files are its only output.
-const assistant = `const fs=require('node:fs')
-if(process.argv[2]==='archive')process.exit(0)
-const mode=fs.readFileSync('mode','utf8')
-const log=(name,line)=>fs.appendFileSync(name,line+'\\n')
-fs.appendFileSync('pids.log',process.pid+'\\n')
-const thread={id:'00000000-0000-4000-8000-0000000000aa'},turn={id:'t',status:'completed'}
-const emit=m=>console.log(JSON.stringify(m))
-const waiting=new Map();let call=1000
-const checkpoint=args=>new Promise(done=>{
- waiting.set(++call,done)
- emit({id:call,method:'item/tool/call',params:{threadId:thread.id,turnId:turn.id,tool:'outreach_checkpoint',arguments:args}})
-})
-const stop=at=>{if(mode===at){log('stopped',at);return new Promise(()=>{})}}
-const finish=text=>{
- emit({method:'item/completed',params:{threadId:thread.id,turnId:turn.id,item:{type:'agentMessage',text}}})
- emit({method:'turn/completed',params:{threadId:thread.id,turn}})
+/** What a careful worker does with one message. `pause` is called as each moment is reached. */
+async function send(
+  prompt: string,
+  step: Call,
+  sends: string[],
+  pause: (at: Moment) => Promise<void> = async () => {},
+) {
+  const [target] = JSON.parse(prompt.slice(prompt.lastIndexOf('Targets ') + 8))
+  const { revision, id: profile } = target
+  const call = async (action: string, more: object) =>
+    Reply.parse(
+      await step({
+        name: 'outreach_checkpoint',
+        input: {
+          revision,
+          profile,
+          account: target.account,
+          entry: 'first-degree-chat',
+          relationship: 'first',
+          action,
+          ...more,
+        },
+      }),
+    )
+  await pause('opened')
+  const { text } = await call('claim', { surface: 'direct-chat' })
+  if (!text) return
+  await pause('claimed')
+  const seen = await call('verify', { surface: 'direct-chat', observedText: text })
+  if (!seen.sendAllowed) return
+  await pause('verified')
+  sends.push(profile + ' ' + text)
+  await pause('sent')
+  await call('sent', { surface: 'sent-chat' })
 }
-async function send(prompt){
- const [target]=JSON.parse(prompt.slice(prompt.lastIndexOf('Targets ')+8))
- const base={revision:target.revision,profile:target.id,account:target.account,entry:'first-degree-chat',relationship:'first'}
- log('turns',target.id)
- await stop('opened')
- const claim=await checkpoint({...base,action:'claim',surface:'direct-chat'})
- await stop('claimed')
- if(!claim.text)return finish('{}')
- const ok=await checkpoint({...base,action:'verify',surface:'direct-chat',observedText:claim.text})
- await stop('verified')
- if(!ok.sendAllowed)return finish('{}')
- log('sends',target.id+' '+claim.text)
- await stop('sent')
- await checkpoint({...base,action:'sent',surface:'sent-chat'})
- finish('{}')
-}
-require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
- const {id,method,params,result}=JSON.parse(line)
- if(!method){const done=waiting.get(id);if(done)done(JSON.parse(result.contentItems[0].text));return}
- if(!id)return
- emit({id,result:{thread,turn}})
- if(method!=='turn/start')return
- const prompt=params.input[0].text
- if(prompt.includes('Only process supplied recipients'))return void send(prompt)
- log('searches',mode)
- finish(mode==='badsearch'?'not json':JSON.stringify({account:'${account}',leads:[]}))
-})
-`
 
-async function app(t: TestContext, boards: object, mode = 'normal') {
-  const host = await localApp(t, { synthetic: true, assistant })
+async function app(t: TestContext, boards: object) {
+  // The stand-in program is never asked anything. It only makes an assistant look installed.
+  const host = await localApp(t, { synthetic: true, assistant: 'process.exit(0)' })
   const { root, db } = host
   writeFileSync(join(root, 'local/outreach/queue.json'), JSON.stringify({ boards, deadline: 1 }))
   // Outreach only goes to applications that were submitted.
   await sql`update job_applier_applications
     set data_json=json_set(data_json,'$.applied','2026-01-01','$.status','Applied')`.execute(db)
-  const setMode = (next: string) => writeFileSync(join(root, 'mode'), next)
-  setMode(mode)
-  await host.start()
+  const queue = taskQueue(db)
+  const asked: Request[] = []
+  const use = (start: (request: Request) => Promise<void>) => {
+    const provider: Provider = {
+      id: 'stand-in',
+      ...storedTask(queue, 'stand-in', messages),
+      status: () => Promise.reject(new Error('Not asked')),
+      start: async (request) => {
+        asked.push(request)
+        await start(request)
+      },
+    }
+    setProviderForTests(provider)
+  }
+  t.after(() => setProviderForTests(null))
+  const stored = ({ taskId, runId, capability: kind, deadlineMs }: Request) => ({
+    taskId,
+    runId,
+    kind,
+    deadlineMs,
+    provider: 'stand-in',
+  })
+  const services = { kysely: db, catalogSheets: localSheetStore(db) }
   return {
     ...host,
-    setMode,
+    asked,
+    queue,
+    /** An assistant whose whole turn happens inside the step. */
+    finishes: (work: (request: Request) => Promise<string>) =>
+      use(async (request) =>
+        queue.store(stored(request), Date.now(), { answer: await work(request) }),
+      ),
+    /** An assistant that collects its tasks later. */
+    collects: () =>
+      use((request) =>
+        queue.offer({
+          ...stored(request),
+          prompt: request.prompt,
+          schema: z.toJSONSchema(request.schema, { io: 'input', unrepresentable: 'any' }),
+        }),
+      ),
+    /** A collected task as its worker has it: each call is a request of its own. */
+    async claim() {
+      const [{ taskId }] = await until('a task', async () => {
+        const waiting = await queue.waiting()
+        return waiting.length > 0 && waiting
+      })
+      const claim = await queue.claim(taskId, 'worker')
+      assert.ok(claim)
+      const { steps } = asked.find((request) => request.taskId === taskId)!
+      // Only what can be saved survives between two calls.
+      const saved = steps && JSON.stringify(steps.context)
+      return {
+        prompt: claim.prompt,
+        step: (call: StepCall) =>
+          answerStep(services, { handler: 'outreach', context: JSON.parse(saved!) }, call),
+        submit: (answer: object) => queue.submit(taskId, claim.claimToken, JSON.stringify(answer)),
+        /** A single-claim task whose worker is gone ends like this. */
+        lose: () =>
+          queue.store(stored(asked.find((r) => r.taskId === taskId)!), Date.now(), {
+            error: { code: 'unknown_outcome', message: 'Lost.', effects: 'possible' },
+          }),
+      }
+    },
     /** Runs the five-minute schedule now. */
     check: () => host.schedule('monitorOutreach'),
     /** The 15 seconds in which an approval can still be cancelled have passed. */
@@ -92,6 +157,7 @@ async function app(t: TestContext, boards: object, mode = 'normal') {
         .where('workflow', '=', 'linkedinOutreach')
         .orderBy('createdAt')
         .execute(),
+    settled: async () => (await host.runs.listRuns({ status: 'running' })).length === 0,
     state: async (name: string) =>
       (
         await db
@@ -103,6 +169,14 @@ async function app(t: TestContext, boards: object, mode = 'normal') {
     browser: async () =>
       (await db.selectFrom('jobApplierOutreachState').select('browserRun').executeTakeFirst())
         ?.browserRun,
+    failures: async () =>
+      (
+        await db
+          .selectFrom('jobApplierEvents')
+          .select('eventKey')
+          .where('kind', '=', 'outreachFailure')
+          .execute()
+      ).length,
     outreach: (body: object) => host.post('/editor/outreach', body),
   }
 }
@@ -113,91 +187,241 @@ const approval = (jobId: string, l: ReturnType<typeof lead>) => ({
   revision: l.revision,
   text: l.text,
 })
+const never = () => new Promise<never>(() => {})
 
-for (const [moment, sends, ends] of [
-  ['opened', 0, 'blocked'],
-  ['claimed', 0, 'uncertain'],
-  ['verified', 0, 'uncertain'],
-  ['sent', 1, 'uncertain'],
-] as const)
-  void test(`killed once the message is ${moment}: never sent again`, async (t) => {
+for (const moment of moments) {
+  const ends = moment === 'opened' ? 'blocked' : 'uncertain'
+
+  void test(`killed inside the step once the message is ${moment}: never sent again`, async (t) => {
     const a = lead('alex')
-    const host = await app(t, { '42': { account, leads: [a] } }, moment)
+    const host = await app(t, { '42': { account, leads: [a] } })
+    const sends: string[] = []
+    let stopped = false
+    host.finishes(async (request) => {
+      await send(request.prompt, request.steps!.answer, sends, async (at) => {
+        if (at !== moment) return
+        stopped = true
+        await never()
+      })
+      return '{}'
+    })
+    await host.start()
     await host.outreach(approval('42', a))
     await host.windowPassed()
-    await until('stop at ' + moment, () => host.log('stopped').length)
+    await until('stop at ' + moment, () => stopped)
     assert.equal(await host.state('alex'), moment === 'opened' ? 'queued' : 'sending')
     await host.kill()
-    host.setMode('normal')
     await host.start()
-    await until('the lost run', async () => (await host.runs())[0].status === 'failed')
-    const step = await host.db
-      .selectFrom('workflowStep')
-      .select('status')
-      .where('stepName', 'like', 'Send approved%')
-      .executeTakeFirst()
-    assert.equal(step?.status, 'failed')
     // Pikku fails the run without reaching the workflow's catch. The next check settles it.
-    const settled = async () =>
-      (await host.runs()).every((run) => run.status !== 'running') && !(await host.browser())
+    await until('the lost run', async () => (await host.runs())[0].status === 'failed')
     await host.check()
-    await until('the check', async () => (await host.runs()).length === 2 && settled())
+    await until('the check', async () => (await host.runs()).length === 2 && host.settled())
     assert.equal(await host.state('alex'), ends)
     // A second restart and check still find nothing to repeat.
     await host.kill()
     await host.start()
     await host.check()
-    await until('the second check', settled)
-    assert.equal(host.log('turns').length, 1)
-    assert.equal(host.log('sends').length, sends)
+    await until('the second check', host.settled)
+    assert.equal(host.asked.length, 1)
+    assert.equal(sends.length, moment === 'sent' ? 1 : 0)
     assert.equal(await host.state('alex'), ends)
-    if (ends === 'uncertain') {
-      const view = await host.outreach({ jobId: '42', action: 'read' })
-      assert.equal(view.leads[0].state, 'uncertain')
-    }
+    assert.equal(await host.browser(), null)
+  })
+
+  void test(`a worker that is lost once the message is ${moment}: never sent again`, async (t) => {
+    const a = lead('alex')
+    const host = await app(t, { '42': { account, leads: [a] } })
+    host.collects()
+    await host.start()
+    await host.outreach(approval('42', a))
+    await host.windowPassed()
+    const worker = await host.claim()
+    const sends: string[] = []
+    await new Promise<void>((reached) => {
+      void send(worker.prompt, worker.step, sends, async (at) => {
+        if (at !== moment) return
+        reached()
+        await never()
+      })
+    })
+    await worker.lose()
+    await until('the end', async () => (await host.runs())[0].status === 'failed')
+    assert.equal(await host.state('alex'), ends)
+    assert.equal(await host.failures(), 1)
+    assert.equal(await host.browser(), null)
+    await host.check()
+    await until('the check', host.settled)
+    assert.equal(host.asked.length, 1)
+    assert.equal(await host.state('alex'), ends)
+  })
+}
+
+void test('a worker goes on through a restart between every two calls, and sends once', async (t) => {
+  const a = lead('alex')
+  const host = await app(t, { '42': { account, leads: [a] } })
+  host.collects()
+  await host.start()
+  await host.outreach(approval('42', a))
+  await host.windowPassed()
+  const worker = await host.claim()
+  assert.doesNotMatch(JSON.stringify(host.asked[0].steps!.context), /Hello|Example/)
+  assert.equal(host.asked[0].capability, 'browser.act')
+  const sends: string[] = []
+  await send(worker.prompt, worker.step, sends, async () => {
+    await host.kill()
+    await host.start()
+  })
+  assert.equal((await worker.submit({})).result, 'accepted')
+  await until('the end', host.settled)
+  assert.deepEqual(sends, [person('alex') + ' Hello alex'])
+  assert.equal(await host.state('alex'), 'sent')
+  assert.deepEqual(
+    (await host.runs()).map((run) => run.status),
+    ['completed'],
+  )
+  assert.equal(host.asked.length, 1)
+  // The text the worker had to type is nowhere in the run's history.
+  const history = await sql`select data,result from workflow_step`.execute(host.db)
+  assert.doesNotMatch(JSON.stringify(history.rows), /Hello alex/)
+})
+
+void test('a message taken back while its task waits is never released', async (t) => {
+  const a = lead('alex')
+  const host = await app(t, { '42': { account, leads: [a] } })
+  host.collects()
+  await host.start()
+  const view = await host.outreach(approval('42', a))
+  await host.windowPassed()
+  const worker = await host.claim()
+  const { revision } = view.leads[0]
+  await host.outreach({ jobId: '42', action: 'cancel', id: a.id, revision })
+  const sends: string[] = []
+  await send(worker.prompt, worker.step, sends)
+  await worker.submit({})
+  await until('the end', host.settled)
+  assert.deepEqual([sends, await host.state('alex')], [[], 'draft'])
+})
+
+void test('a worker gets no text once its run is over or its message was already released', async (t) => {
+  const a = lead('alex')
+  const host = await app(t, { '42': { account, leads: [a] } })
+  host.collects()
+  await host.start()
+  await host.outreach(approval('42', a))
+  await host.windowPassed()
+  const worker = await host.claim()
+  const sends: string[] = []
+  // This run is asked about in the database only, so its status can be changed there.
+  await host.crash()
+  await host.db.updateTable('workflowRuns').set({ status: 'cancelled' }).execute()
+  await send(worker.prompt, worker.step, sends)
+  assert.equal(await host.state('alex'), 'queued')
+  await host.db.updateTable('workflowRuns').set({ status: 'running' }).execute()
+  const stop = { stop: true }
+  assert.deepEqual(await worker.step({ name: 'outreach_checkpoint', input: {} }), stop)
+  assert.deepEqual(await worker.step({ name: 'another_tool', input: {} }), stop)
+  await send(worker.prompt, worker.step, sends)
+  await send(worker.prompt, worker.step, sends)
+  assert.equal(sends.length, 1)
+})
+
+for (const [answer, reason] of [
+  [{ blocked: 'browser' }, 'LinkedIn outreach did not finish. Check Step 4 before retrying.'],
+  [{}, undefined],
+] as const)
+  void test(`a worker that answers ${JSON.stringify(answer)} without sending leaves it blocked`, async (t) => {
+    const a = lead('alex')
+    const host = await app(t, { '42': { account, leads: [a] } })
+    host.collects()
+    await host.start()
+    await host.outreach(approval('42', a))
+    await host.windowPassed()
+    await (await host.claim()).submit(answer)
+    await until('the end', host.settled)
+    assert.equal(await host.state('alex'), 'blocked')
+    const event = await host.db
+      .selectFrom('jobApplierEvents')
+      .select('summary')
+      .where('kind', '=', 'outreachFailure')
+      .executeTakeFirst()
+    assert.equal(event?.summary, reason)
   })
 
 void test('two approvals share one browser session and each is sent once', async (t) => {
   const a = lead('alex')
   const b = lead('blake')
-  const host = await app(t, {
-    '42': { account, leads: [a] },
-    '43': { account, leads: [b] },
+  const host = await app(t, { '42': { account, leads: [a] }, '43': { account, leads: [b] } })
+  const sends: string[] = []
+  let busy = 0
+  host.finishes(async (request) => {
+    assert.equal(++busy, 1)
+    await send(request.prompt, request.steps!.answer, sends)
+    busy--
+    return '{}'
   })
+  await host.start()
   await Promise.all([host.outreach(approval('42', a)), host.outreach(approval('43', b))])
-  assert.deepEqual(host.log('turns'), [])
+  assert.equal(host.asked.length, 0)
   await host.windowPassed()
   await until('both runs', async () => {
     const all = await host.runs()
     return all.length === 2 && all.every((run) => run.status === 'completed')
   })
-  assert.deepEqual(host.log('sends').sort(), [
-    person('alex') + ' Hello alex',
-    person('blake') + ' Hello blake',
-  ])
+  assert.deepEqual(sends.sort(), [person('alex') + ' Hello alex', person('blake') + ' Hello blake'])
   assert.deepEqual([await host.state('alex'), await host.state('blake')], ['sent', 'sent'])
   assert.equal(await host.browser(), null)
 })
 
-void test('a failed search shows as failed', async (t) => {
-  const host = await app(t, { '42': { account, leads: [lead('alex')] } }, 'badsearch')
+const found = {
+  account,
+  leads: [
+    {
+      id: person('casey'),
+      name: 'Casey',
+      role: 'Recruiter',
+      mutuals: null,
+      connection: 'none',
+      text: 'Hi Casey',
+    },
+  ],
+}
+for (const shape of ['finishes', 'collects'] as const)
+  void test(`people are found by an assistant that ${shape} its task, without photos`, async (t) => {
+    const host = await app(t, { '42': { account, leads: [] } })
+    if (shape === 'finishes') host.finishes(async () => JSON.stringify(found))
+    else host.collects()
+    await host.start()
+    await host.outreach({ jobId: '42', action: 'find' })
+    if (shape === 'collects') {
+      const worker = await host.claim()
+      const view = await host.outreach({ jobId: '42', action: 'read' })
+      assert.equal(view.busy, true)
+      assert.equal((await worker.submit(found)).result, 'accepted')
+    }
+    await until('the end', host.settled)
+    const view = await host.outreach({ jobId: '42', action: 'read' })
+    assert.deepEqual([view.busy, view.leads.length, view.leads[0].name], [false, 1, 'Casey'])
+    assert.equal(host.asked[0].capability, 'browser.read')
+    assert.doesNotMatch(host.asked[0].prompt, /cua|pageAssets|Brave|codex|claude|chatgpt/i)
+    const { answer } = (await host.queue.read(host.asked[0].taskId))!
+    assert.equal(answer, null)
+  })
+
+void test('a failed search shows as failed and leaves no text behind', async (t) => {
+  const host = await app(t, { '42': { account, leads: [lead('alex')] } })
+  host.finishes(async () => '{"nothing":"usable"}')
+  await host.start()
   assert.equal((await host.outreach({ jobId: '42', action: 'find' })).busy, true)
   await until('the failure', async () => (await host.runs())[0]?.status === 'failed')
   const view = (await host.outreach({ jobId: '42', action: 'read' })) as object
   assert.deepEqual({ ...view, leads: 0 }, { ...view, leads: 0, busy: false, error: 'response' })
-  const failures = await host.db
-    .selectFrom('jobApplierEvents')
-    .select('eventKey')
-    .where('kind', '=', 'outreachFailure')
-    .execute()
-  assert.equal(failures.length, 1)
+  assert.equal(await host.failures(), 1)
   assert.equal(await host.browser(), null)
+  assert.equal((await host.queue.read(host.asked[0].taskId))?.answer, null)
 })
 
-void test('a run from before the update finishes and its approval is sent once', async (t) => {
-  const host = await app(t, { '42': { account, leads: [lead('alex', 'queued')] } })
-  await host.kill()
-  // The graph the previous version saved for an approval.
+/** A run that an earlier version saved, about to do its one remaining step. */
+async function oldRun(host: Awaited<ReturnType<typeof app>>, rpcName: string, input?: object) {
   const graph = {
     name: 'linkedinOutreach',
     pikkuFuncId: 'linkedinOutreach',
@@ -207,9 +431,9 @@ void test('a run from before the update finishes and its approval is sent once',
     nodes: {
       step: {
         nodeId: 'step',
-        stepName: 'Verify recipients and process pending work',
-        rpcName: 'runOutreachBatch',
-        inputExpr: ['data'],
+        stepName: 'The step of an earlier version',
+        rpcName,
+        inputExpr: input ? ['obj', ...Object.entries(input)] : ['data'],
         options: { retries: 0 },
       },
     },
@@ -218,10 +442,65 @@ void test('a run from before the update finishes and its approval is sent once',
     values('linkedinOutreach','before',${JSON.stringify(graph)},'dsl')`.execute(host.db)
   await sql`insert into workflow_runs(workflow_run_id,workflow,status,input,graph_hash,wire,updated_at)
     values('old','linkedinOutreach','running','{"mode":"send"}','before','{}',1)`.execute(host.db)
-  await host.start()
-  await until('the message', async () => (await host.state('alex')) === 'sent')
-  assert.deepEqual(host.log('sends'), [person('alex') + ' Hello alex'])
-  await until('the old run', async () =>
+}
+const oldRunDone = (host: Awaited<ReturnType<typeof app>>) =>
+  until('the old run', async () =>
     (await host.runs()).some((r) => r.workflowRunId === 'old' && r.status === 'completed'),
   )
+
+void test('a run from before outreach had steps finishes and its approval is sent once', async (t) => {
+  const host = await app(t, { '42': { account, leads: [lead('alex', 'queued')] } })
+  const sends: string[] = []
+  host.finishes(async (request) => {
+    await send(request.prompt, request.steps!.answer, sends)
+    return '{}'
+  })
+  await oldRun(host, 'runOutreachBatch')
+  await host.start()
+  await until('the message', async () => (await host.state('alex')) === 'sent')
+  assert.deepEqual(sends, [person('alex') + ' Hello alex'])
+  await oldRunDone(host)
+})
+
+void test('a send saved before the update goes to the next run and is sent once', async (t) => {
+  const a = lead('alex', 'queued')
+  const host = await app(t, { '42': { account, checked: Date.now(), leads: [a] } })
+  host.collects()
+  await host.start()
+  await host.outreach({ jobId: '42', action: 'read' })
+  await host.kill()
+  await host.db.updateTable('jobApplierOutreachLeads').set({ runId: 'old' }).execute()
+  const message = { runId: 'old', jobId: '42', id: a.id, revision: a.revision }
+  await oldRun(host, 'sendOutreachMessage', message)
+  await host.start()
+  await oldRunDone(host)
+  assert.deepEqual([host.asked.length, await host.state('alex')], [0, 'queued'])
+  await host.check()
+  const worker = await host.claim()
+  const sends: string[] = []
+  await send(worker.prompt, worker.step, sends)
+  await worker.submit({})
+  await until('the end', host.settled)
+  assert.deepEqual([sends.length, await host.state('alex')], [1, 'sent'])
+})
+
+void test('a search saved before the update is done by the next run', async (t) => {
+  const host = await app(t, { '42': { account, leads: [] } })
+  host.finishes(async () => JSON.stringify(found))
+  await host.start()
+  await host.outreach({ jobId: '42', action: 'read' })
+  await host.kill()
+  await host.db
+    .updateTable('jobApplierOutreachBoards')
+    .set({ search: 'find', searchRun: 'old' })
+    .execute()
+  await oldRun(host, 'searchOutreachLeads', { runId: 'old', jobId: '42', search: 'find' })
+  await host.start()
+  await oldRunDone(host)
+  assert.equal(host.asked.length, 0)
+  await host.check()
+  await until('the end', host.settled)
+  assert.match(host.asked[0].prompt, /Find 2–5 relevant current employees/)
+  const view = await host.outreach({ jobId: '42', action: 'read' })
+  assert.deepEqual([view.busy, view.leads.length], [false, 1])
 })

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
+import { StartedTextTask } from '../functions/assistant/text-task.schemas.js'
 export const invitationLimit = 300
 export const OutreachInput = z.object({
   jobId: JobId,
@@ -51,13 +52,39 @@ export const OutreachReady = z.object({ ready: z.boolean() })
 export const OutreachMessage = z.object({ jobId: JobId, id: z.string(), revision: z.string() })
 export const OutreachChosen = z.object({ messages: z.array(OutreachMessage) })
 export const OutreachMessages = OutreachRun.extend(OutreachChosen.shape)
-export const OutreachSend = OutreachRun.extend(OutreachMessage.shape)
+/**
+ * Set by a workflow that waits for the assistant's answer. Runs saved before outreach did that
+ * leave it out, so their work goes to the next run.
+ */
+const waits = z.literal(true).optional()
+const task = StartedTextTask.nullable()
+export const OutreachSend = OutreachRun.extend(OutreachMessage.shape).extend({ waits })
+/** No task means there is nothing to wait for. */
+export const OutreachSending = z.object({ state: OutreachLead.shape.state, task })
+export const OutreachSendAnswer = OutreachRun.extend(OutreachMessage.shape).extend({
+  task: StartedTextTask,
+})
 export const OutreachSent = z.object({ state: OutreachLead.shape.state })
 export const OutreachSearch = OutreachRun.extend({
   jobId: JobId,
   search: z.enum(['find', 'monitor']),
+  waits,
 })
+export const OutreachSearching = z.object({ checked: z.boolean(), task })
+export const OutreachSearchAnswer = OutreachRun.extend({ jobId: JobId, task: StartedTextTask })
 export const OutreachSearched = z.object({ checked: z.boolean() })
 export const OutreachDue = z.object({ jobIds: z.array(JobId) })
 export const OutreachFailure = OutreachRun.extend({ reason: z.string() })
+/** What the worker reports before it types, before it sends and once the message is out. */
+export const OutreachCheckpoint = z.object({
+  revision: z.string().uuid(),
+  account: z.string(),
+  profile: z.string(),
+  action: z.enum(['claim', 'verify', 'sent']),
+  observedText: z.string().optional(),
+  entry: z.enum(['more-connect', 'header-connect', 'first-degree-chat']),
+  relationship: z.enum(['first', 'second', 'third', 'pending', 'unknown']),
+  surface: z.enum(['invitation-note', 'direct-chat', 'pending-invitation', 'sent-chat', 'other']),
+  thread: z.string().optional(),
+})
 export const OutreachResult = z.object({ processed: z.boolean() })
