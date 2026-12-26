@@ -148,7 +148,11 @@ void test('an interview updates only the matched application and preserves its o
   const data = await attribute(db, { ...win, events: [event] })
   await commitMail(db, data)
   const rows = await db.selectFrom('jobApplierApplications').selectAll().orderBy('jobId').execute()
-  assert.deepEqual(JSON.parse(rows[0].dataJson), { ...state, status: 'Interviewing' })
+  assert.deepEqual(JSON.parse(rows[0].dataJson), {
+    ...state,
+    status: 'Interview Requested',
+    statusSetAt: Date.parse(event.receivedAt),
+  })
   assert.equal(rows[1].version, 1)
 })
 

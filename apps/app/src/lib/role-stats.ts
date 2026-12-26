@@ -1,3 +1,4 @@
+import { interviewing } from '../../../../packages/functions/src/job-applier/application-status'
 import type { Job } from './tracker'
 
 type Listing = Pick<
@@ -111,6 +112,12 @@ function postingDate(entered: string, age: string) {
   return captured - Number(match[1]) * days * day
 }
 
+// Older rows also hold a plain "Interview", and any capitalisation.
+const lower = (statuses: readonly string[]) => new Set(statuses.map((s) => s.toLowerCase()))
+const replies = lower([...interviewing, 'Interview', 'Rejected'])
+// A recruiter can write first, so an interview stage alone does not show an application was sent.
+const reached = lower(['Applied', 'Offer', 'Negotiating', 'Rejected', 'Interviewing', 'Interview'])
+
 export function classify(job: Listing) {
   const { cells, status } = job
   // The tracker projection keeps these source fields in its original column order.
@@ -118,8 +125,8 @@ export function classify(job: Listing) {
   const entered = cells[13] ?? ''
   const lastResponse = cells[20] ?? ''
   const response = cells[21] ?? ''
-  const outcome = /^(interviewing|interview|offer|rejected)$/i.test(status)
-  const applied = !!job.applied.trim() || /^applied$/i.test(status) || outcome
+  const outcome = replies.has(status.toLowerCase())
+  const applied = !!job.applied.trim() || reached.has(status.toLowerCase())
   const replied =
     outcome ||
     !!lastResponse.trim() ||

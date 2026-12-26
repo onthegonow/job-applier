@@ -22,6 +22,7 @@ export const FillVerification = z.object({
 export const JobState = z.object({
   completed: z.array(Step),
   status: z.string().max(120),
+  statusSetAt: z.number().int().optional(),
   applied: z.string().max(100),
   submittedAt: z.string().optional(),
   selected: z.boolean(),
@@ -99,6 +100,7 @@ export const TrackerChange = z.object({
   verification: FillVerification.optional(),
   patch: JobState.omit({
     hiddenFromTracker: true,
+    statusSetAt: true,
     submittedAt: true,
     requests: true,
     lastAction: true,

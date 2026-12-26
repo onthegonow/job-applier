@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { Store } from './codex-queue.js'
 import { jobApplierPaths, readJson, digest, applicationFolder } from './storage.js'
 import { queue } from './outreach.js'
+import { interviewing, statusFromMail } from './application-status.js'
 import { JobState } from './tracker.schemas.js'
 import type { MailEvent, InboxBatch, AttributedBatch, FeedInput } from './inbox.schemas.js'
 const defaultHours = 8
@@ -152,7 +153,7 @@ export async function attribute(db: Store, b: z.infer<typeof InboxBatch>) {
         state.applied ||
         state.completed.length ||
         state.requests.length ||
-        ['Applied', 'Interviewing'].includes(state.status)
+        ['Applied', ...interviewing].includes(state.status)
       )
     )
       continue
@@ -328,12 +329,7 @@ export async function commitMail(db: Store, b: z.infer<typeof AttributedBatch>) 
         .where('jobId', '=', e.jobId)
         .executeTakeFirstOrThrow()
       const state = JobState.parse(JSON.parse(app.dataJson))
-      if (
-        !state.applied ||
-        state.hiddenFromTracker ||
-        !['Applied', 'Interviewing'].includes(state.status)
-      )
-        continue
+      if (!state.applied || state.hiddenFromTracker) continue
       const newer = await tx
         .selectFrom(events)
         .select('sequence')
@@ -342,8 +338,12 @@ export async function commitMail(db: Store, b: z.infer<typeof AttributedBatch>) 
         .where('kind', 'in', ['interview', 'offer', 'rejection'])
         .executeTakeFirst()
       if (newer) continue
-      state.status =
-        e.kind === 'interview' ? 'Interviewing' : e.kind === 'offer' ? 'Offer' : 'Rejected'
+      const kind =
+        e.kind === 'interview' ? 'interview_requested' : e.kind === 'offer' ? 'offer' : 'rejection'
+      const status = statusFromMail(state, { kind, at: occurredAt })
+      if (!status) continue
+      state.status = status
+      state.statusSetAt = occurredAt
       await tx
         .updateTable('jobApplierApplications')
         .set({ dataJson: JSON.stringify(state), version: app.version + 1 })
