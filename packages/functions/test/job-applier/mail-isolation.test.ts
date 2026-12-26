@@ -31,11 +31,13 @@ const answer = JSON.stringify({
   events: [{ index: 0, kind: 'receipt', summary: 'Synthetic update' }],
 })
 
+// Read once: a test that starts two stand-ins must not restore the first one's path.
+const original = process.env.JOB_APPLIER_CODEX_BIN
+
 /** A stand-in app-server. It records every request and never starts a real turn. */
 function standIn(t: TestContext, behaviour: Behaviour = {}) {
   const root = mkdtempSync(join(tmpdir(), 'job-applier-server-'))
   const binary = join(root, 'stand-in')
-  const original = process.env.JOB_APPLIER_CODEX_BIN
   t.after(() => {
     if (original === undefined) delete process.env.JOB_APPLIER_CODEX_BIN
     else process.env.JOB_APPLIER_CODEX_BIN = original
