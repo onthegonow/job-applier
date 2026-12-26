@@ -12,7 +12,8 @@ export const getPause = pikkuSessionlessFunc({
 })
 
 export const setPause = pikkuSessionlessFunc({
-  description: 'Pause or resume schedules and workflow steps. A step that has started always finishes.',
+  description:
+    'Pause or resume schedules and workflow steps. A step that has started always finishes.',
   auth: false,
   input: SetPauseInput,
   output: PauseOutput,

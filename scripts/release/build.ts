@@ -91,23 +91,16 @@ export async function tryServer(server: string, migrations: string, version: str
     once('backup', join(place, 'copy.db'))
     const child = spawn(server, [], { cwd: data, env })
     let said = ''
-    const ready = await new Promise<boolean>((done) => {
-      const timer = setTimeout(() => done(false), 60_000)
-      const end = (good: boolean) => {
-        clearTimeout(timer)
-        done(good)
-      }
-      const read = (chunk: Buffer) => {
-        said += chunk.toString()
-        if (said.includes('pikku: ready on http://')) end(true)
-      }
-      child.stdout.on('data', read)
-      child.stderr.on('data', read)
-      child.on('error', () => end(false))
-      child.on('exit', () => end(false))
-    })
+    let ended = false
+    const read = (chunk: Buffer) => void (said += chunk.toString())
+    child.stdout.on('data', read)
+    child.stderr.on('data', read)
+    child.on('error', () => (ended = true))
+    child.on('exit', () => (ended = true))
+    const ready = () => said.includes('pikku: ready on http://')
+    for (let tries = 0; tries < 600 && !ready() && !ended; tries++) await Bun.sleep(100)
     child.kill('SIGKILL')
-    if (!ready) throw new Error(`The signed server does not start.\n${said.slice(-3000)}`)
+    if (!ready()) throw new Error(`The signed server does not start.\n${said.slice(-3000)}`)
   } finally {
     rmSync(place, { recursive: true, force: true })
   }
