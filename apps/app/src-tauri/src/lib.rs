@@ -41,11 +41,16 @@ fn no_window() -> bool {
 
 pub fn run() {
     // A second launch must never spawn a second sidecar: that would be two
-    // SQLite writers on one file. Focus what is already running instead.
-    let builder = tauri::Builder::default();
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-        window::show(app);
-    }));
+    // SQLite writers on one file. Focus what is already running instead. An app
+    // told by its environment to use other data is a separate one, and the
+    // server's lock on the data folder still keeps out a second writer.
+    let mut builder =
+        tauri::Builder::default().activate_ignoring_other_apps(window::test_position().is_none());
+    if !settings::in_environment() {
+        builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            window::show(app);
+        }));
+    }
 
     let mut app = pikku::plugins(builder)
         .setup(|app| {

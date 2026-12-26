@@ -100,6 +100,27 @@ pub fn resolve(
     })
 }
 
+/// Whether the environment names any setting, and so replaces `launch.json`.
+pub fn in_environment() -> bool {
+    KEYS.iter()
+        .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
+}
+
+/// Makes the default data folder on first launch. A folder that was named in the
+/// settings is already there, since `resolve` refuses one that is not.
+pub fn prepare(data_dir: &Path) -> Result<(), String> {
+    let probe = data_dir.join("server.log");
+    std::fs::create_dir_all(data_dir)
+        .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(probe))
+        .map(|_| ())
+        .map_err(|error| {
+            format!(
+                "Job Applier cannot write to its data folder {}: {error}. Check the folder's permissions and the free space, then open Job Applier again.",
+                data_dir.display()
+            )
+        })
+}
+
 /// `path` with every symlink followed, as far as it exists.
 fn real(path: &Path) -> Result<PathBuf, String> {
     match path.canonicalize() {
@@ -410,6 +431,27 @@ mod tests {
         assert!(message.contains("pikku.db"), "{message}");
         std::fs::write(dir.0.join("pikku.db"), "").unwrap();
         assert_eq!(launch(&both).unwrap().database_file, dir.0.join("pikku.db"));
+    }
+
+    #[test]
+    fn a_first_launch_makes_the_data_folder_and_says_when_it_cannot() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = Folder::new("first");
+        let home = dir.0.join("Home With Spaces");
+        let data = home.join("Job Applier/Data");
+        let found = resolve(&env(&[]), &home.join("Job Applier/launch.json"), &data).unwrap();
+        prepare(&found.data_dir).unwrap();
+        prepare(&found.data_dir).unwrap();
+        assert!(data.is_dir());
+
+        let locked = dir.0.join("locked");
+        std::fs::create_dir(&locked).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
+        for folder in [locked.join("Data"), locked.clone()] {
+            let message = prepare(&folder).unwrap_err();
+            assert!(message.contains("cannot write to its data folder"), "{message}");
+        }
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
     }
 
     #[test]

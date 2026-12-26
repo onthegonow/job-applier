@@ -73,6 +73,14 @@ pub fn fail(app: &AppHandle, message: String) {
     show(app);
 }
 
+/// `JOB_APPLIER_TEST_WINDOW=x,y` opens the window there without taking the focus,
+/// so that a signed release can be checked while someone is using the Mac.
+pub fn test_position() -> Option<(f64, f64)> {
+    let place = std::env::var("JOB_APPLIER_TEST_WINDOW").ok()?;
+    let (x, y) = place.split_once(',')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
 /// Brings the window to the front, opening it first if it was closed.
 pub fn show(app: &AppHandle) {
     if crate::no_window() {
@@ -98,7 +106,7 @@ pub fn show(app: &AppHandle) {
         ),
     };
     let downloads = app.path().download_dir().ok();
-    let built = WebviewWindowBuilder::new(app, "main", url)
+    let mut builder = WebviewWindowBuilder::new(app, "main", url)
         .title("Job Applier")
         .inner_size(1200.0, 800.0)
         .initialization_script(LINKS)
@@ -129,8 +137,16 @@ pub fn show(app: &AppHandle) {
                 }
             }
             true
-        })
-        .build();
+        });
+    let place = test_position();
+    if let Some((x, y)) = place {
+        builder = builder.position(x, y).focused(false);
+    }
+    // Again once it is on that screen: macOS first keeps a strip of it on the main one.
+    let built = builder.build().and_then(|window| match place {
+        Some((x, y)) => window.set_position(tauri::LogicalPosition::new(x, y)),
+        None => Ok(()),
+    });
     if let Err(error) = built {
         eprintln!("could not open the window: {error}");
         app.exit(1);

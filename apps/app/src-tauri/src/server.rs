@@ -64,15 +64,12 @@ async fn run(app: &AppHandle) -> Result<(), String> {
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
         .collect();
     let paths = app.path();
-    let default_dir = paths.app_data_dir().map_err(text)?;
-    let launch_file = paths
-        .data_dir()
-        .map_err(text)?
-        .join("Job Applier/launch.json");
-    let settings = settings::resolve(&env, &launch_file, &default_dir)?;
-    if settings.data_dir == default_dir {
-        std::fs::create_dir_all(&default_dir).map_err(text)?;
-    }
+    // `Data` has a folder of its own: its parent also holds `launch.json` and
+    // whatever else the person keeps there, which the app never touches.
+    let support = paths.data_dir().map_err(text)?.join("Job Applier");
+    let settings =
+        settings::resolve(&env, &support.join("launch.json"), &support.join("Data"))?;
+    settings::prepare(&settings.data_dir)?;
 
     let port = match settings.port {
         Some(port) => port,
