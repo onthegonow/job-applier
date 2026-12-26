@@ -329,7 +329,7 @@ export async function commitMail(db: Store, b: z.infer<typeof AttributedBatch>) 
         .where('jobId', '=', e.jobId)
         .executeTakeFirstOrThrow()
       const state = JobState.parse(JSON.parse(app.dataJson))
-      if (!state.applied || state.hiddenFromTracker) continue
+      if (state.hiddenFromTracker) continue
       const newer = await tx
         .selectFrom(events)
         .select('sequence')

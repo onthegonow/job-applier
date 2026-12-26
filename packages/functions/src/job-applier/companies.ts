@@ -124,6 +124,9 @@ export async function readProfile(db: Db, companyId: string) {
   })
 }
 
+// 'In Review' is how the picker once stored 'In review'.
+const unsubmitted = ['New', 'In review', 'In Review', 'Preparing']
+
 // The catalog and confirmed receipt files survive a crash before the first workflow starts.
 export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobApplierPaths()) {
   return db.transaction().execute(async (tx) => {
@@ -145,7 +148,12 @@ export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobAppli
         const state = prior ?? JobState.parse(row)
         if (newlyConfirmed && receipt) {
           state.applied = receipt.slice(0, 10)
-          state.status = 'Applied'
+          // A recruiter's mail or the person may already have moved it further.
+          if (unsubmitted.includes(state.status)) {
+            state.status = 'Applied'
+            const confirmed = Date.parse(receipt) || Date.now()
+            state.statusSetAt = Math.max(confirmed, state.statusSetAt ?? 0)
+          }
         }
         const dataJson = JSON.stringify(state)
         await tx

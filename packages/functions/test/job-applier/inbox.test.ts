@@ -156,6 +156,40 @@ void test('an interview updates only the matched application and preserves its o
   assert.equal(rows[1].version, 1)
 })
 
+void test('an application with no applied date is moved and stays unsubmitted', async (t) => {
+  const db = await setup()
+  t.after(() => db.destroy())
+  await sql
+    .raw(
+      'CREATE TABLE job_applier_applications (job_id TEXT PRIMARY KEY, data_json TEXT, version INTEGER)',
+    )
+    .execute(db)
+  const state = {
+    completed: [],
+    status: 'New',
+    applied: '',
+    selected: false,
+    notes: '',
+    lead: '',
+    profile: '',
+    message: '',
+    requests: [],
+    lastAction: '',
+  }
+  await db
+    .insertInto('jobApplierApplications')
+    .values({ jobId: 'a', dataJson: JSON.stringify(state), version: 1 })
+    .execute()
+  const win = await begin(db, mailbox, true, now)
+  await commitMail(db, { ...win, events: [{ ...event, jobId: 'a' }] })
+  const row = await db.selectFrom('jobApplierApplications').selectAll().executeTakeFirstOrThrow()
+  assert.deepEqual(JSON.parse(row.dataJson), {
+    ...state,
+    status: 'Interview Requested',
+    statusSetAt: Date.parse(event.receivedAt),
+  })
+})
+
 void test('scheduled scans respect the eight-hour default and custom intervals, manual scans bypass the delay', async (t) => {
   const db = await setup()
   t.after(() => db.destroy())
