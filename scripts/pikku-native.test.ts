@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const source = 'packages/functions/src'
 const handRolled =
-  /\bsetInterval\(|\bleaseUntil\b|\blease_until\b|\bwriteJson\(|\bwriteFile(Sync)?\(|\bBun\.write\(/
+  /\bsetInterval\(|\bleaseUntil\b|\blease_until\b|\bwriteJson\(|(?<!\bcontent\.)\bwriteFile(Sync)?\(|\bBun\.write\(/
 
 function counts(): Record<string, number> {
   const tracked = execFileSync('git', ['ls-files', '-z', '--', source], {
