@@ -8,6 +8,7 @@ import { context } from '../../job-applier/document-context.js'
 import { jobApplierPaths } from '../../job-applier/storage.js'
 import { adoptLetter, readDraft } from '../../job-applier/letters.js'
 import { indexPassages } from '../../job-applier/document-evidence.js'
+import { recordSuggestions } from '../../learning/learning-store.js'
 
 export const generateDocument = pikkuSessionlessFunc({
   description: 'Draft from the frozen prompt, regional résumé and ranked evidence.',
@@ -22,8 +23,9 @@ export const reviewAndAmendDocument = pikkuSessionlessFunc({
   auth: false,
   input: Written,
   output: Proposal,
-  func: async ({ catalogSheets, kysely, logger, workflowService }, data, { rpc }) => {
+  func: async ({ catalogSheets, kysely, logger, workflowService }, data, { rpc, workflowStep }) => {
     const result = await reviewAndAmend(data)
+    await recordSuggestions({ kysely, logger }, data, result, workflowStep?.runId)
     // The durable workflow output is the proposal. Only an explicit user decision
     // can write résumé text. Pending suggestions are never evidence.
     if (data.document === 'resume' || !result.eligible) return result
