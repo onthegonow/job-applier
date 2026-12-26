@@ -7,7 +7,7 @@ import { AppUpdates } from './AppUpdates'
 import { ProviderSetup } from './ProviderSetup'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import { BriefcaseBusiness, ChartPie, Table2, Workflow } from 'lucide-react'
+import { BriefcaseBusiness, ChartPie, MessagesSquare, Table2, Workflow } from 'lucide-react'
 import { m } from '@/i18n/messages'
 import { Steps } from './layout/nav'
 import { isSubmitted, DocumentBusy, useJob, useTracker, jobName } from '@/lib/tracker'
@@ -22,7 +22,8 @@ export function AppShell() {
   const { job, jobs, id } = useJob()
   const home = path === '/app' || path === '/app/'
   const stats = useRouterState({ select: (s) => s.location.search.tab === 'stats' })
-  const workflow = !home && path !== '/app/workflows' && path !== '/app/rules'
+  const interviews = path === '/app/interviews'
+  const workflow = !home && !interviews && path !== '/app/workflows' && path !== '/app/rules'
   const current = job?.downloaded ? job : undefined
   return (
     <PendingEdits>
@@ -61,6 +62,12 @@ export function AppShell() {
                     </Button>
                   )
                 })}
+                <Button asChild variant={interviews ? 'default' : 'secondary'}>
+                  <Link to="/app/interviews" aria-current={interviews ? 'page' : undefined}>
+                    <MessagesSquare aria-hidden className="size-4" />
+                    {m.nav__interviews()}
+                  </Link>
+                </Button>
               </div>
               {workflow && current && <CompanyLink jobId={current.id} />}
               {workflow && query.data && (
