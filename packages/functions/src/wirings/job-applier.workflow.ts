@@ -25,14 +25,6 @@ export const discoverOpportunities = pikkuWorkflowFunc({
         retryDelay: '2s',
       },
     )
-    await workflow.do(
-      'Link archived jobs to companies',
-      'reconcileApplications',
-      {},
-      {
-        retries: 0,
-      },
-    )
     if (data.currentIds) {
       await workflow.do(
         'Prepare tracker proposal',
@@ -43,9 +35,18 @@ export const discoverOpportunities = pikkuWorkflowFunc({
           retryDelay: '2s',
         },
       )
-      return { jobIds: archived.jobIds, trackerPlanned: true }
     }
-    return { jobIds: archived.jobIds, trackerPlanned: false }
+    // Last, because one failed employer lookup fails this step and the run. The
+    // proposal above reads only the archive, so it does not need to wait for it.
+    await workflow.do(
+      'Link archived jobs to companies',
+      'reconcileApplications',
+      {},
+      {
+        retries: 0,
+      },
+    )
+    return { jobIds: archived.jobIds, trackerPlanned: !!data.currentIds }
   },
 })
 

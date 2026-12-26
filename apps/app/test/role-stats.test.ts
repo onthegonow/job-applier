@@ -117,6 +117,21 @@ void test('response counts exclude unsent jobs and pending responses, and count 
   assert.equal(stats.replies, 3)
   assert.equal(summarize([]).applied, 0)
 })
+void test('interview and negotiation stages are replies, and applications only once one was sent', () => {
+  const stages = ['Interview Requested', 'Interview Scheduled', 'Interview Complete']
+  const unsent = summarize(stages.map((status) => job({ status })))
+  assert.equal(unsent.applied, 0)
+  assert.equal(unsent.replies, 0)
+  const sent = summarize(stages.map((status) => job({ status, applied: '2026-11-12' })))
+  assert.equal(sent.applied, 3)
+  assert.equal(sent.replies, 3)
+  // These stages are only reached by applying, so they count without a date.
+  const reached = summarize(
+    ['Offer', 'Negotiating', 'Rejected', 'Interviewing'].map((status) => job({ status })),
+  )
+  assert.equal(reached.applied, 4)
+  assert.equal(reached.replies, 4)
+})
 void test('remote, mixed and undisclosed policies have different denominators from applications', () => {
   const mix = summarize(
     ['Remote', 'Hybrid', 'On-site', 'Four office days', 'Unspecified', 'Fully remote'].map(

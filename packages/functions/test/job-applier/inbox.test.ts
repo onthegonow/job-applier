@@ -148,7 +148,11 @@ void test('an interview updates only the matched application and preserves its o
   const data = await attribute(db, { ...win, events: [event] })
   await commitMail(db, data)
   const rows = await db.selectFrom('jobApplierApplications').selectAll().orderBy('jobId').execute()
-  assert.deepEqual(JSON.parse(rows[0].dataJson), { ...state, status: 'Interviewing' })
+  assert.deepEqual(JSON.parse(rows[0].dataJson), {
+    ...state,
+    status: 'Interview Requested',
+    statusSetAt: Date.parse(event.receivedAt),
+  })
   assert.equal(rows[1].version, 1)
 })
 
@@ -276,6 +280,24 @@ void test('Gmail outages retry once, fail visibly and preserve the successful ch
     assert.equal(f.events.at(-1)?.kind, 'inboxFailure')
     assert.equal(f.busy, false)
   }
+})
+void test('a scan stopped by a tool use is not retried', async (t) => {
+  const db = await setup()
+  t.after(() => db.destroy())
+  const w = await begin(db, mailbox, true)
+  let calls = 0
+  const result = await runInboxWorker(db, { ...w, events: [] }, async () => {
+    calls++
+    throw Error('tool')
+  })
+  assert.equal(calls, 1)
+  assert.equal(result.error, 'incomplete')
+  await commitMail(db, result)
+  const f = await feed(db, { session: 'tool' }, config)
+  assert.deepEqual(
+    f.events.map((e) => e.kind),
+    ['inboxFailure'],
+  )
 })
 void test('a disappeared worker produces one timeout even after repeated scheduler ticks and cannot commit late', async (t) => {
   const db = await setup()
