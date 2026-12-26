@@ -226,7 +226,7 @@ void test(
 )
 
 void test(
-  'reads a cleanly closed database and applies pending migrations to the copy only',
+  'reads a cleanly closed database, migrates only the copy and replaces a copy it made',
   { timeout: 60_000 },
   async (t) => {
     const last = readdirSync(migrations).toSorted().at(-1)!
@@ -251,6 +251,9 @@ void test(
     assert.equal(rowCounts(copied).job_applier_inbox, 1)
     assert.equal(rowCounts(copied).job_applier_codex_runs, 2)
     copied.close()
+    writeFileSync(join(to, 'local/profile.json'), 'edited')
+    assert.equal(copy('--from', from, '--to', to).status, 0)
+    assert.match(readFileSync(join(to, 'local/profile.json'), 'utf8'), /synthetic/)
   },
 )
 
@@ -329,14 +332,6 @@ void test('gives up clearly when the live database never rests', { timeout: 60_0
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /kept changing|unfinished journal/)
   assert.deepEqual(snapshot(base), before)
-})
-
-void test('replaces only a copy it made', { timeout: 60_000 }, async (t) => {
-  const { from, to } = await source(t)
-  assert.equal(copy('--from', from, '--to', to).status, 0)
-  writeFileSync(join(to, 'local/profile.json'), 'edited')
-  assert.equal(copy('--from', from, '--to', to).status, 0)
-  assert.match(readFileSync(join(to, 'local/profile.json'), 'utf8'), /synthetic/)
 })
 
 void test(
