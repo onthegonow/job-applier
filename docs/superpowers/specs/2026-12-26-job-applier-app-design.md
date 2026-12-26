@@ -1,15 +1,15 @@
-# Apply: Mac app, provider choice, and interview tracking
+# Job Applier: Mac app, provider choice, and interview tracking
 
 Approved 2026-12-26, after an adversarial review and a rewrite around your answers. Nothing here is built yet. Section 8 records your answers, how I read them, and what is still open.
 Tags: **[you]** you asked for it. **[proposed]** I added it, and you can strike it. **[verify]** needs a spike before anyone relies on it.
 
 ## 1. Intent
 
-**The app is called Apply [you].** "Job Applier" below means the existing code. Its bundle identifier is `tech.benpollack.apply`, from your domain benpollack.tech.
+**The app is called Job Applier [you].** The current version keeps that name too, so where it matters this document says "today" or "your current install" for the existing one. The new app's bundle identifier is `tech.benpollack.job-applier`, from your domain benpollack.tech.
 
 **Who it is for [you]:** you and a few testers first, then the public soon after. Nothing in the tester version may need a rewrite to go public.
 
-**Apply is the orchestrator [you].** The app schedules and runs all the work. The main thread is a visible, pinned chat for changing Apply and talking to it. It does not run the pipeline.
+**Job Applier is the orchestrator [you].** The app schedules and runs all the work. The main thread is a visible, pinned chat for changing Job Applier and talking to it. It does not run the pipeline.
 
 Turn Job Applier from a checkout on one Mac, driven by Codex, into an app anyone can install on macOS. It runs on whichever agent subscription the person already has, and it keeps the full history of each opportunity: posting, application, emails, interviews and preparation.
 
@@ -89,8 +89,8 @@ Provider details also leak into `storage.ts` (binary path, thread archiving), `c
 - **A5 [proposed]** Your existing `local/`, `outputs/` and database import with a dry run, a backup and a count check. The source is never modified. **Import never carries live sends:** schedulers stay off, `queued` becomes `draft`, and `sending` becomes `uncertain`. The new app does not send or fill until the old install is confirmed retired.
 - **A6 [proposed]** Signed in-app updates, installed only on confirmation and never during a run. Database backup before every migration. Updates come from a public download location, because today's read a private GitHub repository through `gh`, which testers and the public cannot use.
 - **A7 [you]** **Work continues after you quit the app.** The server therefore cannot be a child of the window, which is how Pikku's generated shell runs it. It becomes one background service that macOS starts at login, and the app window connects to it. **[verify]**
-  - Setup explains the background service and asks before turning it on. macOS also lists it in Login Items, where the person can switch it off. If it is off, Apply says so and works only while open.
-  - A menu-bar item shows that Apply is running, with **Pause all work** and **Stop completely**.
+  - Setup explains the background service and asks before turning it on. macOS also lists it in Login Items, where the person can switch it off. If it is off, Job Applier says so and works only while open.
+  - A menu-bar item shows that Job Applier is running, with **Pause all work** and **Stop completely**.
   - Quit closes the window and says what will keep running, including any approved outreach still due to send.
   - Nothing runs while the Mac is asleep, shut down or logged out. Work resumes afterwards from the last completed step.
   - An update or uninstall stops the service cleanly and leaves nothing behind.
@@ -152,18 +152,18 @@ So the app launches the person's own `claude`, never sees a credential, and neve
 - **C2 [proposed]** Installed is not enough. The check also confirms the program launches, is signed in, and completes a tiny test task. Someone with only the Claude desktop app gets a guided Claude Code install.
 - **C3 [you]** Then ask: "Should this thread be your main job application manager?" Yes binds this thread. No lets them pick or create another, or skip. The thread must be a chat the person can see in the desktop app, and the agent recommends pinning it.
 - **C4 [proposed]** The question only makes sense when an agent does the install. Someone who double-clicks a DMG has no "this thread", so the app offers "Connect a thread" with a one-line prompt to paste into Claude or ChatGPT.
-- **C5 [you]** Apply is the orchestrator, so nothing depends on the thread. The app's own activity tray and Mac notifications carry everything that needs a person. The thread is for asking about work, changing settings and changing Apply itself. Changing the code needs a source checkout, which testers and the public will not have; for them the thread works through Apply's local tools.
-- **C6 [proposed]** Events are stored by Apply first, then offered to the thread at least once and acknowledged. A missed delivery to the thread loses nothing.
+- **C5 [you]** Job Applier is the orchestrator, so nothing depends on the thread. The app's own activity tray and Mac notifications carry everything that needs a person. The thread is for asking about work, changing settings and changing Job Applier itself. Changing the code needs a source checkout, which testers and the public will not have; for them the thread works through Job Applier's local tools.
+- **C6 [proposed]** Events are stored by Job Applier first, then offered to the thread at least once and acknowledged. A missed delivery to the thread loses nothing.
 - **C7 [verify]** How events reach the visible thread differs:
   - **Codex:** a thread heartbeat every 15 minutes, as today.
   - **Claude:** try `claude -p --resume <id>` first. It can deliver an event to a chosen session, but whether the visible desktop thread shows it is unknown. If it does not, Claude users get events in the app, and the thread reads them when they next open it. Desktop scheduled tasks start a new session each time. Looping needs the session open and expires after 30 days. Channels are out for version one: the reviewer found that a custom one needs a development-only flag.
 - **C8 [proposed]** The provider can be changed later in Settings. Running work finishes on the old provider. Saved thread IDs do not carry over.
-- **C9 [you]** Setup checks whether the chosen provider can drive the browser. If it is not authorised, the installer returns a clear warning **to the installing agent**, with the exact steps, so the agent tells its user to authorise browser control. Someone installing without an agent sees the same steps in the app. Form filling, posting downloads and LinkedIn outreach stay visible but locked until the check passes, and everything else works meanwhile. If the spike shows Claude cannot do this reliably even when authorised, those features stay locked for Claude and Apply says why.
+- **C9 [you]** Setup checks whether the chosen provider can drive the browser. If it is not authorised, the installer returns a clear warning **to the installing agent**, with the exact steps, so the agent tells its user to authorise browser control. Someone installing without an agent sees the same steps in the app. Form filling, posting downloads and LinkedIn outreach stay visible but locked until the check passes, and everything else works meanwhile. If the spike shows Claude cannot do this reliably even when authorised, those features stay locked for Claude and Job Applier says why.
 
 ### Track D: Opportunity timeline and interviews
 
 - **D1 [you]** Every meeting and email is attributed to an opportunity and its role.
-  - **Email:** Apply wakes on a schedule and scans new inbox mail and recently sent mail. The first scan looks back 60 days; later scans pick up only what is new.
+  - **Email:** Job Applier wakes on a schedule and scans new inbox mail and recently sent mail. The first scan looks back 60 days; later scans pick up only what is new.
   - Every message in range is considered, not only keyword matches. Sender, subject and snippet decide whether it looks job-related, and the full body is read only for those that do.
   - Hidden and closed opportunities still match. Today's scan skips them, skips sent mail, and reads only snippets.
   - **Calendar:** covered by D16.
@@ -174,8 +174,8 @@ So the app launches the person's own `claude`, never sees a credential, and neve
 - **D6 [proposed]** Attribution uses calendar event, attendees, email domain, thread and title. Only a confident, unique match files itself. Everything else waits for one click.
 - **D7 [proposed]** Requirements heard in interviews are stored beside the posting's requirements, never over them. Differences are shown.
 - **D8 [you]** Calls mapped to an interview are graded, and a setting turns that off. For any other chat, the person chooses whether it counts; if it does, it is extracted and graded like an interview. Grades never change the application record.
-- **D9 [you]** Telling participants is the notes tool's job, not Apply's. A source qualifies only if its tool can notify participants, and setup asks the person to confirm that notice is on. Apply makes no recordings and states no legal conclusion.
-- **D10 [you, retention proposed]** A transcript goes to the chosen provider **automatically** once it is mapped to an opportunity through its calendar event. Setup says so once, with a switch to turn it off. An unmapped transcript is never sent until the person maps it or marks it as counting. Because fetching through a connector can itself put the text in front of the model, Apply lists meetings by their details first, maps them, and only then fetches the text. Apply stores no audio. It keeps transcripts until the person deletes them, along with everything derived from them. The recorder keeps its own copy under its own settings.
+- **D9 [you]** Telling participants is the notes tool's job, not Job Applier's. A source qualifies only if its tool can notify participants, and setup asks the person to confirm that notice is on. Job Applier makes no recordings and states no legal conclusion.
+- **D10 [you, retention proposed]** A transcript goes to the chosen provider **automatically** once it is mapped to an opportunity through its calendar event. Setup says so once, with a switch to turn it off. An unmapped transcript is never sent until the person maps it or marks it as counting. Because fetching through a connector can itself put the text in front of the model, Job Applier lists meetings by their details first, maps them, and only then fetches the text. Job Applier stores no audio. It keeps transcripts until the person deletes them, along with everything derived from them. The recorder keeps its own copy under its own settings.
 - **D11 [you]** **One abstract notes layer.** Everything after import works on one common shape and never knows which tool a transcript came from. Fathom is the default source, and Google Meet is the second.
   - **Each source is an adapter with three jobs:** check that it is connected, list meetings since a given time, and fetch one transcript.
   - **Common shape:** source, external ID and revision; title; start and end; attendees; calendar event ID and meeting link when known; and segments with speaker, time and text. A missing field is left empty, never guessed.
@@ -220,9 +220,9 @@ Six conversations were read. Only one was a formal interview. Counts and judgmen
 
 - **D13 [proposed]** Reject any quote that is not an exact substring of its transcript segment. This makes D5 checkable.
 - **D14 [proposed]** Imports deduplicate on source, external ID and revision.
-- **D18 [proposed]** One meeting can have transcripts from two sources. Both attach to the same meeting, but only one is extracted and graded: Fathom's if it exists, otherwise Google Meet's. The person can switch. If the preferred one arrives late, Apply offers to redo the extraction and does not do it silently.
+- **D18 [proposed]** One meeting can have transcripts from two sources. Both attach to the same meeting, but only one is extracted and graded: Fathom's if it exists, otherwise Google Meet's. The person can switch. If the preferred one arrives late, Job Applier offers to redo the extraction and does not do it silently.
 - **D15 [proposed]** The real transcripts are private. Only synthetic versions go in the repo as test fixtures.
-- **D16 [you]** Apply tracks Google Calendar events and links interviews to their opportunity and round, including reschedules and cancellations. It also helps with scheduling: it suggests free times and drafts the event. **Creating, moving or cancelling an event, or inviting anyone, needs approval each time.**
+- **D16 [you]** Job Applier tracks Google Calendar events and links interviews to their opportunity and round, including reschedules and cancellations. It also helps with scheduling: it suggests free times and drafts the event. **Creating, moving or cancelling an event, or inviting anyone, needs approval each time.**
 - **D17 [proposed]** A transcript matches a calendar event by event ID when the source gives one. Otherwise the scheduled time and attendees must agree, plus the meeting link when known, and exactly one event must fit. Back-to-back calls with the same people, or missing details, go to review.
 
 ## 5. Approaches
@@ -268,7 +268,7 @@ The review showed that the original three tracks depend on each other: C needs A
 - A Mac with no developer tools installs the DMG, opens it without a security override, and reaches a usable first run.
 - With only Claude installed, no Codex process ever starts, and the reverse.
 - Importing a data folder that contains approved outreach sends nothing.
-- Quitting the app during a text task lets it finish. **Stop completely** ends all work, and no Apply process remains.
+- Quitting the app during a text task lets it finish. **Stop completely** ends all work, and no Job Applier process remains.
 - Killing the background service during each workflow step leaves no lost job, no duplicate send and no permanently running state.
 - A signed-out or quota-limited provider pauses work with a plain message and resumes.
 - A search of the release for your name, email, résumé text and home folder finds nothing except what you approve. The signing certificate and bundle identifier will show your name.
@@ -291,7 +291,7 @@ The review showed that the original three tracks depend on each other: C needs A
 | 6 | Must the main thread be visible? | "yes. and recommend the agent tells the user to pin it", with the application as the orchestrator | C3, C5 to C7 |
 | 7 | Work after quitting? | "yes" | A7: a background service. The largest change |
 | 8 | Consent and how long to keep recordings? | "yes but that is not our concern the meeting software handles that and sends notification to all participants" | D9, D10, and the choice of notes sources |
-| 9 | Domain? | benpollack.tech | `tech.benpollack.apply` |
+| 9 | Domain? | benpollack.tech | `tech.benpollack.job-applier` |
 | 10 | MacParakeet test call? | "I think granola, fireflies or fathom might be cheaper or better let's follow up on this" | Later you confirmed Fathom as the default, with Google Meet as a second source, behind an abstract layer: D11, D18 |
 | 11 | Origin of the five `.txt` transcripts? | Blank | Nothing depends on it. Speaker labels stay hints |
 | 12 | Grade informal chats? | "yes, the user can dictate which chats outside of mapped calls should count" | D8. I read this as mapped calls being graded by default |
@@ -299,4 +299,4 @@ The review showed that the original three tracks depend on each other: C needs A
 
 **Still open**
 
-1. **What should scheduling do?** I assumed Apply suggests times and drafts events, and you approve each one.
+1. **What should scheduling do?** I assumed Job Applier suggests times and drafts events, and you approve each one.
