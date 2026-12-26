@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { Disclosure } from '@/components/Disclosure'
 import { Link } from '@tanstack/react-router'
 import { useNavItems } from '@/components/layout/nav'
@@ -378,7 +379,9 @@ function EmployerPages({ job }: { job: Job }) {
       {!pending && !current && !pages.isPending ? (
         <p className="rounded-lg border bg-background p-5 text-sm">{m.flow__captureHint()}</p>
       ) : null}
-      {change.isError || pages.isError ? <p role="alert">{m.flow__error()}</p> : null}
+      {change.isError || pages.isError ? (
+        <p role="alert">{problem(change.error, m.flow__error())}</p>
+      ) : null}
       <div className="flex flex-wrap items-center gap-3 text-sm" role="status">
         {job.cover === 'allowed' && (
           <span className="font-medium text-primary">{m.flow__detected()}</span>

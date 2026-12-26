@@ -1,5 +1,6 @@
 import { publishReplies } from '../../job-applier/inbox.js'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
+import { refuseInPreview } from '../../lib/preview.js'
 import {
   OutreachInput,
   OutreachView,
@@ -13,6 +14,7 @@ export const manageOutreach = pikkuSessionlessFunc({
   input: OutreachInput,
   output: OutreachView,
   func: async ({ kysely, catalogSheets }, input, { rpc }) => {
+    if (input.action === 'approve' || input.action === 'find') refuseInPreview()
     const result = await outreach({ kysely, catalogSheets }, input)
     if (input.action === 'approve' || input.action === 'find')
       await rpc.startWorkflow('linkedinOutreach', {

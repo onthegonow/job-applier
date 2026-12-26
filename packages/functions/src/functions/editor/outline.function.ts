@@ -1,6 +1,7 @@
 import { ConflictError, ServiceUnavailableError, NotFoundError } from '#pikku/error'
 import { editApplication, assertOpen } from '../../job-applier/submission.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { refuseInPreview } from '../../lib/preview.js'
 
 import {
   OutlineKey,
@@ -63,6 +64,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
   input: StartGeneration,
   output: WorkflowRunOutput,
   func: async ({ catalogSheets, kysely, workflowService }, data, { rpc }) => {
+    refuseInPreview()
     await assertOpen(kysely, data.id)
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
     const services = { catalogSheets, kysely }

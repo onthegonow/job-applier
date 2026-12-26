@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { useIsMutating } from '@tanstack/react-query'
 import { useRequirements } from '@/components/editor/Requirements'
 import { Link, useRouterState } from '@tanstack/react-router'
@@ -95,7 +96,7 @@ export function Steps({ job, documentBusy }: { job: Job; documentBusy: boolean }
       </nav>
       {change.isError && (
         <p role="alert" className="text-sm text-destructive">
-          {m.flow__error()}
+          {problem(change.error, m.flow__error())}
         </p>
       )}
     </div>

@@ -146,3 +146,27 @@ void test('verified readback cannot clear a save queued after the connector plan
   await f.store.sync(f.remote, { push: false })
   assert.equal((await f.store.status()).queued, false)
 })
+
+void test('a preview saves edits locally and never leaves one waiting for the Sheet', async (t) => {
+  const f = await fixture()
+  t.after(() => f.close())
+  await f.store.write([{ range: req(2), values: [record('before', 'Queued before the copy')] }])
+  const queued = await f.store.status()
+  process.env.JOB_APPLIER_PREVIEW = '1'
+  t.after(() => delete process.env.JOB_APPLIER_PREVIEW)
+  await f.store.write([{ range: req(3), values: [record('edited', 'Preview edit')] }])
+  await f.store.requestSync()
+  const refusal = {
+    message: 'This is a preview copy. Sending, form filling and syncing are turned off.',
+  }
+  await assert.rejects(f.store.sync(f.remote), refusal)
+  await assert.rejects(f.store.plan(f.remote), refusal)
+  await assert.rejects(f.store.read("'Opportunities'!A1:B2"), refusal)
+  assert.deepEqual(await f.store.read(req(3)), [record('edited', 'Preview edit')])
+  assert.deepEqual(await f.store.status(), queued)
+  assert.deepEqual(f.writes, [])
+  // Even a later sync outside preview has nothing from the preview to push.
+  delete process.env.JOB_APPLIER_PREVIEW
+  const { updates } = await f.store.plan(f.remote)
+  assert.equal(JSON.stringify(updates).includes('Preview edit'), false)
+})

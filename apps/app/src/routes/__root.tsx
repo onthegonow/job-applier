@@ -7,7 +7,7 @@ import {
   useRouter,
   type ErrorComponentProps,
 } from '@tanstack/react-router'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { PikkuProvider, createAnalytics, createFeatureFlags, createPikku } from '@pikku/react'
 import { PikkuFetch } from '@sdk/api/pikku-fetch.gen'
 import { PikkuRPC } from '@sdk/api/pikku-rpc.gen'
@@ -17,6 +17,8 @@ import { apiUrl } from '@/lib/api'
 import type { AnalyticsEvent } from '@/pikku/types.gen'
 import type { FeatureFlagName } from '#pikku/scopes/pikku-flags.gen.js'
 import { PageViews } from '@/lib/page-views'
+import { refusedInPreview } from '@/lib/preview'
+import { showPreviewRefusal } from '@/components/PreviewBanner'
 import { DefaultErrorPage } from '@/components/DefaultErrorPage'
 import { DefaultNotFoundPage } from '@/components/DefaultNotFoundPage'
 import globals from '@/styles/globals.css?url'
@@ -52,7 +54,16 @@ function referrerOrigin(): string | undefined {
 
 function RootDocument({ children }: { children: ReactNode }) {
   const [locale, setLocaleRaw] = useState<string>(defaultLocale)
-  const [queryClient] = useState(() => new QueryClient())
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        mutationCache: new MutationCache({
+          onError: (error) => {
+            if (refusedInPreview(error)) showPreviewRefusal()
+          },
+        }),
+      }),
+  )
   const [pikku] = useState(() => ({
     ...createPikku(PikkuFetch, PikkuRPC, { serverUrl: apiUrl(), credentials: 'include' }),
     // Not made by createPikku: without these two, useAnalytics and useFlag throw.

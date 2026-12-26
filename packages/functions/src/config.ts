@@ -1,3 +1,4 @@
+import './lib/preview-guard.js'
 import { pikkuConfig } from '#pikku/setup'
 
 // The config is built before any service exists, so the port and host cannot

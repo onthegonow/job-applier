@@ -1,3 +1,5 @@
+import { runRenderer } from '../lib/preview-guard.js'
+import { previewMode, refuseInPreview } from '../lib/preview.js'
 import { focusScript } from './focus-application.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
@@ -213,6 +215,7 @@ export const realPath = realpathSync
 export const readPrivate = (path: string): Buffer => readFileSync(path)
 // No shell, input from the client, or GitHub credentials in the browser.
 export async function latestRelease() {
+  refuseInPreview()
   const { HOME, PATH, XDG_CONFIG_HOME, GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN } = process.env
   const { stdout } = await promisify(execFile)(
     'gh',
@@ -243,6 +246,10 @@ export async function latestRelease() {
 }
 
 export const chromiumOverride = () => process.env.PRINT_CHROMIUM
+// Set only for the renderer a preview starts. Pages are always printed offline;
+// this also keeps the browser's own requests on the Mac.
+export const chromiumArgs = () =>
+  process.env.JOB_APPLIER_RENDER_OFFLINE ? ['--host-resolver-rules=MAP * ~NOTFOUND'] : []
 
 export function documentStem(name?: string): string {
   return (
@@ -265,7 +272,7 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
     ? packaged
     : join(jobApplierPaths().root, 'packages/functions/src/job-applier/pdf-renderer.ts')
   return new Promise<Buffer>((resolve, reject) => {
-    const child = execFile(
+    const child = (previewMode() ? runRenderer : execFile)(
       bun,
       ['--no-install', '--no-env-file', renderer],
       {
@@ -277,6 +284,7 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
           PRINT_CHROMIUM: chromiumOverride(),
           PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
           ...(bundled && { BUN_BE_BUN: '1' }),
+          ...(previewMode() && { JOB_APPLIER_RENDER_OFFLINE: '1' }),
         },
         timeout: 45_000,
         maxBuffer: 16 * 1024 * 1024,
@@ -307,6 +315,7 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
 
 // Use the desktop installation first. A shell npm shim may be stale or missing.
 function codexCommand(root: string) {
+  refuseInPreview()
   const bundled =
     '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
   const binary = process.env.JOB_APPLIER_CODEX_BIN || (existsSync(bundled) ? bundled : 'codex')
@@ -323,6 +332,7 @@ export function openCodex(root: string) {
 }
 
 export async function focusApplicationTab(target: string) {
+  refuseInPreview()
   if (process.platform !== 'darwin' || !target || target.includes('[redacted]')) return false
   try {
     const url = new URL(target)

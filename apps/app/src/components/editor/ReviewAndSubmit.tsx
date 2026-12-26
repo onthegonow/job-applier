@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { useContext } from 'react'
 import { useIsMutating, useMutation } from '@tanstack/react-query'
 import { AppWindow, SquareCheckBig } from 'lucide-react'
@@ -31,9 +32,9 @@ export function ReviewAndSubmit({ job }: { job: Job }) {
         {m.activity__submitted()}
       </Button>
       <p className="text-xs text-muted-foreground">{m.activity__locks()}</p>
-      {change.isError && <p role="alert">{m.flow__error()}</p>}
+      {change.isError && <p role="alert">{problem(change.error, m.flow__error())}</p>}
       {(focus.isError || focus.data?.focused === false) && (
-        <p role="alert">{m.activity__missing()}</p>
+        <p role="alert">{problem(focus.error, m.activity__missing())}</p>
       )}
     </div>
   )

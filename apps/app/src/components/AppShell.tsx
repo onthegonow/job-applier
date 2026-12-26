@@ -1,5 +1,6 @@
 import { SubmittedView } from './SubmittedView'
 import { PendingEdits } from './PendingEdits'
+import { PreviewBanner } from './PreviewBanner'
 import { useState } from 'react'
 import { ActivityTray } from './ActivityTray'
 import { AppUpdates } from './AppUpdates'
@@ -26,6 +27,7 @@ export function AppShell() {
     <PendingEdits>
       <CompanyProvider>
         <div className="flex h-dvh flex-col bg-muted/40">
+          <PreviewBanner />
           <header className="relative shrink-0 border-b bg-background">
             <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
               <span className="hidden items-center gap-2 font-heading text-base font-semibold 2xl:flex">
