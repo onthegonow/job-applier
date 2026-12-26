@@ -1,0 +1,4 @@
+@import '../styles/globals.css';
+
+/* This build has its own root, so Tailwind has to be told where the components are. */
+@source '../';
