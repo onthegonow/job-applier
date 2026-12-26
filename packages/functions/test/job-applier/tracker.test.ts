@@ -2,9 +2,9 @@ import { receiveIntake, refreshOpportunities, listScoutJobs } from '../../src/jo
 import { editApplication, readSubmission } from '../../src/job-applier/submission.js'
 import { trackerActivity } from '../../src/job-applier/activity.js'
 import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
-import { executeCodex } from '../../src/job-applier/codex-actions.js'
+import { askAssistant, resultSaved, saveTurnResult } from '../../src/job-applier/codex-actions.js'
 import { browserPermission, type Turn } from '../../src/job-applier/codex-client.js'
-import { enqueue, claim, recoverRuns, status } from '../../src/job-applier/codex-queue.js'
+import { claim, enqueue, settle, status, type Ticket } from '../../src/job-applier/codex-queue.js'
 import { readReview, requestAssessment } from '../../src/job-applier/assessment.js'
 import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
 import { researchWebsite, publicPage } from '../../src/job-applier/company-research.js'
@@ -14,7 +14,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
-import { sql } from 'kysely'
+import { sql, type Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import {
@@ -41,6 +41,27 @@ import {
   coverStatus,
 } from '../../src/job-applier/tracker.js'
 
+// The workflow's steps in order, without its host. recover.test.ts runs the real one.
+async function executeCodex(
+  db: Kysely<DB>,
+  store: Parameters<typeof askAssistant>[1],
+  ticket: Ticket,
+  paths: ReturnType<typeof jobApplierPaths>,
+  call: Parameters<typeof askAssistant>[4],
+) {
+  const { turn, attempt } = await claim(db, { getRun: async () => null }, ticket, 'run')
+  if (turn !== 'mine') return status(db, ticket)
+  const owned = { jobId: ticket.jobId, requestId: ticket.requestId, attempt: attempt! }
+  try {
+    const receipt = await askAssistant(db, store, owned, paths, call)
+    await saveTurnResult(db, store, owned, receipt, paths)
+  } catch (error) {
+    const saved = await resultSaved(db, owned, paths)
+    await settle(db, owned, { saved, reason: (error as Error).message })
+  }
+  return status(db, ticket)
+}
+
 async function setup() {
   const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
   for (const file of [
@@ -56,6 +77,7 @@ async function setup() {
     '0020-narrative-links.sql',
     '0021-fill-progress.sql',
     '0022-submissions.sql',
+    '0027-request-run.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),
@@ -590,17 +612,6 @@ void test('cancelled capture and a mismatched job cannot write questions', async
   assert.equal((await status(db, active)).reason, 'tab')
   assert.equal((await readTracker(db, store, paths)).jobs.find((j) => j.id === jobId)?.pages, 0)
 })
-void test('an interrupted fill requires manual review and another explicit action', async (t) => {
-  const { db, close } = await setup()
-  t.after(close)
-  const task = { jobId: '42', requestId: crypto.randomUUID(), kind: 'fill' as const }
-  await enqueue(db, task)
-  await claim(db, task)
-  await db.updateTable('jobApplierCodexRuns').set({ updatedAt: 1 }).execute()
-  assert.deepEqual(await recoverRuns(db, async () => {}), [])
-  assert.equal((await status(db, task)).state, 'blocked')
-})
-
 void test('browser access matches only Computer Use browser prompts for the active turn', () => {
   const request = {
     threadId: 'thread',

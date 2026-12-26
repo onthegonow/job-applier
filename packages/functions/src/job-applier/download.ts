@@ -11,8 +11,10 @@ export const downloadInstruction = [
   'Keep the capture in the same REPL. Open the supplied local intake in a separate tab. Fill the Expanded postings textbox with JSON.stringify([{url,title,header,html,body}]) using the verified canonical URL, exact title, header starting with company and title on separate lines then location and job metadata (max 1200 chars), complete HTML and visible text. Click Save locally. Confirm receipt, return {"saved":true}. On mismatch, login or missing description stop and report blocked. Do not echo the capture or intake URL.',
 ].join(' ')
 
+const runs = 'jobApplierCodexRuns'
+
 // The receipt survives an interrupted browser turn. Replays use the saved HTML.
-export async function downloadListing(
+export async function captureListing(
   db: Store,
   ticket: Ticket,
   paths: JobApplierPaths,
@@ -35,7 +37,6 @@ export async function downloadListing(
       .replace(/\/$/, '') !== url.slice(0, -1)
   )
     throw new ActionError('tab')
-  const runs = 'jobApplierCodexRuns'
   const run = await db
     .selectFrom(runs)
     .select(['progressJson', 'attempts'])
@@ -74,7 +75,22 @@ export async function downloadListing(
     .filter(Boolean)
   if (normalizedName(lines[lines.lastIndexOf(item.title) - 1] ?? '') !== normalizedName(job.name))
     throw new ActionError('tab')
-  await archiveIntake(batchId, paths)
+}
+
+export async function archiveListing(
+  db: Store,
+  { jobId, requestId }: Ticket,
+  paths: JobApplierPaths,
+  active: () => Promise<void>,
+) {
+  const run = await db
+    .selectFrom(runs)
+    .select('progressJson')
+    .where('requestId', '=', requestId)
+    .executeTakeFirstOrThrow()
+  // Without a receipt the listing was already archived, so there is nothing to add.
+  if (!run.progressJson) return
+  await archiveIntake(JSON.parse(run.progressJson).batchId, paths)
   const saved = loadCatalog(paths)[jobId]!
   const archivePath = saved.versions.at(-1)?.path
   if (!archivePath) throw new ActionError('response')

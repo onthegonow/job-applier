@@ -1,26 +1,24 @@
-import type { Kysely, Selectable } from 'kysely'
+import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
 import { refuseInPreview } from '../lib/preview.js'
 import { idleSeconds, pendingField } from './fill-progress.js'
-import { FillProgress, CodexRun, CodexStatus, type CodexTicket } from './codex.schemas.js'
-export type Ticket = z.infer<typeof CodexTicket>
-export type Run = z.infer<typeof CodexRun>
+import {
+  FillProgress,
+  CodexRun as SavedRun,
+  CodexStatus as Status,
+  type TurnRequest,
+  type TurnTicket,
+} from './codex.schemas.js'
+export type Ticket = z.infer<typeof TurnRequest>
+export type OwnedTurn = z.infer<typeof TurnTicket>
+export type Run = z.infer<typeof SavedRun>
 export type Store = Kysely<DB>
 const table = 'jobApplierCodexRuns'
+
+// Saves the request only. The workflow owns everything that happens to it next.
 export async function enqueue(db: Store, run: Run) {
   refuseInPreview()
-  const { jobId, kind, document } = run
-  if (kind === 'review')
-    await db
-      .updateTable(table)
-      .set({ state: 'cancelled', updatedAt: Date.now() })
-      .where('jobId', '=', jobId)
-      .where('kind', '=', kind)
-      .where('requestId', '!=', run.requestId)
-      .where('document', document ? '=' : 'is', document ?? null)
-      .where('state', 'in', ['queued', 'running', 'blocked'])
-      .execute()
   await db
     .insertInto(table)
     .values({ ...run, state: 'queued', updatedAt: Date.now() })
@@ -35,8 +33,14 @@ export function lookup(db: Store, ticket: Ticket) {
     .where('requestId', '=', ticket.requestId)
     .executeTakeFirst()
 }
+type Row = NonNullable<Awaited<ReturnType<typeof lookup>>>
+// A person's cancel is a mark. The workflow settles the state once the turn has stopped.
+const cancelled = (row: Pick<Row, 'state' | 'reason'>) =>
+  row.reason === 'cancelled' && row.state !== 'done'
+
 export async function status(db: Store, ticket: Ticket) {
-  const row = await lookup(db, ticket)
+  const saved = await lookup(db, ticket)
+  const row = saved && cancelled(saved) ? { ...saved, state: 'cancelled' } : saved
   if (row?.kind === 'fill') {
     const progress = row.progressJson
       ? FillProgress.parse(JSON.parse(row.progressJson))
@@ -46,92 +50,156 @@ export async function status(db: Store, ticket: Ticket) {
       field.state = 'error'
       field.issue ??= row.reason === 'fileAccess' ? 'fileAccess' : 'browser'
     }
-    return CodexStatus.parse({ ...row, progress, idleSeconds: idleSeconds(progress) })
+    return Status.parse({ ...row, progress, idleSeconds: idleSeconds(progress) })
   }
-  return CodexStatus.parse(row ?? { state: 'blocked', threadId: null, reason: 'legacy' })
+  return Status.parse(row ?? { state: 'blocked', threadId: null, reason: 'legacy' })
 }
+
 export async function stopRun(db: Store, requestId: string) {
   await db
     .updateTable(table)
-    .set({ state: 'cancelled', updatedAt: Date.now() })
+    .set({ reason: 'cancelled', updatedAt: Date.now() })
     .where('requestId', '=', requestId)
     .where('state', 'in', ['running', 'blocked', 'queued'])
     .execute()
 }
-export async function claim(db: Store, ticket: Ticket) {
-  return db.transaction().execute(async (tx) => {
-    const active = await tx
-      .selectFrom(table)
-      .select('requestId')
-      .where('jobId', '=', ticket.jobId)
-      .where('state', '=', 'running')
-      .executeTakeFirst()
-    if (active) return
-    const row = await tx
-      .updateTable(table)
-      .set((e) => ({
-        state: 'running',
-        reason: null,
-        updatedAt: Date.now(),
-        attempts: e('attempts', '+', 1),
-      }))
-      .where('jobId', '=', ticket.jobId)
-      .where('requestId', '=', ticket.requestId)
-      .where('state', '=', 'queued')
-      .returningAll()
-      .executeTakeFirst()
-    if (!row) return
-    // Dynamic tools are registered at thread creation. Reuse a field-aware
-    // thread for subsequent fills, including retries, but never a legacy one.
-    const previous = await tx
-      .selectFrom(table)
-      .select('threadId')
-      .where('jobId', '=', ticket.jobId)
-      .where('threadId', 'is not', null)
-      .$if(row.kind === 'fill', (q) => q.where('progressJson', 'is not', null))
-      .orderBy('updatedAt', 'desc')
-      .executeTakeFirst()
-    return {
-      run: CodexRun.parse({ ...row, document: row.document ?? undefined }),
-      threadId: row.threadId ?? previous?.threadId ?? undefined,
-      attempt: row.attempts,
-    }
-  })
+export async function replaceReviews(db: Store, run: Run) {
+  await db
+    .updateTable(table)
+    .set({ reason: 'cancelled', updatedAt: Date.now() })
+    .where('jobId', '=', run.jobId)
+    .where('kind', '=', 'review')
+    .where('requestId', '!=', run.requestId)
+    .where('document', run.document ? '=' : 'is', run.document ?? null)
+    .where('state', 'in', ['queued', 'running', 'blocked'])
+    .execute()
 }
-export async function recoverRuns(
-  db: Store,
-  blocked: (tx: Store, row: Selectable<DB[typeof table]>) => Promise<void>,
-) {
-  // No automatic repeat of form entry after a crash. Other incomplete turns can resume once.
-  const now = Date.now()
-  await db.transaction().execute(async (tx) => {
-    const rows = await tx
-      .updateTable(table)
-      .set((e) => ({
-        state: e
-          .case()
-          .when('kind', '=', 'fill')
-          .then('blocked')
-          .when('attempts', '>=', 2)
-          .then('blocked')
-          .else('queued')
-          .end(),
-        reason: 'interrupted',
-        updatedAt: now - 60000,
-      }))
-      .where('state', '=', 'running')
-      .where('updatedAt', '<', now - 360000)
-      .returningAll()
-      .execute()
-    // A blocked run gets no workflow, so its outcome is recorded with the change itself.
-    for (const row of rows) if (row.state === 'blocked') await blocked(tx, row)
-  })
+
+/** One live run per request. The next one starts only if a run ended before the request did. */
+export const requestRun = ({ requestId }: Ticket) =>
+  ({ workflow: 'dispatchCodex', key: 'request:' + requestId, again: 'when-finished' }) as const
+
+// Pikku can't create a run inside our transaction, so a saved request may have none. These are
+// requests whose workflow never started, or ended before the request did.
+export function unfinished(db: Store) {
   return db
     .selectFrom(table)
     .select(['jobId', 'requestId'])
-    .where('state', '=', 'queued')
-    .where('updatedAt', '<', now - 15000)
+    .where('state', 'in', ['queued', 'running'])
+    .where('updatedAt', '<', Date.now() - 15000)
     .orderBy('updatedAt')
-    .limit(12)
     .execute()
+}
+
+/** The state an ended turn leaves, or `queued` when it may be asked once more. */
+function outcome(row: Row, end: { saved: boolean; lost?: boolean; reason: string }) {
+  if (end.saved) return { state: 'done', reason: null }
+  if (cancelled(row) || end.reason === 'cancelled')
+    return { state: 'cancelled', reason: 'cancelled' }
+  if (!end.lost) return { state: 'blocked', reason: end.reason }
+  // Form entry can't be checked, so it is never repeated. Everything else only reads outside.
+  return {
+    state: row.kind === 'fill' || row.attempts >= 2 ? 'blocked' : 'queued',
+    reason: 'interrupted',
+  }
+}
+
+// Any other status can still move, so its turn may still be working.
+const ended = ['completed', 'failed', 'cancelled', 'compensated', 'compensation_failed']
+type Runs = { getRun(runId: string): Promise<{ status: string } | null> }
+
+/** Whether the run holding this request is gone. Rows from before run IDs have no run to ask. */
+async function abandonedBy(runs: Runs, row: Row | undefined) {
+  if (!row?.runId) return null
+  const run = await runs.getRun(row.runId)
+  return !run || ended.includes(run.status) ? row.runId : undefined
+}
+
+export async function claim(db: Store, runs: Runs, ticket: Ticket, runId: string, saved = false) {
+  // Pikku reads runs on its own connection, so ask before the transaction opens.
+  const abandoned = await abandonedBy(runs, await lookup(db, ticket))
+
+  return db.transaction().execute(async (tx) => {
+    const row = await lookup(tx, ticket)
+    if (!row || !['queued', 'running'].includes(row.state)) return { turn: 'over' as const }
+    const { requestId } = row
+    const settle = (end: { state: string; reason: string | null }) =>
+      tx
+        .updateTable(table)
+        .set({ ...end, updatedAt: Date.now() })
+        .where('requestId', '=', requestId)
+        .execute()
+    if (row.state === 'running' && row.runId === runId && !cancelled(row))
+      return { turn: 'mine' as const, attempt: row.attempts }
+    if (row.state === 'running' && row.runId !== runId && row.runId !== abandoned)
+      return { turn: 'wait' as const }
+    if (row.state === 'running' || cancelled(row)) {
+      const end = outcome(row, { saved, lost: true, reason: 'interrupted' })
+      if (end.state !== 'queued') {
+        await settle(end)
+        return { turn: 'over' as const }
+      }
+    }
+    const busy = await tx
+      .selectFrom(table)
+      .select('requestId')
+      .where('jobId', '=', row.jobId)
+      .where('requestId', '!=', requestId)
+      .where('state', '=', 'running')
+      .executeTakeFirst()
+    if (busy) return { turn: 'wait' as const }
+    const attempt = row.attempts + 1
+    await tx
+      .updateTable(table)
+      .set({ state: 'running', reason: null, runId, attempts: attempt, updatedAt: Date.now() })
+      .where('requestId', '=', requestId)
+      .execute()
+    return { turn: 'mine' as const, attempt }
+  })
+}
+
+/** Writes only to a turn that is still current: the number outdates one a sleeping Mac left behind. */
+export const edit = (db: Store, { requestId, attempt }: OwnedTurn) =>
+  db
+    .updateTable(table)
+    .where('requestId', '=', requestId)
+    .where('attempts', '=', attempt)
+    .where('state', '=', 'running')
+
+export async function isActive(db: Store, turn: OwnedTurn) {
+  const row = await lookup(db, turn)
+  return row?.state === 'running' && row.attempts === turn.attempt && !cancelled(row)
+}
+
+export async function settle(
+  db: Store,
+  turn: OwnedTurn,
+  end: { saved: boolean; lost?: boolean; reason: string },
+) {
+  const row = await lookup(db, turn)
+  if (row?.state === 'running' && row.attempts === turn.attempt)
+    await edit(db, turn)
+      .set({ ...outcome(row, end), updatedAt: Date.now() })
+      .execute()
+  return (await lookup(db, turn))?.state ?? 'blocked'
+}
+
+export async function openTurn(db: Store, turn: OwnedTurn) {
+  const row = await lookup(db, turn)
+  if (row?.state !== 'running' || row.attempts !== turn.attempt || cancelled(row)) return
+  // Dynamic tools are registered at thread creation. Reuse a field-aware
+  // thread for subsequent fills, but never a legacy one.
+  const previous = await db
+    .selectFrom(table)
+    .select('threadId')
+    .where('jobId', '=', turn.jobId)
+    .where('threadId', 'is not', null)
+    .$if(row.kind === 'fill', (q) => q.where('progressJson', 'is not', null))
+    .orderBy('updatedAt', 'desc')
+    .executeTakeFirst()
+  return {
+    run: SavedRun.parse({ ...row, document: row.document ?? undefined }),
+    begun: row.kind === 'fill' && row.progressJson !== null,
+    threadId: row.threadId ?? previous?.threadId ?? undefined,
+  }
 }

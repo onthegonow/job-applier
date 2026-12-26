@@ -1,5 +1,7 @@
 import { readSubmission } from '../../job-applier/submission.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
+import { nextRun } from '../../lib/start-once.js'
+import { requestRun } from '../../job-applier/codex-queue.js'
 import { trackerActivity } from '../../job-applier/activity.js'
 import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
@@ -60,7 +62,7 @@ export const changeJobTracker = pikkuSessionlessFunc({
   auth: false,
   input: TrackerChange,
   output: TrackerRow,
-  func: async ({ kysely, catalogSheets, logger }, data, { rpc }) => {
+  func: async ({ kysely, catalogSheets, logger, workflowService }, data, { rpc }) => {
     const { ticket, action, letterChecked, ...row } = await updateTracker(
       kysely,
       catalogSheets,
@@ -73,9 +75,12 @@ export const changeJobTracker = pikkuSessionlessFunc({
           .catch(() => logger.warn('Cover letter PDF queued for recovery.'))
       }
     if (action)
-      await rpc
-        .startWorkflow('dispatchCodex', action)
-        .catch(() => logger.warn('Codex request queued for recovery.'))
+      try {
+        const { start } = await nextRun({ kysely, workflowService }, requestRun(action))
+        if (start) await rpc.startWorkflow('dispatchCodex', action, start)
+      } catch {
+        logger.warn('The request is saved and will start on the next check.')
+      }
     if (ticket)
       await rpc
         .startWorkflow('researchCompany', ticket)

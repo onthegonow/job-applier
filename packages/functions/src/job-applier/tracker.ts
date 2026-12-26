@@ -188,7 +188,7 @@ export async function readTracker(
       .execute(),
     db
       .selectFrom('jobApplierCodexRuns')
-      .select(['jobId', 'threadId', 'kind', 'state'])
+      .select(['jobId', 'threadId', 'kind', 'state', 'reason'])
       .where((eb) => eb.or([eb('threadId', 'is not', null), eb('kind', '=', 'download')]))
       .orderBy('updatedAt', 'asc')
       .execute(),
@@ -205,7 +205,7 @@ export async function readTracker(
   for (const thread of threads) {
     if (thread.threadId && !latestThread.has(thread.jobId))
       latestThread.set(thread.jobId, thread.threadId)
-    if (thread.kind === 'download' && thread.state !== 'cancelled') {
+    if (thread.kind === 'download' && ![thread.state, thread.reason].includes('cancelled')) {
       const s = String(thread.state)
       downloads.set(
         thread.jobId,
@@ -596,7 +596,7 @@ async function commitTracker(
         .execute()
       await tx
         .updateTable('jobApplierCodexRuns')
-        .set({ state: 'cancelled', updatedAt: Date.now() })
+        .set({ reason: 'cancelled', updatedAt: Date.now() })
         .where('jobId', '=', current.id)
         .where('kind', '!=', 'lead')
         .where('state', 'in', ['running', 'queued', 'blocked'])
@@ -605,7 +605,7 @@ async function commitTracker(
     if (current.selected && !next.selected) {
       await tx
         .updateTable('jobApplierCodexRuns')
-        .set({ state: 'cancelled', updatedAt: Date.now() })
+        .set({ reason: 'cancelled', updatedAt: Date.now() })
         .where('jobId', '=', current.id)
         .where('kind', '=', 'download')
         .where('state', 'in', ['queued', 'running', 'blocked'])
