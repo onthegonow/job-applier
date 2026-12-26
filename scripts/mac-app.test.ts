@@ -2,12 +2,15 @@
 // bundle, or against JOB_APPLIER_APP. JOB_APPLIER_APP_LAUNCH=1 also launches the app,
 // which needs a debug bundle so that it opens no window:
 //   (cd apps/app && bunx tauri build --debug --bundles app)
-// Quit any running Job Applier first.
+// Quit any running Job Applier first. The signing checks run on a signed bundle only.
 import { afterAll, describe, expect, test } from 'bun:test'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import app from '../package.json' with { type: 'json' }
+import conf from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
+import { leaks } from './check-mac-privacy.mjs'
+import { checkServer, checkSignature, programs } from './sign-mac.mjs'
 
 const bundle = resolve(
   process.env.JOB_APPLIER_APP ??
@@ -29,6 +32,13 @@ afterAll(() => {
   for (const child of running) child.kill(9)
   for (const dir of temporary) rmSync(dir, { recursive: true, force: true })
 })
+
+const run = (...command: string[]) => {
+  const result = Bun.spawnSync(command)
+  return { ok: result.success, text: result.stdout.toString() + result.stderr.toString() }
+}
+const signed =
+  wanted && run('/usr/bin/codesign', '-dvv', bundle).text.includes('Developer ID Application')
 
 function plist(key: string) {
   const result = Bun.spawnSync([
@@ -124,6 +134,47 @@ describe.skipIf(!wanted)('the Mac app bundle', () => {
       expect(second.stderr.toString()).toContain('Another Job Applier server is already using')
     }
   }, 60_000)
+
+  test('says which Macs it runs on, and no program inside needs a newer one', () => {
+    const minimum = plist('LSMinimumSystemVersion')
+    expect(minimum).toBe(conf.bundle.macOS.minimumSystemVersion)
+    for (const path of programs(bundle)) {
+      expect(run('/usr/bin/lipo', '-archs', path).text.trim()).toBe('arm64')
+      const needs = /minos (\S+)/.exec(run('/usr/bin/vtool', '-show-build', path).text)![1]
+      expect(Bun.semver.order(needs + '.0', minimum + '.0')).toBeLessThanOrEqual(0)
+    }
+  })
+
+  test('holds no personal detail of whoever built it', () => {
+    expect(leaks(bundle)).toEqual([])
+    // The search does find one, in either encoding and any case.
+    const planted = folder()
+    writeFileSync(join(planted, 'a'), 'x' + homedir().toUpperCase())
+    writeFileSync(join(planted, 'b'), Buffer.from(homedir(), 'utf16le'))
+    writeFileSync(join(planted, 'c'), plist('CFBundleIdentifier'))
+    const found = leaks(planted).join()
+    expect(found).toContain('the home folder in a')
+    expect(found).toContain('the home folder in b')
+    expect(found).not.toContain('in c')
+  }, 60_000)
+
+  describe.skipIf(!signed)('when signed', () => {
+    test('every program has our Developer ID and the hardened runtime', () => {
+      const verified = run('/usr/bin/codesign', '--verify', '--deep', '--strict', bundle)
+      expect(verified).toEqual({ ok: true, text: '' })
+      expect(programs(bundle).length).toBe(2)
+      for (const path of programs(bundle)) checkSignature(path)
+    })
+
+    test('the server may only compile code at run time, and the window nothing extra', () => {
+      const rights = (path: string) =>
+        run('/usr/bin/codesign', '-d', '--entitlements', '-', path).text.match(/com\.apple\.\S+/g)
+      expect(rights(server)).toEqual(['com.apple.security.cs.allow-jit'])
+      expect(rights(bundle)).toBeNull()
+    })
+
+    test('the server loads its signed libraries', () => checkServer(bundle), 60_000)
+  })
 
   describe.skipIf(!process.env.JOB_APPLIER_APP_LAUNCH)('when launched', () => {
     const executable = () => join(bundle, 'Contents/MacOS', plist('CFBundleExecutable'))
