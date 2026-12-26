@@ -220,42 +220,48 @@ void test('other capabilities are unavailable and store no text', async (t) => {
   assert.deepEqual([row.state, row.prompt, row.answerSchema], ['failed', null, null])
 })
 
-void test('status says what it can see, and sign-in only after an answer', async (t) => {
-  const { root, db, client, queue } = await setup(t)
-  const signal = new AbortController().signal
-  const missing = await claudeDesktopProvider({ kysely: db, app: join(root, 'absent.app') }).status(
-    signal,
-  )
-  assert.equal(missing.installed, false)
-  assert.deepEqual(missing.capabilities, [])
-  assert.match(missing.collector?.problem ?? '', /not installed/)
+// It reads the app's version with macOS's own plutil.
+void test(
+  'status says what it can see, and sign-in only after an answer',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const { root, db, client, queue } = await setup(t)
+    const signal = new AbortController().signal
+    const missing = await claudeDesktopProvider({
+      kysely: db,
+      app: join(root, 'absent.app'),
+    }).status(signal)
+    assert.equal(missing.installed, false)
+    assert.deepEqual(missing.capabilities, [])
+    assert.match(missing.collector?.problem ?? '', /not installed/)
 
-  const app = join(root, 'Synthetic.app')
-  mkdirSync(join(app, 'Contents'), { recursive: true })
-  writeFileSync(
-    join(app, 'Contents/Info.plist'),
-    '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.2.3</string></dict></plist>',
-  )
-  const provider = claudeDesktopProvider({ kysely: db, app })
-  const before = await provider.status(signal)
-  assert.deepEqual([before.installed, before.version, before.signedIn], [true, '1.2.3', false])
-  assert.equal(before.collector?.signIn, 'not confirmed')
-  assert.match(before.collector?.problem ?? '', /plugin/)
+    const app = join(root, 'Synthetic.app')
+    mkdirSync(join(app, 'Contents'), { recursive: true })
+    writeFileSync(
+      join(app, 'Contents/Info.plist'),
+      '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.2.3</string></dict></plist>',
+    )
+    const provider = claudeDesktopProvider({ kysely: db, app })
+    const before = await provider.status(signal)
+    assert.deepEqual([before.installed, before.version, before.signedIn], [true, '1.2.3', false])
+    assert.equal(before.collector?.signIn, 'not confirmed')
+    assert.match(before.collector?.problem ?? '', /plugin/)
 
-  client.notify('notifications/initialized')
-  while (!(await queue.lastSeen()).plugin) await sleep(10)
-  assert.match((await provider.status(signal)).collector?.problem ?? '', /Choose/)
+    client.notify('notifications/initialized')
+    while (!(await queue.lastSeen()).plugin) await sleep(10)
+    assert.match((await provider.status(signal)).collector?.problem ?? '', /Choose/)
 
-  mkdirSync(join(root, 'local/lead'), { recursive: true })
-  writeFileSync(join(root, 'local/lead/binding.json'), JSON.stringify({ thread: 'synthetic' }))
-  assert.match((await provider.status(signal)).collector?.problem ?? '', /not listening/)
-  await queue.seen('thread')
-  const run = complete(provider, request())
-  const { taskId, claimToken } = await claimNext(client)
-  await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })
-  await run
-  const ready = await provider.status(signal)
-  assert.deepEqual([ready.signedIn, ready.collector?.signIn], [true, 'confirmed'])
-  assert.equal(ready.collector?.problem, null)
-  assert.ok(ready.collector?.threadSeenAt)
-})
+    mkdirSync(join(root, 'local/lead'), { recursive: true })
+    writeFileSync(join(root, 'local/lead/binding.json'), JSON.stringify({ thread: 'synthetic' }))
+    assert.match((await provider.status(signal)).collector?.problem ?? '', /not listening/)
+    await queue.seen('thread')
+    const run = complete(provider, request())
+    const { taskId, claimToken } = await claimNext(client)
+    await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })
+    await run
+    const ready = await provider.status(signal)
+    assert.deepEqual([ready.signedIn, ready.collector?.signIn], [true, 'confirmed'])
+    assert.equal(ready.collector?.problem, null)
+    assert.ok(ready.collector?.threadSeenAt)
+  },
+)

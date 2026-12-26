@@ -57,7 +57,8 @@ void test(
 
 void test(
   'without the flag the same routes reach their recorders',
-  { timeout: 90_000 },
+  // Bringing a browser tab forward only does something on macOS.
+  { timeout: 90_000, skip: process.platform !== 'darwin' },
   async () => {
     const results = await routes('')
     const quiet = Object.entries(results).filter(([, { calls }]) => !calls.length)

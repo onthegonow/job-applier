@@ -52,7 +52,7 @@ jobs:
         run: |
           export PRINT_CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
           test -x "$PRINT_CHROMIUM"
-          bun test --pass-with-no-tests
+          bun run test:unit
 
       - name: Build the unsigned app
         run: bun run package:mac
