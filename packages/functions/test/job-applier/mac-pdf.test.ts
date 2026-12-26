@@ -8,7 +8,8 @@ import { previewMacPdf, printMacResume } from '../../src/job-applier/mac-pdf.js'
 const page = (body: string) =>
   '<!doctype html><title>Example</title><style>@page{size:A4;margin:0}</style>' +
   `<main class="page"><header><h1>Example Person</h1></header>${body}</main>`
-const mac = { skip: process.platform !== 'darwin' }
+// The app gives macOS 15 seconds for each PDF, and these tests share the Mac with the whole suite.
+const mac = { skip: process.platform !== 'darwin', timeout: 45_000 }
 
 void test('macOS refuses a résumé that does not fit one page', mac, async () => {
   await assert.rejects(printMacResume(page('<p>Line</p>'.repeat(80))), /exceeds one page/)
