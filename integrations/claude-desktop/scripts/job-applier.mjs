@@ -8,7 +8,7 @@ const { JOB_APPLIER_ROOT, CLAUDE_PLUGIN_OPTION_DATA_FOLDER } = process.env
 const local = join(
   JOB_APPLIER_ROOT ||
     CLAUDE_PLUGIN_OPTION_DATA_FOLDER ||
-    join(homedir(), 'Library/Application Support/Job Applier'),
+    join(homedir(), 'Library/Application Support/Job Applier/Data'),
   'local',
 )
 export const localFile = (...parts) => join(local, ...parts)
