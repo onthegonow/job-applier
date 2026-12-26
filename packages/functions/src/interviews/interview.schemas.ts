@@ -67,3 +67,19 @@ export const MapInterviewInput = z.object({
   round: z.string().max(80),
 })
 export const InterviewIdInput = z.object({ interviewId: z.string() })
+
+/** `reading`, `failed` and `done` are written by the reader; an import starts at `none`. */
+export const ReadingState = z.enum(['none', 'reading', 'failed', 'done'])
+export const InterviewSummary = z.object({
+  id: z.string(),
+  jobId: z.string().nullable(),
+  round: z.string(),
+  title: z.string(),
+  startedAt: z.string().nullable(),
+  state: ReadingState,
+})
+export const InterviewList = z.object({ interviews: z.array(InterviewSummary) })
+export const InterviewDetail = InterviewSummary.extend({
+  items: z.array(InterviewItem),
+  segments: z.array(Segment),
+})

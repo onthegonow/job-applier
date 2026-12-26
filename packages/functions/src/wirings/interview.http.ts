@@ -2,12 +2,28 @@ import { wireHTTP } from '#pikku/http'
 import {
   attachInterview,
   deleteInterview,
+  getInterview,
+  getInterviews,
   importPastedTranscript,
   importUploadedTranscript,
   requestTranscriptUpload,
 } from '../functions/interviews/interview.function.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
+wireHTTP({
+  method: 'post',
+  route: '/interviews/list',
+  auth: false,
+  func: getInterviews,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/interviews/read',
+  auth: false,
+  func: getInterview,
+  middleware: [localOperator],
+})
 wireHTTP({
   method: 'post',
   route: '/interviews/upload',

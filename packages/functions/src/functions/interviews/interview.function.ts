@@ -1,7 +1,9 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   ImportResult,
+  InterviewDetail,
   InterviewIdInput,
+  InterviewList,
   MapInterviewInput,
   TranscriptFileInput,
   TranscriptPasteInput,
@@ -15,7 +17,25 @@ import {
   removeInterview,
   transcriptUpload,
 } from '../../interviews/interview-store.js'
+import { listInterviews, readInterview } from '../../interviews/interview-view.js'
 import { parseTranscriptText } from '../../interviews/transcript-text.js'
+
+export const getInterviews = pikkuSessionlessFunc({
+  description: 'List the imported interviews, newest first.',
+  auth: false,
+  readonly: true,
+  output: InterviewList,
+  func: async ({ kysely }) => listInterviews(kysely),
+})
+
+export const getInterview = pikkuSessionlessFunc({
+  description: 'Read one interview with its questions, requirements, answers and transcript.',
+  auth: false,
+  readonly: true,
+  input: InterviewIdInput,
+  output: InterviewDetail,
+  func: async ({ kysely }, { interviewId }) => readInterview(kysely, interviewId),
+})
 
 export const requestTranscriptUpload = pikkuSessionlessFunc({
   description: 'Sign a short-lived upload for one transcript file.',
