@@ -8,6 +8,7 @@ import {
   recordLocalAttempt,
 } from '../functions/applications/application-cli.functions.js'
 
+import { recoverResumeDecisions } from '../functions/editor/learning.function.js'
 import { captureLocalSubmissionFormFromStdin } from '../functions/forms/forms.function.js'
 
 const render = pikkuCLIRender<unknown>((_, data) => {
@@ -23,6 +24,11 @@ wireCLI({
       func: captureLocalSubmissionFormFromStdin,
       description: 'Capture a redacted form from standard input for a tracked job.',
       parameters: '<jobId>',
+    }),
+    'recover-decisions': pikkuCLICommand({
+      func: recoverResumeDecisions,
+      description: 'Count past résumé decisions that can be recovered. Writes nothing by default.',
+      options: { write: { description: 'Store what was counted', default: false } },
     }),
     build: pikkuCLICommand({
       func: buildResumeSnapshot,

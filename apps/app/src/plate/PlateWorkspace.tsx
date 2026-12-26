@@ -44,6 +44,7 @@ import {
   discussionPlugin,
   comments,
 } from './Discussion'
+import { decided, type Decided } from './decisions'
 import { fixedFields } from './fields'
 import type { Value } from 'platejs'
 import type { Suggestion } from './suggestion'
@@ -146,6 +147,7 @@ export type PlateSnapshot = {
   fields: Record<string, string>
   pending: string[]
   discussions: Discussion[]
+  decided: Decided
 }
 type Props = {
   kind: 'resume' | 'letter'
@@ -157,6 +159,8 @@ type Props = {
   onSave: (snapshot: PlateSnapshot) => void
   onSelect?: (ids: string[]) => void
   locked?: boolean
+  /** The rules behind each suggestion, by field. */
+  shaped?: { baseline: boolean; fields: Record<string, string[]> }
 }
 export function PlateWorkspace({
   kind,
@@ -168,6 +172,7 @@ export function PlateWorkspace({
   onSave,
   onSelect,
   locked = false,
+  shaped,
 }: Props) {
   const { template, order, styles, bullets } = useMemo(() => layout(html ?? ''), [html])
   const [value, setValue] = useState(
@@ -219,6 +224,9 @@ export function PlateWorkspace({
   const active = changes.find((c) => c.id === selected)
   const activeField = active?.field
   const refs = useRef<HTMLDivElement>(null)
+  // Saves are debounced, so one save can carry several clicks.
+  const clicks = useRef<Decided>({})
+  const opened = useRef(new Set<string>())
   function save(next: Value, discussions = editor.getOption(discussionPlugin, 'discussions')) {
     if (locked) return
     const projection = project(next)
@@ -227,10 +235,12 @@ export function PlateWorkspace({
       discussions,
       fields: projection.fields,
       pending: [...projection.pending],
+      decided: clicks.current,
     })
   }
   function choose(id: string) {
     select(id)
+    if (id) opened.current.add(id)
     onSelect?.(changes.find((c) => c.id === id)?.requirementIds ?? [])
   }
   useLayoutEffect(() => {
@@ -246,6 +256,11 @@ export function PlateWorkspace({
     root?.querySelector('[data-linked]')?.scrollIntoView({ block: 'nearest' })
   }, [activeField, mode, print])
   function decide(ids: string[], accept: boolean) {
+    const threads = editor.getOption(discussionPlugin, 'discussions')
+    clicks.current = {
+      ...clicks.current,
+      ...decided(ids, accept, proposals, opened.current, threads),
+    }
     editor
       .getApi(SuggestionPlugin)
       .suggestion.withoutSuggestions(() => resolveSuggestions(editor, ids, accept))
@@ -389,6 +404,9 @@ export function PlateWorkspace({
                         </div>
                       )}
                       <p className="text-xs text-muted-foreground">{m.lab__guidance()}</p>
+                      {shaped?.baseline && (
+                        <p className="text-xs text-muted-foreground">{m.rules__baseline()}</p>
+                      )}
                     </>
                   ) : (
                     <p className="text-sm">{m.changes__emptyReview()}</p>
@@ -406,6 +424,12 @@ export function PlateWorkspace({
                         </span>
                         <span className="font-semibold">{asI18n(text)}</span>
                         <span>{asI18n(reason)}</span>
+                        {!authored.has(id) &&
+                          shaped?.fields[id]?.map((rule) => (
+                            <span key={rule} className="text-xs text-muted-foreground">
+                              {m.rules__shaped({ rule })}
+                            </span>
+                          ))}
                         {!!placeholder && (
                           <span className="rounded bg-score-fair p-1 text-score-ink">
                             {m.changes__prompt({ prompt: placeholder })}
@@ -426,7 +450,14 @@ export function PlateWorkspace({
                           ))}
                         </span>
                       </Button>
-                      <Replies id={id} />
+                      <Replies
+                        id={id}
+                        onReject={
+                          kind === 'resume' && !readOnly && !authored.has(id)
+                            ? () => decide([id], false)
+                            : undefined
+                        }
+                      />
                       {!readOnly && (
                         <div className="absolute end-1 top-1 flex">
                           <Button

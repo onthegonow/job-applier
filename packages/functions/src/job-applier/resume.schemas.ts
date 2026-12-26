@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DecisionDetails } from '../learning/learning.schemas.js'
 export const ResumeRegion = z.enum(['eu', 'us'])
 export const DraftVersion = z.enum(['eu', 'us', 'eu-main', 'eu-enterprise', 'us-main', 'posting'])
 export const ComparisonInput = z.object({
@@ -31,7 +32,7 @@ export const GetResumeInput = ComparisonInput.extend({
 export const SaveResumeInput = GetResumeInput.extend({
   decisions: z
     .array(
-      z.object({
+      DecisionDetails.extend({
         field: z.string().regex(/^t\d+(?:b\d+)?$/),
         run: z.string().min(1).max(128),
         reopen: z.boolean(),

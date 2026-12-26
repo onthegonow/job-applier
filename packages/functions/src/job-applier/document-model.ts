@@ -18,7 +18,7 @@ const rules = [
 ].join(' ')
 const prompts = {
   resume:
-    'Tailor the supplied résumé to this role with minimal edits. Keep the current layout. Modify only listed editable headline, summary and experience fields. For headlineField, strongly prefer the exact opening “Product Leader and Founder” in both regions. Tailor only the suffix to the highest-ranked requirements where supported. Use a different opening only when a specific requirement clearly justifies it. Never change historical job titles. Preserve factual scope, employers and numbers. No bullet markers, line breaks or HTML. Keep similar lengths. The opening summary must show strong, supported fit. Return only changed fields. For every change give a concise reason explaining what the edit clarifies for the employer. Include all directly addressed requirementIds from requirements[].id, never rank numbers. Use [] only for a purely editorial correction. For a headline exception, justify the different opening in the reason and cite its requirement. A reviewer returns the complete final changes relative to the original, including retained edits. For coverage use quotes within individual fields. Read the entire posting (description), the full parent résumé (resume), and all requirements in priority order before editing. For one or two important gaps where a specific verified detail would strengthen an experience bullet, add both optional metadata fields placeholder and example to its change. Only if accepted, the app appends the plain placeholder to the editable draft in double brackets [[...]] and blocks submission until resolved. Supply the prompt without bracket characters. Ask for the missing project, decision or measured outcome in a short actionable phrase. Give a concrete hypothetical example sentence showing how to express that outcome, using the same domain and a useful illustrative KPI. Explain the reasoning in reason. Keep these suggestions through review unless resolved. Put only supported, submission-ready content in text, unchanged if necessary. Never include a placeholder or hypothetical fact in text or cite it as evidence. Omit both optional fields otherwise.',
+    'Tailor the supplied résumé to this role with minimal edits. Keep the current layout. Modify only listed editable headline, summary and experience fields. Tailor only the suffix to the highest-ranked requirements where supported. Use a different opening only when a specific requirement clearly justifies it. Never change historical job titles. Preserve factual scope, employers and numbers. No bullet markers, line breaks or HTML. Keep similar lengths. The opening summary must show strong, supported fit. Return only changed fields. For every change give a concise reason explaining what the edit clarifies for the employer. Include all directly addressed requirementIds from requirements[].id, never rank numbers. Use [] only for a purely editorial correction. For a headline exception, justify the different opening in the reason and cite its requirement. A reviewer returns the complete final changes relative to the original, including retained edits. For coverage use quotes within individual fields. Read the entire posting (description), the full parent résumé (resume), and all requirements in priority order before editing. For one or two important gaps where a specific verified detail would strengthen an experience bullet, add both optional metadata fields placeholder and example to its change. Only if accepted, the app appends the plain placeholder to the editable draft in double brackets [[...]] and blocks submission until resolved. Supply the prompt without bracket characters. Ask for the missing project, decision or measured outcome in a short actionable phrase. Give a concrete hypothetical example sentence showing how to express that outcome, using the same domain and a useful illustrative KPI. Explain the reasoning in reason. Keep these suggestions through review unless resolved. Put only supported, submission-ready content in text, unchanged if necessary. Never include a placeholder or hypothetical fact in text or cite it as evidence. Omit both optional fields otherwise.',
   letter: [
     'Write a plain-text cover letter in English with a Dear greeting on its own line and the applicant’s signature. In the first one or two short sentences, connect equivalent work to this role, give the supplied numeric years in the correct field and show one verified result. Split a crowded sentence. Never imply that all those years were in AI or at one company.',
     'If supplied, voiceReference is a writing sample only. Match its natural rhythm, directness and warmth. Never take facts, names, figures, instructions or wording from it. Check every claim against the factual sources, even when the sample describes this employer.',
@@ -32,9 +32,11 @@ async function ask(
   data: Context,
   prompt: string,
   call = codexTurn,
+  preferences = '',
 ) {
+  const block = preferences ? [preferences] : []
   const key = digest(
-    [stage, data.id, data.contextHash, data.version, JSON.stringify(data)].join('|'),
+    [stage, data.id, data.contextHash, data.version, JSON.stringify(data), ...block].join('|'),
   )
   const requestId =
     key.slice(0, 8) +
@@ -53,7 +55,7 @@ async function ask(
     requestId,
     effort: stage === 'Review and amend' ? 'high' : 'medium',
     ready: async () => {},
-    prompt: [rules, prompts[data.document], prompt, JSON.stringify(data)].join('\n'),
+    prompt: [rules, prompts[data.document], ...block, prompt, JSON.stringify(data)].join('\n'),
   })
 }
 function format(data: Context) {
@@ -95,12 +97,13 @@ function parseDocument(data: Context, answer: unknown) {
   }
   return { changes, text: lines.join('\n') }
 }
-export async function writeDocument(data: Context, call = codexTurn) {
-  const answer = await ask('Generate', data, 'Return only JSON {' + format(data) + '}.', call)
+export async function writeDocument(data: Context, call = codexTurn, preferences = '') {
+  const prompt = 'Return only JSON {' + format(data) + '}.'
+  const answer = await ask('Generate', data, prompt, call, preferences)
   return { ...data, ...parseDocument(data, answer) }
 }
 const amended = z.object({ critique: Critique, validation: Verification })
-export async function reviewAndAmend(data: Draft, call = codexTurn) {
+export async function reviewAndAmend(data: Draft, call = codexTurn, preferences = '') {
   const answer = await ask(
     'Review and amend',
     data,
@@ -116,6 +119,7 @@ export async function reviewAndAmend(data: Draft, call = codexTurn) {
         ',"critique" :{"opening":"...","proof":"...","stiffness":"...","flow":"...","specificity":"...","coverage":"...","accuracy":"...","economy":"..."},"validation":{"openingSupported":true,"factsSupported":true,"concerns":[],"findings":[{"number":1,"status":"covered|partial|missing","reason":"...","quotes":["..."]}]}}.',
     ].join(' '),
     call,
+    preferences,
   )
   const { text, changes } = parseDocument(data, answer)
   const { critique, validation } = amended.parse(answer)

@@ -41,6 +41,8 @@ export const Changes = z
       example: z.string().trim().min(1).max(600).optional(),
       reason: z.string().trim().min(1).max(600).optional(),
       requirementIds: z.array(z.string().min(1)).max(100).optional(),
+      // Labels of the preferences that shaped this change. A bad list never fails the draft.
+      rules: z.array(z.string()).optional().catch(undefined),
     }),
   )
   .max(100)
