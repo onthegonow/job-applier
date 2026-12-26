@@ -28,6 +28,7 @@ async function setup(t: { after: (fn: () => unknown) => void }) {
     .sort()
     .filter((f) => f >= '0011'))
     for (const statement of readFileSync(new URL(file, folder), 'utf8')
+      .replace(/^--.*$/gm, '')
       .split(';')
       .filter((p) => p.trim()))
       await sql.raw(statement).execute(db)
