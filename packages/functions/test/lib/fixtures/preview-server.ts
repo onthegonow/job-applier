@@ -58,4 +58,7 @@ await lifecycle.beforeStart?.(services)
 await server.start()
 await lifecycle.afterStart?.(services)
 services.workflowService?.startRecovery?.()
+// The schedules that will run. None of them has to come due for a test to see them.
+const armed = Object.keys(await schedulerService.getTaskRuns()).sort()
+process.stdout.write('ARMED ' + JSON.stringify(armed) + '\n')
 process.stdout.write('READY ' + server.port + '\n')

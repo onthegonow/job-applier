@@ -1,5 +1,6 @@
 // A made-up checkout with work that must never run from a copy.
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { migrate } from '@pikku/migrator-sql'
@@ -8,6 +9,11 @@ import {
   loadSqliteRuntime,
   type SyncSqliteDatabase,
 } from '@pikku/migrator-sql/sqlite'
+import { createCoercionPlugin } from '@pikku/kysely'
+import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
+import { sql } from 'kysely'
+import { coercionMap } from '#job-db/coercion.gen.js'
+import type { DB } from '#job-db/schema.gen.js'
 
 export const migrations = fileURLToPath(new URL('../../../../../db/sqlite', import.meta.url))
 export const lead = {
@@ -62,10 +68,47 @@ export function syntheticFiles(root: string) {
   })
 }
 
-export async function syntheticDatabase(file: string, root: string, folder = migrations) {
+const migrated = new Map<string, Promise<Buffer>>()
+async function runMigrations(folder: string) {
+  const work = mkdtempSync(join(tmpdir(), 'job-applier-migrated-'))
+  try {
+    const file = join(work, 'pikku.db')
+    const db = (await loadSqliteRuntime()).open(file)
+    await migrate(new SqliteMigrationExecutor(db), folder)
+    db.close()
+    return readFileSync(file)
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+/** Writes an empty database with every migration. Pikku's migrator runs once per test process. */
+export async function migratedFile(file: string, folder = migrations) {
+  if (!migrated.has(folder)) migrated.set(folder, runMigrations(folder))
   mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, await migrated.get(folder)!)
+}
+
+/** An empty app database for one test. `t.after` closes it and removes its folder. */
+export async function appDatabase(t: { after(done: () => Promise<void>): void }) {
+  const folder = mkdtempSync(join(tmpdir(), 'job-applier-database-'))
+  const file = join(folder, 'pikku.db')
+  await migratedFile(file)
+  const db = openDatabase(file)
+  t.after(async () => {
+    await db.destroy()
+    rmSync(folder, { recursive: true, force: true })
+  })
+  // Nothing here outlives its test, so it need not reach the disk.
+  await sql`pragma synchronous=off`.execute(db)
+  return db
+}
+/** Opens a database as the app does. */
+export const openDatabase = (filename: string) =>
+  createBunSqliteKysely<DB>({ filename, plugins: [createCoercionPlugin({ map: coercionMap })] })
+
+export async function syntheticDatabase(file: string, root: string, folder = migrations) {
+  await migratedFile(file, folder)
   const db = (await loadSqliteRuntime()).open(file)
-  await migrate(new SqliteMigrationExecutor(db), folder)
   db.exec('pragma journal_mode=wal')
   const old = Date.now() - 86_400_000
   db.exec(`
@@ -94,6 +137,15 @@ export async function syntheticDatabase(file: string, root: string, folder = mig
     'insert into job_applier_submissions(job_id,submitted_at,snapshot_json) values(?,?,?)',
   ).run('43', '2026-01-01', JSON.stringify({ pdf: join(root, 'outputs/job-applier/43.pdf') }))
   return db
+}
+
+/** The same people, jobs and Sheet rows, with none of the unfinished work. */
+export async function quietDatabase(file: string, root: string) {
+  const db = await syntheticDatabase(file, root)
+  db.exec(`delete from job_applier_codex_runs; delete from workflow_step; delete from workflow_runs;
+    delete from job_applier_submissions; delete from job_applier_inbox;
+    delete from job_applier_catalog_sync; update job_applier_companies set research_due=null`)
+  db.close()
 }
 
 export function rowCounts(db: Pick<SyncSqliteDatabase, 'prepare'>) {

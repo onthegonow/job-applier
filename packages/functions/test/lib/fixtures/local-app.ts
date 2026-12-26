@@ -1,0 +1,269 @@
+// The app in this process, on a made-up data folder: the real workflows, functions, routes and
+// database, with Pikku's own queue and recovery. Its pauses pass at once and no cron runs.
+// `crash` ends it as a killed process would: its database closes, so nothing more is saved.
+import assert from 'node:assert/strict'
+import dns from 'node:dns'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { TestContext } from 'node:test'
+import { fetch as route } from '@pikku/core/http'
+import { rpcService } from '@pikku/core/rpc'
+import { runScheduledTask } from '@pikku/core/scheduler'
+import { InMemoryQueueService } from '@pikku/core/services/in-memory-queue'
+import { pikkuState, setSingletonServices } from '@pikku/core/state'
+import { KyselyLeaseService, KyselyWorkflowRunService, KyselyWorkflowService } from '@pikku/kysely'
+import { InMemorySchedulerService } from '@pikku/schedule'
+import { sql } from 'kysely'
+import { createSingletonServices } from '../../../src/services.js'
+import { lifecycle } from '../../../src/lifecycle.js'
+import { jobApplierPaths } from '../../../src/job-applier/storage.js'
+import { migratedFile, openDatabase, quietDatabase, syntheticFiles } from './synthetic.js'
+import { until } from './until.js'
+import '../../../.pikku/pikku-bootstrap.gen.js'
+
+export { until }
+const origin = 'http://127.0.0.1:4999'
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+class QuickQueue extends InMemoryQueueService {
+  stopped = false
+  override async add(...[name, data, options]: Parameters<InMemoryQueueService['add']>) {
+    // Work that asked to wait still lets other work go first.
+    const quick = { delay: 0, backoff: { type: 'fixed', delay: 0 } as const }
+    setTimeout(
+      () => void (this.stopped || super.add(name, data, { ...options, ...quick })),
+      options?.delay ? 10 : 1,
+    )
+    return 'queued'
+  }
+}
+class QuickScheduler extends InMemorySchedulerService {
+  slept: string[] = []
+  /** Pauses this long stay as they are, for a test about a waiting run. */
+  held?: string
+  override async scheduleRPC(
+    ...[delay, ...rest]: Parameters<InMemorySchedulerService['scheduleRPC']>
+  ) {
+    this.slept.push(String(delay))
+    return super.scheduleRPC(delay === this.held ? delay : 1, ...rest)
+  }
+  override async start() {}
+}
+
+/** Pikku waits between a step's attempts on a plain timer. Only that wait is skipped. */
+function skipRetryDelays(t: TestContext) {
+  const wait = globalThis.setTimeout
+  const quick = (run: () => void, ms?: number, ...rest: []) =>
+    wait(
+      run,
+      ms && ms >= 1000 && /workflow-step-retry/.test(new Error().stack ?? '') ? 1 : ms,
+      ...rest,
+    )
+  t.mock.method(globalThis, 'setTimeout', quick as typeof setTimeout)
+}
+
+type Runtime = ConstructorParameters<typeof KyselyLeaseService>[0]
+type Target = { func: (...args: unknown[]) => Promise<unknown> }
+
+type Options = {
+  /** Start from the made-up jobs 42 and 43 instead of an empty folder. */
+  synthetic?: boolean
+  /** Code of a stand-in Codex program. It runs in the data folder and logs its process ID to pids.log. */
+  assistant?: string
+  env?: Record<string, string>
+}
+export async function localApp(
+  t: TestContext,
+  { synthetic = false, assistant, env = {} }: Options = {},
+) {
+  skipRetryDelays(t)
+  // No test reaches the network. One that needs an answer replaces these again.
+  const offline = async () => {
+    throw new Error('Tests are offline')
+  }
+  t.mock.method(dns.promises, 'lookup', offline as never)
+  t.mock.method(globalThis, 'fetch', offline as never)
+  const root = mkdtempSync(join(tmpdir(), 'job-applier-local-'))
+  const file = join(root, 'data/pikku.db')
+  mkdirSync(join(root, 'local'))
+  if (synthetic) {
+    syntheticFiles(root)
+    await quietDatabase(file, root)
+  } else await migratedFile(file)
+  const binary = join(root, 'stand-in-assistant')
+  if (assistant)
+    writeFileSync(binary, '#!' + process.execPath + ' --no-env-file\n' + assistant, { mode: 0o700 })
+  const settings = {
+    JOB_APPLIER_ROOT: root,
+    FRONTEND_URL: origin,
+    ...(assistant && { JOB_APPLIER_CODEX_BIN: binary }),
+    ...env,
+  }
+  const before = Object.keys(settings).map((name) => [name, process.env[name]] as const)
+  Object.assign(process.env, settings)
+
+  // The test's own connection stays open while the app's comes and goes.
+  const db = openDatabase(file)
+  await sql`pragma journal_mode=wal`.execute(db)
+  await sql`pragma synchronous=off`.execute(db)
+  const runtime = db as unknown as Runtime
+  const runs = new KyselyWorkflowRunService(runtime)
+  let app: Awaited<ReturnType<typeof boot>> | undefined
+  const output: string[] = []
+  const note = (...parts: unknown[]) => void output.push(parts.map(String).join(' '))
+
+  async function boot() {
+    const kysely = openDatabase(file)
+    await sql`pragma busy_timeout=5000`.execute(kysely)
+    await sql`pragma synchronous=off`.execute(kysely)
+    const store = kysely as unknown as Runtime
+    const queueService = new QuickQueue()
+    const schedulerService = new QuickScheduler()
+    const workflowService = new KyselyWorkflowService(store, {
+      leaseService: new KyselyLeaseService(store),
+    })
+    workflowService.wireQueueWorkers()
+    const logger = { info: note, warn: note, error: note, debug() {}, trace() {}, setLevel() {} }
+    const services = await createSingletonServices(
+      { port: 0, hostname: '127.0.0.1' } as never,
+      {
+        logger,
+        kysely,
+        schedulerService,
+        queueService,
+        workflowService,
+        workflowRunService: new KyselyWorkflowRunService(store),
+      } as never,
+    )
+    setSingletonServices(services)
+    return { kysely, queueService, schedulerService, workflowService, services }
+  }
+  async function crash() {
+    const dying = app
+    app = undefined
+    if (!dying) return
+    dying.queueService.stopped = true
+    for (const { taskId } of await dying.schedulerService.getAllTasks())
+      await dying.schedulerService.unschedule(taskId)
+    await dying.kysely.destroy()
+    // Jobs already handed out fail here, on the closed database.
+    await pause(10)
+  }
+  /** The lines a stand-in has written to a file in the data folder. */
+  const log = (name: string) => {
+    const path = join(root, name)
+    return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : []
+  }
+  /** A dead app closes its assistant's input. In this process that has to be done for it. */
+  const endAssistants = () => {
+    for (const pid of log('pids.log'))
+      try {
+        process.kill(Number(pid), 'SIGKILL')
+      } catch {
+        // It has already ended.
+      }
+  }
+  /** A dead process's claims last up to a minute. This is that minute passing. */
+  const lapse = async () => {
+    await sql`update workflow_step set lease_expires_at=1 where lease_expires_at is not null`.execute(
+      db,
+    )
+    await sql`update pikku_lease set expires_at=1`.execute(db)
+  }
+  const restore: (() => void)[] = []
+  t.after(async () => {
+    await crash()
+    endAssistants()
+    await db.destroy()
+    for (const undo of restore) undo()
+    for (const [name, value] of before)
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  return {
+    root,
+    file,
+    db,
+    runs,
+    crash,
+    lapse,
+    log,
+    /** Kills the app and its assistant, and lets the claims they held run out. */
+    async kill() {
+      await crash()
+      endAssistants()
+      await lapse()
+    },
+    paths: jobApplierPaths(root),
+    output: () => output.join('\n'),
+    /** Starts the app and lets it do what it does at launch. */
+    async start(hold?: string) {
+      await crash()
+      app = await boot()
+      app.schedulerService.held = hold
+      await lifecycle.beforeStart?.(app.services as never)
+      await lifecycle.afterStart?.(app.services as never)
+      await app.workflowService.recoverWorkflows({ startup: true })
+    },
+    /** Pikku's own repair pass, which the packaged server runs every 30 seconds. */
+    recover: () =>
+      app!.workflowService.recoverWorkflows({ stalledAfterMs: 0, undispatchedAfterMs: 0 }),
+    /** Runs one of the app's schedules now. */
+    schedule: (name: string) => runScheduledTask({ name }),
+    /** Kills the app just before or after the named function does its work. */
+    dieAt(name: string, moment: 'before' | 'after') {
+      const target = pikkuState(null, 'function', 'functions').get(name) as unknown as Target
+      assert.ok(target, name)
+      const work = target.func
+      const undo = () => void (target.func = work)
+      restore.push(undo)
+      return new Promise<void>((died) => {
+        target.func = async (...args) => {
+          undo()
+          if (moment === 'after') await work(...args)
+          await crash()
+          died()
+          return new Promise(() => {})
+        }
+      })
+    },
+    /** Kills the app when it would start the named workflow, just after the save that asked for it. */
+    dieStarting(name: string) {
+      const service = app!.workflowService
+      const start = service.startWorkflow.bind(service)
+      return new Promise<void>((died) => {
+        service.startWorkflow = async (...args: Parameters<typeof start>) => {
+          if (args[0] !== name) return start(...args)
+          await crash()
+          died()
+          return new Promise(() => {})
+        }
+      })
+    },
+    rpc: () => rpcService.getContextRPCService(app!.services as never, {}),
+    /** A request from the app's own page. */
+    async request(method: string, path: string, body?: unknown) {
+      const answer = await route(
+        new Request(origin + path, {
+          method,
+          headers: {
+            Host: new URL(origin).host,
+            Origin: origin,
+            'Content-Type': 'application/json',
+          },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+      )
+      const text = await answer.text()
+      return { status: answer.status, body: text ? JSON.parse(text) : undefined }
+    },
+    async post(path: string, body: unknown) {
+      const { status, body: result } = await this.request('POST', path, body)
+      assert.equal(status, 200, JSON.stringify(result) + '\n' + output.join('\n'))
+      return result
+    },
+  }
+}

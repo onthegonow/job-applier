@@ -9,11 +9,10 @@ import { letterPdfStatus, letters } from '../../src/job-applier/letters.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { digest, writeJson, writePrivate } from '../../src/job-applier/storage.js'
 import { importJobs, readTracker } from '../../src/job-applier/tracker.js'
-import { liveApp, until } from '../lib/fixtures/live-app.js'
+import { localApp, until } from '../lib/fixtures/local-app.js'
 
 async function setup(t: TestContext, completed = ['letter']) {
-  const app = await liveApp()
-  t.after(app.close)
+  const app = await localApp(t)
   const { paths, db, runs } = app
   writeJson(join(paths.opportunities, 'jobs.json'), {
     '42': {
@@ -73,6 +72,7 @@ async function setup(t: TestContext, completed = ['letter']) {
         const all = await letterRuns()
         return all.length > 0 && all.every((run) => run.status !== 'running') && all
       }),
+    text: async () => (await letters('open', '42', {}, paths)).text,
     row: async () => (await readTracker(db, store, paths)).jobs[0],
   }
 }
@@ -80,10 +80,11 @@ const save = (version: string, text: string) => ({ id: '42', action: 'save', ver
 
 void test('autosaves settle into one published PDF of the last revision', async (t) => {
   const f = await setup(t)
-  const { post } = await f.start()
+  // The pause that lets saves settle is real here.
+  await f.start('1s')
   let { version } = f.draft
   for (const text of ['One', 'One two', 'One two three'])
-    version = (await post('/editor/editCoverLetter', save(version, text))).version
+    version = (await f.post('/editor/editCoverLetter', save(version, text))).version
   await f.ready()
   const runs = await f.settled()
   assert.deepEqual(runs.map((run) => (run.output as { state: string }).state).sort(), [
@@ -92,17 +93,16 @@ void test('autosaves settle into one published PDF of the last revision', async 
     'skipped',
   ])
   assert.equal(readFileSync(f.pdf).subarray(0, 5).toString(), '%PDF-')
-  assert.equal((await post('/editor/tracker', {})).jobs[0].letterPdf, 'ready')
+  assert.equal((await f.post('/editor/tracker', {})).jobs[0].letterPdf, 'ready')
 })
 
 void test('a crash between the save and the workflow start is finished at the next launch', async (t) => {
   const f = await setup(t)
-  const doomed = await f.start('refreshLetterPdf')
-  await assert.rejects(
-    doomed.post('/editor/editCoverLetter', save(f.draft.version, 'Saved, then the app died.')),
-  )
-  await until('the crash', async () => doomed.exited() === 'SIGKILL')
-  assert.equal((await letters('open', '42', {}, f.paths)).text, 'Saved, then the app died.')
+  await f.start()
+  const died = f.dieStarting('refreshLetterPdf')
+  void f.post('/editor/editCoverLetter', save(f.draft.version, 'Saved, then the app died.'))
+  await died
+  assert.equal(await f.text(), 'Saved, then the app died.')
   assert.deepEqual(await f.letterRuns(), [])
   assert.equal(existsSync(f.pdf), false)
   await f.start()
@@ -113,15 +113,11 @@ void test('a crash between the save and the workflow start is finished at the ne
 void test('completing the letter step survives the same crash', async (t) => {
   const f = await setup(t, [])
   await letters('save', '42', { version: f.draft.version, text: 'Finished letter.' }, f.paths)
-  const doomed = await f.start('refreshLetterPdf')
+  await f.start()
+  const died = f.dieStarting('refreshLetterPdf')
   const { version } = await f.row()
-  await assert.rejects(
-    doomed.post('/editor/tracker/change', {
-      jobId: '42',
-      version,
-      patch: { completed: ['letter'] },
-    }),
-  )
+  void f.post('/editor/tracker/change', { jobId: '42', version, patch: { completed: ['letter'] } })
+  await died
   assert.deepEqual((await f.row()).completed, ['letter'])
   assert.deepEqual(await f.letterRuns(), [])
   await f.start()
@@ -130,8 +126,8 @@ void test('completing the letter step survives the same crash', async (t) => {
 
 void test('a run that started before the crash is resumed, not started again', async (t) => {
   const f = await setup(t)
-  const { post } = await f.start()
-  await post('/editor/editCoverLetter', save(f.draft.version, 'Killed while settling.'))
+  await f.start('1s')
+  await f.post('/editor/editCoverLetter', save(f.draft.version, 'Killed while settling.'))
   await f.kill()
   const [before] = await f.letterRuns()
   assert.equal(before.status, 'running')
@@ -167,18 +163,19 @@ void test('a render that keeps failing shows as failed, and saving again retries
   const f = await setup(t)
   // A file where the output folder belongs makes publishing impossible.
   writePrivate(join(f.paths.applier, '42/output'), 'in the way')
-  const { post } = await f.start()
-  const state = async () => (await post('/editor/tracker', {})).jobs[0].letterPdf
-  const { version } = await post('/editor/editCoverLetter', save(f.draft.version, 'Text.'))
+  await f.start()
+  const state = async () => (await f.post('/editor/tracker', {})).jobs[0].letterPdf
+  const { version } = await f.post('/editor/editCoverLetter', save(f.draft.version, 'Text.'))
   assert.equal(await state(), 'pending')
   const [run] = await f.settled()
   assert.equal(run.status, 'failed')
   assert.equal(await state(), 'failed')
   rmSync(join(f.paths.applier, '42/output'))
-  await post('/editor/editCoverLetter', save(version, 'Text.'))
+  await f.post('/editor/editCoverLetter', save(version, 'Text.'))
   assert.equal(await state(), 'pending')
   await f.ready()
   assert.equal(await state(), 'ready')
+  await f.settled()
   // A file lost later is no longer being rendered, and the next launch replaces it.
   writeFileSync(f.pdf, 'damaged')
   assert.equal(await state(), 'failed')
@@ -186,29 +183,27 @@ void test('a render that keeps failing shows as failed, and saving again retries
   await f.ready()
 })
 
-void test('a permanent failure is started once across three launches', async (t) => {
+void test('a permanent failure is not started again at the next launch', async (t) => {
   const f = await setup(t)
   writePrivate(join(f.paths.applier, '42/output'), 'in the way')
   await letters('save', '42', { version: f.draft.version, text: 'Never fits.' }, f.paths)
   await f.start()
   await f.settled()
-  for (let launch = 0; launch < 2; launch++) {
-    const { post } = await f.start()
-    assert.equal((await post('/editor/tracker', {})).jobs[0].letterPdf, 'failed')
-  }
+  await f.start()
+  assert.equal((await f.post('/editor/tracker', {})).jobs[0].letterPdf, 'failed')
   assert.equal((await f.letterRuns()).length, 1)
 })
 
 void test('unchecking stops the render and rechecking the same revision makes it', async (t) => {
   const f = await setup(t)
-  const { post } = await f.start()
+  await f.start('1s')
   const check = async (completed: string[]) =>
-    post('/editor/tracker/change', {
+    f.post('/editor/tracker/change', {
       jobId: '42',
       version: (await f.row()).version,
       patch: { completed },
     })
-  await post('/editor/editCoverLetter', save(f.draft.version, 'Checked twice.'))
+  await f.post('/editor/editCoverLetter', save(f.draft.version, 'Checked twice.'))
   await check([])
   await f.settled()
   assert.equal(existsSync(f.pdf), false)

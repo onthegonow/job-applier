@@ -1,9 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
+import { until } from './fixtures/until.js'
 import { lead, syntheticDatabase, syntheticFiles } from './fixtures/synthetic.js'
 
 const refusal = 'This is a preview copy. Sending, form filling and syncing are turned off.'
@@ -18,13 +21,29 @@ const work = [
   'workflow_step',
   'workflow_step_history',
 ]
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+// Every unfinished run in the made-up data: a sleeping send, a search, an assistant run and a sync.
+const unfinished = ['sleeping-send', 'interrupted-find', 'running-workflow', 'interrupted-sync']
+
+// The app's schedules, each one wired in packages/functions/src/wirings.
+const schedules = [
+  'monitorOutreach',
+  'pollInbox',
+  'pollOutcomes',
+  'recoverCompanyResearch',
+  'resumeCatalogSync',
+  'startSavedRequests',
+]
 
 async function start(preview: string) {
   const root = mkdtempSync(join(tmpdir(), 'job-applier-server-'))
   syntheticFiles(root)
   const file = join(root, 'data/pikku.db')
   const db = await syntheticDatabase(file, root)
+  db.exec(`insert into workflow_runs(workflow_run_id,workflow,status,input,wire)
+    values('interrupted-sync','syncApplicationCatalogs','running','{}','{}');
+    -- The copy was made long after the message's 15-second pause.
+    update workflow_step set created_at='2026-01-01T00:00:00.000Z',updated_at='2026-01-01T00:00:00.000Z';
+    update workflow_runs set created_at='2026-01-01T00:00:00.000Z',updated_at='2026-01-01T00:00:00.000Z'`)
   if (preview) writeFileSync(join(root, 'job-applier-preview.json'), '{}')
   const rows = () =>
     Object.fromEntries(
@@ -53,8 +72,7 @@ async function start(preview: string) {
   let output = ''
   child.stdout.on('data', (chunk) => (output += chunk))
   child.stderr.on('data', (chunk) => (output += chunk))
-  for (let i = 0; i < 300 && !/READY \d+/.test(output) && child.exitCode === null; i++)
-    await pause(100)
+  await until('the server', () => /READY \d+/.test(output) || child.exitCode !== null, 20_000)
   const port = /READY (\d+)/.exec(output)?.[1]
   assert.ok(port, output)
   const origin = 'http://127.0.0.1:' + port
@@ -65,6 +83,16 @@ async function start(preview: string) {
     rows,
     queue,
     output: () => output,
+    schedules: () => JSON.parse(/ARMED (.*)/.exec(output)![1]) as string[],
+    /** The unfinished runs that something has worked on. */
+    resumed: () => {
+      const now = rows()
+      const of = (all: typeof now, run: string) =>
+        ['workflow_runs', 'workflow_step'].map((table) =>
+          (all[table] as { workflow_run_id: string }[]).filter((r) => r.workflow_run_id === run),
+        )
+      return unfinished.filter((run) => !isDeepStrictEqual(of(now, run), of(before.rows, run)))
+    },
     calls: () => [...output.matchAll(/OUTBOUND (\S+)/g)].map((m) => m[1]),
     async post(path: string, body: unknown) {
       const response = await fetch(origin + path, {
@@ -75,25 +103,29 @@ async function start(preview: string) {
       return { status: response.status, body: await response.json() }
     },
     close: async () => {
-      child.kill('SIGKILL')
+      const gone = once(child, 'exit')
+      if (child.kill('SIGKILL')) await gone
       db.close()
-      await pause(100)
       rmSync(root, { recursive: true, force: true })
     },
   }
 }
 
-// Past the next whole minute, when every one-minute schedule has come due, and
-// past Pikku's 30-second workflow recovery sweep.
-const pastCronMinute = () => pause(Math.max(40_000, 60_000 - (Date.now() % 60_000) + 8_000))
-
 void test(
-  'saved work stays still past a cron minute, and local edits still save',
-  { timeout: 120_000 },
+  'saved work that a normal start resumes stays still in a preview, where local edits still save',
+  { timeout: 60_000 },
   async (t) => {
     const app = await start('1')
     t.after(app.close)
-    await pastCronMinute()
+    // The same data without the flag. The preview, started first, gets at least as long.
+    const live = await start('')
+    t.after(live.close)
+    await until('the unflagged app to resume everything', () => live.resumed().length === 4, 20_000)
+    await until('a way out', () => live.calls().length, 20_000)
+    assert.match(live.output(), /Workflow recovery: 1 sleeps woken/)
+    assert.deepEqual(live.schedules(), schedules)
+
+    assert.deepEqual(app.schedules(), [])
     assert.deepEqual(app.calls(), [])
     assert.doesNotMatch(app.output(), /Running scheduled task|Workflow recovery/)
     assert.deepEqual(app.rows(), app.before.rows)
@@ -139,6 +171,7 @@ void test(
       ['/editor/tracker/change', { jobId: '42', version: 0, request: 'lead' }],
       ['/editor/events', { session: 'lead-session' }],
       ['/job-applier/sheet-sync', {}],
+      ['/job-applier/sheet-sync/confirm', { token, requirements: [], questions: [] }],
       ['/job-applier/sheet-sync/plan', { requirements: [], questions: [] }],
       [
         '/editor/assessment/request',
@@ -157,24 +190,6 @@ void test(
     assert.deepEqual(app.calls(), [])
   },
 )
-
-// Proves the check above would notice: the same data starts work at once without the flag.
-void test('the same data does start work without the flag', { timeout: 120_000 }, async (t) => {
-  const app = await start('')
-  t.after(app.close)
-  await pastCronMinute()
-  assert.match(app.output(), /Running scheduled task/)
-  // Pikku's recovery picks up every copied unfinished run: a sleeping send, a
-  // search and an assistant run. The preview above leaves all three untouched.
-  assert.match(app.output(), /Workflow recovery: 1 sleeps woken/)
-  type Step = { workflow_run_id: string }
-  const steps = (rows: Record<string, unknown[]>, run: string) =>
-    (rows.workflow_step as Step[]).filter((step) => step.workflow_run_id === run)
-  for (const run of ['sleeping-send', 'interrupted-find', 'running-workflow'])
-    assert.notDeepEqual(steps(app.rows(), run), steps(app.before.rows, run), run)
-  assert.notDeepEqual(app.rows(), app.before.rows)
-  assert.ok(app.calls().length > 0, app.output())
-})
 
 // The app must stop before anything opens the database.
 void test('a mix of live and copied folders never starts', { timeout: 60_000 }, async (t) => {
