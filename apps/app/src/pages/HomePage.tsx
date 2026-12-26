@@ -1,5 +1,9 @@
-import { createPortal } from 'react-dom'
-import { Textarea } from '@project/blocks/ui/textarea'
+import { useSearch } from '@tanstack/react-router'
+import { markPrompts } from '@/lib/passages'
+import { LiveEditor } from '@/plate/LiveEditor'
+import { resumeSuggestions, type PlateSnapshot } from '@/plate/PlateWorkspace'
+import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
+import { GitBranch, ChevronRight } from 'lucide-react'
 import { ResumeGeneration, useResumeGeneration } from '@/components/editor/Generation'
 import { initialMode, postingSide, withPosting } from '@/lib/comparison'
 import { usePaneScroll } from '@/lib/pane'
@@ -11,10 +15,8 @@ import {
 import { useDocumentBusy, useJob } from '@/lib/tracker'
 import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { createEditHistory, historyShortcut } from '@/lib/edit-history'
-import { HistoryButtons } from '@/components/editor/HistoryButtons'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
@@ -22,7 +24,7 @@ import { desktop, usePendingEdit } from '@/lib/desktop'
 
 const getPair = (jobId?: string) => desktop.post('/editor/getComparison', { jobId })
 type SavedComparison = Awaited<ReturnType<typeof getPair>>
-type Pair = Omit<SavedComparison, 'branches'>
+type Pair = Omit<SavedComparison, 'branches' | 'enterprise'>
 type Region = 'eu' | 'us'
 export function HomePage() {
   const { id, job } = useJob()
@@ -46,9 +48,17 @@ function Editor({ id, company }: { id: string; company: string }) {
     queryFn: () => getPair(jobId),
     refetchOnWindowFocus: false,
   })
+  const requested = useSearch({ from: '/app/resume', select: (s) => s.review })
+  const [review, setReview] = useState<ReviewState | undefined>(() =>
+    requested && id ? { kind: requested, ids: [] } : undefined,
+  )
   const [selection, set] = useState<Pair>()
   const [previewPosting, setPreviewPosting] = useState(false)
-  const savedPair = selection ?? (data && { ...data, mode: initialMode(data) })
+  const savedPair: Pair | undefined =
+    selection ??
+    (requested && id
+      ? { left: 'posting', right: requested, mode: 'right' }
+      : data && { ...data, mode: initialMode(data) })
   const pair = savedPair && (previewPosting ? withPosting(savedPair) : savedPair)
   const options = new Map<Pair['left'], string>()
   if (id) options.set('posting', m.job__description())
@@ -59,6 +69,7 @@ function Editor({ id, company }: { id: string; company: string }) {
       options.set(r, m.job__branch({ region: r.toUpperCase(), company }))
     } else options.set(r, title)
   }
+  if (data?.enterprise) options.set('eu-enterprise', m.job__enterprise())
   function markBranch(r: Region) {
     client.setQueryData<SavedComparison>(queryKey, (prev) =>
       !prev || prev.branches.includes(r) ? prev : { ...prev, branches: [...prev.branches, r] },
@@ -66,8 +77,8 @@ function Editor({ id, company }: { id: string; company: string }) {
   }
   const [failed, setFailed] = useState(false)
   const [pending, setPending] = useState(false)
-  const [dirty, setDirty] = useState({ us: false, eu: false })
-  const busy = dirty.us || dirty.eu || pending
+  const [dirty, setDirty] = useState({ us: false, eu: false, 'eu-enterprise': false })
+  const busy = Object.values(dirty).some(Boolean) || pending
   useDocumentBusy(busy || !pair || !data)
   usePendingEdit(busy)
   if (!pair || !data)
@@ -78,6 +89,7 @@ function Editor({ id, company }: { id: string; company: string }) {
     )
   function select(next: Pair) {
     const view = { left: next.left, right: next.right, mode: next.mode }
+    setReview(undefined)
     setPreviewPosting(false)
     set(view)
     setPending(true)
@@ -103,106 +115,140 @@ function Editor({ id, company }: { id: string; company: string }) {
   }
   const drafts = sides.map((side) => pair[side]).filter((key) => key !== 'posting')
   return (
-    <Comparison
-      showingPosting={showingPosting}
-      togglePosting={id ? togglePosting : undefined}
-      busy={busy}
-      mode={pair.mode}
-      actions={
-        requirementsError ? (
-          <span role="alert">{m.run__requirementsError()}</span>
-        ) : (
-          failed && <span role="alert">{m.job__failure()}</span>
-        )
-      }
-      onSwap={swap}
-      onMode={(mode) => select({ ...pair, mode })}
-      coverage={
-        !id ? (
-          <span className="me-auto text-xs text-muted-foreground">{m.job__masterEdit()}</span>
-        ) : (
-          drafts.length > 0 && (
-            <div
-              className={
-                drafts.length === 2
-                  ? 'order-last grid min-w-0 basis-full gap-3 md:grid-cols-2'
-                  : 'contents'
-              }
-            >
-              {drafts.map((key) => (
-                <ResumeChecklist
-                  key={key}
-                  title={drafts.length === 2 ? options.get(key) : undefined}
-                  region={key}
-                  jobId={id}
-                  busy={busy}
-                  items={items}
-                  text={texts[key]?.text ?? ''}
-                  revision={texts[key]?.revision}
-                  fromSheet={fromSheet}
-                />
-              ))}
-            </div>
+    <ReviewLinks.Provider value={review}>
+      <Comparison
+        showingPosting={showingPosting}
+        togglePosting={id ? togglePosting : undefined}
+        busy={busy}
+        mode={pair.mode}
+        actions={
+          requirementsError ? (
+            <span role="alert">{m.run__requirementsError()}</span>
+          ) : (
+            failed && <span role="alert">{m.job__failure()}</span>
           )
-        )
-      }
-    >
-      {sides.map((side) => {
-        const key = pair[side]
-        const region = key.startsWith('us') ? 'us' : 'eu'
-        const readOnly = key !== region
-        const picker = (
-          <NativeSelect
-            size="sm"
-            value={key}
-            disabled={busy}
-            aria-label={side === 'left' ? m.job__left() : m.job__right()}
-            onChange={(e) => {
-              attribution.select()
-              const selected = e.target.value as Pair['left']
-              if (selected === pair[side === 'left' ? 'right' : 'left']) swap()
-              else select({ ...pair, [side]: selected })
-            }}
-          >
-            {Array.from(options).map(([key, title]) => (
-              <NativeSelectOption key={key} value={key}>
-                {title}
-              </NativeSelectOption>
-            ))}
-          </NativeSelect>
-        )
-        return key === 'posting' ? (
-          <PostingPane key={key} picker={picker} archive={archive} />
-        ) : (
-          <Draft
-            kind={key}
-            text={texts[key]?.text}
-            key={key}
-            picker={picker}
-            region={region}
-            title={options.get(key)!}
-            jobId={readOnly ? undefined : jobId}
-            readOnly={readOnly}
-            onBranch={() => markBranch(region)}
-            onText={(text, revision) =>
-              setTexts((prev) =>
-                prev[key]?.text === text && prev[key]?.revision === revision
-                  ? prev
-                  : { ...prev, [key]: { text, revision } },
-              )
-            }
-            report={(value) => {
-              if (!readOnly)
-                setDirty((old) => (old[region] === value ? old : { ...old, [region]: value }))
-            }}
-          />
-        )
-      })}
-    </Comparison>
+        }
+        onSwap={swap}
+        onMode={(mode) => select({ ...pair, mode })}
+        coverage={
+          !id ? (
+            <span className="me-auto text-xs text-muted-foreground">{m.job__masterEdit()}</span>
+          ) : (
+            drafts.length > 0 && (
+              <div
+                className={
+                  drafts.length === 2
+                    ? 'order-last grid min-w-0 basis-full gap-3 md:grid-cols-2'
+                    : 'contents'
+                }
+              >
+                {drafts.map((key) => (
+                  <ResumeChecklist
+                    key={key}
+                    title={drafts.length === 2 ? options.get(key) : undefined}
+                    region={key}
+                    jobId={id}
+                    busy={busy}
+                    items={items}
+                    text={texts[key]?.text ?? ''}
+                    revision={texts[key]?.revision}
+                    fromSheet={fromSheet}
+                  />
+                ))}
+              </div>
+            )
+          )
+        }
+      >
+        {sides.map((side) => {
+          const key = pair[side]
+          const region = key.startsWith('us') ? 'us' : 'eu'
+          const draftKey = key === 'eu-enterprise' ? key : region
+          const readOnly = key === 'eu-enterprise' ? !!id : key !== region
+          const parents =
+            key === 'eu-enterprise'
+              ? [m.job__eu()]
+              : key === region && data.branches.includes(region)
+                ? region === 'us'
+                  ? [m.job__us()]
+                  : data.enterprise
+                    ? [m.job__eu(), m.job__enterprise()]
+                    : [m.job__eu()]
+                : []
+          const picker = (
+            <>
+              {parents.length > 0 && (
+                <div className="flex basis-full flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                  <GitBranch className="size-3.5" aria-hidden="true" />
+                  {m.job__derivedFrom()}
+                  {parents.map((parent, index) => (
+                    <span key={parent} className="inline-flex items-center gap-1">
+                      {index > 0 && (
+                        <ChevronRight aria-hidden="true" className="size-3 rtl:rotate-180" />
+                      )}
+                      <strong className="font-medium text-foreground">{parent}</strong>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <NativeSelect
+                className="field-sizing-content"
+                size="sm"
+                value={key}
+                disabled={busy}
+                aria-label={side === 'left' ? m.job__left() : m.job__right()}
+                onChange={(e) => {
+                  attribution.select()
+                  const selected = e.target.value as Pair['left']
+                  if (selected === pair[side === 'left' ? 'right' : 'left']) swap()
+                  else select({ ...pair, [side]: selected })
+                }}
+              >
+                {Array.from(options).map(([key, title]) => (
+                  <NativeSelectOption key={key} value={key}>
+                    {title}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </>
+          )
+          return key === 'posting' ? (
+            <PostingPane key={key} picker={picker} archive={archive} />
+          ) : (
+            <Draft
+              kind={key}
+              setReview={setReview}
+              items={items}
+              text={texts[key]?.text}
+              key={key}
+              picker={picker}
+              region={region}
+              title={options.get(key)!}
+              jobId={readOnly ? undefined : jobId}
+              readOnly={readOnly}
+              onBranch={() => markBranch(region)}
+              onText={(text, revision) =>
+                setTexts((prev) =>
+                  prev[key]?.text === text && prev[key]?.revision === revision
+                    ? prev
+                    : { ...prev, [key]: { text, revision } },
+                )
+              }
+              report={(value) => {
+                if (!readOnly)
+                  setDirty((old) => (old[draftKey] === value ? old : { ...old, [draftKey]: value }))
+              }}
+            />
+          )
+        })}
+      </Comparison>
+    </ReviewLinks.Provider>
   )
 }
 
 function Draft({
+  setReview,
+  items,
   kind,
   text,
   picker,
@@ -215,6 +261,8 @@ function Draft({
   onText,
 }: {
   kind: DocumentKind
+  setReview: (state?: ReviewState) => void
+  items: ReturnType<typeof useRequirements>['items']
   text?: string
   picker: ReactNode
   region: Region
@@ -225,260 +273,149 @@ function Draft({
   onText: (text: string, revision: string) => void
   report: (changed: boolean) => void
 }) {
-  const changeText = useRef(onText)
-  const branch = useRef(onBranch)
-  useEffect(() => {
-    changeText.current = onText
-    branch.current = onBranch
-  }, [onText, onBranch])
-  const frame = useRef<HTMLIFrameElement>(null)
-  const [fieldsUI, renderFields] = useState<ReactNode>(null)
-  const [status, setStatus] = useState<'loading' | 'saving' | 'saved' | 'failure' | 'conflict'>(
-    'loading',
+  const request = useMemo(
+    () => ({ jobId, region: kind === 'eu-enterprise' ? ('eu-enterprise' as const) : region }),
+    [jobId, kind, region],
   )
-  const [overflow, setOverflow] = useState(false)
-  const actions = useRef<{
-    resolve: (mine: boolean) => void
-    undo: (redo: boolean) => void
-    retry: () => void
-  } | null>(null)
+  const [busy, setBusy] = useState(false)
   const [epoch, reset] = useState(0)
-  const [version, setVersion] = useState('')
+  const [overflow, setOverflow] = useState(false)
+  const [conflict, setConflict] = useState(false)
+  const source = useQuery({
+    queryKey: ['plate-resume', request],
+    queryFn: () => desktop.post('/editor/getResume', request),
+    gcTime: 0,
+    staleTime: Infinity,
+    retry: false,
+  })
+  const cache = useQueryClient()
+  const data = source.data
+  const key = source.data?.version
+  const { active, preview, paneKey, select } = useAttribution()
+  const citing = active?.kind === kind || preview?.kind === kind
   const generation = useResumeGeneration(
     readOnly ? '' : (jobId ?? ''),
     region === 'eu' ? 'EU' : 'US',
-    version,
+    key ?? '',
   )
-  const generating = generation.state.locked
-  useEffect(() => {
-    if (generation.state.applying) actions.current?.retry()
-  }, [generation.state.applying])
-  const dirty = useRef(false)
-  const { paneKey } = useAttribution()
+  const { locked, result } = generation.state
+  const run = generation.plan.data?.runId ?? 'manual'
+  const frame = useRef<HTMLIFrameElement>(null)
   const scroll = usePaneScroll(paneKey + ':' + kind)
-  const bindFrame = useCallback(
-    (node: HTMLIFrameElement | null) => {
-      frame.current = node
-      return scroll(node)
+  const bind = useCallback(
+    (el: HTMLIFrameElement | null) => {
+      frame.current = el
+      return scroll(el)
     },
     [scroll],
   )
-  useEffect(() => report(dirty.current), [report, status])
+  const callbacks = useRef({ onText, onBranch })
   useEffect(() => {
-    const el = frame.current!
+    callbacks.current = { onText, onBranch }
+  }, [onText, onBranch])
+  useEffect(() => report(busy), [busy, report])
+  useEffect(() => {
+    if (!data || busy || locked || conflict) return
+    let cancelled = false
+    async function refresh() {
+      if (document.hidden) return
+      const fresh = await desktop.post('/editor/getResume', request).catch(() => undefined)
+      if (
+        !cancelled &&
+        fresh &&
+        fresh.version !== data?.version &&
+        cache.getQueryData(['plate-resume', request]) === data
+      ) {
+        cache.setQueryData(['plate-resume', request], fresh)
+        reset((v) => v + 1)
+      }
+    }
+    const timer = setInterval(() => void refresh(), 4500)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [busy, locked, conflict, data, request, cache])
+  useEffect(() => {
+    const el = frame.current
+    if (!el || !data) return
     const paper = el.parentElement!
-    const read = () => desktop.post('/editor/getResume', { region, jobId })
-    let disposed = false,
-      working = false,
-      blocked = false,
-      composing = false
-    let fields: Record<string, string> = {}
-    let revision = ''
-    let conflicts: string[] = []
-    const nodes = new Map<string, HTMLElement>()
-    const history = createEditHistory()
-    const changes = new Map<string, string>()
-    let timer: number
-    function fit() {
+    const fit = () => {
       const doc = el.contentDocument
-      const page = doc?.querySelector('.page')
-      if (!doc || !page || disposed) return
-      changeText.current((page as HTMLElement).innerText, changes.size ? '' : revision)
-      const end =
-        (page.lastElementChild?.getBoundingClientRect().bottom ?? 0) -
-        page.getBoundingClientRect().top
-      // Keep print layout at its native width while matching the visible posting viewport.
+      const page = doc?.querySelector<HTMLElement>('.page')
+      if (!page || !doc) return
       const scale = paper.clientWidth / 816
       if (!scale) return
       el.style.height = paper.clientHeight / scale + 'px'
       el.style.transform = 'scale(' + scale + ')'
+      markPrompts(doc)
+      callbacks.current.onText(page.innerText, data.version)
       setOverflow(
-        end > 1050 ||
+        (page.lastElementChild?.getBoundingClientRect().bottom ?? 0) -
+          page.getBoundingClientRect().top >
+          1050 ||
           Array.from(
             doc.querySelectorAll('li,.heading,.details,.links,article,header,section,p'),
-          ).some((node) => node.scrollWidth > node.clientWidth + 1),
+          ).some((n) => n.scrollWidth > n.clientWidth + 1),
       )
     }
     const observer = new ResizeObserver(fit)
-    function queue(key: string, value: string) {
-      changes.set(key, value)
-      dirty.current = true
-      if (!blocked) setStatus('saving')
-      clearTimeout(timer)
-      timer = window.setTimeout(() => void sync(), 450)
+    el.onload = () => {
+      const doc = el.contentDocument!
+      doc.querySelectorAll('a[href]').forEach((a) => a.removeAttribute('href'))
+      observer.observe(paper)
       fit()
     }
-    async function sync() {
-      if (working || blocked || composing || disposed || !nodes.size) return
-      const batch = Array.from(changes)
-      working = true
-      try {
-        const data = batch.length
-          ? await desktop.post('/editor/saveResume', {
-              region,
-              jobId,
-              changes: Object.fromEntries(batch.map(([id, text]) => [id, [fields[id], text]])),
-            })
-          : await read()
-        if (disposed) return
-        revision = data.version
-        setVersion(revision)
-        if (data.branched) branch.current()
-        conflicts = data.conflicts
-        if (!conflicts.length)
-          for (const [id, value] of batch) if (changes.get(id) === value) changes.delete(id)
-        // An external edit can add a bullet with a new field. Rebuild the iframe
-        // only after local edits have been committed and the caret has left it.
-        const keys = Object.keys(data.fields)
-        if (keys.length !== nodes.size || keys.some((key) => !nodes.has(key))) {
-          if (
-            !changes.size &&
-            !composing &&
-            !conflicts.length &&
-            !el.contentDocument?.activeElement?.closest('[contenteditable]')
-          ) {
-            dirty.current = false
-            reset((v) => v + 1)
-            return
-          }
-        }
-        for (const [id, node] of nodes) {
-          if (
-            Object.hasOwn(data.fields, id) &&
-            !changes.has(id) &&
-            !composing &&
-            node.textContent !== data.fields[id]
-          )
-            node.textContent = data.fields[id]
-        }
-        fields = data.fields
-        dirty.current = changes.size > 0
-        blocked = !!conflicts.length
-        setStatus(blocked ? 'conflict' : dirty.current ? 'saving' : 'saved')
-        fit()
-        if (dirty.current && !blocked) timer = window.setTimeout(() => void sync(), 300)
-      } catch {
-        if (!disposed) setStatus('failure')
-      } finally {
-        working = false
-      }
-    }
-    function revert(forward: boolean) {
-      const step = history.revert(forward, (key) => nodes.get(key)?.textContent)
-      if (!step) return
-      const node = nodes.get(step.key)!
-      node.textContent = step.value
-      queue(step.key, step.value)
-      node.focus()
-    }
-    actions.current = {
-      resolve(mine) {
-        if (!mine)
-          for (const id of conflicts) {
-            changes.delete(id)
-            nodes.get(id)!.textContent = fields[id]
-          }
-        blocked = false
-        void sync()
-      },
-      undo: revert,
-      retry() {
-        if (nodes.size) void sync()
-        else reset((v) => v + 1)
-      },
-    }
-    void read()
-      .then((data) => {
-        if (disposed) return
-        revision = data.version
-        setVersion(revision)
-        if (data.branched) branch.current()
-        fields = data.fields
-        el.onload = () => {
-          const doc = el.contentDocument!
-          const style = doc.createElement('style')
-          style.textContent = readOnly
-            ? 'html{overflow-x:hidden;overflow-y:auto} [data-field]{white-space:pre-wrap}'
-            : 'html{overflow-x:hidden;overflow-y:auto} [data-slot=textarea]{cursor:text;white-space:pre-wrap} [data-slot=textarea]:is(:focus,:hover){outline:1px dashed currentColor} [data-slot=textarea]:empty:after{content:"＋"}'
-          doc.head.append(style)
-          // Contact details are editable fields in this preview. Export uses the original links.
-          doc.querySelectorAll('a[href]').forEach((a) => a.removeAttribute('href'))
-          doc.addEventListener('keydown', (e) => {
-            if (doc.querySelector('[data-attributing]')) return
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              ;(e.target as HTMLElement).blur()
-            }
-            historyShortcut(e, revert)
-          })
-          const slots = Array.from(doc.querySelectorAll<HTMLElement>('[data-field]'))
-          function ready() {
-            if (disposed || nodes.size !== slots.length) return
-            observer.observe(paper)
-            fit()
-            setStatus('saved')
-          }
-          if (readOnly) {
-            for (const slot of slots) nodes.set(slot.dataset.field!, slot)
-            ready()
-            return
-          }
-          renderFields(
-            slots.map((slot, i) => {
-              const key = slot.dataset.field!
-              slot.replaceChildren()
-              return createPortal(
-                <Textarea
-                  asChild
-                  aria-label={m.job__resumeField({ number: i + 1 })}
-                  ref={(node) => {
-                    if (!node) {
-                      nodes.delete(key)
-                      return
-                    }
-                    node.textContent = fields[key]
-                    nodes.set(key, node)
-                    ready()
-                  }}
-                  onCompositionStart={() => {
-                    composing = true
-                  }}
-                  onCompositionEnd={(e) => {
-                    composing = false
-                    queue(key, e.currentTarget.innerText)
-                  }}
-                  onInput={(e) => {
-                    const next = e.currentTarget.innerText,
-                      old = changes.get(key) ?? fields[key]
-                    history.record(key, old, next)
-                    queue(key, next)
-                  }}
-                  onBlur={() => void sync()}
-                >
-                  <span />
-                </Textarea>,
-                slot,
-                key,
-              )
-            }),
-          )
-        }
-        el.srcdoc = data.html
-      })
-      .catch(() => {
-        if (!disposed) setStatus('failure')
-      })
-    const interval = window.setInterval(() => {
-      if (!document.hidden) void sync()
-    }, 4500)
+    el.srcdoc = data.html
     return () => {
-      disposed = true
-      clearInterval(interval)
-      clearTimeout(timer)
       observer.disconnect()
       el.onload = null
     }
-  }, [region, jobId, readOnly, epoch])
+  }, [data])
+  const changes = result?.eligible && result.document === 'resume' ? result.changes : []
+  async function commit(snapshot: PlateSnapshot, prior: string[]) {
+    if (!data) return
+    const before = data.fields,
+      after = snapshot.fields
+    const decisions = changes
+      .filter((c) => prior.includes(c.field) !== snapshot.pending.includes(c.field))
+      .map(({ field }) => ({ field, run, reopen: snapshot.pending.includes(field) }))
+    const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+    const patch = Object.fromEntries(
+      [...keys]
+        .filter(
+          (k) => (before[k] ?? '') !== (after[k] ?? '') || decisions.some((d) => d.field === k),
+        )
+        .map((k) => [k, [before[k] ?? '', after[k] ?? '']]),
+    )
+    if (!Object.keys(patch).length) return
+    const saved = await desktop
+      .post('/editor/saveResume', {
+        ...request,
+        changes: patch,
+        decisions,
+        expectedVersion: data.version,
+      })
+      .catch(async (e) => {
+        const fresh = await desktop.post('/editor/getResume', request)
+        if (fresh.version !== data.version) {
+          if (
+            Object.keys(patch).every((k) => (fresh.fields[k] ?? '') === (after[k] ?? '')) &&
+            decisions.every((d) => (fresh.resolved?.[d.field] === run) !== d.reopen)
+          )
+            return fresh
+          setConflict(true)
+        }
+        throw e
+      })
+    if (saved.conflicts.length) {
+      setConflict(true)
+      throw Error()
+    }
+    cache.setQueryData(['plate-resume', request], saved)
+    if (saved.branched) callbacks.current.onBranch()
+  }
+  const editable = data && !readOnly && !source.error
   return (
     <DocumentPane
       kind={kind}
@@ -486,51 +423,61 @@ function Draft({
       toolbar={
         <>
           {picker}
-          {jobId && !readOnly && !!version && (
-            <ResumeGeneration {...generation} disabled={status !== 'saved'} />
-          )}
-          <span className="sr-only">{readOnly ? m.job__reference() : m.job__tip()}</span>
-          {!readOnly && (
-            <HistoryButtons
-              disabled={generating}
-              revert={(forward) => actions.current?.undo(forward)}
-            />
-          )}
-          <span
-            className="ms-auto text-xs text-muted-foreground"
-            title={readOnly ? m.job__reference() : m.job__tip()}
-            role="status"
-          >
-            {generating && status === 'saved'
-              ? m.gen__busy()
-              : readOnly && status === 'saved'
-                ? m.job__reference()
-                : m[`job__${status}`]()}
+          {jobId && editable && <ResumeGeneration {...generation} disabled={busy || conflict} />}
+          <span role="status" className="ms-auto text-xs text-muted-foreground">
+            {readOnly
+              ? m.job__reference()
+              : locked
+                ? m.gen__busy()
+                : busy
+                  ? m.job__saving()
+                  : data
+                    ? m.job__saved()
+                    : m.job__loading()}
           </span>
-          {status === 'failure' && (
-            <Button onClick={() => actions.current?.retry()}>{m.job__retry()}</Button>
-          )}
-          {status === 'conflict' && (
-            <>
-              <Button onClick={() => actions.current?.resolve(true)}>{m.job__mine()}</Button>
-              <Button onClick={() => actions.current?.resolve(false)}>{m.job__theirs()}</Button>
-            </>
-          )}
           {overflow && <span className="text-sm text-destructive">{m.job__overflow()}</span>}
+          {conflict && <Button onClick={() => window.location.reload()}>{m.job__theirs()}</Button>}
+          {source.error && <Button onClick={() => void source.refetch()}>{m.job__retry()}</Button>}
         </>
+      }
+      hideReview={citing}
+      review={
+        editable ? (
+          <div className="absolute inset-0 bg-background">
+            {locked && !result ? (
+              <p role="status">{m.gen__busy()}</p>
+            ) : (
+              <LiveEditor
+                key={run + ':' + epoch}
+                kind="resume"
+                jobId={jobId}
+                region={request.region}
+                run={run}
+                requirements={items}
+                fields={data.fields}
+                html={data.html}
+                changes={resumeSuggestions(changes, data.fields, run, data.resolved)}
+                onBusy={setBusy}
+                commit={commit}
+                locked={locked || conflict}
+                onSelect={(ids) => {
+                  select()
+                  setReview({ kind, ids })
+                }}
+              />
+            )}
+          </div>
+        ) : undefined
       }
     >
       <iframe
-        inert={generating}
-        aria-busy={generating}
+        ref={bind}
         title={title}
-        ref={bindFrame}
         sandbox="allow-same-origin"
         width="816"
         height="1056"
         className="absolute origin-top-left border-0"
       />
-      {fieldsUI}
     </DocumentPane>
   )
 }

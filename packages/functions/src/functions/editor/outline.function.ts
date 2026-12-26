@@ -1,3 +1,4 @@
+import { ConflictError, ServiceUnavailableError, NotFoundError } from '#pikku/error'
 import { editApplication, assertOpen } from '../../job-applier/submission.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 
@@ -51,7 +52,7 @@ export const changeLetterOutline = pikkuSessionlessFunc({
   output: OutlineView,
   func: async ({ catalogSheets, kysely }, data) => {
     if (!(await permitsLetter(catalogSheets, data.id)))
-      throw Error('Capture the cover letter field first.')
+      throw new ConflictError('Capture the cover letter field first.')
     await editApplication(kysely, data.id, () => saveOutline(data))
     return (await context({ catalogSheets, kysely }, data)).view
   },
@@ -63,7 +64,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
   output: WorkflowRunOutput,
   func: async ({ catalogSheets, kysely, workflowService }, data, { rpc }) => {
     await assertOpen(kysely, data.id)
-    if (!workflowService) throw Error('Workflow storage unavailable.')
+    if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
     const services = { catalogSheets, kysely }
     const resume = data.document === 'resume' ? await resumeContext(services, data) : null
     const snapshot = resume?.snapshot ?? lockedPlan(await context(services, data), data)
@@ -74,14 +75,14 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
       !snapshot.requirements.length ||
       (previousDocument && previousDocument.version !== data.version)
     )
-      throw Error('Refresh the document and its priorities before generating.')
+      throw new ConflictError('Refresh the document and its priorities before generating.')
     if (
       !data.replace &&
       (previousDocument?.current?.edited ||
         previousDocument?.current?.text.trim() ||
         resume?.view.branched)
     )
-      throw Error('Confirm before replacing a draft.')
+      throw new ConflictError('Confirm before replacing a draft.')
     return lockedApplication(
       join(jobApplierPaths().local, 'document-starts', data.id),
       async () => {
@@ -111,9 +112,9 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
   func: async ({ workflowService }, data) => {
     const { id, runId } = data
     if (!workflowService || readJson(runPath(data), null) !== runId)
-      throw Error('Unknown document run.')
+      throw new NotFoundError('Unknown document run.')
     const status = await workflowService.getRunStatus(runId)
-    if (!status) throw Error('No workflow status.')
+    if (!status) throw new NotFoundError('No workflow status.')
     const result = Proposal.safeParse(status.output)
     return {
       status: result.success

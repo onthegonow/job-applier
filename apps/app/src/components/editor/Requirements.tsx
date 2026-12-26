@@ -1,3 +1,4 @@
+import { ReviewLinks } from './ResumeChanges'
 import { useCodexStatus } from './CodexStatus'
 import { usePaneOpen, usePaneScroll } from '@/lib/pane'
 import {
@@ -13,7 +14,7 @@ import {
 } from './Attribution'
 import { PriorityHandle } from './PriorityHandle'
 import { DataTable } from '@/components/DataTable'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useContext, useEffect, useId, useMemo, useState } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
@@ -187,7 +188,7 @@ export function CoveragePanel({
           className="requirement-review @container order-last flex min-h-0 min-w-0 basis-full max-h-60 text-sm"
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2 @3xl:flex-row">
-            <div ref={scroll} className="min-h-0 min-w-0 flex-1 overflow-auto">
+            <div ref={scroll} className="min-h-0 min-w-0 flex-1 overflow-auto pe-4">
               {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
               <Review
                 kind={kind}
@@ -201,7 +202,7 @@ export function CoveragePanel({
               <section
                 key={selected.number}
                 aria-label={m.cite__detail({ number: selected.number })}
-                className="max-h-36 min-w-0 overflow-auto border-t @3xl:max-h-none @3xl:w-2/5 @3xl:border-s @3xl:border-t-0 @3xl:ps-3"
+                className="max-h-36 min-w-0 overflow-auto border-t pe-4 @3xl:max-h-none @3xl:w-2/5 @3xl:border-s @3xl:border-t-0 @3xl:ps-3"
               >
                 <div className="sticky top-0 flex items-center justify-between bg-background">
                   <h4 className="text-sm font-semibold">
@@ -251,6 +252,7 @@ function Review({
 }) {
   const { paneKey, jobId, select, active } = useAttribution()
   const client = useQueryClient()
+  const linked = useContext(ReviewLinks)
   const rankKey = ['rank', jobId]
   const pending = useIsMutating({ mutationKey: rankKey }) > 0
   const reorder = useMutation({
@@ -285,6 +287,7 @@ function Review({
         label={m.job__matrix()}
         onRowSelect={inspect}
         selectedRow={selected}
+        linkedIds={linked?.kind === kind ? linked.ids : undefined}
         columns={[
           {
             accessorKey: 'number',
@@ -294,6 +297,7 @@ function Review({
               <div className="flex items-center gap-1">
                 <PriorityHandle
                   position={r.number}
+                  text={r.text}
                   disabled={!!active || pending}
                   sorted={table
                     .getState()
@@ -505,7 +509,11 @@ export function ResumeChecklist({
   busy: boolean
 }) {
   const { paneKey } = useAttribution()
+  const linked = useContext(ReviewLinks)
   const [show, set] = usePaneOpen(paneKey + ':' + region + ':expanded', true)
+  useEffect(() => {
+    if (linked?.kind === region && linked.ids.length && !show) set(true)
+  }, [linked, region, show, set])
   const { rows, controls } = useAssessment(jobId, region, text, items, busy, revision)
   if (!rows.length) return null
   return (

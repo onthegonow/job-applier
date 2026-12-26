@@ -43,13 +43,18 @@ export async function resumeEvidence(
     }
     const rows: Row[] = []
     for (const document of documents) {
-      const region = document.startsWith('us') ? 'us' : 'eu'
+      const region =
+        document === 'eu-enterprise' ? document : document.startsWith('us') ? 'us' : 'eu'
       const { review, citations } = readReview({ jobId, document }, paths)
       const criteria = items.length
         ? items
         : (review?.criteria ?? citations.map((c) => c.criterion))
       if (!criteria.length) continue
-      const snapshot = editorSnapshot(region, paths.root, document === region ? jobId : undefined)
+      const snapshot = editorSnapshot(
+        region,
+        paths.root,
+        document === region && document !== 'eu-enterprise' ? jobId : undefined,
+      )
       const $ = load(renderDraft(snapshot.template, snapshot.fields))
       const page = $('.page')
       page.find('li,div,article,p,br,section,h1,header').append(' ')

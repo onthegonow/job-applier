@@ -1,7 +1,7 @@
 import { pikkuWorkflowFunc } from '#pikku/workflow'
 import { DocumentContext, Proposal } from '../job-applier/outline.schemas.js'
 export const generateReviewedDocument = pikkuWorkflowFunc({
-  description: 'Generate and independently amend a job document, then fill its unchanged revision.',
+  description: 'Generate and review résumé suggestions or a cover letter.',
   auth: false,
   input: DocumentContext,
   output: Proposal,

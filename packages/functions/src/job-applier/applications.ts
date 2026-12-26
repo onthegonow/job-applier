@@ -1,3 +1,4 @@
+import { ensureResumeReady } from './drafts.js'
 import { basename, join } from 'node:path'
 import { openLetterLocked } from './letters.js'
 import { assembleResume, buildResume, resumeFileStem, type Tailoring } from './resumes.js'
@@ -94,6 +95,7 @@ export async function prepareApplication(
     if (target.submitted || target.pending)
       throw new Error('Check existing submission or unresolved attempt before retrying.')
     const region = selectRegion(job, explicit)
+    ensureResumeReady(paths.root, id, region)
     const doc = assembleResume(
       region,
       readJson<Tailoring>(join(folder, 'tailor.json'), {}),
@@ -164,6 +166,7 @@ function checkPacket(
   const record = readJson<StoredReview>(join(folder, 'review.json'))
   const job = loadJob(id, paths)
   const archive = archivePath(id, job, paths)
+  ensureResumeReady(paths.root, id, record.region)
   const doc = assembleResume(
     record.region,
     readJson<Tailoring>(join(folder, 'tailor.json'), {}),

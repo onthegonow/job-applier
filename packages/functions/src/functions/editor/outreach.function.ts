@@ -1,3 +1,4 @@
+import { publishReplies } from '../../job-applier/inbox.js'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import {
   OutreachInput,
@@ -14,7 +15,9 @@ export const manageOutreach = pikkuSessionlessFunc({
   func: async ({ kysely, catalogSheets }, input, { rpc }) => {
     const result = await outreach({ kysely, catalogSheets }, input)
     if (input.action === 'approve' || input.action === 'find')
-      await rpc.startWorkflow('linkedinOutreach', { wait: input.action === 'approve' })
+      await rpc.startWorkflow('linkedinOutreach', {
+        mode: input.action === 'approve' ? 'send' : 'find',
+      })
     return result
   },
 })
@@ -22,11 +25,15 @@ export const runOutreachBatch = pikkuSessionlessFunc({
   description: 'Claim one browser session and reconcile LinkedIn outreach.',
   input: OutreachTicket,
   output: OutreachResult,
-  func: async ({ kysely, catalogSheets }) => processOutreach({ kysely, catalogSheets }),
+  func: async ({ kysely, catalogSheets }, { mode }) => {
+    const result = await processOutreach({ kysely, catalogSheets }, mode)
+    await publishReplies(kysely)
+    return result
+  },
 })
 export const recoverOutreach = pikkuVoidFunc({
   description: 'Recover interrupted outreach and check monitored conversations.',
   func: async (_s, _data, { rpc }) => {
-    if (due(queue())) await rpc.startWorkflow('linkedinOutreach', { wait: false })
+    if (due(queue())) await rpc.startWorkflow('linkedinOutreach', { mode: 'recover' })
   },
 })

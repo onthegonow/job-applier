@@ -76,7 +76,16 @@ for (const type of ['resume', 'letter'] as const) {
         const output =
           type === 'letter'
             ? { text: 'Dear team,\n\n' + text }
-            : { changes: [{ field: 'summary', text }] }
+            : {
+                changes: [
+                  {
+                    field: 'summary',
+                    text,
+                    reason: 'Show enterprise sales.',
+                    requirementIds: ['one'],
+                  },
+                ],
+              }
         return amended ? { ...output, ...review(first) } : output
       }
       const written = await writeDocument(inputs, call)
@@ -88,7 +97,11 @@ for (const type of ['resume', 'letter'] as const) {
       for (const turn of turns) {
         const payload = JSON.parse(turn.prompt.split('\n').at(-1)!)
         assert.equal(payload.voiceReference, inputs.voiceReference)
+        assert.equal(payload.description, inputs.description)
+        assert.deepEqual(payload.requirements, inputs.requirements)
+        assert.equal(payload.resume, inputs.resume)
         if (type === 'letter') assert.match(turn.prompt, /writing sample only/)
+        else assert.match(turn.prompt, /Product Leader and Founder/)
       }
       if (type === 'letter') assert.match(turns[1].prompt, /abrupt jump/)
       assert.match(turns[0].name, /Generate$/)
@@ -161,4 +174,50 @@ void test('résumé writer and reviewer cannot modify contact fields or duplicat
       /Invalid résumé field/,
     )
   }
+})
+
+void test('review comments preserve the parent wording and cite only unique job requirements', async () => {
+  const input = source('resume')
+  const edit = {
+    field: 'summary',
+    text: first,
+    reason: 'Connect the enterprise sales outcome to the role.',
+    requirementIds: ['one'],
+    original: 'Fabricated baseline',
+  }
+  const draft = await writeDocument(input, async () => ({ changes: [edit] }))
+  const proposal = await reviewAndAmend(draft, async () => ({ ...review(first), changes: [edit] }))
+  assert.equal(proposal.changes[0].original, input.editable[0].text)
+  assert.deepEqual(proposal.changes[0].requirementIds, ['one'])
+  assert.equal(proposal.changes[0].reason, edit.reason)
+  for (const invalid of [
+    { requirementIds: ['unknown'] },
+    { requirementIds: ['one', 'one'] },
+    { reason: undefined },
+  ])
+    await assert.rejects(
+      reviewAndAmend(draft, async () => ({ ...review(first), changes: [{ ...edit, ...invalid }] })),
+      /valid requirement references/,
+    )
+})
+
+void test('inline follow-up questions and illustrative examples stay outside the printable text', async () => {
+  const input = source('resume')
+  const edit = {
+    field: 'summary',
+    text: first,
+    requirementIds: ['one'],
+    reason: 'Clarify the impact.',
+    placeholder: 'Which outcome did you measure?',
+    example: 'The pilot doubled conversion.',
+  }
+  const draft = await writeDocument(input, async () => ({ changes: [edit] }))
+  const proposal = await reviewAndAmend(draft, async () => ({ ...review(first), changes: [edit] }))
+  assert.equal(proposal.changes[0].placeholder, edit.placeholder)
+  assert.equal(proposal.changes[0].example, edit.example)
+  assert.equal(proposal.text, first + '\n' + evidence)
+  await assert.rejects(
+    writeDocument(input, async () => ({ changes: [{ ...edit, text: first + ' [add KPI]' }] })),
+    /review comments only/,
+  )
 })

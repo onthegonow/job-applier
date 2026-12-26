@@ -1,3 +1,4 @@
+import { BadRequestError } from '#pikku/error'
 import { editApplication } from '../../job-applier/submission.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
@@ -72,7 +73,7 @@ export const confirmLocalReceipt = pikkuSessionlessFunc({
     let receipt = ''
     for await (const part of process.stdin) {
       receipt += part
-      if (receipt.length > 32_000) throw new Error('The receipt exceeds 32,000 characters.')
+      if (receipt.length > 32_000) throw new BadRequestError('The receipt exceeds 32,000 characters.')
     }
     const result = await logApplicationAttempt(id, approvedHash, receipt)
     if (result === 'submitted')

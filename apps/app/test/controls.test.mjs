@@ -88,7 +88,7 @@ function check(file, source) {
   return violations
 }
 
-test('the app uses shared shadcn controls throughout', async () => {
+void test('the app uses shared shadcn controls throughout', async () => {
   const root = new URL('../src/', import.meta.url)
   const files = Array.from(
     new Bun.Glob('**/*.{ts,tsx,js,jsx}').scanSync(Bun.fileURLToPath(root)),
@@ -100,7 +100,7 @@ test('the app uses shared shadcn controls throughout', async () => {
   assert.deepEqual(checks.flat(), [])
 })
 
-test('the guard catches unowned controls and accepts shadcn link composition', () => {
+void test('the guard catches unowned controls and accepts shadcn link composition', () => {
   const source = `import {Button} from '@project/blocks/ui/button'
  import {Link} from '@tanstack/react-router'
  const controls=<><Button asChild><Link to="/"/></Button><Link to="/"/><button/><div onClick={go}/><details/><input/><span role="button"/><option/></>

@@ -76,3 +76,11 @@ wireHTTP({
   auth: false,
   middleware: [localOperator],
 })
+import { documentAnnotations } from '../functions/editor/annotations.function.js'
+wireHTTP({
+  method: 'post',
+  route: '/editor/annotations',
+  func: documentAnnotations,
+  auth: false,
+  middleware: [localOperator],
+})

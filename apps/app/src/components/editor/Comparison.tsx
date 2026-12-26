@@ -51,7 +51,7 @@ export function Comparison({
   return (
     <div
       data-requirements-position={position}
-      className="mx-auto flex max-w-screen-2xl flex-col gap-2 pt-2 md:h-full"
+      className="mx-auto flex max-w-screen-2xl flex-col gap-2 px-3 pt-2 md:h-full md:px-6"
     >
       <div className="comparison-bar relative flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2 has-[[data-review-toggle=shared]]:pe-12">
         <div className="comparison-coverage contents">
@@ -83,16 +83,15 @@ export function Comparison({
               return (
                 <Button
                   key={value}
-                  size="sm"
+                  size="icon-sm"
                   variant={position === value ? 'outline' : 'ghost'}
                   aria-pressed={position === value}
                   title={label}
                   aria-label={label}
-                  className="h-7"
+                  className="size-7"
                   onClick={() => setPosition(value)}
                 >
                   <Icon />
-                  {value === 'top' ? m.job__topLayout() : m.job__leftLayout()}
                 </Button>
               )
             })}
@@ -136,7 +135,7 @@ export function Comparison({
         className={
           mode === 'both'
             ? 'comparison-grid grid gap-x-3 gap-y-2 md:grid-cols-2'
-            : 'comparison-grid mx-auto grid w-full max-w-4xl gap-y-2'
+            : 'comparison-grid comparison-single mx-auto grid w-full max-w-4xl gap-y-2'
         }
       >
         {children}
@@ -146,11 +145,15 @@ export function Comparison({
 }
 
 export function DocumentPane({
+  review,
+  hideReview,
   toolbar,
   children,
   kind,
   text,
 }: {
+  hideReview?: boolean
+  review?: ReactNode
   kind?: DocumentKind
   text?: string
   toolbar: ReactNode
@@ -159,14 +162,21 @@ export function DocumentPane({
   return (
     <section className="row-span-2 grid min-h-0 min-w-0 grid-rows-subgrid">
       <div className="flex min-h-8 flex-wrap items-center gap-1">{toolbar}</div>
-      <div className="relative min-h-0 overflow-hidden rounded-lg border bg-background shadow-sm max-md:h-112">
-        {kind ? (
-          <CitationSurface kind={kind} text={text ?? ''}>
-            {children}
-          </CitationSurface>
-        ) : (
-          children
-        )}
+      <div className="@container relative min-h-0 overflow-hidden rounded-lg border bg-background shadow-sm max-md:h-112">
+        <div
+          className="absolute inset-0"
+          inert={!!review && !hideReview}
+          aria-hidden={!!review && !hideReview}
+        >
+          {kind ? (
+            <CitationSurface kind={kind} text={text ?? ''}>
+              {children}
+            </CitationSurface>
+          ) : (
+            children
+          )}
+        </div>
+        {review && <div hidden={hideReview}>{review}</div>}
       </div>
     </section>
   )

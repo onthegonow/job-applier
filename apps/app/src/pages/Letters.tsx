@@ -9,8 +9,7 @@ import {
 } from '@project/blocks/ui/alert-dialog'
 import { GenerateButton } from '@/components/editor/Generation'
 import { LetterOutline, useLetterOutline } from '@/components/editor/LetterOutline'
-import { createEditHistory, historyShortcut } from '@/lib/edit-history'
-import { HistoryButtons } from '@/components/editor/HistoryButtons'
+import { LiveEditor } from '@/plate/LiveEditor'
 import { useNavigate } from '@tanstack/react-router'
 import { opposite } from '@/lib/comparison'
 import { usePaneOpen, usePaneScroll } from '@/lib/pane'
@@ -24,12 +23,11 @@ import {
   visibleSides,
   type ComparisonMode,
 } from '@/components/editor/Comparison'
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, FileDown } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
-import { Textarea } from '@project/blocks/ui/textarea'
 import { m, asI18n } from '@/i18n/messages'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import {
@@ -89,11 +87,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const draft = saved ?? first.data
   const text = edit ?? draft?.text ?? ''
   const [mode, view] = useState<Mode>('edit')
-  const [history] = useState(createEditHistory)
-  const caret = useRef<number | null>(null)
   const flush = useRef<(() => void) | null>(null)
   const [conflict, setConflict] = useState<Draft>()
-  const [composing, setComposing] = useState(false)
+  const [reviewBusy, setReviewBusy] = useState(false)
+  const [epoch, reset] = useState(0)
+  const body = useRef<HTMLDivElement>(null)
   const [proposalRegion, changeRegion] = useState<Region>()
   const existing = !!(draft?.edited || draft?.text.trim())
   const outline = useLetterOutline(id, proposalRegion ?? draft?.region, draft?.version, existing)
@@ -115,7 +113,6 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [review, toggle] = usePaneOpen(paneKey + ':expanded', true)
   const [selectedId, setSelectedId] = useState('')
   const focus = (number: number) => setSelectedId(items.find((r) => r.number === number)?.id ?? '')
-  const field = useRef<HTMLTextAreaElement>(null)
   const [needSelection, showSelection] = useState(false)
   const download = useRef<HTMLAnchorElement>(null)
   const [manual, override] = useState<Record<string, Override>>({})
@@ -126,36 +123,17 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     done(false)
     fail('')
   }
-  function revert(forward: boolean) {
-    if (composing || generating) return
-    const step = history.revert(forward, () => text)
-    if (!step) return
-    let end = step.value.length
-    let prev = text.length
-    while (end && prev && text[prev - 1] === step.value[end - 1]) {
-      end--
-      prev--
-    }
-    caret.current = end
-    changeText(step.value)
-  }
-  useLayoutEffect(() => {
-    if (caret.current === null) return
-    field.current?.focus()
-    field.current?.setSelectionRange(caret.current, caret.current)
-    caret.current = null
-  }, [text])
   function resolve(mine: boolean) {
     if (!conflict) return
     if (!mine) {
-      history.record('letter', text, conflict.text)
       changeText(conflict.text)
+      reset((v) => v + 1)
     }
     save(conflict)
     setConflict(undefined)
   }
   useEffect(() => {
-    if (!dirty || working || !draft || failure || composing || conflict) return
+    if (!dirty || working || !draft || failure || conflict) return
     const commit = () => {
       clearTimeout(timeout)
       flush.current = null
@@ -185,7 +163,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
       clearTimeout(timeout)
       flush.current = null
     }
-  }, [dirty, working, draft, text, id, failure, composing, conflict])
+  }, [dirty, working, draft, text, id, failure, conflict])
   useEffect(() => {
     if (!applying || !completed || !draft || failure || dirty || working || conflict) return
     let cancelled = false
@@ -196,9 +174,9 @@ function Letter({ id, initial }: { id: string; initial: string }) {
           setConflict(next)
           return
         }
-        history.record('letter', draft.text, next.text)
         save(next)
         write(undefined)
+        reset((v) => v + 1)
         override({})
         setSelectedId('')
         done(false)
@@ -211,8 +189,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     return () => {
       cancelled = true
     }
-  }, [applying, completed, id, dirty, draft, working, conflict, history, failure])
-  const disabled = working || dirty || !!conflict || composing || generating
+  }, [applying, completed, id, dirty, draft, working, conflict, failure])
+  const disabled = working || dirty || !!conflict || reviewBusy || generating
   useDocumentBusy(disabled || !draft || !text.trim())
   useEffect(() => {
     if (checked && saved?.version) void client.invalidateQueries({ queryKey: ['tracker'] })
@@ -244,11 +222,13 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     const next = { ...manual }
     if (!status) delete next[selected.text]
     else {
-      const node = field.current
+      const selection = window.getSelection()
       const quote =
-        status === 'missing'
-          ? ''
-          : (node?.value.slice(node.selectionStart, node.selectionEnd).trim() ?? '')
+        status !== 'missing' &&
+        selection?.anchorNode &&
+        body.current?.contains(selection.anchorNode)
+          ? selection.toString().trim()
+          : ''
       const context = text.split('\n').find((line) => line.includes(quote))
       if (status !== 'missing' && (!quote || !context)) {
         showSelection(true)
@@ -495,7 +475,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                         variant={!marking && !inspecting && mode === tab ? 'secondary' : 'ghost'}
                         size="sm"
                         aria-pressed={!marking && !inspecting && mode === tab}
-                        disabled={tab === 'preview' && (disabled || !text.trim())}
+                        disabled={reviewBusy || (tab === 'preview' && (disabled || !text.trim()))}
                         onClick={() => {
                           attribution.select()
                           view(tab)
@@ -504,9 +484,6 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                         {m[`job__${tab}`]()}
                       </Button>
                     ))}
-                    {mode === 'edit' && !marking && !inspecting && (
-                      <HistoryButtons disabled={generating} revert={revert} />
-                    )}
                     <span className="ms-auto text-xs text-muted-foreground">
                       {m.job__count({ count: text.match(/\S+/g)?.length ?? 0 })}
                     </span>
@@ -515,7 +492,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                         ? m.gen__busy()
                         : conflict || (failure && dirty)
                           ? m.job__unsaved()
-                          : working || dirty
+                          : working || dirty || reviewBusy
                             ? m.job__saving()
                             : exported
                               ? m.job__prepared()
@@ -543,7 +520,31 @@ function Letter({ id, initial }: { id: string; initial: string }) {
 
                 {draft && (
                   <>
-                    {mode === 'outline' && !marking && !inspecting ? (
+                    <div
+                      ref={body}
+                      hidden={mode !== 'edit' || marking || inspecting}
+                      className="h-full min-h-0"
+                      onBlur={() => flush.current?.()}
+                    >
+                      <LiveEditor
+                        key={id + draft.region + epoch}
+                        jobId={id}
+                        region={draft.region === 'EU' ? 'eu' : 'us'}
+                        kind="letter"
+                        fields={{ letter: text }}
+                        requirements={items}
+                        changes={[]}
+                        run="letter"
+                        locked={generating}
+                        onBusy={setReviewBusy}
+                        onEdit={(s) => {
+                          if (s.fields.letter !== text) changeText(s.fields.letter)
+                        }}
+                      />
+                    </div>
+                    {mode === 'edit' && !marking && !inspecting ? null : mode === 'outline' &&
+                      !marking &&
+                      !inspecting ? (
                       <LetterOutline state={outline} version={draft.version} />
                     ) : showingPreview ? (
                       image.data ? (
@@ -561,18 +562,22 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                       )
                     ) : (
                       <div className="space-y-5 p-6 xl:p-10">
-                        <div className="border-b pb-3">
-                          <h3 className="text-xl font-semibold">{draft.contact.name}</h3>
-                          <div className="text-sm text-muted-foreground">
-                            {draft.contact.email} · {draft.contact.website}
-                          </div>
-                        </div>
-                        <div className="text-sm">
-                          {draft.date}
-                          <p className="font-medium">
-                            <CompanyLink jobId={id} name={draft.company} /> · {draft.title}
-                          </p>
-                        </div>
+                        {(mode !== 'edit' || marking || inspecting) && (
+                          <>
+                            <div className="border-b pb-3">
+                              <h3 className="text-xl font-semibold">{draft.contact.name}</h3>
+                              <div className="text-sm text-muted-foreground">
+                                {draft.contact.email} · {draft.contact.website}
+                              </div>
+                            </div>
+                            <div className="text-sm">
+                              {draft.date}
+                              <p className="font-medium">
+                                <CompanyLink jobId={id} name={draft.company} /> · {draft.title}
+                              </p>
+                            </div>
+                          </>
+                        )}
                         {marking || inspecting ? (
                           <div
                             data-letter-body
@@ -580,36 +585,16 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                           >
                             {text}
                           </div>
-                        ) : mode === 'edit' ? (
-                          <Textarea
-                            ref={field}
-                            rows={25}
-                            aria-label={m.job__letter()}
-                            maxLength={12000}
-                            value={text}
-                            disabled={generating}
-                            onCompositionStart={() => setComposing(true)}
-                            onCompositionEnd={() => setComposing(false)}
-                            onKeyDown={(e) => {
-                              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                                e.preventDefault()
-                                flush.current?.()
-                              } else historyShortcut(e.nativeEvent, revert)
-                            }}
-                            onBlur={() => flush.current?.()}
-                            onChange={(e) => {
-                              history.record('letter', text, e.target.value)
-                              changeText(e.target.value)
-                            }}
-                          />
                         ) : (
                           <Citations rows={rows} text={text} active={active} pick={chooseRow} />
                         )}
                       </div>
                     )}
-                    <p className="px-6 pb-5 text-xs text-muted-foreground xl:px-10">
-                      {m.job__profile({ region: draft.region, date: draft.checked })}
-                    </p>
+                    {mode !== 'edit' && (
+                      <p className="px-6 pb-5 text-xs text-muted-foreground xl:px-10">
+                        {m.job__profile({ region: draft.region, date: draft.checked })}
+                      </p>
+                    )}
                   </>
                 )}
               </div>

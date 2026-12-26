@@ -40,6 +40,11 @@
   }
 }
 
+/* The editor shares the header’s outer width and supplies its own gutters. */
+main:has([data-requirements-position]) {
+  padding-inline: 0;
+}
+
 /* Keep the same table and document frames mounted when switching layouts. */
 @media (width >= theme(--breakpoint-lg)) {
   .comparison-bar:has([data-review-toggle]) .requirements-position {
@@ -50,7 +55,11 @@
     display: grid;
     grid-template-columns: clamp(21rem, 27%, 26rem) minmax(0, 1fr);
     grid-template-rows: auto minmax(14rem, 1fr);
-    column-gap: calc(var(--spacing) * 3);
+    column-gap: calc(var(--spacing) * 2.5);
+
+    &:has(> .comparison-single) {
+      grid-template-columns: minmax(21rem, 1fr) minmax(0, var(--container-4xl));
+    }
 
     .comparison-bar {
       display: contents;
@@ -179,19 +188,65 @@
     }
   }
   .stats-range {
-    inset-inline-start: var(--start, 0%);
-    width: var(--share);
+    inset-inline-start: attr(data-start %, 0%);
+    width: attr(data-share %);
   }
   .stats-segment {
-    flex: var(--share);
+    flex: attr(data-share type(<number>));
   }
   .stats-height {
-    height: var(--share);
+    height: attr(data-share %);
   }
 }
 
 @layer components {
-  .requirement-review tr[data-drop] {
-    @apply bg-accent outline-2 -outline-offset-2 outline-primary;
+  .requirement-preview {
+    width: var(--drag-width);
+    transform: translate3d(var(--drag-x), var(--drag-y), 0);
   }
+  .requirement-review tr[data-dragging] {
+    @apply opacity-40;
+  }
+  .requirement-review tr[data-drop] {
+    @apply bg-accent;
+  }
+  .requirement-review tr[data-drop='before'] {
+    box-shadow: inset 0 2px var(--primary);
+  }
+  .requirement-review tr[data-drop='after'] {
+    box-shadow: inset 0 -2px var(--primary);
+  }
+}
+
+.resume-changes {
+  grid-template-columns: minmax(0, 1fr) clamp(15rem, 27%, 20rem);
+}
+.requirement-review tr[data-linked] {
+  @apply bg-accent outline-2 -outline-offset-2 outline-primary;
+}
+@media (width >= theme(--breakpoint-lg)) {
+  [data-requirements-position='left']:has(.requirement-review):has(
+      > .comparison-single .resume-changes
+    ) {
+    grid-template-columns: clamp(21rem, 26%, 26rem) minmax(0, 1fr);
+    .comparison-single {
+      max-width: none;
+    }
+  }
+}
+@container (width < 42rem) {
+  .resume-changes {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+
+.lab-editor [data-active] {
+  @apply rounded outline-2 outline-offset-2 outline-primary;
+}
+.lab-editor[data-mode='viewing'] ins {
+  display: none;
+}
+.lab-editor[data-mode='viewing'] del {
+  @apply bg-transparent no-underline;
 }

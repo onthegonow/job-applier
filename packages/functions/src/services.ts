@@ -1,35 +1,25 @@
-import {
-  JsonConsoleLogger,
-  LocalEmailService,
-  LocalSecretService,
-  LocalVariablesService,
-  NoopAuditService,
-  createInvocationAudit,
-} from '@pikku/core/services'
-import {
-  createAuditedKysely,
-  KyselyFeatureFlagStore,
-  KyselyVirtualUserRunStore,
-  KyselyVirtualUserScheduleStore,
-} from '@pikku/kysely'
-import { pikkuServices, pikkuWireServices } from '#pikku/setup'
 import { TypedSecretService } from '#pikku/secrets/pikku-secrets.gen.js'
 import { TypedVariablesService } from '#pikku/variables/pikku-variables.gen.js'
-import { CFWorkerSchemaService } from '@pikku/schema-cfworker'
-import type { Kysely } from 'kysely'
+import { TemplateEmailService, createInvocationAudit } from '@pikku/core/services'
+import * as emails from '@project/emails'
+import { createAuditedKysely } from '@pikku/kysely'
+import { pikkuServices, pikkuWireServices } from '#pikku/setup'
 import { localSheetStore } from './job-applier/local-sheet-store.js'
 import { sheetSyncTickets } from './job-applier/sheet-sync-runtime.js'
 import { googleSheetsGateway } from './job-applier/google-sheets.js'
 import { requirementExtractor } from './job-applier/requirements.js'
-import { GeneratedTemplateEmailService } from './lib/email-service.js'
 import { declareFlagsTo } from './lib/declared-flag-source.js'
-import type { DB } from '#job-db/schema.gen.js'
 
 export const createSingletonServices = pikkuServices(async (config, existingServices) => {
-  const variables =
-    existingServices?.variables ?? new TypedVariablesService(new LocalVariablesService())
-  const secrets =
-    existingServices?.secrets ?? new TypedSecretService(new LocalSecretService(variables))
+  const { kysely, featureFlags } = existingServices
+  const secrets = new TypedSecretService(existingServices.secrets)
+  const variables = new TypedVariablesService(existingServices.variables)
+  if (!kysely) throw new Error('The Pikku host must provide Kysely')
+  if (featureFlags) declareFlagsTo(featureFlags)
+  const emailService = new TemplateEmailService<emails.EmailTemplateRef>({
+    emails,
+    delegate: existingServices.messaging?.email,
+  })
   const sheetsToken = (await secrets.getSecret('JOB_APPLIER_GOOGLE_ACCESS_TOKEN'))?.reveal()
   const googleSheets = sheetsToken ? googleSheetsGateway(sheetsToken) : undefined
   const modelUrl = await variables.get('JOB_APPLIER_LLM_URL')
@@ -38,60 +28,13 @@ export const createSingletonServices = pikkuServices(async (config, existingServ
     modelUrl && model ? (await secrets.getSecret('JOB_APPLIER_LLM_API_KEY'))?.reveal() : undefined
   const requirementsModel =
     modelUrl && model ? requirementExtractor(modelUrl, model, modelKey) : undefined
-  const logger = existingServices?.logger ?? new JsonConsoleLogger()
-  const schema = existingServices?.schema ?? new CFWorkerSchemaService(logger)
-  const emailService =
-    existingServices?.emailService ??
-    new GeneratedTemplateEmailService({
-      delegate: new LocalEmailService(),
-    })
-  // The durable audit sink. In a deployed stage cloud injects the platform's
-  // audit service; locally it falls back to a no-op so nothing is persisted.
-  const audit = existingServices?.audit ?? new NoopAuditService()
-  // kysely is injected by pikku dev (node:sqlite) or the CF Worker workflow (libsql).
-  // The template never constructs its own dialect — dialects are cloud/runtime
-  // concerns — so it must always be provided by the runtime.
-  if (!existingServices?.kysely) {
-    throw new Error('kysely service was not injected by the runtime (pikku dev / cloud)')
-  }
-  const kysely: Kysely<DB> = existingServices.kysely
-
-  // Per-user credential store (wire.getCredential) — needed by addons imported
-  // with --auth per-user/delegated. A deployed stage injects it: credentials are
-  // sealed to the stage, and only its secrets Worker holds the key. There is no
-  // fallback because there is no key to fall back to — the template used to
-  // build a `KyselyCredentialService` from a `CREDENTIALS_KEY` secret, which was
-  // the stage's own KEK handed to every unit. Outside a stage the app runs fine
-  // and credential-using addon calls fail with a clear error from the addon's
-  // wire services; wire your own `credentialService` here if you need one.
-  const credentialService = existingServices?.credentialService
-
-  const featureFlags = existingServices?.featureFlags ?? new KyselyFeatureFlagStore(kysely as any)
-  declareFlagsTo(featureFlags)
-
-  const virtualUserRunStore =
-    existingServices?.virtualUserRunStore ?? new KyselyVirtualUserRunStore(kysely as any)
-  const virtualUserScheduleStore =
-    existingServices?.virtualUserScheduleStore ?? new KyselyVirtualUserScheduleStore(kysely as any)
-
   return {
-    ...(existingServices ?? {}),
     config,
-    variables,
-    secrets,
-    schema,
-    logger,
     emailService,
-    audit,
-    featureFlags,
-    kysely,
-    virtualUserRunStore,
-    virtualUserScheduleStore,
     googleSheets,
     catalogSheets: localSheetStore(kysely, googleSheets),
     catalogSyncTickets: sheetSyncTickets(),
     requirementsModel,
-    ...(credentialService ? { credentialService } : {}),
   }
 })
 

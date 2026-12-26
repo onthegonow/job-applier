@@ -1,13 +1,12 @@
+import { postingSnapshot } from './requirements.js'
 import { load } from 'cheerio'
-import { editorSnapshot, resume as updateResume } from './drafts.js'
+import { editorSnapshot, parentSnapshot, withBullets } from './drafts.js'
 import { join } from 'node:path'
 import { type z } from 'zod'
 import {
   applicationFolder,
   jobApplierPaths,
   loadJob,
-  archivePath,
-  readPrivate,
   lockedApplication,
   digest,
   readJson,
@@ -19,7 +18,6 @@ import { readReview, matches } from './assessment.js'
 import type { Evidence } from './document-context.js'
 import {
   type DocumentKey,
-  type Proposal,
   Outline,
   OutlineView,
   type OutlineKey,
@@ -203,9 +201,10 @@ export async function planResume(
   const job = loadJob(id, paths)
   const keyRegion = region === 'EU' ? 'eu' : 'us'
   const current = editorSnapshot(keyRegion, paths.root, id)
-  const { raw, template, fields } = editorSnapshot(keyRegion, paths.root)
-  const $ = load(template)
-  const editable = $('.page > p [data-field],article li [data-field]')
+  const { raw, template, fields } = parentSnapshot(keyRegion, paths.root, id)
+  const $ = load(withBullets(template, fields))
+  const headlineField = $('.page .headline [data-field]').first().attr('data-field')
+  const editable = $('.page .headline [data-field],.page > p [data-field],article li [data-field]')
     .toArray()
     .flatMap((node) => {
       const field = $(node).attr('data-field')
@@ -213,20 +212,20 @@ export async function planResume(
     })
   const lines = $('.page [data-field]')
     .toArray()
-    .filter((node) => !$(node).closest('header').length)
     .map((node) => $(node).attr('data-field')!)
     .filter((key) => !!fields[key])
   const resume = lines.map((key) => fields[key].replace(/\s+/gu, ' ').trim()).join('\n')
-  const description = load(readPrivate(archivePath(id, job, paths)).toString('utf8'))('article')
-    .text()
-    .replace(/\s+/g, ' ')
-    .trim()
+  const posting = postingSnapshot(id, paths)
+  if (posting.sourceHash !== sourceHash)
+    throw Error('The posting changed. Refresh its requirements.')
+  const description = posting.text
   const version = digest(current.raw)
   const facts = {
     company: job.company,
     title: job.title,
     source: digest(template + raw),
     resume,
+    headlineField,
     editable,
     lines,
     description,
@@ -250,56 +249,4 @@ export async function planResume(
     runId: readJson<string | null>(runPath(key, paths), null),
   }
   return { view, snapshot: DocumentContext.parse({ ...facts, ...key, contextHash, version }) }
-}
-export async function adoptResume(
-  plan: Awaited<ReturnType<typeof planResume>>,
-  proposal: z.infer<typeof Proposal>,
-  paths = jobApplierPaths(),
-) {
-  const { id, region, version, contextHash, editable } = plan.snapshot
-  if (
-    proposal.document !== 'resume' ||
-    !proposal.eligible ||
-    proposal.id !== id ||
-    proposal.region !== region ||
-    proposal.version !== version ||
-    proposal.contextHash !== contextHash
-  )
-    throw Error('Check the current résumé and priorities before applying edits.')
-  const changes = Object.fromEntries(
-    proposal.changes.map(({ field, text }) => {
-      const original = editable.find((item) => item.field === field)
-      if (!original) throw Error('Unknown résumé bullet.')
-      return [field, [original.text, text]]
-    }),
-  )
-  const selectedRegion = region === 'EU' ? 'eu' : 'us'
-  const saved = await updateResume(
-    selectedRegion,
-    changes,
-    paths.root,
-    id,
-    version,
-    plan.snapshot.source,
-  )
-  await lockedApplication(applicationFolder(id, paths), () => {
-    if (digest(editorSnapshot(selectedRegion, paths.root, id).raw) !== saved.version) return
-    const criteria = plan.snapshot.requirements.map((r) => ({
-      text: r.text,
-      quote: r.quote,
-      group: r.importance === 'preferred' ? 'preferred' : 'core',
-    }))
-    if (criteria.length)
-      writeJson(join(applicationFolder(id, paths), 'assessment-' + selectedRegion + '.json'), {
-        jobId: id,
-        document: selectedRegion,
-        text: proposal.text,
-        criteria,
-        findings: proposal.validation.findings,
-        pending: false,
-        revision: saved.version,
-        bodyOnly: true,
-      })
-  })
-  return saved
 }

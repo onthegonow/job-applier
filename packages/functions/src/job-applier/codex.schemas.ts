@@ -36,7 +36,7 @@ export const CodexStatus = CodexResult.extend({
   threadId: z.string().uuid().nullable(),
   reason: z.string().nullable(),
 })
-export const CodexKind = z.enum(['capture', 'fill', 'lead', 'review'])
+export const CodexKind = z.enum(['capture', 'fill', 'lead', 'review', 'download'])
 export const CodexRun = CodexTicket.extend({
   kind: CodexKind,
   document: Subject.shape.document.optional(),

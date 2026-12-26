@@ -1,5 +1,5 @@
 import { editorSnapshot, hasEditor, renderDraft } from './drafts.js'
-import { documentStem } from './storage.js'
+import { desktopPdf, documentStem } from './storage.js'
 import { join } from 'node:path'
 import { load } from 'cheerio'
 import {
@@ -233,8 +233,8 @@ export async function buildResume(doc: Resume, dest: string): Promise<string> {
     }
   } else {
     html = 'release' in doc ? tailoredHtml(doc) : legacyHtml(doc)
-    const { printResume } = await import('./pdf.js')
-    pdf = await printResume(html)
+    pdf = await (desktopPdf({ html }) ??
+      import('./pdf.js').then(({ printResume }) => printResume(html)))
   }
   writePrivate(prefix + '.html', html)
   writePrivate(prefix + '.pdf', pdf)

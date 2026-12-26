@@ -1,3 +1,4 @@
+import { ConflictError } from '#pikku/error'
 import { editApplication } from '../../job-applier/submission.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { readTracker } from '../../job-applier/tracker.js'
@@ -25,10 +26,10 @@ export const reviewJobRequirements = pikkuSessionlessFunc({
     if (
       source === 'tracker' &&
       !(await readTracker(kysely, catalogSheets)).jobs.some(
-        (j) => j.id === jobId && !j.hiddenFromTracker && !j.applied && j.selected && j.archived,
+        (j) => j.id === jobId && !j.hiddenFromTracker && !j.applied && j.selected && j.downloaded,
       )
     )
-      throw new Error('Select an archived job in Tracker before starting.')
+      throw new ConflictError('Select a downloaded job in Tracker before starting.')
     const result = await editApplication(kysely, jobId, () =>
       analyzeJobRequirements(catalogSheets, jobId, requirementsModel, undefined, {
         selection: 'manual',
@@ -51,7 +52,7 @@ export const listSelectedApplications = pikkuSessionlessFunc({
   output: SelectedJobsOutput,
   func: async ({ kysely, catalogSheets }) => ({
     jobs: (await readTracker(kysely, catalogSheets)).jobs
-      .filter((j) => !j.hiddenFromTracker && !j.applied && j.selected && j.archived)
+      .filter((j) => !j.hiddenFromTracker && !j.applied && j.selected && j.downloaded)
       .map(({ id, company, title }) => ({ id, company, title })),
   }),
 })

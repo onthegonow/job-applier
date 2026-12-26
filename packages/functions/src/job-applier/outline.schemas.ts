@@ -33,7 +33,16 @@ export const ResumePlan = OutlineKey.extend({
 })
 export const EditableField = z.object({ field: z.string(), text: z.string() })
 export const Changes = z
-  .array(EditableField.extend({ text: z.string().trim().min(1).max(4000) }))
+  .array(
+    EditableField.extend({
+      text: z.string().trim().min(1).max(4000),
+      original: z.string().optional(),
+      placeholder: z.string().trim().min(1).max(400).optional(),
+      example: z.string().trim().min(1).max(600).optional(),
+      reason: z.string().trim().min(1).max(600).optional(),
+      requirementIds: z.array(z.string().min(1)).max(100).optional(),
+    }),
+  )
   .max(100)
 export const GenerationKey = DocumentKey.extend({ version: z.string(), contextHash: z.string() })
 export const StartGeneration = GenerationKey.extend({ replace: z.boolean() })
@@ -52,6 +61,7 @@ export const DocumentContext = GenerationKey.extend({
   years: z.string(),
   source: z.string(),
   notes: z.string(),
+  headlineField: z.string().optional(),
   editable: z.array(EditableField),
   lines: z.array(z.string()),
 })

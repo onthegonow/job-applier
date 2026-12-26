@@ -1,3 +1,4 @@
+import { downloadInstruction, downloadListing } from './download.js'
 import { editApplication, assertOpen } from './submission.js'
 import {
   pendingField,
@@ -30,6 +31,7 @@ const applicationWindow = [
 ].join(' ')
 
 const instructions = {
+  download: downloadInstruction,
   capture:
     'Capture only. Use cua_repl to find the matching employer application. If missing and application is supplied, use that exact application URL in Brave. If neither is available, open the exact listing URL provided in Brave and follow only its verified external application link to page one. Stop on auth, closed posting or ambiguity. Verify employer AND role (not another job at this company). Do not fill or advance. Read all visible fields in order, including optional and conditional ones and file uploads, using only field metadata, never answers. Do not copy tokens or private values. Include cover-letter upload or text fields and surrounding labels. Return {"url":"exact HTTPS application URL without tracking or secrets","company":"observed employer","title":"observed role","fields":[{"label":"exact prompt","kind":"text|textarea|email|tel|url|number|date|select|multiselect|radio|checkbox|file|other","required":false,"context":"","options":[]}]}. Use one valid kind per field. Compare each prompt to savedQuestions. Only for an unambiguous semantic equivalent, add matchedQuestionId to the field with the exact id. Never conflate residence with citizenship or work authorization. Never omit a field, infer the answer or include a value.',
   fill: [
@@ -59,6 +61,7 @@ export async function executeCodex(
     const row = await lookup(db, ticket)
     if (row?.state !== 'running' || row.attempts !== attempt) block('cancelled')
   }
+  // pikku-allow-timer: Poll cancellation only while awaiting this browser turn. The finally block clears the poll.
   const poll = setInterval(() => void active().catch(() => control.abort()), 1500)
   const edit = () =>
     db
@@ -136,6 +139,11 @@ async function perform(
     return result
   }
   if (kind !== 'lead') await assertOpen(db, jobId)
+  if (kind === 'download') {
+    turn.verifyBrowserTask = active
+    await downloadListing(db, { jobId, requestId }, paths, ask, active)
+    return { state: 'done' as const }
+  }
   if (kind === 'review') {
     if (!document) return block('review')
     const key = { jobId, document }
@@ -210,6 +218,7 @@ async function perform(
       const field = pendingField(progress)
       if (!field) return { done: true }
       const { number, attempts } = field
+      // pikku-allow-timer: Back off before retrying the pending field in the same live browser session.
       if (attempts > 1) await new Promise((resolve) => setTimeout(resolve, 1000 * (attempts - 1)))
       await active()
       const action = await plans.get(number)!()

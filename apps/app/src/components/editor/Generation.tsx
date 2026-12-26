@@ -61,16 +61,16 @@ export function useGeneration(
     },
   })
   const result = status.data?.proposal
+  const appliedVersion = document === 'letter' ? result?.appliedVersion : undefined
   useEffect(() => {
-    if (!result?.appliedVersion) return
+    if (!appliedVersion) return
     void client.invalidateQueries({
       queryKey: ['assessment', id, document === 'letter' ? 'letter' : region?.toLowerCase()],
     })
     void client.invalidateQueries({ queryKey: ['outline', id] })
-  }, [result?.appliedVersion, client, id, document, region])
+  }, [appliedVersion, client, id, document, region])
   // A completed run can reach the client before its new document does.
-  const applying =
-    !!result?.appliedVersion && result.version === version && result.appliedVersion !== version
+  const applying = !!appliedVersion && result?.version === version && appliedVersion !== version
   const running =
     generate.isPending ||
     applying ||
@@ -170,11 +170,13 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
       <p role="status">
         {!result.eligible
           ? m.outline__rejected()
-          : !result.appliedVersion
-            ? m.outline__stale()
-            : result.appliedVersion === version
-              ? m.outline__applied()
-              : m.gen__changed()}
+          : state.document === 'resume'
+            ? m.gen__proposed()
+            : !result.appliedVersion
+              ? m.outline__stale()
+              : result.appliedVersion === version
+                ? m.outline__applied()
+                : m.gen__changed()}
       </p>
       <p>
         {m.outline__score({
@@ -230,7 +232,7 @@ export function ResumeGeneration({
     <>
       <GenerateButton
         state={state}
-        existing={!!plan.data?.branched}
+        existing={!!plan.data?.branched || !!plan.data?.runId}
         disabled={disabled || plan.data?.version !== version}
       />
       {plan.isError ? (

@@ -8,9 +8,13 @@ export const dispatchCodex = pikkuWorkflowFunc({
   input: CodexTicket,
   output: CodexResult,
   func: async (_services, data, { workflow }) => {
-    return await workflow.do('Run and verify the requested Codex turn', 'runCodexTurn', data, {
+    await workflow.do('Run and verify the requested Codex turn', 'runCodexTurn', data, {
       retries: 2,
       retryDelay: '5s',
+    })
+    return await workflow.do('Publish application activity', 'publishCodexOutcome', data, {
+      retries: 3,
+      retryDelay: '2s',
     })
   },
 })

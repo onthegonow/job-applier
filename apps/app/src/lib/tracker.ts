@@ -41,7 +41,12 @@ export function useTracker() {
     staleTime: 1500,
     retry: false,
     refetchInterval: (state) =>
-      state.state.data?.jobs.some((j) => j.letterPdf === 'pending')
+      state.state.data?.jobs.some(
+        (j) =>
+          j.letterPdf === 'pending' ||
+          j.downloadState === 'running' ||
+          j.downloadState === 'queued',
+      )
         ? 2000
         : state.state.data?.activity?.length ||
             state.state.data?.jobs.some((j) => j.requests.length || j.letterPdf === 'failed')
@@ -81,9 +86,9 @@ export function useJob() {
     requested === 'main'
       ? undefined
       : ((requested ? jobs : visible).find((j) => j.id === preferred) ??
-        visible.find((j) => j.selected && j.archived) ??
-        visible.find((j) => j.pages && j.archived) ??
-        visible.find((j) => j.archived))
+        visible.find((j) => j.selected && j.downloaded) ??
+        visible.find((j) => j.pages && j.downloaded) ??
+        visible.find((j) => j.downloaded))
   return { job, id: job?.id ?? '', jobs }
 }
 export const jobName = (job: Job) => job.company + ' · ' + job.title

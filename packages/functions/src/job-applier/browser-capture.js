@@ -49,7 +49,7 @@ export const makeCollector = (jobs) => {
   async function submit(localTab) {
     if (
       !items.size ||
-      !/^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/api\/scout\/intake\/[\w-]{32}$/.test(
+      !/^http:\/\/(?:127\.0\.0\.1|localhost):\d+\/(?:api\/)?scout\/intake\/[\w-]{32}$/.test(
         await localTab.url(),
       )
     ) {

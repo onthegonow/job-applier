@@ -1,4 +1,5 @@
-import { useQueries } from '@tanstack/react-query'
+import { desktop } from '@/lib/desktop'
+import { useQueries, useQuery, useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   CheckCircle2,
@@ -24,7 +25,7 @@ import type { Job, TrackerData } from '@/lib/tracker'
 import { CompanyLink } from './CompanySheet'
 import { RequestNotice } from './editor/BrowserRequest'
 import { codexStatus, ThreadLink } from './editor/CodexStatus'
-import { ReviewAndSubmit, UploadHelp } from './editor/UploadHelp'
+import { ReviewAndSubmit } from './editor/ReviewAndSubmit'
 
 type Entry = {
   id: string
@@ -53,12 +54,10 @@ function useEntries(data?: TrackerData, current?: Job) {
     queries: requests.map(({ job, item }) => codexStatus(job.id, item.token)),
   })
   const entries: Entry[] = []
-  let failure: string | undefined
   requests.forEach(({ job, item }, index) => {
     const status = statuses[index]
     const run = status.data
-    const progress = browserProgress(run, item.createdAt)
-    failure ??= progress.failure
+    const progress = browserProgress(run)
     const field = progress.current
     entries.push({
       id: item.token,
@@ -161,117 +160,190 @@ function useEntries(data?: TrackerData, current?: Job) {
       priority(a) - priority(b) ||
       Number(b.job.id === current?.id) - Number(a.job.id === current?.id),
   )
-  return { entries, failure }
+  return entries
 }
 
-export function ActivityTray({
-  data,
-  current,
-  intro,
-}: {
-  data?: TrackerData
-  current?: Job
-  intro: boolean
-}) {
-  const { entries, failure } = useEntries(data, current)
+export function ActivityTray({ data, current }: { data?: TrackerData; current?: Job }) {
+  const entries = useEntries(data, current)
+  const session = 'activity-tray'
+  const feed = useQuery({
+    queryKey: ['agentUpdates', session],
+    queryFn: () => desktop.post('/editor/events', { session }),
+    refetchInterval: (q) => (q.state.data?.busy ? 3000 : 15000),
+  })
+  const update = useMutation({
+    mutationFn: (params: { check?: boolean; ack?: number }) =>
+      desktop.post('/editor/events', { session, ...params }),
+    onSuccess: () => feed.refetch(),
+  })
+  const events = feed.data?.events ?? []
+  const busy = feed.data?.busy || update.isPending
+  const offline = feed.isError || update.isError
   const first = entries[0]
   const actions = entries.filter((e) => e.state === 'ready').length
-  const count = actions || entries.filter((e) => e.state !== 'last').length
-  const ready = entries.find(
-    (e) => e.state === 'ready' && (!intro || e.job.id === current?.id),
-  )?.job
+  const count = events.length + (actions || entries.filter((e) => e.state !== 'last').length)
   const state = first?.state ?? 'last'
-  const warning = state === 'stalled' || state === 'blocked'
+  const warning = offline || !!feed.data?.error || state === 'stalled' || state === 'blocked'
   const Icon = icons[state]
   const summary =
     first?.summary ||
     (warning ? m.activity__attention() : state === 'last' ? m.activity__title() : first.label)
   return (
-    <>
-      <UploadHelp
-        failure={failure}
-        intro={intro && !current?.applied && current?.id !== ready?.id}
-      />
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button
-            size="sm"
-            variant={state === 'ready' ? 'success' : 'outline'}
-            className="w-48 sm:w-52"
-            title={m.activity__title()}
-          >
-            <Icon
-              className={
-                state === 'running'
-                  ? 'motion-safe:animate-spin'
-                  : warning
-                    ? 'text-destructive'
-                    : undefined
-              }
-            />
-            <span
-              role={warning ? 'alert' : 'status'}
-              className="min-w-0 flex-1 truncate text-start"
-            >
-              {asI18n(summary)}
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          size="sm"
+          variant={state === 'ready' ? 'success' : 'outline'}
+          className="w-48 sm:w-52"
+          title={m.activity__title()}
+        >
+          <Icon
+            className={
+              state === 'running'
+                ? 'motion-safe:animate-spin'
+                : warning
+                  ? 'text-destructive'
+                  : undefined
+            }
+          />
+          <span role={warning ? 'alert' : 'status'} className="min-w-0 flex-1 truncate text-start">
+            {asI18n(summary)}
+          </span>
+          {count > 0 && <span className="tabular-nums">{count}</span>}
+          <ChevronDown />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" collisionPadding={12} aria-label={m.activity__title()}>
+        <div className="flex items-center justify-between">
+          <PopoverTitle>{m.activity__title()}</PopoverTitle>
+          {actions > 0 && (
+            <span className="ms-auto text-xs font-medium">
+              {actions === 1 ? m.activity__one() : m.activity__many({ count: actions })}
             </span>
-            {count > 0 && <span className="tabular-nums">{count}</span>}
-            <ChevronDown />
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="end" collisionPadding={12} aria-label={m.activity__title()}>
-          <div className="flex items-center justify-between">
-            <PopoverTitle>{m.activity__title()}</PopoverTitle>
-            {actions > 0 && (
-              <span className="ms-auto text-xs font-medium">
-                {actions === 1 ? m.activity__one() : m.activity__many({ count: actions })}
-              </span>
-            )}
-            <PopoverClose asChild>
-              <Button size="icon-sm" variant="ghost" aria-label={m.job__close()}>
-                <X />
-              </Button>
-            </PopoverClose>
-          </div>
-          <div className="max-h-80 divide-y overflow-auto text-sm">
-            {!count && <p className="py-2 text-muted-foreground">{m.activity__idle()}</p>}
-            {entries.map(({ job, id, label, to, detail, state }) => {
-              const Icon = icons[state]
-              return (
-                <div key={id} className="space-y-2 py-3">
-                  <div
-                    className={
-                      state === 'ready'
-                        ? 'flex items-center gap-2 rounded-md bg-score-high px-2 py-1 font-medium text-score-ink'
-                        : 'flex items-center gap-2 font-medium'
-                    }
-                  >
-                    <Icon
-                      className={
-                        state === 'stalled' || state === 'blocked'
-                          ? 'size-4 text-destructive'
-                          : 'size-4'
-                      }
-                    />
-                    {asI18n(label)}
-                  </div>
-                  <div className="flex flex-wrap items-baseline gap-x-2">
-                    <CompanyLink jobId={job.id} />
-                    <PopoverClose asChild>
-                      <Button size="inline" variant="link" asChild>
-                        <Link to={to} search={{ jobId: job.id }}>
-                          {asI18n(job.title)}
-                        </Link>
-                      </Button>
-                    </PopoverClose>
-                  </div>
-                  {detail}
-                </div>
+          )}
+          <PopoverClose asChild>
+            <Button size="icon-sm" variant="ghost" aria-label={m.job__close()}>
+              <X />
+            </Button>
+          </PopoverClose>
+        </div>
+        <div className="max-h-80 divide-y overflow-auto text-sm">
+          <div className="space-y-2 py-2">
+            <div className="flex flex-wrap gap-1">
+              {feed.data?.configured && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy}
+                  onClick={() => update.mutate({ check: true })}
+                >
+                  {busy ? m.inbox__busy() : m.inbox__check()}
+                </Button>
+              )}
+              {events.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={update.isPending}
+                  onClick={() => update.mutate({ ack: events[events.length - 1].sequence })}
+                >
+                  {m.inbox__clear()}
+                </Button>
+              )}
+            </div>
+            {offline ? (
+              <p role="alert">{m.inbox__offline()}</p>
+            ) : feed.data?.error ? (
+              <p role="alert">{m.inbox__error()}</p>
+            ) : (
+              !!feed.data?.lastCheck && (
+                <p className="text-xs text-muted-foreground">
+                  {m.inbox__last({ when: new Date(feed.data.lastCheck).toLocaleString() })}
+                </p>
               )
-            })}
+            )}
           </div>
-        </PopoverContent>
-      </Popover>
-    </>
+          {events.map((e) => {
+            const job = data?.jobs.find((j) => j.id === e.jobId)
+            return (
+              <div key={e.sequence} className="space-y-1 py-2">
+                <p>{asI18n(e.summary)}</p>
+                <div className="flex flex-wrap items-baseline gap-2">
+                  {job ? (
+                    <>
+                      <CompanyLink jobId={job.id} />
+                      <PopoverClose asChild>
+                        <Button size="inline" variant="link" asChild>
+                          <Link
+                            to={
+                              [
+                                'message',
+                                'invitation',
+                                'accepted',
+                                'linkedinReply',
+                                'outreachFailure',
+                              ].includes(e.kind)
+                                ? '/app/outreach'
+                                : '/app/forms'
+                            }
+                            search={{ jobId: job.id }}
+                          >
+                            {asI18n(job.title)}
+                          </Link>
+                        </Button>
+                      </PopoverClose>
+                    </>
+                  ) : e.url ? (
+                    m.inbox__review()
+                  ) : null}
+                  {e.url && (
+                    <Button size="inline" variant="link" asChild>
+                      <a href={e.url} target="_blank" rel="noreferrer">
+                        {e.kind === 'linkedinReply' ? m.flow__visit() : m.inbox__open()}
+                      </a>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )
+          })}
+          {!count && <p className="py-2 text-muted-foreground">{m.activity__idle()}</p>}
+          {entries.map(({ job, id, label, to, detail, state }) => {
+            const Icon = icons[state]
+            return (
+              <div key={id} className="space-y-2 py-3">
+                <div
+                  className={
+                    state === 'ready'
+                      ? 'flex items-center gap-2 rounded-md bg-score-high px-2 py-1 font-medium text-score-ink'
+                      : 'flex items-center gap-2 font-medium'
+                  }
+                >
+                  <Icon
+                    className={
+                      state === 'stalled' || state === 'blocked'
+                        ? 'size-4 text-destructive'
+                        : 'size-4'
+                    }
+                  />
+                  {asI18n(label)}
+                </div>
+                <div className="flex flex-wrap items-baseline gap-x-2">
+                  <CompanyLink jobId={job.id} />
+                  <PopoverClose asChild>
+                    <Button size="inline" variant="link" asChild>
+                      <Link to={to} search={{ jobId: job.id }}>
+                        {asI18n(job.title)}
+                      </Link>
+                    </Button>
+                  </PopoverClose>
+                </div>
+                {detail}
+              </div>
+            )
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
   )
 }

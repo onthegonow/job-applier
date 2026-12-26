@@ -4,12 +4,16 @@ A local Pikku app for finding product roles, reviewing US and EU résumé drafts
 
 [Frontend rules and agent instructions](AGENTS.md#frontend-rules)
 
+See [first-run Lead thread setup](INBOX-WORKFLOW.md#designate-the-job-applier-lead) to connect recruiting and workflow alerts. For a standalone install use `bun lead.mjs` with the server’s JOB_APPLIER_ROOT and JOB_APPLIER_API.
+
 ## Run locally
 
-Use Bun 1.4 and a current Node 24 installation. The existing private checkout contains the configured workspace. A code-only checkout needs the private inputs described in [the plan](PLAN.md) to display real jobs or résumés.
+Use Bun 1.5 or later and a current Node 24 installation. The existing private checkout contains the configured workspace. A code-only checkout needs the private inputs described in [the plan](PLAN.md) to display real jobs or résumés.
 
 ```sh
 bun install --frozen-lockfile
+# Once per installation, store a private signing key in the ignored environment file.
+(umask 077; grep -qs "^PIKKU_CONTENT_SIGNING_KEY=" .env || printf "\nPIKKU_CONTENT_SIGNING_KEY=%s\n" "$(openssl rand -base64 32)" >> .env)
 bunx --bun pikku bootstrap
 bunx --bun pikku all
 bunx --bun pikku db generate
@@ -19,13 +23,14 @@ bun run dev
 
 Open [the editor](http://127.0.0.1:7104/app). Keep the UI and backend on loopback. Vite proxies /api to the local Pikku API on port 3000. Use [Opportunity Scout](SKILL.md) for discovery. To queue a role, check **Start application** in the tracker, then ask Codex to prepare checked applications using [Job Applier](job-applier/SKILL.md).
 
-- [Local storage and optional sharing](SHEETS.md) explains the five imported grids, SQLite records and private files. Tracker combines the imported opportunities with the local archive. Click a title to resume work. Check off résumé, submission form and LinkedIn outreach in any order. Only forms with a cover letter field add a fourth required step.
-- **Job boards** displays the separate reference directory from the original template. **Columns** controls which fields are visible. Opportunities and job boards each remember their own choices. Job listing source is derived from the archive source or listing domain.
+- [Local storage and optional sharing](SHEETS.md) explains the five imported grids, SQLite records and private files. Tracker combines imported opportunities with downloaded listings. Star a LinkedIn lead to prioritize it and download its HTML through the browser. Unstar and star again to retry a failed download. **Archive** hides a row and keeps it available for deduplication. Click a title to resume work. Check off résumé, submission form and LinkedIn outreach in any order. Only forms with a cover letter field add a fourth required step.
+- **Job boards** displays the separate reference directory from the original template. **Columns** controls which fields are visible. Opportunities and job boards each remember their own choices. Job listing source is derived from the download source or listing domain.
+- Job Applier archives its background Codex threads when a turn ends, including errors and cancellations. A later action reopens the saved job thread and archives it again afterward.
 - **Save and fill out** approves the displayed answers for the current page and queues a local request. Copy that request to Codex to use the signed-in Brave tab. Final submission and sending remain manual. Document autosaves preserve edits. **Reanalyze** requests assessment of a specific revision.
 - **Role stats** groups saved opportunities by title and market, including the SF Bay Area and London area. Role and location filters apply to the entire dashboard. Pay ranges use the median of each endpoint within the same currency, market, role, pay type and level. The sample size counts postings. An ad with multiple levels only counts once in the pay disclosure rate. Weekly posting dates are estimated from entry date and age at capture, using 30 days per month. Missing ages are excluded. Interviews, offers and rejections count as responses alongside recorded replies.
-- In Résumé and Cover letter, the saved posting starts hidden. Use **Show job description** in the requirements header to see the archived posting beside the document, or open the original via the source link. **Hide job description** returns to the document.
+- In Résumé and Cover letter, the saved posting starts hidden. Use **Show job description** in the requirements header to see the downloaded posting beside the document, or open the original via the source link. **Hide job description** returns to the document.
 - Drag the grip on a requirement or focus it and use arrow keys, Home or End. Both editors share the saved order for that job. **Outline** in the cover letter editor uses the first two priorities. Save changes for the current job or edit the reusable default.
-- **Generate** runs one writer followed by one independent reviewer who edits and cites the result. The first successful run fills the job copy. Regeneration asks before starting over from the regional main résumé. Read the [drafting and review guide](PLAN.md#generating-a-résumé-or-cover-letter) for details.
+- **Generate** runs one writer followed by one independent reviewer who edits and cites the result. Résumé suggestions stay in Review changes until you accept them individually. Regenerating suggestions leaves the saved résumé untouched. A successful cover letter run fills the letter draft. Read the [drafting and review guide](PLAN.md#generating-a-résumé-or-cover-letter) for details.
 - Requirements open by default in both editors. Choose **B · Left** for a scrolling pane beside the documents or **A · Top** for the full-width table. Both editors share the browser’s saved preference. Desktop starts on the left. Windows narrower than 1024 px use the top layout. Use the far-right chevron to collapse or reopen requirements.
 - Select a requirement to see its saved highlights and assessment evidence outside the table. The posting scrolls to the matching wording and the document shows the corresponding passages. Select the same row again or press Escape to close the evidence.
 - Click the highlighter beside a requirement, select as many separate passages as needed in the document, then press Escape. Use the × beside a passage to remove it. **Reanalyze** asks Codex to check those passages first on the next run. Highlights are private annotations and stay out of exports.
@@ -38,12 +43,11 @@ Each app table uses TanStack Table for sorting, search and per-column filtering.
 
 ## Standalone build
 
-After local setup, run the following in a clean checkout. Review the plan before applying it.
+After local setup, build the app and package it with the PDF renderer. Keep the unpacked `pdf-renderer` directory beside the executable. Résumé printing uses an installed Chromium browser. Set `PRINT_CHROMIUM` to its absolute executable path if automatic detection fails.
 
 ```sh
 bun run build
-bunx --bun pikku deploy plan -p standalone
-bunx --bun pikku deploy apply -p standalone --runtime bun
+bun run package:standalone
 ```
 
 Extract `.deploy/standalone/root-dist.zip` and run the following from the extracted `root-dist` directory. CI builds for Linux. Build locally for macOS. Set `BETTER_AUTH_SECRET` to a persistent random secret of at least 32 bytes before starting.

@@ -203,7 +203,7 @@ export function Tracker() {
         header: m.forms__tableJob(),
         accessorFn: (j) => j.title,
         cell: ({ row: { original: j } }) =>
-          j.archived ? (
+          j.downloaded ? (
             <Button asChild size="cell" variant="link" className="max-w-full">
               <Link to="/app/resume" search={{ jobId: j.id }}>
                 {asI18n(j.title)}
@@ -211,7 +211,13 @@ export function Tracker() {
             </Button>
           ) : (
             <span>
-              {asI18n(j.title)} · {m.flow__noArchive()}
+              {asI18n(j.title)}
+              {' · '}
+              {j.downloadState === 'blocked'
+                ? m.flow__downloadFailed()
+                : j.downloadState
+                  ? m.flow__downloading()
+                  : m.flow__noDownload()}
             </span>
           ),
       },
@@ -232,7 +238,7 @@ export function Tracker() {
         sortingFn: 'basic',
         cell: ({
           row: {
-            original: { score },
+            original: { score, preliminary },
           },
         }) => (
           <strong
@@ -241,6 +247,7 @@ export function Tracker() {
               band(score),
             )}
           >
+            {preliminary && '~'}
             {score ?? '—'}
           </strong>
         ),
@@ -479,6 +486,7 @@ export function Tracker() {
               unpaged
               groupBy={groupBy === 'none' ? undefined : groupBy}
               firstGroup={m.flow__active()}
+              priorityWithin={{ group: 'progress', column: 'selected' }}
               selection={{
                 label: (j) => m.flow__select({ title: jobName(j) }),
                 disabled: archive.isPending,
