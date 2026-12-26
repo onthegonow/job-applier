@@ -1,29 +1,19 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow'
 import { KyselyLeaseService, KyselyWorkflowService } from '@pikku/kysely'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { sql, type Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import { assertDurableStorage } from '../../src/lib/durable-storage.js'
+import { appDatabase } from './fixtures/synthetic.js'
 
 const refused = {
   message: 'Job Applier cannot save its work, so it did not start. Your data has not been changed.',
 }
 
 async function database(t: TestContext, leaseTable: boolean) {
-  const kysely = createBunSqliteKysely<DB>({ filename: ':memory:' })
-  t.after(() => kysely.destroy())
-  if (leaseTable) {
-    const migration = readFileSync(
-      new URL('../../../../db/sqlite/0009-pikku-runtime.sql', import.meta.url),
-      'utf8',
-    )
-    const create = migration.split(';').find((part) => part.includes('create table "pikku_lease"'))
-    assert.ok(create)
-    await sql.raw(create).execute(kysely)
-  }
+  const kysely = await appDatabase(t)
+  if (!leaseTable) await sql`drop table pikku_lease`.execute(kysely)
   return kysely
 }
 

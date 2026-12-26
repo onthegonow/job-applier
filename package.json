@@ -22,6 +22,7 @@
     "dev": "bun scripts/lead.ts status && bunx --bun pikku dev",
     "tsc": "bun run --filter '*' tsc",
     "test": "bunx --bun pikku scenario run ci --spawn --flows sessionHealthScenario",
+    "test:unit": "bun --no-env-file test --parallel --preload ./packages/functions/test/lib/fixtures/unit-setup.ts --path-ignore-patterns 'scripts/mac-{app,pdf}.test.ts' ./packages/functions/test ./scripts ./apps/app/test",
     "lint": "oxlint apps packages && bun test apps/app/test/controls.test.mjs",
     "format": "oxfmt apps packages",
     "format:check": "oxfmt --check apps packages"

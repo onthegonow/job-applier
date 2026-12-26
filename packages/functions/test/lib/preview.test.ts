@@ -14,12 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import {
-  assertWholeCopy,
-  previewMarker,
-  previewMode,
-  previewRefusal,
-} from '../../src/lib/preview.js'
+import { assertWholeCopy, previewMarker, previewMode } from '../../src/lib/preview.js'
 import { holdBackgroundWork } from '../../src/lib/preview-guard.js'
 
 const refusal = 'This is a preview copy. Sending, form filling and syncing are turned off.'
@@ -44,8 +39,6 @@ async function routes(preview: string) {
     { error: string; calls: string[] }
   >
 }
-
-void test('the flag uses the exact refusal', () => assert.equal(previewRefusal, refusal))
 
 void test(
   'every outbound route refuses in preview and nothing is called',

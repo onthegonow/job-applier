@@ -6,6 +6,7 @@ import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { sql } from 'kysely'
 import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow'
+import { pikkuState } from '@pikku/core/state'
 import { pikkuServices } from '#pikku/setup'
 import {
   checkTextTask,
@@ -17,7 +18,10 @@ import { setProviderForTests } from '../../src/providers/registry.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { database } from './assistant-server.test.js'
 import { fakeProvider, type FakeReply } from './fake-provider.js'
-import { host, logger } from './workflow-host.test.js'
+import { localApp, until } from '../lib/fixtures/local-app.js'
+
+const quiet = () => {}
+const logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet }
 
 function folder(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'job-applier-workflow-'))
@@ -112,6 +116,14 @@ void test('Pikku repeats an interrupted start under the same key, and no other f
 
 void test('a task nobody answers ends the run as a timeout and is withdrawn', async (t) => {
   const { db, workflows, run } = await inProcess(t)
+  // The wait is long. Two and a half minutes of it are enough to see it end.
+  const { nodes } = pikkuState(null, 'workflows', 'meta').checkText
+  const wait = Object.values(nodes!).find((node) => 'timeoutExpr' in node) as {
+    timeoutExpr: unknown
+  }
+  assert.equal(wait.timeoutExpr, '12h')
+  wait.timeoutExpr = '150s'
+  t.after(() => (wait.timeoutExpr = '12h'))
   // The service resumes a run after its pause by itself.
   await run('claude').catch(() => {})
   while ((await workflows.getRun('run'))?.status === 'running') await sleep(5)
@@ -171,48 +183,37 @@ void test('a task is withdrawn when its run was cancelled, failed or deleted', a
   assert.equal(await queue.claim('deleted', 'worker'), null)
 })
 
-void test(
-  'a run survives a killed host while it waits, and offers its task once',
-  { timeout: 90_000 },
-  async (t) => {
-    const file = join(folder(t), 'app.db')
-    const db = await database(file)
-    await sql`PRAGMA busy_timeout = 5000`.execute(db)
-    const first = await host(file, 'claude')
-    const runId = first.line
-    const waiting = () =>
-      db
-        .selectFrom('workflowStep')
-        .selectAll()
-        .where('workflowRunId', '=', runId)
-        .where('status', '=', 'scheduled')
-        .executeTakeFirst()
-    while (!(await waiting())) await sleep(20)
-    await first.kill()
+void test('a run survives a killed app while it waits, and offers its task once', async (t) => {
+  const app = await localApp(t)
+  await app.start('30s')
+  const { runId } = await app.rpc().startWorkflow('checkText', { provider: 'claude' })
+  const steps = app.db.selectFrom('workflowStep').where('workflowRunId', '=', runId)
+  await until('the wait', () =>
+    steps.select('status').where('status', '=', 'scheduled').executeTakeFirst(),
+  )
+  await app.kill()
 
-    const queue = taskQueue(db)
-    const second = await host(file)
-    t.after(async () => {
-      await second.kill()
-      await db.destroy()
-    })
-    const [{ taskId }] = await queue.waiting()
-    const claim = await queue.claim(taskId, 'worker')
-    assert.equal((await queue.submit(taskId, claim!.claimToken, '{"sum":42}')).result, 'accepted')
+  // The restarted app takes the pause up again, and the task is still the same one.
+  const queue = taskQueue(app.db)
+  await app.start('30s')
+  const [{ taskId }, ...more] = await queue.waiting()
+  assert.deepEqual(more, [])
+  const claim = await queue.claim(taskId, 'worker')
+  assert.equal((await queue.submit(taskId, claim!.claimToken, '{"sum":42}')).result, 'accepted')
+  // Half a minute later the pause ends.
+  await app.kill()
+  await sql`update workflow_step set created_at='2026-01-01T00:00:00.000Z',
+    updated_at='2026-01-01T00:00:00.000Z' where status='scheduled'`.execute(app.db)
+  await app.start('30s')
 
-    const run = () =>
-      db
-        .selectFrom('workflowRuns')
-        .selectAll()
-        .where('workflowRunId', '=', runId)
-        .executeTakeFirstOrThrow()
-    // The pause keeps its deadline through the restart, so this takes up to half a minute.
-    while ((await run()).status === 'running') await sleep(100)
-    assert.equal((await run()).status, 'completed')
-    const tasks = await db.selectFrom('jobApplierAssistantTasks').selectAll().execute()
-    assert.deepEqual(
-      tasks.map((task) => [task.state, task.claims, task.prompt, task.answer]),
-      [['answered', 1, null, null]],
-    )
-  },
-)
+  const run = await until('the end', async () => {
+    const found = await app.runs.getRun(runId)
+    return found?.status !== 'running' && found
+  })
+  assert.equal(run.status, 'completed')
+  const tasks = await app.db.selectFrom('jobApplierAssistantTasks').selectAll().execute()
+  assert.deepEqual(
+    tasks.map((task) => [task.state, task.claims, task.prompt, task.answer]),
+    [['answered', 1, null, null]],
+  )
+})

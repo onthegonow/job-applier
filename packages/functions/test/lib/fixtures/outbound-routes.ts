@@ -9,7 +9,7 @@ import https from 'node:https'
 import net from 'node:net'
 import tls from 'node:tls'
 import workers from 'node:worker_threads'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -117,5 +117,6 @@ for (const [name, run] of Object.entries(routes)) {
   }
   results[name] = { error, calls: [...calls] }
 }
+rmSync(root, { recursive: true, force: true })
 process.stdout.write('RESULT' + JSON.stringify(results) + '\n')
 process.exit(0)

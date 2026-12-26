@@ -93,7 +93,7 @@ void test(
     await sql`update job_applier_applications set data_json=json_set(data_json,
     '$.applied','2026-01-01','$.status','Applied') where job_id='43'`.execute(db)
     const ticket = await approvedFill(db, localSheetStore(db, undefined, paths), paths)
-      // The schedule leaves a new request to the page that made it for 15 seconds.
+    // The schedule leaves a new request to the page that made it for 15 seconds.
     const due = () => db.updateTable('jobApplierCodexRuns').set({ updatedAt: 1 }).execute()
     const effects = () => ['sends', 'fields', 'writes'].map((name) => app.log(name + '.log').length)
     const state = async () => {

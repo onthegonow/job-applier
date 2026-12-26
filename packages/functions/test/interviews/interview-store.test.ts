@@ -1,14 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { ConsoleLogger } from '@pikku/core/services'
 import { LocalContent } from '@pikku/core/services/local-content'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
-import { sql } from 'kysely'
-import type { DB } from '#job-db/schema.gen.js'
 import {
   importTranscript,
   importTranscriptFile,
@@ -17,21 +14,13 @@ import {
   transcriptUpload,
 } from '../../src/interviews/interview-store.js'
 import { parseTranscriptText } from '../../src/interviews/transcript-text.js'
+import { freshDatabase } from '../lib/fixtures/synthetic.js'
 
 const clean = readFileSync(new URL('./fixtures/clean.txt', import.meta.url), 'utf8')
 const transcript = (patch = {}) => ({ ...parseTranscriptText('Screen.txt', clean), ...patch })
 
 async function setup(t: { after: (fn: () => unknown) => void }) {
-  const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
-  const folder = new URL('../../../../db/sqlite/', import.meta.url)
-  for (const file of readdirSync(folder)
-    .sort()
-    .filter((f) => f >= '0011'))
-    for (const statement of readFileSync(new URL(file, folder), 'utf8')
-      .replace(/^--.*$/gm, '')
-      .split(';')
-      .filter((p) => p.trim()))
-      await sql.raw(statement).execute(db)
+  const db = await freshDatabase()
   const root = mkdtempSync(join(tmpdir(), 'interviews-'))
   const content = new LocalContent(
     { localFileUploadPath: root, uploadUrlPrefix: '/upload', assetUrlPrefix: '/content' },

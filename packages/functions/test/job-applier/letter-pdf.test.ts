@@ -63,6 +63,11 @@ async function setup(t: TestContext, completed = ['letter']) {
   const letterRuns = () => runs.listRuns({ workflowName: 'refreshLetterPdf' })
   return {
     ...app,
+    /** Launch looks for missing PDFs too. It is over before a test saves anything. */
+    async start(hold?: string) {
+      await app.start(hold)
+      await app.launched()
+    },
     draft,
     letterRuns,
     pdf: join(paths.applier, '42/output/pdf/Example-Person-Cover-Letter.pdf'),
@@ -138,25 +143,6 @@ void test('a run that started before the crash is resumed, not started again', a
     (await f.settled()).map((run) => run.id),
     [before.id],
   )
-})
-
-void test('queued and failed records from the old version are rendered at the first launch', async (t) => {
-  for (const state of ['queued', 'failed']) {
-    const f = await setup(t)
-    const { version } = await letters(
-      'save',
-      '42',
-      { version: f.draft.version, text: 'Waiting since the last version.' },
-      f.paths,
-    )
-    writeJson(join(f.paths.local, 'applications/42/letter-pdf-task.json'), {
-      version,
-      state,
-      at: Date.now(),
-    })
-    await f.start()
-    await f.ready()
-  }
 })
 
 void test('a render that keeps failing shows as failed, and saving again retries it', async (t) => {

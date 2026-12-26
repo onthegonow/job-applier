@@ -1,37 +1,19 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { KyselyLeaseService, KyselyWorkflowRunService, KyselyWorkflowService } from '@pikku/kysely'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
-import { sql } from 'kysely'
-import type { DB } from '#job-db/schema.gen.js'
 import { pikkuServices } from '#pikku/setup'
 import '../../.pikku/pikku-bootstrap.gen.js'
 import { nextRun } from '../../src/lib/start-once.js'
+import { appDatabase } from './fixtures/synthetic.js'
 
 type Services = Parameters<typeof nextRun>[0]
 type Again = Parameters<typeof nextRun>[1]['again']
 const key = 'synthetic:one'
 
-// The app's own migrations and Pikku's SQLite store in a temporary file, with the compiled
+// The app's own database and Pikku's SQLite store, with the compiled
 // `dispatchCodex` workflow. Only the functions its steps call are stand-ins.
 async function setup(t: TestContext) {
-  const folder = mkdtempSync(join(tmpdir(), 'start-once-'))
-  const kysely = createBunSqliteKysely<DB>({ filename: join(folder, 'test.db') })
-  t.after(async () => {
-    await kysely.destroy()
-    rmSync(folder, { recursive: true, force: true })
-  })
-  const migrations = new URL('../../../../db/sqlite/', import.meta.url)
-  for (const file of readdirSync(migrations)
-    .filter((name) => name.endsWith('.sql'))
-    .sort()) {
-    const migration = readFileSync(new URL(file, migrations), 'utf8').replace(/--.*$/gm, '')
-    for (const statement of migration.split(';').filter((part) => part.trim()))
-      await sql.raw(statement).execute(kysely)
-  }
+  const kysely = await appDatabase(t)
   const pikkuKysely = kysely as unknown as ConstructorParameters<typeof KyselyLeaseService>[0]
   const store = new KyselyWorkflowService(pikkuKysely, {
     leaseService: new KyselyLeaseService(pikkuKysely),

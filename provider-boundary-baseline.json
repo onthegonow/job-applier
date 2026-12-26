@@ -9,7 +9,6 @@
   "packages/functions/src/functions/editor/assessment.function.ts": 6,
   "packages/functions/src/functions/editor/tracker.function.ts": 2,
   "packages/functions/src/functions/workflow/codex.function.ts": 11,
-  "packages/functions/src/functions/workflow/sheet-sync.function.ts": 1,
   "packages/functions/src/job-applier/activity.ts": 2,
   "packages/functions/src/job-applier/codex-actions.ts": 10,
   "packages/functions/src/job-applier/codex-client.ts": 10,

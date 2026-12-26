@@ -18,6 +18,11 @@ async function setup(t: TestContext) {
   const server = await assistantServer()
   mkdirSync(join(server.root, 'local/lead'), { recursive: true })
   writeFileSync(join(server.root, 'local/lead/binding.json'), JSON.stringify({ thread }))
+  const quick = join(server.root, 'quick.mjs')
+  writeFileSync(
+    quick,
+    'const wait = setTimeout; globalThis.setTimeout = (run, ms) => wait(run, ms / 10)',
+  )
   const children: ReturnType<typeof spawn>[] = []
   t.after(async () => {
     children.forEach((child) => child.kill())
@@ -31,6 +36,8 @@ async function setup(t: TestContext) {
         PATH: process.env.PATH,
         CLAUDE_PLUGIN_ROOT: folder,
         CLAUDE_PLUGIN_OPTION_DATA_FOLDER: server.root,
+        // The waiter's own pauses pass ten times faster. Its clock and requests do not.
+        BUN_OPTIONS: '--preload ' + quick,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -158,7 +165,7 @@ void test(
     const { hook, queue, stop, start, waits } = await setup(t)
     await stop()
     const waiter = hook()
-    await sleep(1500)
+    await sleep(300)
     assert.equal(waiter.state.running, true)
     await start()
     await queue.offer(task('one'))
@@ -178,10 +185,10 @@ void test(
     cpSync(plugin, copy, { recursive: true })
     const file = join(copy, 'hooks/hooks.json')
     const timeout = hookOf('Stop').timeout
-    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '62'))
+    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '61'))
     const started = Date.now()
     assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })
-    assert.ok(Date.now() - started >= 1500)
+    assert.ok(Date.now() - started >= 750)
     await stop()
     assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })
   },

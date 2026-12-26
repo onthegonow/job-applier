@@ -10,10 +10,9 @@ import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
 import { researchWebsite, publicPage } from '../../src/job-applier/company-research.js'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { sql, type Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
@@ -40,6 +39,7 @@ import {
   browserWork,
   coverStatus,
 } from '../../src/job-applier/tracker.js'
+import { freshDatabase } from '../lib/fixtures/synthetic.js'
 
 // The workflow's steps in order, without its host. recover.test.ts runs the real one.
 async function executeCodex(
@@ -63,32 +63,7 @@ async function executeCodex(
 }
 
 async function setup() {
-  const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
-  for (const file of [
-    '0011-job-applier-catalog-sync.sql',
-    '0012-job-applier-sync-queue.sql',
-    '0013-job-applier-tracker.sql',
-    '0014-job-applier-companies.sql',
-    '0015-company-summary.sql',
-    '0016-job-listing-details.sql',
-    '0017-job-record.sql',
-    '0018-resume-evidence.sql',
-    '0019-codex-runs.sql',
-    '0020-narrative-links.sql',
-    '0021-fill-progress.sql',
-    '0022-submissions.sql',
-    '0023-inbox.sql',
-    '0024-mail.sql',
-    '0027-request-run.sql',
-    '0028-outreach.sql',
-  ]) {
-    const migration = readFileSync(
-      new URL('../../../../db/sqlite/' + file, import.meta.url),
-      'utf8',
-    )
-    for (const statement of migration.split(';').filter((p) => p.trim()))
-      await sql.raw(statement).execute(db)
-  }
+  const db = await freshDatabase()
   const paths = jobApplierPaths(mkdtempSync(join(tmpdir(), 'tracker-test-')))
   const store = localSheetStore(db, undefined, paths)
   const job = {

@@ -11,7 +11,7 @@ import { fetch as route } from '@pikku/core/http'
 import { rpcService } from '@pikku/core/rpc'
 import { runScheduledTask } from '@pikku/core/scheduler'
 import { InMemoryQueueService } from '@pikku/core/services/in-memory-queue'
-import { pikkuState, setSingletonServices } from '@pikku/core/state'
+import { getSingletonServices, pikkuState, setSingletonServices } from '@pikku/core/state'
 import { KyselyLeaseService, KyselyWorkflowRunService, KyselyWorkflowService } from '@pikku/kysely'
 import { InMemorySchedulerService } from '@pikku/schedule'
 import { sql } from 'kysely'
@@ -39,13 +39,20 @@ class QuickQueue extends InMemoryQueueService {
   }
 }
 class QuickScheduler extends InMemorySchedulerService {
-  slept: string[] = []
+  launch: Promise<unknown>[] = []
   /** Pauses this long stay as they are, for a test about a waiting run. */
   held?: string
   override async scheduleRPC(
     ...[delay, ...rest]: Parameters<InMemorySchedulerService['scheduleRPC']>
   ) {
-    this.slept.push(String(delay))
+    if (delay === 1) {
+      // What the app asks for at launch. It runs the same way, where a test can wait for it.
+      const services = getSingletonServices()
+      const rpc = rpcService.getContextRPCService(services as never, {})
+      const failed = (error: unknown) => services.logger.error(String(error))
+      this.launch.push(rpc.rpcWithWire(rest[0], rest[1], {}).catch(failed))
+      return 'launch'
+    }
     return super.scheduleRPC(delay === this.held ? delay : 1, ...rest)
   }
   override async start() {}
@@ -97,7 +104,8 @@ export async function localApp(
   const settings = {
     JOB_APPLIER_ROOT: root,
     FRONTEND_URL: origin,
-    ...(assistant && { JOB_APPLIER_CODEX_BIN: binary }),
+    // Without a stand-in this names no file, so no installed assistant can start.
+    JOB_APPLIER_CODEX_BIN: binary,
     ...env,
   }
   const before = Object.keys(settings).map((name) => [name, process.env[name]] as const)
@@ -208,9 +216,8 @@ export async function localApp(
       await lifecycle.afterStart?.(app.services as never)
       await app.workflowService.recoverWorkflows({ startup: true })
     },
-    /** Pikku's own repair pass, which the packaged server runs every 30 seconds. */
-    recover: () =>
-      app!.workflowService.recoverWorkflows({ stalledAfterMs: 0, undispatchedAfterMs: 0 }),
+    /** The checks the app makes at launch have finished. */
+    launched: () => Promise.all(app!.schedulerService.launch),
     /** Runs one of the app's schedules now. */
     schedule: (name: string) => runScheduledTask({ name }),
     /** Kills the app just before or after the named function does its work. */

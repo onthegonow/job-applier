@@ -1,5 +1,13 @@
 // A made-up checkout with work that must never run from a copy.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -68,38 +76,59 @@ export function syntheticFiles(root: string) {
   })
 }
 
-const migrated = new Map<string, Promise<Buffer>>()
-async function runMigrations(folder: string) {
-  const work = mkdtempSync(join(tmpdir(), 'job-applier-migrated-'))
+let folder: string | undefined
+/** A name for a file that is removed when this test process ends. */
+export function scratchFile(name = '') {
+  if (!folder) {
+    const made = mkdtempSync(join(tmpdir(), 'job-applier-database-'))
+    process.on('exit', () => rmSync(made, { recursive: true, force: true }))
+    folder = made
+  }
+  return join(folder, crypto.randomUUID() + name)
+}
+/** The app's migrations up to, but not including, the named one. */
+export function migrationsBefore(name: string) {
+  const older = scratchFile()
+  mkdirSync(older)
+  for (const file of readdirSync(migrations))
+    if (file < name) copyFileSync(join(migrations, file), join(older, file))
+  return older
+}
+/** Runs Pikku's own migrator, as a launch does. */
+export async function applyMigrations(file: string, from = migrations) {
+  const db = (await loadSqliteRuntime()).open(file)
   try {
-    const file = join(work, 'pikku.db')
-    const db = (await loadSqliteRuntime()).open(file)
-    await migrate(new SqliteMigrationExecutor(db), folder)
-    db.close()
-    return readFileSync(file)
+    await migrate(new SqliteMigrationExecutor(db), from)
   } finally {
-    rmSync(work, { recursive: true, force: true })
+    db.close()
   }
 }
-/** Writes an empty database with every migration. Pikku's migrator runs once per test process. */
-export async function migratedFile(file: string, folder = migrations) {
-  if (!migrated.has(folder)) migrated.set(folder, runMigrations(folder))
+const migrated = new Map<string, Promise<Buffer>>()
+/** Writes an empty database with every migration. They run once per test process. */
+export async function migratedFile(file: string, from = migrations) {
+  if (!migrated.has(from)) {
+    const first = scratchFile('.db')
+    migrated.set(
+      from,
+      applyMigrations(first, from).then(() => readFileSync(first)),
+    )
+  }
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, await migrated.get(folder)!)
+  writeFileSync(file, await migrated.get(from)!)
 }
 
-/** An empty app database for one test. `t.after` closes it and removes its folder. */
-export async function appDatabase(t: { after(done: () => Promise<void>): void }) {
-  const folder = mkdtempSync(join(tmpdir(), 'job-applier-database-'))
-  const file = join(folder, 'pikku.db')
+/** An empty app database. The caller closes it. */
+export async function freshDatabase(file = scratchFile('.db')) {
   await migratedFile(file)
   const db = openDatabase(file)
-  t.after(async () => {
-    await db.destroy()
-    rmSync(folder, { recursive: true, force: true })
-  })
   // Nothing here outlives its test, so it need not reach the disk.
   await sql`pragma synchronous=off`.execute(db)
+  return db
+}
+/** An empty app database for one test. */
+export async function appDatabase(t: { after(done: () => Promise<void>): void }) {
+  const db = await freshDatabase()
+  t.after(() => db.destroy())
   return db
 }
 /** Opens a database as the app does. */
