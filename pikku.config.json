@@ -100,7 +100,14 @@
         "healthPath": "/"
       },
       "serves": "visitor",
-      "virtualUsers": ["visitor"]
+      "virtualUsers": ["visitor"],
+      "native": {
+        "identifier": "tech.benpollack.jobapplier",
+        "productName": "Job Applier",
+        "platforms": ["desktop"],
+        "plugins": [],
+        "bundleServer": true
+      }
     }
   },
   "backends": {

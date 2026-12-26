@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "version": "../../../package.json",
+  "identifier": "tech.benpollack.job-applier",
+  "mainBinaryName": "job-applier",
+  "build": {
+    "devUrl": null
+  },
+  "app": {
+    "security": {
+      "capabilities": ["window"]
+    }
+  },
+  "bundle": {
+    "resources": {
+      "../../../db/sqlite/": "db/sqlite/"
+    }
+  }
+}
