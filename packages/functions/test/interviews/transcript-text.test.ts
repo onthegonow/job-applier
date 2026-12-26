@@ -238,3 +238,14 @@ void test('joining never puts unattributed words after a name', () => {
     7500,
   )
 })
+
+void test('a speaker line keeps its speaker when the first words under it have a colon', () => {
+  const text = 'Robin Vale  00:00:01\nHere is the thing: we shipped it.\nThen we measured it.'
+  assert.deepEqual(rows('s.txt', text), [
+    ['Robin Vale', 1, 'Here is the thing: we shipped it. Then we measured it.'],
+  ])
+})
+
+void test('unclosed tags do not stall the parser', () => {
+  quickly('tags.vtt', `WEBVTT\n\n00:01.000 --> 00:02.000\n${'<i '.repeat(66_667)}`)
+})

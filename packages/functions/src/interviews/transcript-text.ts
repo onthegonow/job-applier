@@ -98,7 +98,7 @@ function plainTurns(text: string): Turn[] {
       // Not a speaker after all, so the whole line is what was said.
       const said = line.name ? line.raw.trim().replace(leadingTime, '$4') : line.text
       // An unknown label may be somebody else, so it never continues the person before it.
-      const other = line.label && current?.speaker
+      const other = line.label && current?.speaker && current.text
       if (current && !other && line.at === null && (!current.text || (current.speaker && !gap)))
         current.text = current.text ? current.text + ' ' + said : said
       else turns.push({ speaker: null, at: line.at, text: said, raw: line.raw.trim() })
@@ -113,7 +113,7 @@ function plainTurns(text: string): Turn[] {
 
 const unmarked = (text: string) =>
   text
-    .replace(/<\/?(?:v|c|i|b|u|ruby|rt|lang|font)\b[^>]*>|<\d[\d:.]*>/g, '')
+    .replace(/<\/?(?:v|c|i|b|u|ruby|rt|lang|font)\b[^<>]*>|<\d[\d:.]*>/g, '')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&nbsp;/g, ' ')
