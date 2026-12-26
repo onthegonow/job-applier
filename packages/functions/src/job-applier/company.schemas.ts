@@ -27,6 +27,7 @@ export const CompanyProfile = CompanyFacts.extend({
 export const ResearchTicket = CompanyInput.extend({ idempotencyKey: CompanyId })
 export const CompanyReading = ResearchTicket.extend({ facts: CompanyFacts, available: z.boolean() })
 export const CompanyResult = z.object({ saved: z.boolean() })
+export const ResearchStarted = z.object({ started: z.boolean() })
 export const IndexInput = z.object({})
 export const IndexResult = z.object({ pending: z.array(ResearchTicket) })
 export const ReconcileResult = z.object({ processed: z.number() })

@@ -21,7 +21,7 @@ import {
 } from '../../src/job-applier/applications.js'
 import {
   letterInputs,
-  claimLetterPdf,
+  missingLetterPdf,
   letterPdfStatus,
   syncLetterPdf,
   letters,
@@ -327,11 +327,7 @@ void test('completed letter PDF follows only the latest saved revision, even aft
   const empty = await letters('open', '42', { region: 'EU' }, paths)
   assert.equal(letterPdfStatus('42', paths), 'empty')
   const first = await edit(empty.version, 'My first draft.')
-  const tickets = await Promise.all([
-    claimLetterPdf('42', false, paths),
-    claimLetterPdf('42', false, paths),
-  ])
-  assert.deepEqual(tickets.filter(Boolean), [{ id: '42', version: first.version }])
+  assert.deepEqual(missingLetterPdf('42', paths), { id: '42', version: first.version })
   assert.equal(await sync(first.version, async () => false), 'skipped')
   assert.equal(letterPdfStatus('42', paths), 'pending')
   assert.equal(await sync(first.version), 'ready')
@@ -360,6 +356,7 @@ void test('completed letter PDF follows only the latest saved revision, even aft
   assert.equal(letterPdfStatus('42', paths), 'pending')
   assert.equal(await sync(second.version), 'ready')
   assert.equal(letterPdfStatus('42', paths), 'ready')
+  assert.equal(missingLetterPdf('42', paths), undefined)
   const cleared = await edit(second.version, '')
   assert.equal(await sync(cleared.version), 'skipped')
   assert.equal(existsSync(record.pdf), false)

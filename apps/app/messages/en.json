@@ -352,7 +352,7 @@
   "flow__notNeeded": "Not requested",
   "flow__pdf_ready": "PDF in sync",
   "flow__pdf_pending": "Updating PDF…",
-  "flow__pdf_failed": "PDF failed · retrying",
+  "flow__pdf_failed": "PDF failed · save the letter to retry",
   "flow__pdf_empty": "Letter empty",
   "flow__wait": "Not detected",
   "codex__open": "Open Codex thread",

@@ -6,7 +6,7 @@ import '../../.pikku/pikku-bootstrap.gen.js'
 
 // Pikku runs the graphs compiled from the real workflows. Only the functions their steps call are
 // stand-ins.
-async function setup(t: TestContext, lookupFails: boolean) {
+async function setup(t: TestContext, startFails: boolean) {
   const workflows = new InMemoryWorkflowService()
   const quiet = () => {}
   await pikkuServices(async () => ({}))(
@@ -22,14 +22,13 @@ async function setup(t: TestContext, lookupFails: boolean) {
     indexApplicationRecords: {
       pending: [{ companyId: 'a'.repeat(64), idempotencyKey: 'b'.repeat(64) }],
     },
-    readCompanyWebsite: {},
-    saveCompanyResearch: { saved: true },
+    startCompanyResearch: { started: true },
     planDiscoveryTracker: { writes: 2, sorts: 1 },
   }
   const rpc = {
     rpcWithWire: async (name: string) => {
       called.push(name)
-      if (lookupFails && name === 'readCompanyWebsite') throw new Error('Employer lookup failed')
+      if (startFails && name === 'startCompanyResearch') throw new Error('Lookup did not start')
       return results[name]
     },
   }
@@ -46,17 +45,17 @@ async function setup(t: TestContext, lookupFails: boolean) {
   return { workflows, called, results, start }
 }
 
-void test('a failed employer lookup fails the discovery run but not its tracker proposal', async (t) => {
+void test('a lookup that cannot start fails the discovery run but not its tracker proposal', async (t) => {
   const { workflows, called, start } = await setup(t, true)
-  await assert.rejects(start('failed-lookup', ['42']), /Employer lookup failed/)
-  const history = await workflows.getRunHistory('failed-lookup')
+  await assert.rejects(start('failed-start', ['42']), /Lookup did not start/)
+  const history = await workflows.getRunHistory('failed-start')
   const step = (name: string) => history.find((entry) => entry.stepName === name)
   assert.equal(step('Prepare tracker proposal')?.status, 'succeeded')
   assert.deepEqual(step('Prepare tracker proposal')?.result, { writes: 2, sorts: 1 })
   assert.equal(step('Link archived jobs to companies')?.status, 'failed')
-  assert.equal((await workflows.getRun('failed-lookup'))?.status, 'failed')
-  // The lookup still gets its own two retries.
-  assert.equal(called.filter((name) => name === 'readCompanyWebsite').length, 3)
+  assert.equal((await workflows.getRun('failed-start'))?.status, 'failed')
+  // Starting it is tried again twice.
+  assert.equal(called.filter((name) => name === 'startCompanyResearch').length, 3)
 })
 
 void test('the discovery result says whether a tracker proposal was made', async (t) => {

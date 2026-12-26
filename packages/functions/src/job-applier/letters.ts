@@ -436,44 +436,17 @@ function currentPdf(id: string, draft: Snapshot, paths: JobApplierPaths) {
   }
 }
 
-function pdfTask(folder: string) {
-  return join(folder, 'letter-pdf-task.json')
-}
-function taskState(draft: Snapshot) {
-  const task = readJson<{ version: string; state: 'failed' | 'queued'; at: number } | null>(
-    pdfTask(draft.folder),
-    null,
-  )
-  if (
-    task?.version === draft.version &&
-    Date.now() - task.at < (task.state === 'failed' ? 300000 : 20000)
-  )
-    return task.state
-}
-
+// Whether the saved revision has its PDF. Pikku's runs know whether one is being made or failed.
 export function letterPdfStatus(id: string, paths = jobApplierPaths()) {
   const draft = readDraft(id, paths)
   if (!draft.current?.text.trim()) return 'empty'
-  if (currentPdf(id, draft, paths)) return 'ready'
-  return taskState(draft) === 'failed' ? 'failed' : 'pending'
+  return currentPdf(id, draft, paths) ? 'ready' : 'pending'
 }
 
-// A short lease coalesces overlapping recovery scans. Explicit changes can
-// immediately retry a checked revision even if a previous attempt failed.
-export function claimLetterPdf(id: string, explicit: boolean, paths = jobApplierPaths()) {
-  const folder = applicationFolder(id, paths)
-  return lockedApplication(folder, () => {
-    const draft = readDraft(id, paths)
-    if (
-      !draft.current?.text.trim() ||
-      currentPdf(id, draft, paths) ||
-      (!explicit && taskState(draft))
-    )
-      return
-    const { version } = draft
-    writeJson(pdfTask(folder), { version, state: 'queued', at: Date.now() })
-    return { id, version }
-  })
+export function missingLetterPdf(id: string, paths = jobApplierPaths()) {
+  const draft = readDraft(id, paths)
+  if (!draft.current?.text.trim() || currentPdf(id, draft, paths)) return
+  return { id, version: draft.version }
 }
 
 // Local rendering never approves a changed source for submission. The original
@@ -488,19 +461,13 @@ export async function syncLetterPdf(
   const { current, folder } = draft
   if (!current?.text.trim() || draft.version !== version || !(await enabled())) return 'skipped'
   if (currentPdf(id, draft, paths)) return 'ready'
-  try {
-    const data = await render(current, false)
-    return await lockedApplication(folder, async () => {
-      const latest = readDraft(id, paths)
-      if (latest.version !== version || !(await enabled())) return 'skipped' as const
-      if (!currentPdf(id, latest, paths)) publish(id, current, version, data, paths)
-      return 'ready' as const
-    })
-  } catch (error) {
-    if (readDraft(id, paths).version === version)
-      writeJson(pdfTask(folder), { version, state: 'failed', at: Date.now() })
-    throw error
-  }
+  const data = await render(current, false)
+  return lockedApplication(folder, async () => {
+    const latest = readDraft(id, paths)
+    if (latest.version !== version || !(await enabled())) return 'skipped' as const
+    if (!currentPdf(id, latest, paths)) publish(id, current, version, data, paths)
+    return 'ready' as const
+  })
 }
 
 export async function adoptLetter(
