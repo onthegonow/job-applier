@@ -6,6 +6,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use tauri::{AppHandle, Manager};
 
 /// The only settings a launch may change.
 pub const KEYS: [&str; 5] = [
@@ -24,6 +25,38 @@ pub struct Settings {
     pub root: PathBuf,
     pub preview: Option<String>,
     pub port: Option<u16>,
+}
+
+pub fn environment() -> HashMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
+/// Named after the app, so the UpdateTest build never reads the real one's.
+pub fn launch_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let folder = app.path().data_dir().map_err(|error| error.to_string())?;
+    Ok(folder.join(&app.package_info().name).join("launch.json"))
+}
+
+/// The data folder and the database, as the server gets them.
+pub fn places(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    let default_dir = app.path().app_data_dir().map_err(|error| error.to_string())?;
+    let settings = resolve(&environment(), &launch_file(app)?, &default_dir)?;
+    Ok((settings.data_dir, settings.database_file))
+}
+
+/// Whether this is a preview, from the same source as `resolve`. It also answers
+/// when the other settings are wrong, and a file it cannot read counts as one.
+pub fn preview(env: &HashMap<String, String>, launch_file: &Path) -> bool {
+    let set = |key: &str| env.get(key).is_some_and(|value| !value.is_empty());
+    if KEYS.iter().any(|key| set(key)) {
+        return set("JOB_APPLIER_PREVIEW");
+    }
+    match std::fs::read_to_string(launch_file) {
+        Ok(text) => text.contains("JOB_APPLIER_PREVIEW"),
+        Err(error) => error.kind() != ErrorKind::NotFound || launch_file.is_symlink(),
+    }
 }
 
 /// The environment, or `launch.json` when the environment names none of `KEYS`,
@@ -290,6 +323,28 @@ mod tests {
         .unwrap();
         assert_eq!(found.port, Some(4567));
         assert_eq!(found.preview, None);
+    }
+
+    #[test]
+    fn a_preview_is_known_even_when_the_app_cannot_start() {
+        let dir = Folder::new("preview");
+        let none = dir.0.join("none");
+        assert!(!preview(&env(&[]), &none));
+        assert!(!preview(&env(&[("JOB_APPLIER_PREVIEW", "")]), &none));
+        assert!(preview(&env(&[("JOB_APPLIER_PREVIEW", "1")]), &none));
+        for body in [
+            r#"{"JOB_APPLIER_PREVIEW":"1"}"#,
+            r#"{"JOB_APPLIER_PREVIEW":"1","PIKKU_DATA_DIR":"/gone"}"#,
+            r#"{"JOB_APPLIER_PREVIEW":"1" damaged"#,
+        ] {
+            assert!(preview(&env(&[]), &dir.launch(body)), "{body}");
+        }
+        assert!(!preview(&env(&[]), &dir.launch(r#"{"JOB_APPLIER_PORT":4567}"#)));
+        // The environment replaces the whole file, here as in `resolve`.
+        let file = dir.launch(r#"{"JOB_APPLIER_PREVIEW":"1"}"#);
+        assert!(!preview(&env(&[("JOB_APPLIER_PORT", "4567")]), &file));
+        // A file that is there and cannot be read may say anything.
+        assert!(preview(&env(&[]), &dir.0));
     }
 
     #[test]

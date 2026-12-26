@@ -1,21 +1,54 @@
-//! The one app window: the tracker, or a plain message when it cannot start.
+//! The one app window: the tracker, or the bundled page when there is no server.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tauri::webview::{DownloadEvent, NewWindowResponse};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_shell::process::CommandChild;
 
-pub enum Page {
-    Starting,
-    Ready(Url),
-    Failed(String),
+use crate::{server, update};
+
+#[derive(Clone)]
+pub struct Failed {
+    /// Safe to put in a bug report. The message is not: it can hold a path.
+    code: &'static str,
+    message: String,
 }
 
+impl Failed {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Failed { code, message: message.into() }
+    }
+}
+
+impl From<String> for Failed {
+    fn from(message: String) -> Self {
+        Failed::new("START_FAILED", message)
+    }
+}
+
+#[derive(Default)]
+enum Page {
+    #[default]
+    Starting,
+    Ready(Url),
+    Failed(Failed),
+    /// The server is making way for an update.
+    Updating,
+}
+
+/// The page as others may see it.
+pub enum Now {
+    Starting,
+    Ready(Url),
+    Failed,
+    Updating,
+}
+
+#[derive(Default)]
 pub struct Shell {
-    pub page: Mutex<Page>,
-    pub child: Mutex<Option<CommandChild>>,
+    page: Mutex<Page>,
+    pub server: Mutex<server::Slot>,
 }
 
 /// Added to the window before the page's own scripts.
@@ -31,7 +64,7 @@ enum Route {
 }
 
 /// The window shows the server's own pages, at its exact origin, and nothing
-/// else from the network. Without a server it shows the bundled message page.
+/// else from the network. Without a server it shows the bundled page.
 /// WebKit asks this about frames and new-window links too.
 fn route(url: &Url, server: Option<&Url>) -> Route {
     let own = match url.scheme() {
@@ -46,31 +79,97 @@ fn route(url: &Url, server: Option<&Url>) -> Route {
     }
 }
 
-fn browse(url: &Url) {
+pub fn browse(url: &Url) {
     let _ = std::process::Command::new("/usr/bin/open")
         .arg(url.as_str())
         .spawn();
 }
 
-pub fn ready(app: &AppHandle, url: Url) {
-    {
-        let mut page = app.state::<Shell>().inner().page.lock().unwrap();
-        if !matches!(*page, Page::Starting) {
-            return;
-        }
-        *page = Page::Ready(url);
+fn page(app: &AppHandle) -> std::sync::MutexGuard<'_, Page> {
+    app.state::<Shell>().inner().page.lock().unwrap()
+}
+
+pub fn now(app: &AppHandle) -> Now {
+    match &*page(app) {
+        Page::Starting => Now::Starting,
+        Page::Ready(url) => Now::Ready(url.clone()),
+        Page::Failed(_) => Now::Failed,
+        Page::Updating => Now::Updating,
     }
+}
+
+/// For the bundled page: which state it is in, and why the server did not start.
+pub fn described(app: &AppHandle) -> (&'static str, Option<serde_json::Value>) {
+    match &*page(app) {
+        Page::Starting => ("starting", None),
+        Page::Ready(_) => ("ready", None),
+        Page::Updating => ("updating", None),
+        Page::Failed(Failed { code, message }) => {
+            ("failed", Some(serde_json::json!({ "code": code, "text": message })))
+        }
+    }
+}
+
+/// False when a server is starting or running already.
+pub fn starting(app: &AppHandle) -> bool {
+    let mut page = page(app);
+    if matches!(*page, Page::Starting | Page::Ready(_)) {
+        return false;
+    }
+    *page = Page::Starting;
+    true
+}
+
+/// False when nobody waits for this server any more.
+pub fn ready(app: &AppHandle, url: Url) -> bool {
+    {
+        let mut page = page(app);
+        if !matches!(*page, Page::Starting) {
+            return false;
+        }
+        *page = Page::Ready(url.clone());
+    }
+    go(app, url);
+    show(app);
+    true
+}
+
+pub fn fail(app: &AppHandle, failed: Failed) {
+    eprintln!("{}", failed.message);
+    *page(app) = Page::Failed(failed);
+    go(app, bundled());
     show(app);
 }
 
-pub fn fail(app: &AppHandle, message: String) {
-    eprintln!("{message}");
-    let script = message_script(&message);
-    *app.state::<Shell>().page.lock().unwrap() = Page::Failed(message);
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.eval(script);
+/// Moves the window to the bundled page, which goes on without the server. Gives
+/// the port the server had.
+pub fn updating(app: &AppHandle) -> Option<u16> {
+    let before = std::mem::replace(&mut *page(app), Page::Updating);
+    go(app, bundled());
+    match before {
+        Page::Ready(url) => url.port(),
+        _ => None,
     }
-    show(app);
+}
+
+/// The page inside the app, which needs no server. See `apps/app/src/recovery`.
+fn bundled() -> Url {
+    "tauri://localhost/index.html".parse().expect("an address")
+}
+
+/// Changes the page of the window, if it is open.
+fn go(app: &AppHandle, to: Url) {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.url().is_ok_and(|at| at != to) {
+            update::page_left(app);
+            let _ = window.navigate(to);
+        }
+    }
+}
+
+/// Whether closing the window quits the app: only when nothing is worth keeping open.
+pub fn closing_quits(app: &AppHandle) -> bool {
+    matches!(now(app), Now::Failed) && !update::installing(app)
 }
 
 /// Brings the window to the front, opening it first if it was closed.
@@ -84,32 +183,32 @@ pub fn show(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
-    let (url, server, script) = match &*app.state::<Shell>().page.lock().unwrap() {
-        Page::Starting => return,
-        Page::Ready(url) => (
-            WebviewUrl::External(url.clone()),
-            Some(url.clone()),
-            String::new(),
-        ),
-        Page::Failed(message) => (
-            WebviewUrl::App("index.html".into()),
-            None,
-            message_script(message),
-        ),
+    let url = match now(app) {
+        Now::Starting => return,
+        Now::Ready(url) => WebviewUrl::External(url),
+        Now::Failed | Now::Updating => WebviewUrl::App("index.html".into()),
     };
     let downloads = app.path().download_dir().ok();
     let built = WebviewWindowBuilder::new(app, "main", url)
         .title("Job Applier")
         .inner_size(1200.0, 800.0)
         .initialization_script(LINKS)
-        .initialization_script(script)
-        .on_navigation(move |url| match route(url, server.as_ref()) {
-            Route::Load => true,
-            Route::Browser => {
-                browse(url);
-                false
+        .on_navigation({
+            let app = app.clone();
+            move |url| {
+                let server = match now(&app) {
+                    Now::Ready(server) => Some(server),
+                    _ => None,
+                };
+                match route(url, server.as_ref()) {
+                    Route::Load => true,
+                    Route::Browser => {
+                        browse(url);
+                        false
+                    }
+                    Route::Block => false,
+                }
             }
-            Route::Block => false,
         })
         // Only a new window for an address the window may show gets this far:
         // one of the server's own pages goes to the browser too.
@@ -131,19 +230,20 @@ pub fn show(app: &AppHandle) {
             true
         })
         .build();
-    if let Err(error) = built {
-        eprintln!("could not open the window: {error}");
-        app.exit(1);
+    match built {
+        Ok(window) => {
+            let app = app.clone();
+            window.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::Destroyed) {
+                    update::page_left(&app);
+                }
+            });
+        }
+        Err(error) => {
+            eprintln!("could not open the window: {error}");
+            app.exit(1);
+        }
     }
-}
-
-fn message_script(message: &str) -> String {
-    let message = serde_json::Value::from(message);
-    format!(
-        "(()=>{{const show=()=>{{document.body.textContent={message};\
-         document.body.style.cssText='font:15px/1.5 -apple-system;padding:40px'}};\
-         document.body?show():addEventListener('DOMContentLoaded',show)}})()"
-    )
 }
 
 /// `name` in `folder`, numbered if a file is already there.
@@ -204,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn without_a_server_only_the_bundled_message_page_loads() {
+    fn without_a_server_only_the_bundled_page_loads() {
         assert_eq!(routed("tauri://localhost/index.html", None), Route::Load);
         assert_eq!(routed("http://127.0.0.1:4567/", None), Route::Browser);
     }
