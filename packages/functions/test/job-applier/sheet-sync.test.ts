@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { QuestionHeaders } from '../../src/job-applier/forms.js'
+import { previewMarker } from '../../src/lib/preview.js'
 import { syntheticDatabase, syntheticFiles } from '../lib/fixtures/synthetic.js'
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -62,6 +63,7 @@ async function setup(t: TestContext) {
     db,
     sheet,
     release: () => writeFileSync(sheetFile + '.go', ''),
+    markCopy: () => writeFileSync(join(root, previewMarker), '{}'),
     kill,
     async start(env: Record<string, string> = {}) {
       let output = ''
@@ -314,6 +316,7 @@ void test(
     await app.kill()
     app.lapse()
     const saved = { runs: app.runs(), catalog: app.catalog(), reads: app.sheet.calls('read') }
+    app.markCopy()
     const copy = await app.start({ JOB_APPLIER_PREVIEW: '1' })
     for (const path of ['', '/plan'])
       assert.equal((await copy(path, { requirements: [], questions: [] })).status, 423)

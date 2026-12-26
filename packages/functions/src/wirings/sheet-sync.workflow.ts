@@ -28,7 +28,7 @@ export const syncApplicationCatalogs = pikkuWorkflowFunc({
           'compareCatalogs',
           {},
           {
-            retries: 3,
+            retries: 2,
             retryDelay: '5s',
           },
         )
@@ -54,7 +54,7 @@ export const syncApplicationCatalogs = pikkuWorkflowFunc({
               'compareCatalogs',
               {},
               {
-                retries: 3,
+                retries: 2,
                 retryDelay: '5s',
               },
             )
@@ -65,7 +65,7 @@ export const syncApplicationCatalogs = pikkuWorkflowFunc({
           'Confirm written rows',
           'confirmCatalogRows',
           { rows, queuedRevision: compared.queuedRevision },
-          { retries: 3, retryDelay: '5s' },
+          { retries: 2, retryDelay: '5s' },
         )
         if (!confirmed.connected) return { state: 'not-connected' as const }
         more = confirmed.more
