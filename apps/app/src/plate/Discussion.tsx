@@ -15,13 +15,26 @@ import { Textarea } from '@project/blocks/ui/textarea'
 import { Popover, PopoverTrigger, PopoverContent } from '@project/blocks/ui/popover'
 import { MessageSquarePlus, MessageSquareText } from 'lucide-react'
 import { asI18n, m } from '@/i18n/messages'
+import type { Reason } from './decisions'
 
 // Plate @plate/discussion-kit stores thread data in plugin options. The lab
 // has one local author and uses the existing requirement gutter for threads.
 export const DiscussionSave = createContext<((threads: Discussion[]) => void) | undefined>(
   undefined,
 )
-export type Discussion = { id: string; quote?: string; comments: string[]; suggestion?: boolean }
+export type Discussion = {
+  id: string
+  quote?: string
+  comments: string[]
+  suggestion?: boolean
+  reason?: Reason
+}
+const reasons: Record<Reason, typeof m.lab__reasonWording> = {
+  wording: m.lab__reasonWording,
+  untrue: m.lab__reasonUntrue,
+  irrelevant: m.lab__reasonIrrelevant,
+  length: m.lab__reasonLength,
+}
 export const discussionPlugin = createPlatePlugin({
   key: 'discussion',
   options: { currentUserId: 'local', discussions: [] as Discussion[] },
@@ -29,7 +42,50 @@ export const discussionPlugin = createPlatePlugin({
 export const comments = CommentPlugin.withComponent((props: PlateLeafProps) => (
   <PlateLeaf {...props} className="bg-score-fair text-score-ink underline decoration-priority" />
 ))
-export function CommentComposer({ replyTo, show }: { replyTo?: string; show?: () => void }) {
+/** Why the person turns a suggestion down. Choosing none still rejects. */
+function RejectWithReason({ id, onReject }: { id: string; onReject: () => void }) {
+  const editor = useEditorRef()
+  const save = useContext(DiscussionSave)
+  const all = usePluginOption(discussionPlugin, 'discussions')
+  const thread = all.find((d) => d.id === id)
+  function choose(reason: Reason) {
+    const next = { ...thread, id, comments: thread?.comments ?? [], suggestion: true }
+    next.reason = thread?.reason === reason ? undefined : reason
+    const threads = thread ? all.map((d) => (d === thread ? next : d)) : [next, ...all]
+    editor.setOption(discussionPlugin, 'discussions', threads)
+    save?.(threads)
+  }
+  return (
+    <div role="group" aria-label={m.lab__reasons()} className="grid gap-2 border-t pt-2">
+      <span className="text-xs text-muted-foreground">{m.lab__reasons()}</span>
+      <div className="flex flex-wrap gap-1">
+        {Object.entries(reasons).map(([reason, label]) => (
+          <Button
+            key={reason}
+            size="sm"
+            variant={thread?.reason === reason ? 'default' : 'outline'}
+            aria-pressed={thread?.reason === reason}
+            onClick={() => choose(reason as Reason)}
+          >
+            {label()}
+          </Button>
+        ))}
+      </div>
+      <Button size="sm" variant="outline" onClick={onReject}>
+        {m.lab__reject()}
+      </Button>
+    </div>
+  )
+}
+export function CommentComposer({
+  replyTo,
+  show,
+  onReject,
+}: {
+  replyTo?: string
+  show?: () => void
+  onReject?: () => void
+}) {
   const editor = useEditorRef()
   const save = useContext(DiscussionSave)
   const [open, setOpen] = useState(false)
@@ -103,6 +159,16 @@ export function CommentComposer({ replyTo, show }: { replyTo?: string; show?: ()
         <Button disabled={!text.trim()} onClick={submit}>
           {replyTo ? m.lab__postReply() : m.lab__post()}
         </Button>
+        {replyTo && onReject && (
+          <RejectWithReason
+            id={replyTo}
+            onReject={() => {
+              submit()
+              setOpen(false)
+              onReject()
+            }}
+          />
+        )}
       </PopoverContent>
     </Popover>
   )
@@ -118,12 +184,17 @@ function Messages({ thread }: { thread: Discussion }) {
     </div>
   )
 }
-export function Replies({ id }: { id: string }) {
+export function Replies({ id, onReject }: { id: string; onReject?: () => void }) {
   const thread = usePluginOption(discussionPlugin, 'discussions').find((d) => d.id === id)
   return (
     <>
       {thread && <Messages thread={thread} />}
-      <CommentComposer replyTo={id} />
+      {thread?.reason && (
+        <p className="text-xs text-muted-foreground">
+          {m.lab__because({ reason: reasons[thread.reason]() })}
+        </p>
+      )}
+      <CommentComposer replyTo={id} onReject={onReject} />
     </>
   )
 }

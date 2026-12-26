@@ -9,6 +9,7 @@ import {
   GetResumeInput,
   SaveResumeInput,
 } from '../../job-applier/resume.schemas.js'
+import { unlessItFails } from '../../learning/learning-store.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { branches, comparison, enterpriseAvailable, resume } from '../../job-applier/drafts.js'
 
@@ -45,8 +46,9 @@ export const saveResume = pikkuSessionlessFunc({
   input: SaveResumeInput,
   output: ResumeData,
   func: async (
-    { catalogSheets, kysely },
+    { catalogSheets, kysely, schedulerService, logger },
     { region, changes, jobId, decision, decisions, expectedVersion },
+    { rpc },
   ) => {
     const saved = await editApplication(kysely, jobId, () =>
       resume(
@@ -60,7 +62,22 @@ export const saveResume = pikkuSessionlessFunc({
         decisions,
       ),
     )
-    if (!saved.conflicts.length) await catalogSheets.requestSync()
+    if (!saved.conflicts.length) {
+      const edit = {
+        jobId,
+        region,
+        atMs: Date.now(),
+        changes,
+        decisions: decision ? [decision] : (decisions ?? []),
+      }
+      await unlessItFails(logger, async () => {
+        // The timer returns at once, so the person never waits for the record. A host without one
+        // records here. Pikku registers the function because of this direct call.
+        if (schedulerService) await schedulerService.scheduleRPC(1, 'recordResumeEdit', edit)
+        else await rpc.invoke('recordResumeEdit', edit)
+      })
+      await catalogSheets.requestSync()
+    }
     return saved
   },
 })

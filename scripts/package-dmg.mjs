@@ -14,7 +14,7 @@ export const dmg = resolve(`.deploy/mac/Job-Applier-${project.version}-arm64.dmg
 
 if (import.meta.main) {
   if (!process.argv.includes('--no-build')) await $`bun scripts/package-mac.mjs --signed`
-  signApp()
+  await signApp()
   const found = leaks()
   if (found.length) throw new Error(`Personal details in the app:\n${found.join('\n')}`)
 

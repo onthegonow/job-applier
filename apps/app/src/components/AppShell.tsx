@@ -21,7 +21,7 @@ export function AppShell() {
   const { job, jobs, id } = useJob()
   const home = path === '/app' || path === '/app/'
   const stats = useRouterState({ select: (s) => s.location.search.tab === 'stats' })
-  const workflow = !home && path !== '/app/workflows'
+  const workflow = !home && path !== '/app/workflows' && path !== '/app/rules'
   const current = job?.downloaded ? job : undefined
   return (
     <PendingEdits>

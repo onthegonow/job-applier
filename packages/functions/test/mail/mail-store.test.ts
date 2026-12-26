@@ -1,37 +1,28 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { sql } from 'kysely'
-import type { DB } from '#job-db/schema.gen.js'
 import { fileMail, saveMail } from '../../src/mail/mail-store.js'
 import { MailItem } from '../../src/mail/mail.schemas.js'
 import { importJobs, updateTracker } from '../../src/job-applier/tracker.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { jobApplierPaths, writeJson } from '../../src/job-applier/storage.js'
+import {
+  appDatabase,
+  applyMigrations,
+  migratedFile,
+  migrationsBefore,
+  openDatabase,
+  scratchFile,
+} from '../lib/fixtures/synthetic.js'
 
 const mailbox = 'test@example.org'
-const migrations = new URL('../../../../db/sqlite/', import.meta.url)
 const day = 86400000
 const base = Date.UTC(2020, 0, 1)
 
-async function migrate(db: ReturnType<typeof createBunSqliteKysely<DB>>, from: string, to: string) {
-  for (const file of readdirSync(migrations).sort()) {
-    if (file < from || file >= to) continue
-    for (const statement of readFileSync(new URL(file, migrations), 'utf8')
-      .split(';')
-      .filter((p) => p.trim()))
-      await sql.raw(statement).execute(db)
-  }
-}
-async function setup(t: TestContext, to = '0025') {
-  const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
-  t.after(() => db.destroy())
-  await migrate(db, '0011', to)
-  return db
-}
+const setup = appDatabase
 type Db = Awaited<ReturnType<typeof setup>>
 const required = {
   completed: [],
@@ -338,7 +329,10 @@ void test('a recruiter can write before anything is submitted', async (t) => {
 })
 
 void test('the migration keeps existing rows and lets later mail move them', async (t) => {
-  const db = await setup(t, '0024')
+  const file = scratchFile('.db')
+  await migratedFile(file, migrationsBefore('0024'))
+  const db = openDatabase(file)
+  t.after(() => db.destroy())
   await job(db, '1', { status: 'Interviewing' })
   await job(db, '2', { status: 'Offer', statusSetAt: base })
   await job(db, '3', { status: 'Applied' })
@@ -352,7 +346,7 @@ void test('the migration keeps existing rows and lets later mail move them', asy
     await db.insertInto('jobApplierApplications').values({ jobId, dataJson, version: 1 }).execute()
   await db.insertInto('jobApplierInbox').values({ mailbox, cursorMs: base }).execute()
   const before = Date.now()
-  await migrate(db, '0024', '0025')
+  await applyMigrations(file)
   const rows = await db.selectFrom('jobApplierApplications').selectAll().orderBy('jobId').execute()
   const migrated = await read(db, '1')
   assert.ok(migrated.statusSetAt >= before - 1000 && migrated.statusSetAt <= Date.now())

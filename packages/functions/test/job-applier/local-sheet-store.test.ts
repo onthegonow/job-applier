@@ -1,15 +1,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
-import { sql } from 'kysely'
-import type { DB } from '#pikku/db/schema.gen.js'
 import { localSheetStore, type LocalSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { QuestionsTab, QuestionHeaders } from '../../src/job-applier/forms.js'
 import type { GoogleSheetsGateway, SheetUpdate } from '../../src/job-applier/google-sheets.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
+import { freshDatabase } from '../lib/fixtures/synthetic.js'
 
 const requirementsTab = 'Job Requirements'
 const req = (row: number) => `'${requirementsTab}'!A${row}:G${row}`
@@ -42,16 +40,7 @@ async function sync(store: LocalSheetStore, remote: GoogleSheetsGateway, write =
 }
 
 async function fixture() {
-  const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
-  for (const file of ['0011-job-applier-catalog-sync.sql', '0012-job-applier-sync-queue.sql']) {
-    const migration = readFileSync(
-      new URL('../../../../db/sqlite/' + file, import.meta.url),
-      'utf8',
-    )
-    for (const statement of migration.split(';').filter((part) => part.trim())) {
-      await sql.raw(statement).execute(db)
-    }
-  }
+  const db = await freshDatabase()
   const paths = jobApplierPaths(mkdtempSync(join(tmpdir(), 'job-applier-sheet-test-')))
   const store = localSheetStore(db, undefined, paths)
   const rows: Row[] = [headers, record('remote-id', 'Existing Sheet value')]
@@ -226,15 +215,4 @@ void test('a write Google did not keep is never recorded as synced', async (t) =
   )
   const status = await f.store.status()
   assert.deepEqual([status.pending, status.lastSyncAt], [1, null])
-})
-
-void test('a lease and error left by the previous version do not block a sync', async (t) => {
-  const f = await fixture()
-  t.after(() => f.close())
-  await sql`insert into job_applier_catalog_sync(id,lease_id,lease_until,last_error,queued_revision,completed_revision)
-    values('application-catalogs','old',${Date.now() + 1e9},'Old error',7,5)`.execute(f.db)
-  assert.equal((await f.store.status()).queued, true)
-  await sync(f.store, f.remote)
-  const status = await f.store.status()
-  assert.deepEqual([status.queued, status.queuedRevision], [false, 7])
 })

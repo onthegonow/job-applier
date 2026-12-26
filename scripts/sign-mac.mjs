@@ -3,9 +3,8 @@
 //   bun scripts/sign-mac.mjs app [path]  after `tauri build`; also checks the result
 // It uses the Developer ID in the login keychain and nothing else.
 import { Glob } from 'bun'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { tryServer } from './release/build.ts'
 
 export const team = 'XWW34782F3'
 export const builtApp = resolve('apps/app/src-tauri/target/release/bundle/macos/Job Applier.app')
@@ -32,8 +31,17 @@ function identity() {
   return found[0]
 }
 
-export function sign(path, ...extra) {
-  run(['/usr/bin/codesign', '--force', '--timestamp', '--sign', identity(), ...extra, path], 60_000)
+export function sign(path, { adHoc = false, hardened = false, entitlements } = {}) {
+  run(
+    [
+      ...['/usr/bin/codesign', '--force'],
+      ...(adHoc ? ['--sign', '-'] : ['--timestamp', '--sign', identity()]),
+      ...(hardened ? ['--options', 'runtime'] : []),
+      ...(entitlements ? ['--entitlements', entitlements] : []),
+      path,
+    ],
+    60_000,
+  )
 }
 
 /** Fails unless `path` has our Developer ID, a timestamp and, for programs, the hardened runtime. */
@@ -70,51 +78,43 @@ function signLibraries() {
   for (const name of names) sign(join(folder, name))
 }
 
-/** Starts the signed server on an empty database, where a refused library would fail. */
-export function checkServer(app) {
-  const data = mkdtempSync(join(tmpdir(), 'job-applier-signed-'))
-  try {
-    const result = Bun.spawnSync([join(app, 'Contents/MacOS/pikku-server'), 'db', 'migrate'], {
-      cwd: data,
-      timeout: 60_000,
-      env: {
-        HOME: data,
-        PIKKU_DATA_DIR: data,
-        JOB_APPLIER_ROOT: data,
-        PIKKU_MIGRATIONS_DIR: join(app, 'Contents/Resources/db/sqlite'),
-        BETTER_AUTH_SECRET: 'synthetic-check-secret-of-at-least-32-bytes',
-        PIKKU_CONTENT_SIGNING_KEY: 'synthetic-check-signing-key-of-32-bytes',
-      },
-    })
-    if (!result.success || !existsSync(join(data, 'pikku.db')))
-      throw new Error(`The signed server does not run.\n${result.stdout}${result.stderr}`)
-    const unpacked = [...new Glob('**/*.dylib').scanSync({ cwd: data, dot: true })]
-    if (!unpacked.length) throw new Error('The server unpacked no libraries.')
-    for (const name of unpacked) checkSignature(join(data, name), false)
-  } finally {
-    rmSync(data, { recursive: true, force: true })
-  }
+/**
+ * Signs `app` from the inside out and checks it. `entitlements` are the server's.
+ * `adHoc` signs with no certificate, to try a release out.
+ */
+export async function signApp(
+  app = builtApp,
+  { entitlements = join(import.meta.dirname, 'mac-server.entitlements'), adHoc = false } = {},
+) {
+  const server = join(app, 'Contents/MacOS/pikku-server')
+  const nested = programs(app).filter((path) => !path.endsWith('/Contents/MacOS/job-applier'))
+  if (!nested.includes(server)) throw new Error('The app has no server in it.')
+  for (const path of nested)
+    sign(path, { adHoc, hardened: true, entitlements: path === server && entitlements })
+  // Signs the main program too, and seals everything above.
+  sign(app, { adHoc, hardened: true })
+  run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app])
+  if (!adHoc) for (const path of programs(app)) checkSignature(path)
+  await checkServer(app)
 }
 
-export function signApp(app = builtApp) {
-  const main = join(app, 'Contents/MacOS/job-applier')
-  const server = join(app, 'Contents/MacOS/pikku-server')
-  for (const path of programs(app)) {
-    if (path === main) continue
-    const entitlements =
-      path === server ? ['--entitlements', resolve('scripts/mac-server.entitlements')] : []
-    sign(path, '--options', 'runtime', ...entitlements)
-  }
-  // Signs the main program too, and seals everything above.
-  sign(app, '--options', 'runtime')
-  run(['/usr/bin/codesign', '--verify', '--deep', '--strict', app])
-  for (const path of programs(app)) checkSignature(path)
-  checkServer(app)
+/** A signed server that cannot run or load its libraries fails here and not on someone's Mac. */
+export function checkServer(app) {
+  const version = run([
+    ...['/usr/bin/plutil', '-extract', 'CFBundleShortVersionString', 'raw'],
+    join(app, 'Contents/Info.plist'),
+  ]).trim()
+  const contents = join(app, 'Contents')
+  return tryServer(
+    join(contents, 'MacOS/pikku-server'),
+    join(contents, 'Resources/db/sqlite'),
+    version,
+  )
 }
 
 if (import.meta.main) {
   const [what, path] = process.argv.slice(2)
   if (what === 'libraries') signLibraries()
-  else if (what === 'app') signApp(path && resolve(path))
+  else if (what === 'app') await signApp(path && resolve(path))
   else throw new Error('Use `libraries` or `app [path]`.')
 }

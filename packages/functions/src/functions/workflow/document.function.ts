@@ -8,13 +8,18 @@ import { context } from '../../job-applier/document-context.js'
 import { jobApplierPaths } from '../../job-applier/storage.js'
 import { adoptLetter, readDraft } from '../../job-applier/letters.js'
 import { indexPassages } from '../../job-applier/document-evidence.js'
+import { preferencesFor } from '../../learning/preferences.js'
+import { recordSuggestions } from '../../learning/learning-store.js'
 
 export const generateDocument = pikkuSessionlessFunc({
   description: 'Draft from the frozen prompt, regional résumé and ranked evidence.',
   auth: false,
   input: DocumentContext,
   output: Written,
-  func: async (_, data) => writeDocument(data),
+  func: async ({ kysely, logger }, data, { workflowStep }) => {
+    const preferences = await preferencesFor({ kysely, logger }, data, workflowStep?.runId)
+    return writeDocument(data, undefined, preferences)
+  },
 })
 export const reviewAndAmendDocument = pikkuSessionlessFunc({
   description:
@@ -22,8 +27,10 @@ export const reviewAndAmendDocument = pikkuSessionlessFunc({
   auth: false,
   input: Written,
   output: Proposal,
-  func: async ({ catalogSheets, kysely, logger, workflowService }, data, { rpc }) => {
-    const result = await reviewAndAmend(data)
+  func: async ({ catalogSheets, kysely, logger, workflowService }, data, { rpc, workflowStep }) => {
+    const preferences = await preferencesFor({ kysely, logger }, data, workflowStep?.runId)
+    const result = await reviewAndAmend(data, undefined, preferences)
+    await recordSuggestions({ kysely, logger }, data, result, workflowStep?.runId)
     // The durable workflow output is the proposal. Only an explicit user decision
     // can write résumé text. Pending suggestions are never evidence.
     if (data.document === 'resume' || !result.eligible) return result

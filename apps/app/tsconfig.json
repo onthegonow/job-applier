@@ -23,5 +23,5 @@
       "@sdk/api/*": ["../../.pikku/sdk/api/exposed/*"]
     }
   },
-  "include": ["src", "dev", "build", "vite.config.ts", "wrangler.jsonc"]
+  "include": ["src", "dev", "build", "vite.config.ts", "vite.recovery.config.ts", "wrangler.jsonc"]
 }

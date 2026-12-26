@@ -4,7 +4,6 @@ import { Database } from 'bun:sqlite'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
-  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -22,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   migrations,
+  migrationsBefore,
   rowCounts,
   syntheticDatabase,
   syntheticFiles,
@@ -92,10 +92,11 @@ async function openWriter(t: TestContext, file: string) {
   await new Promise((resolve) => child.stdout.once('data', resolve))
 }
 
-const copy = (...args: string[]) => {
+const copy = (...args: string[]) => run([], args)
+function run(options: string[], args: string[]) {
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
-    ['--no-env-file', script, ...args],
+    ['--no-env-file', ...options, script, ...args],
     {
       encoding: 'utf8',
       env: { HOME: process.env.HOME, PATH: process.env.PATH },
@@ -225,14 +226,11 @@ void test(
 )
 
 void test(
-  'reads a cleanly closed database and applies pending migrations to the copy only',
+  'reads a cleanly closed database, migrates only the copy and replaces a copy it made',
   { timeout: 60_000 },
   async (t) => {
-    const older = join(folder(t), 'sqlite')
-    cpSync(migrations, older, { recursive: true })
-    const last = readdirSync(older).toSorted().at(-1)!
-    rmSync(join(older, last))
-    const { from, file, to } = await source(t, older)
+    const last = readdirSync(migrations).toSorted().at(-1)!
+    const { from, file, to } = await source(t, migrationsBefore(last))
     const db = new Database(file)
     const tracking = db
       .query<{ name: string }, []>("select name from sqlite_master where name like '%migration%'")
@@ -253,6 +251,9 @@ void test(
     assert.equal(rowCounts(copied).job_applier_inbox, 1)
     assert.equal(rowCounts(copied).job_applier_codex_runs, 2)
     copied.close()
+    writeFileSync(join(to, 'local/profile.json'), 'edited')
+    assert.equal(copy('--from', from, '--to', to).status, 0)
+    assert.match(readFileSync(join(to, 'local/profile.json'), 'utf8'), /synthetic/)
   },
 )
 
@@ -262,7 +263,7 @@ void test(
   'never makes a live write fail when the database is not in WAL mode',
   { timeout: 90_000 },
   async (t) => {
-    const { from, file, to } = await source(t)
+    const { base, from, file, to } = await source(t)
     withoutWal(file)
     const db = new Database(file)
     db.exec(`
@@ -276,9 +277,15 @@ void test(
       process.execPath,
       [
         '-e',
-        `const {Database}=require('bun:sqlite');const db=new Database(${JSON.stringify(file)});
+        `const {Database}=require('bun:sqlite');const {readdirSync}=require('node:fs');const db=new Database(${JSON.stringify(file)});
          db.exec('pragma busy_timeout=0');let done=0,failed=0;
-         setInterval(()=>{try{db.exec('begin immediate;update first_half set n=n+1;update second_half set n=n+1;commit');done++}
+         // It writes without a rest, so the first copy always overlaps a write. A disk that can
+         // clone finds its moment between two writes. Others copy byte by byte and need the
+         // rests that start once that first copy has been seen.
+         const clones=process.platform==='darwin';let seen=0;
+         const copying=()=>readdirSync(${JSON.stringify(base)},{recursive:true}).some((name)=>String(name).endsWith('.clone'));
+         setInterval(()=>{if(!clones&&!seen&&copying())seen=Date.now();
+           if(seen&&Date.now()-seen>100&&Date.now()%200>100)return;try{db.exec('begin immediate;update first_half set n=n+1;update second_half set n=n+1;commit');done++}
            catch{failed++;try{db.exec('rollback')}catch{}}
            if(done===1)console.log('ready')},3);
          process.on('SIGTERM',()=>{console.log(JSON.stringify({done,failed}));process.exit(0)})`,
@@ -318,18 +325,13 @@ void test('gives up clearly when the live database never rests', { timeout: 60_0
   withoutWal(file)
   writeFileSync(file + '-journal', 'unfinished')
   const before = snapshot(base)
-  const result = copy('--from', from, '--to', to)
+  // The command tries for 30 seconds. Its clock runs a hundred times faster here.
+  const quick = join(folder(t), 'quick.mjs')
+  writeFileSync(quick, 'const now = Date.now; Date.now = () => now() * 100')
+  const result = run(['--preload', quick], ['--from', from, '--to', to])
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /kept changing|unfinished journal/)
   assert.deepEqual(snapshot(base), before)
-})
-
-void test('replaces only a copy it made', { timeout: 60_000 }, async (t) => {
-  const { from, to } = await source(t)
-  assert.equal(copy('--from', from, '--to', to).status, 0)
-  writeFileSync(join(to, 'local/profile.json'), 'edited')
-  assert.equal(copy('--from', from, '--to', to).status, 0)
-  assert.match(readFileSync(join(to, 'local/profile.json'), 'utf8'), /synthetic/)
 })
 
 void test(

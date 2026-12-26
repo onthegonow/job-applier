@@ -32,12 +32,23 @@ test('other links and downloads are left alone', () => {
   expect(click('blob:http://127.0.0.1:4567/1234')).toBe('')
 })
 
-test('the page is granted no native command, at any address', async () => {
+test('the page may only see and start an update', async () => {
   const shell = join(import.meta.dir, '../apps/app/src-tauri')
   const config = await Bun.file(join(shell, 'tauri.macos.conf.json')).json()
   // Naming the list leaves out Pikku's capability, which covers every loopback port.
-  expect(config.app?.security?.capabilities).toEqual(['window'])
+  expect(config.app?.security?.capabilities).toEqual(['window', 'update'])
   const capability = await Bun.file(join(shell, 'capabilities/window.json')).json()
   expect(capability.permissions).toEqual([])
   expect(capability.remote).toBeUndefined()
+  const update = await Bun.file(join(shell, 'capabilities/update.json')).json()
+  expect(update.remote).toEqual({ urls: ['http://127.0.0.1:*'] })
+  expect(update.permissions).toEqual([
+    'allow-update-state',
+    'allow-update-check',
+    'allow-update-install',
+    'allow-update-invite',
+    'allow-update-unsaved',
+    'allow-update-by-hand',
+    'allow-server-retry',
+  ])
 })

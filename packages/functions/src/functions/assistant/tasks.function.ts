@@ -1,4 +1,5 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { isPaused } from '../../job-applier/pause.js'
 import { taskQueue } from '../../providers/task-queue.js'
 import {
   ClaimTaskInput,
@@ -23,7 +24,7 @@ export const listAssistantTasks = pikkuSessionlessFunc({
   func: async ({ kysely }) => {
     const queue = taskQueue(kysely)
     await queue.seen('plugin')
-    return { tasks: await queue.waiting() }
+    return { tasks: (await isPaused({ kysely })) ? [] : await queue.waiting() }
   },
 })
 
@@ -33,7 +34,8 @@ export const claimAssistantTask = pikkuSessionlessFunc({
   input: ClaimTaskInput,
   output: ClaimTaskOutput,
   func: async ({ kysely }, { taskId, sessionId }) => ({
-    claim: await taskQueue(kysely).claim(taskId, sessionId),
+    // A claim starts work, so while work is paused the task keeps waiting unclaimed.
+    claim: (await isPaused({ kysely })) ? null : await taskQueue(kysely).claim(taskId, sessionId),
   }),
 })
 
@@ -75,6 +77,6 @@ export const waitForAssistantTasks = pikkuSessionlessFunc({
     const queue = taskQueue(kysely)
     await queue.seen('plugin')
     await queue.seen('thread')
-    return { waiting: await queue.announce(repeat) }
+    return { waiting: (await isPaused({ kysely })) ? 0 : await queue.announce(repeat) }
   },
 })

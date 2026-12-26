@@ -413,6 +413,28 @@ void test('Only one run has the browser, and only its own rows are settled', asy
   assert.deepEqual(events, [{ eventKey: 'outreach-worker:one', jobId: jobA }])
   assert.equal(await reserveBrowser(db, 'two', runs()), true)
 })
+void test('A message approved while the run was starting can still be cancelled', async (t) => {
+  const { db } = await store(t, {
+    [jobA]: { account, leads: [saved('queued')] },
+    [jobB]: { account, leads: [saved('queued', other)] },
+  })
+  await importQueue(db)
+  const approved = (jobId: string, ago: number) =>
+    db
+      .updateTable('jobApplierOutreachLeads')
+      .set({ approvedAt: Date.now() - ago })
+      .where('jobId', '=', jobId)
+      .execute()
+  await approved(jobA, 15_000)
+  await approved(jobB, 5_000)
+  assert.equal(await approvalsSettled(db), false)
+  assert.equal(await reserveBrowser(db, 'one', runs('one')), true)
+  const { messages } = await chooseMessages(db, 'one', runs('one'))
+  assert.deepEqual(
+    messages.map((message) => message.jobId),
+    [jobA],
+  )
+})
 void test('Work named by a run that has ended is never sent by the next one', async (t) => {
   const { db } = await store(t, {
     [jobA]: { account, leads: [saved('queued')] },
@@ -426,6 +448,17 @@ void test('Work named by a run that has ended is never sent by the next one', as
   assert.equal(await reserveBrowser(db, 'next', runs('next')), true)
   assert.deepEqual((await chooseMessages(db, 'next', runs('next'))).messages, [])
   assert.deepEqual(await states(db), { [jobA]: ['uncertain'], [jobB]: ['blocked'] })
+})
+void test('A run held by Pause keeps its browser and its messages', async (t) => {
+  const { db } = await store(t, { [jobA]: { account, leads: [saved('queued')] } })
+  const held = { getRun: async () => ({ status: 'suspended' }) as never }
+  assert.equal(await reserveBrowser(db, 'held', held), true)
+  assert.equal(await reserveBrowser(db, 'next', held), false)
+  const { messages } = await chooseMessages(db, 'held', held)
+  assert.equal(messages.length, 1)
+  await db.updateTable('jobApplierOutreachState').set({ browserRun: 'next' }).execute()
+  assert.deepEqual((await chooseMessages(db, 'next', held)).messages, [])
+  assert.deepEqual(await states(db), { [jobA]: ['queued'] })
 })
 void test('An application that was closed or never submitted blocks its approved message', async (t) => {
   const { db, raw, services } = await store(t, { [jobA]: { account, leads: [saved('queued')] } })

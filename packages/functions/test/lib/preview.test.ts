@@ -14,12 +14,7 @@ import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import {
-  assertWholeCopy,
-  previewMarker,
-  previewMode,
-  previewRefusal,
-} from '../../src/lib/preview.js'
+import { assertWholeCopy, previewMarker, previewMode } from '../../src/lib/preview.js'
 import { holdBackgroundWork } from '../../src/lib/preview-guard.js'
 
 const refusal = 'This is a preview copy. Sending, form filling and syncing are turned off.'
@@ -44,8 +39,6 @@ async function routes(preview: string) {
     { error: string; calls: string[] }
   >
 }
-
-void test('the flag uses the exact refusal', () => assert.equal(previewRefusal, refusal))
 
 void test(
   'every outbound route refuses in preview and nothing is called',
@@ -254,7 +247,7 @@ void test(
 // The files allowed to hold a way out of the Mac. A new one must be blocked and listed here.
 const known = {
   'packages/functions/src/lib/preview-guard.ts': 'the guard itself',
-  'packages/functions/src/job-applier/storage.ts': 'assistant, release check, browser focus, PDF',
+  'packages/functions/src/job-applier/storage.ts': 'assistant, browser focus, PDF',
   'packages/functions/src/job-applier/google-sheets.ts': 'Google Sheets',
   'packages/functions/src/job-applier/requirements.ts': 'requirements model',
   'packages/functions/src/job-applier/company-research.ts': 'company pages',
@@ -268,6 +261,17 @@ const known = {
   'scripts/hide-build-paths.mjs': 'build only',
   'scripts/package-standalone.mjs': 'build only',
   'scripts/test-packaged-pdf.mjs': 'test only',
+  'scripts/mac-sqlite.mjs': 'build only',
+  'scripts/sign-mac.mjs': 'build only',
+  'scripts/package-dmg.mjs': 'build only',
+  'scripts/check-mac-privacy.mjs': 'build only',
+  'scripts/notarize-mac.mjs': 'release commands, run by hand',
+  'scripts/release/bucket.ts': 'release commands, run by hand',
+  'scripts/release/build.ts': 'release commands, run by hand',
+  'scripts/release-mac.ts': 'release commands, run by hand',
+  'scripts/release-promote.ts': 'release commands, run by hand',
+  'scripts/update-e2e/build.ts': 'test only',
+  'scripts/update-trial.ts': 'test only',
 }
 const outbound =
   /child_process|\bBun\.(?:spawn|spawnSync|\$|connect|udpSocket|listen|dns|fetch|FetchSession|SQL|sql|postgres|RedisClient|redis|S3Client|s3|WebView|openInEditor|cron)|from 'bun'|\bBun\[|(?<![-.\w])fetch\b|globalThis\.|node:(?:https?|http2|net|tls|dgram|dns|worker_threads|cluster)\b|\bWebSocket\b|\bEventSource\b|new Worker\b|\bbun:ffi\b|playwright|undici|axios|\bexeca\b|createRequire|process\.binding/

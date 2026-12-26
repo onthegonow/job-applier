@@ -41,6 +41,7 @@ import {
 } from './tracker.schemas.js'
 import { markSubmitted } from './application-status.js'
 import { applyMail } from '../mail/mail-store.js'
+import { recordOutcomes } from '../learning/outcomes.js'
 
 type RecordState = z.infer<typeof JobState>
 type Row = z.infer<typeof TrackerRow>
@@ -632,6 +633,7 @@ async function commitTracker(
     if (replayed) Object.assign(row, replayed.state, { version: replayed.version })
     return queueCompany(tx, row)
   })
+  await recordOutcomes(db, current, next, paths)
   const action = change.request
     ? { jobId: current.id, requestId: next.requests.at(-1)!.token }
     : download

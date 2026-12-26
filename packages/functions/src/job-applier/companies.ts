@@ -2,6 +2,7 @@ import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
 import { join } from 'node:path'
+import { recordOutcomes } from '../learning/outcomes.js'
 import { digest, jobApplierPaths, loadCatalog, readJson } from './storage.js'
 import { JobState, type TrackerRow } from './tracker.schemas.js'
 import { markSubmitted, startBaseline } from './application-status.js'
@@ -128,7 +129,8 @@ export async function readProfile(db: Db, companyId: string) {
 
 // The catalog and confirmed receipt files survive a crash before the first workflow starts.
 export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobApplierPaths()) {
-  return db.transaction().execute(async (tx) => {
+  const confirmed: Parameters<typeof recordOutcomes>[1][] = []
+  const tickets = await db.transaction().execute(async (tx) => {
     const pending: Ticket[] = []
     const records = await tx.selectFrom('jobApplierApplications').selectAll().execute()
     const catalog = await tx.selectFrom('jobApplierJobs').select(['jobId', 'captureHash']).execute()
@@ -147,6 +149,7 @@ export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobAppli
         const state = prior ?? JobState.parse(row)
         if (!old) startBaseline(state, Date.now())
         if (newlyConfirmed && receipt) {
+          confirmed.push({ ...state, id: row.id, region: row.region })
           state.applied = receipt.slice(0, 10)
           markSubmitted(state)
         }
@@ -179,6 +182,9 @@ export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobAppli
     }
     return { pending }
   })
+  for (const state of confirmed)
+    await recordOutcomes(db, state, { ...state, status: 'Applied' }, paths)
+  return tickets
 }
 export async function saveResearch(db: Db, input: z.infer<typeof CompanyReading>) {
   const { companyId, idempotencyKey, facts, available } = input

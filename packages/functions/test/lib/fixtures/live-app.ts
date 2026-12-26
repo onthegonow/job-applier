@@ -1,66 +1,77 @@
-// A made-up data folder and a real server that can be killed and started again on it.
+// A made-up data folder and the real server, which can be killed and started again on it.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { migrate } from '@pikku/migrator-sql'
-import { SqliteMigrationExecutor, loadSqliteRuntime } from '@pikku/migrator-sql/sqlite'
-import { KyselyWorkflowRunService } from '@pikku/kysely'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
+import type { TestContext } from 'node:test'
 import { sql } from 'kysely'
-import type { DB } from '#job-db/schema.gen.js'
 import { jobApplierPaths } from '../../../src/job-applier/storage.js'
-import { migrations } from './synthetic.js'
+import { openDatabase, quietDatabase, syntheticFiles } from './synthetic.js'
+import { until } from './until.js'
 
-export const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
-
-// Pikku waits up to a minute before it takes over the work of a process that died.
-export async function until<T>(
-  what: string,
-  read: () => Promise<T | undefined | false>,
-  ms = 20_000,
-) {
-  for (let i = 0; i < 1000; i++) {
-    const value = await read()
-    if (value) return value
-    await pause(100)
-  }
-  return assert.fail('Timed out waiting for ' + what)
-}
-
-export async function liveApp() {
+/** `assistant` is the code of a stand-in Codex program that runs in the data folder. */
+export async function liveApp(t: TestContext, assistant: string) {
   const root = mkdtempSync(join(tmpdir(), 'job-applier-live-'))
   const file = join(root, 'data/pikku.db')
-  mkdirSync(join(root, 'data'))
-  const handle = (await loadSqliteRuntime()).open(file)
-  await migrate(new SqliteMigrationExecutor(handle), migrations)
-  handle.close()
-  const db = createBunSqliteKysely<DB>({ filename: file })
+  const binary = join(root, 'stand-in-assistant')
+  syntheticFiles(root)
+  await quietDatabase(file, root)
+  writeFileSync(binary, '#!' + process.execPath + ' --no-env-file\n' + assistant, { mode: 0o700 })
+  const db = openDatabase(file)
   // The server writes to the same file.
-  await sql`PRAGMA busy_timeout = 10000`.execute(db)
-  const runs = new KyselyWorkflowRunService(
-    db as unknown as ConstructorParameters<typeof KyselyWorkflowRunService>[0],
-  )
+  await sql`pragma busy_timeout=10000`.execute(db)
   let child: ReturnType<typeof spawn> | undefined
+  let output = ''
   const kill = async () => {
     if (!child || child.exitCode !== null || child.signalCode) return
     const exit = once(child, 'exit')
     child.kill('SIGKILL')
     await exit
   }
+  t.after(async () => {
+    await kill()
+    await db.destroy()
+    rmSync(root, { recursive: true, force: true })
+  })
   return {
     root,
     db,
-    runs,
     paths: jobApplierPaths(root),
+    output: () => output,
     kill,
-    async start(crashBefore = '') {
-      await kill()
+    /** The lines a stand-in has written to a file in the data folder. */
+    log(name: string) {
+      const path = join(root, name)
+      return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n') : []
+    },
+    /** A dead process's claims last up to a minute. This is that minute passing. */
+    async lapse() {
+      await sql`update workflow_step set lease_expires_at=1 where lease_expires_at is not null`.execute(
+        db,
+      )
+      await sql`update pikku_lease set expires_at=1`.execute(db)
+    },
+    /** Has the server run its schedules now. */
+    check: () => void child!.kill('SIGUSR2'),
+    /** A request from the app's own page. */
+    async post(path: string, body: unknown) {
+      const origin = 'http://127.0.0.1:' + /READY (\d+)/.exec(output)![1]
+      const response = await fetch(origin + path, {
+        method: 'POST',
+        headers: { Origin: origin, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const result = await response.json()
+      assert.equal(response.status, 200, JSON.stringify(result) + output)
+      return result
+    },
+    async start() {
+      output = ''
       const server = spawn(
         process.execPath,
-        ['--no-env-file', join(import.meta.dirname, 'crash-server.ts')],
+        ['--no-env-file', join(import.meta.dirname, 'live-server.ts')],
         {
           cwd: root,
           stdio: ['ignore', 'pipe', 'pipe'],
@@ -72,38 +83,22 @@ export async function liveApp() {
             PIKKU_DATA_DIR: join(root, 'data'),
             PIKKU_DATABASE_FILE: file,
             BETTER_AUTH_SECRET: 'synthetic-secret-for-tests-only-00000000',
-            TEST_CRASH_BEFORE: crashBefore,
+            JOB_APPLIER_GOOGLE_ACCESS_TOKEN: 'synthetic-token',
+            JOB_APPLIER_CODEX_BIN: binary,
           },
         },
       )
       child = server
-      let output = ''
       server.stdout.on('data', (chunk) => (output += chunk))
       server.stderr.on('data', (chunk) => (output += chunk))
-      const port = await until('the server', async () => {
-        assert.equal(server.exitCode ?? server.signalCode, null, output)
-        return /READY (\d+)/.exec(output)?.[1]
-      })
-      const origin = 'http://127.0.0.1:' + port
-      return {
-        output: () => output,
-        exited: () => server.signalCode,
-        async post(path: string, body: unknown) {
-          const response = await fetch(origin + path, {
-            method: 'POST',
-            headers: { Origin: origin, 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          })
-          const result = await response.json()
-          assert.equal(response.status, 200, JSON.stringify(result) + output)
-          return result
+      await until(
+        'the server',
+        () => {
+          assert.equal(server.exitCode ?? server.signalCode, null, output)
+          return /READY \d+/.test(output)
         },
-      }
-    },
-    async close() {
-      await kill()
-      await db.destroy()
-      rmSync(root, { recursive: true, force: true })
+        20_000,
+      )
     },
   }
 }

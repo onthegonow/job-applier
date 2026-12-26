@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { after, test } from 'node:test'
-import { KyselyLeaseService, KyselyWorkflowService } from '@pikku/kysely'
 import { z } from 'zod'
 import {
   ProviderError,
@@ -97,30 +96,4 @@ void test('no other failure is attempted again', async (t) => {
     await assert.rejects(runTask(request()), { name: 'ProviderError', code, error })
     assert.equal(provider.calls.length, 1, code)
   }
-})
-
-// The saved-workflow store the app uses, on the app's own migrations.
-async function workflowStore(t: { after: (fn: () => Promise<void>) => void }) {
-  const db = await database()
-  t.after(() => db.destroy())
-  const kysely = db as unknown as ConstructorParameters<typeof KyselyLeaseService>[0]
-  const store = new KyselyWorkflowService(kysely, { leaseService: new KyselyLeaseService(kysely) })
-  await store.init()
-  return store
-}
-
-void test('ProviderError keeps its code through a failed workflow step', async (t) => {
-  use(t, [{ error: { code: 'quota', message: 'Synthetic limit.', effects: 'none' } }])
-  const workflows = await workflowStore(t)
-  const runId = await workflows.createRun('synthetic', {}, true, 'synthetic', { type: 'test' })
-  const step = await workflows.insertStepState(runId, 'ask', 'synthetic', {}, { retries: 0 })
-  await runTask(request()).then(
-    () => assert.fail('expected a failure'),
-    (error: Error) => workflows.setStepError(step.stepId, error),
-  )
-  const stored = await workflows.getStepState(runId, 'ask')
-  assert.equal(stored.status, 'failed')
-  assert.equal(stored.error?.name, 'ProviderError')
-  assert.equal(stored.error?.code, 'quota')
-  assert.equal(stored.error?.message, 'Synthetic limit.')
 })

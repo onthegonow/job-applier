@@ -3,6 +3,7 @@
 import { MissingServiceError } from '#pikku/error'
 import type { SingletonServices } from '../application-types.js'
 import type { z } from 'zod'
+import { hasEnded } from '../lib/start-once.js'
 import { codexTurn, type Turn } from './codex-client.js'
 import { readDraft } from './letters.js'
 import { discover } from './outreach-search.js'
@@ -54,7 +55,12 @@ async function unfinished(ids: (string | null)[], runs?: Runs) {
   if (!runs) throw new MissingServiceError('workflowRunService is required')
   const known = [...new Set(ids.filter((id) => id !== null))]
   const found = await Promise.all(known.map((id) => runs.getRun(id)))
-  return new Set(known.filter((_, i) => found[i]?.status === 'running'))
+  return new Set(
+    known.filter((_, i) => {
+      const status = found[i]?.status
+      return status && !hasEnded(status)
+    }),
+  )
 }
 
 /** Take the one LinkedIn browser session for this run, unless an unfinished run has it. */

@@ -1,19 +1,23 @@
 // Finds personal details of whoever built the app inside it:
 //   bun scripts/check-mac-privacy.mjs [path to app]
 // The certificate names its owner in every signature, and the bundle identifier is
-// public, so those two may appear. Nothing here is printed except which kind of
+// public, so those two may appear. So may the update and support addresses. Nothing here is printed except which kind of
 // detail was found and where.
 import { Glob } from 'bun'
 import { readFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import conf from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
+import release from '../release/settings.json' with { type: 'json' }
 import { builtApp } from './sign-mac.mjs'
 
 const certificate = 'developer id application: '
 const output = (...command) => Bun.spawnSync(command).stdout.toString().trim()
 
 function details() {
+  // GitHub's builder is nobody, and its account is named by an ordinary word.
+  // oxlint-disable-next-line node/no-process-env, no-restricted-properties
+  if (process.env.GITHUB_ACTIONS) return [['the home folder', homedir()]]
   const fullName = output('/usr/bin/id', '-F')
   const found = {
     'the home folder': homedir(),
@@ -29,7 +33,9 @@ function details() {
 
 /** Every detail found in `app`, as "what in which file at which offset". */
 export function leaks(app = builtApp) {
-  const identifier = Buffer.from(conf.identifier)
+  const allowed = [conf.identifier, new URL(release.updateOrigin).host, release.supportEmail].map(
+    (text) => Buffer.from(text.toLowerCase()),
+  )
   const found = []
   for (const name of new Glob('**/*').scanSync({ cwd: app, dot: true })) {
     // Lower case without moving a byte.
@@ -40,11 +46,11 @@ export function leaks(app = builtApp) {
       for (const encoding of ['utf8', 'utf16le']) {
         const wanted = Buffer.from(text.toLowerCase(), encoding)
         for (let at = bytes.indexOf(wanted); at !== -1; at = bytes.indexOf(wanted, at + 1)) {
-          const inIdentifier = bytes
-            .subarray(Math.max(0, at - identifier.length), at + identifier.length)
-            .includes(identifier)
+          const isAllowed = allowed.some((text) =>
+            bytes.subarray(Math.max(0, at - text.length), at + text.length).includes(text),
+          )
           const inCertificate = bytes.subarray(Math.max(0, at - 400), at).includes(certificate)
-          if (!inIdentifier && !inCertificate) found.push(`${what} in ${name} at ${at}`)
+          if (!isAllowed && !inCertificate) found.push(`${what} in ${name} at ${at}`)
         }
       }
   }

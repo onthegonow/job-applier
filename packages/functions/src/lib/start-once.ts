@@ -14,6 +14,9 @@ const ended: ReadonlySet<WorkflowStatus> = new Set<WorkflowStatus>([
   'compensation_failed',
 ])
 
+/** Whether a run can no longer act. One held by Pause is suspended, so it has not ended. */
+export const hasEnded = (status: WorkflowStatus) => ended.has(status)
+
 /**
  * Options for `rpc.startWorkflow`. Pikku passes `runId` through, but its generated type leaves it
  * out and refuses an object that shares none of its fields. Naming `startNode`, which is never
@@ -90,7 +93,7 @@ export async function nextRun(
     if (!run && again === 'never') return { runId: saved }
   }
   let found = run?.id
-  while (run && ended.has(run.status)) {
+  while (run && hasEnded(run.status)) {
     const id = nextRunId(workflow, key, runId)
     const later = await workflowService.getRun(id)
     if (!later && again === 'never') break
