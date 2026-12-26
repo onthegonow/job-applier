@@ -2,7 +2,7 @@
 
 ## Baseline
 
-Recorded 2026-12-26 on macOS with Bun 1.5.0, on the untouched code (same product code as `main` at dfed8ed). Every check ran with fresh temporary `JOB_APPLIER_ROOT` and `PIKKU_DATA_DIR` folders.
+Recorded 2026-12-26 on macOS with Bun 1.5.0. In the table, the first column is the untouched code (same product code as `main` at dfed8ed) and the second is after 08320ed and 216257d. Every check ran with fresh temporary `JOB_APPLIER_ROOT` and `PIKKU_DATA_DIR` folders.
 
 Install: `bun install --frozen-lockfile`, `pikku bootstrap` and `pikku all` pass and change no tracked file.
 
@@ -15,17 +15,17 @@ Install: `bun install --frozen-lockfile`, `pikku bootstrap` and `pikku all` pass
 | `(cd apps/app && bun run tsc)` | **fail** | pass after a build |
 | `(cd packages/functions && bun run tsc)` | **fail** | pass |
 | `bun test` | pass, 129 of 129 | pass, 129 of 129 |
-| `(cd apps/app && bun run lint)` | pass | not rerun |
-| `pikku i18n list` | pass | not rerun |
+| `(cd apps/app && bun run lint)` | pass | pass (warnings only), rerun with the Task 5 code included |
+| `pikku i18n list` | pass | pass, rerun with the Task 5 code included |
 | `bun run build` | pass | pass |
 | `bun run package:standalone` | pass | pass |
-| Packaged server on 127.0.0.1:17409: session, UI (system Chrome), résumé and cover letter PDF | pass | not rerun |
+| Packaged server on 127.0.0.1:17409: session, UI (system Chrome), résumé and cover letter PDF | pass | pass, run with the Task 5 code included, so the storage guard lets a healthy app start |
 
 The fix is two commits: `Point database types at their generated location` and `Format files the check already flagged`. The second changes layout and `package.json` key order only; parsed before and after, all 13 files are identical. The results after the fix hold in a fresh clone with no `.pikku/db` at the repository root. In a fresh clone, run `bun run build` before the app type check and `pikku validate`.
 
 ### Failures found at first run
 
-**Type check and validate: real defect.** `tsconfig.json` and `apps/app/tsconfig.json` map `#job-db/*.js` to `.pikku/db` at the repository root, but Pikku generates it in `packages/functions/.pikku/db`. A fresh checkout reports `TS2307: Cannot find module '#job-db/schema.gen.js'` in the database modules and two tests, then `TS2322` at `local-sheet-store.ts:174`. A checkout that still has an older root `.pikku/db` would hide this. With the mapping pointed at the generated folder in a temporary config, the backend type check passes. The 11 validate errors are these same errors.
+**Type check and validate: real defect.** `tsconfig.json` and `apps/app/tsconfig.json` mapped `#job-db/*.js` to `.pikku/db` at the repository root, but Pikku generates it in `packages/functions/.pikku/db`. A fresh checkout reported `TS2307: Cannot find module '#job-db/schema.gen.js'` in the database modules and two tests, then `TS2322` at `local-sheet-store.ts:174`. A checkout that still had an older root `.pikku/db` would have hidden this. With the mapping pointed at the generated folder in a temporary config, the backend type check passed. The 11 validate errors were these same errors. Fixed in 08320ed.
 
 **Order dependency, not a defect.** Before `bun run build`, the app type check and validate also miss `src/paraglide` and `routeTree.gen`, which the build generates.
 
