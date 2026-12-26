@@ -29,6 +29,7 @@ export type TaskRequest<T> = {
   taskId: string
   capability: z.infer<typeof Capability>
   prompt: string
+  /** Must be synchronous: an async refinement or transform makes every answer invalid. */
   schema: z.ZodType<T>
   effort: 'medium' | 'high'
   tools: readonly string[]
