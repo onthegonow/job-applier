@@ -3,9 +3,10 @@ import { PendingEdits } from './PendingEdits'
 import { useState } from 'react'
 import { ActivityTray } from './ActivityTray'
 import { AppUpdates } from './AppUpdates'
+import { Logo } from './Logo'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import { BriefcaseBusiness, ChartPie, Table2, Workflow } from 'lucide-react'
+import { ChartPie, Table2, Workflow } from 'lucide-react'
 import { m } from '@/i18n/messages'
 import { Steps } from './layout/nav'
 import { isSubmitted, DocumentBusy, useJob, useTracker, jobName } from '@/lib/tracker'
@@ -28,10 +29,8 @@ export function AppShell() {
         <div className="flex h-dvh flex-col bg-muted/40">
           <header className="relative shrink-0 border-b bg-background">
             <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
-              <span className="hidden items-center gap-2 font-heading text-base font-semibold 2xl:flex">
-                <BriefcaseBusiness className="size-4" />
-                {m.app__name()}
-              </span>
+              <Logo className="h-5 2xl:hidden" />
+              <Logo wordmark className="hidden h-7 2xl:block" />
               <div className="flex items-center gap-1">
                 {(
                   [
