@@ -189,6 +189,7 @@ function RuleList({
         )}
       </div>
       <p className="text-sm text-muted-foreground">{note}</p>
+      {resume && <Suggest resume={resume} />}
       {adding && (
         <Card variant="panel">
           <RuleForm resume={resume} onClose={close} />
@@ -206,6 +207,52 @@ function RuleList({
         <p className="text-sm">{m.rules__empty()}</p>
       )}
     </section>
+  )
+}
+
+/** Asks the assistant for rules, once enough résumés have recorded decisions. */
+function Suggest({ resume }: { resume: Resume }) {
+  const client = useQueryClient()
+  const key = ['rule-suggestions', resume]
+  const status = useQuery({
+    queryKey: key,
+    queryFn: async () => {
+      const before = client.getQueryData<{ state: string }>(key)
+      const now = await desktop.post('/editor/rules/suggest/status', { resume })
+      if (before?.state === 'running' && now.state !== 'running')
+        await client.invalidateQueries({ queryKey })
+      return now
+    },
+    refetchInterval: ({ state }) => (state.data?.state === 'running' ? 4000 : false),
+  })
+  const start = useMutation({
+    mutationFn: () => desktop.post('/editor/rules/suggest', { resume }),
+    onSuccess: (now) => client.setQueryData(key, now),
+  })
+  const { data } = status
+  if (!data) return null
+  const running = start.isPending || data.state === 'running'
+  const idle = !running && data.ready
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        aria-disabled={!idle}
+        onClick={() => idle && start.mutate()}
+      >
+        {m.rules__suggest()}
+      </Button>
+      <span role="status" className="text-sm text-muted-foreground">
+        {running
+          ? m.rules__suggesting()
+          : start.isError || data.state === 'failed'
+            ? m.rules__failed()
+            : data.state === 'done'
+              ? m.rules__suggestedCount({ count: data.suggested, refused: data.refused })
+              : m.rules__recorded({ jobs: data.jobs, needed: data.needed })}
+      </span>
+    </div>
   )
 }
 

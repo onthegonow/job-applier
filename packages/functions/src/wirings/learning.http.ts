@@ -9,6 +9,10 @@ import {
   setResumeLearning,
   readRunRules,
 } from '../functions/editor/learning.function.js'
+import {
+  readRuleSuggestions,
+  startRuleSuggestions,
+} from '../functions/workflow/learning.function.js'
 wireHTTP({
   method: 'post',
   route: '/editor/rules/list',
@@ -55,6 +59,20 @@ wireHTTP({
   method: 'post',
   route: '/editor/rules/run',
   func: readRunRules,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/editor/rules/suggest',
+  func: startRuleSuggestions,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/editor/rules/suggest/status',
+  func: readRuleSuggestions,
   auth: false,
   middleware: [localOperator],
 })

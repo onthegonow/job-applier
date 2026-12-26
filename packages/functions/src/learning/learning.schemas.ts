@@ -94,3 +94,23 @@ export const RunRules = z.object({
 })
 
 export const NoInput = z.object({})
+
+export const SuggestRulesInput = z.object({ resume: Resume })
+/** Counts and a position only. The decisions themselves stay in their table. */
+export const RuleEvidence = z.object({
+  ready: z.boolean(),
+  jobs: z.number(),
+  decisions: z.number(),
+  upTo: z.number(),
+})
+export const StartRulesInput = SuggestRulesInput.extend({ upTo: z.number() })
+export const SaveRulesInput = StartRulesInput.extend({ taskId: z.string(), provider: z.string() })
+export const SuggestedRules = z.object({ suggested: z.number(), refused: z.number() })
+export const SuggestRulesStatus = z.object({
+  state: z.enum(['none', 'running', 'done', 'failed']),
+  jobs: z.number(),
+  needed: z.number(),
+  ready: z.boolean(),
+  suggested: z.number(),
+  refused: z.number(),
+})
