@@ -19,6 +19,7 @@
 - No real transcript, email, name or meeting title is committed. Results describe shapes and pass or fail.
 - Subscriptions only. `ANTHROPIC_API_KEY` is unset for every Claude run. No fallback to another provider or a paid API.
 - Export function schemas as named constants (PKU489). Keep Bun's hoisted linker. Never bypass lint or `apps/app/test/controls.test.mjs`.
+- In a fresh worktree run `bun install --frozen-lockfile`, `bunx --bun pikku bootstrap` and `bun run build` first; type checks and `pikku validate` need the generated files.
 - Checks before finishing a task that changes code: `bunx --bun pikku all`, `bun run lint`, `bun run format:check`, `bunx --bun pikku validate`, `(cd apps/app && bun run tsc)`, `(cd packages/functions && bun run tsc)`, `bun test`.
 - Commit messages end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Do not push.
 

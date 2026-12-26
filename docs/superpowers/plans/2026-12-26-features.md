@@ -20,6 +20,7 @@
 - Subscriptions only. Unset `ANTHROPIC_API_KEY` for every Claude run. Never fall back to another provider or a paid API.
 - **Pikku first:** scheduled or multi-step work is a `pikkuWorkflowFunc` whose steps are named `workflow.do` calls with a literal `retries`; reads and writes are Pikku functions with named schema constants (PKU489). No private queue, timer loop or background promise. A failed step throws, so Pikku's run history shows it as failed. Step inputs and outputs hold IDs, counts and short summaries, never email bodies, transcripts or prompts, because Pikku stores them.
 - UI uses `@project/blocks/ui/*`, `m.*()` strings, theme tokens and TanStack. Never bypass lint or `apps/app/test/controls.test.mjs`.
+- In a fresh worktree run `bun install --frozen-lockfile`, `bunx --bun pikku bootstrap` and `bun run build` first; type checks and `pikku validate` need the generated files.
 - Checks before finishing a task that changes code: `bunx --bun pikku all`, `bun run lint`, `bun run format:check`, `bunx --bun pikku validate`, `bunx --bun pikku i18n list`, `(cd apps/app && bun run tsc && bun run lint)`, `(cd packages/functions && bun run tsc)`, `bun test`.
 - Commits end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Do not push.
 - Do not touch files another stream owns (listed under Ownership). Report the need instead.
