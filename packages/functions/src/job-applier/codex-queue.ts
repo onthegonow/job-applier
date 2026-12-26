@@ -1,6 +1,7 @@
 import type { Kysely, Selectable } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
+import { refuseInPreview } from '../lib/preview.js'
 import { idleSeconds, pendingField } from './fill-progress.js'
 import { FillProgress, CodexRun, CodexStatus, type CodexTicket } from './codex.schemas.js'
 export type Ticket = z.infer<typeof CodexTicket>
@@ -8,6 +9,7 @@ export type Run = z.infer<typeof CodexRun>
 export type Store = Kysely<DB>
 const table = 'jobApplierCodexRuns'
 export async function enqueue(db: Store, run: Run) {
+  refuseInPreview()
   const { jobId, kind, document } = run
   if (kind === 'review')
     await db

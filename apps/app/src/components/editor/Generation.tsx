@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { Disclosure } from '@/components/Disclosure'
 import { useEffect, useState } from 'react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
@@ -154,7 +155,7 @@ export function GenerateButton({
 }
 export function ReviewReport({ state, version }: { state: State; version?: string }) {
   const { status, result, running, generate } = state
-  if (generate.isError) return <p role="alert">{m.gen__error()}</p>
+  if (generate.isError) return <p role="alert">{problem(generate.error, m.gen__error())}</p>
   if (status.isError)
     return (
       <Button variant="outline" onClick={() => void status.refetch()}>

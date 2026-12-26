@@ -1,0 +1,82 @@
+// Runs in its own process. Each way out of the Mac is tried once, with recorders behind it.
+import { calls } from './record-outbound.js'
+import type { EventEmitter } from 'node:events'
+import dgram from 'node:dgram'
+import dns from 'node:dns'
+import http from 'node:http'
+import http2 from 'node:http2'
+import https from 'node:https'
+import net from 'node:net'
+import tls from 'node:tls'
+import { mkdirSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const root = mkdtempSync(join(tmpdir(), 'job-applier-routes-'))
+mkdirSync(join(root, 'local'), { recursive: true })
+process.env.JOB_APPLIER_ROOT = root
+
+const src = '../../../src/'
+const storage = await import(src + 'job-applier/storage.js')
+const { googleSheetsGateway } = await import(src + 'job-applier/google-sheets.js')
+const { requirementExtractor } = await import(src + 'job-applier/requirements.js')
+const { fetchCompanyPage } = await import(src + 'job-applier/company-research.js')
+const { codexTurn } = await import(src + 'job-applier/codex-client.js')
+const { lead } = await import('../../../../../scripts/lead.js')
+const { writeJson } = storage
+
+const thread = '00000000-0000-4000-8000-000000000000'
+writeJson(join(root, 'local/lead/binding.json'), { thread, automation: 'test', cursor: 'test' })
+const sheets = googleSheetsGateway('synthetic-token', 'synthetic-spreadsheet')
+const named = await import('node:child_process')
+const socketError = (socket: EventEmitter) =>
+  new Promise((_, reject) => socket.once('error', reject))
+
+const routes: Record<string, () => unknown> = {
+  assistant: () => storage.openCodex(root),
+  assistantTurn: () => codexTurn({ root, instruction: 'synthetic', data: {} }),
+  assistantArchive: () => storage.archiveCodexThread(root, thread),
+  browserFocus: () => storage.focusApplicationTab('https://example.com/form'),
+  releaseCheck: () => storage.latestRelease(),
+  sheetsRead: () => sheets.read('A1:B2'),
+  sheetsWrite: () => sheets.write([{ range: 'A1', values: [['x']] }]),
+  requirementsModel: () =>
+    requirementExtractor('https://example.com/v1', 'synthetic').extract('text', []),
+  companyPage: () => fetchCompanyPage('https://example.com/'),
+  leadPoll: () => lead(['poll'], thread, join(root, 'local/lead')),
+  spawn: () => named.spawn('/usr/bin/true'),
+  exec: () => named.exec('true'),
+  execFile: () => named.execFile('/usr/bin/true'),
+  fork: () => named.fork('/dev/null'),
+  spawnSync: () => named.spawnSync('/usr/bin/true'),
+  execSync: () => named.execSync('true'),
+  execFileSync: () => named.execFileSync('/usr/bin/true'),
+  bunSpawn: () => Bun.spawn(['/usr/bin/true']),
+  bunSpawnSync: () => Bun.spawnSync(['/usr/bin/true']),
+  bunShell: () => Bun.$`true`,
+  bunConnect: () => Bun.connect({ hostname: '127.0.0.1', port: 9, socket: { data() {} } }),
+  bunUdp: () => Bun.udpSocket({}),
+  fetch: () => fetch('http://127.0.0.1:9/'),
+  webSocket: () => new WebSocket('ws://127.0.0.1:9/'),
+  http: () => socketError(http.get('http://127.0.0.1:9/')),
+  https: () => socketError(https.get('https://127.0.0.1:9/')),
+  http2: () => socketError(http2.connect('http://127.0.0.1:9/')),
+  socket: () => socketError(net.connect(9, '127.0.0.1')),
+  tls: () => socketError(tls.connect(9, '127.0.0.1')),
+  dns: () => dns.lookup('example.com', () => undefined),
+  dnsPromises: () => dns.promises.lookup('example.com'),
+  udp: () => dgram.createSocket('udp4'),
+}
+const results: Record<string, { error: string; calls: string[] }> = {}
+for (const [name, run] of Object.entries(routes)) {
+  calls.length = 0
+  let error = 'none'
+  try {
+    await Promise.race([run(), new Promise((resolve) => setTimeout(resolve, 3000))])
+  } catch (e) {
+    error = e instanceof Error ? e.message : String(e)
+  }
+  results[name] = { error, calls: [...calls] }
+}
+process.stdout.write('RESULT' + JSON.stringify(results) + '\n')
+process.exit(0)

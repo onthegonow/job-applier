@@ -1,4 +1,5 @@
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
+import { refuseInPreview } from '../../lib/preview.js'
 import {
   InboxTrigger,
   InboxBatch,
@@ -73,6 +74,8 @@ export const readAgentUpdates = pikkuSessionlessFunc({
   input: FeedInput,
   output: FeedView,
   func: async ({ kysely }, input, { rpc }) => {
+    // Copied events belong to the live app. Only the app's own tray may read them here.
+    if (input.session !== 'activity-tray') refuseInPreview()
     if (input.check && settings().mailbox)
       await rpc.startWorkflow('reviewApplicationInbox', { manual: true })
     return feed(kysely, input)
