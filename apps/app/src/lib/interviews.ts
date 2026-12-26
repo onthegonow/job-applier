@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { desktop } from './desktop'
 
-const list = () => desktop.post('/interviews/list')
+const list = () => desktop.post('/interviews/list', {})
 const read = (interviewId: string) => desktop.post('/interviews/read', { interviewId })
 export type Interview = Awaited<ReturnType<typeof list>>['interviews'][number]
 export type InterviewDetail = Awaited<ReturnType<typeof read>>
@@ -19,7 +19,12 @@ export const useInterview = (id: string) =>
   })
 export function useRefreshInterviews() {
   const client = useQueryClient()
-  return () => client.invalidateQueries({ queryKey: key })
+  // Attaching a role can move its status, so the tracker is read again too.
+  return () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: key }),
+      client.invalidateQueries({ queryKey: ['tracker'] }),
+    ])
 }
 /** Takes a deleted interview off the list without asking for it again. */
 export function useForgetInterview() {

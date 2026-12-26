@@ -252,7 +252,9 @@ function TranscriptPane({
                 {quote && start >= 0 ? (
                   <>
                     {asI18n(text.slice(0, start))}
-                    <mark ref={center}>{asI18n(quote.text)}</mark>
+                    <mark ref={center} className="bg-priority text-score-ink">
+                      {asI18n(quote.text)}
+                    </mark>
                     {asI18n(text.slice(start + quote.text.length))}
                   </>
                 ) : (

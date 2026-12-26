@@ -4,6 +4,7 @@ import {
   InterviewDetail,
   InterviewIdInput,
   InterviewList,
+  InterviewListInput,
   MapInterviewInput,
   TranscriptFileInput,
   TranscriptPasteInput,
@@ -24,6 +25,7 @@ export const getInterviews = pikkuSessionlessFunc({
   description: 'List the imported interviews, newest first.',
   auth: false,
   readonly: true,
+  input: InterviewListInput,
   output: InterviewList,
   func: async ({ kysely }) => listInterviews(kysely),
 })

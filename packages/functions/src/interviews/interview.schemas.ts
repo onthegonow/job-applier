@@ -78,6 +78,7 @@ export const InterviewSummary = z.object({
   startedAt: z.string().nullable(),
   state: ReadingState,
 })
+export const InterviewListInput = z.object({})
 export const InterviewList = z.object({ interviews: z.array(InterviewSummary) })
 export const InterviewDetail = InterviewSummary.extend({
   items: z.array(InterviewItem),
