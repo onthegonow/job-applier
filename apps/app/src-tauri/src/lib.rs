@@ -33,6 +33,12 @@ fn sidecar(app: &AppHandle) -> Result<Command, tauri_plugin_shell::Error> {
     app.shell().sidecar("pikku-server")
 }
 
+/// Debug builds only: the tests run the app with no window and without it
+/// taking the focus. A release build ignores the variable.
+fn no_window() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("JOB_APPLIER_TEST_NO_WINDOW").is_some()
+}
+
 pub fn run() {
     // A second launch must never spawn a second sidecar: that would be two
     // SQLite writers on one file. Focus what is already running instead.
@@ -41,7 +47,7 @@ pub fn run() {
         window::show(app);
     }));
 
-    pikku::plugins(builder)
+    let mut app = pikku::plugins(builder)
         .setup(|app| {
             app.manage(window::Shell {
                 page: Mutex::new(window::Page::Starting),
@@ -52,8 +58,11 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while running the app")
-        .run(|app, event| match event {
+        .expect("error while running the app");
+    if no_window() {
+        app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
+    }
+    app.run(|app, event| match event {
             // Closing the window leaves the menu-bar icon and the server. A
             // message about a failed start has nothing worth keeping open.
             RunEvent::ExitRequested {
