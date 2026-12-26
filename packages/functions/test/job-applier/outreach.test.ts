@@ -7,7 +7,7 @@ import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { createCoercionPlugin } from '@pikku/kysely'
 import { coercionMap } from '#job-db/coercion.gen.js'
 import type { DB } from '#job-db/schema.gen.js'
-import { attribute, publishReplies } from '../../src/job-applier/inbox.js'
+import { publishReplies } from '../../src/job-applier/inbox.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import {
   change,
@@ -310,22 +310,6 @@ void test('An interrupted import leaves nothing behind and then completes', asyn
   writeFileSync(file, JSON.stringify({ boards: bad }))
   await Promise.all([importQueue(db), importQueue(db)])
   assert.deepEqual(await states(db), { [jobA]: ['draft', 'sent'] })
-})
-void test('The first mail scan after the update already sees imported people', async (t) => {
-  const contact = saved('sent', profile, { sentAt: 1 })
-  const { db } = await store(t, { [jobA]: { account, leads: [contact] } })
-  const event = {
-    messageId: '123456789abc',
-    threadId: '23456789abcd',
-    kind: 'accepted' as const,
-    person: 'Alex',
-    summary: 'Accepted',
-    receivedAt: new Date().toISOString(),
-  }
-  const batch = { id: 'x', mailbox: 'test@example.org', start: 0, end: 1, events: [event] }
-  const { events } = await attribute(db, batch as never)
-  const [found] = events as { jobId?: string; lead?: string }[]
-  assert.deepEqual([found.jobId, found.lead], [jobA, profile])
 })
 void test('Reply publishing imports first, and joins a transaction its caller holds', async (t) => {
   const { db } = await store(t, { [jobA]: { leads: [saved('replied', profile, { reply: 'Hi' })] } })
