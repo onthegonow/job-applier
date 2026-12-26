@@ -12,6 +12,9 @@
     }
   },
   "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    },
     "resources": {
       "../../../db/sqlite/": "db/sqlite/"
     }

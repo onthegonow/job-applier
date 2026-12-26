@@ -14,6 +14,8 @@
     "package:standalone": "bun scripts/package-standalone.mjs",
     "test:mac-pdf": "JOB_APPLIER_SERVER=\"${JOB_APPLIER_SERVER:-.deploy/standalone/root-dist/root}\" bun test ./scripts/mac-pdf.test.ts",
     "package:mac": "bun scripts/package-mac.mjs",
+    "package:dmg": "bun scripts/package-dmg.mjs",
+    "notarize:mac": "bun scripts/notarize-mac.mjs",
     "prebuild": "bun test apps/app/test/controls.test.mjs && bunx --bun pikku all",
     "build": "bun run --filter '*' --if-present build",
     "lead": "bun scripts/lead.ts",
@@ -36,10 +38,11 @@
     "@pikku/schedule": "^0.12.16"
   },
   "devDependencies": {
-    "oxc-parser": "^0.148.0",
     "@pikku/cli": "0.12.233",
     "@pikku/deploy-standalone": "^0.12.40",
     "@types/node": "^26.6.6",
+    "better-sqlite3": "13.2.0",
+    "oxc-parser": "^0.148.0",
     "oxfmt": "^0.77.0",
     "oxlint": "^1.92.0",
     "oxlint-tsgolint": "^7.0.2006",
