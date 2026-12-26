@@ -479,6 +479,7 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
         </div>
       )}
       <Refusal change={toggle} />
+      <Refusal change={confirm} />
       <Refusal change={forget} />
       <div className="flex flex-wrap gap-2">
         <Button
@@ -496,7 +497,7 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
           variant="outline"
           aria-disabled={busy}
           aria-describedby={textId}
-          onClick={() => setEditing(true)}
+          onClick={() => !busy && setEditing(true)}
         >
           {m.rules__edit()}
         </Button>

@@ -355,26 +355,3 @@ export async function unlessItFails(
     logger.warn('A résumé edit was saved but not recorded: ' + (error as Error).name)
   }
 }
-
-/** Forgets everything recorded for a job, and the support it gave to rules. */
-export async function removeJobLearning(db: Db, jobId: string) {
-  await db.transaction().execute(async (tx) => {
-    const runs = tx.selectFrom('jobApplierLearningRuns').select('runId').where('jobId', '=', jobId)
-    const events = tx
-      .selectFrom('jobApplierLearningEvents')
-      .select('eventId')
-      .where('jobId', '=', jobId)
-    const suggestions = tx
-      .selectFrom('jobApplierLearningSuggestions')
-      .select('suggestionId')
-      .where('runId', 'in', runs)
-    await tx.deleteFrom('jobApplierLearningSupport').where('eventId', 'in', events).execute()
-    await tx.deleteFrom('jobApplierLearningEvents').where('jobId', '=', jobId).execute()
-    await tx
-      .deleteFrom('jobApplierLearningOutcomes')
-      .where('suggestionId', 'in', suggestions)
-      .execute()
-    await tx.deleteFrom('jobApplierLearningSuggestions').where('runId', 'in', runs).execute()
-    await tx.deleteFrom('jobApplierLearningRuns').where('jobId', '=', jobId).execute()
-  })
-}

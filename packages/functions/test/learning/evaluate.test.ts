@@ -41,8 +41,9 @@ void test('outcomes are counted with and without learned rules, for each r√©sum√
   await add('c2', 0, ['reverted'], { jobId: 'c' })
   await add('old', 0, ['kept'], { recovered: 1 })
   await add('e', 1, ['reverted'], { resume: 'eu' })
-  // Submitted later with other words: the suggestion still counts once.
+  // Submitted later: only what was there at the submission counts.
   await end('a0', 'submitted', 'reworded')
+  await end('a1', 'submitted', 'kept')
 
   const zero = { kept: 0, reworded: 0, reverted: 0, pending: 0 }
   const byKey = (await countOutcomes(db)).sort((x, y) =>
@@ -51,6 +52,6 @@ void test('outcomes are counted with and without learned rules, for each r√©sum√
   assert.deepEqual(byKey, [
     { ...zero, resume: 'eu', learned: true, jobs: 1, reverted: 1 },
     { ...zero, resume: 'us', learned: false, jobs: 1, kept: 1, reverted: 2 },
-    { ...zero, resume: 'us', learned: true, jobs: 2, kept: 2, reworded: 2, pending: 1 },
+    { ...zero, resume: 'us', learned: true, jobs: 2, kept: 2, reworded: 1, pending: 1 },
   ])
 })

@@ -88,6 +88,7 @@ async function statusOf({ kysely, workflowService }: Services, resume: ResumeId,
 
 export const startRuleSuggestions = pikkuSessionlessFunc({
   description: 'Look for new rules in the recorded decisions because the person asked.',
+  tags: ['outbound'],
   auth: false,
   input: SuggestRulesInput,
   output: SuggestRulesStatus,

@@ -13,7 +13,12 @@ import {
 } from '../../src/functions/workflow/learning.function.js'
 import { preferencesFor } from '../../src/learning/preferences.js'
 import { listRules, saveRule, setLearning, switchRule } from '../../src/learning/rules.js'
-import { evidenceFor, rulePrompt } from '../../src/learning/suggest-rules.js'
+import {
+  evidenceFor,
+  RuleAnswer,
+  rulePrompt,
+  saveSuggestions,
+} from '../../src/learning/suggest-rules.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { fakeProvider, type FakeReply } from '../providers/fake-provider.js'
 import { fields, logger, setup, titles } from './fixture.test.js'
@@ -303,4 +308,52 @@ void test('clicking twice starts one run, and its result can be read later', asy
   assert.deepEqual([read.state, read.suggested], ['done', 1])
   const other = (await readRuleSuggestions.func(services, { resume: 'eu' }, {} as never))!
   assert.equal(other.state, 'none')
+})
+
+void test('filling a prompt is no new support, and accept with a rewording in one save is', async (t) => {
+  const { db, change, suggest, save } = await edited(t, [])
+  await suggest('run', '1', [
+    change('t5', 'Grew the workshop.', { placeholder: 'by how much' }),
+    change('t3', 'New summary'),
+  ])
+  const open = 'Grew the workshop. [[by how much]]'
+  await save('1', { t5: open }, 'run', [{ field: 't5', action: 'accept', batch: 2 }])
+  await save('1', { t5: 'Grew the workshop. It is larger.' })
+  await save('1', { t3: 'New summary, my way' }, 'run', [{ field: 't3', action: 'accept' }])
+  const seen = async () =>
+    (await evidenceFor(db, 'us')).items.map((i) => [i.section, i.what, i.weight, i.after])
+  assert.deepEqual(await seen(), [
+    ['bullet', 'accepted', 0.5, 'Grew the workshop. It is larger.'],
+    ['summary', 'reworded', 1, 'New summary, my way'],
+  ])
+  await save('1', { t5: 'Made the workshop larger.' })
+  assert.deepEqual((await seen())[1], ['bullet', 'reworded', 1, 'Made the workshop larger.'])
+})
+
+void test('jobs whose every decision was undone or untrue do not count towards the five', async (t) => {
+  const { db, change, suggest, save } = await edited(t, ['1'])
+  for (const id of ['2', '3']) {
+    await suggest('r' + id, id, [change('t2', 'A')])
+    await save(id, { t2: 'A' }, 'r' + id, [{ field: 't2', action: 'accept' }])
+    await save(id, { t2: fields.t2 }, 'r' + id, [{ field: 't2', reopen: true }])
+  }
+  await suggest('r4', '4', [change('t2', 'A')])
+  await save('4', { t2: fields.t2 }, 'r4', [{ field: 't2', action: 'reject', reason: 'untrue' }])
+  assert.equal((await evidenceFor(db, 'us')).jobs, 1)
+})
+
+void test('an employer named only inside a bullet is refused in a learned rule', async (t) => {
+  const { db, suggest, save, change } = await edited(t, ['1', '2', '3'])
+  await suggest('more', '4', [change('t6', 'Wrote the handbook with Globex and others.')])
+  await save('4', { t6: 'Wrote the handbook with Globex and others.' }, 'more', [
+    { field: 't6', action: 'accept' },
+  ])
+  const { items, upTo } = await evidenceFor(db, 'us')
+  const answer = rule(
+    items.map((i) => i.eventId),
+    { text: 'Put globex work before the rest.' },
+  )
+  const input = { resume: 'us' as const, upTo, runId: 'x' }
+  const counts = await saveSuggestions(db, input, RuleAnswer.parse({ rules: [answer] }))
+  assert.deepEqual(counts, { suggested: 0, refused: 1 })
 })

@@ -11,14 +11,13 @@ export async function countOutcomes(db: Db): Promise<z.infer<typeof RuleCounts>[
     .selectFrom('jobApplierLearningOutcomes as o')
     .innerJoin('jobApplierLearningSuggestions as s', 's.suggestionId', 'o.suggestionId')
     .innerJoin('jobApplierLearningRuns as r', 'r.runId', 's.runId')
-    .select(['o.suggestionId', 'o.outcome', 'r.jobId', 'r.resume', 'r.learnedRules'])
+    .select(['o.stage', 'o.outcome', 'r.jobId', 'r.resume', 'r.learnedRules'])
     .where('r.recovered', '=', 0)
-    // “completed” sorts before “submitted”, so the later stage is the one kept below.
-    .orderBy('o.stage')
     .execute()
-  const last = new Map(rows.map((row) => [row.suggestionId, row]))
+  const submitted = new Set(rows.filter((r) => r.stage === 'submitted').map((r) => r.jobId))
+  const last = rows.filter((r) => r.stage === 'submitted' || !submitted.has(r.jobId))
   const groups = new Map<string, { counts: z.infer<typeof RuleCounts>; jobs: Set<string> }>()
-  for (const { resume, learnedRules, outcome, jobId } of last.values()) {
+  for (const { resume, learnedRules, outcome, jobId } of last) {
     const learned = learnedRules > 0
     const key = resume + learned
     const counts = { resume, learned, jobs: 0, kept: 0, reworded: 0, reverted: 0, pending: 0 }

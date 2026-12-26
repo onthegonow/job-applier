@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { importJobs, readTracker, updateTracker } from '../../src/job-applier/tracker.js'
 import type { TrackerChange } from '../../src/job-applier/tracker.schemas.js'
 import type { z } from 'zod'
+import { writeJson } from '../../src/job-applier/storage.js'
 import { fields, setup } from './fixture.test.js'
 
 async function tracked(t: Parameters<typeof setup>[0]) {
@@ -109,4 +111,30 @@ void test('the tick is saved when its outcomes cannot be', async (t) => {
   const warn = t.mock.method(console, 'warn', () => {})
   assert.deepEqual((await patch({ completed: ['resume'] })).completed, ['resume'])
   assert.equal(warn.mock.callCount(), 1)
+})
+
+void test('a regeneration between two ticks leaves no outcome of the suggestions it took away', async (t) => {
+  const { change, suggest, save, patch, outcomes } = await tracked(t)
+  await suggest('first', '1', [change('t2', 'A'), change('t3', 'B'), change('t5', 'C')])
+  await patch({ completed: ['resume'] })
+  assert.equal(Object.keys(await outcomes()).length, 3)
+  await patch({ completed: [] })
+  await new Promise((resolve) => setTimeout(resolve, 2))
+  await suggest('second', '1', [change('t3', 'D')])
+  await save('1', { t3: 'D' }, 'second', [{ field: 't3', action: 'accept' }])
+  await patch({ completed: ['resume'] })
+  assert.deepEqual(await outcomes(), { 'second t3': ['kept', 'D'] })
+})
+
+void test('a submission confirmed by a receipt records its outcomes once', async (t) => {
+  const { change, suggest, save, outcomes, events, db, paths } = await tracked(t)
+  await suggest('run', '1', [change('t2', 'Kept headline')])
+  await save('1', { t2: 'Kept headline' }, 'run', [{ field: 't2', action: 'accept' }])
+  writeJson(join(paths.local, 'applications', '1', 'target.json'), {
+    submitted: { confirmed: '2026-01-02T00:00:00.000Z' },
+  })
+  await importJobs(db, paths)
+  await importJobs(db, paths)
+  assert.deepEqual(await outcomes('submitted'), { 'run t2': ['kept', 'Kept headline'] })
+  assert.equal((await events()).filter((e) => e.kind === 'submitted').length, 1)
 })

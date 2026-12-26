@@ -56,17 +56,22 @@ export async function recordOutcomes(
           .insertInto('jobApplierLearningEvents')
           .values({ kind: stage, jobId, resume, atMs })
           .execute()
+        // The stage is replaced as a whole: a suggestion that a later run took away counts for nothing.
+        await tx
+          .deleteFrom('jobApplierLearningOutcomes')
+          .where('stage', '=', stage)
+          .where('suggestionId', 'in', (e) =>
+            e
+              .selectFrom('jobApplierLearningSuggestions as s')
+              .innerJoin('jobApplierLearningRuns as r', 'r.runId', 's.runId')
+              .select('s.suggestionId')
+              .where('r.jobId', '=', jobId),
+          )
+          .execute()
         if (outcomes.length)
           await tx
             .insertInto('jobApplierLearningOutcomes')
             .values(outcomes.map((outcome) => ({ ...outcome, stage, atMs })))
-            .onConflict((c) =>
-              c.columns(['suggestionId', 'stage']).doUpdateSet((e) => ({
-                outcome: e.ref('excluded.outcome'),
-                finalText: e.ref('excluded.finalText'),
-                atMs: e.ref('excluded.atMs'),
-              })),
-            )
             .execute()
       }
     })

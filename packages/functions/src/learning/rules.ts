@@ -5,7 +5,7 @@ import { editorSnapshot, hasEditor } from '../job-applier/drafts.js'
 import { jobApplierPaths, loadCatalog } from '../job-applier/storage.js'
 import { countOutcomes } from './evaluate.js'
 import { idsOf, lastDecisions, type Db, type ResumeId } from './learning-store.js'
-import { cleanRule, namesIn, ruleProblem, type RuleProblem } from './rule-check.js'
+import { cleanRule, namesIn, properNames, ruleProblem, type RuleProblem } from './rule-check.js'
 import { Resume, Rule, type RulesView, type SaveRuleInput } from './learning.schemas.js'
 
 type Paths = ReturnType<typeof jobApplierPaths>
@@ -36,6 +36,9 @@ export async function knownNames(db: Db, resume: ResumeId | null, paths = jobApp
       ...[...companies.map((c) => c.name), ...catalog.map((job) => job.company)].flatMap(namesIn),
     ],
     titles: catalog.map((job) => job.title),
+    names: mainResumes(paths).flatMap((id) =>
+      properNames(Object.values(editorSnapshot(id, paths.root).fields)),
+    ),
     resumes: mainResumes(paths)
       .filter((id) => !resume || id === resume)
       .map((id) => Object.values(editorSnapshot(id, paths.root).fields).join('\n')),

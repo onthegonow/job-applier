@@ -4,7 +4,7 @@ import { InMemorySchedulerService } from '@pikku/schedule'
 import { setSingletonServices } from '@pikku/core/state'
 import { saveResume } from '../../src/functions/editor/resume.function.js'
 import { resume } from '../../src/job-applier/drafts.js'
-import { removeJobLearning, suggestionsFor } from '../../src/learning/learning-store.js'
+import { suggestionsFor } from '../../src/learning/learning-store.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
 import { fields, logger, setup } from './fixture.test.js'
 
@@ -171,25 +171,4 @@ void test('suggestions reach the person when they cannot be stored', async (t) =
   const { db, change, suggest } = await setup(t)
   await db.schema.dropTable('jobApplierLearningSuggestions').execute()
   await suggest('run', '1', [change('t2', 'One')])
-})
-
-void test('removing a job removes its records and nobody else’s', async (t) => {
-  const { db, change, suggest, save, events } = await setup(t)
-  for (const id of ['1', '2']) {
-    await suggest('run-' + id, id, [change('t2', 'One')])
-    await save(id, { t2: 'One' }, 'run-' + id, [{ field: 't2', action: 'accept' }])
-  }
-  const [first] = await events()
-  await db
-    .insertInto('jobApplierLearningSupport')
-    .values({ ruleId: 'rule', eventId: first.eventId })
-    .execute()
-  await removeJobLearning(db, '1')
-  assert.deepEqual(
-    (await events()).map((e) => e.jobId),
-    ['2'],
-  )
-  assert.deepEqual(await suggestionsFor(db, '1', 'us'), [])
-  assert.equal((await suggestionsFor(db, '2', 'us')).length, 1)
-  assert.deepEqual(await db.selectFrom('jobApplierLearningSupport').selectAll().execute(), [])
 })

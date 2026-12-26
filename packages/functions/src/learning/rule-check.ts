@@ -4,11 +4,17 @@ import type { Rule, RuleSaved } from './learning.schemas.js'
 export type RuleProblem = NonNullable<z.infer<typeof RuleSaved>['problem']>
 
 const numbers =
-  /[\p{N}%‰]|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?|thousands?|millions?|billions?|trillions?|dozens?|half|halve[ds]?|thirds?|quarters?|twice|double[ds]?|triple[ds]?|tenfold|percent|per cent)\b/iu
+  /[\p{N}%‰]|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|tens|hundreds?|thousands?|millions?|billions?|trillions?|dozens?|scores? of|half|hal(?:ve[ds]?|ving)|thirds?|quarters?|twice|thrice|(?:doubl|tripl|trebl|quadrupl|quintupl)(?:e[ds]?|ing)|(?:two|three|four|five|six|seven|eight|nine|ten|hundred|thousand|many|multi)-?fold|percent|per cent)\b/iu
 const titles =
-  /\b(?:managers?|directors?|heads? of|vps?|(?:vice )?presidents?|chiefs?|officers?|c[etpfom]os?|(?:co-?)?founders?|leaders?|engineers?|designers?|analysts?|consultants?|owners?|principals?|executives?|specialists?|coordinators?|interns?|recruiters?|developers?|architects?|scientists?|strategists?|advis[eo]rs?|pms?|partners?|associates?|(?:product|team|tech|technical|design|engineering|project|sales|marketing|group|squad) leads?)\b/i
+  /\b(?:managers?|directors?|heads?|vps?|(?:vice )?presidents?|chiefs?|officers?|c[etpfom]os?|(?:co-?)?founders?|leaders?|engineers?|designers?|analysts?|consultants?|owners?|principals?|executives?|specialists?|coordinators?|interns?|recruiters?|developers?|programmers?|administrators?|architects?|scientists?|researchers?|strategists?|advis[eo]rs?|pms?|partners?|associates?|assistants?|supervisors?|accountants?|lawyers?|teachers?|nurses?|marketers?|technicians?|representatives?|entrepreneurs?|freelancers?|contractors?|trainees?|coach(?:es)?|(?:product|team|tech|technical|design|engineering|project|sales|marketing|group|squad|management|operations|data|research) leads?)\b/i
 // Capitalised words a wording rule may need. Any other could be a name nobody told us about.
 const plainCapitals = new Set(['AI', 'KPI', 'KPIs', 'OKR', 'OKRs', 'UX', 'UI', 'API', 'I'])
+// Words that may open a sentence. A name can hide there, so any other opening is refused.
+const openings = new Set(
+  "a add adapt after all always an and any avoid be before begin bold both bring bullet bullets but change choose close combine concrete connect cut define describe do don't drop each emphasise emphasize end every existing experience explain favor favour finish focus follow for frame from give group headline headlines highlight if in include it keep lead leave let limit link make match mention merge mirror move name never no not omit on only open opening order phrase place plain prefer preserve put reflect remove reorder rephrase replace restore retain reword rewrite say sentences set shorten show skip split start state stay stick stress summaries summarise summarize summary tailor that the then these this those tie to treat trim try turn use verbs when where while with without words wording write".split(
+    ' ',
+  ),
+)
 const quoted = /[“"„«]([^”"“»]*)[”"“»]/g
 
 /** One line, with look-alike characters and invisible ones folded away. */
@@ -30,6 +36,31 @@ const says = (text: string, name: string) => {
   const words = plain(name)
   return words.length > 1 && (' ' + plain(text) + ' ').includes(' ' + words + ' ')
 }
+/** The same, also for “Examples” when the name is “Example”. */
+const names = (text: string, name: string) =>
+  says(text, name) || says(plain(text).replace(/(\p{L}{2})s(?= |$)/gu, '$1'), name)
+
+const words = (text: string) =>
+  [...text.matchAll(/\p{L}[\p{L}\p{M}\p{N}]*(?:[’'][\p{L}]+)?/gu)].map(({ 0: word, index }) => ({
+    word: word.replace(/’/g, "'"),
+    // Nothing before it, or the end of a sentence.
+    first: /(?:^|[.!?:]\s)\W*$/u.test(text.slice(0, index)),
+  }))
+
+/** Words this text writes only with capitals inside a sentence, so most likely names. */
+export function properNames(texts: string[]) {
+  // In a heading every word has a capital, which says nothing.
+  const all = texts.map(words).filter((text) => {
+    const capital = text.filter(({ word }) => /\p{Lu}/u.test(word))
+    return capital.length * 2 <= text.length
+  })
+  const lower = new Set(all.flat().flatMap(({ word }) => (/\p{Lu}/u.test(word) ? [] : word)))
+  return all.flat().flatMap(({ word, first }) => {
+    const small = word.toLowerCase()
+    const name = !first && /\p{Lu}/u.test(word) && !plainCapitals.has(word)
+    return name && small.length > 1 && !lower.has(small) && !openings.has(small) ? [word] : []
+  })
+}
 
 /** Names on a résumé heading, such as “Title, Employer · City”, and the name without its suffix. */
 export function namesIn(heading: string) {
@@ -49,7 +80,7 @@ export function namesIn(heading: string) {
  */
 export function ruleProblem(
   rule: Pick<z.infer<typeof Rule>, 'text' | 'kind' | 'origin'>,
-  known: { employers: string[]; titles: string[]; resumes: string[] },
+  known: { employers: string[]; titles: string[]; names: string[]; resumes: string[] },
 ): RuleProblem | undefined {
   const { kind, origin } = rule
   const text = cleanRule(rule.text)
@@ -60,11 +91,15 @@ export function ruleProblem(
   if (kind === 'keep' && !quotes.every(inResume)) return 'quote'
   if (origin !== 'learned') return
   if (numbers.test(text)) return 'number'
-  if (known.employers.some((name) => says(text, name))) return 'employer'
-  if (titles.test(text) || known.titles.some((title) => says(text, title))) return 'title'
+  if (known.employers.some((name) => names(text, name))) return 'employer'
+  if (titles.test(text) || known.titles.some((title) => names(text, title))) return 'title'
   // Only a quote checked above may stay, and only in a “keep” rule.
   const outside = kind === 'keep' ? text.replace(quoted, 'quote') : text
-  if (/[“”"„«»]/.test(outside)) return 'quote'
-  for (const [word] of outside.matchAll(/(?<=[^.!?:\s]\s+)\p{Lu}[\p{L}\p{M}’'-]*/gu))
-    if (!plainCapitals.has(word)) return 'name'
+  if (/[“”"„«»`‹›‚]|(?<!\p{L})['‘’]/u.test(outside)) return 'quote'
+  if (known.names.some((name) => names(outside, name))) return 'name'
+  for (const { word, first } of words(outside)) {
+    if (!/\p{Lu}/u.test(word) || plainCapitals.has(word)) continue
+    if (!first || !/^\p{Lu}[^\p{Lu}]*$/u.test(word) || !openings.has(word.toLowerCase()))
+      return 'name'
+  }
 }
