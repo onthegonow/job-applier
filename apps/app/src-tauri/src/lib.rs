@@ -1,0 +1,74 @@
+// Written once by `pikku app native init` — this file is yours to edit, and
+// pikku will not touch it again. The plugins in `frontends.<name>.native` are
+// initialised in pikku.rs, which pikku rewrites; keep the `pikku::plugins` call.
+//
+// The webview points at the sidecar's own HTTP origin rather than at
+// `tauri://localhost`, so cookies are first-party and there is no CORS. The
+// sidecar is the application; this shell only supervises it: `server` runs it,
+// `window` shows it and `menu` is the menu-bar icon.
+
+// A sidecar shell is a desktop program by construction, and saying so here is
+// the difference between an answer and a linker error: `bun build --compile`
+// emits no iOS or Android binary to ship, and iOS does not permit spawning a
+// bundled executable even if it did.
+#[cfg(mobile)]
+compile_error!(
+    "This app runs a bundled pikku server as a sidecar, which iOS and Android do not permit. Drop native.bundleServer from the frontend's config to bundle only the UI, or set native.url to open a deployed server."
+);
+
+mod menu;
+mod pikku;
+mod server;
+mod settings;
+mod window;
+
+use std::sync::Mutex;
+
+use tauri::{AppHandle, Manager, RunEvent};
+use tauri_plugin_shell::process::Command;
+use tauri_plugin_shell::ShellExt;
+
+/// The bundled server. `pikku app native check` looks for this call here.
+fn sidecar(app: &AppHandle) -> Result<Command, tauri_plugin_shell::Error> {
+    app.shell().sidecar("pikku-server")
+}
+
+pub fn run() {
+    // A second launch must never spawn a second sidecar: that would be two
+    // SQLite writers on one file. Focus what is already running instead.
+    let builder = tauri::Builder::default();
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        window::show(app);
+    }));
+
+    pikku::plugins(builder)
+        .setup(|app| {
+            app.manage(window::Shell {
+                page: Mutex::new(window::Page::Starting),
+                child: Mutex::new(None),
+            });
+            menu::add(app)?;
+            server::start(app.handle().clone());
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while running the app")
+        .run(|app, event| match event {
+            // Closing the window leaves the menu-bar icon and the server. A
+            // message about a failed start has nothing worth keeping open.
+            RunEvent::ExitRequested {
+                code: None, api, ..
+            } => {
+                let failed = matches!(
+                    *app.state::<window::Shell>().page.lock().unwrap(),
+                    window::Page::Failed(_)
+                );
+                if !failed {
+                    api.prevent_exit();
+                }
+            }
+            RunEvent::Reopen { .. } => window::show(app),
+            RunEvent::Exit => server::stop(app),
+            _ => {}
+        });
+}
