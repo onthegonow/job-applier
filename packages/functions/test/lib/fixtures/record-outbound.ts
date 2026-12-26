@@ -14,7 +14,7 @@ const reached = (name: string) => {
 const processes = childProcess as unknown as Record<string, unknown>
 for (const name of ['spawn', 'exec', 'execFile', 'fork', 'spawnSync', 'execSync', 'execFileSync'])
   processes[name] = () => reached('child_process.' + name)
-Object.assign(Bun, {
+Object.assign(Reflect.get(globalThis, 'Bun') as object, {
   spawn: () => reached('Bun.spawn'),
   spawnSync: () => reached('Bun.spawnSync'),
   $: () => reached('Bun.$'),

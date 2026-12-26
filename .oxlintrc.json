@@ -218,7 +218,8 @@
       "files": [
         "packages/functions/src/job-applier/storage.ts",
         "packages/functions/src/lib/preview.ts",
-        "packages/functions/src/lib/preview-guard.ts"
+        "packages/functions/src/lib/preview-guard.ts",
+        "scripts/preview-data.ts"
       ],
       "rules": {
         "no-restricted-imports": "off",
@@ -229,6 +230,7 @@
     {
       "files": [
         "**/*.test.ts",
+        "packages/functions/test/lib/fixtures/*.ts",
         "**/*.test.tsx",
         "**/*.spec.ts",
         "**/*.spec.tsx"

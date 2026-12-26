@@ -32,6 +32,7 @@ const named = await import('node:child_process')
 const socketError = (socket: EventEmitter) =>
   new Promise((_, reject) => socket.once('error', reject))
 
+const bun = Reflect.get(globalThis, 'Bun') as Record<string, (input: unknown) => unknown>
 const routes: Record<string, () => unknown> = {
   assistant: () => storage.openCodex(root),
   assistantTurn: () => codexTurn({ root, instruction: 'synthetic', data: {} }),
@@ -51,11 +52,11 @@ const routes: Record<string, () => unknown> = {
   spawnSync: () => named.spawnSync('/usr/bin/true'),
   execSync: () => named.execSync('true'),
   execFileSync: () => named.execFileSync('/usr/bin/true'),
-  bunSpawn: () => Bun.spawn(['/usr/bin/true']),
-  bunSpawnSync: () => Bun.spawnSync(['/usr/bin/true']),
-  bunShell: () => Bun.$`true`,
-  bunConnect: () => Bun.connect({ hostname: '127.0.0.1', port: 9, socket: { data() {} } }),
-  bunUdp: () => Bun.udpSocket({}),
+  bunSpawn: () => bun.spawn(['/usr/bin/true']),
+  bunSpawnSync: () => bun.spawnSync(['/usr/bin/true']),
+  bunShell: () => bun.$(['true']),
+  bunConnect: () => bun.connect({ hostname: '127.0.0.1', port: 9, socket: { data() {} } }),
+  bunUdp: () => bun.udpSocket({}),
   fetch: () => fetch('http://127.0.0.1:9/'),
   webSocket: () => new WebSocket('ws://127.0.0.1:9/'),
   http: () => socketError(http.get('http://127.0.0.1:9/')),

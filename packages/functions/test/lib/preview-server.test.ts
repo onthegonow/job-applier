@@ -1,6 +1,5 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Database } from 'bun:sqlite'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,7 +27,7 @@ async function start(preview: string) {
   const db = await syntheticDatabase(file, root)
   const rows = () =>
     Object.fromEntries(
-      work.map((table) => [table, db.query(`select * from ${table} order by 1`).all()]),
+      work.map((table) => [table, db.prepare(`select * from ${table} order by 1`).all()]),
     )
   const queue = () => readFileSync(join(root, 'local/outreach/queue.json'), 'utf8')
   const before = { rows: rows(), queue: queue() }
@@ -74,7 +73,7 @@ async function start(preview: string) {
       })
       return { status: response.status, body: await response.json() }
     },
-    async close() {
+    close: async () => {
       child.kill('SIGKILL')
       db.close()
       await pause(100)
@@ -83,8 +82,9 @@ async function start(preview: string) {
   }
 }
 
-// Past the next whole minute, when every one-minute schedule has come due.
-const pastCronMinute = () => pause(60_000 - (Date.now() % 60_000) + 8_000)
+// Past the next whole minute, when every one-minute schedule has come due, and
+// past Pikku's 30-second workflow recovery sweep.
+const pastCronMinute = () => pause(Math.max(40_000, 60_000 - (Date.now() % 60_000) + 8_000))
 
 void test(
   'saved work stays still past a cron minute, and local edits still save',
@@ -94,7 +94,7 @@ void test(
     t.after(app.close)
     await pastCronMinute()
     assert.deepEqual(app.calls(), [])
-    assert.doesNotMatch(app.output(), /Running scheduled task/)
+    assert.doesNotMatch(app.output(), /Running scheduled task|Workflow recovery/)
     assert.deepEqual(app.rows(), app.before.rows)
     assert.equal(app.queue(), app.before.queue)
 
@@ -163,6 +163,14 @@ void test('the same data does start work without the flag', { timeout: 120_000 }
   t.after(app.close)
   await pastCronMinute()
   assert.match(app.output(), /Running scheduled task/)
+  // Pikku's recovery picks up every copied unfinished run: a sleeping send, a
+  // search and an assistant run. The preview above leaves all three untouched.
+  assert.match(app.output(), /Workflow recovery: 1 sleeps woken/)
+  type Step = { workflow_run_id: string }
+  const steps = (rows: Record<string, unknown[]>, run: string) =>
+    (rows.workflow_step as Step[]).filter((step) => step.workflow_run_id === run)
+  for (const run of ['sleeping-send', 'interrupted-find', 'running-workflow'])
+    assert.notDeepEqual(steps(app.rows(), run), steps(app.before.rows, run), run)
   assert.notDeepEqual(app.rows(), app.before.rows)
   assert.ok(app.calls().length > 0, app.output())
 })

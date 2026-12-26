@@ -215,7 +215,6 @@ export const realPath = realpathSync
 export const readPrivate = (path: string): Buffer => readFileSync(path)
 // No shell, input from the client, or GitHub credentials in the browser.
 export async function latestRelease() {
-  refuseInPreview()
   const { HOME, PATH, XDG_CONFIG_HOME, GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN } = process.env
   const { stdout } = await promisify(execFile)(
     'gh',

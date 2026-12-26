@@ -1,10 +1,13 @@
 // A made-up checkout with work that must never run from a copy.
-import { Database } from 'bun:sqlite'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { migrate } from '@pikku/migrator-sql'
-import { SqliteMigrationExecutor, loadSqliteRuntime } from '@pikku/migrator-sql/sqlite'
+import {
+  SqliteMigrationExecutor,
+  loadSqliteRuntime,
+  type SyncSqliteDatabase,
+} from '@pikku/migrator-sql/sqlite'
 
 export const migrations = fileURLToPath(new URL('../../../../../db/sqlite', import.meta.url))
 export const lead = {
@@ -61,10 +64,8 @@ export function syntheticFiles(root: string) {
 
 export async function syntheticDatabase(file: string, root: string, folder = migrations) {
   mkdirSync(dirname(file), { recursive: true })
-  const handle = (await loadSqliteRuntime()).open(file)
-  await migrate(new SqliteMigrationExecutor(handle), folder)
-  handle.close()
-  const db = new Database(file)
+  const db = (await loadSqliteRuntime()).open(file)
+  await migrate(new SqliteMigrationExecutor(db), folder)
   db.exec('pragma journal_mode=wal')
   const old = Date.now() - 86_400_000
   db.exec(`
@@ -78,30 +79,33 @@ export async function syntheticDatabase(file: string, root: string, folder = mig
       values('00000000-0000-4000-8000-000000000011','42','fill','queued',0,${old}),('00000000-0000-4000-8000-000000000012','43','download','running',1,${old});
     insert into workflow_runs(workflow_run_id,workflow,status,input,wire)
       values('running-workflow','dispatchCodex','running','{"jobId":"43","requestId":"00000000-0000-4000-8000-000000000012"}','{}'),
-            ('suspended-workflow','reviewApplication','suspended','{"id":"42"}','{}');
+            ('suspended-workflow','reviewApplication','suspended','{"id":"42"}','{}'),
+            ('sleeping-send','linkedinOutreach','running','{"mode":"send"}','{}'),
+            ('interrupted-find','linkedinOutreach','running','{"mode":"find"}','{}');
     insert into workflow_step(workflow_step_id,workflow_run_id,step_name,rpc_name,data,status,lease_expires_at)
-      values('interrupted-step','running-workflow','Run','runCodexTurn','{"jobId":"43","requestId":"00000000-0000-4000-8000-000000000012"}','running',${old});
+      values('interrupted-step','running-workflow','Run','runCodexTurn','{"jobId":"43","requestId":"00000000-0000-4000-8000-000000000012"}','running',${old}),
+            ('sleeping-step','sleeping-send','Collect simultaneous approvals',null,'{"duration":"15s"}','scheduled',null);
     insert into job_applier_inbox(mailbox,last_attempt) values('synthetic@example.com',0);
     insert into job_applier_catalog_rows(tab,record_id,local_row,cells_json,baseline_json)
       values('Job Requirements','synthetic-requirement',2,'["synthetic-requirement","Local","qualification","42","[]","[]","2026-01-01"]','["synthetic-requirement","Sheet","qualification","42","[]","[]","2026-01-01"]');
     insert into job_applier_catalog_sync(id,queued_revision) values('application-catalogs',3);
   `)
-  db.query(
+  db.prepare(
     'insert into job_applier_submissions(job_id,submitted_at,snapshot_json) values(?,?,?)',
   ).run('43', '2026-01-01', JSON.stringify({ pdf: join(root, 'outputs/job-applier/43.pdf') }))
   return db
 }
 
-export function rowCounts(db: Database) {
+export function rowCounts(db: Pick<SyncSqliteDatabase, 'prepare'>) {
   const tables = db
-    .query<{ name: string }, []>(
+    .prepare(
       "select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name",
     )
-    .all()
+    .all() as { name: string }[]
   return Object.fromEntries(
     tables.map(({ name }) => [
       name,
-      db.query<{ total: number }, []>(`select count(*) total from "${name}"`).get()!.total,
+      (db.prepare(`select count(*) total from "${name}"`).get() as { total: number }).total,
     ]),
   )
 }

@@ -43,7 +43,11 @@ function closeProcess() {
     ['spawn', 'exec', 'execFile', 'fork', 'spawnSync', 'execSync', 'execFileSync'],
     refuse,
   )
-  replace(Bun, ['spawn', 'spawnSync', '$', 'connect', 'udpSocket'], refuse)
+  replace(
+    Reflect.get(globalThis, 'Bun') as object,
+    ['spawn', 'spawnSync', '$', 'connect', 'udpSocket'],
+    refuse,
+  )
   replace(net.Socket.prototype, ['connect'], refuse)
   replace(dgram, ['createSocket'], refuse)
   const lookups = (target: object) =>

@@ -1,10 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import messages from '../messages/en.json'
 import { leavesPreview, refusedInPreview } from '../src/lib/preview'
 
 const page = 'http://127.0.0.1:7114/app'
-const messages = JSON.parse(readFileSync(new URL('../messages/en.json', import.meta.url), 'utf8'))
 
 void test('the banner and refusal use the agreed words', () => {
   assert.equal(

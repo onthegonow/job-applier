@@ -94,7 +94,7 @@ export function requirementExtractor(
   return {
     model,
     async extract(posting, catalog, rankingExample) {
-      refuseInPreview()
+      refuseInPreview() // This caller would replace the refusal with its own message.
       const headers = {
         'Content-Type': 'application/json',
         ...(key ? { Authorization: 'Bearer ' + key } : {}),

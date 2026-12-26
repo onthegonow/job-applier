@@ -16,7 +16,6 @@ export function googleSheetsGateway(
   transport: typeof fetch = fetch,
 ): GoogleSheetsGateway {
   async function request(resource: string, init?: RequestInit): Promise<unknown> {
-    refuseInPreview()
     const id =
       spreadsheet ??
       readJson<{ spreadsheet: string }>(join(jobApplierPaths().local, 'sheet.json')).spreadsheet
