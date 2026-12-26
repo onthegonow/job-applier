@@ -91,12 +91,14 @@ const eventRow = (
   mailbox: string,
   mail: Pick<MailItem, 'messageId' | 'threadId' | 'kind' | 'summary' | 'sentAt'>,
   jobId: string | null,
+  contact: string | null = null,
 ) => ({
   eventKey: eventKey(mailbox, mail.messageId),
   mailbox,
   messageId: mail.messageId,
   threadId: mail.threadId,
   jobId,
+  contact,
   kind: mail.kind,
   summary: mail.summary,
   occurredAt: mail.sentAt,
@@ -114,8 +116,9 @@ export async function saveMail(db: Kysely<DB>, mailbox: string, items: MailItem[
     const inserted = await tx
       .insertInto(mails)
       .values(
-        sorted.map(({ candidates, ...item }) => ({
+        sorted.map(({ candidates, contact: _contact, quoteChecked, ...item }) => ({
           ...item,
+          quoteChecked: Number(quoteChecked),
           mailbox,
           filedBy: item.state === 'review' ? null : 'app',
           candidatesJson: JSON.stringify(candidates),
@@ -132,7 +135,9 @@ export async function saveMail(db: Kysely<DB>, mailbox: string, items: MailItem[
       await tx
         .insertInto(events)
         .values(
-          shown.map((item) => eventRow(mailbox, item, item.state === 'filed' ? item.jobId : null)),
+          shown.map((item) =>
+            eventRow(mailbox, item, item.state === 'filed' ? item.jobId : null, item.contact),
+          ),
         )
         .onConflict((c) => c.column('eventKey').doNothing())
         .execute()

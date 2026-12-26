@@ -9,6 +9,7 @@ export const MailItemKind = z.enum([
   'offer',
   'rejection',
   'recruiter',
+  'accepted',
   'message',
   'other',
 ])
@@ -28,5 +29,9 @@ export const MailItem = z.object({
   candidates: z.array(JobId).max(5),
   state: MailState,
   movesForward: MovesForward,
+  /** True when the app found the agent's quote in the message itself. */
+  quoteChecked: z.boolean().default(false),
+  /** The outreach contact it is from or about. */
+  contact: z.string().max(1000).nullable().default(null),
 })
 export type MailItem = z.infer<typeof MailItem>
