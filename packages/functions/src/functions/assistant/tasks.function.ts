@@ -1,5 +1,9 @@
+import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { isPaused } from '../../job-applier/pause.js'
+import { kindsFor } from '../../providers/adapters/claude-desktop.js'
+import { Blocked } from '../../providers/contract.js'
+import { answerStep, StepHandlerName } from '../../providers/task-steps.js'
 import { taskQueue } from '../../providers/task-queue.js'
 import {
   ClaimTaskInput,
@@ -12,6 +16,8 @@ import {
   ReleaseTaskOutput,
   SubmitTaskInput,
   SubmitTaskOutput,
+  TaskStepInput,
+  TaskStepOutput,
   WaitForTasksInput,
   WaitForTasksOutput,
 } from './tasks.schemas.js'
@@ -33,10 +39,34 @@ export const claimAssistantTask = pikkuSessionlessFunc({
   auth: false,
   input: ClaimTaskInput,
   output: ClaimTaskOutput,
-  func: async ({ kysely }, { taskId, sessionId }) => ({
+  func: async ({ kysely }, { taskId, sessionId, worker }) => ({
     // A claim starts work, so while work is paused the task keeps waiting unclaimed.
-    claim: (await isPaused({ kysely })) ? null : await taskQueue(kysely).claim(taskId, sessionId),
+    claim: (await isPaused({ kysely }))
+      ? null
+      : await taskQueue(kysely).claim(taskId, sessionId, kindsFor(worker)),
   }),
+})
+
+export const answerAssistantTaskStep = pikkuSessionlessFunc({
+  description: 'Answer a worker that asks for leave while it works, and renew its claim.',
+  auth: false,
+  input: TaskStepInput,
+  output: TaskStepOutput,
+  func: async ({ kysely, catalogSheets }, { taskId, claimToken, name, input }) => {
+    const step = await taskQueue(kysely).step(taskId, claimToken)
+    if (!step) return { live: false, answer: null }
+    const handler = StepHandlerName.parse(step.handler)
+    try {
+      const services = { kysely, catalogSheets }
+      const answer = await answerStep(services, { ...step, handler }, { name, input })
+      return { live: true, answer }
+    } catch (error) {
+      const { data } = Blocked.shape.blocked.safeParse((error as Error).message)
+      if (data) return { live: true, answer: { stop: true, blocked: data } }
+      // The reason could quote what the worker sent, so it stays here.
+      throw new ConflictError('This call was not accepted.')
+    }
+  },
 })
 
 export const readAssistantTaskPart = pikkuSessionlessFunc({

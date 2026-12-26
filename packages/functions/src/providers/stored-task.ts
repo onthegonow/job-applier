@@ -21,7 +21,12 @@ export function storedTask(
     if (row?.state === 'waiting') return { state: 'waiting' }
     if (row?.state === 'claimed') return { state: 'running' }
     if (row?.state === 'answered' && row.answer !== null) return { state: 'ready' }
-    if (row?.state !== 'failed') return { state: 'failed', error: taskError('cancelled') }
+    if (row?.state !== 'failed') {
+      const error = taskError('cancelled')
+      // Taken before it was cancelled, or done and cleared: something may have happened.
+      if (row?.singleClaim && row.claims) error.effects = 'possible'
+      return { state: 'failed', error }
+    }
     const code = ErrorCode.safeParse(row.errorCode).data ?? 'interrupted'
     const error = taskError(code, row.errorMessage ?? undefined)
     if (row.errorEffects === 'possible') error.effects = 'possible'

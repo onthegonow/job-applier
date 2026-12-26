@@ -8,7 +8,12 @@ export const ListTasksInput = z.object({})
 export const ListTasksOutput = z.object({
   tasks: z.array(z.object({ taskId: z.string(), kind: z.string() })),
 })
-export const ClaimTaskInput = z.object({ taskId: TaskId, sessionId: z.string().min(1).max(100) })
+export const ClaimTaskInput = z.object({
+  taskId: TaskId,
+  sessionId: z.string().min(1).max(100),
+  /** The plugin's agent that asks, once its own guard has seen it. */
+  worker: z.string().max(100).optional(),
+})
 const Part = { part: z.number(), parts: z.number(), prompt: z.string() }
 export const ClaimTaskOutput = z.object({
   claim: z
@@ -20,6 +25,14 @@ export const ClaimTaskOutput = z.object({
     })
     .nullable(),
 })
+export const TaskStepInput = z.object({
+  taskId: TaskId,
+  claimToken: ClaimToken,
+  name: z.string().min(1).max(100),
+  input: z.record(z.string(), z.unknown()),
+})
+/** `live` is false when the claim is over, or the prompt was not all read. */
+export const TaskStepOutput = z.object({ live: z.boolean(), answer: z.unknown() })
 export const ReadTaskPartInput = z.object({
   taskId: TaskId,
   claimToken: ClaimToken,

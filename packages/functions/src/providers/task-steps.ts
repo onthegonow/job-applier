@@ -1,4 +1,5 @@
 import type { Kysely } from 'kysely'
+import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import type { GoogleSheetsGateway } from '../job-applier/google-sheets.js'
 import { formSteps } from '../job-applier/form-steps.js'
@@ -18,8 +19,13 @@ export type StepHandler = {
   answer(services: StepServices, context: unknown, call: StepCall): Promise<unknown>
 }
 
-const handlers = { outreach: outreachSteps, form: formSteps } satisfies Record<string, StepHandler>
-export type StepHandlerName = keyof typeof handlers
+// Read on use: a handler's own imports can lead back here before it is ready.
+const handlers = () =>
+  ({ outreach: outreachSteps, form: formSteps }) satisfies Record<string, StepHandler>
+export type StepHandlerName = keyof ReturnType<typeof handlers>
+export const StepHandlerName = z.enum(['outreach', 'form']) satisfies z.ZodType<StepHandlerName>
+
+export const stepTools = (handler: StepHandlerName) => handlers()[handler].tools
 
 export type BoundSteps = {
   handler: StepHandlerName
@@ -37,8 +43,8 @@ export const bindSteps = (
 ): BoundSteps => ({
   handler,
   context,
-  tools: handlers[handler].tools,
-  answer: (call) => handlers[handler].answer(services, context, call),
+  tools: stepTools(handler),
+  answer: (call) => handlers()[handler].answer(services, context, call),
 })
 
 /** For an assistant that collects its tasks: the handler and context come from the stored task. */
@@ -46,4 +52,4 @@ export const answerStep = (
   services: StepServices,
   { handler, context }: { handler: StepHandlerName; context: unknown },
   call: StepCall,
-): Promise<unknown> => handlers[handler].answer(services, context, call)
+): Promise<unknown> => handlers()[handler].answer(services, context, call)
