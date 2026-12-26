@@ -1,12 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FoundUpdateInput } from '../../src/functions/app/app.schemas.js'
-import {
-  installedVersion,
-  newerVersion,
-  saveFoundUpdate,
-  updateStatus,
-} from '../../src/job-applier/updates.js'
+import { installedVersion, saveFoundUpdate, updateStatus } from '../../src/job-applier/updates.js'
+import { newerVersion } from '../../../../release/version.ts'
 import { setup } from './harness.test.js'
 
 const [major = 0] = installedVersion.split('.').map(Number)

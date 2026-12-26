@@ -94,6 +94,11 @@ describe.skipIf(!wanted)('the Mac app bundle', () => {
     expect(plist('CFBundleShortVersionString')).toBe(app.version)
   })
 
+  test('its server has the same version', () => {
+    const { stdout } = Bun.spawnSync([server, 'version'], { env: cleanEnv({}), cwd: folder() })
+    expect(stdout.toString().trim().split('\n').at(-1)).toBe(app.version)
+  })
+
   test('contains the server and the migrations', () => {
     expect(existsSync(server)).toBe(true)
     expect(existsSync(join(migrations, '0001-better-auth.sql'))).toBe(true)

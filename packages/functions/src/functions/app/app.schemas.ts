@@ -1,6 +1,7 @@
 import { z } from 'zod'
+import { versionPattern } from '../../../../../release/version.ts'
 
-const version = z.string().regex(/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/)
+const version = z.string().regex(versionPattern)
 
 export const NoInput = z.object({})
 export const PauseOutput = z.object({ person: z.boolean(), update: z.boolean() })

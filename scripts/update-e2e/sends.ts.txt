@@ -1,0 +1,54 @@
+// Added to the throwaway copy that `update-e2e.test.ts` builds, never to the app. A
+// workflow with two sends: each waits for a file and then writes a line that stands for
+// something that must never go out twice.
+import { appendFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { z } from 'zod'
+import { pikkuSessionlessFunc } from '#pikku/function'
+import { wireHTTP } from '#pikku/http'
+import { pikkuWorkflowFunc } from '#pikku/workflow'
+import { localOperator } from '../middleware/local-operator.middleware.js'
+
+export const SendInput = z.object({ send: z.string() })
+export const SendOutput = z.object({ sent: z.boolean() })
+const data = process.env.PIKKU_DATA_DIR ?? ''
+
+export const updateTestSend = pikkuSessionlessFunc({
+  description: 'Stands for a message that goes out.',
+  input: SendInput,
+  output: SendOutput,
+  func: async (_services, { send }) => {
+    await appendFile(join(data, 'begun.txt'), send + '\n')
+    while (!existsSync(join(data, 'go-' + send))) await new Promise((r) => setTimeout(r, 50))
+    await appendFile(join(data, 'sent.txt'), send + '\n')
+    return { sent: true }
+  },
+})
+export const updateTestFlow = pikkuWorkflowFunc({
+  description: 'Two messages, one after the other.',
+  auth: false,
+  input: SendInput,
+  output: SendOutput,
+  func: async (_services, { send }, { workflow }) => {
+    await workflow.do('First', 'updateTestSend', { send: send + '-1' }, { retries: 0 })
+    return await workflow.do('Second', 'updateTestSend', { send: send + '-2' }, { retries: 0 })
+  },
+})
+export const updateTestStart = pikkuSessionlessFunc({
+  description: 'Starts the two messages.',
+  auth: false,
+  input: SendInput,
+  output: SendOutput,
+  func: async (_services, input, { rpc }) => {
+    void rpc.startWorkflow('updateTestFlow', input)
+    return { sent: false }
+  },
+})
+wireHTTP({
+  method: 'post',
+  route: '/editor/update-test',
+  auth: false,
+  func: updateTestStart,
+  middleware: [localOperator],
+})
