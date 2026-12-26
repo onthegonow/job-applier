@@ -6,22 +6,24 @@ Recorded 2026-12-26 on macOS with Bun 1.5.0, on the untouched code (same product
 
 Install: `bun install --frozen-lockfile`, `pikku bootstrap` and `pikku all` pass and change no tracked file.
 
-| Check | Result |
-|---|---|
-| `bunx --bun pikku all` | pass |
-| `bun run lint` | pass (warnings only) |
-| `bun run format:check` | **fail**, 13 files |
-| `bunx --bun pikku validate` | **fail**, 11 errors after a build (22 before), 126 warnings |
-| `(cd apps/app && bun run tsc)` | **fail** |
-| `(cd packages/functions && bun run tsc)` | **fail** |
-| `bun test` | pass, 129 of 129 |
-| `(cd apps/app && bun run lint)` | pass |
-| `pikku i18n list` | pass |
-| `bun run build` (after `pikku db migrate`) | pass |
-| `bun run package:standalone` | pass |
-| Packaged server on 127.0.0.1:17409: session, UI (system Chrome), résumé and cover letter PDF | pass |
+| Check | First result | After the fix |
+|---|---|---|
+| `bunx --bun pikku all` | pass | pass |
+| `bun run lint` | pass (warnings only) | pass (warnings only) |
+| `bun run format:check` | **fail**, 13 files | pass |
+| `bunx --bun pikku validate` | **fail**, 11 errors after a build (22 before) | pass after a build, 126 warnings |
+| `(cd apps/app && bun run tsc)` | **fail** | pass after a build |
+| `(cd packages/functions && bun run tsc)` | **fail** | pass |
+| `bun test` | pass, 129 of 129 | pass, 129 of 129 |
+| `(cd apps/app && bun run lint)` | pass | not rerun |
+| `pikku i18n list` | pass | not rerun |
+| `bun run build` | pass | pass |
+| `bun run package:standalone` | pass | pass |
+| Packaged server on 127.0.0.1:17409: session, UI (system Chrome), résumé and cover letter PDF | pass | not rerun |
 
-### Failures that already exist
+The fix is two commits: `Point database types at their generated location` and `Format files the check already flagged`. The second changes layout and `package.json` key order only; parsed before and after, all 13 files are identical. The results after the fix hold in a fresh clone with no `.pikku/db` at the repository root. In a fresh clone, run `bun run build` before the app type check and `pikku validate`.
+
+### Failures found at first run
 
 **Type check and validate: real defect.** `tsconfig.json` and `apps/app/tsconfig.json` map `#job-db/*.js` to `.pikku/db` at the repository root, but Pikku generates it in `packages/functions/.pikku/db`. A fresh checkout reports `TS2307: Cannot find module '#job-db/schema.gen.js'` in the database modules and two tests, then `TS2322` at `local-sheet-store.ts:174`. A checkout that still has an older root `.pikku/db` would hide this. With the mapping pointed at the generated folder in a temporary config, the backend type check passes. The 11 validate errors are these same errors.
 
