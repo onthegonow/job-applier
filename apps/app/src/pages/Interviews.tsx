@@ -81,11 +81,14 @@ export function Interviews() {
               void open(event.target.value)
             }}
           >
-            {interviews.map((each) => (
-              <NativeSelectOption key={each.id} value={each.id}>
-                {asI18n(name(each))}
-              </NativeSelectOption>
-            ))}
+            {interviews.map((each) => {
+              const label = name(each)
+              return (
+                <NativeSelectOption key={each.id} value={each.id}>
+                  {asI18n(label)}
+                </NativeSelectOption>
+              )
+            })}
           </NativeSelect>
         )}
         <AddTranscript
@@ -242,20 +245,23 @@ function TranscriptPane({
       <ol className="min-h-0 space-y-4 overflow-y-auto px-4 pb-6 text-sm leading-6">
         {segments.map(({ id, speaker, at, text }) => {
           const start = quote?.segmentId === id ? text.indexOf(quote.text) : -1
+          const time = at === null ? '' : clock(at)
+          const before = text.slice(0, start)
+          const after = text.slice(start + (quote?.text.length ?? 0))
           return (
             <li key={id}>
               <p className="text-xs font-semibold text-muted-foreground">
                 {speaker ? asI18n(speaker) : m.interview__unknownSpeaker()}
-                {at !== null && <span className="ms-2 tabular-nums">{asI18n(clock(at))}</span>}
+                {time && <span className="ms-2 tabular-nums">{asI18n(time)}</span>}
               </p>
               <p className="wrap-anywhere">
                 {quote && start >= 0 ? (
                   <>
-                    {asI18n(text.slice(0, start))}
+                    {asI18n(before)}
                     <mark ref={center} className="bg-priority text-score-ink">
                       {asI18n(quote.text)}
                     </mark>
-                    {asI18n(text.slice(start + quote.text.length))}
+                    {asI18n(after)}
                   </>
                 ) : (
                   asI18n(text)
@@ -285,11 +291,14 @@ function PlaceFields({ place, change }: { place: Place; change: (place: Place) =
           onChange={(event) => change({ ...place, jobId: event.target.value })}
         >
           <NativeSelectOption value="">{m.interview__noRole()}</NativeSelectOption>
-          {jobs.map((job) => (
-            <NativeSelectOption key={job.id} value={job.id}>
-              {asI18n(jobName(job))}
-            </NativeSelectOption>
-          ))}
+          {jobs.map((job) => {
+            const label = jobName(job)
+            return (
+              <NativeSelectOption key={job.id} value={job.id}>
+                {asI18n(label)}
+              </NativeSelectOption>
+            )
+          })}
         </NativeSelect>
         <p id={id + 'note'} className="text-xs text-muted-foreground">
           {m.interview__roleNote()}
