@@ -41,7 +41,14 @@ export function browserAssistant(work: (request: Request) => Promise<unknown>, l
       const task: Task = { request: request as Request, state: { state: 'waiting' } }
       tasks.set(request.taskId, task)
       requests.push(task.request)
-      if (!later) await finish(task)
+      const { signal } = request
+      const cancelled = new Promise<void>((done) => {
+        signal.addEventListener('abort', () => {
+          if (task.state.state === 'running') task.state = failed('cancelled')
+          done()
+        })
+      })
+      if (!later) await Promise.race([finish(task), cancelled])
     },
     check: async (taskId) => tasks.get(taskId)?.state ?? failed('cancelled'),
     async collect(taskId, schema) {

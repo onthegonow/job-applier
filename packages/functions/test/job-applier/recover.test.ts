@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
+import { getSingletonServices } from '@pikku/core/state'
 import { sql } from 'kysely'
 import { requestAssessment, readReview } from '../../src/job-applier/assessment.js'
 import { claim, enqueue, lookup, status, type Run } from '../../src/job-applier/codex-queue.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { readTracker, updateTracker } from '../../src/job-applier/tracker.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
+import { answerStep } from '../../src/providers/task-steps.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { approvedFill, page } from './fixtures/approved-fill.js'
@@ -23,7 +25,7 @@ const reviewed = {
 }
 
 async function app(t: TestContext) {
-  const host = await localApp(t, { synthetic: true })
+  const host = await localApp(t, { synthetic: true, assistant: 'process.exit(1)' })
   type Plan = { answer?: unknown; hang?: boolean; fill?: string }
   let plan: Plan = {}
   const entered: string[] = []
@@ -155,19 +157,19 @@ async function app(t: TestContext) {
   }
 }
 
-for (const { at, moment, turns, answer = captured, state = 'done' } of [
-  { at: 'claimAssistantTurn', moment: 'after', turns: 1 },
-  { at: 'startAssistantTurn', moment: 'after', turns: 2 },
-  { at: 'saveAssistantTurn', moment: 'before', turns: 1 },
-  { at: 'saveAssistantTurn', moment: 'after', turns: 1 },
+// The answer is stored before the step ends, so a second attempt finds it and asks nobody.
+for (const { at, moment, attempts = 1, answer = captured, state = 'done' } of [
+  { at: 'claimAssistantTurn', moment: 'after' },
+  { at: 'startAssistantTurn', moment: 'after', attempts: 2 },
+  { at: 'saveAssistantTurn', moment: 'before' },
+  { at: 'saveAssistantTurn', moment: 'after' },
   {
     at: 'settleAssistantTurn',
     moment: 'after',
-    turns: 1,
     answer: { ...captured, title: 'Other' },
     state: 'blocked',
   },
-  { at: 'publishCodexOutcome', moment: 'after', turns: 1 },
+  { at: 'publishCodexOutcome', moment: 'after' },
 ] as const)
   void test(`the app dies ${moment} ${at}`, async (t) => {
     const host = await app(t)
@@ -181,10 +183,10 @@ for (const { at, moment, turns, answer = captured, state = 'done' } of [
     await host.start()
     const row = await host.ends(ticket)
     assert.equal(row.state, state)
-    assert.equal(host.turns().length, turns)
-    assert.deepEqual(await host.events(ticket.requestId), [state + ':' + turns])
-    // A lost turn fails its run, and the request's next run asks once more.
-    const lost = turns > 1 ? ['failed'] : []
+    assert.equal(host.turns().length, 1)
+    assert.deepEqual(await host.events(ticket.requestId), [state + ':' + attempts])
+    // A lost turn fails its run, and the request's next run goes on.
+    const lost = attempts > 1 ? ['failed'] : []
     assert.deepEqual(await host.runs(), [...lost, state === 'done' ? 'completed' : 'failed'])
     assert.equal((await host.job()).pages, state === 'done' ? 1 : 0)
   })
@@ -399,4 +401,126 @@ void test('a request is never taken from a run that is still going', async (t) =
   // The run is gone, and a request is read at most twice.
   assert.deepEqual(await claim(db, under(), ticket, 'three'), { turn: 'over' })
   assert.equal((await lookup(db, ticket))!.state, 'blocked')
+})
+
+/** Starts a fill that waits for a desktop worker, and returns its task and field calls. */
+async function waitingFill(t: TestContext) {
+  const host = await app(t)
+  host.later()
+  const ticket = await host.fill()
+  await host.start()
+  await host.check()
+  await until('the task', () => host.turns().length)
+  const [asked] = host.turns()
+  assert.equal(asked.capability, 'browser.act')
+  const saved = async () => (await lookup(host.db, ticket))!
+  // A stored task keeps only its handler and context, and each call finds the app as it is now.
+  const { handler } = asked.steps!
+  const context = JSON.parse(JSON.stringify(asked.steps!.context))
+  const call = (name: string, input: unknown) =>
+    answerStep(
+      getSingletonServices() as never,
+      { handler, context },
+      { name, input },
+    ) as ReturnType<typeof field>
+  return {
+    ...host,
+    ticket,
+    saved,
+    call,
+    begin: () => call('approved_form_answers', { url: page }),
+    report: (state: string) => call('report_form_field', { number: 1, state }),
+    restart: async () => {
+      await host.kill()
+      await host.start()
+    },
+    context,
+  }
+}
+const refused = { stop: true, blocked: 'review' }
+
+void test('a fill goes on after a restart between two field calls, and is never begun again', async (t) => {
+  const host = await waitingFill(t)
+  assert.deepEqual(Object.keys(host.context).sort(), ['attempt', 'jobId', 'requestId'])
+  // Out of turn: nothing was assigned yet.
+  assert.deepEqual(await host.report('filled'), refused)
+  assert.equal((await host.begin()).action!.answer, '7')
+  await host.restart()
+  // The reply may have been lost, so the same field is given again and progress stays.
+  assert.deepEqual([(await host.begin()).number, (await host.begin()).attempt], [1, 1])
+  assert.deepEqual(await host.report('filled'), { done: true })
+  await host.restart()
+  // Repeated calls after the last field hand out nothing.
+  assert.deepEqual(await host.report('filled'), { done: true })
+  assert.deepEqual(await host.begin(), { done: true })
+  assert.deepEqual(await host.report('error'), refused)
+  const answer = { review: true, valid: true, nextAction: 'submit' }
+  await host.browser().collect(host.ticket.requestId, async () => answer)
+  assert.equal((await host.ends(host.ticket)).state, 'done')
+  assert.equal(host.turns().length, 1)
+  assert.match((await host.job()).lastAction, /Ready to submit/)
+  assert.deepEqual(await host.begin(), refused)
+})
+
+void test('two reports at once count one field once', async (t) => {
+  const host = await waitingFill(t)
+  await host.begin()
+  const replies = await Promise.all([host.report('error'), host.report('filled')])
+  assert.ok(replies.every((reply) => reply.done || reply.stop || reply.attempt === 2))
+  const { fields } = JSON.parse((await host.saved()).progressJson!)
+  assert.equal(fields.length, 1)
+  assert.equal(fields[0].state, 'filled')
+})
+
+void test('a worker lost during a fill leaves it blocked, and nothing asks again', async (t) => {
+  const host = await waitingFill(t)
+  await host.begin()
+  host.browser().lose(host.ticket.requestId)
+  const row = await host.ends(host.ticket)
+  assert.deepEqual([row.state, row.reason], ['blocked', 'interrupted'])
+  await host.check()
+  assert.equal(host.turns().length, 1)
+  assert.deepEqual(await host.begin(), refused)
+})
+
+void test('a fill cancelled half-way gives out no more fields and is withdrawn', async (t) => {
+  const host = await waitingFill(t)
+  await host.begin()
+  const { version } = await host.job()
+  await host.post('/editor/tracker/change', {
+    jobId: '42',
+    version,
+    finish: { token: host.ticket.requestId, result: 'Cancelled' },
+  })
+  assert.deepEqual(await host.report('filled'), refused)
+  assert.equal((await host.ends(host.ticket)).state, 'cancelled')
+  assert.equal(host.browser().task(host.ticket.requestId)?.state.state, 'failed')
+  assert.equal(host.turns().length, 1)
+})
+
+void test('a worker that stops for a reason blocks the request with that reason', async (t) => {
+  const host = await waitingFill(t)
+  assert.deepEqual(await host.call('approved_form_answers', { url: page + '/other' }), {
+    stop: true,
+    blocked: 'tab',
+  })
+  await host.browser().collect(host.ticket.requestId, async () => ({ blocked: 'tab' }))
+  const row = await host.ends(host.ticket)
+  assert.deepEqual([row.state, row.reason], ['blocked', 'tab'])
+})
+
+void test('a capture waits for a desktop worker through a restart, and is saved once', async (t) => {
+  const host = await app(t)
+  host.later()
+  const ticket = await host.capture()
+  await host.start()
+  await host.check()
+  await until('the task', () => host.turns().length)
+  assert.equal(host.turns()[0].capability, 'browser.read')
+  await host.kill()
+  await host.start()
+  await host.browser().collect(ticket.requestId, async () => captured)
+  assert.equal((await host.ends(ticket)).state, 'done')
+  assert.equal(host.turns().length, 1)
+  assert.equal((await host.job()).pages, 1)
 })
