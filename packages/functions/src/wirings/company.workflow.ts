@@ -12,18 +12,35 @@ export const researchCompany = pikkuWorkflowFunc({
   input: ResearchTicket,
   output: CompanyResult,
   func: async (_services, data, { workflow }) => {
-    const reading = await workflow.do('Read public company evidence', 'readCompanyWebsite', data, {
-      retries: 2,
-      retryDelay: '10s',
-    })
-    return await workflow.do('Save current employer facts', 'saveCompanyResearch', reading, {
-      retries: 3,
-      retryDelay: '2s',
-    })
+    try {
+      let reading = null
+      try {
+        reading = await workflow.do('Read public company evidence', 'readCompanyWebsite', data, {
+          retries: 2,
+          retryDelay: '10s',
+        })
+      } catch {
+        await workflow.sleep('Give the website an hour to recover', '1h')
+        reading = await workflow.do('Read the company website again', 'readCompanyWebsite', data, {
+          retries: 2,
+          retryDelay: '10s',
+        })
+      }
+      return await workflow.do('Save current employer facts', 'saveCompanyResearch', reading, {
+        retries: 3,
+        retryDelay: '2s',
+      })
+    } catch (error) {
+      await workflow.do('Settle the failed lookup', 'settleCompanyResearch', data, {
+        retries: 3,
+        retryDelay: '2s',
+      })
+      throw new Error((error as Error).message)
+    }
   },
 })
 export const reconcileApplications = pikkuWorkflowFunc({
-  description: 'Index jobs and applications and recover outstanding company research.',
+  description: 'Index jobs and applications and start unfinished company research.',
   auth: false,
   input: IndexInput,
   output: ReconcileResult,
@@ -34,10 +51,12 @@ export const reconcileApplications = pikkuWorkflowFunc({
       data,
       { retries: 3, retryDelay: '2s' },
     )
+    // Each employer has its own run, so one failed lookup shows there and stops nobody else.
     await Promise.all(
       result.pending.map((ticket) =>
-        workflow.do('Research employer ' + ticket.companyId, 'researchCompany', ticket, {
-          retries: 0,
+        workflow.do('Start research for ' + ticket.companyId, 'startCompanyResearch', ticket, {
+          retries: 2,
+          retryDelay: '2s',
         }),
       ),
     )

@@ -2,6 +2,7 @@ import { readSubmission } from '../../job-applier/submission.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
 import { trackerActivity } from '../../job-applier/activity.js'
 import { letterPdfStates, savedLetterPdf } from '../../job-applier/letter-pdf.js'
+import { researchOnce } from '../../job-applier/company-start.js'
 import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { refuseInPreview } from '../../lib/preview.js'
@@ -87,10 +88,17 @@ export const changeJobTracker = pikkuSessionlessFunc({
       await rpc
         .startWorkflow('dispatchCodex', action)
         .catch(() => logger.warn('Codex request queued for recovery.'))
-    if (ticket)
-      await rpc
-        .startWorkflow('researchCompany', ticket)
-        .catch(() => logger.warn('Research is queued for recovery after a workflow start failure.'))
+    if (ticket) {
+      try {
+        const next = await nextRun({ kysely, workflowService }, researchOnce(ticket))
+        if (next.start)
+          await rpc.startWorkflow('researchCompany', ticket, next.start).catch(async (error) => {
+            if (!(await workflowService?.getRun(next.runId))) throw error
+          })
+      } catch (error) {
+        logger.warn('Company research will start with the next indexing run.', error)
+      }
+    }
     return row
   },
 })

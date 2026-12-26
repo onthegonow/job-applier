@@ -13,6 +13,7 @@ const localStorageSteps = [
   'publishCodexOutcome',
   'saveCompanyResearch',
   'saveInboxEvents',
+  'settleCompanyResearch',
 ]
 
 type Call = { where: string; step: string; retries: number | undefined }
@@ -76,7 +77,6 @@ void test('work with another retry owner, or none, is never repeated by Pikku', 
     'runCodexTurn',
     'runOutreachBatch',
     'scanApplicationMail',
-    'researchCompany',
     'reconcileApplications',
   ]) {
     assert.ok(retriesOf(step).length > 0, step + ' is no longer called')
