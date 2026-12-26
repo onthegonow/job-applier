@@ -44,6 +44,3 @@ export const claudeApp: AssistantApp = {
 }
 
 export const assistantApps: readonly AssistantApp[] = [chatGptApp, claudeApp]
-
-/** The provider of runs saved before anyone could choose. */
-export const providerBeforeChoice = chatGptApp.id

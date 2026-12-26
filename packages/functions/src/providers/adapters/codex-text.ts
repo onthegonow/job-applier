@@ -86,6 +86,8 @@ async function outcome<T>(
     if (parsed.ok) return { answer }
     return { error: { ...taskError('invalid_output'), message: parsed.message } }
   } catch (error) {
+    // The app was removed after this work was given to it.
+    if (turn === codexTurn && !isInstalled(chatGptApp)) return { error: taskError('unavailable') }
     return { error: errorFrom(error, request.signal) }
   }
 }

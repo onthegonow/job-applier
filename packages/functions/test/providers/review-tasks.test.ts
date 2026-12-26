@@ -4,7 +4,8 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { assessment, requestAssessment } from '../../src/job-applier/assessment.js'
 import { status } from '../../src/job-applier/codex-queue.js'
-import { importJobs } from '../../src/job-applier/tracker.js'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
+import { importJobs, updateTracker } from '../../src/job-applier/tracker.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { answerAsWorker, app, mac, type Installed } from './setup-machine.test.js'
@@ -179,3 +180,50 @@ void test(
     assert.deepEqual(started(), [])
   },
 )
+
+void test('a browser request queued before the switch is blocked without starting anything', async (t) => {
+  const { db, run, start, settled, started } = await reviewing(t, { chatGpt: true, claude: true })
+  const store = localSheetStore(db)
+  const { action } = await updateTracker(db, store, { jobId: '42', version: 0, request: 'capture' })
+  const ticket = action!
+  chooseAssistant('claude')
+  await start('dispatchCodex', ticket)
+  await settled()
+  const { state, reason } = await status(db, ticket)
+  assert.deepEqual([state, reason], ['blocked', 'unsupported'])
+  await run('startSavedRequests', null)
+  assert.deepEqual(started(), [])
+})
+
+void test('an app removed while a review waits is named, and the other is not used', async (t) => {
+  const { install, request, settled, state, plan } = await reviewing(t, {
+    chatGpt: true,
+    claude: true,
+  })
+  plan({ answer })
+  chooseAssistant('codex')
+  const asked = request()
+  install({ chatGpt: false })
+  await asked.catch(() => {})
+  await settled()
+  const view = await state()
+  assert.deepEqual([view.state, view.reason], ['blocked', 'unavailable'])
+})
+
+void test('a review that already belongs to a removed app says so and stays there', async (t) => {
+  const { install, run, start, settled, state, now, started } = await reviewing(t, {
+    chatGpt: true,
+    claude: true,
+  })
+  chooseAssistant('codex')
+  await requestAssessment(draft, undefined, 'background')
+  await run('chooseReviewAssistant', { jobId: '42', requestId: now().revision, attempt: 1 })
+  chooseAssistant('claude')
+  install({ chatGpt: false })
+  await run('startSavedRequests', null)
+  await start('dispatchCodex', { jobId: '42', requestId: now().revision })
+  await settled()
+  const view = await state()
+  assert.deepEqual([view.state, view.reason, view.assistant], ['blocked', 'unavailable', 'ChatGPT'])
+  assert.deepEqual(started(), [])
+})

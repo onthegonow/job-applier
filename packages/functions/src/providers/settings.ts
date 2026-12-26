@@ -9,6 +9,7 @@ import {
   writePrivate,
 } from '../job-applier/storage.js'
 import type { AssistantApp } from './adapters/apps.js'
+import { previewError, previewMode } from '../lib/preview.js'
 import { assistantById, installedAssistants, isInstalled } from './detect.js'
 import { saveLocal } from './task-access.js'
 
@@ -83,11 +84,14 @@ export function automationRefusal(): string | null {
 }
 
 export function requireAutomation(): void {
+  // A preview copy starts nothing, whichever assistant is chosen.
+  if (previewMode()) throw previewError()
   const refusal = automationRefusal()
   if (refusal) throw new ConflictError(refusal)
 }
 
 export function requireText(): void {
+  if (previewMode()) throw previewError()
   const refusal = textRefusal()
   if (refusal) throw new ConflictError(refusal)
 }

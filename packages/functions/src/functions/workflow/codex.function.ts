@@ -1,3 +1,4 @@
+import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import {
   CodexStatus,
@@ -104,7 +105,7 @@ export const askAssistantOnce = pikkuSessionlessFunc({
   func: async ({ kysely, catalogSheets }, turn) => {
     // A review saved before reviews were text tasks still finishes where it began.
     if (automationRefusal() && (await lookup(kysely, turn))?.kind !== 'review')
-      throw new Error('unsupported')
+      throw new ConflictError('unsupported')
     return askAssistant(kysely, catalogSheets, turn)
   },
 })

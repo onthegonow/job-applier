@@ -1,10 +1,8 @@
 import { z } from 'zod'
 import { Blocker, ErrorCode } from '../../providers/contract.js'
-import { StartedTextTask, TextTaskProgress } from '../assistant/text-task.schemas.js'
 
 export const ProviderKey = z.object({ provider: z.string().max(50) })
 export const NoProviderInput = z.object({})
-export const ProviderTask = StartedTextTask
 
 /** `check_failed` is a check that ended without a reason of its own. */
 export const AssistantProblem = z.enum([
@@ -53,7 +51,6 @@ export const SetupInput = z.object({
 
 export const AssistantLook = z.object({ problem: Blocker.nullable() })
 export const AssistantCheck = z.object({ correct: z.boolean() })
-export const AssistantCheckProgress = TextTaskProgress
 
 export const TerminalSetupInput = z.object({
   answer: z.string().max(200).optional(),

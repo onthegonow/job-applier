@@ -23,6 +23,8 @@ export type Plan = {
   error?: object
   resetsAt?: number
   exit?: boolean
+  /** The turn starts and never ends. */
+  hang?: boolean
 }
 
 // Speaks the app-server protocol from plan.json beside it, and logs each start and prompt.
@@ -44,6 +46,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
   emit({ id, result: { thread, turn: { id: 'turn' }, isolatedDynamicTools: true } })
   if (method !== 'turn/start') return
   fs.appendFileSync(here('prompts.log'), JSON.stringify(params.input[0].text) + '\n')
+  if (plan.hang) return
   const answers = Array.isArray(plan.answer) ? plan.answer : [plan.answer ?? { sum: 42 }]
   const turns = fs.readFileSync(here('prompts.log'), 'utf8').trim().split('\n').length
   const text = JSON.stringify(answers[Math.min(turns, answers.length) - 1])
