@@ -89,7 +89,7 @@ Bun 1.5.0, fresh temporary `JOB_APPLIER_ROOT` and `PIKKU_DATA_DIR`, on the rebas
 | `test/job-applier/company-recovery.test.ts`                 | 4 pass, 1 fail with a 60 s limit, **the same on `cbaa0d4`**: “a lookup that kills the app each time”. With Bun's default 5 s limit a second one times out |
 | `test/lib/preview.test.ts`                                  | 8 pass, 1 fail, **the same on `cbaa0d4`**: “without the flag the same routes reach their recorders”                                                       |
 | `test/lib/preview-server.test.ts`                           | 2 pass, 1 fail with a 60 s limit, **the same on `cbaa0d4`**: “the same data does start work without the flag”                                             |
-| `test/job-applier/sheet-sync.test.ts`                       | all pass with a 60 s limit                                                                                                                                |
+| `test/job-applier/sheet-sync.test.ts`                       | 7 pass, 1 fail with a 60 s limit, **the same on `cbaa0d4`**: “an unfinished sync copied into a preview stays stopped”                                     |
 
 `pikku validate`: of its errors, the migration gap and three test imports (`@pikku/core/state`, `@pikku/core/rpc` and a generated file) are mine. The imports copy what the existing provider tests do. The rest are in files I did not touch.
 
