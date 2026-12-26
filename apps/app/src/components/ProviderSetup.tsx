@@ -9,7 +9,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@project/blocks/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@project/blocks/ui/card'
+import { Card, CardTitle } from '@project/blocks/ui/card'
 import {
   Sheet,
   SheetClose,
@@ -76,6 +76,7 @@ function AssistantCard({
   change: ReturnType<typeof useSetup>['change']
 }) {
   const heading = useId()
+  const recheck = useRef<HTMLButtonElement>(null)
   const { id, name, installed, state } = assistant
   const chosen = setup.chosen === id
   const Icon = stateIcons[state]
@@ -87,61 +88,61 @@ function AssistantCard({
   }[state]
   return (
     <Card variant="panel" role="group" aria-labelledby={heading}>
-      <CardHeader>
-        <CardTitle>
-          <span id={heading}>
-            {chosen ? m.provider__inUse({ name }) : m.provider__name({ name })}
-          </span>
-        </CardTitle>
-      </CardHeader>
-      <CardContent layout="stack">
-        <p role="status" className="flex items-start gap-2 text-sm">
-          <Icon
-            aria-hidden
-            className={
-              state === 'checking'
-                ? 'mt-0.5 size-4 shrink-0 motion-safe:animate-spin'
-                : state === 'problem' && installed
-                  ? 'mt-0.5 size-4 shrink-0 text-destructive'
-                  : 'mt-0.5 size-4 shrink-0'
+      <CardTitle>
+        <span id={heading}>
+          {chosen ? m.provider__inUse({ name }) : m.provider__name({ name })}
+        </span>
+      </CardTitle>
+      <p role="status" className="flex items-start gap-2 text-sm">
+        <Icon
+          aria-hidden
+          className={
+            state === 'checking'
+              ? 'mt-0.5 size-4 shrink-0 motion-safe:animate-spin'
+              : state === 'problem' && installed
+                ? 'mt-0.5 size-4 shrink-0 text-destructive'
+                : 'mt-0.5 size-4 shrink-0'
+          }
+        />
+        {text}
+      </p>
+      {!assistant.automation && installed && (
+        <p className="text-xs text-muted-foreground">{m.provider__limits({ name })}</p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        {installed && !chosen && (
+          <Button
+            size="sm"
+            disabled={change.isPending}
+            onClick={() =>
+              // This button goes away with the choice, so focus moves to the one beside it.
+              change.mutate({ choose: id }, { onSuccess: () => recheck.current?.focus() })
             }
-          />
-          {text}
-        </p>
-        {!assistant.automation && installed && (
-          <p className="text-xs text-muted-foreground">{m.provider__limits({ name })}</p>
+          >
+            {m.provider__use({ name })}
+          </Button>
         )}
-        <div className="flex flex-wrap gap-2">
-          {installed && !chosen && (
-            <Button
-              size="sm"
-              disabled={change.isPending}
-              onClick={() => change.mutate({ choose: id })}
-            >
-              {m.provider__use({ name })}
-            </Button>
-          )}
-          {installed && (
-            <Button
-              size="sm"
-              variant="outline"
-              aria-label={m.provider__checkLabel({ name })}
-              disabled={change.isPending || state === 'checking'}
-              onClick={() => change.mutate({ check: id })}
-            >
-              {m.provider__check()}
-            </Button>
-          )}
-          {!installed && (
-            <Button size="sm" variant="outline" asChild>
-              <a href={assistant.download} target="_blank" rel="noreferrer">
-                {m.provider__get({ name })}
-                <ArrowUpRight aria-hidden />
-              </a>
-            </Button>
-          )}
-        </div>
-      </CardContent>
+        {installed && (
+          <Button
+            size="sm"
+            ref={recheck}
+            variant="outline"
+            aria-label={m.provider__checkLabel({ name })}
+            disabled={state === 'checking'}
+            onClick={() => change.mutate({ check: id })}
+          >
+            {m.provider__check()}
+          </Button>
+        )}
+        {!installed && (
+          <Button size="sm" variant="outline" asChild>
+            <a href={assistant.download} target="_blank" rel="noreferrer">
+              {m.provider__get({ name })}
+              <ArrowUpRight aria-hidden />
+            </a>
+          </Button>
+        )}
+      </div>
     </Card>
   )
 }
@@ -182,6 +183,10 @@ function MainThread({
   )
 }
 
+/** The thread matters once the assistant works, or when it is what keeps it from working. */
+const usesThread = ({ state, problem, thread }: Assistant) =>
+  state === 'ready' || problem === 'no_thread' || problem === 'not_listening' || thread === 'chosen'
+
 function SetupSteps({
   setup,
   change,
@@ -216,9 +221,7 @@ function SetupSteps({
       {assistants.map((assistant) => (
         <AssistantCard key={assistant.id} assistant={assistant} setup={setup} change={change} />
       ))}
-      {about?.installed && about.problem !== 'no_plugin' && (chosen || installed.length === 1) && (
-        <MainThread assistant={about} change={change} />
-      )}
+      {about && usesThread(about) && <MainThread assistant={about} change={change} />}
     </>
   )
 }

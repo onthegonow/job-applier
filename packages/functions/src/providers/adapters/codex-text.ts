@@ -102,7 +102,13 @@ const absent: ProviderStatus = {
 async function status(signal: AbortSignal): Promise<ProviderStatus> {
   // Stopping before the lines are being read would leave the loop waiting for ever.
   if (signal.aborted) return { ...absent }
-  const child = openCodex(jobApplierPaths().root)
+  let child: ReturnType<typeof openCodex>
+  try {
+    child = openCodex(jobApplierPaths().root)
+  } catch {
+    // Bun throws at once when the program is gone or cannot run on this Mac.
+    return { ...absent }
+  }
   const lines = createInterface({ input: child.stdout })
   const found = { ...absent }
   const stop = () => {

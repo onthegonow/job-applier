@@ -769,7 +769,7 @@
   "provider__fixQuotaUntil": "{name} has reached its usage limit until {when}.",
   "provider__fixTimeout": "{name} did not answer in time. Open the app, then check again.",
   "provider__fixAnswer": "{name} did not complete the test task. Open the app, then check again.",
-  "provider__chooseFirst": "Choose an assistant in Settings first.",
+  "provider__chooseFirst": "Set up an assistant in Settings first.",
   "provider__workSignedOut": "{name} is signed out. Sign in to its app, then try again.",
   "provider__workQuota": "{name} has reached its usage limit. Try again after it resets.",
   "provider__workQuotaUntil": "{name} has reached its usage limit until {when}. Try again after that.",
