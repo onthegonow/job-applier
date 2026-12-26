@@ -1,0 +1,29 @@
+{
+  "description": "Wakes the chosen thread when Job Applier has tasks waiting.",
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" wait-for-work",
+            "asyncRewake": true,
+            "timeout": 14400
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" wait-for-work",
+            "asyncRewake": true,
+            "timeout": 14400
+          }
+        ]
+      }
+    ]
+  }
+}
