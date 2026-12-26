@@ -5,7 +5,9 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 if (process.platform !== 'darwin') throw new Error('The Mac app can only be built on macOS.')
-process.env.PATH = join(homedir(), '.cargo/bin') + ':' + process.env.PATH
+// The commands below inherit this.
+// oxlint-disable-next-line node/no-process-env, no-restricted-properties
+process.env.PATH = `${join(homedir(), '.cargo/bin')}:${process.env.PATH}`
 
 await $`bun run build`
 // Pikku scans for a bundle and can pick the previous root-dist as its input.
