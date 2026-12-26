@@ -20,7 +20,7 @@ A save protects the current work. A separate explicit assessment request capture
 
 ## Completed cover letters
 
-Checking the letter step queues a local PDF render. Further saves and accepted generations keep it current while checked. The worker ignores superseded revisions and verifies completion and form eligibility again before publication. A minute schedule repairs missing, damaged and outdated PDFs, including interrupted requests. A current PDF does not approve any source change or authorize an upload.
+Checking the letter step queues a local PDF render. Further saves and accepted generations keep it current while checked. The worker ignores superseded revisions and verifies completion and form eligibility again before publication. Pikku resumes an interrupted render. A render that fails for good shows as failed until the next save or check. At launch, missing, damaged and outdated PDFs are rendered again, except a revision whose render already failed. A current PDF does not approve any source change or authorize an upload.
 
 ## Generating a résumé or letter
 

@@ -9,7 +9,6 @@
     "db:types": "pikku db types"
   },
   "dependencies": {
-    "@project/emails": "workspace:*",
     "@napi-rs/canvas": "^1.2.1",
     "@pikku/addon-admin": "^0.12.27",
     "@pikku/better-auth": "0.12.72",
@@ -20,6 +19,7 @@
     "@pikku/kysely-sqlite": "^0.12.22",
     "@pikku/schedule": "0.12.16",
     "@pikku/schema-cfworker": "^0.12.11",
+    "@project/emails": "workspace:*",
     "@standard-schema/spec": "^1.1.0",
     "better-auth": "^1.7.32",
     "cheerio": "^1.2.0",

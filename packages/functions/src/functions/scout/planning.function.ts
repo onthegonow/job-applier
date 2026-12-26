@@ -70,6 +70,7 @@ export const reviewScoutBatch = pikkuSessionlessFunc({
 })
 
 export const planScoutTracker = pikkuSessionlessFunc({
+  tags: ['outbound'],
   auth: false,
   readonly: true,
   description:

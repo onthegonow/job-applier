@@ -1,0 +1,52 @@
+{
+  "name": "dispatchCodex",
+  "pikkuFuncId": "dispatchCodex",
+  "source": "dsl",
+  "auth": false,
+  "nodes": {
+    "Run and verify the requested Codex turn": {
+      "nodeId": "Run and verify the requested Codex turn",
+      "rpcName": "runCodexTurn",
+      "stepNameExpr": "Run and verify the requested Codex turn",
+      "next": "Publish application activity",
+      "input": {
+        "$passthrough": {
+          "$ref": "trigger"
+        }
+      },
+      "inputExpr": ["data"],
+      "options": {
+        "retries": 0
+      },
+      "stepHash": "68e31332efd6"
+    },
+    "Publish application activity": {
+      "nodeId": "Publish application activity",
+      "rpcName": "publishCodexOutcome",
+      "stepNameExpr": "Publish application activity",
+      "returns": true,
+      "input": {
+        "$passthrough": {
+          "$ref": "trigger"
+        }
+      },
+      "inputExpr": ["data"],
+      "options": {
+        "retries": 3,
+        "retryDelay": "2s"
+      },
+      "stepHash": "affd3e7f48e0"
+    }
+  },
+  "entryNodeIds": ["Run and verify the requested Codex turn"],
+  "graphHash": "9a9d11cd79c6",
+  "deterministic": true,
+  "plannedSteps": [
+    {
+      "stepName": "Run and verify the requested Codex turn"
+    },
+    {
+      "stepName": "Publish application activity"
+    }
+  ]
+}

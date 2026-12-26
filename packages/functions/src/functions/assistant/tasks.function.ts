@@ -1,0 +1,82 @@
+import { pikkuSessionlessFunc } from '#pikku/function'
+import { isPaused } from '../../job-applier/pause.js'
+import { taskQueue } from '../../providers/task-queue.js'
+import {
+  ClaimTaskInput,
+  ClaimTaskOutput,
+  ListTasksInput,
+  ListTasksOutput,
+  ReadTaskPartInput,
+  ReadTaskPartOutput,
+  ReleaseTaskInput,
+  ReleaseTaskOutput,
+  SubmitTaskInput,
+  SubmitTaskOutput,
+  WaitForTasksInput,
+  WaitForTasksOutput,
+} from './tasks.schemas.js'
+
+export const listAssistantTasks = pikkuSessionlessFunc({
+  description: 'List the IDs and kinds of waiting assistant tasks, never their content.',
+  auth: false,
+  input: ListTasksInput,
+  output: ListTasksOutput,
+  func: async ({ kysely }) => {
+    const queue = taskQueue(kysely)
+    await queue.seen('plugin')
+    return { tasks: (await isPaused({ kysely })) ? [] : await queue.waiting() }
+  },
+})
+
+export const claimAssistantTask = pikkuSessionlessFunc({
+  description: 'Give one waiting task and a one-time claim token to one worker.',
+  auth: false,
+  input: ClaimTaskInput,
+  output: ClaimTaskOutput,
+  func: async ({ kysely }, { taskId, sessionId }) => ({
+    // A claim starts work, so while work is paused the task keeps waiting unclaimed.
+    claim: (await isPaused({ kysely })) ? null : await taskQueue(kysely).claim(taskId, sessionId),
+  }),
+})
+
+export const readAssistantTaskPart = pikkuSessionlessFunc({
+  description: 'Give the next part of a claimed prompt that is too long for one tool result.',
+  auth: false,
+  input: ReadTaskPartInput,
+  output: ReadTaskPartOutput,
+  func: async ({ kysely }, { taskId, claimToken, part }) => ({
+    next: await taskQueue(kysely).readPart(taskId, claimToken, part),
+  }),
+})
+
+export const submitAssistantTask = pikkuSessionlessFunc({
+  description: 'Check and store the answer to a claimed task. One rejected answer may be repaired.',
+  auth: false,
+  input: SubmitTaskInput,
+  output: SubmitTaskOutput,
+  func: async ({ kysely }, { taskId, claimToken, answer }) =>
+    taskQueue(kysely).submit(taskId, claimToken, answer),
+})
+
+export const releaseAssistantTask = pikkuSessionlessFunc({
+  description: 'Give up a claimed task, so it waits again or fails with the reason.',
+  auth: false,
+  input: ReleaseTaskInput,
+  output: ReleaseTaskOutput,
+  func: async ({ kysely }, { taskId, claimToken, reason }) => ({
+    released: await taskQueue(kysely).release(taskId, claimToken, reason),
+  }),
+})
+
+export const waitForAssistantTasks = pikkuSessionlessFunc({
+  description: 'Say how many tasks wait and are not announced yet. The plugin’s waiter asks again.',
+  auth: false,
+  input: WaitForTasksInput,
+  output: WaitForTasksOutput,
+  func: async ({ kysely }, { repeat }) => {
+    const queue = taskQueue(kysely)
+    await queue.seen('plugin')
+    await queue.seen('thread')
+    return { waiting: (await isPaused({ kysely })) ? 0 : await queue.announce(repeat) }
+  },
+})

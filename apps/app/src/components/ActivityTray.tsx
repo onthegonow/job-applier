@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { desktop } from '@/lib/desktop'
 import { useQueries, useQuery, useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -24,6 +25,8 @@ import { activityState, browserProgress, readyToSubmit } from '@/lib/activity'
 import type { Job, TrackerData } from '@/lib/tracker'
 import { CompanyLink } from './CompanySheet'
 import { StateMark } from './Logo'
+import { useAutomationRefusal } from '@/lib/provider'
+import { AssistantNotice } from './AssistantNotice'
 import { RequestNotice } from './editor/BrowserRequest'
 import { codexStatus, ThreadLink } from './editor/CodexStatus'
 import { ReviewAndSubmit } from './editor/ReviewAndSubmit'
@@ -172,6 +175,7 @@ function useEntries(data?: TrackerData, current?: Job) {
 
 export function ActivityTray({ data, current }: { data?: TrackerData; current?: Job }) {
   const entries = useEntries(data, current)
+  const refusal = useAutomationRefusal()
   const session = 'activity-tray'
   const feed = useQuery({
     queryKey: ['agentUpdates', session],
@@ -189,9 +193,9 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
   const first = entries[0]
   const actions = entries.filter((e) => e.state === 'ready').length
   const count = events.length + (actions || entries.filter((e) => e.state !== 'last').length)
-  const problem = offline || !!feed.data?.error
-  const state = activityState(first?.state, events, problem)
-  const ready = first?.state === 'ready' && !problem
+  const failing = offline || !!feed.data?.error
+  const state = activityState(first?.state, events, failing)
+  const ready = first?.state === 'ready' && !failing
   const warning = state === 'needs' && !ready
   const stuck = first?.state === 'stalled' || first?.state === 'blocked'
   const summary =
@@ -241,7 +245,7 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy}
+                  disabled={busy || !!refusal}
                   onClick={() => update.mutate({ check: true })}
                 >
                   {busy ? m.inbox__busy() : m.inbox__check()}
@@ -258,8 +262,9 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
                 </Button>
               )}
             </div>
+            {feed.data?.configured && <AssistantNotice feature="mail" />}
             {offline ? (
-              <p role="alert">{m.inbox__offline()}</p>
+              <p role="alert">{problem(update.error, m.inbox__offline())}</p>
             ) : feed.data?.error ? (
               <p role="alert">{m.inbox__error()}</p>
             ) : (

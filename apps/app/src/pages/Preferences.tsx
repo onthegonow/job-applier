@@ -1,0 +1,548 @@
+import { useId, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@project/blocks/ui/alert-dialog'
+import { Button } from '@project/blocks/ui/button'
+import { Card } from '@project/blocks/ui/card'
+import { Checkbox } from '@project/blocks/ui/checkbox'
+import { Label } from '@project/blocks/ui/label'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@project/blocks/ui/table'
+import { Textarea } from '@project/blocks/ui/textarea'
+import { asI18n, m } from '@/i18n/messages'
+import { desktop } from '@/lib/desktop'
+import { roles, type Role } from '@/lib/role-stats'
+import { jobName, useTracker } from '@/lib/tracker'
+
+const load = () => desktop.post('/editor/rules/list', {})
+type Rules = Awaited<ReturnType<typeof load>>
+type Rule = Rules['rules'][number]
+type Resume = Rules['resumes'][number]
+type Problem = Awaited<ReturnType<typeof save>>['problem']
+type Draft = Pick<Rule, 'text' | 'kind' | 'section' | 'titleGroup'>
+
+const save = (body: Draft & { resume: Resume | null; ruleId?: string }) =>
+  desktop.post('/editor/rules/save', body)
+const queryKey = ['resume-rules']
+
+const resumeNames = { us: m.job__us, eu: m.job__eu, 'eu-enterprise': m.job__enterprise }
+const kinds = { keep: m.rules__keep, change: m.rules__change, style: m.rules__style }
+const sections = {
+  any: m.rules__any,
+  headline: m.rules__headline,
+  summary: m.rules__summary,
+  bullet: m.rules__bullet,
+}
+const groups: Record<Role, typeof m.stats__pm> = {
+  pm: m.stats__pm,
+  senior: m.stats__senior,
+  head: m.stats__head,
+  director: m.stats__director,
+  sales: m.stats__sales,
+  other: m.stats__other,
+}
+const states = { suggested: m.rules__suggested, on: m.rules__on, off: m.rules__off }
+const origins = { learned: m.rules__learned, starter: m.rules__starter, typed: m.rules__typed }
+const problems: Record<NonNullable<Problem>, typeof m.rules__problemLength> = {
+  length: m.rules__problemLength,
+  number: m.rules__problemNumber,
+  employer: m.rules__problemEmployer,
+  title: m.rules__problemTitle,
+  name: m.rules__problemName,
+  quote: m.rules__problemQuote,
+  full: m.rules__problemFull,
+  missing: m.rules__problemMissing,
+}
+
+/** Runs one change, then reads the list again. A refusal says why nothing changed. */
+function useRuleChange<T>(run: (input: T) => Promise<{ problem?: Problem }>, done?: () => void) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: run,
+    onSuccess: ({ problem }) => {
+      if (!problem) done?.()
+    },
+    onSettled: () => client.invalidateQueries({ queryKey }),
+  })
+}
+function Refusal({ change }: { change: { data?: { problem?: Problem }; isError: boolean } }) {
+  const problem = change.data?.problem
+  if (!problem && !change.isError) return null
+  return (
+    <p role="alert" className="text-sm text-destructive">
+      {problem ? problems[problem]() : m.rules__failed()}
+    </p>
+  )
+}
+
+export function Preferences() {
+  const { data, isError, refetch } = useQuery({ queryKey, queryFn: load })
+  const [chosen, choose] = useState<Resume>()
+  const setting = useRuleChange(async (enabled: boolean) => {
+    await desktop.post('/editor/rules/settings', { enabled })
+    return {}
+  })
+  if (isError) return <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
+  if (!data) return m.job__loading()
+  const resume = chosen ?? data.resumes[0]
+  return (
+    <div className="mx-auto max-w-4xl space-y-6 pb-6">
+      <div className="space-y-2 pt-4">
+        <h1 className="text-xl font-semibold">{m.rules__title()}</h1>
+        <p className="text-sm text-muted-foreground">{m.rules__intro()}</p>
+        <Label>
+          <Checkbox
+            checked={setting.isPending ? setting.variables : data.enabled}
+            onCheckedChange={(on) => setting.mutate(on === true)}
+          />
+          {m.rules__enabled()}
+        </Label>
+        {!data.enabled && <p className="text-sm">{m.rules__paused()}</p>}
+        <Refusal change={setting} />
+      </div>
+      {resume ? (
+        <RuleList
+          key={resume}
+          title={m.rules__resumeTitle()}
+          note={m.rules__resumeNote({ limit: data.limit })}
+          resume={resume}
+          rules={data.rules.filter((rule) => rule.resume === resume)}
+          all={data.rules}
+          picker={
+            <NativeSelect
+              size="sm"
+              aria-label={m.rules__pick()}
+              value={resume}
+              onChange={(event) => choose(event.target.value as Resume)}
+            >
+              {data.resumes.map((id) => (
+                <NativeSelectOption key={id} value={id}>
+                  {resumeNames[id]()}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          }
+        />
+      ) : (
+        <p className="text-sm">{m.rules__noResume()}</p>
+      )}
+      {resume && <Counts counts={data.counts.filter((row) => row.resume === resume)} />}
+      <RuleList
+        title={m.rules__patternTitle()}
+        note={m.rules__patternNote({ limit: data.limit })}
+        resume={null}
+        rules={data.rules.filter((rule) => !rule.resume)}
+        all={data.rules}
+      />
+    </div>
+  )
+}
+
+function RuleList({
+  title,
+  note,
+  resume,
+  rules,
+  all,
+  picker,
+}: {
+  title: ReturnType<typeof m.rules__title>
+  note: ReturnType<typeof m.rules__title>
+  resume: Resume | null
+  rules: Rule[]
+  all: Rule[]
+  picker?: React.ReactNode
+}) {
+  const heading = useId()
+  const [adding, setAdding] = useState(false)
+  const add = useRef<HTMLButtonElement>(null)
+  const close = () => {
+    setAdding(false)
+    // The button is drawn again after the form goes, so focus follows the next paint.
+    requestAnimationFrame(() => add.current?.focus())
+  }
+  return (
+    <section aria-labelledby={heading} className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 id={heading} className="text-lg font-semibold">
+          {title}
+        </h2>
+        {picker}
+        {!adding && (
+          <Button
+            ref={add}
+            size="sm"
+            variant="outline"
+            className="ms-auto"
+            onClick={() => setAdding(true)}
+          >
+            {resume ? m.rules__add() : m.rules__addPattern()}
+          </Button>
+        )}
+      </div>
+      <p className="text-sm text-muted-foreground">{note}</p>
+      {resume && <Suggest resume={resume} />}
+      {adding && (
+        <Card variant="panel">
+          <RuleForm resume={resume} onClose={close} />
+        </Card>
+      )}
+      {rules.length ? (
+        <ul className="grid gap-2">
+          {rules.map((rule) => (
+            <li key={rule.ruleId}>
+              <RuleCard rule={rule} all={all} onGone={() => add.current?.focus()} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm">{m.rules__empty()}</p>
+      )}
+    </section>
+  )
+}
+
+const outcomes = ['kept', 'reworded', 'reverted', 'pending'] as const
+function Counts({ counts }: { counts: Rules['counts'] }) {
+  const heading = useId()
+  return (
+    <section aria-labelledby={heading} className="space-y-2">
+      <h2 id={heading} className="text-lg font-semibold">
+        {m.rules__counts()}
+      </h2>
+      <p className="text-sm text-muted-foreground">{m.rules__countsNote()}</p>
+      {counts.length ? (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>
+                <span className="sr-only">{m.rules__counts()}</span>
+              </TableHead>
+              <TableHead>{m.rules__jobs()}</TableHead>
+              <TableHead>{m.rules__kept()}</TableHead>
+              <TableHead>{m.rules__reworded()}</TableHead>
+              <TableHead>{m.rules__reverted()}</TableHead>
+              <TableHead>{m.rules__pending()}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {[true, false].map((learned) => {
+              const row = counts.find((each) => each.learned === learned)
+              return (
+                <TableRow key={String(learned)}>
+                  <TableHead scope="row">
+                    {learned ? m.rules__with() : m.rules__without()}
+                  </TableHead>
+                  <TableCell>{row?.jobs ?? 0}</TableCell>
+                  {outcomes.map((outcome) => (
+                    <TableCell key={outcome}>{row?.[outcome] ?? 0}</TableCell>
+                  ))}
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
+      ) : (
+        <p className="text-sm">{m.rules__countsNone()}</p>
+      )}
+    </section>
+  )
+}
+
+/** Asks the assistant for rules, once enough résumés have recorded decisions. */
+function Suggest({ resume }: { resume: Resume }) {
+  const client = useQueryClient()
+  const key = ['rule-suggestions', resume]
+  const status = useQuery({
+    queryKey: key,
+    queryFn: async () => {
+      const before = client.getQueryData<{ state: string }>(key)
+      const now = await desktop.post('/editor/rules/suggest/status', { resume })
+      if (before?.state === 'running' && now.state !== 'running')
+        await client.invalidateQueries({ queryKey })
+      return now
+    },
+    refetchInterval: ({ state }) => (state.data?.state === 'running' ? 4000 : false),
+  })
+  const start = useMutation({
+    mutationFn: () => desktop.post('/editor/rules/suggest', { resume }),
+    onSuccess: (now) => client.setQueryData(key, now),
+  })
+  const { data } = status
+  if (!data) return null
+  const running = start.isPending || data.state === 'running'
+  const idle = !running && data.ready
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        size="sm"
+        variant="outline"
+        aria-disabled={!idle}
+        onClick={() => idle && start.mutate()}
+      >
+        {m.rules__suggest()}
+      </Button>
+      <span role="status" className="text-sm text-muted-foreground">
+        {running
+          ? m.rules__suggesting()
+          : start.isError || data.state === 'failed'
+            ? m.rules__failed()
+            : data.state === 'done'
+              ? m.rules__suggestedCount({ count: data.suggested, refused: data.refused })
+              : m.rules__recorded({ jobs: data.jobs, needed: data.needed })}
+      </span>
+    </div>
+  )
+}
+
+function RuleForm({
+  resume,
+  rule,
+  onClose,
+}: {
+  resume: Resume | null
+  rule?: Rule
+  onClose: () => void
+}) {
+  const [draft, setDraft] = useState<Draft>(
+    rule ?? { text: '', kind: 'style', section: 'any', titleGroup: null },
+  )
+  const change = useRuleChange(
+    ({ text, kind, section, titleGroup }: Draft) =>
+      save({ text, kind, section, titleGroup, resume, ruleId: rule?.ruleId }),
+    onClose,
+  )
+  return (
+    <form
+      className="grid gap-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        change.mutate(draft)
+      }}
+    >
+      <Textarea
+        autoFocus
+        aria-label={m.rules__text()}
+        placeholder={m.rules__placeholder()}
+        maxLength={400}
+        value={draft.text}
+        onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+      />
+      <div className="flex flex-wrap gap-2">
+        <NativeSelect
+          size="sm"
+          aria-label={m.rules__kind()}
+          value={draft.kind}
+          onChange={(event) => setDraft({ ...draft, kind: event.target.value as Rule['kind'] })}
+        >
+          {Object.entries(kinds).map(([value, label]) => (
+            <NativeSelectOption key={value} value={value}>
+              {label()}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        <NativeSelect
+          size="sm"
+          aria-label={m.rules__section()}
+          value={draft.section}
+          onChange={(event) =>
+            setDraft({ ...draft, section: event.target.value as Rule['section'] })
+          }
+        >
+          {Object.entries(sections).map(([value, label]) => (
+            <NativeSelectOption key={value} value={value}>
+              {label()}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        <NativeSelect
+          size="sm"
+          aria-label={m.stats__role()}
+          value={draft.titleGroup ?? ''}
+          onChange={(event) =>
+            setDraft({ ...draft, titleGroup: (event.target.value || null) as Rule['titleGroup'] })
+          }
+        >
+          <NativeSelectOption value="">{m.stats__allRoles()}</NativeSelectOption>
+          {roles.map((role) => (
+            <NativeSelectOption key={role} value={role}>
+              {groups[role]()}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+      </div>
+      <Refusal change={change} />
+      <div className="flex gap-2">
+        <Button size="sm" type="submit" disabled={change.isPending || !draft.text.trim()}>
+          {rule ? m.rules__save() : m.rules__saveOff()}
+        </Button>
+        <Button size="sm" type="button" variant="ghost" onClick={onClose}>
+          {m.forms__cancel()}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () => void }) {
+  const { ruleId } = rule
+  const textId = useId()
+  const [editing, setEditing] = useState(false)
+  const edit = useRef<HTMLButtonElement>(null)
+  const on = rule.status === 'on'
+  const toggle = useRuleChange(() => desktop.post('/editor/rules/switch', { ruleId, on: !on }))
+  const confirm = useRuleChange(() => desktop.post('/editor/rules/confirm', { ruleId }))
+  const forget = useRuleChange(() => desktop.post('/editor/rules/forget', { ruleId }), onGone)
+  // A disabled button would lose the keyboard's place, so busy ones only ignore clicks.
+  const busy = toggle.isPending || confirm.isPending || forget.isPending
+  if (editing)
+    return (
+      <Card variant="panel">
+        <RuleForm
+          resume={rule.resume}
+          rule={rule}
+          onClose={() => {
+            setEditing(false)
+            requestAnimationFrame(() => edit.current?.focus())
+          }}
+        />
+      </Card>
+    )
+  const basis = all.filter((other) => rule.basedOn.includes(other.ruleId))
+  return (
+    <Card variant="panel">
+      <p id={textId} className="font-medium wrap-anywhere">
+        {asI18n(rule.text)}
+      </p>
+      <div className="flex flex-wrap gap-1 text-xs">
+        {[
+          states[rule.status](),
+          kinds[rule.kind](),
+          sections[rule.section](),
+          ...(rule.titleGroup ? [groups[rule.titleGroup]()] : []),
+          origins[rule.origin](),
+        ].map((label) => (
+          <span key={label} className="rounded bg-muted px-1.5 py-0.5">
+            {label}
+          </span>
+        ))}
+      </div>
+      <Support rule={rule} />
+      {basis.map((other) => (
+        <p key={other.ruleId} className="text-xs text-muted-foreground">
+          {m.rules__basedOn({ resume: resumeNames[other.resume!](), text: other.text })}
+        </p>
+      ))}
+      <p className="text-xs text-muted-foreground">
+        {rule.lastUsedMs
+          ? m.rules__used({
+              date: new Date(rule.lastUsedMs).toLocaleDateString(),
+              accepted: rule.accepted,
+              decided: rule.decided,
+            })
+          : m.rules__unused()}
+      </p>
+      {rule.contested && (
+        <p className="rounded-md bg-score-fair p-2 text-sm text-score-ink">
+          {m.rules__contested()}
+        </p>
+      )}
+      {rule.stale && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md bg-score-fair p-2 text-sm text-score-ink">
+          {m.rules__stale()}
+          <Button
+            size="sm"
+            variant="outline"
+            aria-disabled={busy}
+            aria-describedby={textId}
+            onClick={() => !busy && confirm.mutate(undefined)}
+          >
+            {m.rules__confirm()}
+          </Button>
+        </div>
+      )}
+      <Refusal change={toggle} />
+      <Refusal change={confirm} />
+      <Refusal change={forget} />
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant={on ? 'outline' : 'default'}
+          aria-disabled={busy}
+          aria-describedby={textId}
+          onClick={() => !busy && toggle.mutate(undefined)}
+        >
+          {on ? m.rules__switchOff() : m.rules__switchOn()}
+        </Button>
+        <Button
+          ref={edit}
+          size="sm"
+          variant="outline"
+          aria-disabled={busy}
+          aria-describedby={textId}
+          onClick={() => !busy && setEditing(true)}
+        >
+          {m.rules__edit()}
+        </Button>
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button size="sm" variant="ghost" aria-disabled={busy} aria-describedby={textId}>
+              {m.rules__forget()}
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{m.rules__forgetTitle()}</AlertDialogTitle>
+              <AlertDialogDescription>{m.rules__forgetNote()}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>{m.forms__cancel()}</AlertDialogCancel>
+              <AlertDialogAction onClick={() => forget.mutate(undefined)}>
+                {m.rules__forget()}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </Card>
+  )
+}
+
+/** The applications whose decisions a rule rests on. */
+function Support({ rule }: { rule: Rule }) {
+  const jobs = useTracker().data?.jobs ?? []
+  if (!rule.support.length) return null
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+      {m.rules__support()}
+      {rule.support.map(({ jobId, decisions }) => {
+        const job = jobs.find((j) => j.id === jobId)
+        const name = !jobId ? m.job__masters() : job ? jobName(job) : asI18n(jobId)
+        return (
+          <Button key={jobId ?? 'main'} asChild size="inline" variant="link">
+            <Link to="/app/resume" search={{ jobId: jobId ?? 'main' }}>
+              {m.rules__supportJob({ name, count: decisions })}
+            </Link>
+          </Button>
+        )
+      })}
+    </div>
+  )
+}

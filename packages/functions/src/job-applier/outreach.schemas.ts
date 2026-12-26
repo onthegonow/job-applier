@@ -40,5 +40,24 @@ export const OutreachView = z.object({
   checked: z.number().optional(),
   error: z.string().optional(),
 })
-export const OutreachTicket = z.object({ mode: z.enum(['find', 'send', 'recover']) })
+// Unfinished runs from before the update carry no jobId.
+export const OutreachTicket = z.object({
+  mode: z.enum(['find', 'send', 'recover']),
+  jobId: JobId.optional(),
+})
+// Step inputs stay in Pikku's history, so they name leads and never hold message text.
+export const OutreachRun = z.object({ runId: z.string() })
+export const OutreachReady = z.object({ ready: z.boolean() })
+export const OutreachMessage = z.object({ jobId: JobId, id: z.string(), revision: z.string() })
+export const OutreachChosen = z.object({ messages: z.array(OutreachMessage) })
+export const OutreachMessages = OutreachRun.extend(OutreachChosen.shape)
+export const OutreachSend = OutreachRun.extend(OutreachMessage.shape)
+export const OutreachSent = z.object({ state: OutreachLead.shape.state })
+export const OutreachSearch = OutreachRun.extend({
+  jobId: JobId,
+  search: z.enum(['find', 'monitor']),
+})
+export const OutreachSearched = z.object({ checked: z.boolean() })
+export const OutreachDue = z.object({ jobIds: z.array(JobId) })
+export const OutreachFailure = OutreachRun.extend({ reason: z.string() })
 export const OutreachResult = z.object({ processed: z.boolean() })

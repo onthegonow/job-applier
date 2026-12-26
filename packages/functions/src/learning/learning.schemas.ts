@@ -1,0 +1,131 @@
+import { z } from 'zod'
+import { roles } from '../job-applier/title-groups.js'
+
+/** The main résumé that a job's copy comes from. */
+export const Resume = z.enum(['us', 'eu', 'eu-enterprise'])
+export const LearningSection = z.enum(['headline', 'summary', 'bullet'])
+/** Why a suggestion was rejected, chosen in its reply box. */
+export const RejectReason = z.enum(['wording', 'untrue', 'irrelevant', 'length'])
+
+/** What the editor knows about a click, beyond the field it changed. */
+export const DecisionDetails = z.object({
+  action: z.enum(['accept', 'reject']).optional(),
+  /** How many suggestions the same click decided. */
+  batch: z.number().int().min(1).max(100).optional(),
+  opened: z.boolean().optional(),
+  reason: RejectReason.optional(),
+})
+
+/** One save of the résumé editor that has already succeeded. */
+export const SavedEdit = z.object({
+  jobId: z.string().optional(),
+  region: Resume,
+  atMs: z.number(),
+  changes: z.record(z.string(), z.array(z.string())),
+  decisions: z.array(
+    DecisionDetails.extend({ field: z.string(), run: z.string(), reopen: z.boolean().optional() }),
+  ),
+})
+export const RecordedEdit = z.object({ events: z.number() })
+
+export const RecoverDecisionsInput = z.object({ write: z.boolean().optional() })
+/** Counts only. Nothing a person wrote is printed. */
+export const RecoveredDecisions = z.object({
+  written: z.boolean(),
+  runs: z.number(),
+  unreadable: z.number(),
+  suggestions: z.number(),
+  accepted: z.number(),
+  rejected: z.number(),
+  unknown: z.number(),
+  undecided: z.number(),
+})
+
+export const TitleGroup = z.enum(roles)
+export const RuleKind = z.enum(['keep', 'change', 'style'])
+export const RuleSection = z.enum([...LearningSection.options, 'any'])
+export const Rule = z.object({
+  ruleId: z.string(),
+  /** Empty for a pattern across résumés. */
+  resume: Resume.nullable(),
+  text: z.string(),
+  kind: RuleKind,
+  section: RuleSection,
+  titleGroup: TitleGroup.nullable(),
+  status: z.enum(['suggested', 'on', 'off']),
+  origin: z.enum(['learned', 'starter', 'typed']),
+  contested: z.boolean(),
+})
+export const RuleView = Rule.extend({
+  /** Not used for 90 days or 20 jobs. It stays on until the person decides. */
+  stale: z.boolean(),
+  lastUsedMs: z.number().nullable(),
+  accepted: z.number(),
+  decided: z.number(),
+  support: z.array(z.object({ jobId: z.string().nullable(), decisions: z.number() })),
+  /** The résumé rules behind a pattern. */
+  basedOn: z.array(z.string()),
+})
+/** How suggestions for one main résumé ended, with or without learned rules in force. */
+export const RuleCounts = z.object({
+  resume: Resume,
+  learned: z.boolean(),
+  jobs: z.number(),
+  kept: z.number(),
+  reworded: z.number(),
+  reverted: z.number(),
+  pending: z.number(),
+})
+export const RulesView = z.object({
+  counts: z.array(RuleCounts),
+  enabled: z.boolean(),
+  resumes: z.array(Resume),
+  limit: z.number(),
+  rules: z.array(RuleView),
+})
+export const RuleKey = z.object({ ruleId: z.string().min(1).max(100) })
+export const SaveRuleInput = Rule.pick({
+  resume: true,
+  kind: true,
+  section: true,
+  titleGroup: true,
+}).extend({ ruleId: z.string().max(100).optional(), text: z.string().max(400) })
+export const SwitchRuleInput = RuleKey.extend({ on: z.boolean() })
+export const RuleSettings = z.object({ enabled: z.boolean() })
+/** `problem` says why nothing was changed. */
+export const RuleSaved = z.object({
+  problem: z
+    .enum(['length', 'number', 'employer', 'title', 'name', 'quote', 'full', 'missing'])
+    .nullable(),
+})
+export const RunRulesInput = z.object({ runId: z.string().min(1).max(128) })
+export const RunRules = z.object({
+  baseline: z.boolean(),
+  fields: z.record(z.string(), z.array(z.string())),
+})
+
+export const NoInput = z.object({})
+
+export const SuggestRulesInput = z.object({ resume: Resume })
+/** Counts and a position only. The decisions themselves stay in their table. */
+export const RuleEvidence = z.object({
+  ready: z.boolean(),
+  jobs: z.number(),
+  decisions: z.number(),
+  upTo: z.number(),
+})
+export const StartRulesInput = SuggestRulesInput.extend({ upTo: z.number() })
+export const SaveRulesInput = StartRulesInput.extend({ taskId: z.string(), provider: z.string() })
+export const SuggestedRules = z.object({ suggested: z.number(), refused: z.number() })
+export const SuggestRulesStatus = z.object({
+  state: z.enum(['none', 'running', 'done', 'failed']),
+  jobs: z.number(),
+  needed: z.number(),
+  ready: z.boolean(),
+  suggested: z.number(),
+  refused: z.number(),
+})
+
+// For the editor, which has no schema library of its own.
+export type Reason = z.infer<typeof RejectReason>
+export type Decision = z.infer<typeof DecisionDetails>

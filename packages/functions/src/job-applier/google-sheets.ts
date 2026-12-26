@@ -1,5 +1,6 @@
 import { ServiceUnavailableError } from '#pikku/error'
 import { join } from 'node:path'
+import { refuseInPreview } from '../lib/preview.js'
 import { jobApplierPaths, readJson } from './storage.js'
 
 type SheetValue = string | number | boolean
@@ -57,6 +58,7 @@ export function googleSheetsGateway(
 }
 
 export function requireGoogleSheets(service?: GoogleSheetsGateway): GoogleSheetsGateway {
+  refuseInPreview()
   if (!service)
     throw new ServiceUnavailableError(
       'Connect Google Sheets with JOB_APPLIER_GOOGLE_ACCESS_TOKEN or use the Codex Google Sheets connector.',

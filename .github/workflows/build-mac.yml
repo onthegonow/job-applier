@@ -1,0 +1,84 @@
+name: Build Mac app
+
+# Compiles the Mac app without signing it. The owner starts this by hand for one commit
+# and then runs `bun run release:mac <run>` on their own Mac, where the keys are. This
+# workflow has no secrets, publishes nothing, and runs at no other time.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile
+
+      - name: Generate an ephemeral signing key for this test run
+        run: echo "PIKKU_CONTENT_SIGNING_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+
+      - name: Prepare generated types
+        run: |
+          bunx --bun pikku bootstrap
+          bunx --bun pikku db codegen
+          bunx --bun pikku all
+
+      - name: Lint, format and types
+        run: |
+          bun run lint
+          bun run format:check
+          bunx tsc --noEmit
+          (cd apps/app && bun run tsc)
+
+      - name: Shell tests
+        working-directory: apps/app/src-tauri
+        run: |
+          mkdir -p binaries
+          touch "binaries/pikku-server-$(rustc -vV | sed -n 's/^host: //p')"
+          cargo test --locked --lib
+
+      - name: Unit tests
+        run: |
+          export PRINT_CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+          test -x "$PRINT_CHROMIUM"
+          bun run test:unit
+
+      - name: Build the unsigned app
+        run: bun run package:mac
+
+      - name: Test the app
+        run: bun test ./scripts/mac-app.test.ts
+
+      - name: Pack it with its commit and checksum
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/out"
+          app="apps/app/src-tauri/target/release/bundle/macos/Job Applier.app"
+          file="job-applier-unsigned.zip"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/out/$file"
+          jq -n \
+            --arg commit "$GITHUB_SHA" \
+            --arg version "$(jq -r .version package.json)" \
+            --arg file "$file" \
+            --arg sha256 "$(shasum -a 256 "$RUNNER_TEMP/out/$file" | cut -d' ' -f1)" \
+            '{commit: $commit, version: $version, file: $file, sha256: $sha256}' \
+            > "$RUNNER_TEMP/out/manifest.json"
+          cat "$RUNNER_TEMP/out/manifest.json" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: job-applier-mac
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 14

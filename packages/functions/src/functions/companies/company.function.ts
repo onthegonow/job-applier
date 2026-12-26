@@ -6,19 +6,14 @@ import {
   CompanyResult,
   IndexInput,
   IndexResult,
+  ResearchStarted,
   ResearchTicket,
 } from '../../job-applier/company.schemas.js'
 import { companySources, readProfile, saveResearch } from '../../job-applier/companies.js'
 import { researchWebsite } from '../../job-applier/company-research.js'
 import { importJobs } from '../../job-applier/tracker.js'
-import {
-  loadCatalog,
-  digest,
-  jobApplierPaths,
-  applicationFolder,
-  readJson,
-} from '../../job-applier/storage.js'
-import { join } from 'node:path'
+import { researchOnce, settleResearch } from '../../job-applier/company-start.js'
+import { nextRun } from '../../lib/start-once.js'
 
 export const OptionalProfile = CompanyProfile.nullable()
 export const readCompanyProfile = pikkuSessionlessFunc({
@@ -31,10 +26,23 @@ export const readCompanyProfile = pikkuSessionlessFunc({
 })
 export const indexApplicationRecords = pikkuSessionlessFunc({
   description:
-    'Link archived jobs to employers, reconcile receipts and return unprocessed submissions.',
+    'Link archived jobs to employers, reconcile receipts and return unfinished employer research.',
   input: IndexInput,
   output: IndexResult,
-  func: async ({ kysely }) => importJobs(kysely),
+  func: async ({ kysely }) => {
+    await importJobs(kysely)
+    // Read back from the rows, so a repeated step still returns what the first attempt saved.
+    const rows = await kysely
+      .selectFrom('jobApplierCompanies')
+      .select(['companyId', 'researchKey'])
+      .where('researchDue', 'is not', null)
+      .execute()
+    return {
+      pending: rows.flatMap(({ companyId, researchKey }) =>
+        researchKey ? [{ companyId, idempotencyKey: researchKey }] : [],
+      ),
+    }
+  },
 })
 export const readCompanyWebsite = pikkuSessionlessFunc({
   description: 'Read public employer pages and extract facts with financing and workforce sources.',
@@ -62,36 +70,36 @@ export const saveCompanyResearch = pikkuSessionlessFunc({
   output: CompanyResult,
   func: async ({ kysely }, data) => saveResearch(kysely, data),
 })
-export const recoverCompanyResearch = pikkuVoidFunc({
-  description: 'Resume interrupted submissions and index missed job captures on this device.',
-  func: async ({ kysely }, _data, { rpc }) => {
-    const due = await kysely
-      .selectFrom('jobApplierCompanies')
-      .select('companyId')
-      .where('researchDue', '<=', Date.now())
-      .executeTakeFirst()
-    const rows = await kysely
-      .selectFrom('jobApplierApplications as a')
-      .innerJoin('jobApplierJobs as j', 'j.jobId', 'a.jobId')
-      .select(['a.jobId', 'dataJson', 'captureHash'])
-      .execute()
-    const indexed = new Map(rows.map((r) => [r.jobId, r]))
-    const paths = jobApplierPaths()
-    if (
-      due ||
-      Object.entries(loadCatalog(paths)).some(([id, job]) => {
-        const row = indexed.get(id)
-        return (
-          !row ||
-          row.captureHash !== digest(JSON.stringify(job)) ||
-          (!JSON.parse(row.dataJson).applied &&
-            readJson<{ submitted?: { confirmed?: string } }>(
-              join(applicationFolder(id, paths), 'target.json'),
-              {},
-            ).submitted?.confirmed)
-        )
+export const settleCompanyResearch = pikkuSessionlessFunc({
+  description: 'Stop showing an employer lookup as queued once it has ended.',
+  input: ResearchTicket,
+  output: CompanyResult,
+  func: async ({ kysely }, ticket) => settleResearch(kysely, ticket),
+})
+export const startCompanyResearch = pikkuSessionlessFunc({
+  description: 'Give one submission its own employer lookup, at most once.',
+  input: ResearchTicket,
+  output: ResearchStarted,
+  func: async ({ kysely, workflowService }, ticket, { rpc }) => {
+    const next = await nextRun({ kysely, workflowService }, researchOnce(ticket))
+    if (next.start) {
+      await rpc.startWorkflow('researchCompany', ticket, next.start).catch(async (error) => {
+        if (!(await workflowService?.getRun(next.runId))) throw error
       })
-    )
-      await rpc.startWorkflow('reconcileApplications', {})
+      return { started: true }
+    }
+    // A crash can end a run without its catch, and Pikku can remove an old one. Neither may look queued.
+    const run = await workflowService?.getRun(next.runId)
+    if (!run || ['completed', 'failed', 'cancelled'].includes(run.status))
+      await settleResearch(kysely, ticket)
+    return { started: false }
+  },
+})
+// Called at launch and hourly, because receipts and captures can also be saved by the
+// command line tool and agents, which cannot start work in this app.
+export const recoverCompanyResearch = pikkuVoidFunc({
+  description: 'Start indexing of job captures and receipts saved on this device.',
+  func: async (_services, _data, { rpc }) => {
+    await rpc.startWorkflow('reconcileApplications', {})
   },
 })

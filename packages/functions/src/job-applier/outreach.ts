@@ -1,74 +1,275 @@
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import type { Insertable, Kysely, Selectable } from 'kysely'
 import type { z } from 'zod'
+import type { DB } from '#job-db/schema.gen.js'
 import type { SingletonServices } from '../application-types.js'
-import { jobApplierPaths, lockedApplication, readJson, writeJson } from './storage.js'
+import { jobApplierPaths, readJson } from './storage.js'
 import { readTracker } from './tracker.js'
-import { readDraft } from './letters.js'
-import { codexTurn, type Turn } from './codex-client.js'
-import { discover } from './outreach-search.js'
+import type { Checkpoint } from './outreach-run.js'
+import type { discover } from './outreach-search.js'
 import { invitationLimit } from './outreach.schemas.js'
 import type { OutreachLead, OutreachInput, OutreachTicket } from './outreach.schemas.js'
 
-type Lead = z.infer<typeof OutreachLead>
-type Board = {
+export type Store = Kysely<DB>
+export type Lead = z.infer<typeof OutreachLead>
+export type Board = {
   leads: Lead[]
   account?: string
   checked?: number
   search?: 'find' | 'monitor'
+  searchRun?: string
   error?: string
   attempt?: number
 }
-type Services = Pick<SingletonServices, 'kysely' | 'catalogSheets'>
+export type Services = Pick<SingletonServices, 'kysely' | 'catalogSheets'>
 type Job = Awaited<ReturnType<typeof readTracker>>['jobs'][number]
-export type Queue = {
-  boards: Record<string, Board>
-  deadline: number
-  run?: { token: string; until: number; jobId?: string }
-}
-const folder = () => join(jobApplierPaths().local, 'outreach')
-const file = () => join(folder(), 'queue.json')
-export const queue = (): Queue => readJson(file(), { boards: {}, deadline: 0 })
-async function transaction<T>(fn: (q: Queue) => T) {
-  return lockedApplication(folder(), () => {
-    const q = queue()
-    const result = fn(q)
-    writeJson(file(), q)
-    return result
+/** `run` names the job being searched by the workflow run that has the browser. */
+export type Queue = { boards: Record<string, Board>; run?: { jobId: string } }
+type LeadRow = Selectable<DB['jobApplierOutreachLeads']>
+type BoardRow = Selectable<DB['jobApplierOutreachBoards']>
+
+const boardTable = 'jobApplierOutreachBoards'
+const leadTable = 'jobApplierOutreachLeads'
+const stateTable = 'jobApplierOutreachState'
+/** How long approvals are collected, and can be taken back, before anything is sent. */
+export const approvalWindow = 15000
+
+export const active = (job?: Job) =>
+  job && !job.hiddenFromTracker && !/withdrawn|rejected|closed|archived/i.test(job.status)
+export const submitted = (job?: Job) => !!job?.applied || job?.status === 'Applied'
+export const jobs = async (s: Services) => (await readTracker(s.kysely, s.catalogSheets)).jobs
+const reserved = ['sent', 'sending', 'uncertain', 'queued', 'replied'] as const
+const isReserved = (l: Lead) => reserved.some((state) => state === l.state)
+
+/** Use the caller's transaction when there is one. SQLite would wait on itself otherwise. */
+export const inTransaction = <T>(db: Store, fn: (tx: Store) => Promise<T>) =>
+  db.isTransaction ? fn(db) : db.transaction().execute(fn)
+
+const lead = (r: LeadRow): Lead => ({
+  id: r.profile,
+  name: r.name,
+  role: r.role,
+  mutuals: r.mutuals,
+  mutualProfiles: r.mutualProfilesJson ? JSON.parse(r.mutualProfilesJson) : undefined,
+  connection: r.connection as Lead['connection'],
+  state: r.state as Lead['state'],
+  revision: r.revision,
+  text: r.text,
+  reply: r.reply ?? undefined,
+  replyDetectedAt: r.replyDetectedAt ?? undefined,
+  photo: r.photo ?? undefined,
+  context: r.context ?? undefined,
+  sentAt: r.sentAt ?? undefined,
+  sentAtApproximate: r.sentAtApproximate === null ? undefined : !!r.sentAtApproximate,
+  thread: r.thread ?? undefined,
+  invite: r.invite === null ? undefined : !!r.invite,
+  verifiedRevision: r.verifiedRevision ?? undefined,
+})
+const flag = (value?: boolean) => (value === undefined ? null : Number(value))
+const columns = (l: Lead) => ({
+  name: l.name,
+  role: l.role,
+  mutuals: l.mutuals ?? null,
+  mutualProfilesJson: l.mutualProfiles ? JSON.stringify(l.mutualProfiles) : null,
+  connection: l.connection,
+  state: l.state,
+  revision: l.revision,
+  text: l.text,
+  reply: l.reply ?? null,
+  replyDetectedAt: l.replyDetectedAt ?? null,
+  photo: l.photo ?? null,
+  context: l.context ?? null,
+  sentAt: l.sentAt ?? null,
+  sentAtApproximate: flag(l.sentAtApproximate),
+  thread: l.thread ?? null,
+  invite: flag(l.invite),
+  verifiedRevision: l.verifiedRevision ?? null,
+})
+const board = (r: BoardRow, leads: Lead[]): Board => ({
+  leads,
+  account: r.account ?? undefined,
+  checked: r.checkedAt ?? undefined,
+  attempt: r.attemptedAt ?? undefined,
+  search: (r.search as Board['search'] | null) ?? undefined,
+  searchRun: r.searchRun ?? undefined,
+  error: r.error ?? undefined,
+})
+const boardColumns = (b: Board) => ({
+  account: b.account ?? null,
+  checkedAt: b.checked ?? null,
+  attemptedAt: b.attempt ?? null,
+  search: b.search ?? null,
+  searchRun: b.searchRun ?? null,
+  error: b.error ?? null,
+})
+
+type SavedQueue = { boards: Record<string, Board>; deadline?: number }
+/**
+ * Bring the old queue file into the database once. The marker row and every lead land in one
+ * transaction, so an interrupted import leaves nothing behind. The file stays as a backup.
+ * Every read and write below comes through here first.
+ */
+export async function importQueue(db: Store) {
+  const done = await db.selectFrom(stateTable).select('id').where('id', '=', 1).executeTakeFirst()
+  if (done) return
+  await inTransaction(db, async (tx) => {
+    const first = await tx
+      .insertInto(stateTable)
+      .values({ id: 1, importedAt: Date.now() })
+      .onConflict((c) => c.column('id').doNothing())
+      .returning('id')
+      .executeTakeFirst()
+    if (!first) return
+    const saved = readJson<SavedQueue>(join(jobApplierPaths().local, 'outreach', 'queue.json'), {
+      boards: {},
+    })
+    const boards = Object.entries(saved.boards)
+    if (!boards.length) return
+    await tx
+      .insertInto(boardTable)
+      .values(boards.map(([jobId, b]) => ({ jobId, ...boardColumns(b) })))
+      .execute()
+    // Old boards may name one person twice. Whoever was really contacted holds them.
+    const held = new Set<string>()
+    const rows: Insertable<DB['jobApplierOutreachLeads']>[] = []
+    const all = boards.flatMap(([jobId, b]) =>
+      b.leads.map((l, position) => ({ jobId, l, position })),
+    )
+    for (const { jobId, l, position } of [...all].sort(
+      (a, b) => Number(a.l.state === 'queued') - Number(b.l.state === 'queued'),
+    )) {
+      const free = !held.has(l.id)
+      const holds = isReserved(l) && free
+      if (holds) held.add(l.id)
+      rows.push({
+        jobId,
+        position,
+        profile: l.id,
+        ...columns({
+          ...l,
+          // The app that was sending has gone, so nobody can say whether this message left.
+          state:
+            l.state === 'sending'
+              ? 'uncertain'
+              : l.state === 'queued' && !free
+                ? 'blocked'
+                : l.state,
+        }),
+        reservedProfile: holds ? l.id : null,
+        approvedAt:
+          l.state === 'queued' ? Math.max(0, (saved.deadline ?? 0) - approvalWindow) : null,
+      })
+    }
+    for (const row of rows) await tx.insertInto(leadTable).values(row).execute()
   })
 }
-const active = (job?: Job) =>
-  job && !job.hiddenFromTracker && !/withdrawn|rejected|closed|archived/i.test(job.status)
-const jobs = async (s: Services) => (await readTracker(s.kysely, s.catalogSheets)).jobs
-const reserved = (l: Lead) =>
-  ['sent', 'sending', 'uncertain', 'queued', 'replied'].includes(l.state)
-function duplicate(q: Queue, l: Lead) {
-  return Object.values(q.boards).some((b) =>
-    b.leads.some((other) => other !== l && other.id === l.id && reserved(other)),
-  )
+
+/** Every board, in the shape other parts of the app read. */
+export async function queue(db: Store): Promise<Queue> {
+  await importQueue(db)
+  const [boardRows, leadRows, session] = await Promise.all([
+    db.selectFrom(boardTable).selectAll().execute(),
+    db.selectFrom(leadTable).selectAll().orderBy('position').execute(),
+    db.selectFrom(stateTable).select('browserRun').where('id', '=', 1).executeTakeFirst(),
+  ])
+  const boards: Queue['boards'] = Object.fromEntries(boardRows.map((r) => [r.jobId, board(r, [])]))
+  for (const r of leadRows) boards[r.jobId]?.leads.push(lead(r))
+  const searching = boardRows.find((r) => r.searchRun && r.searchRun === session?.browserRun)
+  return { boards, run: searching && { jobId: searching.jobId } }
 }
-export function change(q: Queue, input: z.infer<typeof OutreachInput>, applied: boolean) {
-  const { jobId, id, revision, action, text } = input
-  const board = (q.boards[jobId] ??= { leads: [] })
-  if (action === 'find') {
-    board.search = 'find'
-    delete board.error
-    return
-  }
-  const l = board.leads.find((x) => x.id === id)
+
+export async function loadBoard(db: Store, jobId: string): Promise<Board | undefined> {
+  const row = await db
+    .selectFrom(boardTable)
+    .selectAll()
+    .where('jobId', '=', jobId)
+    .executeTakeFirst()
+  if (!row) return
+  const rows = await db
+    .selectFrom(leadTable)
+    .selectAll()
+    .where('jobId', '=', jobId)
+    .orderBy('position')
+    .execute()
+  return board(row, rows.map(lead))
+}
+export async function saveBoard(db: Store, jobId: string, b: Board) {
+  const values = boardColumns(b)
+  await db
+    .insertInto(boardTable)
+    .values({ jobId, ...values })
+    .onConflict((c) => c.column('jobId').doUpdateSet(values))
+    .execute()
+}
+/** The lead and the run it belongs to, by the exact revision that was approved. */
+export async function loadLead(db: Store, jobId: string, id: string, revision?: string) {
+  const row = await db
+    .selectFrom(leadTable)
+    .selectAll()
+    .where('jobId', '=', jobId)
+    .where('profile', '=', id)
+    .$if(revision !== undefined, (q) => q.where('revision', '=', revision!))
+    .executeTakeFirst()
+  return row && { lead: lead(row), runId: row.runId ?? undefined }
+}
+/** Save over exactly the version that was read. Anything newer wins. */
+export async function saveLead(
+  db: Store,
+  jobId: string,
+  prior: Pick<Lead, 'id' | 'state' | 'revision'>,
+  next: Lead,
+  approval: { approvedAt?: number; runId?: string } = {},
+) {
+  const { numUpdatedRows } = await db
+    .updateTable(leadTable)
+    .set({
+      ...columns(next),
+      ...approval,
+      ...(next.state === 'queued' && { reservedProfile: next.id }),
+      ...(!isReserved(next) && { reservedProfile: null, approvedAt: null, runId: null }),
+    })
+    .where('jobId', '=', jobId)
+    .where('profile', '=', prior.id)
+    .where('state', '=', prior.state)
+    .where('revision', '=', prior.revision)
+    .executeTakeFirst()
+  if (numUpdatedRows !== 1n) throw Error('Refresh this lead')
+}
+/** A person found by a search. New leads are drafts, so they hold nobody. */
+export async function addLead(db: Store, jobId: string, position: number, l: Lead) {
+  await db
+    .insertInto(leadTable)
+    .values({ jobId, position, profile: l.id, ...columns(l) })
+    .execute()
+}
+/** People from this list who already hold a message on another application. */
+export async function contactedElsewhere(db: Store, jobId: string, ids: string[]) {
+  if (!ids.length) return new Set<string>()
+  const rows = await db
+    .selectFrom(leadTable)
+    .select('profile')
+    .where('jobId', '!=', jobId)
+    .where('profile', 'in', ids)
+    .where('state', 'in', [...reserved])
+    .execute()
+  return new Set(rows.map((r) => r.profile))
+}
+
+type LeadInput = z.infer<typeof OutreachInput>
+/** Apply one edit, cancellation or approval to a lead. The caller saves it. */
+export function change(b: Board, input: LeadInput, applied: boolean, duplicate = false) {
+  const { id, revision, action, text } = input
+  const l = b.leads.find((x) => x.id === id)
   if (!l || l.revision !== revision) throw Error('Refresh this lead')
-  if (action === 'photo') {
-    for (const b of Object.values(q.boards)) for (const x of b.leads) if (x.id === id) x.photo = ''
-    return
-  }
-  if (reserved(l) && l.state !== 'queued') throw Error('Already processed')
+  if (isReserved(l) && l.state !== 'queued') throw Error('Already processed')
   if (action === 'approve') {
     if (
       !applied ||
-      !board.account ||
+      !b.account ||
       l.state !== 'draft' ||
       l.connection === 'pending' ||
-      duplicate(q, l) ||
+      duplicate ||
       l.text !== text ||
       !text.trim() ||
       /\[\[|\]\]/.test(text) ||
@@ -76,7 +277,6 @@ export function change(q: Queue, input: z.infer<typeof OutreachInput>, applied: 
     )
       throw Error('Review draft')
     l.state = 'queued'
-    q.deadline = Date.now() + 15000
   } else if (
     (action === 'cancel' && l.state === 'queued') ||
     (action === 'edit' && text !== undefined)
@@ -85,6 +285,7 @@ export function change(q: Queue, input: z.infer<typeof OutreachInput>, applied: 
     if (l.state !== 'blocked') l.state = 'draft'
   } else throw Error('Invalid action')
   l.revision = randomUUID()
+  return l
 }
 export function merge(b: Board, result: Awaited<ReturnType<typeof discover>>) {
   if (b.account && b.account !== result.account) throw Error('account')
@@ -139,30 +340,90 @@ export function merge(b: Board, result: Awaited<ReturnType<typeof discover>>) {
   }
   b.checked = Date.now()
 }
-export async function outreach(s: Services, input: z.infer<typeof OutreachInput>) {
+
+/** Show a search as pending until its run is done. A search already under way stays its own. */
+export async function beginSearch(db: Store, jobId: string, runId: string) {
+  await inTransaction(db, async (tx) => {
+    const b = (await loadBoard(tx, jobId)) ?? { leads: [] }
+    if (b.search) return
+    await saveBoard(tx, jobId, { ...b, search: 'find', searchRun: runId, error: undefined })
+  })
+}
+async function changeLead(
+  db: Store,
+  input: LeadInput,
+  applied: boolean,
+  approval?: { approvedAt: number; runId: string },
+) {
+  const { jobId, id, revision } = input
+  const b = (await loadBoard(db, jobId)) ?? { leads: [] }
+  const prior = b.leads.find((l) => l.id === id)
+  const before = prior && { id: prior.id, state: prior.state, revision: prior.revision }
+  if (input.action === 'photo') {
+    if (!before || before.revision !== revision) throw Error('Refresh this lead')
+    await db.updateTable(leadTable).set({ photo: '' }).where('profile', '=', before.id).execute()
+    return
+  }
+  const elsewhere = await contactedElsewhere(db, jobId, id ? [id] : [])
+  const next = change(b, input, applied, elsewhere.size > 0)
+  // An approval is first checked without a run, so a refused one starts nothing.
+  if (input.action === 'approve' && !approval) return
+  await saveLead(db, jobId, before!, next, approval)
+}
+export type Start = (start: {
+  input: z.infer<typeof OutreachTicket>
+  key: string
+}) => Promise<{ runId: string; started: boolean }>
+/**
+ * A run starts before the approval or search that names it is saved. A crash between the two
+ * leaves a run with nothing to do, never an approved message that no run knows about.
+ */
+export async function outreach(s: Services, input: LeadInput, start: Start) {
+  const db = s.kysely
   const { jobId, action } = input
+  await importQueue(db)
   if (action !== 'read') {
     const job = (await jobs(s)).find((j) => j.id === jobId)
     if (!job || !active(job)) throw Error('Inactive application')
-    await transaction((q) => change(q, input, !!job.applied || job.status === 'Applied'))
+    if (action === 'find') {
+      const run = await start({ input: { mode: 'find', jobId }, key: 'outreach-find:' + jobId })
+      if (run.started) await beginSearch(db, jobId, run.runId)
+    } else if (action === 'approve') {
+      await changeLead(db, input, submitted(job))
+      const { runId } = await start({
+        input: { mode: 'send' },
+        key: 'outreach-send:' + input.revision,
+      })
+      await inTransaction(db, (tx) =>
+        changeLead(tx, input, submitted(job), { approvedAt: Date.now(), runId }),
+      )
+    } else await inTransaction(db, (tx) => changeLead(tx, input, submitted(job)))
   }
-  const q = queue(),
-    b = q.boards[jobId]
-  const updates = b?.leads.length
-    ? await s.kysely
-        .selectFrom('jobApplierEvents')
-        .select(['contact', 'kind', 'occurredAt', 'summary'])
-        .where('jobId', '=', jobId)
-        .where('kind', 'in', ['accepted', 'message'])
-        .orderBy('occurredAt', 'desc')
-        .execute()
-    : []
+  const b = await loadBoard(db, jobId)
+  const leads = b?.leads ?? []
+  const [updates, elsewhere, waiting] = await Promise.all([
+    leads.length
+      ? db
+          .selectFrom('jobApplierEvents')
+          .select(['contact', 'kind', 'occurredAt', 'summary'])
+          .where('jobId', '=', jobId)
+          .where('kind', 'in', ['accepted', 'message'])
+          .orderBy('occurredAt', 'desc')
+          .execute()
+      : [],
+    contactedElsewhere(
+      db,
+      jobId,
+      leads.map((l) => l.id),
+    ),
+    lastApproval(db),
+  ])
   return {
-    leads: (b?.leads ?? []).map((l) => {
+    leads: leads.map((l) => {
       const mail = updates.filter((e) => e.contact === l.id && l.sentAt && e.occurredAt >= l.sentAt)
       return {
         ...l,
-        duplicate: duplicate(q, l),
+        duplicate: elsewhere.has(l.id),
         mailUpdate: mail[0]?.summary,
         connection:
           l.state === 'sent' && mail.some((e) => e.kind === 'accepted')
@@ -171,29 +432,21 @@ export async function outreach(s: Services, input: z.infer<typeof OutreachInput>
       }
     }),
     invitationLimit,
-    busy: !!b?.search || q.run?.jobId === jobId,
-    deadline: q.deadline,
+    busy: !!b?.search,
+    deadline: waiting ? waiting + approvalWindow : 0,
     checked: b?.checked,
     error: b?.error,
   }
 }
-const interval = 6 * 3600000
-function monitorDue(b: Board) {
-  return (
-    b.leads.some((l) => l.state === 'sent') &&
-    Math.max(b.attempt ?? 0, b.checked ?? 0) < Date.now() - interval
-  )
+/** When the newest message still waiting to be sent was approved. */
+export async function lastApproval(db: Store) {
+  const row = await db
+    .selectFrom(leadTable)
+    .select((eb) => eb.fn.max('approvedAt').as('at'))
+    .where('state', '=', 'queued')
+    .executeTakeFirst()
+  return row?.at ?? 0
 }
-export function due(q: Queue) {
-  if (q.run) return q.run.until < Date.now()
-  return Object.values(q.boards).some(
-    (b) =>
-      b.search ||
-      monitorDue(b) ||
-      (q.deadline <= Date.now() && b.leads.some((l) => l.state === 'queued')),
-  )
-}
-type Checkpoint = Parameters<NonNullable<Turn['checkpoint']>>[0]
 export function routeOutreach(
   l: Lead,
   args: Pick<Checkpoint, 'relationship' | 'surface' | 'action' | 'entry' | 'observedText'>,
@@ -243,179 +496,4 @@ export function routeOutreach(
     return { saved: true }
   }
   return { stop: true }
-}
-export async function processOutreach(s: Services, mode: z.infer<typeof OutreachTicket>['mode']) {
-  const list = await jobs(s),
-    token = randomUUID()
-  const jobFor = (id: string) => list.find((j) => j.id === id)
-  const work = await transaction((q) => {
-    if (!due(q)) return
-    if (q.run) {
-      for (const b of Object.values(q.boards))
-        for (const l of b.leads) if (l.state === 'sending') l.state = 'uncertain'
-      delete q.run
-    }
-    const targets = []
-    let search: string | undefined
-    for (const [id, b] of Object.entries(q.boards)) {
-      const job = jobFor(id)
-      if (!active(job)) {
-        delete b.search
-        b.attempt = Date.now()
-      } else if (mode !== 'send' && !search && (b.search || (mode === 'recover' && monitorDue(b))))
-        search = id
-      if (mode === 'find') continue
-      for (const l of b.leads)
-        if (l.state === 'queued' && q.deadline <= Date.now()) {
-          if (!active(job) || (!job?.applied && job?.status !== 'Applied')) {
-            l.state = 'blocked'
-            continue
-          }
-          targets.push({
-            jobId: id,
-            id: l.id,
-            revision: l.revision,
-            name: l.name,
-            role: l.role,
-            connection: l.connection,
-            approvedChannel:
-              l.connection === 'none' ? 'INVITATION WITH NOTE ONLY' : 'FIRST-DEGREE CHAT ONLY',
-            company: job.company,
-            account: b.account,
-          })
-        }
-    }
-    if (!targets.length && !search) return
-    const jobId = targets.length ? undefined : search
-    q.run = { token, jobId, until: Date.now() + 360000 }
-    return { targets, jobId }
-  })
-  if (!work) return { processed: false }
-  const { jobId, targets } = work
-  const verify = async () => {
-    if (queue().run?.token !== token) throw Error('expired')
-  }
-  try {
-    if (jobId) {
-      const b = queue().boards[jobId],
-        j = jobFor(jobId)!
-      const result = await discover(
-        {
-          company: j.company,
-          title: j.title,
-          applied: j.applied,
-          lead: j.lead,
-          profile: j.profile,
-          background: readDraft(jobId, jobApplierPaths()).current?.text,
-          existing: b.leads
-            .filter((l) => b.search || l.state === 'sent')
-            .map((l) => ({
-              id: l.id,
-              name: l.name,
-              role: l.role,
-              invitation: l.invite,
-              needsPhoto: l.photo === undefined,
-              mutualProfiles: l.mutualProfiles?.map(({ id, name, photo }) => ({
-                id,
-                name,
-                needsPhoto: !photo,
-              })),
-              sent: l.sentAt ? l.text : undefined,
-              thread: l.thread,
-            })),
-        },
-        token,
-        verify,
-        !b.search,
-      )
-      await transaction((q) => {
-        if (q.run?.token !== token) return
-        const board = q.boards[jobId]
-        merge(board, result)
-        board.error = result.leads.length ? undefined : 'empty'
-      })
-    } else {
-      await codexTurn({
-        name: 'Job Applier · Approved outreach',
-        root: jobApplierPaths().root,
-        requestId: token,
-        signal: new AbortController().signal,
-        ready: verify,
-        verifyBrowserTask: verify,
-        prompt:
-          `Browser task. Only process supplied recipients. Verify exact signed-in account URL, profile, name, current company and role. Check the LIVE degree on the profile FIRST. A Message button does not mean you are connected. Stop on account mismatch or restrictions. Skip prior outreach, new messages, pending invitations, unknown or changed relationships. Never use InMail, Sales Navigator, paid messaging, or Send profile in a message.
-Read the degree badge beside the recipient's name in the top profile card, not the mutual list or recommendations. For a 2nd or 3rd degree profile the FIRST action is to open More (…) in that same header beside Follow or Message. Look there for Connect (accessible name Invite [full name] to connect). Ignore Message [name], Send profile in a message, Follow and Sales Navigator. If More is absent or has no Connect, look for a dedicated Connect button in that same profile header. If Pending, Withdraw, or no Connect is shown, stop for this person. Select Connect → Add a note, verify the invite dialog names the intended recipient. Report entry more-connect if found in More or header-connect if the direct button was needed after checking More. Never open Message for them. If a personalized invitation is unavailable, skip. Never send without a note. If the visible LinkedIn character limit is lower than the approved text length, stop. Never shorten or truncate the note. For verified 1st degree ONLY open the regular Message conversation and report entry first-degree-chat. Never switch from the approved channel.
-Before entering text call outreach_checkpoint action claim with revision, profile, account, relationship (first/second/third) and surface (invitation-note or direct-chat) from the visible composer. Claim returns text for entry ONLY. Paste the exact returned string in one plain-text operation into the empty composer. Preserve every space, trailing space, punctuation mark, paragraph break and blank line. Never retype, trim, reflow or normalize. Read back the entire rendered textarea .value (or contenteditable innerText) using read-only browser evaluation, including all content above or below the scroll viewport. Visual wrapping is not a newline. Do not rely on screenshots, visible fragments, character counts or textContent. Call outreach_checkpoint action verify with the same identifiers, entry, degree and surface and observedText copied from this full readback, never from the claim. Only sendAllowed:true authorizes one send. Immediately before clicking Send recheck recipient and full value against the verified value. On mismatch, unreadable content or user intervention stop, leave their editor open and never overwrite their edits. Never retry or send a follow-up. After visible confirmation call action sent with same identifiers, entry and original degree, surface pending-invitation for visible Pending or sent-chat for the exact outgoing chat bubble, and optional chat thread URL. Close only your own tabs. Return {}. Targets ` +
-          JSON.stringify(targets),
-        checkpoint: async (args) => {
-          const target = targets.find(
-            (t) =>
-              t.revision === args.revision && t.id === args.profile && t.account === args.account,
-          )
-          if (!target) return { stop: true }
-          const current = (await jobs(s)).find((j) => j.id === target.jobId)
-          return transaction((q) => {
-            const l = q.boards[target.jobId]?.leads.find((x) => x.revision === args.revision)
-            if (!l || q.run?.token !== token || q.run.until < Date.now()) return { stop: true }
-            if (
-              args.action !== 'sent' &&
-              (!active(current) ||
-                current?.company !== target.company ||
-                !(current.applied || current.status === 'Applied') ||
-                duplicate(q, l))
-            )
-              return { stop: true }
-            const outcome = routeOutreach(l, args)
-            if (
-              outcome.saved &&
-              !l.invite &&
-              /^https:\/\/www\.linkedin\.com\/messaging\/thread\//.test(args.thread ?? '')
-            )
-              l.thread = args.thread
-            return outcome
-          })
-        },
-      })
-    }
-  } catch (e) {
-    if (e instanceof Error && ['timeout', 'response', 'interrupted'].includes(e.message)) {
-      for (const affected of new Set(jobId ? [jobId] : targets.map((t) => t.jobId))) {
-        await s.kysely
-          .insertInto('jobApplierEvents')
-          .values({
-            eventKey: 'outreach-worker:' + token + ':' + affected,
-            jobId: affected,
-            kind: 'outreachFailure',
-            occurredAt: Date.now(),
-            summary:
-              e.message === 'timeout'
-                ? 'LinkedIn worker timed out. Check Step 4 before retrying.'
-                : 'LinkedIn worker returned no usable result. Check Step 4 before retrying.',
-          })
-          .onConflict((c) => c.column('eventKey').doNothing())
-          .execute()
-      }
-    }
-    if (jobId)
-      await transaction((q) => {
-        if (q.run?.token === token)
-          q.boards[jobId].error = e instanceof Error ? e.message.slice(0, 30) : 'search'
-      })
-  } finally {
-    await transaction((q) => {
-      if (q.run?.token !== token) return
-      if (jobId) {
-        const b = q.boards[jobId]
-        delete b.search
-        b.attempt = Date.now()
-      }
-      for (const t of targets) {
-        const l = q.boards[t.jobId].leads.find((x) => x.revision === t.revision)
-        if (l?.state === 'sending') l.state = 'uncertain'
-        if (l?.state === 'queued') l.state = 'blocked'
-      }
-      delete q.run
-    })
-  }
-  return { processed: true }
 }

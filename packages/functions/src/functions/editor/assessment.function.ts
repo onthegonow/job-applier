@@ -1,6 +1,8 @@
 import { editApplication } from '../../job-applier/submission.js'
-import { enqueue } from '../../job-applier/codex-queue.js'
+import { queueAssessment, requestRun } from '../../job-applier/codex-queue.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { requireText } from '../../providers/settings.js'
+import { nextRun } from '../../lib/start-once.js'
 import {
   Subject,
   CitationChange,
@@ -58,16 +60,24 @@ export const editDocumentCitation = pikkuSessionlessFunc({
 })
 export const requestDocumentAssessment = pikkuSessionlessFunc({
   description: 'Queue one explicitly requested assessment of a saved draft.',
+  tags: ['outbound'],
   auth: false,
   input: AssessmentInput,
   output: AssessmentResponse,
-  func: async ({ kysely, logger }, data, { rpc }) => {
-    const saved = await editApplication(kysely, data.jobId, () => requestAssessment(data))
-    const ticket = { jobId: data.jobId, requestId: saved.review.revision }
-    await enqueue(kysely, { ...ticket, kind: 'review', document: data.document })
-    await rpc
-      .startWorkflow('dispatchCodex', ticket)
-      .catch(() => logger.warn('Assessment queued for recovery.'))
+  func: async ({ kysely, logger, workflowService }, data, { rpc }) => {
+    requireText()
+    // The marker lets the schedule queue this review if the app stops before the next line.
+    const saved = await editApplication(kysely, data.jobId, () =>
+      requestAssessment(data, undefined, 'background'),
+    )
+    const ticket = await queueAssessment(kysely, data)
+    if (!ticket) return saved
+    try {
+      const { start } = await nextRun({ kysely, workflowService }, requestRun(ticket))
+      if (start) await rpc.startWorkflow('dispatchCodex', ticket, start)
+    } catch {
+      logger.warn('The review is saved and will start on the next check.')
+    }
     return saved
   },
 })

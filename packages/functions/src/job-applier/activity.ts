@@ -18,7 +18,7 @@ export async function trackerActivity(
 ) {
   const activity: z.infer<typeof TrackerActivity>[] = []
   const ids = new Set(jobs.map((j) => j.id))
-  const q = queue()
+  const q = await queue(db)
   for (const [jobId, b] of Object.entries(q.boards)) {
     if (!ids.has(jobId)) continue
     const pending = b.leads.filter((l) =>
@@ -43,6 +43,7 @@ export async function trackerActivity(
       .select(['jobId', 'state', 'document', 'threadId', 'requestId'])
       .where('kind', '=', 'review')
       .where('state', 'in', ['queued', 'running', 'blocked'])
+      .where((e) => e.or([e('reason', 'is', null), e('reason', '!=', 'cancelled')]))
       .execute(),
     db
       .selectFrom('jobApplierCompanies')

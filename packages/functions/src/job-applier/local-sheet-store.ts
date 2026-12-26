@@ -1,11 +1,11 @@
-import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { ConflictError, ServiceUnavailableError } from '#pikku/error'
 import type { DB } from '#job-db/schema.gen.js'
 import type { Kysely, Transaction } from 'kysely'
 import { QuestionsTab, QuestionHeaders } from './forms.js'
 import type { GoogleSheetsGateway, SheetUpdate } from './google-sheets.js'
-import { jobApplierPaths, lockedApplication } from './storage.js'
+import { previewMode, refuseInPreview } from '../lib/preview.js'
+import { digest, jobApplierPaths, lockedApplication } from './storage.js'
 
 const requirementsTab = 'Job Requirements'
 const headers = {
@@ -44,7 +44,6 @@ type Push = { tab: Tab; id: string; row: number; cells: Cells }
 type Merge = { save: Stored[]; push: Push[]; conflicts: ObservedConflict[]; pulled: number }
 
 const syncId = 'application-catalogs'
-const leaseMilliseconds = 120_000
 const tabs = Object.keys(headers) as Tab[]
 
 export type LocalSheetConflict = ObservedConflict
@@ -54,22 +53,41 @@ export type LocalSheetStatus = {
   queued: boolean
   queuedRevision: number
   lastSyncAt: string | null
-  lastError: string | null
 }
-export type LocalSheetSyncResult = LocalSheetStatus & { pulled: number; pushed: number }
+/** Names a row and fingerprints its cells, so run history never holds the cells. */
+export type SheetRowMark = { tab: string; id: string; digest: string }
 export type LocalSheetPlan = {
   updates: SheetUpdate[]
   preconditions: { range: string; values: unknown[][] }[]
+  rows: SheetRowMark[]
   pulled: number
   queuedRevision: number
   conflicts: LocalSheetConflict[]
 }
+export type LocalSheetComparison = {
+  pulled: number
+  toWrite: number
+  conflicts: number
+  queuedRevision: number
+}
 export type LocalSheetStore = GoogleSheetsGateway & {
+  /** Works out the changes without saving anything. */
   plan(remoteOverride?: GoogleSheetsGateway): Promise<LocalSheetPlan>
-  sync(
+  /** Saves what changed in the Sheet and records conflicts. Never writes to the Sheet. */
+  compare(remoteOverride?: GoogleSheetsGateway): Promise<LocalSheetComparison>
+  /** Rereads the Sheet, then writes only the rows it still lacks. */
+  push(remoteOverride?: GoogleSheetsGateway): Promise<SheetRowMark[]>
+  /** Whether the Sheet holds every one of these rows exactly. Changes nothing. */
+  holds(rows: SheetRowMark[], remoteOverride?: GoogleSheetsGateway): Promise<boolean>
+  /**
+   * Reads the Sheet back and records which of the sent rows arrived. Returns whether something
+   * was saved here since the comparison and still has to be sent.
+   */
+  confirm(
+    sent: SheetRowMark[],
+    queuedRevision: number,
     remoteOverride?: GoogleSheetsGateway,
-    options?: { push?: boolean; acknowledgeRevision?: number },
-  ): Promise<LocalSheetSyncResult>
+  ): Promise<boolean>
   status(): Promise<LocalSheetStatus>
   requestSync(): Promise<void>
   conflicts(): Promise<LocalSheetConflict[]>
@@ -159,6 +177,20 @@ const encode = (cells: Cells | null): string => JSON.stringify(cells)
 const decode = (cells: string): Cells => JSON.parse(cells) as Cells
 const optional = (cells: string | null): Cells | null =>
   cells === null || cells === 'null' ? null : decode(cells)
+
+const mark = (tab: string, id: string, cells: Cells): SheetRowMark => ({
+  tab,
+  id,
+  digest: digest(encode(cells)),
+})
+
+/** The rows whose cells in the Sheet are exactly the ones that were sent. */
+function arrivedRows(sent: SheetRowMark[], catalogs: Catalog[]): SheetRowMark[] {
+  return sent.filter((row) => {
+    const found = catalogs.find((catalog) => catalog.tab === row.tab)?.rows.get(row.id)
+    return found && mark(row.tab, row.id, found.cells).digest === row.digest
+  })
+}
 
 function describeConflict(row: Stored): ObservedConflict {
   return {
@@ -257,6 +289,7 @@ export function localSheetStore(
     )
 
   function remote(override?: GoogleSheetsGateway): GoogleSheetsGateway {
+    refuseInPreview()
     const gateway = override ?? upstream
     if (!gateway)
       throw new ServiceUnavailableError(
@@ -268,7 +301,9 @@ export function localSheetStore(
   const catalogsFrom = (gateway: GoogleSheetsGateway) =>
     Promise.all(tabs.map(async (tab) => parseCatalog(tab, await gateway.read(tabRange(tab)))))
 
+  // A preview saves edits as already matching the Sheet, so none can be pushed later.
   async function queue(connection: Connection): Promise<void> {
+    if (previewMode()) return
     await connection
       .insertInto('jobApplierCatalogSync')
       .values({ id: syncId, queuedRevision: 1 })
@@ -294,7 +329,7 @@ export function localSheetStore(
       records(db),
       db
         .selectFrom('jobApplierCatalogSync')
-        .select(['lastSyncAt', 'lastError', 'queuedRevision', 'completedRevision'])
+        .select(['lastSyncAt', 'queuedRevision', 'completedRevision'])
         .where('id', '=', syncId)
         .executeTakeFirst(),
     ])
@@ -307,59 +342,28 @@ export function localSheetStore(
         (sync?.queuedRevision ?? 0) > (sync?.completedRevision ?? 0),
       queuedRevision: sync?.queuedRevision ?? 0,
       lastSyncAt: sync?.lastSyncAt ?? null,
-      lastError: sync?.lastError ?? null,
     }
   }
 
-  async function acquireLease(): Promise<{ lease: string; requested: number }> {
-    const lease = randomUUID()
-    const now = Date.now()
-    await db
+  async function finish(tx: Connection, revision: number): Promise<void> {
+    const unresolved = (await records(tx)).some(
+      (row) => row.cellsJson !== row.baselineJson || row.conflictJson !== null,
+    )
+    const lastSyncAt = new Date().toISOString()
+    const completedRevision = unresolved ? 0 : revision
+    await tx
       .insertInto('jobApplierCatalogSync')
-      .values({ id: syncId })
-      .onConflict((conflict) => conflict.column('id').doNothing())
-      .execute()
-    const result = await db
-      .updateTable('jobApplierCatalogSync')
-      .set({ leaseId: lease, leaseUntil: now + leaseMilliseconds })
-      .where('id', '=', syncId)
-      .where('leaseUntil', '<=', now)
-      .returning('queuedRevision')
-      .executeTakeFirstOrThrow(()=>new ConflictError('Application catalog sync is already running.'))
-    return { lease, requested: result.queuedRevision }
-  }
-
-  async function releaseLease(
-    lease: string,
-    lastError: string | null,
-    revision?: number,
-  ): Promise<void> {
-    await db.transaction().execute(async (tx) => {
-      const current = await tx
-        .selectFrom('jobApplierCatalogSync')
-        .select('completedRevision')
-        .where('id', '=', syncId)
-        .where('leaseId', '=', lease)
-        .executeTakeFirst()
-      if (!current) return
-      const unresolved = (await records(tx)).some(
-        (row) => row.cellsJson !== row.baselineJson || row.conflictJson !== null,
+      .values({ id: syncId, lastSyncAt, completedRevision })
+      .onConflict((conflict) =>
+        conflict.column('id').doUpdateSet((ref) => ({
+          lastSyncAt,
+          completedRevision: ref.fn<number>('max', [
+            'jobApplierCatalogSync.completedRevision',
+            'excluded.completedRevision',
+          ]),
+        })),
       )
-      await tx
-        .updateTable('jobApplierCatalogSync')
-        .set({
-          leaseId: null,
-          leaseUntil: 0,
-          lastError,
-          ...(lastError === null ? { lastSyncAt: new Date().toISOString() } : {}),
-          ...(lastError === null && revision !== undefined && !unresolved
-            ? { completedRevision: Math.max(current.completedRevision, revision) }
-            : {}),
-        })
-        .where('id', '=', syncId)
-        .where('leaseId', '=', lease)
-        .execute()
-    })
+      .execute()
   }
 
   return {
@@ -418,7 +422,7 @@ export function localSheetStore(
               recordId: id,
               localRow: localRow,
               cellsJson: encode(cells),
-              baselineJson: sameId?.baselineJson ?? null,
+              baselineJson: previewMode() ? encode(cells) : (sameId?.baselineJson ?? null),
               conflictJson: sameId?.conflictJson ?? null,
             }
             if (sameId) Object.assign(sameId, next)
@@ -439,6 +443,7 @@ export function localSheetStore(
       }))
       return {
         updates: result.push.map(pushUpdate),
+        rows: result.push.map((row) => mark(row.tab, row.id, row.cells)),
         preconditions: remoteRows.map((catalog) => ({
           range: tabRange(catalog.tab),
           values: catalog.values,
@@ -449,76 +454,78 @@ export function localSheetStore(
       }
     },
 
-    async sync(override, options = {}) {
-      const gateway = remote(override)
-      const { lease, requested } = await acquireLease()
-      const revision = Math.max(0, Math.min(requested, options.acknowledgeRevision ?? requested))
-      let failure: string | null = null
-      try {
-        const snapshot = await catalogsFrom(gateway)
-        const staged = await withLocalCatalogLocks(() =>
-          db.transaction().execute(async (tx) => {
-            const result = merge(await records(tx), snapshot)
-            await saveRows(tx, result.save)
-            return result
-          }),
-        )
+    async compare(override) {
+      const remoteRows = await catalogsFrom(remote(override))
+      return withLocalCatalogLocks(() =>
+        db.transaction().execute(async (tx) => {
+          const queuedRevision = await queueRevision(tx)
+          const result = merge(await records(tx), remoteRows)
+          await saveRows(tx, result.save)
+          return {
+            pulled: result.pulled,
+            toWrite: result.push.length,
+            conflicts: result.conflicts.length,
+            queuedRevision,
+          }
+        }),
+      )
+    },
 
-        let pushed = 0
-        if (options.push !== false && staged.push.length) {
-          const fresh = await catalogsFrom(gateway)
-          if (
-            JSON.stringify(fresh.map((tab) => tab.values)) !==
-            JSON.stringify(snapshot.map((tab) => tab.values))
-          ) {
-            throw new ConflictError(
-              'Google Sheets changed while preparing the sync. Retry with its current rows.',
+    async push(override) {
+      const gateway = remote(override)
+      const local = await records(db)
+      // Nothing slow may come between this reading and the write. A row that changed
+      // in the Sheet is left out here and recorded by the reading that follows.
+      const { push } = merge(local, await catalogsFrom(gateway))
+      if (push.length) await gateway.write(push.map(pushUpdate))
+      return push.map((row) => mark(row.tab, row.id, row.cells))
+    },
+
+    async holds(rows, override) {
+      return arrivedRows(rows, await catalogsFrom(remote(override))).length === rows.length
+    },
+
+    async confirm(sent, queuedRevision, override) {
+      const remoteRows = await catalogsFrom(remote(override))
+      const arrived = arrivedRows(sent, remoteRows)
+      const { lost, more } = await withLocalCatalogLocks(() =>
+        db.transaction().execute(async (tx) => {
+          const local = await records(tx)
+          const known = (row: SheetRowMark) =>
+            local.find((entry) => entry.tab === row.tab && entry.recordId === row.id)
+          const missing = sent.filter((row) => {
+            const found = remoteRows.find((catalog) => catalog.tab === row.tab)?.rows.get(row.id)
+            const entry = known(row)
+            return (
+              entry &&
+              !arrived.includes(row) &&
+              (found ? encode(found.cells) : null) === entry.baselineJson
             )
+          })
+          // The row may have been edited here since it was sent. Its new baseline is
+          // what the Sheet now holds, so only the later edit stays pending.
+          const confirmed = arrived.flatMap((row) => {
+            const entry = known(row)
+            const found = remoteRows.find((catalog) => catalog.tab === row.tab)!.rows.get(row.id)!
+            return entry
+              ? [Object.assign(entry, { baselineJson: encode(found.cells), conflictJson: null })]
+              : []
+          })
+          await saveRows(tx, confirmed)
+          await saveRows(tx, merge(local, remoteRows).save)
+          if (!missing.length) await finish(tx, queuedRevision)
+          return {
+            lost: missing.length,
+            more:
+              (await queueRevision(tx)) > queuedRevision ||
+              (await records(tx)).some(
+                (row) => row.cellsJson !== row.baselineJson && row.conflictJson === null,
+              ),
           }
-          await gateway.write(staged.push.map(pushUpdate))
-          const readback = await catalogsFrom(gateway)
-          let mismatch = false
-          for (const sent of staged.push) {
-            const confirmed = readback.find((tab) => tab.tab === sent.tab)?.rows.get(sent.id)
-            if (confirmed && encode(confirmed.cells) === encode(sent.cells)) {
-              await db
-                .updateTable('jobApplierCatalogRows')
-                .set({
-                  baselineJson: encode(sent.cells),
-                  conflictJson: null,
-                })
-                .where('tab', '=', sent.tab)
-                .where('recordId', '=', sent.id)
-                .execute()
-              pushed++
-            } else {
-              await db
-                .updateTable('jobApplierCatalogRows')
-                .set({
-                  conflictJson: encode(confirmed?.cells ?? null),
-                })
-                .where('tab', '=', sent.tab)
-                .where('recordId', '=', sent.id)
-                .execute()
-              mismatch = true
-            }
-          }
-          if (mismatch)
-            throw new ConflictError(
-              'Google Sheets returned a different catalog row after the write.',
-            )
-        }
-        await releaseLease(lease, null, revision)
-        return { ...(await status()), pulled: staged.pulled, pushed }
-      } catch (error) {
-        failure =
-          error instanceof Error
-            ? error.message.slice(0, 250)
-            : 'Application catalog synchronization failed.'
-        throw error
-      } finally {
-        if (failure !== null) await releaseLease(lease, failure)
-      }
+        }),
+      )
+      if (lost) throw new ConflictError('Google Sheets does not show the rows that were written.')
+      return more
     },
 
     status,
@@ -543,11 +550,12 @@ export function localSheetStore(
           const observed = optional(row.conflictJson)
           if (choice === 'sheet' && observed === null)
             throw new ConflictError('The sheet row was removed. Keep the local row to restore it.')
+          const kept = choice === 'sheet' ? encode(observed) : row.cellsJson
           await tx
             .updateTable('jobApplierCatalogRows')
             .set({
-              cellsJson: choice === 'sheet' ? encode(observed) : row.cellsJson,
-              baselineJson: observed ? encode(observed) : null,
+              cellsJson: kept,
+              baselineJson: previewMode() ? kept : observed ? encode(observed) : null,
               conflictJson: null,
             })
             .where('tab', '=', tab)

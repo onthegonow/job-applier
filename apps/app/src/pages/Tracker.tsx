@@ -1,4 +1,8 @@
 import { usePendingEdit } from '@/lib/desktop'
+import {
+  inProgress,
+  statusChoices,
+} from '../../../../packages/functions/src/job-applier/application-status'
 import { ListingLink } from '@/components/ListingLink'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useState, useMemo, useRef, useEffect, useEffectEvent } from 'react'
@@ -15,6 +19,8 @@ import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
+import { AssistantNotice } from '@/components/AssistantNotice'
+import { GetStarted } from '@/components/SetupNotice'
 import { CopyButton } from '@/components/editor/BrowserRequest'
 import {
   isSubmitted as applied,
@@ -32,7 +38,24 @@ const started = (job: Job) =>
   job.pages > 0 ||
   job.requests.length > 0 ||
   !!job.message ||
-  [m.flow__inReview(), m.flow__interview(), m.flow__offer()].some((status) => status === job.status)
+  inProgress(job.status)
+const statusLabels: Record<string, typeof m.flow__new> = {
+  New: m.flow__new,
+  'In review': m.flow__inReview,
+  'In Review': m.flow__inReview,
+  Preparing: m.flow__inReview,
+  Applied: m.flow__applied,
+  'Interview Requested': m.flow__interviewRequested,
+  'Interview Scheduled': m.flow__interviewScheduled,
+  'Interview Complete': m.flow__interviewComplete,
+  Interviewing: m.flow__interview,
+  Offer: m.flow__offer,
+  Negotiating: m.flow__negotiating,
+  Rejected: m.flow__rejected,
+  Closed: m.flow__closed,
+}
+// A status this list does not know came from an imported sheet, so it is shown as stored.
+const statusLabel = (status: string) => statusLabels[status]?.() ?? asI18n(status)
 const groupingOptions = ['progress', 'company', 'status', 'location', 'source', 'none'] as const
 function Priority({ job }: { job: Job }) {
   const edit = useChange()
@@ -62,23 +85,13 @@ function Priority({ job }: { job: Job }) {
 }
 function Status({ job }: { job: Job }) {
   const edit = useChange()
-  const choices = [
-    ...new Set([
-      ...(applied(job) ? [] : [m.flow__new(), m.flow__inReview()]),
-      m.flow__applied(),
-      m.flow__interview(),
-      m.flow__offer(),
-      m.flow__rejected(),
-      m.flow__closed(),
-      job.status,
-    ]),
-  ]
+  const { value, choices } = statusChoices(job.status, applied(job))
   return (
     <>
       <NativeSelect
         size="sm"
         aria-label={m.flow__status() + ' ' + jobName(job)}
-        value={job.status}
+        value={value}
         disabled={edit.isPending}
         onChange={(event) => {
           const status = event.target.value
@@ -87,7 +100,7 @@ function Status({ job }: { job: Job }) {
       >
         {choices.map((c) => (
           <NativeSelectOption key={c} value={c}>
-            {asI18n(c)}
+            {statusLabel(c)}
           </NativeSelectOption>
         ))}
       </NativeSelect>
@@ -290,7 +303,7 @@ export function Tracker() {
         size: 128,
         minSize: 112,
         header: m.flow__status(),
-        accessorFn: (j) => j.status,
+        accessorFn: (j) => statusLabel(j.status),
         cell: ({ row }) => <Status job={row.original} />,
       },
       {
@@ -393,6 +406,7 @@ export function Tracker() {
           <RefreshCw />
         </Button>
       </div>
+      <AssistantNotice feature="listings" />
       {share && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-background p-3 text-sm">
           {m.flow__shareHint()}
@@ -417,6 +431,11 @@ export function Tracker() {
           <JobBoards />
         </TabsContent>
         <TabsContent value="jobs" className="min-w-0">
+          {!data.jobs.length && (
+            <div className="mb-3">
+              <GetStarted />
+            </div>
+          )}
           <div className="rounded-xl border bg-background p-3 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center gap-3">
               <Label htmlFor="group-by">{m.flow__groupBy()}</Label>

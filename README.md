@@ -43,7 +43,7 @@ Each app table uses TanStack Table for sorting, search and per-column filtering.
 
 ## Standalone build
 
-After local setup, build the app and package it with the PDF renderer. Keep the unpacked `pdf-renderer` directory beside the executable. Résumé printing uses an installed Chromium browser. Set `PRINT_CHROMIUM` to its absolute executable path if automatic detection fails.
+After local setup, build the app and package it. On macOS, PDFs use the WebKit and PDF tools built into the system, so nothing else is needed; `bun run test:mac-pdf` checks both kinds against the built server. On Linux, keep the unpacked `pdf-renderer` directory beside the executable. Résumé printing uses an installed Chromium browser. Set `PRINT_CHROMIUM` to its absolute executable path if automatic detection fails.
 
 ```sh
 bun run build
@@ -63,9 +63,39 @@ mkdir -p "$JOB_APPLIER_ROOT" "$PIKKU_DATA_DIR"
 
 Open [Job Applier](http://127.0.0.1:7104/app). The executable serves the frontend and API on one port. Stop the dev server first or choose a free port and set `FRONTEND_URL` to match it. The default paths above start with empty data. For existing data, use the directory containing `local/` and `outputs/` as `JOB_APPLIER_ROOT` and the existing Pikku data directory as `PIKKU_DATA_DIR`. The standalone API uses `/editor/tracker` in place of the development proxy’s `/api/editor/tracker`. Better Auth keeps `/api/auth/*` in both modes.
 
+## Mac app
+
+On an Apple silicon Mac with Rust installed in `~/.cargo`, build an unsigned app. For a signed DMG that someone else can install, see [Mac release](docs/mac-release.md).
+
+```sh
+bun install --frozen-lockfile
+bunx --bun pikku bootstrap
+bun run package:mac
+open "apps/app/src-tauri/target/release/bundle/macos/Job Applier.app"
+```
+
+The app runs its own copy of the server on a free loopback port, applies the database migrations first and keeps its data in `~/Library/Application Support/Job Applier/Data`, which it makes on first launch. Closing the window leaves the menu-bar icon and the server running. Quitting stops both.
+
+To point it at another copy of your data, set any of `JOB_APPLIER_ROOT`, `PIKKU_DATA_DIR`, `PIKKU_DATABASE_FILE`, `JOB_APPLIER_PREVIEW` and `JOB_APPLIER_PORT` in its environment. An app opened from Finder has none of these, so put them in `~/Library/Application Support/Job Applier/launch.json` instead. The environment replaces the whole file when it sets any of them, and starts a separate app even if Job Applier is already open.
+
+```json
+{
+  "JOB_APPLIER_ROOT": "/Users/you/job-applier-copy",
+  "PIKKU_DATA_DIR": "/Users/you/job-applier-copy/db"
+}
+```
+
+Set both folder keys or neither. With them set, the database (`pikku.db` in the data folder, or `PIKKU_DATABASE_FILE`) must already exist. The app does not start when a named folder or database is missing, or when any of them is inside a checkout or worktree of this repository, following symlinks. Keep the copy outside, without its `.git`. `server.log` in the data folder records what the server printed.
+
+`bun test scripts/mac-app.test.ts` checks a built app. To also launch it with temporary data and no window, build a debug bundle with `(cd apps/app && bunx tauri build --debug --bundles app)` and set `JOB_APPLIER_APP_LAUNCH=1` and `JOB_APPLIER_APP` to its path.
+
 ## Releases and updates
 
-The editor checks [private GitHub Releases](https://github.com/onthegonow/opportunity-scout/releases) on startup and daily while open. It uses the local GitHub CLI session. Sign in with `gh auth login` if needed. The version button opens a manual check and download link even when the automatic check is unavailable. **Remind me tomorrow** defers that version for 24 hours. Updates never install or restart the app automatically.
+The Mac app updates itself. It asks an invite-only server on launch, every six hours and when you choose **Check now**, and installs only after you choose **Install and restart**. It then lets running steps finish, checks the update's signature, swaps the whole app and starts again. Before a new version changes the database, it saves a copy in `backups` in the data folder and keeps the last two. Versions only move forward. **Remind me tomorrow** hides that version for 24 hours. A browser tab shows that a version is available, but only the app can install it. A preview copy and a development run never check. When the server cannot start, the window still offers **Try again**, **Check now** and **Report a bug**.
+
+[Releasing the Mac app](docs/mac-release.md) has the owner's steps. `bun run test:update` updates a separate test app and breaks each step on the way.
+
+The packages below are for running the server without the Mac app. They do not update themselves.
 
 Download the ZIP for your platform and compare its SHA-256 digest with the release’s `SHA256SUMS`. Extract the ZIP into a new directory. Finish editing, stop the old server and back up both data directories. Keep the existing environment settings, including the same `BETTER_AUTH_SECRET`, `JOB_APPLIER_ROOT` and `PIKKU_DATA_DIR`. Run `./root db migrate` followed by `./root` from the new `root-dist` directory. Keep the previous executable and backup until you have verified your data.
 

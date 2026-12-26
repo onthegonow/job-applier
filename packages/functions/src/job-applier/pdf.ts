@@ -1,7 +1,10 @@
 import { join } from 'node:path'
 import PDFDocument from 'pdfkit'
 import type { Canvas } from '@napi-rs/canvas'
-import { chromiumOverride, pathExists, type Region } from './storage.js'
+import { UnprocessableContentError } from '#pikku/error'
+import { resumeOverflows } from './mac-pdf-script.js'
+import { previewMacPdf, printMacResume } from './mac-pdf.js'
+import { chromiumArgs, chromiumOverride, pathExists, type Region } from './storage.js'
 
 export type PrintableLetter = {
   region: Region
@@ -11,6 +14,9 @@ export type PrintableLetter = {
   text: string
   contact: { name: string; email: string; website: string }
 }
+
+// Bun runs a compiled server from /$bunfs. It has no node_modules beside it for PDF.js, its canvas or Playwright.
+const macApp = process.platform === 'darwin' && import.meta.url.includes('/$bunfs/')
 
 const fontDirectory = '/System/Library/Fonts/Supplemental'
 const font = (name: string, fallback: string): string => {
@@ -29,13 +35,16 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
     .split(/\n\s*\n/)
     .map((text) => text.trim())
     .filter(Boolean)
-  if (!paragraphs.length) throw new Error('Write the letter before previewing it.')
+  if (!paragraphs.length)
+    throw new UnprocessableContentError('Write the letter before previewing it.')
 
   const date = new Date(draft.date + 'T12:00:00Z')
   if (Number.isNaN(date.getTime())) throw new Error('The saved letter has an invalid date.')
   const doc = new PDFDocument({
     size: draft.region === 'EU' ? 'A4' : 'Letter',
     margin: 0,
+    // The default, Helvetica, is a file that a compiled server does not contain.
+    font: font('Arial', 'Helvetica'),
     info: {
       Title: `${draft.title} | ${draft.company} | ${draft.contact.name}`,
       Author: draft.contact.name,
@@ -73,7 +82,7 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
     contactWidth >= content ||
     doc.widthOfString(draft.contact.name) > content - contactWidth - 16
   ) {
-    throw new Error('Shorten the contact information before previewing.')
+    throw new UnprocessableContentError('Shorten the contact information before previewing.')
   }
   const labelWidth = content - dateWidth - 18
   doc.font(bold).fontSize(12.5)
@@ -91,7 +100,10 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
       return { point, gap, lineGap, heights, total }
     })
     .find((layout) => top + layout.total <= height - 46)
-  if (!candidate) throw new Error('This exceeds one page. Shorten the letter and preview again.')
+  if (!candidate)
+    throw new UnprocessableContentError(
+      'This exceeds one page. Shorten the letter and preview again.',
+    )
 
   const chunks: Buffer[] = []
   const result = new Promise<Buffer>((resolve, reject) => {
@@ -99,7 +111,11 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
     doc.once('error', reject)
     doc.once('end', () => resolve(Buffer.concat(chunks)))
     doc.once('pageAdded', () =>
-      reject(new Error('This exceeds one page. Shorten the letter and preview again.')),
+      reject(
+        new UnprocessableContentError(
+          'This exceeds one page. Shorten the letter and preview again.',
+        ),
+      ),
     )
   })
   doc
@@ -143,6 +159,7 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
 }
 
 export async function previewLetterPdf(pdf: Buffer): Promise<Buffer> {
+  if (macApp) return previewMacPdf(pdf)
   const loading = await openPdf(pdf)
   try {
     const document = await loading.promise
@@ -166,6 +183,7 @@ export async function previewLetterPdf(pdf: Buffer): Promise<Buffer> {
 }
 
 export async function printResume(html: string): Promise<Buffer> {
+  if (macApp) return printMacResume(html)
   const { chromium } = await import('playwright-core')
   const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   const executablePath =
@@ -175,29 +193,26 @@ export async function printResume(html: string): Promise<Buffer> {
       : pathExists(macChrome)
         ? macChrome
         : undefined)
-  const browser = await chromium.launch({ executablePath, timeout: 15_000 })
+  const browser = await chromium.launch({
+    executablePath,
+    args: chromiumArgs(),
+    timeout: 15_000,
+  })
   try {
     const page = await browser.newPage({ offline: true, javaScriptEnabled: false })
     page.setDefaultTimeout(15_000)
     await page.emulateMedia({ media: 'print' })
     await page.setContent(html, { timeout: 15_000, waitUntil: 'load' })
-    const overflow = await page.evaluate(async () => {
-      await document.fonts.ready
-      const sheet = document.querySelector<HTMLElement>('.page')
-      const header = document.querySelector<HTMLElement>('header')
-      if (!sheet?.lastElementChild || !header) throw new Error('Invalid résumé layout.')
-      return (
-        [...sheet.querySelectorAll('li,.heading,.details,.links,article,header,section,p')].some(
-          (el) => el.scrollWidth > el.clientWidth + 1,
-        ) || header.scrollHeight > header.clientHeight + 1
-      )
-    })
-    if (overflow) throw new Error('Tailored résumé overflows. Shorten the text and retry.')
+    const overflow = await page.evaluate<boolean>(
+      `document.fonts.ready.then(() => ${resumeOverflows})`,
+    )
+    if (overflow)
+      throw new UnprocessableContentError('Tailored résumé overflows. Shorten the text and retry.')
     const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true, tagged: true })
     const loading = await openPdf(pdf)
     try {
       if ((await loading.promise).numPages !== 1)
-        throw new Error('Tailored résumé exceeds one page.')
+        throw new UnprocessableContentError('Tailored résumé exceeds one page.')
     } finally {
       await loading.destroy()
     }

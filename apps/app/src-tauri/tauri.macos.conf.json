@@ -1,0 +1,33 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "version": "../../../package.json",
+  "identifier": "tech.benpollack.job-applier",
+  "mainBinaryName": "job-applier",
+  "build": {
+    "devUrl": null,
+    "frontendDist": "recovery",
+    "beforeBuildCommand": "bun run build:recovery"
+  },
+  "app": {
+    "security": {
+      "capabilities": ["window", "update"]
+    }
+  },
+  "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    },
+    "resources": {
+      "../../../db/sqlite/": "db/sqlite/"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY",
+      "endpoints": [
+        "https://updates.benpollack.tech/v1/updates/{{target}}/{{arch}}/{{current_version}}"
+      ],
+      "requireSignedVersion": true
+    }
+  }
+}

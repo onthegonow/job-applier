@@ -1,12 +1,12 @@
 ---
 type: entity
 title: Job Applier Codex actions
-resource: func:readSubmittedApplication, func:focusApplication, func:runCodexTurn, func:getCodexStatus, func:recoverCodexTurns, func:dispatchCodex, workflow:dispatchCodex
+resource: func:readSubmittedApplication, func:focusApplication, func:claimAssistantTurn, func:askAssistantOnce, func:saveAssistantResult, func:settleAssistantTurn, func:publishCodexOutcome, func:startSavedRequests, func:runCodexTurn, func:getCodexStatus, func:dispatchCodex, workflow:dispatchCodex
 ---
 
 # Job Applier Codex actions
 
-Each explicit capture, fill, assessment or outreach draft has a request ID. The worker claims it in SQLite and resumes the job’s Codex thread. The scheduler retries queued work and recovers interrupted reads. Interrupted fills require manual review. The editor can show the status and open the thread while the worker is running.
+Each explicit capture, fill, assessment or outreach draft has a request ID. One `dispatchCodex` run carries it: wait for the job, ask the assistant once, save the checked result, publish the outcome. A second request for the same job waits. A blocked request ends as a failed run. If the app dies during a turn, Pikku fails that run without running its `catch`. A one-minute schedule then starts the request’s next run, which settles the lost turn once the old run has ended: a read-only turn is asked one more time, and an interrupted fill is blocked for manual review. The editor can show the status and open the thread while the worker is running.
 
 An active browser request authorizes browser access for that task. Use available browsers for discovery. Capture and fill in the dedicated Brave window with the pinned Job Applier tracker. Open it if absent. Reuse the matching application and stop on ambiguity. Never grant access to unrelated apps or change system permissions.
 

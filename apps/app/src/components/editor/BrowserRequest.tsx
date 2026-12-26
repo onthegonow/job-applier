@@ -1,8 +1,10 @@
+import { problem } from '@/lib/preview'
 import { type Status, CodexNotice } from './CodexStatus'
 import { useState } from 'react'
 import { Copy } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { asI18n, m } from '@/i18n/messages'
+import { useAutomationRefusal } from '@/lib/provider'
 import { useChange, type Job, type RequestItem } from '@/lib/tracker'
 
 export function CopyButton({ text, label }: { text: string; label: string }) {
@@ -34,6 +36,7 @@ export function RequestNotice({
   status: Status
 }) {
   const change = useChange()
+  const refusal = useAutomationRefusal()
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <CodexNotice status={status} />
@@ -41,7 +44,7 @@ export function RequestNotice({
         <Button
           size="sm"
           variant="outline"
-          disabled={change.isPending}
+          disabled={change.isPending || !!refusal}
           onClick={() =>
             change.mutate({
               jobId: job.id,
@@ -69,7 +72,7 @@ export function RequestNotice({
       >
         {m.flow__cancel()}
       </Button>
-      {change.isError && <span role="alert">{m.flow__error()}</span>}
+      {change.isError && <span role="alert">{problem(change.error, m.flow__error())}</span>}
     </div>
   )
 }

@@ -1,4 +1,6 @@
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
+import { refuseInPreview } from '../../lib/preview.js'
+import { automationRefusal, requireAutomation } from '../../providers/settings.js'
 import {
   InboxTrigger,
   InboxBatch,
@@ -29,6 +31,8 @@ export const scanApplicationMail = pikkuSessionlessFunc({
     const { mailbox, enabled, scanIntervalHours } = settings()
     if (!mailbox || (!manual && !enabled))
       return { id: '', mailbox: '', start: 0, end: 0, events: [] }
+    // Before the window opens, so mail that arrives meanwhile is read later.
+    requireAutomation()
     const window = await begin(kysely, mailbox, manual, Date.now(), scanIntervalHours)
     if (!window.id) return { ...window, events: [] }
     return runInboxWorker(kysely, { ...window, events: [] }, scanMail)
@@ -51,7 +55,7 @@ export const pollInbox = pikkuVoidFunc({
   description: 'Catch up after downtime and schedule mailbox scans at the configured interval.',
   func: async ({ kysely }, _, { rpc }) => {
     const { mailbox, enabled, scanIntervalHours } = settings()
-    if (!mailbox || !enabled) return
+    if (!mailbox || !enabled || automationRefusal()) return
     await expireInboxWorker(kysely, mailbox)
     const state = await kysely
       .selectFrom('jobApplierInbox')
@@ -73,8 +77,12 @@ export const readAgentUpdates = pikkuSessionlessFunc({
   input: FeedInput,
   output: FeedView,
   func: async ({ kysely }, input, { rpc }) => {
-    if (input.check && settings().mailbox)
+    // Copied events belong to the live app. Only the app's own tray may read them here.
+    if (input.session !== 'activity-tray') refuseInPreview()
+    if (input.check && settings().mailbox) {
+      requireAutomation()
       await rpc.startWorkflow('reviewApplicationInbox', { manual: true })
+    }
     return feed(kysely, input)
   },
 })

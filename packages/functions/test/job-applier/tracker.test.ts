@@ -2,19 +2,18 @@ import { receiveIntake, refreshOpportunities, listScoutJobs } from '../../src/jo
 import { editApplication, readSubmission } from '../../src/job-applier/submission.js'
 import { trackerActivity } from '../../src/job-applier/activity.js'
 import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
-import { executeCodex } from '../../src/job-applier/codex-actions.js'
+import { askAssistant, resultSaved, saveTurnResult } from '../../src/job-applier/codex-actions.js'
 import { browserPermission, type Turn } from '../../src/job-applier/codex-client.js'
-import { enqueue, claim, recoverRuns, status } from '../../src/job-applier/codex-queue.js'
+import { claim, enqueue, settle, status, type Ticket } from '../../src/job-applier/codex-queue.js'
 import { readReview, requestAssessment } from '../../src/job-applier/assessment.js'
 import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
 import { researchWebsite, publicPage } from '../../src/job-applier/company-research.js'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
-import { sql } from 'kysely'
+import { sql, type Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import {
@@ -30,6 +29,7 @@ import {
   reviseSubmissionAnswer,
 } from '../../src/job-applier/forms.js'
 import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
+import { TrackerChange } from '../../src/job-applier/tracker.schemas.js'
 import {
   archiveTrackerJobs,
   readTracker,
@@ -39,30 +39,31 @@ import {
   browserWork,
   coverStatus,
 } from '../../src/job-applier/tracker.js'
+import { freshDatabase } from '../lib/fixtures/synthetic.js'
+
+// The workflow's steps in order, without its host. recover.test.ts runs the real one.
+async function executeCodex(
+  db: Kysely<DB>,
+  store: Parameters<typeof askAssistant>[1],
+  ticket: Ticket,
+  paths: ReturnType<typeof jobApplierPaths>,
+  call: Parameters<typeof askAssistant>[4],
+) {
+  const { turn, attempt } = await claim(db, { getRun: async () => null }, ticket, 'run')
+  if (turn !== 'mine') return status(db, ticket)
+  const owned = { jobId: ticket.jobId, requestId: ticket.requestId, attempt: attempt! }
+  try {
+    const receipt = await askAssistant(db, store, owned, paths, call)
+    await saveTurnResult(db, store, owned, receipt, paths)
+  } catch (error) {
+    const saved = await resultSaved(db, owned, paths)
+    await settle(db, owned, { saved, reason: (error as Error).message })
+  }
+  return status(db, ticket)
+}
 
 async function setup() {
-  const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
-  for (const file of [
-    '0011-job-applier-catalog-sync.sql',
-    '0012-job-applier-sync-queue.sql',
-    '0013-job-applier-tracker.sql',
-    '0014-job-applier-companies.sql',
-    '0015-company-summary.sql',
-    '0016-job-listing-details.sql',
-    '0017-job-record.sql',
-    '0018-resume-evidence.sql',
-    '0019-codex-runs.sql',
-    '0020-narrative-links.sql',
-    '0021-fill-progress.sql',
-    '0022-submissions.sql',
-  ]) {
-    const migration = readFileSync(
-      new URL('../../../../db/sqlite/' + file, import.meta.url),
-      'utf8',
-    )
-    for (const statement of migration.split(';').filter((p) => p.trim()))
-      await sql.raw(statement).execute(db)
-  }
+  const db = await freshDatabase()
   const paths = jobApplierPaths(mkdtempSync(join(tmpdir(), 'tracker-test-')))
   const store = localSheetStore(db, undefined, paths)
   const job = {
@@ -589,17 +590,6 @@ void test('cancelled capture and a mismatched job cannot write questions', async
   assert.equal((await status(db, active)).reason, 'tab')
   assert.equal((await readTracker(db, store, paths)).jobs.find((j) => j.id === jobId)?.pages, 0)
 })
-void test('an interrupted fill requires manual review and another explicit action', async (t) => {
-  const { db, close } = await setup()
-  t.after(close)
-  const task = { jobId: '42', requestId: crypto.randomUUID(), kind: 'fill' as const }
-  await enqueue(db, task)
-  await claim(db, task)
-  await db.updateTable('jobApplierCodexRuns').set({ updatedAt: 1 }).execute()
-  assert.deepEqual(await recoverRuns(db), [])
-  assert.equal((await status(db, task)).state, 'blocked')
-})
-
 void test('browser access matches only Computer Use browser prompts for the active turn', () => {
   const request = {
     threadId: 'thread',
@@ -820,7 +810,7 @@ void test('browser verification survives a closed handoff and invalidates only a
   await assert.rejects(updateTracker(db, store, { jobId, version: 1, verification }, paths))
 })
 
-void test('tray confirmation freezes the verified revision and steps once, leaving outreach open', async (t) => {
+async function confirmsOnce(t: TestContext, start: string, ends: string) {
   const { db, store, paths, capture, close } = await setup()
   t.after(close)
   const jobId = '42'
@@ -854,10 +844,27 @@ void test('tray confirmation freezes the verified revision and steps once, leavi
     },
     paths,
   )
+  const row = await db
+    .selectFrom('jobApplierApplications')
+    .select('dataJson')
+    .where('jobId', '=', jobId)
+    .executeTakeFirstOrThrow()
+  await db
+    .updateTable('jobApplierApplications')
+    .set({
+      dataJson: JSON.stringify({
+        ...JSON.parse(row.dataJson),
+        status: start,
+        baseline: { status: 'New' },
+      }),
+    })
+    .where('jobId', '=', jobId)
+    .execute()
   const saved = await confirm(ready.version)
   assert.match(saved.applied, /^\d{4}-\d{2}-\d{2}$/)
   assert.ok(Date.parse(saved.submittedAt!))
-  assert.equal(saved.status, 'Applied')
+  assert.equal(saved.status, ends)
+  assert.deepEqual(saved.baseline, { status: 'Applied' })
   const { version } = saved
   await assert.rejects(confirm(version))
   await assert.rejects(
@@ -889,7 +896,11 @@ void test('tray confirmation freezes the verified revision and steps once, leavi
   assert.equal(snapshot?.pages[0].fields[0].answer, '7')
   assert.equal(snapshot?.pages[0].fields[0].verified, true)
   assert.equal((await db.selectFrom('jobApplierSubmissions').selectAll().execute()).length, 1)
-})
+}
+void test('tray confirmation freezes the verified revision and steps once, leaving outreach open', (t) =>
+  confirmsOnce(t, 'New', 'Applied'))
+void test('confirming a submission keeps an interview status and records the date', (t) =>
+  confirmsOnce(t, 'Interview Requested', 'Interview Requested'))
 
 void test('archived opportunities stay discoverable by ID and restore with their star and progress', async (t) => {
   const { db, store, paths, close } = await setup()
@@ -1018,4 +1029,43 @@ void test('star queues one download, validates the job, and preserves tracker ed
   assert.equal(listScoutJobs(paths)[0].versions.length, 1)
   await star(7, false)
   assert.equal((await star(8, true)).action, undefined)
+})
+
+void test('interview statuses are stamped by the server and do not submit an application', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const read = async () => (await readTracker(db, store, paths)).jobs.find((j) => j.id === '42')!
+  const change = async (patch: Record<string, unknown>) =>
+    updateTracker(
+      db,
+      store,
+      TrackerChange.parse({ jobId: '42', version: (await read()).version, patch }),
+      paths,
+    )
+  // A row stored before this version loads and can still be changed.
+  const row = await db
+    .selectFrom('jobApplierApplications')
+    .select('dataJson')
+    .where('jobId', '=', '42')
+    .executeTakeFirstOrThrow()
+  await db
+    .updateTable('jobApplierApplications')
+    .set({ dataJson: JSON.stringify({ ...JSON.parse(row.dataJson), status: 'Interviewing' }) })
+    .where('jobId', '=', '42')
+    .execute()
+  assert.equal((await read()).status, 'Interviewing')
+  assert.equal((await read()).statusSetAt, undefined)
+
+  const before = Date.now()
+  const moved = await change({ status: 'Interview Scheduled', statusSetAt: 1 })
+  assert.ok(moved.statusSetAt! >= before)
+  assert.equal(moved.applied, '')
+  assert.equal(moved.submittedAt, undefined)
+  assert.equal(moved.ticket, undefined)
+  const noted = await change({ notes: 'Call booked', statusSetAt: 1 })
+  assert.equal(noted.statusSetAt, moved.statusSetAt)
+  assert.equal((await read()).statusSetAt, moved.statusSetAt)
+  assert.deepEqual(noted.baseline, { status: 'Interview Scheduled', at: moved.statusSetAt })
+  // Still open, so the earlier stage can be chosen again.
+  assert.equal((await change({ status: 'In review' })).status, 'In review')
 })

@@ -1,12 +1,19 @@
+import { runMacPdfScript, runRenderer } from '../lib/preview-guard.js'
+import { previewMode, refuseInPreview } from '../lib/preview.js'
 import { focusScript } from './focus-application.js'
+import { macPdfScript } from './mac-pdf-script.js'
+import { chatGptApp } from '../providers/adapters/apps.js'
+import { programOf } from '../providers/detect.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
 import { execFile, spawn } from 'node:child_process'
+import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -105,6 +112,15 @@ export function writePrivate(path: string, data: Buffer | string): void {
   } finally {
     rmSync(temporary, { force: true })
   }
+}
+
+/**
+ * A descriptor to lock with `flock`. Node opens files close-on-exec, so programs
+ * this process starts do not keep the lock.
+ */
+export function openLockFile(path: string): number {
+  mkdirSync(dirname(path), { recursive: true })
+  return openSync(path, 'a')
 }
 
 export function archiveLetterPdf(folder: string, file: string, version: string): void {
@@ -211,38 +227,12 @@ export function selectRegion(job: JobRecord, explicit?: Region): Region {
 export const pathExists = existsSync
 export const realPath = realpathSync
 export const readPrivate = (path: string): Buffer => readFileSync(path)
-// No shell, input from the client, or GitHub credentials in the browser.
-export async function latestRelease() {
-  const { HOME, PATH, XDG_CONFIG_HOME, GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN } = process.env
-  const { stdout } = await promisify(execFile)(
-    'gh',
-    [
-      'api',
-      '--hostname',
-      'github.com',
-      'repos/onthegonow/opportunity-scout/releases/latest',
-      '--jq',
-      '{tag_name, draft, prerelease}',
-    ],
-    {
-      timeout: 5000,
-      maxBuffer: 4096,
-      env: {
-        HOME,
-        PATH,
-        XDG_CONFIG_HOME,
-        GH_CONFIG_DIR,
-        GH_TOKEN,
-        GITHUB_TOKEN,
-        GH_PROMPT_DISABLED: '1',
-        GH_NO_UPDATE_NOTIFIER: '1',
-      },
-    },
-  )
-  return JSON.parse(stdout)
-}
 
 export const chromiumOverride = () => process.env.PRINT_CHROMIUM
+// Set only for the renderer a preview starts. Pages are always printed offline;
+// this also keeps the browser's own requests on the Mac.
+export const chromiumArgs = () =>
+  process.env.JOB_APPLIER_RENDER_OFFLINE ? ['--host-resolver-rules=MAP * ~NOTFOUND'] : []
 
 export function documentStem(name?: string): string {
   return (
@@ -265,7 +255,7 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
     ? packaged
     : join(jobApplierPaths().root, 'packages/functions/src/job-applier/pdf-renderer.ts')
   return new Promise<Buffer>((resolve, reject) => {
-    const child = execFile(
+    const child = (previewMode() ? runRenderer : execFile)(
       bun,
       ['--no-install', '--no-env-file', renderer],
       {
@@ -277,6 +267,7 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
           PRINT_CHROMIUM: chromiumOverride(),
           PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
           ...(bundled && { BUN_BE_BUN: '1' }),
+          ...(previewMode() && { JOB_APPLIER_RENDER_OFFLINE: '1' }),
         },
         timeout: 45_000,
         maxBuffer: 16 * 1024 * 1024,
@@ -305,11 +296,35 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
   })
 }
 
-// Use the desktop installation first. A shell npm shim may be stale or missing.
+/** Runs the PDF script with `osascript`, which ships with macOS. */
+export function runMacPdf(input: string, program = '/usr/bin/osascript') {
+  const { HOME, TMPDIR, USER, LANG } = process.env
+  return new Promise<{ output: Buffer; failed: boolean; log: string }>((resolve) => {
+    const child = (previewMode() ? runMacPdfScript : execFile)(
+      program,
+      ['-l', 'JavaScript', '-e', macPdfScript],
+      {
+        encoding: 'buffer',
+        env: { HOME, TMPDIR, USER, LANG },
+        timeout: 45_000,
+        killSignal: 'SIGKILL',
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      // A failed run can leave part of a document in `output`.
+      (error, output, stderr) =>
+        resolve({ output, failed: !!error, log: stderr.toString() || (error?.message ?? '') }),
+    )
+    // An early exit is reported above, with its reason.
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(input)
+  })
+}
+
+// Only the desktop app's own program. A missing one fails to start and is reported as absent.
 function codexCommand(root: string) {
-  const bundled =
-    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
-  const binary = process.env.JOB_APPLIER_CODEX_BIN || (existsSync(bundled) ? bundled : 'codex')
+  refuseInPreview()
+  const { override, paths } = chatGptApp
+  const binary = process.env[override] || (programOf(chatGptApp) ?? paths[0])
   const { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } = process.env
   return { binary, options: { cwd: root, env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } } }
 }
@@ -323,6 +338,7 @@ export function openCodex(root: string) {
 }
 
 export async function focusApplicationTab(target: string) {
+  refuseInPreview()
   if (process.platform !== 'darwin' || !target || target.includes('[redacted]')) return false
   try {
     const url = new URL(target)
@@ -365,6 +381,36 @@ export async function archiveCodexThread(root: string, threadId: string) {
 // CLI host settings stay at the local adapter boundary.
 export const leadHost = () => ({
   args: process.argv.slice(2),
-  thread: process.env.CODEX_THREAD_ID,
+  thread: process.env[chatGptApp.threadVariable],
+  environment: process.env as Record<string, string | undefined>,
   api: process.env.JOB_APPLIER_API ?? 'http://127.0.0.1:7104/api',
 })
+
+/** Binds the main thread with the lead command, which owns that file. */
+export async function bindLead(thread: string, automation: string) {
+  const command = fileURLToPath(new URL('../../../../scripts/lead.ts', import.meta.url))
+  await promisify(execFile)(process.execPath, [command, 'bind', thread, automation], {
+    timeout: 15_000,
+  })
+}
+
+/** What detection may see of this Mac. */
+export const machine = () => ({ env: process.env, home: homedir(), exists: existsSync })
+
+/** A preview copy must not hand work to a desktop assistant. */
+export const previewCopy = () => process.env.JOB_APPLIER_PREVIEW === '1'
+
+/** The version of an installed Mac app, or null when it is absent or unreadable. */
+export async function macAppVersion(app: string): Promise<string | null> {
+  const info = join(app, 'Contents/Info.plist')
+  try {
+    const { stdout } = await promisify(execFile)(
+      '/usr/bin/plutil',
+      ['-extract', 'CFBundleShortVersionString', 'raw', info],
+      { timeout: 5000, maxBuffer: 4096 },
+    )
+    return stdout.trim() || null
+  } catch {
+    return null
+  }
+}

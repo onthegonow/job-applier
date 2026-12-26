@@ -1,0 +1,79 @@
+import type { ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { Button } from '@project/blocks/ui/button'
+import { m } from '@/i18n/messages'
+import { desktop } from '@/lib/desktop'
+
+const read = () => desktop.post('/editor/setup', {})
+type Setup = Awaited<ReturnType<typeof read>>
+type Need = Exclude<keyof Setup, 'folder'>
+
+const useSetup = () => useQuery({ queryKey: ['setup'], queryFn: read, staleTime: 5000 })
+
+const wording: Record<Need, (folder: string) => string> = {
+  scoringProfile: (folder) => m.mac__needsScoring({ file: folder + '/profile.json' }),
+  resume: (folder) =>
+    m.mac__needsResume({ us: folder + '/cv-editor/us-main', eu: folder + '/cv-editor' }),
+  letterProfile: (folder) => m.mac__needsLetterProfile({ file: folder + '/letter-profile.json' }),
+  assistant: () => m.mac__setupAssistant(),
+}
+
+function Missing({ setup, needs }: { setup: Setup; needs: Need[] }) {
+  return (
+    <ul className="list-disc space-y-2 ps-5 wrap-anywhere">
+      {needs.map((need) => (
+        <li key={need}>{wording[need](setup.folder)}</li>
+      ))}
+    </ul>
+  )
+}
+
+/** Shown above an empty tracker: the first step, and what other screens will need. */
+export function GetStarted() {
+  const { data } = useSetup()
+  const needs = data ? (Object.keys(wording) as Need[]).filter((need) => !data[need]) : []
+  return (
+    <section
+      aria-labelledby="get-started"
+      className="space-y-3 rounded-xl border bg-background p-4 text-sm shadow-sm"
+    >
+      <h2 id="get-started" className="font-semibold">
+        {m.mac__setupTitle()}
+      </h2>
+      <p>{m.mac__setupFirstJob()}</p>
+      <Button asChild size="sm">
+        <Link to="/app/workflows">{m.mac__setupTools()}</Link>
+      </Button>
+      {data && needs.length > 0 && (
+        <>
+          <p>{m.mac__setupMissing()}</p>
+          <Missing setup={data} needs={needs} />
+        </>
+      )}
+    </section>
+  )
+}
+
+/** Shows `children` once this Mac has what they need, and until then says what to add. */
+export function Requires({ needs, children }: { needs: Need[]; children: ReactNode }) {
+  const { data, isPending, isFetching, refetch } = useSetup()
+  if (isPending) return m.job__loading()
+  const missing = data ? needs.filter((need) => !data[need]) : []
+  // If the check itself failed, the screen reports its own errors.
+  if (!data || !missing.length) return children
+  return (
+    <section
+      aria-labelledby="add-first"
+      className="mx-auto my-6 max-w-2xl space-y-3 rounded-xl border bg-background p-4 text-sm shadow-sm"
+    >
+      <h1 id="add-first" className="font-semibold">
+        {m.mac__setupBefore()}
+      </h1>
+      <Missing setup={data} needs={missing} />
+      <Button size="sm" disabled={isFetching} onClick={() => void refetch()}>
+        {m.mac__setupRecheck()}
+      </Button>
+    </section>
+  )
+}

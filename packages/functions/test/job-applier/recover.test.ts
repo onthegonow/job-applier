@@ -1,0 +1,409 @@
+import assert from 'node:assert/strict'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { sql } from 'kysely'
+import { requestAssessment, readReview } from '../../src/job-applier/assessment.js'
+import { claim, enqueue, lookup, status, type Run } from '../../src/job-applier/codex-queue.js'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
+import { writeJson } from '../../src/job-applier/storage.js'
+import { readTracker, updateTracker } from '../../src/job-applier/tracker.js'
+import { localApp, until } from '../lib/fixtures/local-app.js'
+import { approvedFill, page } from './fixtures/approved-fill.js'
+import oldGraph from './fixtures/dispatch-before-0027.json' with { type: 'json' }
+
+const captured = {
+  company: 'Example',
+  title: 'Head of Product',
+  url: page,
+  fields: [{ label: 'Years of experience', kind: 'number', required: true }],
+}
+const reviewed = {
+  findings: [{ number: 1, status: 'covered', quotes: ['Led teams.'], reason: 'Direct evidence.' }],
+}
+
+const standIn = String.raw`// Speaks the app-server protocol, logs each turn it is asked for, and answers from assistant.json.
+const fs = require('node:fs')
+if (process.argv[2] === 'archive') process.exit(0)
+const plan = JSON.parse(fs.readFileSync('assistant.json', 'utf8'))
+const thread = { id: '00000000-0000-4000-8000-0000000000aa' }
+const turn = { id: 'turn', status: 'completed' }
+const emit = (message) => console.log(JSON.stringify(message))
+const call = (id, tool, args) =>
+  emit({
+    id,
+    method: 'item/tool/call',
+    params: { threadId: thread.id, turnId: turn.id, tool, arguments: args },
+  })
+const finish = () => {
+  const item = { type: 'agentMessage', text: JSON.stringify(plan.answer) }
+  emit({ method: 'item/completed', params: { threadId: thread.id, turnId: turn.id, item } })
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn } })
+}
+const lines = require('node:readline').createInterface({ input: process.stdin })
+lines.on('close', () => process.exit(0))
+lines.on('line', (line) => {
+  const { id, method, params } = JSON.parse(line)
+  if (!method && id === 9001) {
+    fs.appendFileSync('fields.log', 'entered\n')
+    if (!plan.hang) call(9002, 'report_form_field', { number: 1, state: 'filled' })
+    return
+  }
+  if (!method && id === 9002) return finish()
+  if (id === undefined) return
+  emit({ id, result: { thread, turn, isolatedDynamicTools: true } })
+  if (method !== 'turn/start') return
+  fs.appendFileSync('pids.log', process.pid + '\n')
+  fs.appendFileSync('turns.log', params.clientUserMessageId + '\n')
+  if (plan.fill) call(9001, 'approved_form_answers', { url: plan.fill })
+  else if (!plan.hang) finish()
+})
+`
+
+async function app(t: TestContext) {
+  const host = await localApp(t, { synthetic: true, assistant: standIn })
+  const { root, db, paths, log } = host
+  await db.deleteFrom('jobApplierCatalogRows').execute()
+  const store = localSheetStore(db, undefined, paths)
+  const check = () => host.schedule('startSavedRequests')
+  return {
+    ...host,
+    store,
+    assistant: (plan: object) => writeJson(join(root, 'assistant.json'), plan),
+    turns: () => log('turns.log'),
+    fields: () => log('fields.log'),
+    check,
+    /** A review requested the way the app does it. */
+    async askReview() {
+      const { review } = await host.post('/editor/assessment/request', {
+        jobId: '42',
+        document: 'eu',
+        version: 'a'.repeat(64),
+        text: 'Led teams.',
+        criteria: [{ text: 'Lead', quote: 'Lead', group: 'core' }],
+      })
+      return { jobId: '42', document: 'eu' as const, requestId: review.revision as string }
+    },
+    /** Lets the one-minute schedule carry the request to its end, and nothing beyond it. */
+    async ends(ticket: Pick<Run, 'jobId' | 'requestId'>) {
+      await until('the outcome of ' + ticket.requestId, async () => {
+        if (await this.running()) return false
+        if (!['queued', 'running'].includes((await status(db, ticket)).state)) return true
+        await due(ticket.requestId)
+        await check()
+        return false
+      })
+      return (await lookup(db, ticket))!
+    },
+    events: async (requestId: string) =>
+      (
+        await db
+          .selectFrom('jobApplierEvents')
+          .select('eventKey')
+          .where('eventKey', 'like', 'codex:' + requestId + ':%')
+          .execute()
+      ).map((e) => e.eventKey.split(':').slice(2).join(':')),
+    runs: async () =>
+      (
+        await db
+          .selectFrom('workflowRuns')
+          .select('status')
+          .where('workflow', '=', 'dispatchCodex')
+          .orderBy('createdAt')
+          .execute()
+      ).map((r) => r.status),
+    running: async () =>
+      (
+        await db
+          .selectFrom('workflowRuns')
+          .select('workflowRunId')
+          .where('workflow', '=', 'dispatchCodex')
+          .where('status', '=', 'running')
+          .execute()
+      ).length,
+    due,
+    steps: async () =>
+      (
+        await db
+          .selectFrom('workflowStep')
+          .select(['stepName', 'status'])
+          .orderBy('createdAt')
+          .execute()
+      ).map((s) => s.stepName + ' ' + s.status),
+    async capture() {
+      const { version } = (await readTracker(db, store, paths)).jobs.find((j) => j.id === '42')!
+      const change = { jobId: '42', version, request: 'capture' as const }
+      const { action } = await updateTracker(db, store, change, paths)
+      await due(action!.requestId)
+      return action!
+    },
+    async review() {
+      const key = { jobId: '42', document: 'eu' as const }
+      const criteria = [{ text: 'Lead', quote: 'Lead', group: 'core' as const }]
+      const { review } = await requestAssessment({ ...key, text: 'Led teams.', criteria }, paths)
+      const run = { ...key, kind: 'review' as const, requestId: review.revision }
+      await enqueue(db, run)
+      await due(run.requestId)
+      return run
+    },
+    async fill() {
+      const action = await approvedFill(db, store, paths)
+      await due(action.requestId)
+      return action
+    },
+    job: async () => (await readTracker(db, store, paths)).jobs.find((j) => j.id === '42')!,
+  }
+  /** Old enough for the schedule, which leaves the last 15 seconds to the request itself. */
+  async function due(requestId: string) {
+    await db
+      .updateTable('jobApplierCodexRuns')
+      .set({ updatedAt: Date.now() - 60_000 })
+      .where('requestId', '=', requestId)
+      .execute()
+  }
+}
+
+for (const { at, moment, turns, answer = captured, state = 'done' } of [
+  { at: 'claimAssistantTurn', moment: 'after', turns: 1 },
+  { at: 'askAssistantOnce', moment: 'after', turns: 2 },
+  { at: 'saveAssistantResult', moment: 'before', turns: 1 },
+  { at: 'saveAssistantResult', moment: 'after', turns: 1 },
+  {
+    at: 'settleAssistantTurn',
+    moment: 'after',
+    turns: 1,
+    answer: { ...captured, title: 'Other' },
+    state: 'blocked',
+  },
+  { at: 'publishCodexOutcome', moment: 'after', turns: 1 },
+] as const)
+  void test(`the app dies ${moment} ${at}`, async (t) => {
+    const host = await app(t)
+    host.assistant({ answer })
+    const ticket = await host.capture()
+    const died = host.dieAt(at, moment)
+    await host.start()
+    await host.check()
+    await died
+    await host.kill()
+    await host.start()
+    const row = await host.ends(ticket)
+    assert.equal(row.state, state)
+    assert.equal(host.turns().length, turns)
+    assert.deepEqual(await host.events(ticket.requestId), [state + ':' + turns])
+    // A lost turn fails its run, and the request's next run asks once more.
+    const lost = turns > 1 ? ['failed'] : []
+    assert.deepEqual(await host.runs(), [...lost, state === 'done' ? 'completed' : 'failed'])
+    assert.equal((await host.job()).pages, state === 'done' ? 1 : 0)
+  })
+
+void test('a filled page whose record was lost is recorded without a second fill', async (t) => {
+  const host = await app(t)
+  host.assistant({ fill: page, answer: { review: true, valid: true, nextAction: 'submit' } })
+  const ticket = await host.fill()
+  const died = host.dieAt('saveAssistantResult', 'before')
+  await host.start()
+  await host.check()
+  await died
+  await host.kill()
+  await host.start()
+  assert.equal((await host.ends(ticket)).state, 'done')
+  assert.equal(host.turns().length, 1)
+  assert.match((await host.job()).lastAction, /Ready to submit/)
+})
+
+void test('a killed form fill is blocked, never asked again, and shown as failed', async (t) => {
+  const host = await app(t)
+  host.assistant({ fill: page, hang: true })
+  const ticket = await host.fill()
+  await host.start()
+  await host.check()
+  await until('the field', () => host.fields().length)
+  await host.kill()
+  await host.start()
+  const row = await host.ends(ticket)
+  assert.equal(row.state, 'blocked')
+  assert.equal(row.reason, 'interrupted')
+  assert.equal(host.turns().length, 1)
+  assert.deepEqual(await host.runs(), ['failed', 'failed'])
+  assert.ok((await host.steps()).includes('Ask the assistant failed'))
+  assert.deepEqual(await host.events(ticket.requestId), ['blocked:1'])
+})
+
+void test('a killed review is asked once more, and after a second kill it is blocked', async (t) => {
+  const host = await app(t)
+  for (const kills of [1, 2]) {
+    host.assistant({ hang: true })
+    const before = host.turns().length
+    const ticket = await host.review()
+    for (let count = 1; count <= kills; count++) {
+      await host.start()
+      if (count > 1) await until('the lost run', async () => !(await host.running()))
+      await host.due(ticket.requestId)
+      await host.check()
+      await until('turn ' + count, () => host.turns().length === before + count)
+      await host.kill()
+    }
+    host.assistant({ answer: reviewed })
+    await host.start()
+    const row = await host.ends(ticket)
+    assert.equal(host.turns().length, before + 2)
+    if (kills === 1) {
+      assert.equal(row.state, 'done')
+      assert.equal(readReview(ticket, host.paths).review?.pending, false)
+      assert.deepEqual(await host.runs(), ['failed', 'completed'])
+    } else assert.deepEqual([row.state, row.reason], ['blocked', 'interrupted'])
+  }
+})
+
+void test('a second request for a job waits, and a cancel frees the job', async (t) => {
+  // A running turn looks for its cancellation every 1.5 seconds.
+  const repeat = globalThis.setInterval
+  const often = (run: () => void, ms?: number) => repeat(run, ms === 1500 ? 20 : ms)
+  t.mock.method(globalThis, 'setInterval', often as typeof setInterval)
+  const host = await app(t)
+  host.assistant({ hang: true })
+  const first = await host.capture()
+  await host.start()
+  await host.check()
+  await until('the turn', () => host.turns().length)
+  host.assistant({ answer: reviewed })
+  const second = await host.askReview()
+  await until('the wait', async () =>
+    (await host.steps()).some((step) => step.startsWith('Wait for this job #3')),
+  )
+  assert.equal((await status(host.db, second)).state, 'queued')
+  assert.equal(host.turns().length, 1)
+  const { version } = await host.job()
+  await host.post('/editor/tracker/change', {
+    jobId: '42',
+    version,
+    finish: { token: first.requestId, result: 'Cancelled' },
+  })
+  assert.equal((await status(host.db, first)).state, 'cancelled')
+  assert.equal((await host.ends(second)).state, 'done')
+  assert.equal((await lookup(host.db, first))!.state, 'cancelled')
+  assert.equal(host.turns().length, 2)
+})
+
+void test('requests made in the app start at once', async (t) => {
+  const host = await app(t)
+  host.assistant({ answer: captured })
+  await host.start()
+  const ended = (count: number) =>
+    until(count + ' ended runs', async () => {
+      const all = await host.runs()
+      return all.length === count && !all.includes('running')
+    })
+  const { version } = await host.job()
+  await host.post('/editor/tracker/change', { jobId: '42', version, request: 'capture' })
+  await ended(1)
+  host.assistant({ answer: reviewed })
+  await host.askReview()
+  await ended(2)
+  assert.deepEqual(await host.runs(), ['completed', 'completed'])
+})
+
+void test('a request saved before the app died is started once by the schedule', async (t) => {
+  const host = await app(t)
+  host.assistant({ answer: captured })
+  const ticket = await host.capture()
+  assert.deepEqual(await host.runs(), [])
+  await host.start()
+  await Promise.all([host.check(), host.check()])
+  assert.equal((await host.ends(ticket)).state, 'done')
+  assert.equal(host.turns().length, 1)
+  assert.equal((await host.runs()).length, 1)
+})
+
+void test('rows from the earlier version finish or are settled', async (t) => {
+  const host = await app(t)
+  host.assistant({ answer: { blocked: 'tab' } })
+  const old = (jobId: string, kind: Run['kind'], state: string, attempts: number) => {
+    const row = { jobId, kind, state, attempts, requestId: crypto.randomUUID() }
+    return { ...row, updatedAt: 1, reason: state === 'blocked' ? 'tab' : null }
+  }
+  const rows = {
+    fill: old('42', 'fill', 'running', 1),
+    readTwice: old('43', 'capture', 'running', 2),
+    queued: old('42', 'review', 'queued', 0),
+    blocked: old('42', 'capture', 'blocked', 1),
+    done: old('42', 'capture', 'done', 1),
+    cancelled: old('42', 'capture', 'cancelled', 0),
+  }
+  await host.db.insertInto('jobApplierCodexRuns').values(Object.values(rows)).execute()
+  for (const { jobId, kind, requestId } of [rows.fill, rows.readTwice])
+    await sql`update job_applier_applications set data_json=json_set(data_json,'$.requests',json(${JSON.stringify(
+      [{ kind, token: requestId, answerIds: [], createdAt: '2026-01-01T00:00:00Z' }],
+    )})) where job_id=${jobId}`.execute(host.db)
+  await host.start()
+  for (const row of Object.values(rows)) await host.ends(row)
+  const after = async (row: { jobId: string; requestId: string }) => {
+    const { state, reason } = (await lookup(host.db, row))!
+    return [state, reason]
+  }
+  assert.deepEqual(await after(rows.fill), ['blocked', 'interrupted'])
+  assert.deepEqual(await after(rows.readTwice), ['blocked', 'interrupted'])
+  // Its review file is gone, so nothing is asked.
+  assert.equal((await after(rows.queued))[0], 'blocked')
+  assert.deepEqual(await after(rows.blocked), ['blocked', 'tab'])
+  assert.deepEqual(await after(rows.done), ['done', null])
+  assert.deepEqual(await after(rows.cancelled), ['cancelled', null])
+  assert.deepEqual(host.turns(), [])
+})
+
+for (const { step, state, kind, expected, turns } of [
+  { step: undefined, state: 'queued', kind: 'capture', expected: 'done', turns: 1 },
+  { step: 'running', state: 'running', kind: 'capture', expected: 'done', turns: 1 },
+  { step: 'running', state: 'running', kind: 'fill', expected: 'blocked', turns: 0 },
+  { step: 'succeeded', state: 'done', kind: 'capture', expected: 'done', turns: 0 },
+] as const)
+  void test(`an unfinished old run, ${kind} ${state}, step ${step ?? 'not begun'}`, async (t) => {
+    const host = await app(t)
+    host.assistant({ answer: captured })
+    const ticket = await (kind === 'fill' ? host.fill() : host.capture())
+    await host.db
+      .updateTable('jobApplierCodexRuns')
+      .set({ state, attempts: state === 'queued' ? 0 : 1 })
+      .where('requestId', '=', ticket.requestId)
+      .execute()
+    const { graphHash } = oldGraph
+    const input = JSON.stringify(ticket)
+    await sql`insert into workflow_versions(workflow_name,graph_hash,graph,source)
+      values('dispatchCodex',${graphHash},${JSON.stringify(oldGraph)},'dsl')`.execute(host.db)
+    await sql`insert into workflow_runs(workflow_run_id,workflow,status,input,graph_hash,inline,wire,created_at,updated_at)
+      values('old-run','dispatchCodex','running',${input},${graphHash},0,'{}','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`.execute(
+      host.db,
+    )
+    if (step) {
+      const name = 'Run and verify the requested Codex turn'
+      await sql`insert into workflow_step(workflow_step_id,workflow_run_id,step_name,rpc_name,data,status,result,retries,current_attempt,lease_expires_at,created_at,updated_at)
+        values('old-step','old-run',${name},'runCodexTurn',${input},${step},${step === 'succeeded' ? '{"state":"done"}' : null},0,1,1,'2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`.execute(
+        host.db,
+      )
+      await sql`insert into workflow_step_history(history_id,workflow_step_id,status,attempt,created_at)
+        values('old-history','old-step',${step},1,'2026-01-01T00:00:00.000Z')`.execute(host.db)
+    }
+    await host.start()
+    const row = await host.ends(ticket)
+    assert.equal(row.state, expected, host.output())
+    assert.equal(host.turns().length, turns)
+    assert.equal((await host.events(ticket.requestId)).length, 1)
+  })
+
+void test('a request is never taken from a run that is still going', async (t) => {
+  const { db, capture } = await app(t)
+  const ticket = await capture()
+  const under = (status?: string) => ({
+    getRun: () => Promise.resolve(status ? { status } : null),
+  })
+  assert.deepEqual(await claim(db, under(), ticket, 'one'), { turn: 'mine', attempt: 1 })
+  for (const state of ['running', 'suspended', 'compensating'])
+    assert.deepEqual(await claim(db, under(state), ticket, 'two'), { turn: 'wait' })
+  assert.equal((await lookup(db, ticket))!.runId, 'one')
+  // The run's own claim step may be repeated.
+  assert.deepEqual(await claim(db, under('running'), ticket, 'one'), { turn: 'mine', attempt: 1 })
+  assert.deepEqual(await claim(db, under('failed'), ticket, 'two'), { turn: 'mine', attempt: 2 })
+  // The run is gone, and a request is read at most twice.
+  assert.deepEqual(await claim(db, under(), ticket, 'three'), { turn: 'over' })
+  assert.equal((await lookup(db, ticket))!.state, 'blocked')
+})

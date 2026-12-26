@@ -59,7 +59,7 @@ jobs:
           echo "PRINT_CHROMIUM=$chrome" >> "$GITHUB_ENV"
 
       - name: Unit tests
-        run: bun test --pass-with-no-tests
+        run: bun run test:unit
 
       - name: Package the standalone app with the built frontend
         run: |

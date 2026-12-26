@@ -1,3 +1,6 @@
+import { installedAssistants } from '../providers/detect.js'
+import { automationRefusal } from '../providers/settings.js'
+import { previewMode } from '../lib/preview.js'
 import { ensureResumeReady } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
 import type { ScoringProfile } from './scout.js'
@@ -38,6 +41,9 @@ import {
   type TrackerRow,
   type BrowserWorkInput,
 } from './tracker.schemas.js'
+import { markSubmitted } from './application-status.js'
+import { applyMail } from '../mail/mail-store.js'
+import { recordOutcomes } from '../learning/outcomes.js'
 
 type RecordState = z.infer<typeof JobState>
 type Row = z.infer<typeof TrackerRow>
@@ -187,7 +193,7 @@ export async function readTracker(
       .execute(),
     db
       .selectFrom('jobApplierCodexRuns')
-      .select(['jobId', 'threadId', 'kind', 'state'])
+      .select(['jobId', 'threadId', 'kind', 'state', 'reason'])
       .where((eb) => eb.or([eb('threadId', 'is not', null), eb('kind', '=', 'download')]))
       .orderBy('updatedAt', 'asc')
       .execute(),
@@ -204,7 +210,7 @@ export async function readTracker(
   for (const thread of threads) {
     if (thread.threadId && !latestThread.has(thread.jobId))
       latestThread.set(thread.jobId, thread.threadId)
-    if (thread.kind === 'download' && thread.state !== 'cancelled') {
+    if (thread.kind === 'download' && ![thread.state, thread.reason].includes('cancelled')) {
       const s = String(thread.state)
       downloads.set(
         thread.jobId,
@@ -365,7 +371,7 @@ export async function archiveTrackerJobs(
         .selectFrom('jobApplierApplications')
         .select(['dataJson', 'version'])
         .where('jobId', '=', jobId)
-        .executeTakeFirstOrThrow(()=>new ConflictError('Job not found. Refresh the tracker.'))
+        .executeTakeFirstOrThrow(() => new ConflictError('Job not found. Refresh the tracker.'))
       const state = JobState.parse(JSON.parse(row.dataJson))
       if (!!state.hiddenFromTracker === hidden) continue
       if (version !== row.version)
@@ -379,7 +385,7 @@ export async function archiveTrackerJobs(
         .where('jobId', '=', jobId)
         .where('version', '=', version)
         .returning('jobId')
-        .executeTakeFirstOrThrow(()=>new ConflictError('A newer tracker change was saved.'))
+        .executeTakeFirstOrThrow(() => new ConflictError('A newer tracker change was saved.'))
       changed++
     }
     return { changed }
@@ -448,7 +454,7 @@ async function commitTracker(
     if (change.confirmSubmission && !/^Ready to submit/i.test(current.lastAction))
       throw new ConflictError('Recheck the application before recording it.')
     const now = new Date()
-    next.status = 'Applied'
+    markSubmitted(next)
     next.submittedAt = now.toISOString()
     next.applied = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
       .toISOString()
@@ -553,7 +559,10 @@ async function commitTracker(
     })
     next.lastAction = ''
   }
+  // Reading the listing needs the browser. Without an assistant for it, nothing is queued.
   const download =
+    !previewMode() &&
+    !(installedAssistants().length && automationRefusal()) &&
     !current.selected &&
     next.selected &&
     !current.downloaded &&
@@ -564,6 +573,11 @@ async function commitTracker(
     current.source === 'LinkedIn'
       ? { jobId: current.id, requestId: randomUUID() }
       : undefined
+  // The person's own choice beats any mail sent before it.
+  if (next.status !== current.status && (!submitting || change.patch?.status)) {
+    next.statusSetAt = Date.now()
+    next.baseline = { status: next.status, at: next.statusSetAt }
+  }
   const snapshot = submitting ? await snapshotSubmission(store, current, paths) : undefined
 
   const version = change.version + 1,
@@ -581,7 +595,7 @@ async function commitTracker(
       .where('jobId', '=', current.id)
       .where('version', '=', change.version)
       .returning('version')
-      .executeTakeFirstOrThrow(()=>new ConflictError('A newer tracker change was saved.'))
+      .executeTakeFirstOrThrow(() => new ConflictError('A newer tracker change was saved.'))
     if (snapshot) {
       await tx
         .insertInto('jobApplierSubmissions')
@@ -593,7 +607,7 @@ async function commitTracker(
         .execute()
       await tx
         .updateTable('jobApplierCodexRuns')
-        .set({ state: 'cancelled', updatedAt: Date.now() })
+        .set({ reason: 'cancelled', updatedAt: Date.now() })
         .where('jobId', '=', current.id)
         .where('kind', '!=', 'lead')
         .where('state', 'in', ['running', 'queued', 'blocked'])
@@ -602,7 +616,7 @@ async function commitTracker(
     if (current.selected && !next.selected) {
       await tx
         .updateTable('jobApplierCodexRuns')
-        .set({ state: 'cancelled', updatedAt: Date.now() })
+        .set({ reason: 'cancelled', updatedAt: Date.now() })
         .where('jobId', '=', current.id)
         .where('kind', '=', 'download')
         .where('state', 'in', ['queued', 'running', 'blocked'])
@@ -617,8 +631,13 @@ async function commitTracker(
       const request = next.requests.at(-1)!
       await enqueue(tx, { jobId: current.id, requestId: request.token, kind: request.kind })
     }
-    return submitting ? queueCompany(tx, row) : undefined
+    if (!submitting) return undefined
+    // Mail already filed here counts the same as mail read after the submission.
+    const replayed = await applyMail(tx, current.id, { keepWithoutMail: true })
+    if (replayed) Object.assign(row, replayed.state, { version: replayed.version })
+    return queueCompany(tx, row)
   })
+  await recordOutcomes(db, current, next, paths)
   const action = change.request
     ? { jobId: current.id, requestId: next.requests.at(-1)!.token }
     : download

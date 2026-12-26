@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Store } from './codex-queue.js'
 import { jobApplierPaths, readJson, digest, applicationFolder } from './storage.js'
-import { queue } from './outreach.js'
+import { queue, type Queue } from './outreach.js'
+import { failureKey } from './outreach-run.js'
+import { interviewing, statusFromMail } from './application-status.js'
 import { JobState } from './tracker.schemas.js'
 import type { MailEvent, InboxBatch, AttributedBatch, FeedInput } from './inbox.schemas.js'
 const defaultHours = 8
@@ -135,7 +137,7 @@ export function match(
 }
 export async function attribute(db: Store, b: z.infer<typeof InboxBatch>) {
   if (!b.events.length || b.error) return b
-  const boards = queue().boards
+  const { boards } = await queue(db)
   const rows = await db
     .selectFrom('jobApplierJobs as j')
     .innerJoin('jobApplierCompanies as c', 'j.companyId', 'c.companyId')
@@ -152,7 +154,7 @@ export async function attribute(db: Store, b: z.infer<typeof InboxBatch>) {
         state.applied ||
         state.completed.length ||
         state.requests.length ||
-        ['Applied', 'Interviewing'].includes(state.status)
+        ['Applied', ...interviewing].includes(state.status)
       )
     )
       continue
@@ -217,7 +219,8 @@ export async function runInboxWorker(
       return { ...window, events }
     } catch (error) {
       const reason = error instanceof Error ? error.message : ''
-      if (reason !== 'mailbox' && attempt === 1) {
+      // A tool may have run, so a scan stopped by one is not repeated.
+      if (reason !== 'mailbox' && reason !== 'tool' && attempt === 1) {
         firstTimeout = reason === 'timeout'
         await db
           .insertInto(events)
@@ -328,12 +331,7 @@ export async function commitMail(db: Store, b: z.infer<typeof AttributedBatch>) 
         .where('jobId', '=', e.jobId)
         .executeTakeFirstOrThrow()
       const state = JobState.parse(JSON.parse(app.dataJson))
-      if (
-        !state.applied ||
-        state.hiddenFromTracker ||
-        !['Applied', 'Interviewing'].includes(state.status)
-      )
-        continue
+      if (state.hiddenFromTracker) continue
       const newer = await tx
         .selectFrom(events)
         .select('sequence')
@@ -342,8 +340,12 @@ export async function commitMail(db: Store, b: z.infer<typeof AttributedBatch>) 
         .where('kind', 'in', ['interview', 'offer', 'rejection'])
         .executeTakeFirst()
       if (newer) continue
-      state.status =
-        e.kind === 'interview' ? 'Interviewing' : e.kind === 'offer' ? 'Offer' : 'Rejected'
+      const kind =
+        e.kind === 'interview' ? 'interview_requested' : e.kind === 'offer' ? 'offer' : 'rejection'
+      const status = statusFromMail(state, { kind, at: occurredAt })
+      if (!status) continue
+      state.status = status
+      state.statusSetAt = occurredAt
       await tx
         .updateTable('jobApplierApplications')
         .set({ dataJson: JSON.stringify(state), version: app.version + 1 })
@@ -354,7 +356,8 @@ export async function commitMail(db: Store, b: z.infer<typeof AttributedBatch>) 
   })
 }
 // Reconcile the persisted monitor snapshot too, in case the worker stopped after saving it.
-export async function publishReplies(db: Store, boards = queue().boards) {
+export async function publishReplies(db: Store, saved?: Queue['boards']) {
+  const boards = saved ?? (await queue(db)).boards
   for (const [jobId, board] of Object.entries(boards)) {
     for (const lead of board.leads) {
       if (lead.state !== 'replied' || !lead.reply?.trim()) continue
@@ -461,6 +464,11 @@ export async function collectOutcomes(
   now = Date.now(),
 ) {
   const marker = ':workflow-checkpoint'
+  // Workflows that record their own outcome before they fail, and how that event's key begins.
+  const ownOutcome: Record<string, (input: Record<string, unknown>, runId: string) => string> = {
+    dispatchCodex: ({ requestId }) => 'codex:' + String(requestId) + ':',
+    linkedinOutreach: (_input, runId) => failureKey(runId),
+  }
   const previous = await db
     .selectFrom(subs)
     .select('lastSequence')
@@ -472,16 +480,19 @@ export async function collectOutcomes(
     for (const r of page) {
       const occurredAt = new Date(r.updatedAt).getTime()
       if (occurredAt < since || !['completed', 'failed', 'cancelled'].includes(r.status)) continue
-      if (
-        r.status === 'completed' &&
-        [
-          'reviewApplicationInbox',
-          'linkedinOutreach',
-          'dispatchCodex',
-          'reconcileApplications',
-        ].includes(r.workflow)
-      )
-        continue
+      // Setup shows its own checks where the person started them.
+      if (r.workflow === 'checkAssistant') continue
+      const own = ownOutcome[r.workflow]?.(r.input ?? {}, r.id)
+      const quiet = ['reviewApplicationInbox', 'linkedinOutreach', 'reconcileApplications']
+      if (r.status === 'completed' && (own || quiet.includes(r.workflow))) continue
+      const recorded =
+        own &&
+        (await db
+          .selectFrom(events)
+          .select('eventKey')
+          .where('eventKey', 'like', own + '%')
+          .executeTakeFirst())
+      if (recorded) continue
       const jobId = r.input?.jobId ?? r.input?.id
       await db
         .insertInto(events)

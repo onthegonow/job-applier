@@ -9,16 +9,31 @@ import {
   virtualUserConfigs,
   virtualUserEnvironments,
 } from '#pikku/scenarios/pikku-virtual-users.gen.js'
+import { assertDurableStorage } from './lib/durable-storage.js'
+import { previewMode } from './lib/preview.js'
 
 export const lifecycle = pikkuServerLifecycle({
+  beforeStart: async ({ workflowService, kysely, variables }) => {
+    // The packaged server is told where to keep its data. `pikku dev` is not.
+    const packaged = Boolean(
+      (await variables.get('PIKKU_DATA_DIR')) || (await variables.get('PIKKU_DATABASE_FILE')),
+    )
+    await assertDurableStorage({ workflowService, kysely }, packaged)
+  },
   afterStart: async ({ auth, scopeService, kysely, logger, variables, schedulerService }) => {
+    if (previewMode()) {
+      logger.info('Preview copy: schedules, recovery and outbound work are off.')
+      return
+    }
     await schedulerService.start()
     await schedulerService
       .scheduleRPC(1, 'recoverCompanyResearch', null)
-      .catch((error) => logger.warn('Startup recovery will retry on the next schedule.', error))
+      .catch((error) => logger.warn('Job records will be indexed on the next schedule.', error))
     await schedulerService
       .scheduleRPC(1, 'recoverLetterPdfs', null)
-      .catch((error) => logger.warn('Letter PDF recovery will retry on the next schedule.', error))
+      .catch((error) =>
+        logger.warn('Missing letter PDFs will start at the next launch or save.', error),
+      )
     const gate = resolveVirtualUserSignIn(await variables.get(VIRTUAL_USER_SIGN_IN_OPT_IN_ENV))
     if (gate.reason !== 'allow-outside-dev-env') {
       return
@@ -29,7 +44,11 @@ export const lifecycle = pikkuServerLifecycle({
     const { created, skipped } = await provisionVirtualUsers(
       {
         auth,
-        scopeService: scopeService ?? new KyselyScopeService(kysely as unknown as ConstructorParameters<typeof KyselyScopeService>[0]),
+        scopeService:
+          scopeService ??
+          new KyselyScopeService(
+            kysely as unknown as ConstructorParameters<typeof KyselyScopeService>[0],
+          ),
         logger,
       },
       {

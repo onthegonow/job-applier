@@ -6,7 +6,9 @@ export const reviewApplicationInbox = pikkuWorkflowFunc({
   input: InboxTrigger,
   output: InboxResult,
   func: async (_, data, { workflow }) => {
-    const scan = await workflow.do('Read and classify new mail', 'scanApplicationMail', data)
+    const scan = await workflow.do('Read and classify new mail', 'scanApplicationMail', data, {
+      retries: 0,
+    })
     const batch = await workflow.do('Attribute relevant mail', 'attributeMail', scan, {
       retries: 2,
       retryDelay: '5s',

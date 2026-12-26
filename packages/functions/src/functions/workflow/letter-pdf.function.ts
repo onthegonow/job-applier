@@ -1,6 +1,7 @@
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { LetterPdfTicket, LetterPdfResult } from '../../job-applier/letter.schemas.js'
-import { completedLetters, pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
+import { completedLetters, missingLetterPdfs } from '../../job-applier/letter-pdf.js'
+import { nextRun } from '../../lib/start-once.js'
 import { syncLetterPdf } from '../../job-applier/letters.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 
@@ -16,13 +17,27 @@ export const renderCompletedLetter = pikkuSessionlessFunc({
   },
 })
 
+// Runs once at launch. Pikku resumes runs that started; this starts the ones that never did.
 export const recoverLetterPdfs = pikkuVoidFunc({
-  description: 'Recover missing or outdated local PDFs for completed cover letters.',
-  func: async ({ kysely, catalogSheets, logger }, _data, { rpc }) => {
-    for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger })) {
-      await rpc
-        .startWorkflow('refreshLetterPdf', pdf)
-        .catch(() => logger.warn('Cover letter PDF queued for recovery.'))
+  description: 'Start missing PDFs of completed cover letters when the app launches.',
+  func: async (
+    { kysely, catalogSheets, logger, workflowService, workflowRunService },
+    _data,
+    { rpc },
+  ) => {
+    const missing = { kysely, catalogSheets, logger, workflowRunService }
+    for (const pdf of await missingLetterPdfs(missing)) {
+      try {
+        const next = await nextRun({ kysely, workflowService }, pdf)
+        if (next.start)
+          await rpc
+            .startWorkflow('refreshLetterPdf', pdf.input, next.start)
+            .catch(async (error) => {
+              if (!(await workflowService?.getRun(next.runId))) throw error
+            })
+      } catch (error) {
+        logger.warn('Cover letter PDF did not start.', error)
+      }
     }
   },
 })

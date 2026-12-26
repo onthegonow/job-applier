@@ -30,7 +30,7 @@ function mainFolder(root: string, region: Region) {
 function branchFolder(root: string, region: Region, jobId: string) {
   return resolve(applicationFolder(jobId, jobApplierPaths(root)), 'resumes', region)
 }
-function parentRegion(region: Region, root: string, jobId: string) {
+export function parentRegion(region: Region, root: string, jobId: string) {
   if (
     region === 'eu' &&
     readJson<string | null>(resolve(branchFolder(root, region, jobId), 'parent.json'), null) ===

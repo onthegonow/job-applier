@@ -1,4 +1,12 @@
+import { interviewing } from '../../../../packages/functions/src/job-applier/application-status'
+import {
+  roleOf,
+  roles,
+  type Role,
+} from '../../../../packages/functions/src/job-applier/title-groups'
 import type { Job } from './tracker'
+
+export { roleOf, roles, type Role }
 
 type Listing = Pick<
   Job,
@@ -11,21 +19,6 @@ type Listing = Pick<
   | 'applied'
   | 'status'
 >
-export const roles = ['pm', 'senior', 'head', 'director', 'sales', 'other'] as const
-export type Role = (typeof roles)[number]
-
-export function roleOf(title: string): Role {
-  if (/\bhead of (?:\w+ ){0,2}product\b/i.test(title)) return 'head'
-  if (/\bdirector\b/i.test(title) && /\bproduct\b/i.test(title)) return 'director'
-  if (/\b(product manager|pm)\b/i.test(title)) {
-    if (/\b(sr|senior)\b/i.test(title)) return 'senior'
-    if (/\b(lead|principal|staff|group|vp)\b/i.test(title)) return 'other'
-    return 'pm'
-  }
-  if (/\b(sales|account executive)\b/i.test(title)) return 'sales'
-  return 'other'
-}
-
 function marketOf(location: string) {
   const name = location.trim()
   if (
@@ -111,6 +104,12 @@ function postingDate(entered: string, age: string) {
   return captured - Number(match[1]) * days * day
 }
 
+// Older rows also hold a plain "Interview", and any capitalisation.
+const lower = (statuses: readonly string[]) => new Set(statuses.map((s) => s.toLowerCase()))
+const replies = lower([...interviewing, 'Interview', 'Rejected'])
+// A recruiter can write first, so an interview stage alone does not show an application was sent.
+const reached = lower(['Applied', 'Offer', 'Negotiating', 'Rejected', 'Interviewing', 'Interview'])
+
 export function classify(job: Listing) {
   const { cells, status } = job
   // The tracker projection keeps these source fields in its original column order.
@@ -118,8 +117,8 @@ export function classify(job: Listing) {
   const entered = cells[13] ?? ''
   const lastResponse = cells[20] ?? ''
   const response = cells[21] ?? ''
-  const outcome = /^(interviewing|interview|offer|rejected)$/i.test(status)
-  const applied = !!job.applied.trim() || /^applied$/i.test(status) || outcome
+  const outcome = replies.has(status.toLowerCase())
+  const applied = !!job.applied.trim() || reached.has(status.toLowerCase())
   const replied =
     outcome ||
     !!lastResponse.trim() ||

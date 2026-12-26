@@ -16,12 +16,12 @@
     "checkJs": false,
     "types": ["vite/client", "node"],
     "paths": {
-      "#job-db/*.js": ["../../.pikku/db/*.ts"],
+      "#job-db/*.js": ["../../packages/functions/.pikku/db/*.ts"],
       "@/*": ["./src/*"],
       "#pikku/*.js": ["../../packages/functions/.pikku/*.ts"],
       "#pikku/*": ["../../packages/functions/.pikku/*/index.ts"],
       "@sdk/api/*": ["../../.pikku/sdk/api/exposed/*"]
     }
   },
-  "include": ["src", "dev", "build", "vite.config.ts", "wrangler.jsonc"]
+  "include": ["src", "dev", "build", "vite.config.ts", "vite.recovery.config.ts", "wrangler.jsonc"]
 }

@@ -5,8 +5,7 @@ import type { EmailLocale, EmailTemplates } from './types.js'
 
 type Props = EmailTemplates['reset-password'] & { locale: EmailLocale }
 
-export const subject = (locale: EmailLocale) =>
-  m.reset_password_subject({ appName }, { locale })
+export const subject = (locale: EmailLocale) => m.reset_password_subject({ appName }, { locale })
 
 export const ResetPassword = ({ email, resetUrl, locale }: Props) => (
   <ActionEmail

@@ -1,0 +1,86 @@
+import { ConflictError } from '#pikku/error'
+import { pikkuSessionlessFunc } from '#pikku/function'
+import { leadHost } from '../../job-applier/storage.js'
+import { nextRun } from '../../lib/start-once.js'
+import { refuseInPreview } from '../../lib/preview.js'
+import { chosenProvider, providerFor } from '../../providers/registry.js'
+import { assistantById, installedAssistants, isInstalled } from '../../providers/detect.js'
+import { chooseAssistant, declineThread } from '../../providers/settings.js'
+import { checkRun, readSetup } from '../../providers/setup.js'
+import { bindLead, postSetup, setUpFromTerminal } from '../../providers/terminal-setup.js'
+import {
+  AssistantLook,
+  NoProviderInput,
+  ProviderKey,
+  SetupInput,
+  SetupView,
+  TerminalSetup,
+  TerminalSetupInput,
+} from './provider.schemas.js'
+
+export const pickTextProvider = pikkuSessionlessFunc({
+  description: 'Say which assistant this run belongs to. The run keeps it to the end.',
+  input: NoProviderInput,
+  output: ProviderKey,
+  func: async () => ({ provider: chosenProvider() }),
+})
+
+export const lookAtAssistant = pikkuSessionlessFunc({
+  description: 'Check that an installed assistant opens and is signed in, before any task.',
+  input: ProviderKey,
+  output: AssistantLook,
+  func: async ({ kysely }, { provider: id }) => {
+    const app = assistantById(id)
+    if (app && !isInstalled(app)) return { problem: 'not_installed' as const }
+    const provider = await providerFor(kysely, 'text', id)
+    const blocker = (await provider.blocker?.()) ?? null
+    if (blocker) return { problem: blocker }
+    const status = await provider.status(AbortSignal.timeout(20_000))
+    if (!status.launches) return { problem: 'cannot_open' as const }
+    // An assistant that collects its tasks shows its sign-in only by answering one.
+    if (!status.collector && !status.signedIn) return { problem: 'signed_out' as const }
+    return { problem: null }
+  },
+})
+
+export const setUpAssistant = pikkuSessionlessFunc({
+  description: 'Read what setup needs next, save the person’s choice or start a check.',
+  auth: false,
+  input: SetupInput,
+  output: SetupView,
+  func: async ({ kysely, workflowService }, { choose, check, withoutThread }, { rpc }) => {
+    if (choose || check || withoutThread) refuseInPreview()
+    const services = { kysely, workflowService }
+    if (choose) chooseAssistant(choose)
+    if (withoutThread) declineThread(withoutThread)
+    if (check) {
+      const app = assistantById(check)
+      if (check !== 'all' && !(app && isInstalled(app)))
+        throw new ConflictError('This assistant is not installed.')
+      const { assistants } = await readSetup(services)
+      const waiting = installedAssistants().filter(
+        ({ id }) => assistants.find((each) => each.id === id)?.state === 'unchecked',
+      )
+      for (const { id } of check === 'all' ? waiting : [app!]) {
+        const next = await nextRun(services, { ...checkRun(id), again: 'when-finished' })
+        if (!next.start) continue
+        try {
+          await rpc.startWorkflow('checkAssistant', { provider: id }, next.start)
+        } catch (error) {
+          if (!(await workflowService?.getRun(next.runId))) throw error
+        }
+      }
+    }
+    return readSetup(services)
+  },
+})
+
+export const setUpInTerminal = pikkuSessionlessFunc({
+  description: 'Return the next setup question from the running app, or answer it.',
+  input: TerminalSetupInput,
+  output: TerminalSetup,
+  func: async (_services, input) => {
+    const { api, environment } = leadHost()
+    return setUpFromTerminal(input, { post: postSetup(api), bind: bindLead, environment })
+  },
+})

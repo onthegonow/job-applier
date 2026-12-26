@@ -1,0 +1,160 @@
+// Shared by the assistant tests; it has none of its own. Lint lets only `*.test.ts` files use
+// processes, files and the environment.
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { fetch as route } from '@pikku/core/http'
+import { setSingletonServices } from '@pikku/core/state'
+import '../../.pikku/pikku-bootstrap.gen.js'
+import { assistantAccess } from '../../src/providers/task-access.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
+import { freshDatabase } from '../lib/fixtures/synthetic.js'
+
+export const plugin = fileURLToPath(
+  new URL('../../../../integrations/claude-desktop/', import.meta.url),
+)
+
+/** A database with every migration of the app. */
+export const database = (filename?: string) => freshDatabase(filename)
+
+/** The app's own routes and middleware over a temporary folder and database. */
+export async function assistantServer() {
+  const root = mkdtempSync(join(tmpdir(), 'job-applier-assistant-'))
+  const db = await database()
+  const logged: string[] = []
+  const log = (...parts: unknown[]) => void logged.push(parts.map(String).join(' '))
+  const logger = { info: log, warn: log, error: log, debug: log, trace: log, setLevel() {} }
+  const variables = { get: async () => undefined }
+  setSingletonServices({ kysely: db, logger, variables } as unknown as Parameters<
+    typeof setSingletonServices
+  >[0])
+  const requests: string[] = []
+  const server = createServer((req, res) => {
+    void (async () => {
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(chunk as Buffer)
+      requests.push(req.url ?? '')
+      const answer = await route(
+        new Request(`http://${req.headers.host}${(req.url ?? '').replace(/^\/api/, '')}`, {
+          method: req.method,
+          headers: req.headers as Record<string, string>,
+          ...(chunks.length ? { body: Buffer.concat(chunks) } : {}),
+        }),
+      )
+      res.writeHead(answer.status, Object.fromEntries(answer.headers))
+      res.end(Buffer.from(await answer.arrayBuffer()))
+    })()
+  })
+  const listen = (port = 0) =>
+    new Promise<number>((resolve) =>
+      server.listen(port, '127.0.0.1', () => resolve((server.address() as AddressInfo).port)),
+    )
+  const port = await listen()
+  const before = { root: process.env.JOB_APPLIER_ROOT, url: process.env.FRONTEND_URL }
+  process.env.JOB_APPLIER_ROOT = root
+  process.env.FRONTEND_URL = `http://127.0.0.1:${port}`
+  const access = assistantAccess()
+  const stop = () =>
+    new Promise<void>((resolve) => {
+      server.close(() => resolve())
+      server.closeAllConnections()
+    })
+  return {
+    root,
+    db,
+    queue: taskQueue(db),
+    access,
+    logged,
+    requests,
+    stop,
+    start: () => listen(port),
+    async close() {
+      await stop()
+      await db.destroy()
+      if (before.root === undefined) delete process.env.JOB_APPLIER_ROOT
+      else process.env.JOB_APPLIER_ROOT = before.root
+      if (before.url === undefined) delete process.env.FRONTEND_URL
+      else process.env.FRONTEND_URL = before.url
+      rmSync(root, { recursive: true, force: true })
+    },
+  }
+}
+
+type Reply = { id?: number; result?: Record<string, unknown>; error?: unknown }
+
+/** Speaks to the shipped MCP server over stdio, as the desktop app does. */
+export function mcpClient(root: string) {
+  const config = JSON.parse(readFileSync(join(plugin, '.mcp.json'), 'utf8')).mcpServers.tasks as {
+    command: string
+    args: string[]
+  }
+  const args = config.args.map((arg) => arg.replace('${CLAUDE_PLUGIN_ROOT}', plugin))
+  const child = spawn(config.command, args, {
+    env: { HOME: root, PATH: process.env.PATH, JOB_APPLIER_ROOT: root },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  const transcript: string[] = []
+  child.stderr.on('data', (chunk) => transcript.push(String(chunk)))
+  const pending = new Map<number, (reply: Reply) => void>()
+  createInterface({ input: child.stdout }).on('line', (line) => {
+    const reply = JSON.parse(line) as Reply
+    pending.get(reply.id ?? -1)?.(reply)
+  })
+  let next = 0
+  const request = (method: string, params: unknown = {}) =>
+    new Promise<Reply>((resolve) => {
+      const id = ++next
+      pending.set(id, resolve)
+      child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n')
+    })
+  const ready = request('initialize', { protocolVersion: '2025-06-18', capabilities: {} })
+  return {
+    ready,
+    request,
+    stderr: () => transcript.join(''),
+    commandLine: [config.command, ...args].join(' '),
+    notify: (method: string) =>
+      void child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method }) + '\n'),
+    async tool(name: string, given: Record<string, unknown> = {}) {
+      const { result } = await request('tools/call', { name, arguments: given })
+      const { content, isError } = result as { content: { text: string }[]; isError?: boolean }
+      return { text: content[0].text, isError: Boolean(isError) }
+    },
+    close: () => void child.kill(),
+  }
+}
+
+export type McpClient = ReturnType<typeof mcpClient>
+
+/** Claims the first waiting task as a worker does. */
+export async function claimNext(client: McpClient) {
+  for (;;) {
+    const { tasks } = JSON.parse((await client.tool('list_tasks')).text) as {
+      tasks: { taskId: string }[]
+    }
+    if (tasks.length) {
+      const claim = await client.tool('claim_task', { taskId: tasks[0].taskId })
+      return {
+        taskId: tasks[0].taskId,
+        ...(JSON.parse(claim.text) as {
+          claimToken: string
+          prompt: string
+          parts: number
+          answerSchema: object
+        }),
+      }
+    }
+    await sleep(10)
+  }
+}
+
+export const pluginFiles = () =>
+  readdirSync(plugin, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name))

@@ -1,39 +1,6 @@
-import { digest } from './storage.js'
-import type { GoogleSheetsGateway, SheetUpdate } from './google-sheets.js'
+import type { GoogleSheetsGateway } from './google-sheets.js'
 
 export type SyncSnapshot = { requirements: unknown[][]; questions: unknown[][] }
-
-export type PendingSheetPlan = {
-  updates: SheetUpdate[]
-  queuedRevision: number
-}
-
-export function sheetSyncTickets() {
-  const tickets = new Map<string, { plan: PendingSheetPlan; until: number }>()
-  function clean() {
-    const now = Date.now()
-    for (const [token, entry] of tickets) if (entry.until <= now) tickets.delete(token)
-  }
-  return {
-    add(plan: PendingSheetPlan) {
-      clean()
-      if (tickets.size >= 32)
-        throw new Error('Review or finish the pending connector sync before opening a new plan.')
-      const token = digest(JSON.stringify(plan))
-      tickets.set(token, { plan, until: Date.now() + 15 * 60_000 })
-      return token
-    },
-    peek(token: string) {
-      clean()
-      return tickets.get(token)?.plan
-    },
-    remove(token: string) {
-      tickets.delete(token)
-    },
-  }
-}
-
-export type SheetSyncTickets = ReturnType<typeof sheetSyncTickets>
 
 export function connectorSnapshot(snapshot: SyncSnapshot): GoogleSheetsGateway {
   return {

@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
+import { workProblem } from '@/lib/provider'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { ExternalLink } from 'lucide-react'
@@ -69,6 +70,8 @@ export function CodexNotice({ status }: { status: Status }) {
       m.codex__issue_fileAccess()
     ) : run.reason === 'browser' || run.reason === 'permission' ? (
       m.codex__browser()
+    ) : run.reason === 'missing' ? (
+      m.mac__needsAssistant()
     ) : run.reason === 'interrupted' ? (
       m.codex__interrupted()
     ) : run.reason === 'connection' ? (
@@ -76,7 +79,7 @@ export function CodexNotice({ status }: { status: Status }) {
     ) : run.reason === 'legacy' ? (
       m.flow__queuedHint()
     ) : (
-      m.codex__review()
+      (workProblem(run.reason, run.assistant, run.resumeAt) ?? m.codex__review())
     )
   ) : run?.state === 'running' ? (
     progress ? (

@@ -1,7 +1,11 @@
 import { readSubmission } from '../../job-applier/submission.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
+import { requestRun } from '../../job-applier/codex-queue.js'
 import { trackerActivity } from '../../job-applier/activity.js'
-import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
+import { letterPdfStates, savedLetterPdf } from '../../job-applier/letter-pdf.js'
+import { researchOnce } from '../../job-applier/company-start.js'
+import { requireAutomation } from '../../providers/settings.js'
+import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
   TrackerInput,
@@ -32,9 +36,10 @@ export const readJobTracker = pikkuSessionlessFunc({
   readonly: true,
   input: TrackerInput,
   output: TrackerData,
-  func: async ({ kysely, catalogSheets, workflowRunService }) => {
+  func: async ({ kysely, catalogSheets, workflowRunService, logger }) => {
     const data = await readTracker(kysely, catalogSheets)
-    return { ...data, activity: await trackerActivity(kysely, data.jobs, workflowRunService) }
+    const jobs = await letterPdfStates(data.jobs, workflowRunService, logger)
+    return { ...data, jobs, activity: await trackerActivity(kysely, jobs, workflowRunService) }
   },
 })
 export const setTrackerArchive = pikkuSessionlessFunc({
@@ -59,31 +64,52 @@ export const changeJobTracker = pikkuSessionlessFunc({
   auth: false,
   input: TrackerChange,
   output: TrackerRow,
-  func: async ({ kysely, catalogSheets, logger }, data, { rpc }) => {
+  func: async ({ kysely, catalogSheets, logger, workflowService }, data, { rpc }) => {
+    if (data.request) requireAutomation()
     const { ticket, action, letterChecked, ...row } = await updateTracker(
       kysely,
       catalogSheets,
       data,
     )
-    if (letterChecked)
-      for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, row.id)) {
-        await rpc
-          .startWorkflow('refreshLetterPdf', pdf)
-          .catch(() => logger.warn('Cover letter PDF queued for recovery.'))
+    if (letterChecked) {
+      for (const pdf of await savedLetterPdf({ kysely, catalogSheets, logger }, row.id)) {
+        try {
+          const next = await nextRun({ kysely, workflowService }, pdf)
+          if (next.start)
+            await rpc
+              .startWorkflow('refreshLetterPdf', pdf.input, next.start)
+              .catch(async (error) => {
+                if (!(await workflowService?.getRun(next.runId))) throw error
+              })
+        } catch (error) {
+          logger.warn('Cover letter PDF did not start.', error)
+        }
       }
+    }
     if (action)
-      await rpc
-        .startWorkflow('dispatchCodex', action)
-        .catch(() => logger.warn('Codex request queued for recovery.'))
-    if (ticket)
-      await rpc
-        .startWorkflow('researchCompany', ticket)
-        .catch(() => logger.warn('Research is queued for recovery after a workflow start failure.'))
+      try {
+        const { start } = await nextRun({ kysely, workflowService }, requestRun(action))
+        if (start) await rpc.startWorkflow('dispatchCodex', action, start)
+      } catch {
+        logger.warn('The request is saved and will start on the next check.')
+      }
+    if (ticket) {
+      try {
+        const next = await nextRun({ kysely, workflowService }, researchOnce(ticket))
+        if (next.start)
+          await rpc.startWorkflow('researchCompany', ticket, next.start).catch(async (error) => {
+            if (!(await workflowService?.getRun(next.runId))) throw error
+          })
+      } catch (error) {
+        logger.warn('Company research will start with the next indexing run.', error)
+      }
+    }
     return row
   },
 })
 export const getBrowserRequest = pikkuSessionlessFunc({
   description: 'Verify the exact form and revisions before a requested browser fill.',
+  tags: ['outbound'],
   auth: false,
   readonly: true,
   input: BrowserWorkInput,

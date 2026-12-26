@@ -5,12 +5,15 @@ import * as emails from '@project/emails'
 import { createAuditedKysely } from '@pikku/kysely'
 import { pikkuServices, pikkuWireServices } from '#pikku/setup'
 import { localSheetStore } from './job-applier/local-sheet-store.js'
-import { sheetSyncTickets } from './job-applier/sheet-sync-runtime.js'
 import { googleSheetsGateway } from './job-applier/google-sheets.js'
 import { requirementExtractor } from './job-applier/requirements.js'
 import { declareFlagsTo } from './lib/declared-flag-source.js'
+import { holdBackgroundWork } from './lib/preview-guard.js'
+import { previewMode } from './lib/preview.js'
 
 export const createSingletonServices = pikkuServices(async (config, existingServices) => {
+  // The host starts cron right after this returns, before any lifecycle hook.
+  if (previewMode()) holdBackgroundWork(existingServices)
   const { kysely, featureFlags } = existingServices
   const secrets = new TypedSecretService(existingServices.secrets)
   const variables = new TypedVariablesService(existingServices.variables)
@@ -33,7 +36,6 @@ export const createSingletonServices = pikkuServices(async (config, existingServ
     emailService,
     googleSheets,
     catalogSheets: localSheetStore(kysely, googleSheets),
-    catalogSyncTickets: sheetSyncTickets(),
     requirementsModel,
   }
 })
