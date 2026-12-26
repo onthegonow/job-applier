@@ -1,5 +1,5 @@
 import { test, expect } from 'bun:test'
-import { browserProgress, readyToSubmit } from '../src/lib/activity'
+import { activityState, browserProgress, readyToSubmit } from '../src/lib/activity'
 
 const ready = {
   requests: [],
@@ -51,4 +51,19 @@ test('a blocked upload keeps the field status in the tray', () => {
     total: 2,
     stalled: false,
   })
+})
+test('the tray needs you before it shows work, news or idle', () => {
+  const interview = { kind: 'interview', summary: 'Interview invitation', jobId: '1', url: null }
+  const unmatched = { ...interview, jobId: null, url: 'https://mail.google.com/mail/u/' }
+  const failed = { ...interview, kind: 'application', summary: 'application · failed' }
+  expect(activityState(undefined, [], false)).toBe('idle')
+  expect(activityState('last', [], false)).toBe('idle')
+  expect(activityState('last', [interview], false)).toBe('arrived')
+  expect(activityState('running', [interview], false)).toBe('working')
+  expect(activityState('queued', [], false)).toBe('working')
+  for (const state of ['ready', 'blocked', 'stalled'] as const)
+    expect(activityState(state, [], false)).toBe('needs')
+  expect(activityState('running', [], true)).toBe('needs')
+  for (const update of [unmatched, failed, { ...interview, kind: 'inboxFailure' }])
+    expect(activityState('running', [update], false)).toBe('needs')
 })

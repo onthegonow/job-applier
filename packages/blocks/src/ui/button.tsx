@@ -12,6 +12,10 @@ const buttonVariants = cva(
         default: 'bg-primary text-primary-foreground shadow-xs hover:bg-primary/90',
         submitted: 'bg-filled text-white shadow-xs hover:bg-filled/90',
         success: 'bg-score-high text-score-ink shadow-xs hover:bg-score-high/80',
+        working: 'bg-foreground text-background shadow-xs hover:bg-foreground/85',
+        arrived:
+          'border border-foreground bg-secondary text-secondary-foreground shadow-xs hover:bg-secondary/80',
+        attention: 'bg-attention text-white shadow-xs hover:bg-attention/90',
         destructive: 'bg-destructive text-white shadow-xs hover:bg-destructive/90',
         outline:
           'border border-input bg-background shadow-xs hover:bg-accent hover:text-accent-foreground',

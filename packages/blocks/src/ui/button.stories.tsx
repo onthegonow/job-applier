@@ -8,7 +8,10 @@ export default {
   description:
     'The one control for actions. Navigation is a link; use asChild to render a Link as a Button.',
   argTypes: {
-    variant: { description: 'default, success, destructive, outline, secondary, ghost or link.' },
+    variant: {
+      description:
+        'default, success, working, arrived, attention, destructive, outline, secondary, ghost or link.',
+    },
     size: { description: 'default, sm, lg or icon.' },
     asChild: { description: 'Render the child element with the button styles.' },
   },
@@ -17,6 +20,12 @@ export default {
 export const Default: Story = { args: { children: 'Save changes' } }
 
 export const Success: Story = { args: { children: 'Ready for submission', variant: 'success' } }
+
+export const Working: Story = { args: { children: 'Fill form', variant: 'working' } }
+
+export const Arrived: Story = { args: { children: 'New updates', variant: 'arrived' } }
+
+export const Attention: Story = { args: { children: 'Ready to submit', variant: 'attention' } }
 
 export const Secondary: Story = { args: { children: 'Cancel', variant: 'secondary' } }
 
