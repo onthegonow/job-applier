@@ -2,6 +2,7 @@ import { useSearch } from '@tanstack/react-router'
 import { markPrompts } from '@/lib/passages'
 import { LiveEditor } from '@/plate/LiveEditor'
 import { resumeSuggestions, type PlateSnapshot } from '@/plate/PlateWorkspace'
+import { decisionsOf } from '@/plate/decisions'
 import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
 import { GitBranch, ChevronRight } from 'lucide-react'
 import { ResumeGeneration, useResumeGeneration } from '@/components/editor/Generation'
@@ -377,9 +378,7 @@ function Draft({
     if (!data) return
     const before = data.fields,
       after = snapshot.fields
-    const decisions = changes
-      .filter((c) => prior.includes(c.field) !== snapshot.pending.includes(c.field))
-      .map(({ field }) => ({ field, run, reopen: snapshot.pending.includes(field) }))
+    const decisions = decisionsOf(changes, prior, snapshot, run)
     const keys = new Set([...Object.keys(before), ...Object.keys(after)])
     const patch = Object.fromEntries(
       [...keys]

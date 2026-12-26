@@ -44,6 +44,7 @@ import {
   discussionPlugin,
   comments,
 } from './Discussion'
+import { decided, type Decided } from './decisions'
 import { fixedFields } from './fields'
 import type { Value } from 'platejs'
 import type { Suggestion } from './suggestion'
@@ -146,6 +147,7 @@ export type PlateSnapshot = {
   fields: Record<string, string>
   pending: string[]
   discussions: Discussion[]
+  decided: Decided
 }
 type Props = {
   kind: 'resume' | 'letter'
@@ -219,6 +221,9 @@ export function PlateWorkspace({
   const active = changes.find((c) => c.id === selected)
   const activeField = active?.field
   const refs = useRef<HTMLDivElement>(null)
+  // Saves are debounced, so one save can carry several clicks.
+  const clicks = useRef<Decided>({})
+  const opened = useRef(new Set<string>())
   function save(next: Value, discussions = editor.getOption(discussionPlugin, 'discussions')) {
     if (locked) return
     const projection = project(next)
@@ -227,10 +232,12 @@ export function PlateWorkspace({
       discussions,
       fields: projection.fields,
       pending: [...projection.pending],
+      decided: clicks.current,
     })
   }
   function choose(id: string) {
     select(id)
+    if (id) opened.current.add(id)
     onSelect?.(changes.find((c) => c.id === id)?.requirementIds ?? [])
   }
   useLayoutEffect(() => {
@@ -246,6 +253,11 @@ export function PlateWorkspace({
     root?.querySelector('[data-linked]')?.scrollIntoView({ block: 'nearest' })
   }, [activeField, mode, print])
   function decide(ids: string[], accept: boolean) {
+    const threads = editor.getOption(discussionPlugin, 'discussions')
+    clicks.current = {
+      ...clicks.current,
+      ...decided(ids, accept, proposals, opened.current, threads),
+    }
     editor
       .getApi(SuggestionPlugin)
       .suggestion.withoutSuggestions(() => resolveSuggestions(editor, ids, accept))
@@ -426,7 +438,14 @@ export function PlateWorkspace({
                           ))}
                         </span>
                       </Button>
-                      <Replies id={id} />
+                      <Replies
+                        id={id}
+                        onReject={
+                          kind === 'resume' && !readOnly && !authored.has(id)
+                            ? () => decide([id], false)
+                            : undefined
+                        }
+                      />
                       {!readOnly && (
                         <div className="absolute end-1 top-1 flex">
                           <Button
