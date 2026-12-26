@@ -215,7 +215,11 @@
   },
   "overrides": [
     {
-      "files": ["packages/functions/src/job-applier/storage.ts"],
+      "files": [
+        "packages/functions/src/job-applier/storage.ts",
+        "packages/functions/src/lib/preview.ts",
+        "packages/functions/src/lib/preview-guard.ts"
+      ],
       "rules": {
         "no-restricted-imports": "off",
         "node/no-process-env": "off",
