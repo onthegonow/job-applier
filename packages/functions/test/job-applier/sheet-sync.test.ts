@@ -106,17 +106,17 @@ async function setup(t: TestContext) {
     },
     runs: (workflow = 'syncApplicationCatalogs') =>
       db
-        .query<{ id: string; status: string; output: string }, [string]>(
+        .prepare(
           'select workflow_run_id id, status, output from workflow_runs where workflow=? order by rowid',
         )
-        .all(workflow),
+        .all(workflow) as { id: string; status: string; output: string }[],
     catalog: () =>
       db
-        .query<{ cells: string; baseline: string | null; conflict: string | null }, []>(
+        .prepare(
           `select cells_json cells, baseline_json baseline, conflict_json conflict
            from job_applier_catalog_rows order by record_id`,
         )
-        .all(),
+        .all() as { cells: string; baseline: string | null; conflict: string | null }[],
     // A dead process's claim on its step normally takes up to a minute to lapse.
     lapse() {
       db.exec('update workflow_step set lease_expires_at=1 where lease_expires_at is not null')
@@ -174,7 +174,7 @@ void test('a sync killed after Google took the rows', { timeout: 200_000 }, asyn
       .map((cells) => cells[1]),
     ['Local', 'Corrected in the Sheet'],
   )
-  const steps = JSON.stringify(app.db.query('select * from workflow_step').all())
+  const steps = JSON.stringify(app.db.prepare('select * from workflow_step').all())
   assert.doesNotMatch(steps, /Added here|Corrected in the Sheet/)
 })
 
@@ -231,7 +231,7 @@ void test(
       () => JSON.stringify(app.runs()),
     )
     app.db
-      .query(
+      .prepare(
         "update job_applier_catalog_rows set cells_json=? where record_id='synthetic-requirement'",
       )
       .run(JSON.stringify(row('synthetic-requirement', 'Later edit')))
@@ -339,11 +339,11 @@ void test(
     )
     await app.kill()
     const { state } = app.db
-      .query<{ state: string }, [string]>('select state from workflow_runs where workflow_run_id=?')
-      .get(token)!
+      .prepare('select state from workflow_runs where workflow_run_id=?')
+      .get(token) as { state: string }
     const past = state.replace(/"expiresAt":"[^"]+"/, '"expiresAt":"2026-01-01T00:00:00.000Z"')
     assert.notEqual(past, state)
-    app.db.query('update workflow_runs set state=? where workflow_run_id=?').run(past, token)
+    app.db.prepare('update workflow_runs set state=? where workflow_run_id=?').run(past, token)
     post = await app.start()
     const arrived = {
       ...rows,

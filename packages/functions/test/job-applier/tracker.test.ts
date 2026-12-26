@@ -80,6 +80,7 @@ async function setup() {
     '0023-inbox.sql',
     '0024-mail.sql',
     '0027-request-run.sql',
+    '0028-outreach.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),

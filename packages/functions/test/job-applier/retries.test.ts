@@ -76,7 +76,8 @@ void test('every workflow step states how often Pikku may repeat it', () => {
 void test('work with another retry owner, or none, is never repeated by Pikku', () => {
   for (const step of [
     'askAssistantOnce',
-    'runOutreachBatch',
+    'sendOutreachMessage',
+    'searchOutreachLeads',
     'scanApplicationMail',
     'reconcileApplications',
   ]) {
@@ -87,7 +88,16 @@ void test('work with another retry owner, or none, is never repeated by Pikku', 
       step,
     )
   }
-  assert.equal(retriesOf('runOutreachBatch').length, 2)
+  // One place sends, one finds people and one checks replies.
+  assert.deepEqual(retriesOf('sendOutreachMessage'), [0])
+  assert.deepEqual(retriesOf('searchOutreachLeads'), [0, 0])
+  for (const step of [
+    'chooseOutreachMessages',
+    'checkOutreachRecipients',
+    'finishOutreach',
+    'settleInterruptedOutreach',
+  ])
+    assert.ok(retriesOf(step).length > 0, step + ' is no longer called')
 })
 
 void test('only local storage steps may be attempted more than three times', () => {

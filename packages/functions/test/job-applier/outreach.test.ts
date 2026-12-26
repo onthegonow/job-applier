@@ -1,6 +1,35 @@
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { change, due, merge, routeOutreach, type Queue } from '../../src/job-applier/outreach.js'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
+import { createCoercionPlugin } from '@pikku/kysely'
+import { coercionMap } from '#job-db/coercion.gen.js'
+import type { DB } from '#job-db/schema.gen.js'
+import { attribute, publishReplies } from '../../src/job-applier/inbox.js'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
+import {
+  change,
+  importQueue,
+  loadBoard,
+  merge,
+  outreach,
+  queue,
+  routeOutreach,
+  saveBoard,
+  addLead,
+  type Board,
+} from '../../src/job-applier/outreach.js'
+import {
+  approvalsSettled,
+  chooseMessages,
+  checkRecipients,
+  dueReplyChecks,
+  reserveBrowser,
+  settleRun,
+} from '../../src/job-applier/outreach-run.js'
+import { syntheticDatabase, syntheticFiles } from '../lib/fixtures/synthetic.js'
 const profile = 'https://www.linkedin.com/in/example/'
 const lead = {
   id: profile,
@@ -12,65 +41,59 @@ const lead = {
 }
 const result = { account: 'https://www.linkedin.com/in/operator/', leads: [lead] }
 function setup() {
-  const q: Queue = { boards: { '1': { leads: [] }, '2': { leads: [] } }, deadline: 0 }
-  for (const b of Object.values(q.boards)) merge(b, result)
-  const l = q.boards['1'].leads[0]
-  const approve = () =>
-    change(q, { action: 'approve', jobId: '1', id: l.id, revision: l.revision, text: l.text }, true)
-  return { q, l, approve }
+  const b: Board = { leads: [] }
+  merge(b, result)
+  const l = b.leads[0]
+  const approve = (duplicate = false) =>
+    change(
+      b,
+      { action: 'approve', jobId: '1', id: l.id, revision: l.revision, text: l.text },
+      true,
+      duplicate,
+    )
+  return { b, l, approve }
 }
 void test('Repeat discovery preserves edits and revokes queued approval when recipient details change', () => {
-  const { q, l, approve } = setup()
-  const b = q.boards['1']
-  change(q, { jobId: '1', id: l.id, revision: l.revision, action: 'edit', text: 'My draft' }, true)
+  const { b, l, approve } = setup()
+  change(b, { jobId: '1', id: l.id, revision: l.revision, action: 'edit', text: 'My draft' }, true)
   approve()
-  assert.equal(due(q), false)
-  q.deadline = 0
-  assert.equal(due(q), true)
   merge(b, { ...result, leads: [{ ...lead, role: 'Director' }] })
   assert.equal(b.leads.length, 1)
   assert.equal(l.text, 'My draft')
   assert.equal(l.state, 'draft')
   assert.throws(() => merge(b, { ...result, account: profile }))
 })
-void test('Approval is revision-specific and cannot be duplicated across applications', () => {
-  const { q, l, approve } = setup()
+void test('Approval is revision-specific', () => {
+  const { b, l, approve } = setup()
+  assert.throws(() => approve(true))
   const rev = l.revision
   approve()
-  const other = q.boards['2'].leads[0]
   assert.throws(() =>
-    change(
-      q,
-      { action: 'approve', jobId: '2', id: other.id, revision: other.revision, text: other.text },
-      true,
-    ),
+    change(b, { action: 'edit', jobId: '1', id: l.id, revision: rev, text: 'stale' }, true),
   )
-  assert.throws(() =>
-    change(q, { action: 'edit', jobId: '1', id: l.id, revision: rev, text: 'stale' }, true),
-  )
-  change(q, { jobId: '1', action: 'cancel', id: l.id, revision: l.revision }, true)
+  change(b, { jobId: '1', action: 'cancel', id: l.id, revision: l.revision }, true)
   assert.equal(l.state, 'draft')
   approve()
-  change(q, { jobId: '1', action: 'edit', id: l.id, revision: l.revision, text: 'Updated' }, true)
+  change(b, { jobId: '1', action: 'edit', id: l.id, revision: l.revision, text: 'Updated' }, true)
   assert.equal(l.state, 'draft')
 })
 void test('Invitation acceptance is distinct from a reply and uncertain delivery never retries', () => {
-  const { q, l, approve } = setup()
+  const { b, l, approve } = setup()
   l.state = 'uncertain'
   assert.throws(approve)
   l.state = 'sent'
   const connected = { ...lead, connection: 'connected' as const }
-  merge(q.boards['1'], { ...result, leads: [connected] })
+  merge(b, { ...result, leads: [connected] })
   assert.equal(l.state, 'sent')
-  merge(q.boards['1'], { ...result, leads: [{ ...connected, reply: 'Thanks' }] })
+  merge(b, { ...result, leads: [{ ...connected, reply: 'Thanks' }] })
   assert.equal(l.state, 'replied')
   assert.throws(approve)
 })
 void test('Block oversized notes, pending invitations, placeholders and missing submission', () => {
-  const { q, l, approve } = setup()
+  const { b, l, approve } = setup()
   assert.throws(() =>
     change(
-      q,
+      b,
       { jobId: '1', action: 'approve', id: l.id, revision: l.revision, text: l.text },
       false,
     ),
@@ -88,10 +111,10 @@ void test('Block oversized notes, pending invitations, placeholders and missing 
   assert.equal(l.state, 'queued')
 })
 void test('mutuals stay linked by profile through partial checks and explicit removal', () => {
-  const { q, l } = setup()
+  const { b, l } = setup()
   const person = { id: 'https://www.linkedin.com/in/mutual/', name: 'Morgan', photo: 'cached' }
   const update = (mutuals: number | null, mutualProfiles?: (typeof person)[]) =>
-    merge(q.boards['1'], { ...result, leads: [{ ...lead, mutuals, mutualProfiles }] })
+    merge(b, { ...result, leads: [{ ...lead, mutuals, mutualProfiles }] })
   update(1, [person, person, { ...person, id: lead.id }])
   update(null)
   assert.deepEqual(l.mutualProfiles, [person])
@@ -176,8 +199,8 @@ void test('Require full exact note readback including offscreen paragraphs befor
     text + ' ',
     text,
   ]) {
-    const { q, l, approve } = setup()
-    change(q, { action: 'edit', jobId: '1', id: l.id, revision: l.revision, text }, true)
+    const { b, l, approve } = setup()
+    change(b, { action: 'edit', jobId: '1', id: l.id, revision: l.revision, text }, true)
     approve()
     assert.equal(routeOutreach(l, claim).text, text)
     assert.deepEqual(routeOutreach(l, sent), { stop: true })
@@ -186,4 +209,242 @@ void test('Require full exact note readback including offscreen paragraphs befor
     assert.deepEqual(routeOutreach(l, verify), { stop: true })
     assert.equal(!!routeOutreach(l, sent).saved, observedText === text)
   }
+})
+
+// Storage, on a real migrated database.
+const jobA = '42'
+const jobB = '43'
+const other = 'https://www.linkedin.com/in/other/'
+const saved = (state: string, id = profile, more: object = {}) => ({
+  ...lead,
+  id,
+  state,
+  revision: crypto.randomUUID(),
+  ...more,
+})
+async function store(t: TestContext, boards?: object, deadline = 1) {
+  const root = mkdtempSync(join(tmpdir(), 'job-applier-outreach-'))
+  syntheticFiles(root)
+  const file = join(root, 'local/outreach/queue.json')
+  mkdirSync(join(root, 'local/outreach'), { recursive: true })
+  if (boards) writeFileSync(file, JSON.stringify({ boards, deadline }))
+  else rmSync(file)
+  const path = join(root, 'data/pikku.db')
+  const raw = await syntheticDatabase(path, root)
+  raw.exec(
+    `update job_applier_applications set data_json=json_set(data_json,'$.applied','2026-01-01','$.status','Applied')`,
+  )
+  const original = process.env.JOB_APPLIER_ROOT
+  process.env.JOB_APPLIER_ROOT = root
+  const open = () =>
+    createBunSqliteKysely<DB>({
+      filename: path,
+      plugins: [createCoercionPlugin({ map: coercionMap })],
+    })
+  const db = open()
+  t.after(async () => {
+    raw.close()
+    await db.destroy()
+    if (original === undefined) delete process.env.JOB_APPLIER_ROOT
+    else process.env.JOB_APPLIER_ROOT = original
+    rmSync(root, { recursive: true, force: true })
+  })
+  return { db, raw, file, services: { kysely: db, catalogSheets: localSheetStore(db) } }
+}
+const account = result.account
+const runs = (...running: string[]) => ({
+  getRun: async (id: string) => ({ status: running.includes(id) ? 'running' : 'failed' }) as never,
+})
+const states = async (db: Parameters<typeof queue>[0]) =>
+  Object.fromEntries(
+    Object.entries((await queue(db)).boards).map(([id, b]) => [id, b.leads.map((l) => l.state)]),
+  )
+
+void test('Every saved lead is imported once and the old file is left alone', async (t) => {
+  const kinds = ['draft', 'queued', 'sent', 'replied', 'uncertain', 'blocked', 'sending']
+  const full = {
+    mutuals: 2,
+    mutualProfiles: [{ id: other, name: 'Morgan', photo: 'data:image/png;base64,AA==' }],
+    photo: '',
+    context: 'Morgan · introduced',
+    reply: 'Thanks',
+    replyDetectedAt: 5,
+    sentAt: 4,
+    sentAtApproximate: true,
+    thread: 'https://www.linkedin.com/messaging/thread/1/',
+    invite: false,
+  }
+  const leads = kinds.map((state, i) => saved(state, `https://www.linkedin.com/in/p${i}/`, full))
+  const board = { account, checked: 3, attempt: 2, error: 'empty', leads }
+  // Boards can outlive their application, so an unknown job is kept too.
+  const { db, file } = await store(t, { [jobA]: board, '999': { leads: [saved('draft')] } })
+  const before = readFileSync(file, 'utf8')
+  await importQueue(db)
+  const { boards } = await queue(db)
+  assert.deepEqual(Object.keys(boards).sort(), [jobA, '999'])
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(boards[jobA])),
+    // The app that was sending has gone, so that message can only be uncertain.
+    {
+      ...board,
+      leads: leads.map((l) => ({ ...l, state: l.state === 'sending' ? 'uncertain' : l.state })),
+    },
+  )
+  assert.equal(readFileSync(file, 'utf8'), before)
+  // The file still says queued after the message has gone. It must never be read again.
+  await db
+    .updateTable('jobApplierOutreachLeads')
+    .set({ state: 'sent' })
+    .where('state', '=', 'queued')
+    .execute()
+  await importQueue(db)
+  assert.equal((await states(db))[jobA].includes('queued'), false)
+})
+void test('An interrupted import leaves nothing behind and then completes', async (t) => {
+  const bad = { [jobA]: { leads: [saved('draft'), saved('nonsense', other)] } }
+  const { db, file } = await store(t, bad)
+  await assert.rejects(importQueue(db))
+  for (const table of ['jobApplierOutreachBoards', 'jobApplierOutreachState'] as const)
+    assert.deepEqual(await db.selectFrom(table).selectAll().execute(), [])
+  bad[jobA].leads[1].state = 'sent'
+  writeFileSync(file, JSON.stringify({ boards: bad }))
+  await Promise.all([importQueue(db), importQueue(db)])
+  assert.deepEqual(await states(db), { [jobA]: ['draft', 'sent'] })
+})
+void test('The first mail scan after the update already sees imported people', async (t) => {
+  const contact = saved('sent', profile, { sentAt: 1 })
+  const { db } = await store(t, { [jobA]: { account, leads: [contact] } })
+  const event = {
+    messageId: '123456789abc',
+    threadId: '23456789abcd',
+    kind: 'accepted' as const,
+    person: 'Alex',
+    summary: 'Accepted',
+    receivedAt: new Date().toISOString(),
+  }
+  const batch = { id: 'x', mailbox: 'test@example.org', start: 0, end: 1, events: [event] }
+  const { events } = await attribute(db, batch as never)
+  const [found] = events as { jobId?: string; lead?: string }[]
+  assert.deepEqual([found.jobId, found.lead], [jobA, profile])
+})
+void test('Reply publishing imports first, and joins a transaction its caller holds', async (t) => {
+  const { db } = await store(t, { [jobA]: { leads: [saved('replied', profile, { reply: 'Hi' })] } })
+  await db.transaction().execute((tx) => publishReplies(tx))
+  const events = await db.selectFrom('jobApplierEvents').select('jobId').execute()
+  assert.deepEqual(events, [{ jobId: jobA }])
+})
+void test('One person cannot be approved on two applications, even past the code', async (t) => {
+  const first = saved('draft')
+  const second = saved('draft')
+  const { raw, services } = await store(t, {
+    [jobA]: { account, leads: [first] },
+    [jobB]: { account, leads: [second] },
+  })
+  let started = 0
+  const start = async () => ({ runId: 'run-' + ++started, started: true })
+  const approve = (jobId: string, l: typeof first) =>
+    outreach(
+      services,
+      { jobId, action: 'approve', id: l.id, revision: l.revision, text: l.text },
+      start,
+    )
+  const view = await approve(jobA, first)
+  assert.equal(view.leads[0].state, 'queued')
+  assert.ok(view.deadline > Date.now())
+  await assert.rejects(approve(jobB, second), /Review draft/)
+  assert.equal(started, 1)
+  const steal = (columns: string) => () =>
+    raw.exec(`update job_applier_outreach_leads set ${columns} where job_id='${jobB}'`)
+  assert.throws(steal(`state='queued', reserved_profile=profile`), /UNIQUE/)
+  assert.throws(steal(`state='sending'`), /CHECK/)
+  // Taking the approval back frees the person.
+  const { revision } = view.leads[0]
+  await outreach(services, { jobId: jobA, action: 'cancel', id: first.id, revision }, start)
+  assert.equal((await approve(jobB, second)).leads[0].state, 'queued')
+})
+void test('An approval that cannot be saved leaves nothing to send', async (t) => {
+  const l = saved('draft')
+  const { db, services } = await store(t, { [jobA]: { account, leads: [l] } })
+  const input = { jobId: jobA, action: 'approve' as const, id: l.id, revision: l.revision }
+  // The app dies after the run starts and before the approval is saved.
+  await assert.rejects(
+    outreach(services, { ...input, text: l.text }, async () => {
+      throw Error('killed')
+    }),
+    /killed/,
+  )
+  assert.deepEqual(await states(db), { [jobA]: ['draft'] })
+})
+void test('Only one run has the browser, and only its own rows are settled', async (t) => {
+  const third = 'https://www.linkedin.com/in/third/'
+  const { db, services } = await store(t, {
+    [jobA]: { account, leads: [saved('queued'), saved('sent', third, { sentAt: 1 })] },
+    [jobB]: { account, leads: [saved('queued', other)] },
+  })
+  assert.deepEqual((await dueReplyChecks(db)).jobIds, [jobA])
+  assert.equal(await approvalsSettled(db), true)
+  assert.equal(await reserveBrowser(db, 'one', runs('one')), true)
+  assert.equal(await reserveBrowser(db, 'one', runs('one')), true)
+  assert.equal(await reserveBrowser(db, 'two', runs('one')), false)
+  await assert.rejects(chooseMessages(db, 'two', runs('one')), /expired/)
+  const { messages } = await chooseMessages(db, 'one', runs('one'))
+  assert.equal(messages.length, 2)
+  // Choosing again after a crash gives the same answer.
+  assert.deepEqual((await chooseMessages(db, 'one', runs('one'))).messages, messages)
+  const checked = await checkRecipients(services, { runId: 'one', messages })
+  assert.deepEqual(checked.messages, messages)
+  await db
+    .updateTable('jobApplierOutreachLeads')
+    .set({ state: 'sending' })
+    .where('jobId', '=', jobA)
+    .where('state', '=', 'queued')
+    .execute()
+  const died = { runId: 'one', reason: 'timeout' }
+  await settleRun(db, { ...died, runId: 'two' })
+  assert.deepEqual(await states(db), { [jobA]: ['sending', 'sent'], [jobB]: ['queued'] })
+  await settleRun(db, died)
+  await settleRun(db, died)
+  assert.deepEqual(await states(db), { [jobA]: ['uncertain', 'sent'], [jobB]: ['blocked'] })
+  const events = await db
+    .selectFrom('jobApplierEvents')
+    .select(['eventKey', 'jobId'])
+    .where('eventKey', '=', 'outreach-worker:one')
+    .execute()
+  assert.deepEqual(events, [{ eventKey: 'outreach-worker:one', jobId: jobA }])
+  assert.equal(await reserveBrowser(db, 'two', runs()), true)
+})
+void test('Work named by a run that has ended is never sent by the next one', async (t) => {
+  const { db } = await store(t, {
+    [jobA]: { account, leads: [saved('queued')] },
+    [jobB]: { account, leads: [saved('queued', other)] },
+  })
+  await importQueue(db)
+  const set = (jobId: string, values: { state?: 'sending'; runId: string }) =>
+    db.updateTable('jobApplierOutreachLeads').set(values).where('jobId', '=', jobId).execute()
+  await set(jobA, { state: 'sending', runId: 'dead' })
+  await set(jobB, { runId: 'dead' })
+  assert.equal(await reserveBrowser(db, 'next', runs('next')), true)
+  assert.deepEqual((await chooseMessages(db, 'next', runs('next'))).messages, [])
+  assert.deepEqual(await states(db), { [jobA]: ['uncertain'], [jobB]: ['blocked'] })
+})
+void test('An application that was closed or never submitted blocks its approved message', async (t) => {
+  const { db, raw, services } = await store(t, { [jobA]: { account, leads: [saved('queued')] } })
+  raw.exec(
+    `update job_applier_applications set data_json=json_set(data_json,'$.status','Rejected')`,
+  )
+  await reserveBrowser(db, 'one', runs('one'))
+  const { messages } = await chooseMessages(db, 'one', runs('one'))
+  assert.equal(messages.length, 1)
+  assert.deepEqual(await checkRecipients(services, { runId: 'one', messages }), { messages: [] })
+  assert.deepEqual(await states(db), { [jobA]: ['blocked'] })
+})
+void test('Saved boards round-trip new leads in order', async (t) => {
+  const { db } = await store(t)
+  await importQueue(db)
+  const { b } = setup()
+  await saveBoard(db, jobA, b)
+  await addLead(db, jobA, 0, b.leads[0])
+  const loaded = await loadBoard(db, jobA)
+  assert.equal(loaded?.account, account)
+  assert.equal(loaded?.leads[0].revision, b.leads[0].revision)
 })

@@ -238,7 +238,7 @@
     {
       "files": [
         "**/*.test.ts",
-        "packages/functions/test/lib/fixtures/*.ts",
+        "packages/functions/test/**/fixtures/**",
         "**/*.test.tsx",
         "**/*.spec.ts",
         "**/*.spec.tsx"

@@ -50,13 +50,14 @@ void test('two roles, conflicting evidence, repeated contacts and uncertain matc
 })
 async function setup() {
   const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
-  for (const statement of readFileSync(
-    new URL('../../../../db/sqlite/0023-inbox.sql', import.meta.url),
-    'utf8',
-  )
-    .split(';')
-    .filter((p) => p.trim()))
-    await sql.raw(statement).execute(db)
+  for (const file of ['0023-inbox.sql', '0028-outreach.sql'])
+    for (const statement of readFileSync(
+      new URL('../../../../db/sqlite/' + file, import.meta.url),
+      'utf8',
+    )
+      .split(';')
+      .filter((p) => p.trim()))
+      await sql.raw(statement).execute(db)
   return db
 }
 void test('overlap, interrupted scan, expired lease, multi-person digest, replay and independent sessions', async (t) => {
@@ -146,6 +147,42 @@ void test('a failed request is reported once, by its own outcome or as a failed 
       own.map((e) => e.summary),
       [summary],
     )
+  }
+})
+void test('a failed outreach run is reported once, whether or not it could record its own failure', async (t) => {
+  const runs = {
+    listRuns: async () => [
+      {
+        id: 'run',
+        workflow: 'linkedinOutreach',
+        status: 'failed',
+        input: {},
+        updatedAt: new Date(now),
+        createdAt: new Date(now),
+        wire: {},
+      },
+    ],
+  } as unknown as Parameters<typeof collectOutcomes>[1]
+  for (const [recorded, expected] of [
+    ['run', 'outreach-worker:run'],
+    ['another', 'workflow:run:failed'],
+  ]) {
+    const db = await setup()
+    t.after(() => db.destroy())
+    await db
+      .insertInto('jobApplierEvents')
+      .values({
+        eventKey: 'outreach-worker:' + recorded,
+        jobId: null,
+        kind: 'outreachFailure',
+        summary: 'outreach · blocked',
+        occurredAt: now,
+      })
+      .execute()
+    for (const later of [0, 1000]) await collectOutcomes(db, runs, now + later)
+    const keys = await db.selectFrom('jobApplierEvents').select('eventKey').execute()
+    const about = keys.map((k) => k.eventKey).filter((k) => /(^|:)run(:|$)/.test(k))
+    assert.deepEqual(about, [expected])
   }
 })
 void test('an interview updates only the matched application and preserves its other fields', async (t) => {

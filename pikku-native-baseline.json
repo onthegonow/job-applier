@@ -10,7 +10,6 @@
   "packages/functions/src/job-applier/inbox.ts": 8,
   "packages/functions/src/job-applier/letters.ts": 2,
   "packages/functions/src/job-applier/outline.ts": 1,
-  "packages/functions/src/job-applier/outreach.ts": 1,
   "packages/functions/src/job-applier/requirements.ts": 2,
   "packages/functions/src/job-applier/scout.ts": 3,
   "packages/functions/src/job-applier/storage.ts": 2,

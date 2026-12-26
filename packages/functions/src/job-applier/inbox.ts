@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Store } from './codex-queue.js'
 import { jobApplierPaths, readJson, digest, applicationFolder } from './storage.js'
-import { queue } from './outreach.js'
+import { queue, type Queue } from './outreach.js'
+import { failureKey } from './outreach-run.js'
 import { interviewing, statusFromMail } from './application-status.js'
 import { JobState } from './tracker.schemas.js'
 import type { MailEvent, InboxBatch, AttributedBatch, FeedInput } from './inbox.schemas.js'
@@ -136,7 +137,7 @@ export function match(
 }
 export async function attribute(db: Store, b: z.infer<typeof InboxBatch>) {
   if (!b.events.length || b.error) return b
-  const boards = queue().boards
+  const { boards } = await queue(db)
   const rows = await db
     .selectFrom('jobApplierJobs as j')
     .innerJoin('jobApplierCompanies as c', 'j.companyId', 'c.companyId')
@@ -355,7 +356,8 @@ export async function commitMail(db: Store, b: z.infer<typeof AttributedBatch>) 
   })
 }
 // Reconcile the persisted monitor snapshot too, in case the worker stopped after saving it.
-export async function publishReplies(db: Store, boards = queue().boards) {
+export async function publishReplies(db: Store, saved?: Queue['boards']) {
+  const boards = saved ?? (await queue(db)).boards
   for (const [jobId, board] of Object.entries(boards)) {
     for (const lead of board.leads) {
       if (lead.state !== 'replied' || !lead.reply?.trim()) continue
@@ -463,8 +465,9 @@ export async function collectOutcomes(
 ) {
   const marker = ':workflow-checkpoint'
   // Workflows that record their own outcome before they fail, and how that event's key begins.
-  const ownOutcome: Record<string, (input: Record<string, unknown>) => string> = {
+  const ownOutcome: Record<string, (input: Record<string, unknown>, runId: string) => string> = {
     dispatchCodex: ({ requestId }) => 'codex:' + String(requestId) + ':',
+    linkedinOutreach: (_input, runId) => failureKey(runId),
   }
   const previous = await db
     .selectFrom(subs)
@@ -477,7 +480,7 @@ export async function collectOutcomes(
     for (const r of page) {
       const occurredAt = new Date(r.updatedAt).getTime()
       if (occurredAt < since || !['completed', 'failed', 'cancelled'].includes(r.status)) continue
-      const own = ownOutcome[r.workflow]?.(r.input ?? {})
+      const own = ownOutcome[r.workflow]?.(r.input ?? {}, r.id)
       const quiet = ['reviewApplicationInbox', 'linkedinOutreach', 'reconcileApplications']
       if (r.status === 'completed' && (own || quiet.includes(r.workflow))) continue
       const recorded =

@@ -36,8 +36,7 @@ export const discoverOpportunities = pikkuWorkflowFunc({
         },
       )
     }
-    // Last, because one failed employer lookup fails this step and the run. The
-    // proposal above reads only the archive, so it does not need to wait for it.
+    // Last, because the proposal above reads only the archive and need not wait for it.
     await workflow.do(
       'Link archived jobs to companies',
       'reconcileApplications',
