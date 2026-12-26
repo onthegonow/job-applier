@@ -13,6 +13,7 @@ await $`bun run build`
 // Pikku scans for a bundle and can pick the previous root-dist as its input.
 await $`rm -rf ${resolve('.deploy/standalone/root-dist')}`
 await $`bunx --bun pikku deploy plan -p standalone`
-await $`bunx --bun pikku deploy apply -p standalone --runtime bun`
+await $`bun scripts/hide-build-paths.mjs`
+await $`bunx --bun pikku deploy apply -p standalone --runtime bun --from-plan`
 await $`bunx tauri build --bundles app`.cwd('apps/app')
 console.log(resolve('apps/app/src-tauri/target/release/bundle/macos/Job Applier.app'))
