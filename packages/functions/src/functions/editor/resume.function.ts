@@ -10,7 +10,7 @@ import {
   SaveResumeInput,
 } from '../../job-applier/resume.schemas.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
-import { branches, comparison, resume } from '../../job-applier/drafts.js'
+import { branches, comparison, enterpriseAvailable, resume } from '../../job-applier/drafts.js'
 
 export const getComparison = pikkuSessionlessFunc({
   description: 'Load the saved comparison layout.',
@@ -20,6 +20,7 @@ export const getComparison = pikkuSessionlessFunc({
   output: ComparisonData,
   func: async (_, { jobId }) => ({
     ...comparison(undefined, undefined, jobId),
+    enterprise: enterpriseAvailable(jobApplierPaths().root, jobId),
     branches: branches(jobApplierPaths().root, jobId),
   }),
 })
@@ -43,9 +44,21 @@ export const saveResume = pikkuSessionlessFunc({
   auth: false,
   input: SaveResumeInput,
   output: ResumeData,
-  func: async ({ catalogSheets, kysely }, { region, changes, jobId }) => {
+  func: async (
+    { catalogSheets, kysely },
+    { region, changes, jobId, decision, decisions, expectedVersion },
+  ) => {
     const saved = await editApplication(kysely, jobId, () =>
-      resume(region, changes, undefined, jobId),
+      resume(
+        region,
+        changes,
+        undefined,
+        jobId,
+        decision?.version ?? expectedVersion,
+        undefined,
+        decision,
+        decisions,
+      ),
     )
     if (!saved.conflicts.length) await catalogSheets.requestSync()
     return saved

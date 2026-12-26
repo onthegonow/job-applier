@@ -21,13 +21,17 @@ export function AppShell() {
   const home = path === '/app' || path === '/app/'
   const stats = useRouterState({ select: (s) => s.location.search.tab === 'stats' })
   const workflow = !home && path !== '/app/workflows'
-  const current = job?.archived ? job : undefined
+  const current = job?.downloaded ? job : undefined
   return (
     <PendingEdits>
       <CompanyProvider>
         <div className="flex h-dvh flex-col bg-muted/40">
           <header className="relative shrink-0 border-b bg-background">
             <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
+              <span className="hidden items-center gap-2 font-heading text-base font-semibold 2xl:flex">
+                <BriefcaseBusiness className="size-4" />
+                {m.app__name()}
+              </span>
               <div className="flex items-center gap-1">
                 {(
                   [
@@ -55,10 +59,6 @@ export function AppShell() {
                   )
                 })}
               </div>
-              <span className="hidden items-center gap-2 font-heading text-base font-semibold 2xl:flex">
-                <BriefcaseBusiness className="size-4" />
-                {m.app__name()}
-              </span>
               {workflow && current && <CompanyLink jobId={current.id} />}
               {workflow && query.data && (
                 <NativeSelect
@@ -82,7 +82,7 @@ export function AppShell() {
                 >
                   <NativeSelectOption value="main">{m.job__masters()}</NativeSelectOption>
                   {jobs
-                    .filter((j) => j.archived && (!j.hiddenFromTracker || j.id === current?.id))
+                    .filter((j) => j.downloaded && (!j.hiddenFromTracker || j.id === current?.id))
                     .map((j) => (
                       <NativeSelectOption key={j.id} value={j.id}>
                         {current?.id === j.id ? j.title : jobName(j)}
@@ -91,7 +91,7 @@ export function AppShell() {
                 </NativeSelect>
               )}
               <div className="ms-auto flex flex-wrap items-center gap-2">
-                <ActivityTray data={query.data} current={current} intro={path === '/app/forms'} />
+                <ActivityTray data={query.data} current={current} />
                 {workflow && current && (
                   <span className="hidden text-sm font-medium text-muted-foreground sm:block">
                     {m.flow__done({ done: current.done, total: current.total })}

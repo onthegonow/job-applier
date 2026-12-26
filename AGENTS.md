@@ -1,3 +1,5 @@
+On install or first launch, run `bun run lead status` in the repository. If unbound, ask “Which agent thread should be designated as the Job Applier Lead?” Follow INBOX-WORKFLOW.md to attach and verify the heartbeat or repair stale delivery.
+
 # Frontend rules
 
 **Use shared shadcn/ui components for every control. Never hand-roll widgets.**

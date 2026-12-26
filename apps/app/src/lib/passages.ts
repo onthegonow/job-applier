@@ -136,3 +136,50 @@ function highlight(root: HTMLElement, ranges: Range[], reveal: boolean) {
     if (selection?.rangeCount && selection.getRangeAt(0) === ranges[0]) selection.removeAllRanges()
   }
 }
+
+// CSS highlights leave the editable DOM and caret untouched.
+export function markPrompts(doc: Document) {
+  const win = doc.defaultView
+  if (!win?.CSS.highlights || !win.Highlight) return
+  const ranges: Range[] = []
+  for (const field of doc.querySelectorAll('[data-field]')) {
+    const walker = doc.createTreeWalker(field, NodeFilter.SHOW_TEXT)
+    const nodes: Text[] = []
+    let text = ''
+    while (walker.nextNode()) {
+      const node = walker.currentNode as Text
+      if (node.parentElement?.closest('del')) continue
+      text += node.data
+      nodes.push(node)
+    }
+    for (const match of text.matchAll(/\[\[[\s\S]*?(?:\]\]|$)|\]\]/g)) {
+      const range = doc.createRange()
+      let start = match.index,
+        end = start + match[0].length
+      for (const node of nodes) {
+        if (start >= 0 && start < node.length) range.setStart(node, start)
+        if (end <= node.length) {
+          range.setEnd(node, end)
+          break
+        }
+        start -= node.length
+        end -= node.length
+      }
+      ranges.push(range)
+    }
+  }
+  if (!doc.getElementById('resume-prompts')) {
+    const style = doc.createElement('style')
+    style.id = 'resume-prompts'
+    const colors = getComputedStyle(document.documentElement)
+    style.textContent =
+      '::highlight(resume-prompts){background-color:' +
+      colors.getPropertyValue('--color-score-fair') +
+      ';color:' +
+      colors.getPropertyValue('--color-score-ink') +
+      '}'
+    doc.head.append(style)
+  }
+  win.CSS.highlights.set('resume-prompts', new win.Highlight(...ranges))
+  return ranges.length
+}

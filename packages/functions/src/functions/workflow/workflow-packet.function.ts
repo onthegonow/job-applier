@@ -1,4 +1,4 @@
-import { NotFoundError } from '#pikku/error'
+import { NotFoundError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { readPreparedResume } from '../../job-applier/applications.js'
 import { ResumeCheckpoint, WorkflowRunInput } from './workflow.schemas.js'
@@ -7,9 +7,9 @@ export const viewPreparedResume = pikkuSessionlessFunc({
   description: 'Open the exact prepared résumé linked to a local application workflow.',
   readonly: true,
   input: WorkflowRunInput,
-  errors: [NotFoundError],
+  errors: [NotFoundError, ServiceUnavailableError],
   func: async ({ workflowService }, { runId }) => {
-    if (!workflowService) throw new Error('Workflow storage unavailable.')
+    if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
     const run = await workflowService.getRun(runId)
     if (run?.workflow !== 'reviewApplication') throw new NotFoundError('Application run not found.')
     const history = await workflowService.getRunHistory(runId)

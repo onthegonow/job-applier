@@ -254,33 +254,54 @@ export function documentStem(name?: string): string {
   )
 }
 
-// Compiled desktop builds cannot resolve PDFKit's data files or the native
-// canvas module inside Bun's virtual filesystem. A local installation can
-// point to its existing Bun runtime to render with the workspace dependencies.
-export function desktopLetter(draft: import('./pdf.js').PrintableLetter, preview: boolean) {
-  const bun = process.env.JOB_APPLIER_RENDER_BUN
+// The packaged renderer needs real files for font data, PDF.js and Playwright.
+// Run the shipped worker with the executable's own Bun runtime.
+export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
+  const packaged = join(dirname(process.execPath), 'pdf-renderer', 'worker.mjs')
+  const bundled = existsSync(packaged)
+  const bun = bundled ? process.execPath : process.env.JOB_APPLIER_RENDER_BUN
   if (!bun) return undefined
-  const renderer = join(
-    jobApplierPaths().root,
-    'packages/functions/src/job-applier/letter-renderer.ts',
-  )
+  const renderer = bundled
+    ? packaged
+    : join(jobApplierPaths().root, 'packages/functions/src/job-applier/pdf-renderer.ts')
   return new Promise<Buffer>((resolve, reject) => {
     const child = execFile(
       bun,
-      [renderer],
+      ['--no-install', '--no-env-file', renderer],
       {
+        cwd: dirname(renderer),
         encoding: 'buffer',
-        env: { HOME: process.env.HOME, PATH: process.env.PATH },
-        timeout: 15_000,
+        env: {
+          HOME: process.env.HOME,
+          PATH: process.env.PATH,
+          PRINT_CHROMIUM: chromiumOverride(),
+          PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
+          ...(bundled && { BUN_BE_BUN: '1' }),
+        },
+        timeout: 45_000,
         maxBuffer: 16 * 1024 * 1024,
       },
-      (error, output) => {
-        if (error) reject(new Error('The local PDF renderer could not render this letter.'))
-        else resolve(output)
+      (error, output, stderr) => {
+        if (error) {
+          const message = stderr
+            .toString()
+            .match(/(?:Tailored résumé (?:overflows|exceeds)|This exceeds one page)[^\n]*/)?.[0]
+          reject(
+            new Error(
+              message ??
+                'The PDF renderer failed. Check the renderer installation and Chromium path.',
+            ),
+          )
+        } else if (
+          output.subarray(0, 4).toString('latin1') !==
+          ('preview' in request && request.preview ? '\x89PNG' : '%PDF')
+        ) {
+          reject(new Error('The PDF renderer returned an invalid document.'))
+        } else resolve(output)
       },
     )
     child.stdin?.on('error', reject)
-    child.stdin?.end(JSON.stringify({ draft, preview }))
+    child.stdin?.end(JSON.stringify(request))
   })
 }
 
@@ -317,11 +338,19 @@ export async function focusApplicationTab(target: string) {
   }
 }
 
+export function localIntakeUrl(path: string) {
+  const origin = new URL(process.env.FRONTEND_URL || 'http://127.0.0.1:7104')
+  if (origin.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(origin.hostname))
+    throw new Error('Listing downloads require the local desktop app.')
+  return origin.origin + (process.env.PIKKU_DATABASE_FILE ? path.slice(4) : path)
+}
+
 // A cancelled or timed-out turn may already have killed the stdio connection.
 // Cleanup must never replay a browser action or mask its original result.
 export async function archiveCodexThread(root: string, threadId: string) {
   const { binary, options } = codexCommand(root)
   for (const delay of [0, 400, 1200]) {
+    // pikku-allow-timer: Wait briefly for the local thread lock before the next archive attempt.
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
     try {
       await promisify(execFile)(binary, ['archive', threadId], { ...options, timeout: 5000 })
@@ -332,3 +361,10 @@ export async function archiveCodexThread(root: string, threadId: string) {
   }
   process.emitWarning('Job Applier could not archive its background thread ' + threadId)
 }
+
+// CLI host settings stay at the local adapter boundary.
+export const leadHost = () => ({
+  args: process.argv.slice(2),
+  thread: process.env.CODEX_THREAD_ID,
+  api: process.env.JOB_APPLIER_API ?? 'http://127.0.0.1:7104/api',
+})

@@ -1,4 +1,4 @@
-import { editorSnapshot, renderDraft, hasEditor } from './drafts.js'
+import { parentSnapshot, renderDraft, hasEditor } from './drafts.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { load } from 'cheerio'
@@ -6,7 +6,7 @@ import { assembleResume } from './resumes.js'
 import {
   archiveLetterPdf,
   pathExists,
-  desktopLetter,
+  desktopPdf,
   readPrivate,
   realPath,
   applicationFolder,
@@ -114,7 +114,7 @@ export function letterInputs(
   if (!linkedin || !release.html.includes(linkedin))
     throw new Error('LinkedIn profile and résumé do not match.')
   const key = region === 'EU' ? 'eu' : 'us'
-  const main = useMain && hasEditor(key, paths.root) ? editorSnapshot(key, paths.root) : null
+  const main = useMain && hasEditor(key, paths.root) ? parentSnapshot(key, paths.root, id) : null
   const cv = load(main ? renderDraft(main.template, main.fields) : release.html)
   const name = text(cv, 'h1')
   const email = cv('a[href^="mailto:"]').first().attr('href')?.slice(7)
@@ -379,7 +379,7 @@ export async function letters(
 }
 
 async function render(current: LetterDraft, preview: boolean) {
-  const local = desktopLetter(current, preview)
+  const local = desktopPdf({ draft: current, preview })
   if (local) return local
   const { renderLetterPdf, previewLetterPdf } = await import('./pdf.js')
   const pdf = await renderLetterPdf(current)

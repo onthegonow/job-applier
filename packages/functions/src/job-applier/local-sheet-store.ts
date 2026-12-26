@@ -325,8 +325,7 @@ export function localSheetStore(
       .where('id', '=', syncId)
       .where('leaseUntil', '<=', now)
       .returning('queuedRevision')
-      .executeTakeFirst()
-    if (!result) throw new ConflictError('Application catalog sync is already running.')
+      .executeTakeFirstOrThrow(()=>new ConflictError('Application catalog sync is already running.'))
     return { lease, requested: result.queuedRevision }
   }
 

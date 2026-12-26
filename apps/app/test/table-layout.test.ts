@@ -23,7 +23,7 @@ function grid(raw: string | null = null) {
   }))
   return table
 }
-test('column layouts tolerate corrupt preferences, missing columns and new columns', () => {
+void test('column layouts tolerate corrupt preferences, missing columns and new columns', () => {
   assert.deepEqual(readLayout('bad', ids), readLayout(null, ids))
   const table = grid(
     JSON.stringify({
@@ -40,7 +40,7 @@ test('column layouts tolerate corrupt preferences, missing columns and new colum
   assert.equal(clampWidth(table.getColumn('a')!, 22), 48)
   assert.equal(clampWidth(table.getColumn('a')!, 1000), 800)
 })
-test('moving and pinning preserve header and cell alignment through hiding, reload and reset', () => {
+void test('moving and pinning preserve header and cell alignment through hiding, reload and reset', () => {
   const table = grid()
   table.getColumn('c')!.toggleVisibility(false)
   moveColumn(table, 'a', 'd')

@@ -1,3 +1,6 @@
+import { ensureResumeReady } from './drafts.js'
+import { preliminaryScore } from './preliminary.js'
+import type { ScoringProfile } from './scout.js'
 import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
 import { enqueue, stopRun } from './codex-queue.js'
@@ -162,7 +165,7 @@ export async function importJobs(db: DBConnection, paths = jobApplierPaths()) {
       location: cells[7] ?? '',
       score: cells[2] && Number.isFinite(score) ? score : null,
       region: job ? defaultRegion(job) : '',
-      archived: Boolean(job?.versions.length),
+      downloaded: Boolean(job?.versions.length),
     })
   }
   return indexRecords(db, jobs, paths)
@@ -184,8 +187,8 @@ export async function readTracker(
       .execute(),
     db
       .selectFrom('jobApplierCodexRuns')
-      .select(['jobId', 'threadId'])
-      .where('threadId', 'is not', null)
+      .select(['jobId', 'threadId', 'kind', 'state'])
+      .where((eb) => eb.or([eb('threadId', 'is not', null), eb('kind', '=', 'download')]))
       .orderBy('updatedAt', 'asc')
       .execute(),
   ])
@@ -196,14 +199,27 @@ export async function readTracker(
     paths,
     Object.fromEntries(records.map((j) => [j.jobId, j])),
   )
-  const latestThread = new Map(threads.map((t) => [t.jobId, t.threadId]))
+  const latestThread = new Map<string, string>()
+  const downloads = new Map<string, Row['downloadState']>()
+  for (const thread of threads) {
+    if (thread.threadId && !latestThread.has(thread.jobId))
+      latestThread.set(thread.jobId, thread.threadId)
+    if (thread.kind === 'download' && thread.state !== 'cancelled') {
+      const s = String(thread.state)
+      downloads.set(
+        thread.jobId,
+        s === 'queued' || s === 'running' || s === 'blocked' ? s : undefined,
+      )
+    }
+  }
+  const profile = readJson<ScoringProfile | null>(join(paths.local, 'profile.json'), null)
   const jobs: Row[] = records.map((record) => {
     const {
       jobId: id,
       company,
       companyId,
       title,
-      score,
+      score: reviewedScore,
       location,
       listingUrl: url,
       source,
@@ -213,6 +229,8 @@ export async function readTracker(
     } = record
     const state = JobState.parse(JSON.parse(record.dataJson))
     const details: Record<string, string> = JSON.parse(record.detailsJson)
+    const score =
+      reviewedScore ?? preliminaryScore({ title, company, location, details }, profile ?? undefined)
     const cells = [
       title,
       company,
@@ -270,6 +288,7 @@ export async function readTracker(
       companyId,
       title,
       score,
+      preliminary: reviewedScore === null && score !== null,
       location,
       url,
       source,
@@ -278,7 +297,8 @@ export async function readTracker(
       version,
       cells,
       region: record.region === 'US' ? 'US' : record.region === 'EU' ? 'EU' : '',
-      archived: !!record.archived,
+      downloaded: !!record.archived,
+      downloadState: record.archived ? undefined : downloads.get(id),
       application: validLink(target.application) || validLink(fields[0]?.formUrl),
       cover,
       letterPdf:
@@ -345,13 +365,12 @@ export async function archiveTrackerJobs(
         .selectFrom('jobApplierApplications')
         .select(['dataJson', 'version'])
         .where('jobId', '=', jobId)
-        .executeTakeFirst()
-      if (!row) throw new ConflictError('Job not found. Refresh the tracker.')
+        .executeTakeFirstOrThrow(()=>new ConflictError('Job not found. Refresh the tracker.'))
       const state = JobState.parse(JSON.parse(row.dataJson))
       if (!!state.hiddenFromTracker === hidden) continue
       if (version !== row.version)
         throw new ConflictError('The tracker changed. Refresh and retry.')
-      const written = await tx
+      await tx
         .updateTable('jobApplierApplications')
         .set({
           version: version + 1,
@@ -360,8 +379,7 @@ export async function archiveTrackerJobs(
         .where('jobId', '=', jobId)
         .where('version', '=', version)
         .returning('jobId')
-        .executeTakeFirst()
-      if (!written) throw new ConflictError('A newer tracker change was saved.')
+        .executeTakeFirstOrThrow(()=>new ConflictError('A newer tracker change was saved.'))
       changed++
     }
     return { changed }
@@ -412,6 +430,13 @@ async function commitTracker(
   const submitting =
     !isSubmitted(current) &&
     (!!change.confirmSubmission || next.status === 'Applied' || !!next.applied)
+  if (
+    submitting ||
+    change.request === 'fill' ||
+    change.verification ||
+    (!current.completed.includes('resume') && next.completed.includes('resume'))
+  )
+    ensureResumeReady(paths.root, current.id, current.region)
   if (submitting) {
     if (
       change.request ||
@@ -528,6 +553,17 @@ async function commitTracker(
     })
     next.lastAction = ''
   }
+  const download =
+    !current.selected &&
+    next.selected &&
+    !current.downloaded &&
+    !current.hiddenFromTracker &&
+    !change.request &&
+    !submitting &&
+    !isSubmitted(current) &&
+    current.source === 'LinkedIn'
+      ? { jobId: current.id, requestId: randomUUID() }
+      : undefined
   const snapshot = submitting ? await snapshotSubmission(store, current, paths) : undefined
 
   const version = change.version + 1,
@@ -535,18 +571,17 @@ async function commitTracker(
   const row = { ...current, ...next, version, ...completion(next.completed, current.cover) }
   const completing = !current.completed.includes('resume') && next.completed.includes('resume')
   const evidence =
-    completing && current.archived
+    completing && current.downloaded
       ? await resumeEvidence(store, paths, current.id, version, change.resumeCriteria)
       : []
   const ticket = await db.transaction().execute(async (tx) => {
-    const written = await tx
+    await tx
       .updateTable('jobApplierApplications')
       .set({ version, dataJson })
       .where('jobId', '=', current.id)
       .where('version', '=', change.version)
       .returning('version')
-      .executeTakeFirst()
-    if (!written) throw new ConflictError('A newer tracker change was saved.')
+      .executeTakeFirstOrThrow(()=>new ConflictError('A newer tracker change was saved.'))
     if (snapshot) {
       await tx
         .insertInto('jobApplierSubmissions')
@@ -564,6 +599,16 @@ async function commitTracker(
         .where('state', 'in', ['running', 'queued', 'blocked'])
         .execute()
     }
+    if (current.selected && !next.selected) {
+      await tx
+        .updateTable('jobApplierCodexRuns')
+        .set({ state: 'cancelled', updatedAt: Date.now() })
+        .where('jobId', '=', current.id)
+        .where('kind', '=', 'download')
+        .where('state', 'in', ['queued', 'running', 'blocked'])
+        .execute()
+    }
+    if (download) await enqueue(tx, { ...download, kind: 'download' })
     await saveResumeEvidence(tx, evidence)
     if (change.finish && !fromWorker) await stopRun(tx, change.finish.token)
     if (change.request) {
@@ -576,7 +621,7 @@ async function commitTracker(
   })
   const action = change.request
     ? { jobId: current.id, requestId: next.requests.at(-1)!.token }
-    : undefined
+    : download
   const letterChecked = !current.completed.includes('letter') && next.completed.includes('letter')
   return { ...row, ticket, action, letterChecked }
 }
@@ -590,6 +635,7 @@ export async function browserWork(
   const request = job?.requests.find((r) => r.token === input.token)
   if (!job || !request) throw new ConflictError('Browser request is no longer pending.')
   if (request.kind !== 'lead' && isSubmitted(job)) throw new ConflictError('Application submitted.')
+  if (request.kind === 'fill') ensureResumeReady(paths.root, job.id, job.region)
   const answers =
     request.kind === 'fill' && request.formId
       ? verifiedAnswers(

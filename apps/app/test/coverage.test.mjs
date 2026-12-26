@@ -11,7 +11,7 @@ const squads = 'Have owned product delivery across multiple squads or product ar
 const evidence =
   'I directly managed and coached two product managers while leading three products across two engineering teams.'
 
-test('qualification lists are distinct from duties, perks and preferred criteria', () => {
+void test('qualification lists are distinct from duties, perks and preferred criteria', () => {
   const result = extract([
     heading('Responsibilities'),
     bullet('Ship software.'),
@@ -34,7 +34,7 @@ test('qualification lists are distinct from duties, perks and preferred criteria
     ],
   )
 })
-test('line break headings and nested emphasis preserve the original source nodes', () => {
+void test('line break headings and nested emphasis preserve the original source nodes', () => {
   const text = (data) => ({ nodeType: 3, data })
   const tag = (tagName, ...childNodes) => ({ nodeType: 1, tagName, childNodes })
   const article = tag(
@@ -63,7 +63,7 @@ test('line break headings and nested emphasis preserve the original source nodes
   assert.equal(rows.at(-1).nodes.length, 3)
   assert.deepEqual(extract([heading('The role'), bullet('Do great work')]), [])
 })
-test('one sentence can support two requirements, and offsets survive Unicode', () => {
+void test('one sentence can support two requirements, and offsets survive Unicode', () => {
   const letter = 'Dear team,\n\n🌱 Background. ' + evidence + ' I grew revenue.'
   for (const r of analyze([bullet(managed), bullet(squads)], letter)) {
     assert.equal(r.status, 'covered')
@@ -73,7 +73,7 @@ test('one sentence can support two requirements, and offsets survive Unicode', (
   }
   assert.equal(match(managed, letter.replace(evidence, '')).status, 'missing')
 })
-test('no full credit for a smaller team, an aspiration, a denial or copied requirements', () => {
+void test('no full credit for a smaller team, an aspiration, a denial or copied requirements', () => {
   for (const text of [
     'I directly managed one product manager.',
     'I managed five product managers.',
@@ -87,13 +87,13 @@ test('no full credit for a smaller team, an aspiration, a denial or copied requi
   }
   assert.equal(match(managed, 'I directly managed 3 PMs.').status, 'covered')
 })
-test('AI product work is distinct from using AI for product work', () => {
+void test('AI product work is distinct from using AI for product work', () => {
   const req = 'Are genuinely AI-forward and actively use AI in your work.'
   const sentence = 'I wrote requirements and worked on AI agents with engineers.'
   assert.equal(match(req, sentence).status, 'partial')
   assert.equal(match(req, sentence + ' I used AI to prototype a new workflow.').status, 'covered')
 })
-test('experience and credentials cannot be inferred from unrelated numbers', () => {
+void test('experience and credentials cannot be inferred from unrelated numbers', () => {
   const req = '8+ years of product management experience'
   assert.equal(match(req, 'I have 9 years of product management experience.').status, 'covered')
   assert.notEqual(
@@ -106,7 +106,7 @@ test('experience and credentials cannot be inferred from unrelated numbers', () 
     'missing',
   )
 })
-test('alternative headings and optional bullet', () => {
+void test('alternative headings and optional bullet', () => {
   const result = extract([
     heading('What We Need To See'),
     bullet('Write code.'),

@@ -1,4 +1,3 @@
-import type { CSSProperties } from 'react'
 import { useMemo, useState } from 'react'
 import {
   BriefcaseBusiness,
@@ -117,12 +116,8 @@ function PayBands({ bands }: Pick<Summary, 'bands'>) {
                       >
                         <div
                           className="absolute inset-y-0 rounded-full bg-chart-1 stats-range"
-                          style={
-                            {
-                              '--start': (b.low / max) * 100 + '%',
-                              '--share': ((b.high - b.low) / max) * 100 + '%',
-                            } as CSSProperties
-                          }
+                          data-start={(b.low / max) * 100}
+                          data-share={((b.high - b.low) / max) * 100}
                         />
                       </div>
                       <div className="text-end">
@@ -157,11 +152,7 @@ function Workplace({ mix, total }: Pick<Summary, 'mix' | 'total'>) {
           {mix
             .filter((item) => item.count)
             .map(({ key, count }) => (
-              <div
-                key={key}
-                className={cn('stats-segment', tones[key])}
-                style={{ '--share': count } as CSSProperties}
-              />
+              <div key={key} className={cn('stats-segment', tones[key])} data-share={count} />
             ))}
         </div>
         <ul className="mt-4 divide-y text-sm">
@@ -201,7 +192,7 @@ function Activity({ weeks }: Pick<Summary, 'weeks'>) {
                   <span className="font-semibold">{w.count}</span>
                   <div
                     className="w-3/5 max-w-12 rounded-t-md bg-chart-5 stats-height"
-                    style={{ '--share': (w.count / peak) * 75 + '%' } as CSSProperties}
+                    data-share={(w.count / peak) * 75}
                   />
                 </div>
                 <div className="text-muted-foreground">{weekLabel(w.start)}</div>
@@ -238,7 +229,7 @@ function Locations({ markets, total }: Pick<Summary, 'markets' | 'total'>) {
               <div className="h-2 flex-1 rounded-full bg-muted">
                 <div
                   className="h-full rounded-full bg-chart-1 stats-range"
-                  style={{ '--share': (count / total) * 100 + '%' } as CSSProperties}
+                  data-share={(count / total) * 100}
                 />
               </div>
               <span className="w-6 text-end font-semibold">{count}</span>

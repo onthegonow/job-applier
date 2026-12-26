@@ -5,6 +5,9 @@ export function createEditHistory() {
   const undo: Step[] = []
   const redo: Step[] = []
   return {
+    peek(forward: boolean) {
+      return (forward ? redo : undo).at(-1)
+    },
     record(key: string, old: string, next: string) {
       if (old === next) return
       undo.push({ key, old, next })

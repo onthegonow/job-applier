@@ -68,7 +68,7 @@ async function linkJob(tx: Db, row: ImportedJob, paths = jobApplierPaths()) {
   const job = {
     captureHash: row.captureHash,
     region: row.region,
-    archived: Number(row.archived),
+    archived: Number(row.downloaded),
     score: row.score,
     detailsJson: JSON.stringify({
       direct: cells[4],

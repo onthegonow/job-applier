@@ -20,7 +20,7 @@ function job(
   })
 }
 
-test('role groups recognize punctuation, AI and founding variants while keeping executives separate', () => {
+void test('role groups recognize punctuation, AI and founding variants while keeping executives separate', () => {
   assert.equal(roleOf('Senior, AI Product Manager'), 'senior')
   assert.equal(roleOf('Sr. PM, Discovery'), 'senior')
   assert.equal(roleOf('Founding Product Manager'), 'pm')
@@ -30,7 +30,7 @@ test('role groups recognize punctuation, AI and founding variants while keeping 
   assert.equal(roleOf('VP of Product'), 'other')
 })
 
-test('salary medians compare matching roles, markets, units and compensation types', () => {
+void test('salary medians compare matching roles, markets, units and compensation types', () => {
   const results = summarize([
     job({ location: 'Sunnyvale', compensation: 'USD 315k–350k' }),
     job({ location: 'Berkeley', compensation: '$250,000 - $350,000' }),
@@ -61,7 +61,7 @@ test('salary medians compare matching roles, markets, units and compensation typ
   assert.equal(results.bands.find((b) => b.currency === 'EUR')?.low, 140000)
 })
 
-test('levels are separate pay bands, never extra jobs', () => {
+void test('levels are separate pay bands, never extra jobs', () => {
   const stats = summarize([job({ compensation: 'USD 157.5k–312k L4 / 195k–377k L5' }), job()])
   assert.equal(stats.total, 2)
   assert.equal(stats.paid, 1)
@@ -84,7 +84,7 @@ test('levels are separate pay bands, never extra jobs', () => {
   }
 })
 
-test('weekly estimates use captured age, Monday boundaries and a six-week window', () => {
+void test('weekly estimates use captured age, Monday boundaries and a six-week window', () => {
   const stats = summarize(
     [
       job({ ageAtCapture: '21 hours' }),
@@ -104,7 +104,7 @@ test('weekly estimates use captured age, Monday boundaries and a six-week window
   )
 })
 
-test('response counts exclude unsent jobs and pending responses, and count each outcome once', () => {
+void test('response counts exclude unsent jobs and pending responses, and count each outcome once', () => {
   const stats = summarize([
     job({}, { 21: 'Interested' }),
     job({ status: 'New' }),
@@ -117,7 +117,7 @@ test('response counts exclude unsent jobs and pending responses, and count each 
   assert.equal(stats.replies, 3)
   assert.equal(summarize([]).applied, 0)
 })
-test('remote, mixed and undisclosed policies have different denominators from applications', () => {
+void test('remote, mixed and undisclosed policies have different denominators from applications', () => {
   const mix = summarize(
     ['Remote', 'Hybrid', 'On-site', 'Four office days', 'Unspecified', 'Fully remote'].map(
       (value) => job({}, { 8: value }),

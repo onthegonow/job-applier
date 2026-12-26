@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createEditHistory, historyShortcut } from '../src/lib/edit-history'
 
-test('undo and redo operate on the edited field and protect external changes', () => {
+void test('undo and redo operate on the edited field and protect external changes', () => {
   const history = createEditHistory()
   history.record('title', 'Head', 'Director')
   history.record('summary', 'PM', 'AI PM')
@@ -28,7 +28,7 @@ test('undo and redo operate on the edited field and protect external changes', (
   )
 })
 
-test('letter history supports clearing text, branching and resetting on regeneration', () => {
+void test('letter history supports clearing text, branching and resetting on regeneration', () => {
   const history = createEditHistory()
   history.record('letter', 'One\nTwo', '')
   assert.equal(history.revert(false, () => '')?.value, 'One\nTwo')
@@ -44,7 +44,7 @@ test('letter history supports clearing text, branching and resetting on regenera
   )
 })
 
-test('editor shortcuts support Mac and Control keyboards and skip composition', () => {
+void test('editor shortcuts support Mac and Control keyboards and skip composition', () => {
   const actions: boolean[] = []
   let prevented = 0
   for (const event of [

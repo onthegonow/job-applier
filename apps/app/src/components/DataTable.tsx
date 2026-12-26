@@ -62,8 +62,10 @@ export function DataTable<T>({
   selection,
   groupBy,
   firstGroup,
+  priorityWithin,
   onRowSelect,
   selectedRow,
+  linkedIds,
   getRowId,
   remember,
   hidden = [],
@@ -85,12 +87,14 @@ export function DataTable<T>({
   label: string
   groupBy?: string
   firstGroup?: string
+  priorityWithin?: { group: string; column: string }
   selection?: {
     label: (row: T) => string
     actions: (selected: T[], clear: () => void) => ReactNode
     disabled?: boolean
   }
   onRowSelect?: (row: T) => void
+  linkedIds?: string[]
   selectedRow?: T
   initialSorting?: SortingState
   getRowId?: (row: T, index: number) => string
@@ -119,6 +123,10 @@ export function DataTable<T>({
     }
   })
   const container = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (linkedIds?.length)
+      container.current?.querySelector('[data-linked]')?.scrollIntoView({ block: 'nearest' })
+  }, [linkedIds])
   const layoutKey = adjustable && remember ? 'layout:' + remember : ''
   const selectableRows = !!selection
   const allColumns = useMemo<ColumnDef<T>[]>(
@@ -171,7 +179,16 @@ export function DataTable<T>({
           Number(b.groupingValue === firstGroup) - Number(a.groupingValue === firstGroup) ||
           String(a.groupingValue).localeCompare(String(b.groupingValue)),
       )
-      return { ...model, rows: groups.flatMap((group) => group.subRows) }
+      // Stable partition after TanStack sorting preserves the active sort in each tier.
+      const column = priorityWithin?.column
+      const rows = groups.flatMap((group) =>
+        column && group.groupingColumnId === priorityWithin?.group
+          ? [...group.subRows].sort(
+              (a, b) => Number(b.getValue(column)) - Number(a.getValue(column)),
+            )
+          : group.subRows,
+      )
+      return { ...model, rows }
     },
     data: rows,
     columns: sizedColumns,
@@ -529,6 +546,7 @@ export function DataTable<T>({
                 <TableRow
                   striped={striped}
                   data-row-id={row.id}
+                  data-linked={linkedIds?.includes(row.id) || undefined}
                   aria-selected={isSelected}
                   data-state={isSelected ? 'selected' : undefined}
                   className={selectable ? 'cursor-pointer' : undefined}

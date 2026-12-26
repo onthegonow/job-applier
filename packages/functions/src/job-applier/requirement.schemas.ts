@@ -52,7 +52,13 @@ export const ExtractionRequest = AnalyzeJobInput.extend({
   sourceHash: z.string(),
   extraction: Extraction,
 })
+export const RankingExample = z.object({
+  title: z.string(),
+  orderedRequirements: z.array(z.string()),
+})
 export const PostingContext = AnalyzeJobInput.extend({
+  rankingExample: RankingExample.optional(),
+  rankingGuidance: z.string(),
   sourceHash: z.string(),
   posting: z.string(),
   catalog: z.array(z.object({ id: z.string(), text: z.string() })),

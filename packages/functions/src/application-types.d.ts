@@ -8,7 +8,7 @@ import type {
   CoreConfig,
   CoreUserSession,
 } from '@pikku/core/types'
-import type { AuditLog, ContentService, EmailService } from '@pikku/core/services'
+import type { AuditLog, ContentService, TypedEmailService } from '@pikku/core/services'
 import type { AnalyticsLog } from '#pikku/analytics'
 import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
@@ -42,7 +42,7 @@ export interface SingletonServices extends CoreSingletonServices<Config> {
   // Always constructed in services.ts, so declare it REQUIRED here — it is
   // optional in CoreSingletonServices, which otherwise makes every emailService
   // use read as possibly-undefined and forces needless `!`/guards in functions.
-  emailService: EmailService
+  emailService: TypedEmailService<import('@project/emails').EmailTemplateRef>
   // File storage, supplied by the runtime. Optional in CoreSingletonServices, so
   // it is declared here to spare every function that uses it a guard.
   content: ContentService

@@ -9,7 +9,7 @@ import {
   readJson,
   validateJobId,
 } from './storage.js'
-import { editorSnapshot, hasEditor, renderDraft } from './drafts.js'
+import { assertResolvedPrompts, editorSnapshot, hasEditor, renderDraft } from './drafts.js'
 import { readDraft } from './letters.js'
 import {
   listSubmissionForms,
@@ -70,9 +70,10 @@ export async function snapshotSubmission(
   const letter = readDraft(id, paths)
   const region = (review.region ?? letter.current?.region ?? job.region) === 'EU' ? 'eu' : 'us'
   const source =
-    job.archived && hasEditor(region, paths.root)
+    job.downloaded && hasEditor(region, paths.root)
       ? editorSnapshot(region, paths.root, id)
       : undefined
+  if (source) assertResolvedPrompts(source.fields)
   const questions = await listSubmissionQuestionTable(store, id, paths)
   const forms = await listSubmissionForms(store, id)
   const pages = await Promise.all(

@@ -18,7 +18,7 @@ import { asI18n, m } from '@/i18n/messages'
 import { locate, paint, readSelection } from '@/lib/passages'
 import type { Finding } from './Requirements'
 
-export type DocumentKind = 'us' | 'eu' | 'us-main' | 'eu-main' | 'letter'
+export type DocumentKind = 'us' | 'eu' | 'us-main' | 'eu-main' | 'eu-enterprise' | 'letter'
 const read = (jobId: string, document: DocumentKind) =>
   desktop.post('/editor/assessment/read', { jobId, document })
 type Citation = Awaited<ReturnType<typeof read>>['citations'][number]

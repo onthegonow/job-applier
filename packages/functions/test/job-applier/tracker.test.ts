@@ -1,4 +1,4 @@
-import { refreshOpportunities, listScoutJobs } from '../../src/job-applier/scout.js'
+import { receiveIntake, refreshOpportunities, listScoutJobs } from '../../src/job-applier/scout.js'
 import { editApplication, readSubmission } from '../../src/job-applier/submission.js'
 import { trackerActivity } from '../../src/job-applier/activity.js'
 import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
@@ -936,7 +936,7 @@ void test('archived opportunities stay discoverable by ID and restore with their
   assert.equal(listScoutJobs(paths)[0].versions.length, 2)
   const hidden = await lookup()
   assert.equal(hidden.hiddenFromTracker, true)
-  assert.equal(hidden.archived, true)
+  assert.equal(hidden.downloaded, true)
   await archiveTrackerJobs(db, { jobs: [{ jobId, version: hidden.version }], hidden: false })
   const restored = await lookup()
   assert.equal(restored.hiddenFromTracker, false)
@@ -960,4 +960,62 @@ void test('bulk archive rolls back if another tab changes any selected job', asy
     (await readTracker(db, store, paths)).jobs.filter((j) => j.hiddenFromTracker).length,
     2,
   )
+})
+
+void test('star queues one download, validates the job, and preserves tracker edits on replay', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  writeJson(join(paths.opportunities, 'jobs.json'), {})
+  writeJson(join(paths.local, 'profile.json'), { markets: {}, priority: [], networkCap: 1 })
+  const star = (version: number, selected: boolean) =>
+    updateTracker(db, store, { jobId: '42', version, patch: { selected } }, paths)
+  const job = async () => (await readTracker(db, store, paths)).jobs.find((j) => j.id === '42')!
+  const first = await star(0, true)
+  assert.ok(first.action)
+  assert.equal((await job()).downloadState, 'queued')
+  assert.equal((await star(1, true)).action, undefined)
+  await star(2, false)
+  assert.equal((await status(db, first.action)).state, 'cancelled')
+  const browser =
+    (id: string) =>
+    async ({ prompt }: Turn) => {
+      const token = prompt.match(/intake\/([\w-]{32})/)![1]
+      const body = 'About the job ' + 'Lead product teams. '.repeat(30)
+      await receiveIntake(
+        token,
+        [
+          {
+            url: 'https://www.linkedin.com/jobs/view/' + id + '/',
+            title: 'Head of Product',
+            header: 'Example\nHead of Product\nBerlin',
+            body,
+            html: '<div>' + body + '</div>',
+          },
+        ],
+        paths,
+      )
+      return { saved: true }
+    }
+  const mismatch = await star(3, true)
+  assert.equal(
+    (await executeCodex(db, store, mismatch.action!, paths, browser('43'))).state,
+    'blocked',
+  )
+  assert.equal((await job()).downloadState, 'blocked')
+  assert.equal(listScoutJobs(paths).length, 0)
+  await star(4, false)
+  const retry = await star(5, true)
+  await updateTracker(db, store, { jobId: '42', version: 6, patch: { notes: 'Keep' } }, paths)
+  assert.equal((await executeCodex(db, store, retry.action!, paths, browser('42'))).state, 'done')
+  await executeCodex(db, store, retry.action!, paths, async () => assert.fail('duplicate turn'))
+  await importJobs(db, paths)
+  const saved = await job()
+  assert.equal(saved.downloaded, true)
+  assert.equal(saved.downloadState, undefined)
+  assert.equal(saved.notes, 'Keep')
+  assert.equal(saved.location, 'Berlin')
+  assert.equal(saved.selected, true)
+  assert.equal(listScoutJobs(paths)[0].versions.length, 1)
+  await star(7, false)
+  assert.equal((await star(8, true)).action, undefined)
 })

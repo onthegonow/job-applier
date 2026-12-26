@@ -1,3 +1,4 @@
+import { ConflictError } from '#pikku/error'
 import { editApplication } from '../../job-applier/submission.js'
 import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
@@ -37,7 +38,7 @@ export const editCoverLetter = pikkuSessionlessFunc({
   output: LetterDraft,
   func: async ({ catalogSheets, kysely, logger }, { id, action, ...data }, { rpc }) => {
     if (!(await permitsLetter(catalogSheets, id)))
-      throw new Error('Capture the employer’s cover letter field first.')
+      throw new ConflictError('Capture the employer’s cover letter field first.')
     const saved = await editApplication(kysely, id, () => letters(action, id, data))
     if (action === 'save') {
       for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, id)) {
