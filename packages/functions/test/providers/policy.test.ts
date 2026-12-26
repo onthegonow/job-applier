@@ -36,6 +36,12 @@ const rows: Row[] = [
   ['browser.read', 'unavailable', 'none', 1, false, { do: 'ask_user' }],
   ['browser.act', 'cancelled', 'none', 1, false, { do: 'stop' }],
   ['browser.act', 'cancelled', 'possible', 1, false, { do: 'mark_uncertain' }],
+  ['text', 'timeout', 'possible', 1, false, { do: 'mark_uncertain' }],
+  ['text', 'interrupted', 'possible', 1, false, { do: 'mark_uncertain' }],
+  ['text', 'invalid_output', 'possible', 1, false, { do: 'mark_uncertain' }],
+  ['text', 'cancelled', 'possible', 1, false, { do: 'mark_uncertain' }],
+  ['browser.read', 'timeout', 'possible', 1, false, { do: 'mark_uncertain' }],
+  ['lead.wake', 'timeout', 'possible', 1, false, { do: 'retry', delayMs: 5000 }],
 ]
 
 for (const [capability, code, effects, attempt, repaired, expected, resumeAt] of rows) {

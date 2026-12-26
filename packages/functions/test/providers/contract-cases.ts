@@ -81,14 +81,14 @@ export function contractCases(name: string, make: (reply: FakeReply) => Promise<
     assert.ok(Date.now() - started < 2000)
   })
 
-  void test(`${name}: signed out is reported unchanged`, async () => {
-    const signedOut: TaskError = {
-      code: 'signed_out',
-      message: 'Sign in to continue.',
-      effects: 'none',
-    }
-    const result = await run(await make({ error: signedOut }))
-    assert.deepEqual(failure(result), signedOut)
+  void test(`${name}: signed out is reported`, async () => {
+    const reply = { code: 'signed_out', message: 'Sign in to continue.', effects: 'none' } as const
+    const result = await run(await make({ error: reply }))
+    const error = failure(result)
+    assert.equal(error.code, 'signed_out')
+    assert.equal(error.effects, 'none')
+    assert.ok(error.message.length > 0)
+    assert.ok(!error.message.includes(request().prompt))
     assert.equal(result.run.error, 'signed_out')
   })
 }

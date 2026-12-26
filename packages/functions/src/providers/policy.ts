@@ -17,11 +17,15 @@ export function nextStep(
 ): NextStep {
   const pause: NextStep = { do: 'pause', until: error.resumeAt ?? null }
 
+  // Something may already have happened, so nothing may repeat it. A wake event carries an
+  // ID and is acknowledged, so it alone is safe to send again.
+  if (error.effects === 'possible' && run.capability !== 'lead.wake') {
+    return { do: 'mark_uncertain' }
+  }
+
   // Outside-changing work is settled here, so nothing below can repeat it.
   if (changesOutside(run.capability)) {
-    if (error.effects === 'possible' || error.code === 'unknown_outcome') {
-      return { do: 'mark_uncertain' }
-    }
+    if (error.code === 'unknown_outcome') return { do: 'mark_uncertain' }
     if (error.code === 'cancelled') return { do: 'stop' }
     if (error.code === 'quota' || error.code === 'signed_out') return pause
     return { do: 'ask_user' }

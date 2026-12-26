@@ -40,8 +40,14 @@ export function parseAnswer<T>(text: string, schema: z.ZodType<T>): Parsed<T> {
   } catch {
     return { ok: false, message: 'The answer was not valid JSON.' }
   }
-  const result = schema.safeParse(data)
-  return result.success
-    ? { ok: true, value: result.data }
-    : { ok: false, message: describe(result.error.issues, schema) }
+  // A schema can throw, from its own transform or because it is async, and the thrown
+  // text can quote the answer. It is dropped.
+  try {
+    const result = schema.safeParse(data)
+    return result.success
+      ? { ok: true, value: result.data }
+      : { ok: false, message: describe(result.error.issues, schema) }
+  } catch {
+    return { ok: false, message: 'The answer could not be checked.' }
+  }
 }
