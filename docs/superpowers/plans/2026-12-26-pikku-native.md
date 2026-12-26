@@ -29,7 +29,7 @@ These tasks run in parallel, not one after another. "Starts after" lines below n
 
 | Task                              | Branch                                     | Migration |
 | --------------------------------- | ------------------------------------------ | --------- |
-| 1 `startOnce`                     | `feat/apply-start`, merged into the others | 0031      |
+| 1 `nextRun`                       | `feat/apply-start`, merged into the others | 0031      |
 | 2 Outreach, without portraits     | `feat/apply-outreach`                      | 0028      |
 | 3 Letter PDFs, 4 Company research | `feat/apply-recovery`                      | 0030      |
 | 5 Sheets                          | `feat/apply-sheets`                        | 0029      |
@@ -55,8 +55,8 @@ One ruling differs from the text below: in Task 5 the 15-minute approval ticket 
 
 ## Changes to existing tasks (no new task)
 
-- **Features Task 3 (inbox lease), `feat/apply-features`.** Replace "Keep the mailbox lease and renew it for every batch" with: _One check per mailbox at a time, through `startOnce` with the key `inbox:<mailbox>`; a second click joins the running check. Delete `leaseId`, `leaseUntil`, `expireInboxWorker`, the "busy" test and the worker's own retry. Leave the old columns unread._ Replace "`nextStep` decides what follows" with: _Each step has a literal `retries`. A step that fails throws, after saving `lastError`; it never returns the error as data. When a tool was used, the step returns `stopped` and the body throws, so nothing retries it. The next automatic check is due from the last success, not the last attempt; after a failure, wait 30 minutes._ Add tests for a crash in each step, a click during a check, and a failed check shown as failed.
-  Today a crash or error blocks the mailbox for 15 minutes and delays the next automatic check by up to 8 hours, and a failed check is recorded as completed (`inbox.ts:58-77`, `:208`). No mail is lost, because the cursor does not move. If it lands before Task 1, it creates `startOnce`.
+- **Features Task 3 (inbox lease), `feat/apply-features`.** Replace "Keep the mailbox lease and renew it for every batch" with: _One check per mailbox at a time, through `nextRun` with the key `inbox:<hash of the mailbox>` (never the address, because the key shows in run IDs); a second click joins the running check. Delete `leaseId`, `leaseUntil`, `expireInboxWorker`, the "busy" test and the worker's own retry. Leave the old columns unread._ Replace "`nextStep` decides what follows" with: _Each step has a literal `retries`. A step that fails throws, after saving `lastError`; it never returns the error as data. When a tool was used, the step returns `stopped` and the body throws, so nothing retries it. The next automatic check is due from the last success, not the last attempt; after a failure, wait 30 minutes._ Add tests for a crash in each step, a click during a check, and a failed check shown as failed.
+  Today a crash or error blocks the mailbox for 15 minutes and delays the next automatic check by up to 8 hours, and a failed check is recorded as completed (`inbox.ts:58-77`, `:208`). No mail is lost, because the cursor does not move. If it lands before Task 1, it creates `nextRun`.
 - **Providers Task 6 (browser work), `feat/apply-providers`.** "One browser task runs at a time" must not be a new time-based lease. Use the claim described in Task 2 below, shared by all browser work.
 - **Mac Task 3 (first run), `feat/apply-tauri`.** `PIKKU_CONTENT_SIGNING_KEY` is already created beside `BETTER_AUTH_SECRET` in `settings.rs`. Keep both when moving to the Keychain: the packaged server does not start without it.
 - **Mac Task 4 and Foundation Task 6 (kill tests).** Expect a killed `retries: 0` step to fail its run, settle its row and make one outside call.
@@ -70,16 +70,25 @@ One ruling differs from the text below: in Task 5 the 15-minute approval ticket 
 **Interface, produced:**
 
 ```ts
-export async function startOnce(
+export async function nextRun(
   services: Pick<SingletonServices, 'kysely' | 'workflowService'>,
-  rpc: Rpc,
-  start: { workflow: string; input: unknown; key: string; again: 'never' | 'when-finished' },
-): Promise<{ runId: string; started: boolean }>
+  work: { workflow: string; key: string; again: 'never' | 'when-finished' },
+): Promise<{ runId: string; start?: { runId: string } }>
+
+// In the handler, with the workflow's literal name (Pikku refuses a handler that passes `rpc` on, PKU942):
+const next = await nextRun({ kysely, workflowService }, { workflow: 'x', key, again })
+if (next.start) {
+  try {
+    await rpc.startWorkflow('x', input, next.start)
+  } catch (error) {
+    if (!(await workflowService.getRun(next.runId))) throw error
+  }
+}
 ```
 
 - A run that has not ended is always returned, never doubled. `again` decides what happens once it has ended: `never` returns it, `when-finished` starts a new one.
 - The new run's ID is the key plus a hash of the previous run's ID. Two callers, or a caller that died before saving, arrive at the same ID.
-- Use `workflowService.startWorkflow(name, input, wire, rpc, { runId })`. The generated `rpc.startWorkflow` type omits `runId`.
+- Save only a run that `getRun` has found. Never call it inside a database transaction. Keep personal details out of keys, because they become part of the run ID.
 - Pikku's SQLite store raises a primary-key error when two callers insert the same ID at once. On an error, return the run if it exists; otherwise rethrow.
 
 **Failing tests:** on a real temporary SQLite workflow store: two callers at once; a crash after the run is created and before the key is saved; each `again` value after success and after failure; an unrelated start error.
@@ -99,8 +108,8 @@ export async function startOnce(
 - **Workflow.** Wait 15 s for other approvals; claim the browser; `Choose approved messages`; `Send approved messages` (`retries: 0`); `Record the outcome`; release the browser. Search and reply check are separate steps in their own branch.
 - **On failure,** the `catch` runs `Settle interrupted outreach`: this run's `sending` leads become `uncertain`, its unclaimed leads become `blocked`, the event is written, the browser is released, and the run throws.
 - Only `queued` leads are chosen. Only a person can move an `uncertain` one.
-- **Starting.** Approve uses `startOnce`, keyed by the sorted approved revisions, with `when-finished`, so a person can approve a `blocked` lead again. Startup uses `never`; a `queued` lead whose run has ended becomes `blocked`, not sent.
-- `runOutreachBatch` stays registered for old runs. It starts the new workflow through `startOnce` and touches no browser.
+- **Starting.** Approve uses `nextRun`, keyed by the sorted approved revisions, with `when-finished`, so a person can approve a `blocked` lead again. Startup uses `never`; a `queued` lead whose run has ended becomes `blocked`, not sent.
+- `runOutreachBatch` stays registered for old runs. It starts the new workflow through `nextRun` and touches no browser.
 - **Portraits** move from base64 text to `content`, bucket `portraits`, as `<sha256>.<ext>`, with the key on the lead. Task 6 has the write rules.
 
 **Failing tests:** with a fake browser that records every call: killed before claim, after claim, after verify and after Send, each with at most one send and `uncertain` from claim onward; a crash between approval and start sends once; two approvals at once; browser held by a dead run; import run twice; import killed before the rename; an old unfinished run after the upgrade; a failed search shown as failed in run history.
