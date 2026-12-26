@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { BoundSteps } from './task-steps.js'
 
 export const Capability = z.enum([
   'text',
@@ -47,6 +48,18 @@ export type TaskRequest<T> = {
   signal: AbortSignal
   /** The workflow run that waits for the answer. When it is over, the task is too. */
   runId?: string
+  /** What the worker may ask the app while it works, such as leave to send. */
+  steps?: BoundSteps
+  /** Only for an assistant that is started and can be asked in one lasting thread per job. */
+  thread?: {
+    title: string
+    id?: string
+    opened: (id: string) => Promise<void>
+    /** Throws when the work is no longer wanted. */
+    verify: () => Promise<void>
+    /** Each browser action it reports, with the problem it met. */
+    acted?: (issue?: string) => Promise<void>
+  }
 }
 
 export type TaskError = {
@@ -117,3 +130,8 @@ export const changesOutside = (capability: z.infer<typeof Capability>): boolean 
   capability === 'browser.act' ||
   capability === 'connector.calendar.write' ||
   capability === 'connector.sheets.write'
+
+/** A browser worker's own reason for stopping before the work was done. */
+export const Blocked = z.strictObject({
+  blocked: z.enum(['browser', 'workspace', 'tab', 'review', 'fileAccess']),
+})
