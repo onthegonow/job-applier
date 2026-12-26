@@ -3,6 +3,7 @@ import { load } from 'cheerio'
 import type { z } from 'zod'
 import { editorSnapshot, hasEditor } from '../job-applier/drafts.js'
 import { jobApplierPaths, loadCatalog } from '../job-applier/storage.js'
+import { countOutcomes } from './evaluate.js'
 import { idsOf, lastDecisions, type Db, type ResumeId } from './learning-store.js'
 import { cleanRule, namesIn, ruleProblem, type RuleProblem } from './rule-check.js'
 import { Resume, Rule, type RulesView, type SaveRuleInput } from './learning.schemas.js'
@@ -196,6 +197,7 @@ export async function listRules(
     .execute()
   const links = await db.selectFrom('jobApplierLearningPatternRules').selectAll().execute()
   return {
+    counts: await countOutcomes(db),
     enabled: await learningEnabled(db),
     resumes: mainResumes(paths),
     limit: ruleLimit,

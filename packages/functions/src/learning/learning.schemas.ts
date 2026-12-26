@@ -66,7 +66,18 @@ export const RuleView = Rule.extend({
   /** The résumé rules behind a pattern. */
   basedOn: z.array(z.string()),
 })
+/** How suggestions for one main résumé ended, with or without learned rules in force. */
+export const RuleCounts = z.object({
+  resume: Resume,
+  learned: z.boolean(),
+  jobs: z.number(),
+  kept: z.number(),
+  reworded: z.number(),
+  reverted: z.number(),
+  pending: z.number(),
+})
 export const RulesView = z.object({
+  counts: z.array(RuleCounts),
   enabled: z.boolean(),
   resumes: z.array(Resume),
   limit: z.number(),

@@ -17,6 +17,14 @@ import { Card } from '@project/blocks/ui/card'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@project/blocks/ui/table'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
@@ -135,6 +143,7 @@ export function Preferences() {
       ) : (
         <p className="text-sm">{m.rules__noResume()}</p>
       )}
+      {resume && <Counts counts={data.counts.filter((row) => row.resume === resume)} />}
       <RuleList
         title={m.rules__patternTitle()}
         note={m.rules__patternNote({ limit: data.limit })}
@@ -205,6 +214,53 @@ function RuleList({
         </ul>
       ) : (
         <p className="text-sm">{m.rules__empty()}</p>
+      )}
+    </section>
+  )
+}
+
+const outcomes = ['kept', 'reworded', 'reverted', 'pending'] as const
+function Counts({ counts }: { counts: Rules['counts'] }) {
+  const heading = useId()
+  return (
+    <section aria-labelledby={heading} className="space-y-2">
+      <h2 id={heading} className="text-lg font-semibold">
+        {m.rules__counts()}
+      </h2>
+      <p className="text-sm text-muted-foreground">{m.rules__countsNote()}</p>
+      {counts.length ? (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>
+                <span className="sr-only">{m.rules__counts()}</span>
+              </TableHead>
+              <TableHead>{m.rules__jobs()}</TableHead>
+              <TableHead>{m.rules__kept()}</TableHead>
+              <TableHead>{m.rules__reworded()}</TableHead>
+              <TableHead>{m.rules__reverted()}</TableHead>
+              <TableHead>{m.rules__pending()}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {[true, false].map((learned) => {
+              const row = counts.find((each) => each.learned === learned)
+              return (
+                <TableRow key={String(learned)}>
+                  <TableHead scope="row">
+                    {learned ? m.rules__with() : m.rules__without()}
+                  </TableHead>
+                  <TableCell>{row?.jobs ?? 0}</TableCell>
+                  {outcomes.map((outcome) => (
+                    <TableCell key={outcome}>{row?.[outcome] ?? 0}</TableCell>
+                  ))}
+                </TableRow>
+              )
+            })}
+          </TableBody>
+        </Table>
+      ) : (
+        <p className="text-sm">{m.rules__countsNone()}</p>
       )}
     </section>
   )
