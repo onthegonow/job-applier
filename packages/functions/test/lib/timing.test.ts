@@ -53,6 +53,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'linkedinOutreach: Collect simultaneous approvals': '15s',
     'linkedinOutreach: Wait for the browser': '15s for 2h',
     'linkedinOutreach: Wait for the last approval': '2s for 5min',
+    'readInterviewTranscript: Wait for the reading': '15s for 12h',
     'refreshLetterPdf: Let consecutive autosaves settle': '1s',
     'researchCompany: Give the website an hour to recover': '1h',
     'reviewApplication: Review the prepared application': '7d',
