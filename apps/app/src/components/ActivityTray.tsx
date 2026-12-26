@@ -21,9 +21,10 @@ import {
   PopoverTrigger,
 } from '@project/blocks/ui/popover'
 import { m, asI18n } from '@/i18n/messages'
-import { browserProgress, readyToSubmit } from '@/lib/activity'
+import { activityState, browserProgress, readyToSubmit } from '@/lib/activity'
 import type { Job, TrackerData } from '@/lib/tracker'
 import { CompanyLink } from './CompanySheet'
+import { StateMark } from './Logo'
 import { useAutomationRefusal } from '@/lib/provider'
 import { AssistantNotice } from './AssistantNotice'
 import { RequestNotice } from './editor/BrowserRequest'
@@ -40,6 +41,12 @@ type Entry = {
   detail: ReactNode
 }
 
+const variants = {
+  idle: 'outline',
+  working: 'working',
+  arrived: 'arrived',
+  needs: 'attention',
+} as const
 const rank = { stalled: 0, blocked: 2, running: 1, queued: 3, ready: 4, last: 5 }
 const icons = {
   stalled: TriangleAlert,
@@ -186,30 +193,30 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
   const first = entries[0]
   const actions = entries.filter((e) => e.state === 'ready').length
   const count = events.length + (actions || entries.filter((e) => e.state !== 'last').length)
-  const state = first?.state ?? 'last'
-  const warning = offline || !!feed.data?.error || state === 'stalled' || state === 'blocked'
-  const Icon = icons[state]
+  const failing = offline || !!feed.data?.error
+  const state = activityState(first?.state, events, failing)
+  const ready = first?.state === 'ready' && !failing
+  const warning = state === 'needs' && !ready
+  const stuck = first?.state === 'stalled' || first?.state === 'blocked'
   const summary =
-    first?.summary ||
-    (warning ? m.activity__attention() : state === 'last' ? m.activity__title() : first.label)
+    ((stuck || !warning) && first?.summary) ||
+    (warning
+      ? m.activity__attention()
+      : state === 'arrived'
+        ? m.activity__arrived()
+        : state === 'idle'
+          ? m.activity__title()
+          : first.label)
   return (
     <Popover>
       <PopoverTrigger asChild>
         <Button
           size="sm"
-          variant={state === 'ready' ? 'success' : 'outline'}
+          variant={variants[state]}
           className="w-48 sm:w-52"
           title={m.activity__title()}
         >
-          <Icon
-            className={
-              state === 'running'
-                ? 'motion-safe:animate-spin'
-                : warning
-                  ? 'text-destructive'
-                  : undefined
-            }
-          />
+          <StateMark state={state} />
           <span role={warning ? 'alert' : 'status'} className="min-w-0 flex-1 truncate text-start">
             {asI18n(summary)}
           </span>
@@ -320,14 +327,14 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
                 <div
                   className={
                     state === 'ready'
-                      ? 'flex items-center gap-2 rounded-md bg-score-high px-2 py-1 font-medium text-score-ink'
+                      ? 'flex items-center gap-2 rounded-md bg-attention px-2 py-1 font-medium text-white'
                       : 'flex items-center gap-2 font-medium'
                   }
                 >
                   <Icon
                     className={
                       state === 'stalled' || state === 'blocked'
-                        ? 'size-4 text-destructive'
+                        ? 'size-4 text-attention'
                         : 'size-4'
                     }
                   />

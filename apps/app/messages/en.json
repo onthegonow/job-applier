@@ -367,6 +367,7 @@
   "codex__issue_upload": "Upload failed",
   "codex__issue_fileAccess": "File upload permission needed",
   "activity__title": "Agent activity",
+  "activity__arrived": "New updates",
   "activity__idle": "No actions in progress",
   "activity__stalled": "Stalled · {seconds}s",
   "activity__attention": "Needs attention",

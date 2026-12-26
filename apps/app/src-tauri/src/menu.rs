@@ -21,7 +21,10 @@ pub fn add(app: &App) -> tauri::Result<()> {
     let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
     app.manage(UpdateItem(updates.clone()));
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let mut icon = TrayIconBuilder::new()
+    // A template: macOS colors it to suit the menu bar.
+    TrayIconBuilder::new()
+        .icon(tauri::include_image!("icons/tray/idle@2x.png"))
+        .icon_as_template(true)
         .tooltip("Job Applier")
         .menu(&Menu::with_items(app, &[&open, &updates, &quit])?)
         .show_menu_on_left_click(false)
@@ -44,10 +47,7 @@ pub fn add(app: &App) -> tauri::Result<()> {
             {
                 window::show(tray.app_handle());
             }
-        });
-    if let Some(image) = app.default_window_icon() {
-        icon = icon.icon(image.clone());
-    }
-    icon.build(app)?;
+        })
+        .build(app)?;
     Ok(())
 }

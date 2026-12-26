@@ -22,12 +22,21 @@ import { showPreviewRefusal } from '@/components/PreviewBanner'
 import { DefaultErrorPage } from '@/components/DefaultErrorPage'
 import { DefaultNotFoundPage } from '@/components/DefaultNotFoundPage'
 import globals from '@/styles/globals.css?url'
+import appleTouchIcon from '@/assets/apple-touch-icon.png?url'
+import favicon from '@/assets/favicon.svg?url'
 
 const LOCALE_KEY = 'app-locale'
 const COLOR_SCHEME_KEY = 'app-color-scheme'
 
 export const Route = createRootRoute({
-  head: () => ({ meta: appMeta, links: [{ rel: 'stylesheet', href: globals }] }),
+  head: () => ({
+    meta: appMeta,
+    links: [
+      { rel: 'stylesheet', href: globals },
+      { rel: 'icon', type: 'image/svg+xml', href: favicon },
+      { rel: 'apple-touch-icon', href: appleTouchIcon },
+    ],
+  }),
   notFoundComponent: DefaultNotFoundPage,
   errorComponent: (props: ErrorComponentProps) => (
     <RootDocument>
