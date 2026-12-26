@@ -1,0 +1,100 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
+import { parseSync, Visitor, type Expression, type Node } from 'oxc-parser'
+
+// Pikku repeats a step five times when no number is given, so every step says how often.
+const wirings = new URL('../../src/wirings/', import.meta.url)
+
+// These only read or write local storage, so repeating them repeats no agent or network work.
+const localStorageSteps = [
+  'archiveCapturedJobs',
+  'indexApplicationRecords',
+  'publishCodexOutcome',
+  'saveCompanyResearch',
+  'saveInboxEvents',
+]
+
+type Call = { where: string; step: string; retries: number | undefined }
+
+function literal(node: Node | undefined) {
+  return node?.type === 'Literal' ? node.value : undefined
+}
+
+function retries(options: Expression | undefined, where: string) {
+  if (!options) return undefined
+  if (options.type !== 'ObjectExpression')
+    assert.fail(where + ': step options must be an object literal')
+  let value: number | undefined
+  for (const property of options.properties) {
+    if (property.type !== 'Property' || property.computed || property.key.type !== 'Identifier')
+      assert.fail(where + ': step options must be an object literal with plain keys')
+    if (property.key.name !== 'retries') continue
+    const number = literal(property.value)
+    if (typeof number !== 'number') assert.fail(where + ': retries must be a literal number')
+    value = number
+  }
+  return value
+}
+
+function stepCalls() {
+  const calls: Call[] = []
+  const files = readdirSync(wirings).filter((file) => file.endsWith('.workflow.ts'))
+  for (const file of files) {
+    const source = readFileSync(new URL(file, wirings), 'utf8')
+    const { program, errors } = parseSync(file, source)
+    assert.deepEqual(errors, [], file)
+    new Visitor({
+      CallExpression({ callee, arguments: args, start }) {
+        if (callee.type !== 'MemberExpression' || callee.computed) return
+        if (callee.object.type !== 'Identifier' || callee.object.name !== 'workflow') return
+        if (callee.property.name !== 'do') return
+        const where = file + ':' + source.slice(0, start).split('\n').length
+        const step = literal(args[1])
+        if (typeof step !== 'string') assert.fail(where + ': the step must be a literal name')
+        if (args[3]?.type === 'SpreadElement') assert.fail(where + ': spread step options')
+        calls.push({ where, step, retries: retries(args[3], where) })
+      },
+    }).visit(program)
+  }
+  return calls
+}
+
+const calls = stepCalls()
+const retriesOf = (step: string) => calls.filter((c) => c.step === step).map((c) => c.retries)
+
+void test('every workflow step states how often Pikku may repeat it', () => {
+  const withoutRetries = calls.filter((c) => c.retries === undefined)
+  assert.deepEqual(
+    withoutRetries.map((c) => c.where + ' ' + c.step),
+    [],
+  )
+})
+
+void test('work with another retry owner, or none, is never repeated by Pikku', () => {
+  for (const step of [
+    'runCodexTurn',
+    'runOutreachBatch',
+    'scanApplicationMail',
+    'researchCompany',
+    'reconcileApplications',
+  ]) {
+    assert.ok(retriesOf(step).length > 0, step + ' is no longer called')
+    assert.deepEqual(
+      retriesOf(step).filter((n) => n !== 0),
+      [],
+      step,
+    )
+  }
+  assert.equal(retriesOf('runOutreachBatch').length, 2)
+})
+
+void test('only local storage steps may be attempted more than three times', () => {
+  const excessive = calls.filter(
+    (c) => !localStorageSteps.includes(c.step) && (c.retries ?? Infinity) > 2,
+  )
+  assert.deepEqual(
+    excessive.map((c) => c.where + ' ' + c.step),
+    [],
+  )
+})

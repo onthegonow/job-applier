@@ -13,7 +13,7 @@ export const researchCompany = pikkuWorkflowFunc({
   output: CompanyResult,
   func: async (_services, data, { workflow }) => {
     const reading = await workflow.do('Read public company evidence', 'readCompanyWebsite', data, {
-      retries: 3,
+      retries: 2,
       retryDelay: '10s',
     })
     return await workflow.do('Save current employer facts', 'saveCompanyResearch', reading, {
@@ -36,7 +36,9 @@ export const reconcileApplications = pikkuWorkflowFunc({
     )
     await Promise.all(
       result.pending.map((ticket) =>
-        workflow.do('Research employer ' + ticket.companyId, 'researchCompany', ticket),
+        workflow.do('Research employer ' + ticket.companyId, 'researchCompany', ticket, {
+          retries: 0,
+        }),
       ),
     )
     return { processed: result.pending.length }

@@ -25,7 +25,14 @@ export const discoverOpportunities = pikkuWorkflowFunc({
         retryDelay: '2s',
       },
     )
-    await workflow.do('Link archived jobs to companies', 'reconcileApplications', {})
+    await workflow.do(
+      'Link archived jobs to companies',
+      'reconcileApplications',
+      {},
+      {
+        retries: 0,
+      },
+    )
     if (data.currentIds) {
       await workflow.do(
         'Prepare tracker proposal',

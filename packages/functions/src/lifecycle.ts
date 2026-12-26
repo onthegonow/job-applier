@@ -9,8 +9,16 @@ import {
   virtualUserConfigs,
   virtualUserEnvironments,
 } from '#pikku/scenarios/pikku-virtual-users.gen.js'
+import { assertDurableStorage } from './lib/durable-storage.js'
 
 export const lifecycle = pikkuServerLifecycle({
+  beforeStart: async ({ workflowService, kysely, variables }) => {
+    // The packaged server is told where to keep its data. `pikku dev` is not.
+    const packaged = Boolean(
+      (await variables.get('PIKKU_DATA_DIR')) || (await variables.get('PIKKU_DATABASE_FILE')),
+    )
+    await assertDurableStorage({ workflowService, kysely }, packaged)
+  },
   afterStart: async ({ auth, scopeService, kysely, logger, variables, schedulerService }) => {
     await schedulerService.start()
     await schedulerService
