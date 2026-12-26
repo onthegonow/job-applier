@@ -9,9 +9,10 @@ import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow
 import { pikkuState } from '@pikku/core/state'
 import type { z } from 'zod'
 import { pikkuServices } from '#pikku/setup'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { setUpAssistant } from '../../src/functions/providers/provider.function.js'
 import type { SetupInput, SetupView } from '../../src/functions/providers/provider.schemas.js'
-import { taskQueue } from '../../src/providers/task-queue.js'
+import { taskQueue, type TaskQueue } from '../../src/providers/task-queue.js'
 import { database } from './assistant-server.test.js'
 import { logger } from './workflow-host.test.js'
 
@@ -58,6 +59,15 @@ const names = [
 ]
 
 export type Installed = { chatGpt?: boolean; claude?: boolean }
+
+/** Answers the next waiting task as a worker of the Claude app would. */
+export async function answerAsWorker(queue: TaskQueue, answer: unknown) {
+  let task
+  while (!(task = (await queue.waiting())[0])) await new Promise((r) => setTimeout(r, 20))
+  const claim = await queue.claim(task.taskId, 'worker')
+  const { result } = await queue.submit(task.taskId, claim!.claimToken, JSON.stringify(answer))
+  return { result, prompt: claim!.prompt }
+}
 
 /** The temporary Mac, with only what `installed` names on it. */
 export function mac(t: TestContext, installed: Installed) {
@@ -115,17 +125,26 @@ export async function app(t: TestContext) {
   const db = await database()
   t.after(() => db.destroy())
   const workflows = new InMemoryWorkflowService()
-  const services = { logger, kysely: db, workflowService: workflows }
+  const catalogSheets = localSheetStore(db)
+  const services = {
+    logger,
+    kysely: db,
+    catalogSheets,
+    workflowService: workflows,
+    workflowRunService: workflows,
+  }
   await pikkuServices(async () => ({}))({} as never, services as never)
   const functions = pikkuState(null, 'function', 'functions')
-  const rpc = {
-    rpcWithWire: (name: string, data: unknown, wire: object) =>
-      (functions.get(name) as { func: (...args: unknown[]) => Promise<unknown> }).func(
-        services,
-        data,
-        { ...wire, rpc: { startWorkflow } },
-      ),
-  }
+  const run = (name: string, data: unknown, wire: object = {}) =>
+    (functions.get(name) as { func: (...args: unknown[]) => Promise<unknown> }).func(
+      services,
+      data,
+      {
+        ...wire,
+        rpc: { startWorkflow, invoke: (other: string, input: unknown) => run(other, input) },
+      },
+    )
+  const rpc = { rpcWithWire: run }
   const ended: Promise<unknown>[] = []
   async function startWorkflow(name: string, input: unknown, options?: { runId: string }) {
     const runId = options?.runId ?? crypto.randomUUID()
@@ -149,8 +168,20 @@ export async function app(t: TestContext) {
     workflows,
     queue: taskQueue(db),
     start: startWorkflow,
+    /** Calls one function as its route or schedule does. */
+    run,
     /** Waits for every started run that does not pause. */
     settled: () => Promise.all(ended),
+    /** Waits for a run that pauses, and returns it. */
+    async over(runId: string) {
+      let run
+      while (
+        !(run = await workflows.getRun(runId)) ||
+        !['completed', 'failed'].includes(run.status)
+      )
+        await new Promise((r) => setTimeout(r, 50))
+      return run
+    },
     setup: (input: z.infer<typeof SetupInput> = {}) =>
       setUpAssistant.func(services as never, input, { rpc: { startWorkflow } } as never) as Promise<
         z.infer<typeof SetupView>

@@ -17,6 +17,7 @@ import {
   loadCatalog,
   jobApplierPaths,
   loadJob,
+  pathExists,
 } from './storage.js'
 import { randomUUID } from 'node:crypto'
 
@@ -77,11 +78,13 @@ export async function changeCitation(
 
 export function pendingAssessments(paths = jobApplierPaths()) {
   const requests: Key[] = []
-  for (const jobId of Object.keys(loadCatalog(paths)))
+  for (const jobId of Object.keys(loadCatalog(paths))) {
+    if (!pathExists(applicationFolder(jobId, paths))) continue
     for (const document of ['us', 'eu', 'us-main', 'eu-main', 'eu-enterprise', 'letter'] as const) {
       const key = { jobId, document }
       if (assessment(key, paths)?.pending) requests.push(key)
     }
+  }
   return { requests }
 }
 // A document is evaluated only on an explicit request. Editing the current document
@@ -89,7 +92,7 @@ export function pendingAssessments(paths = jobApplierPaths()) {
 export async function requestAssessment(
   input: z.infer<typeof AssessmentInput>,
   paths = jobApplierPaths(),
-  revision: string = randomUUID(),
+  dispatch?: 'background',
 ) {
   loadJob(input.jobId, paths)
   return lockedApplication(applicationFolder(input.jobId, paths), () => {
@@ -107,13 +110,32 @@ export async function requestAssessment(
     const review = AssessmentView.parse({
       ...input,
       criteria,
-      revision,
+      revision: randomUUID(),
       findings: [],
       pending: true,
+      dispatch,
     })
     writeJson(file(input, paths), review)
     return { review, citations: saved }
   })
+}
+/** The findings in order, or null unless every requirement has one with exact quotes. */
+export function checkedFindings(
+  review: Pick<z.infer<typeof AssessmentView>, 'criteria' | 'text'>,
+  answer: z.infer<typeof AssessmentResult>['findings'],
+) {
+  const findings = [...answer].sort((a, b) => a.number - b.number)
+  const wrong =
+    findings.length !== review.criteria.length ||
+    findings.some(
+      (f, i) =>
+        f.number !== i + 1 ||
+        !f.reason.trim() ||
+        (f.status === 'covered' && !f.quotes.length) ||
+        (f.status === 'missing' && f.quotes.length) ||
+        f.quotes.some((quote) => !review.text.includes(quote)),
+    )
+  return wrong ? null : findings
 }
 export async function completeAssessment(
   input: z.infer<typeof AssessmentResult>,
@@ -123,18 +145,8 @@ export async function completeAssessment(
     const review = assessment(input, paths)
     if (!review?.pending || input.revision !== review.revision)
       throw Error('This review was already completed or replaced.')
-    const findings = [...input.findings].sort((a, b) => a.number - b.number)
-    if (
-      findings.length !== review.criteria.length ||
-      findings.some(
-        (f, i) =>
-          f.number !== i + 1 ||
-          !f.reason.trim() ||
-          (f.status === 'covered' && !f.quotes.length) ||
-          (f.status === 'missing' && f.quotes.length) ||
-          f.quotes.some((quote) => !review.text.includes(quote)),
-      )
-    )
+    const findings = checkedFindings(review, input.findings)
+    if (!findings)
       throw Error(
         'Provide exactly one assessment per requirement with exact supporting document text.',
       )

@@ -383,15 +383,23 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       return row.provider
     },
 
-    /** The last failure of a run's tasks. */
-    async failureOf(runId: string) {
+    /** The task a run asked last. */
+    async ofRun(runId: string) {
       return db
         .selectFrom(tasks)
-        .select(['errorCode', 'resumeMs'])
+        .select(['provider', 'state', 'errorCode', 'resumeMs'])
         .where('runId', '=', runId)
-        .where('state', '=', 'failed')
         .orderBy('updatedMs', 'desc')
         .limit(1)
+        .executeTakeFirst()
+    },
+
+    /** Who has a task and when its usage limit resets, without settling anything. */
+    async peek(taskId: string) {
+      return db
+        .selectFrom(tasks)
+        .select(['provider', 'resumeMs'])
+        .where('taskId', '=', taskId)
         .executeTakeFirst()
     },
 

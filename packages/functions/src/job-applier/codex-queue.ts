@@ -2,6 +2,10 @@ import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
 import { refuseInPreview } from '../lib/preview.js'
+import { assistantById } from '../providers/detect.js'
+import { taskQueue } from '../providers/task-queue.js'
+import { assessment, pendingAssessments } from './assessment.js'
+import { applicationFolder, jobApplierPaths, lockedApplication } from './storage.js'
 import { idleSeconds, pendingField } from './fill-progress.js'
 import {
   FillProgress,
@@ -52,6 +56,13 @@ export async function status(db: Store, ticket: Ticket) {
     }
     return Status.parse({ ...row, progress, idleSeconds: idleSeconds(progress) })
   }
+  if (row?.kind === 'review') {
+    // A review is a text task under its request's ID, whichever assistant has it.
+    const task = await taskQueue(db).peek(row.requestId)
+    const assistant = assistantById(task?.provider ?? null)?.name
+    const resumeAt = row.state === 'blocked' ? (task?.resumeMs ?? undefined) : undefined
+    return Status.parse({ ...row, assistant, resumeAt })
+  }
   return Status.parse(row ?? { state: 'blocked', threadId: null, reason: 'legacy' })
 }
 
@@ -73,6 +84,37 @@ export async function replaceReviews(db: Store, run: Run) {
     .where('document', run.document ? '=' : 'is', run.document ?? null)
     .where('state', 'in', ['queued', 'running', 'blocked'])
     .execute()
+}
+
+/**
+ * Queues the saved review that is current now, once. It reads the file again under its lock,
+ * so a revision that was replaced or answered meanwhile is never revived.
+ */
+export async function queueAssessment(
+  db: Store,
+  { jobId, document }: { jobId: string; document: NonNullable<Run['document']> },
+  paths = jobApplierPaths(),
+): Promise<Ticket | undefined> {
+  const run = await lockedApplication(applicationFolder(jobId, paths), async () => {
+    const review = assessment({ jobId, document }, paths)
+    if (!review?.pending || review.dispatch !== 'background') return
+    const run = { jobId, document, kind: 'review' as const, requestId: review.revision }
+    await enqueue(db, run)
+    return run
+  })
+  if (!run) return
+  await replaceReviews(db, run)
+  return { jobId, requestId: run.requestId }
+}
+
+/** Reviews saved just before the app stopped, which nothing would ever pick up. */
+export async function recoverAssessments(db: Store, paths = jobApplierPaths()) {
+  for (const key of pendingAssessments(paths).requests) {
+    const review = assessment(key, paths)
+    if (review?.dispatch !== 'background') continue
+    if (!(await lookup(db, { jobId: key.jobId, requestId: review.revision })))
+      await queueAssessment(db, key, paths)
+  }
 }
 
 /** One live run per request. The next one starts only if a run ended before the request did. */

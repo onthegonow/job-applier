@@ -79,13 +79,14 @@ async function setup() {
     '0022-submissions.sql',
     '0023-inbox.sql',
     '0024-mail.sql',
+    '0026-assistant-tasks.sql',
     '0027-request-run.sql',
     '0028-outreach.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),
       'utf8',
-    )
+    ).replace(/--.*$/gm, '')
     for (const statement of migration.split(';').filter((p) => p.trim()))
       await sql.raw(statement).execute(db)
   }

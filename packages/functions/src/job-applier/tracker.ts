@@ -1,3 +1,5 @@
+import { installedAssistants } from '../providers/detect.js'
+import { automationRefusal } from '../providers/settings.js'
 import { previewMode } from '../lib/preview.js'
 import { ensureResumeReady } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
@@ -556,8 +558,10 @@ async function commitTracker(
     })
     next.lastAction = ''
   }
+  // Reading the listing needs the browser. Without an assistant for it, nothing is queued.
   const download =
     !previewMode() &&
+    !(installedAssistants().length && automationRefusal()) &&
     !current.selected &&
     next.selected &&
     !current.downloaded &&

@@ -26,13 +26,16 @@ const prompts = {
   ].join(' '),
 }
 
-// Every stage starts a separate, read-only Codex thread. The critic cannot see the writer's reasoning.
-async function ask(
-  stage: 'Generate' | 'Review and amend',
-  data: Context,
-  prompt: string,
-  call = codexTurn,
-) {
+type Stage = 'Generate' | 'Review and amend'
+const timeLimit = 300000
+const stageRequest = (stage: Stage, data: Context, prompt: string) => ({
+  effort: stage === 'Review and amend' ? ('high' as const) : ('medium' as const),
+  prompt: [rules, prompts[data.document], prompt, JSON.stringify(data)].join('\n'),
+})
+
+// Runs saved before the assistant could be chosen still come here. Every stage starts a separate,
+// read-only thread. The critic cannot see the writer's reasoning.
+async function ask(stage: Stage, data: Context, prompt: string, call = codexTurn) {
   const key = digest(
     [stage, data.id, data.contextHash, data.version, JSON.stringify(data)].join('|'),
   )
@@ -49,11 +52,10 @@ async function ask(
   return call({
     root: jobApplierPaths().root,
     name: 'Job Applier · ' + data.company + ' · ' + stage,
-    signal: AbortSignal.timeout(300000),
+    signal: AbortSignal.timeout(timeLimit),
     requestId,
-    effort: stage === 'Review and amend' ? 'high' : 'medium',
     ready: async () => {},
-    prompt: [rules, prompts[data.document], prompt, JSON.stringify(data)].join('\n'),
+    ...stageRequest(stage, data, prompt),
   })
 }
 function format(data: Context) {
@@ -95,28 +97,59 @@ function parseDocument(data: Context, answer: unknown) {
   }
   return { changes, text: lines.join('\n') }
 }
+/** The shape of an answer, and the checks on it, so a wrong one is repaired before it is used. */
+function answerSchema<T extends z.ZodRawShape>(
+  data: Context,
+  rest: T,
+  accept: (answer: unknown) => unknown,
+) {
+  const text = data.document === 'letter' ? prose.shape : { changes: Changes }
+  return z.object({ ...text, ...rest }).refine((answer) => {
+    try {
+      accept(structuredClone(answer))
+      return true
+    } catch {
+      return false
+    }
+  })
+}
+const draftPrompt = (data: Context) => 'Return only JSON {' + format(data) + '}.'
+export const acceptDraft = (data: Context, answer: unknown) => ({
+  ...data,
+  ...parseDocument(data, answer),
+})
+/** The writer's task, for whichever assistant does it. */
+export const draftTask = (data: Context) => ({
+  ...stageRequest('Generate', data, draftPrompt(data)),
+  schema: answerSchema(data, {}, (answer) => acceptDraft(data, answer)),
+  deadlineMs: timeLimit,
+})
 export async function writeDocument(data: Context, call = codexTurn) {
-  const answer = await ask('Generate', data, 'Return only JSON {' + format(data) + '}.', call)
-  return { ...data, ...parseDocument(data, answer) }
+  return acceptDraft(data, await ask('Generate', data, draftPrompt(data), call))
 }
 const amended = z.object({ critique: Critique, validation: Verification })
+const reviewPrompt = (data: Draft) =>
+  [
+    'You are the sole independent adversarial reviewer and editor. In one pass, challenge the supplied draft, amend it yourself and assess the amended text. Preserve strong phrasing, remove unsupported claims, fix the opening and address the top priorities with verified examples.',
+    'For each of eight dimensions, report the specific edit or explain briefly why the draft passed. Check opening strength, proof through examples, stiffness, flow, company specificity, priority coverage, factual accuracy, and economy.',
+    data.document === 'letter'
+      ? 'Read the letter aloud in the applicant’s voice. Compare its cadence with voiceReference when present. Challenge the most awkward sentence and any abrupt jump between employers. Split stacked clauses, cut résumé recitals and connect actions to results. Would the applicant actually say this to a colleague? Rewrite weak passages even if they cover many requirements. In stiffness and flow, quote the wording you challenged and explain the edit or why it works. Set openingSupported only if the first one or two short sentences together meet all three opening conditions.'
+      : 'For a résumé, openingSupported requires a credible, evidence-based summary. Restore the preferred headline opening unless the exception is justified. For any exception, explain why the suffix alone is insufficient in critique.opening and cite the exact requirement ID.',
+    'factsSupported requires every factual claim to be grounded. List unresolved issues in concerns. Return one finding for every requirement in rank order, starting at number 1. Cite exact contiguous substrings of the final amended document, never the source or original draft. Use [] for missing. A partial match is not covered.',
+    'Return exactly one JSON object with this structure: {' +
+      format(data) +
+      ',"critique" :{"opening":"...","proof":"...","stiffness":"...","flow":"...","specificity":"...","coverage":"...","accuracy":"...","economy":"..."},"validation":{"openingSupported":true,"factsSupported":true,"concerns":[],"findings":[{"number":1,"status":"covered|partial|missing","reason":"...","quotes":["..."]}]}}.',
+  ].join(' ')
+/** The reviewer's own task. It sees the draft, never the writer's thread. */
+export const reviewTask = (data: Draft) => ({
+  ...stageRequest('Review and amend', data, reviewPrompt(data)),
+  schema: answerSchema(data, amended.shape, (answer) => acceptReview(data, answer)),
+  deadlineMs: timeLimit,
+})
 export async function reviewAndAmend(data: Draft, call = codexTurn) {
-  const answer = await ask(
-    'Review and amend',
-    data,
-    [
-      'You are the sole independent adversarial reviewer and editor. In one pass, challenge the supplied draft, amend it yourself and assess the amended text. Preserve strong phrasing, remove unsupported claims, fix the opening and address the top priorities with verified examples.',
-      'For each of eight dimensions, report the specific edit or explain briefly why the draft passed. Check opening strength, proof through examples, stiffness, flow, company specificity, priority coverage, factual accuracy, and economy.',
-      data.document === 'letter'
-        ? 'Read the letter aloud in the applicant’s voice. Compare its cadence with voiceReference when present. Challenge the most awkward sentence and any abrupt jump between employers. Split stacked clauses, cut résumé recitals and connect actions to results. Would the applicant actually say this to a colleague? Rewrite weak passages even if they cover many requirements. In stiffness and flow, quote the wording you challenged and explain the edit or why it works. Set openingSupported only if the first one or two short sentences together meet all three opening conditions.'
-        : 'For a résumé, openingSupported requires a credible, evidence-based summary. Restore the preferred headline opening unless the exception is justified. For any exception, explain why the suffix alone is insufficient in critique.opening and cite the exact requirement ID.',
-      'factsSupported requires every factual claim to be grounded. List unresolved issues in concerns. Return one finding for every requirement in rank order, starting at number 1. Cite exact contiguous substrings of the final amended document, never the source or original draft. Use [] for missing. A partial match is not covered.',
-      'Return exactly one JSON object with this structure: {' +
-        format(data) +
-        ',"critique" :{"opening":"...","proof":"...","stiffness":"...","flow":"...","specificity":"...","coverage":"...","accuracy":"...","economy":"..."},"validation":{"openingSupported":true,"factsSupported":true,"concerns":[],"findings":[{"number":1,"status":"covered|partial|missing","reason":"...","quotes":["..."]}]}}.',
-    ].join(' '),
-    call,
-  )
+  return acceptReview(data, await ask('Review and amend', data, reviewPrompt(data), call))
+}
+export function acceptReview(data: Draft, answer: unknown) {
   const { text, changes } = parseDocument(data, answer)
   const { critique, validation } = amended.parse(answer)
   const { id, region, contextHash, version, source } = data

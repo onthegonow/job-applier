@@ -86,3 +86,8 @@ export function requireAutomation(): void {
   const refusal = automationRefusal()
   if (refusal) throw new ConflictError(refusal)
 }
+
+export function requireText(): void {
+  const refusal = textRefusal()
+  if (refusal) throw new ConflictError(refusal)
+}

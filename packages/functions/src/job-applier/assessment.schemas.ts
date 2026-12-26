@@ -42,6 +42,8 @@ export const AssessmentView = AssessmentInput.extend({
   revision: z.string(),
   findings: z.array(AssessmentFinding),
   pending: z.boolean(),
+  /** An assistant answers it, so a request that was never queued is queued again. */
+  dispatch: z.literal('background').optional(),
 })
 export const AssessmentResponse = z.object({
   review: AssessmentView.nullable(),

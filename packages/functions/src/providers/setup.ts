@@ -61,7 +61,7 @@ async function readiness(services: Services, app: AssistantApp): Promise<Trouble
     const visible = Blocker.safeParse(seen).success && !['cannot_open', 'signed_out'].includes(seen)
     return visible ? unchecked : problem(seen)
   }
-  const failure = await queue.failureOf(run.id)
+  const failure = await queue.ofRun(run.id)
   return problem(
     AssistantProblem.safeParse(failure?.errorCode).data ?? 'check_failed',
     failure?.resumeMs,

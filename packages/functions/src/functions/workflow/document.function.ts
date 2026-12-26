@@ -2,13 +2,19 @@ import { editApplication } from '../../job-applier/submission.js'
 import { savedLetterPdf } from '../../job-applier/letter-pdf.js'
 import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
-import { DocumentContext, Written, Proposal } from '../../job-applier/outline.schemas.js'
+import {
+  DocumentContext,
+  Proposal,
+  ReviewedDocument,
+  Written,
+} from '../../job-applier/outline.schemas.js'
 import { writeDocument, reviewAndAmend } from '../../job-applier/document-model.js'
 import { context } from '../../job-applier/document-context.js'
 import { jobApplierPaths } from '../../job-applier/storage.js'
 import { adoptLetter, readDraft } from '../../job-applier/letters.js'
 import { indexPassages } from '../../job-applier/document-evidence.js'
 
+// The next two do whole stages for runs saved before the assistant could be chosen.
 export const generateDocument = pikkuSessionlessFunc({
   description: 'Draft from the frozen prompt, regional résumé and ranked evidence.',
   auth: false,
@@ -22,8 +28,15 @@ export const reviewAndAmendDocument = pikkuSessionlessFunc({
   auth: false,
   input: Written,
   output: Proposal,
-  func: async ({ catalogSheets, kysely, logger, workflowService }, data, { rpc }) => {
-    const result = await reviewAndAmend(data)
+  func: async (_services, data, { rpc }) =>
+    rpc.invoke('adoptReviewedDocument', { data, result: await reviewAndAmend(data) }),
+})
+export const adoptReviewedDocument = pikkuSessionlessFunc({
+  description: 'Keep résumé suggestions for a decision, or fill a letter that did not change.',
+  auth: false,
+  input: ReviewedDocument,
+  output: Proposal,
+  func: async ({ catalogSheets, kysely, logger, workflowService }, { data, result }, { rpc }) => {
     // The durable workflow output is the proposal. Only an explicit user decision
     // can write résumé text. Pending suggestions are never evidence.
     if (data.document === 'resume' || !result.eligible) return result

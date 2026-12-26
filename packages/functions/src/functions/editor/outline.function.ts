@@ -24,6 +24,10 @@ import {
   writeJson,
 } from '../../job-applier/storage.js'
 import { join } from 'node:path'
+import { requireText } from '../../providers/settings.js'
+import { ErrorCode } from '../../providers/contract.js'
+import { assistantById } from '../../providers/detect.js'
+import { taskQueue } from '../../providers/task-queue.js'
 
 import { context, resumeContext } from '../../job-applier/document-context.js'
 import { readDraft } from '../../job-applier/letters.js'
@@ -65,6 +69,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
   output: WorkflowRunOutput,
   func: async ({ catalogSheets, kysely, workflowService }, data, { rpc }) => {
     await assertOpen(kysely, data.id)
+    requireText()
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
     const services = { catalogSheets, kysely }
     const resume = data.document === 'resume' ? await resumeContext(services, data) : null
@@ -110,13 +115,15 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
   readonly: true,
   input: GenerationRun,
   output: GenerationStatus,
-  func: async ({ workflowService }, data) => {
+  func: async ({ kysely, workflowService }, data) => {
     const { id, runId } = data
     if (!workflowService || readJson(runPath(data), null) !== runId)
       throw new NotFoundError('Unknown document run.')
     const status = await workflowService.getRunStatus(runId)
     if (!status) throw new NotFoundError('No workflow status.')
     const result = Proposal.safeParse(status.output)
+    const task = await taskQueue(kysely).ofRun(runId)
+    const failed = !result.success && task?.state === 'failed'
     return {
       status: result.success
         ? 'ready'
@@ -125,6 +132,9 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
           : 'running',
       step:
         status.steps.find((s) => s.status === 'running')?.name ?? status.steps.at(-1)?.name ?? '',
+      assistant: assistantById(task?.provider ?? null)?.name,
+      problem: failed ? ErrorCode.safeParse(task.errorCode).data : undefined,
+      resumeAt: failed ? (task.resumeMs ?? undefined) : undefined,
       proposal: result.success && result.data.id === id ? result.data : undefined,
     }
   },
