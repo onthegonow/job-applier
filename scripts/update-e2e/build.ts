@@ -59,10 +59,12 @@ export function build(port: number): Built {
     const commit = sh(['git', 'rev-parse', 'HEAD'], root).trim()
     sh(['git', 'checkout', '--quiet', '--detach', commit], copy)
     sh(['bun', 'install', '--frozen-lockfile'], copy)
-    cpSync(
-      join(root, 'scripts/update-e2e/sends.ts.txt'),
-      join(copy, 'packages/functions/src/wirings/update-test.ts'),
-    )
+    const wirings = join(copy, 'packages/functions/src/wirings')
+    for (const [from, to] of [
+      ['sends.ts.txt', 'update-test-sends.ts'],
+      ['route.ts.txt', 'update-test.http.ts'],
+    ] as const)
+      cpSync(join(root, 'scripts/update-e2e', from), join(wirings, to))
     const tauri = join(copy, 'node_modules/.bin/tauri')
     const keys = ['key', 'other'].map((name) => join(place, name))
     for (const key of keys)

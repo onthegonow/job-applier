@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { chooseBucket } from './release/bucket.ts'
 import { checkBuild, run, sha256, sourceOf, type Run } from './release/build.ts'
-import { checkNext, publish } from './release/publish.ts'
+import { checkNext, commitInUse, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
 
 if (process.platform !== 'darwin') throw new Error('A release is signed on the owner’s Mac.')
@@ -112,6 +112,11 @@ try {
   const { version } = source
   if (manifest.version !== version) throw new Error('The app and its source differ in version.')
   checkNext(bucket, version, manifest.commit)
+  // Checked by the copies people have now. It differs from this commit's own key only in
+  // the release that changes the key.
+  const inUse = dryRun ? null : commitInUse(bucket)
+  if (inUse) run('git', ['fetch', '--quiet', 'origin', inUse])
+  const trustedKey = inUse ? sourceOf(inUse).publicKey : source.publicKey
 
   say(`Signing ${version}`)
   const unpacked = join(work, 'app')
@@ -137,7 +142,7 @@ try {
   const archive = join(work, 'app.tar.gz')
   // Without this, tar adds a `._` file for each extended attribute and breaks the seal.
   run('/usr/bin/tar', ['-czf', archive, '-C', unpacked, basename(app)], { COPYFILE_DISABLE: '1' })
-  const { publicKey, env } = updaterKey(source.publicKey)
+  const { publicKey, env } = updaterKey(trustedKey)
   run(tauri, ['signer', 'sign', '--app-version', version, archive], env)
   const signature = readFileSync(archive + '.sig', 'utf8').trim()
   checkSignature({ file: archive, signature, publicKey, version })

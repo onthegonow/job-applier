@@ -22,6 +22,12 @@ function advance(bucket: Bucket, channel: Channel, version: string) {
   writeJson(bucket, channelKey(channel), { version } satisfies Pointer)
 }
 
+/** The commit of the version people have now, whose key their copy trusts. */
+export function commitInUse(bucket: Bucket) {
+  const version = offered(bucket, 'early')
+  return version ? (readJson<Release>(bucket, releaseKey(version))?.commit ?? null) : null
+}
+
 /** Throws when this version cannot be released. Run it before the long work. */
 export function checkNext(bucket: Bucket, version: string, commit: string) {
   if (!versionPattern.test(version)) throw new Error(`${version} is not a version like 1.2.3.`)

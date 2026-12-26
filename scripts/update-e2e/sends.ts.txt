@@ -6,9 +6,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { pikkuSessionlessFunc } from '#pikku/function'
-import { wireHTTP } from '#pikku/http'
 import { pikkuWorkflowFunc } from '#pikku/workflow'
-import { localOperator } from '../middleware/local-operator.middleware.js'
 
 export const SendInput = z.object({ send: z.string() })
 export const SendOutput = z.object({ sent: z.boolean() })
@@ -44,11 +42,4 @@ export const updateTestStart = pikkuSessionlessFunc({
     void rpc.startWorkflow('updateTestFlow', input)
     return { sent: false }
   },
-})
-wireHTTP({
-  method: 'post',
-  route: '/editor/update-test',
-  auth: false,
-  func: updateTestStart,
-  middleware: [localOperator],
 })

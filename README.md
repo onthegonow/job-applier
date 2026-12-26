@@ -91,7 +91,11 @@ Set both folder keys or neither. With them set, the database (`pikku.db` in the 
 
 ## Releases and updates
 
-The editor checks [private GitHub Releases](https://github.com/onthegonow/opportunity-scout/releases) on startup and daily while open. It uses the local GitHub CLI session. Sign in with `gh auth login` if needed. The version button opens a manual check and download link even when the automatic check is unavailable. **Remind me tomorrow** defers that version for 24 hours. Updates never install or restart the app automatically.
+The Mac app updates itself. It asks an invite-only server on launch, every six hours and when you choose **Check now**, and installs only after you choose **Install and restart**. It then lets running steps finish, checks the update's signature, swaps the whole app and starts again. Before a new version changes the database, it saves a copy in `backups` in the data folder and keeps the last two. Versions only move forward. **Remind me tomorrow** hides that version for 24 hours. A browser tab shows that a version is available, but only the app can install it. A preview copy and a development run never check. When the server cannot start, the window still offers **Try again**, **Check now** and **Report a bug**.
+
+[Releasing the Mac app](docs/mac-release.md) has the owner's steps. `bun run test:update` updates a separate test app and breaks each step on the way.
+
+The packages below are for running the server without the Mac app. They do not update themselves.
 
 Download the ZIP for your platform and compare its SHA-256 digest with the release’s `SHA256SUMS`. Extract the ZIP into a new directory. Finish editing, stop the old server and back up both data directories. Keep the existing environment settings, including the same `BETTER_AUTH_SECRET`, `JOB_APPLIER_ROOT` and `PIKKU_DATA_DIR`. Run `./root db migrate` followed by `./root` from the new `root-dist` directory. Keep the previous executable and backup until you have verified your data.
 

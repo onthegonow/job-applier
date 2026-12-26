@@ -13,7 +13,7 @@ import settings from '../release/settings.json' with { type: 'json' }
 import { folderBucket, r2Bucket } from './release/bucket.ts'
 import { checkBuild, placeholderKey, run, sourceOf, workflow } from './release/build.ts'
 import { addInvite, listInvites, newCode, turnOff } from './release/invites.ts'
-import { checkNext, promote, publish } from './release/publish.ts'
+import { checkNext, commitInUse, promote, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
 
 const root = resolve(import.meta.dir, '..')
@@ -136,8 +136,11 @@ describe('the invite gate', () => {
 describe('a release', () => {
   test('only moves forward, and everyone may skip a version', () => {
     const { bucket, release } = setUp()
-    release('1.0.1')
-    expect(() => release('1.0.1')).toThrow('already released')
+    expect(commitInUse(bucket)).toBe(null)
+    release('1.0.1', 'first')
+    // The next one is checked with the key that this version's copies trust.
+    expect(commitInUse(bucket)).toBe('first')
+    expect(() => release('1.0.1', 'first')).toThrow('already released')
     expect(() => release('1.0.0')).toThrow('Early already has 1.0.1')
     expect(() => release('1.0')).toThrow('not a version')
     expect(() => promote(bucket, '1.0.2')).toThrow('not been released')

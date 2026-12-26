@@ -6,6 +6,14 @@ resource: func:getAppUpdates
 
 # User-controlled app updates
 
-A running application can contain unsaved edits. Check for stable releases in the background when the editor opens and daily thereafter. Never install or restart the app automatically. A reminder can be deferred for a day while a different, newer version warrants a fresh notice.
+The Mac app replaces itself as a whole, so the window and the server can never be on different versions. Its Rust shell finds, checks and installs the update, because a release whose server cannot start must still be replaceable by the next one. The web pages only show the state and one Install button.
 
-The release repository is private. Use the local GitHub CLI session and keep credentials out of the browser. When no authenticated session, network or published release is available, leave the editor usable and offer a link to the private releases page. During an upgrade, keep the data directories separate from the replaceable package.
+Nothing downloads or installs before the person asks. No update is forced. A reminder can be deferred for a day while a newer version warrants a fresh notice.
+
+Versions only move forward. A bad release is fixed by the next one, and there is no way back in the app. Existing data always carries over: a safety copy is made before each migration, for repair by hand.
+
+An update never interrupts work. It pauses new work, waits for running steps, and asks the server to stop without forcing it. If that takes too long, the update is given up and not the work.
+
+Downloads are private. Each person has an invite code, which decides whether they get a version Early or with Everyone. GitHub compiles, and only the owner's Mac holds the keys that sign. The signature check cannot be switched off in a released app.
+
+Pause is one switch for all work: the person's is stored, and the update's lapses by itself. Both stop schedules and workflow steps before they start, and never a step in progress.
