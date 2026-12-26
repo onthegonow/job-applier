@@ -24,7 +24,7 @@
     "build": "bun run --filter '*' --if-present build",
     "lead": "bun scripts/lead.ts",
     "preview:data": "bun --no-env-file scripts/preview-data.ts",
-    "postinstall": "bun scripts/lead.ts status",
+    "postinstall": "bunx --bun pikku bootstrap && bun scripts/lead.ts status",
     "dev": "bun scripts/lead.ts status && bunx --bun pikku dev",
     "tsc": "bun run --filter '*' tsc",
     "test": "bunx --bun pikku scenario run ci --spawn --flows sessionHealthScenario",
