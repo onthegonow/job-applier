@@ -17,6 +17,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -49,7 +50,8 @@ const temporary: string[] = []
 const running = new Set<Shell>()
 const disks: string[] = []
 function folder() {
-  const path = mkdtempSync(join(tmpdir(), 'job-applier-update-'))
+  // Tauri does not start from a path with a link in it, and macOS's temporary folder is one.
+  const path = mkdtempSync(join(realpathSync(tmpdir()), 'job-applier-update-'))
   temporary.push(path)
   return path
 }

@@ -24,6 +24,8 @@ import { m, asI18n } from '@/i18n/messages'
 import { browserProgress, readyToSubmit } from '@/lib/activity'
 import type { Job, TrackerData } from '@/lib/tracker'
 import { CompanyLink } from './CompanySheet'
+import { useAutomationRefusal } from '@/lib/provider'
+import { AssistantNotice } from './AssistantNotice'
 import { RequestNotice } from './editor/BrowserRequest'
 import { codexStatus, ThreadLink } from './editor/CodexStatus'
 import { ReviewAndSubmit } from './editor/ReviewAndSubmit'
@@ -166,6 +168,7 @@ function useEntries(data?: TrackerData, current?: Job) {
 
 export function ActivityTray({ data, current }: { data?: TrackerData; current?: Job }) {
   const entries = useEntries(data, current)
+  const refusal = useAutomationRefusal()
   const session = 'activity-tray'
   const feed = useQuery({
     queryKey: ['agentUpdates', session],
@@ -235,7 +238,7 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy}
+                  disabled={busy || !!refusal}
                   onClick={() => update.mutate({ check: true })}
                 >
                   {busy ? m.inbox__busy() : m.inbox__check()}
@@ -252,6 +255,7 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
                 </Button>
               )}
             </div>
+            {feed.data?.configured && <AssistantNotice feature="mail" />}
             {offline ? (
               <p role="alert">{problem(update.error, m.inbox__offline())}</p>
             ) : feed.data?.error ? (

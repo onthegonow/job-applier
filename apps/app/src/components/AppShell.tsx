@@ -4,6 +4,7 @@ import { PreviewBanner } from './PreviewBanner'
 import { useState } from 'react'
 import { ActivityTray } from './ActivityTray'
 import { AppUpdates } from './AppUpdates'
+import { ProviderSetup } from './ProviderSetup'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { BriefcaseBusiness, ChartPie, Table2, Workflow } from 'lucide-react'
@@ -100,6 +101,7 @@ export function AppShell() {
                   </span>
                 )}
                 <AppUpdates />
+                <ProviderSetup />
                 {path === '/app/workflows' ? (
                   <Button asChild variant="link" size="sm">
                     <Link to="/app/resume" search={{ jobId: id || 'main' }}>

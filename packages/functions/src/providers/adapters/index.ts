@@ -4,7 +4,7 @@ import type { Provider } from '../contract.js'
 import { claudeDesktopProvider } from './claude-desktop.js'
 import { codexProvider } from './codex-text.js'
 
-/** Every text provider. The first is used until a person can choose one. */
+/** Every text provider. */
 export const textProviders = (kysely: Kysely<DB>): [Provider, ...Provider[]] => [
   codexProvider({ kysely }),
   claudeDesktopProvider({ kysely }),

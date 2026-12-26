@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from '@tanstack/react-query'
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
+import { workProblem } from '@/lib/provider'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { ExternalLink } from 'lucide-react'
@@ -76,7 +77,7 @@ export function CodexNotice({ status }: { status: Status }) {
     ) : run.reason === 'legacy' ? (
       m.flow__queuedHint()
     ) : (
-      m.codex__review()
+      (workProblem(run.reason, run.assistant, run.resumeAt) ?? m.codex__review())
     )
   ) : run?.state === 'running' ? (
     progress ? (

@@ -25,8 +25,13 @@ export function assistantAccess(): Access {
   const current = readJson<Access | null>(accessFile(), null)
   if (current?.url === url) return current
   const access = { url, token: current?.token ?? randomBytes(32).toString('base64url') }
-  writeJson(accessFile(), access)
+  saveLocal(accessFile(), access)
   return access
+}
+
+/** Saves one of the app's small local files whole, readable by this user only. */
+export function saveLocal(file: string, value: unknown): void {
+  writeJson(file, value)
 }
 
 export function allowsAssistant(authorization: string | null | undefined): boolean {
@@ -39,8 +44,19 @@ export function allowsAssistant(authorization: string | null | undefined): boole
   )
 }
 
-/** The thread chosen with `bun run lead bind`. The plugin's waiter reads the same file. */
-export function chosenThread(): string | null {
+/** The heartbeat name of a main thread that the desktop plugin wakes, so it has no schedule. */
+export const pluginWake = 'desktop-plugin'
+
+/**
+ * The main thread chosen with `bun run lead bind`, if the given kind of assistant can wake it.
+ * The plugin's waiter reads the same file.
+ */
+export function chosenThread(wokenBy: 'heartbeat' | 'plugin'): string | null {
   const file = join(jobApplierPaths().local, 'lead', 'binding.json')
-  return readJson<{ thread: string } | null>(file, null)?.thread ?? null
+  const binding = readJson<{ thread: string; automation?: string } | null>(file, null)
+  if (!binding) return null
+  const { thread, automation } = binding
+  // Bindings from before the plugin's own name do not say.
+  if (automation === undefined) return thread
+  return (automation === pluginWake) === (wokenBy === 'plugin') ? thread : null
 }

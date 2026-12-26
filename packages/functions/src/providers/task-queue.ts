@@ -320,7 +320,8 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         provider,
         kind,
         deadlineMs,
-      }: Pick<Offer, 'taskId' | 'provider' | 'kind' | 'deadlineMs'>,
+        runId,
+      }: Pick<Offer, 'taskId' | 'provider' | 'kind' | 'deadlineMs' | 'runId'>,
       startedMs: number,
       outcome: { answer: string } | { error: TaskError },
     ) {
@@ -338,6 +339,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         ...newTask,
         ...noText,
         provider,
+        runId: runId ?? null,
         kind,
         deadlineMs,
         createdMs: startedMs,
@@ -349,6 +351,56 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .values({ taskId, ...row })
         .onConflict((c) => c.column('taskId').doUpdateSet(row))
         .execute()
+    },
+
+    /**
+     * Records which provider a task belongs to before it is asked, and returns the one recorded
+     * first. A later run for the same task then stays with it, whatever was chosen since.
+     */
+    async pin(taskId: string, provider: string) {
+      const at = now()
+      await db
+        .insertInto(tasks)
+        .values({
+          ...newTask,
+          ...noText,
+          taskId,
+          provider,
+          runId: null,
+          kind: 'text',
+          deadlineMs: 0,
+          state: 'cancelled',
+          createdMs: at,
+          updatedMs: at,
+        })
+        .onConflict((c) => c.column('taskId').doNothing())
+        .execute()
+      const row = await db
+        .selectFrom(tasks)
+        .select('provider')
+        .where('taskId', '=', taskId)
+        .executeTakeFirstOrThrow()
+      return row.provider
+    },
+
+    /** The task a run asked last. */
+    async ofRun(runId: string) {
+      return db
+        .selectFrom(tasks)
+        .select(['provider', 'state', 'errorCode', 'resumeMs'])
+        .where('runId', '=', runId)
+        .orderBy('updatedMs', 'desc')
+        .limit(1)
+        .executeTakeFirst()
+    },
+
+    /** Who has a task and when its usage limit resets, without settling anything. */
+    async peek(taskId: string) {
+      return db
+        .selectFrom(tasks)
+        .select(['provider', 'resumeMs'])
+        .where('taskId', '=', taskId)
+        .executeTakeFirst()
     },
 
     async read(taskId: string) {
@@ -403,6 +455,22 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .limit(1)
         .executeTakeFirst()
       return latest?.state === 'answered'
+    },
+
+    /** The sign-out or usage limit that the provider's latest work ran into, if it still counts. */
+    async standing(provider: string) {
+      const latest = await db
+        .selectFrom(tasks)
+        .select(['errorCode', 'resumeMs'])
+        .where('provider', '=', provider)
+        .where((e) =>
+          e.or([e('state', '=', 'answered'), e('errorCode', 'in', ['signed_out', 'quota'])]),
+        )
+        .orderBy('updatedMs', 'desc')
+        .limit(1)
+        .executeTakeFirst()
+      if (!latest?.errorCode || (latest.resumeMs !== null && latest.resumeMs <= now())) return null
+      return latest
     },
   }
 }

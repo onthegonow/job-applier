@@ -17,6 +17,8 @@ import {
   Users,
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@project/blocks/ui/avatar'
+import { AssistantNotice } from '@/components/AssistantNotice'
+import { useAutomationRefusal } from '@/lib/provider'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { Textarea } from '@project/blocks/ui/textarea'
@@ -84,6 +86,7 @@ function Board({ job }: { job: Job }) {
   const client = useQueryClient()
   const jobId = job.id,
     queryKey = ['outreach', jobId]
+  const refusal = useAutomationRefusal()
   const query = useQuery({
     queryKey,
     queryFn: () => desktop.post('/editor/outreach', { jobId, action: 'read' }),
@@ -154,6 +157,7 @@ function Board({ job }: { job: Job }) {
   return (
     <main className="mx-auto max-w-6xl space-y-5 px-5 py-7">
       <h1 className="text-xl font-semibold">{m.out__title()}</h1>
+      <AssistantNotice feature="outreach" />
       {(query.isError || isError) && (
         <p role="alert">
           {problem(mutation.error, m.flow__error())}
@@ -178,7 +182,7 @@ function Board({ job }: { job: Job }) {
             <Button
               size="sm"
               variant="outline"
-              disabled={dirty || isPending || query.data?.busy}
+              disabled={dirty || isPending || query.data?.busy || !!refusal}
               onClick={() => mutate('find')}
             >
               <Search />
@@ -367,6 +371,7 @@ function Board({ job }: { job: Job }) {
                           !isSubmitted(job) ||
                           dirty ||
                           isPending ||
+                          !!refusal ||
                           lead.duplicate ||
                           lead.connection === 'pending' ||
                           lead.state !== 'draft' ||

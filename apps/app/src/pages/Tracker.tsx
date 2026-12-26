@@ -19,6 +19,7 @@ import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
+import { AssistantNotice } from '@/components/AssistantNotice'
 import { CopyButton } from '@/components/editor/BrowserRequest'
 import {
   isSubmitted as applied,
@@ -404,6 +405,7 @@ export function Tracker() {
           <RefreshCw />
         </Button>
       </div>
+      <AssistantNotice feature="listings" />
       {share && (
         <div className="flex flex-wrap items-center gap-3 rounded-lg border bg-background p-3 text-sm">
           {m.flow__shareHint()}

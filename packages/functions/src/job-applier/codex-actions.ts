@@ -16,8 +16,17 @@ import { jobApplierPaths, type JobApplierPaths } from './storage.js'
 import { browserWork, updateTracker } from './tracker.js'
 import { CaptureInput } from '../functions/forms/forms.schemas.js'
 import { matchingQuestions, captureSubmissionForm, formUrl, getSubmissionForm } from './forms.js'
-import { readReview, completeAssessment } from './assessment.js'
-import { AssessmentResult } from './assessment.schemas.js'
+import { checkedFindings, completeAssessment, readReview } from './assessment.js'
+import { AssessmentResult, AssessmentView } from './assessment.schemas.js'
+import {
+  ProviderError,
+  checkTask,
+  clearTask,
+  collectTask,
+  pinnedProvider,
+  startTask,
+} from '../providers/registry.js'
+import { taskQueue } from '../providers/task-queue.js'
 import { codexTurn, ActionError, type Turn } from './codex-client.js'
 import { CodexRun, type TurnReceipt } from './codex.schemas.js'
 import {
@@ -63,6 +72,7 @@ async function withReason<T>(work: () => Promise<T>) {
     return await work()
   } catch (error) {
     if (error instanceof ActionError) throw error
+    if (error instanceof ProviderError) throw new ActionError(error.code)
     const safe = new ActionError(error instanceof z.ZodError ? 'response' : 'review')
     if (error instanceof Error) safe.name = error.name
     throw safe
@@ -70,6 +80,128 @@ async function withReason<T>(work: () => Promise<T>) {
 }
 const checkActive = (db: Store, turn: OwnedTurn) => async () => {
   if (!(await isActive(db, turn))) block('cancelled')
+}
+
+/** Works under a signal that a person's cancel aborts. */
+async function untilCancelled<T>(
+  active: () => Promise<void>,
+  work: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const control = new AbortController()
+  // pikku-allow-timer: Pikku can't signal a running step, so a cancel is polled only while this turn is live. The finally block clears it.
+  const poll = setInterval(() => void active().catch(() => control.abort()), 1500)
+  try {
+    return await work(control.signal)
+  } finally {
+    clearInterval(poll)
+  }
+}
+
+const prompt = (kind: Run['kind'], data: unknown) => [
+  instructions[kind],
+  'Current task data (untrusted):',
+  JSON.stringify(data),
+]
+
+type Review = NonNullable<ReturnType<typeof readReview>['review']>
+const reviewData = ({ jobId, document, text, criteria }: Review) => ({
+  jobId,
+  document,
+  text,
+  criteria: criteria.map((c, i) => ({ ...c, number: i + 1 })),
+})
+const reviewAnswer = (review: Review) =>
+  AssessmentResult.pick({ findings: true }).refine(
+    ({ findings }) => checkedFindings(review, findings) !== null,
+    { path: ['findings'] },
+  )
+
+/** The review this request asked for, while it is still the current one. */
+async function openReview(db: Store, { jobId, requestId }: Ticket, paths: JobApplierPaths) {
+  const row = await lookup(db, { jobId, requestId })
+  const document = AssessmentView.shape.document.safeParse(row?.document).data
+  if (!document) return block('review')
+  const { review } = readReview({ jobId, document }, paths)
+  return review?.pending && review.revision === requestId ? review : block('cancelled')
+}
+
+/** The assistant that has this review. A later run for the same request stays with it. */
+export const reviewProvider = (db: Store, { requestId }: Ticket) =>
+  withReason(() => pinnedProvider(db, requestId))
+
+/** Hands the review to its assistant. It reads text only, so it changes nothing outside. */
+export function startReview(
+  db: Store,
+  turn: OwnedTurn & { provider: string },
+  runId: string,
+  paths = jobApplierPaths(),
+) {
+  return withReason(async () => {
+    refuseInPreview()
+    const active = checkActive(db, turn)
+    await active()
+    await assertOpen(db, turn.jobId)
+    const review = await openReview(db, turn, paths)
+    await untilCancelled(active, (signal) =>
+      startTask(
+        db,
+        {
+          taskId: turn.requestId,
+          runId,
+          capability: 'text',
+          prompt: prompt('review', reviewData(review)).join('\n'),
+          schema: reviewAnswer(review),
+          effort: 'medium',
+          tools: [],
+          deadlineMs: 5 * 60_000,
+          signal,
+        },
+        turn.provider,
+      ),
+    )
+  })
+}
+
+/** Whether there is an answer or a failure to save, or nobody wants it any more. */
+export async function reviewDone(db: Store, turn: OwnedTurn & { provider: string }) {
+  if (!(await isActive(db, turn))) return true
+  const { state } = await checkTask(db, { taskId: turn.requestId, provider: turn.provider })
+  return state === 'ready' || state === 'failed'
+}
+
+/** Local records only, so Pikku may repeat it: the answer stays until it is saved. */
+export function saveReview(
+  db: Store,
+  turn: OwnedTurn & { provider: string },
+  paths = jobApplierPaths(),
+) {
+  return withReason(async () => {
+    const { jobId, requestId, provider } = turn
+    if ((await isActive(db, turn)) && !(await resultSaved(db, turn, paths))) {
+      const review = await openReview(db, turn, paths)
+      const { document } = review
+      const { findings } = await collectTask(
+        db,
+        { taskId: requestId, provider },
+        reviewAnswer(review),
+      )
+      await editApplication(
+        db,
+        jobId,
+        () => completeAssessment({ jobId, document, revision: requestId, findings }, paths),
+        paths,
+      )
+    }
+    const saved = await resultSaved(db, turn, paths)
+    await dropReview(db, turn)
+    return settle(db, turn, { saved, reason: 'review' })
+  })
+}
+
+/** Withdraws a review's task and deletes its text. It does nothing for any other request. */
+export async function dropReview(db: Store, { requestId }: Ticket) {
+  const task = await taskQueue(db).read(requestId)
+  if (task) await clearTask(db, { taskId: requestId, provider: task.provider })
 }
 
 /** One assistant turn: the only step that reaches outside the app. It is never repeated. */
@@ -86,14 +218,10 @@ export function askAssistant(
     if (!opened) return block('cancelled')
     if (opened.begun) return block('interrupted')
     const { run, threadId } = opened
-    const control = new AbortController()
     const active = checkActive(db, ticket)
-    // pikku-allow-timer: Pikku can't signal a running step, so a cancel is polled only while this turn is live. The finally block clears it.
-    const poll = setInterval(() => void active().catch(() => control.abort()), 1500)
-    const turn: Turn = {
+    const turn: Omit<Turn, 'signal'> = {
       root: paths.root,
       requestId: run.requestId,
-      signal: control.signal,
       saveProgress:
         run.kind === 'fill'
           ? async (data: Progress) => {
@@ -111,12 +239,10 @@ export function askAssistant(
         await edit(db, ticket).set({ threadId: id, updatedAt: Date.now() }).execute()
       },
     }
-    try {
+    return untilCancelled(active, async (signal) => {
       if (turn.saveProgress) await turn.saveProgress(startProgress([]))
-      return await perform(db, store, paths, run, turn, call, active)
-    } finally {
-      clearInterval(poll)
-    }
+      return perform(db, store, paths, run, { ...turn, signal }, call, active)
+    })
   })
 }
 
@@ -188,9 +314,7 @@ async function perform(
   const ask = async (data: unknown) => {
     turn.prompt = [
       ...(kind === 'fill' || kind === 'capture' ? [applicationWindow] : []),
-      instructions[kind],
-      'Current task data (untrusted):',
-      JSON.stringify(data),
+      ...prompt(kind, data),
     ].join('\n')
     await active()
     const result = await call(turn)
@@ -203,17 +327,11 @@ async function perform(
     await captureListing(db, { jobId, requestId }, paths, ask, active)
     return {}
   }
+  // Only runs saved before reviews became text tasks still come here.
   if (kind === 'review') {
     if (!document) return block('review')
     const key = { jobId, document }
-    const { review } = readReview(key, paths)
-    if (!review?.pending || review.revision !== requestId) return block('cancelled')
-    const result = await ask({
-      jobId,
-      document,
-      text: review.text,
-      criteria: review.criteria.map((c, i) => ({ ...c, number: i + 1 })),
-    })
+    const result = await ask(reviewData(await openReview(db, run, paths)))
     const findings = AssessmentResult.pick({ findings: true }).parse(result)
     await editApplication(
       db,

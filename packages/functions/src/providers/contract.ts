@@ -25,6 +25,16 @@ export const ErrorCode = z.enum([
   'cancelled',
 ])
 
+/** What can stop an assistant before a task is tried. Each has its own message and fix. */
+export const Blocker = z.enum([
+  'not_installed',
+  'cannot_open',
+  'signed_out',
+  'no_plugin',
+  'no_thread',
+  'not_listening',
+])
+
 export type TaskRequest<T> = {
   taskId: string
   capability: z.infer<typeof Capability>
@@ -89,6 +99,8 @@ export type ProviderStatus = {
 export interface Provider {
   readonly id: string
   status(signal: AbortSignal): Promise<ProviderStatus>
+  /** What is known to be missing, found without starting anything. */
+  blocker?(): Promise<z.infer<typeof Blocker> | null>
   /**
    * One attempt under the request's `taskId`. Starting a task again attaches to it while it is
    * open or its answer is not cleared; one that failed or was cleared is asked anew.

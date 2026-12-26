@@ -9,6 +9,7 @@ import {
 } from '../functions/applications/application-cli.functions.js'
 
 import { recoverResumeDecisions } from '../functions/editor/learning.function.js'
+import { setUpInTerminal } from '../functions/providers/provider.function.js'
 import { captureLocalSubmissionFormFromStdin } from '../functions/forms/forms.function.js'
 
 const render = pikkuCLIRender<unknown>((_, data) => {
@@ -20,6 +21,16 @@ wireCLI({
   description: 'Manage application documents and review receipts on this Mac.',
   render,
   commands: {
+    setup: pikkuCLICommand({
+      func: setUpInTerminal,
+      description: 'Return the next setup question from the running app, or answer it.',
+      options: {
+        answer: { description: 'The user’s answer to the current question' },
+        thread: { description: 'The ID of the thread that becomes the main one' },
+        automation: { description: 'The ID of that thread’s verified heartbeat' },
+        json: { description: 'Print JSON, which is the only format' },
+      },
+    }),
     'capture-form': pikkuCLICommand({
       func: captureLocalSubmissionFormFromStdin,
       description: 'Capture a redacted form from standard input for a tracked job.',

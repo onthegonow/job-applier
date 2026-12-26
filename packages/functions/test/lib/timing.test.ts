@@ -43,9 +43,13 @@ void test('each pause and wait lasts as long as it should', () => {
       ]),
   )
   assert.deepEqual(Object.fromEntries(waits), {
+    'checkAssistant: Wait for the answer': '3s for 10min',
     'checkText: Wait for the answer': '30s for 12h',
     'connectorCatalogPlan: The connector confirms the planned rows': '15min',
     'dispatchCodex: Wait for this job': '15s for 1h',
+    'dispatchCodex: Wait for the review': '15s for 12h',
+    'generateReviewedDocument: Wait for the draft': '15s for 12h',
+    'generateReviewedDocument: Wait for the review': '15s for 12h',
     'linkedinOutreach: Collect simultaneous approvals': '15s',
     'linkedinOutreach: Wait for the browser': '15s for 2h',
     'linkedinOutreach: Wait for the last approval': '2s for 5min',

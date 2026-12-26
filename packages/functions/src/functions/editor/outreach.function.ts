@@ -1,6 +1,7 @@
 import { publishReplies } from '../../job-applier/inbox.js'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { refuseInPreview } from '../../lib/preview.js'
+import { automationRefusal, requireAutomation } from '../../providers/settings.js'
 import { nextRun } from '../../lib/start-once.js'
 import {
   OutreachInput,
@@ -42,7 +43,10 @@ export const manageOutreach = pikkuSessionlessFunc({
   input: OutreachInput,
   output: OutreachView,
   func: async ({ kysely, catalogSheets, workflowService }, input, { rpc }) => {
-    if (input.action === 'approve' || input.action === 'find') refuseInPreview()
+    if (input.action === 'approve' || input.action === 'find') {
+      refuseInPreview()
+      requireAutomation()
+    }
     return outreach({ kysely, catalogSheets }, input, async ({ input: ticket, key }) => {
       const next = await nextRun(
         { kysely, workflowService },
@@ -69,9 +73,11 @@ export const reserveOutreachBrowser = pikkuSessionlessFunc({
   description: 'Take the one LinkedIn browser session, unless another unfinished run has it.',
   input: OutreachRun,
   output: OutreachReady,
-  func: async ({ kysely, workflowRunService }, { runId }) => ({
-    ready: await reserveBrowser(kysely, runId, workflowRunService),
-  }),
+  func: async ({ kysely, workflowRunService }, { runId }) => {
+    // Everything after this step uses the browser.
+    requireAutomation()
+    return { ready: await reserveBrowser(kysely, runId, workflowRunService) }
+  },
 })
 export const chooseOutreachMessages = pikkuSessionlessFunc({
   description: 'Collect the approved messages that can no longer be cancelled.',
@@ -132,7 +138,8 @@ export const runOutreachBatch = pikkuSessionlessFunc({
   input: OutreachTicket,
   output: OutreachResult,
   func: async ({ kysely, workflowService, workflowRunService }, _data, { rpc }) => {
-    if (!(await monitoringDue(kysely, workflowRunService))) return { processed: false }
+    if (automationRefusal() || !(await monitoringDue(kysely, workflowRunService)))
+      return { processed: false }
     const next = await nextRun({ kysely, workflowService }, replyCheck)
     if (next.start) {
       try {

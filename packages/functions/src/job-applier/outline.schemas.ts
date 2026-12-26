@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { JobKey, LetterRegion } from './letter.schemas.js'
 import { AssessmentFinding } from './assessment.schemas.js'
+import { ErrorCode } from '../providers/contract.js'
 import { RequirementQuote } from './requirement.schemas.js'
 
 export const SectionKey = z.enum(['opening', 'primary', 'secondary', 'distinct', 'closing'])
@@ -96,9 +97,22 @@ export const Proposal = GenerationKey.extend({
   eligible: z.boolean(),
   appliedVersion: z.string().optional(),
 })
+const Assistant = z.object({ provider: z.string() })
+const AssistantTask = z.object({ taskId: z.string(), provider: z.string() })
+export const DraftRequest = Assistant.extend({ data: DocumentContext })
+export const DraftAnswer = z.object({ data: DocumentContext, task: AssistantTask })
+export const ReviewRequest = Assistant.extend({ data: Written })
+export const ReviewAnswer = z.object({ data: Written, task: AssistantTask })
+export const ReviewedDocument = z.object({ data: Written, result: Proposal })
 export const GenerationStatus = z.object({
   status: z.string(),
   step: z.string(),
+  /** Why the assistant did not finish, as one of its error codes. */
+  problem: ErrorCode.optional(),
+  /** Epoch milliseconds, when a usage limit's reset time is known. */
+  resumeAt: z.number().optional(),
+  /** The name of the assistant that has this run. */
+  assistant: z.string().optional(),
   proposal: Proposal.optional(),
 })
 export const GenerationRun = DocumentKey.extend({ runId: z.string().min(1).max(128) })

@@ -2,9 +2,12 @@ import { runMacPdfScript, runRenderer } from '../lib/preview-guard.js'
 import { previewMode, refuseInPreview } from '../lib/preview.js'
 import { focusScript } from './focus-application.js'
 import { macPdfScript } from './mac-pdf-script.js'
+import { chatGptApp } from '../providers/adapters/apps.js'
+import { programOf } from '../providers/detect.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
 import { execFile, spawn } from 'node:child_process'
+import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -317,12 +320,11 @@ export function runMacPdf(input: string, program = '/usr/bin/osascript') {
   })
 }
 
-// Use the desktop installation first. A shell npm shim may be stale or missing.
+// Only the desktop app's own program. A missing one fails to start and is reported as absent.
 function codexCommand(root: string) {
   refuseInPreview()
-  const bundled =
-    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
-  const binary = process.env.JOB_APPLIER_CODEX_BIN || (existsSync(bundled) ? bundled : 'codex')
+  const { override, paths } = chatGptApp
+  const binary = process.env[override] || (programOf(chatGptApp) ?? paths[0])
   const { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } = process.env
   return { binary, options: { cwd: root, env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } } }
 }
@@ -379,9 +381,21 @@ export async function archiveCodexThread(root: string, threadId: string) {
 // CLI host settings stay at the local adapter boundary.
 export const leadHost = () => ({
   args: process.argv.slice(2),
-  thread: process.env.CODEX_THREAD_ID,
+  thread: process.env[chatGptApp.threadVariable],
+  environment: process.env as Record<string, string | undefined>,
   api: process.env.JOB_APPLIER_API ?? 'http://127.0.0.1:7104/api',
 })
+
+/** Binds the main thread with the lead command, which owns that file. */
+export async function bindLead(thread: string, automation: string) {
+  const command = fileURLToPath(new URL('../../../../scripts/lead.ts', import.meta.url))
+  await promisify(execFile)(process.execPath, [command, 'bind', thread, automation], {
+    timeout: 15_000,
+  })
+}
+
+/** What detection may see of this Mac. */
+export const machine = () => ({ env: process.env, home: homedir(), exists: existsSync })
 
 /** A preview copy must not hand work to a desktop assistant. */
 export const previewCopy = () => process.env.JOB_APPLIER_PREVIEW === '1'

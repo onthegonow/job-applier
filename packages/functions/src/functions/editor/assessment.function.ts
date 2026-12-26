@@ -1,7 +1,7 @@
-import { randomUUID } from 'node:crypto'
 import { editApplication } from '../../job-applier/submission.js'
-import { enqueue, replaceReviews, requestRun } from '../../job-applier/codex-queue.js'
+import { queueAssessment, requestRun } from '../../job-applier/codex-queue.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { requireText } from '../../providers/settings.js'
 import { nextRun } from '../../lib/start-once.js'
 import {
   Subject,
@@ -65,14 +65,13 @@ export const requestDocumentAssessment = pikkuSessionlessFunc({
   input: AssessmentInput,
   output: AssessmentResponse,
   func: async ({ kysely, logger, workflowService }, data, { rpc }) => {
-    const ticket = { jobId: data.jobId, requestId: randomUUID() }
-    const run = { ...ticket, kind: 'review' as const, document: data.document }
-    // The request first: a crash before the review file leaves a request that settles itself.
-    const saved = await editApplication(kysely, data.jobId, async () => {
-      await enqueue(kysely, run)
-      return requestAssessment(data, undefined, ticket.requestId)
-    })
-    await replaceReviews(kysely, run)
+    requireText()
+    // The marker lets the schedule queue this review if the app stops before the next line.
+    const saved = await editApplication(kysely, data.jobId, () =>
+      requestAssessment(data, undefined, 'background'),
+    )
+    const ticket = await queueAssessment(kysely, data)
+    if (!ticket) return saved
     try {
       const { start } = await nextRun({ kysely, workflowService }, requestRun(ticket))
       if (start) await rpc.startWorkflow('dispatchCodex', ticket, start)

@@ -4,6 +4,7 @@ import { requestRun } from '../../job-applier/codex-queue.js'
 import { trackerActivity } from '../../job-applier/activity.js'
 import { letterPdfStates, savedLetterPdf } from '../../job-applier/letter-pdf.js'
 import { researchOnce } from '../../job-applier/company-start.js'
+import { requireAutomation } from '../../providers/settings.js'
 import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
@@ -64,6 +65,7 @@ export const changeJobTracker = pikkuSessionlessFunc({
   input: TrackerChange,
   output: TrackerRow,
   func: async ({ kysely, catalogSheets, logger, workflowService }, data, { rpc }) => {
+    if (data.request) requireAutomation()
     const { ticket, action, letterChecked, ...row } = await updateTracker(
       kysely,
       catalogSheets,

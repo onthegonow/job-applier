@@ -16,6 +16,7 @@ import {
 } from '@project/blocks/ui/dialog'
 import { m, asI18n } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
+import { useAssistants, workProblem } from '@/lib/provider'
 
 type Region = 'EU' | 'US'
 type Plan = { contextHash: string; runId: string | null }
@@ -155,7 +156,16 @@ export function GenerateButton({
 }
 export function ReviewReport({ state, version }: { state: State; version?: string }) {
   const { status, result, running, generate } = state
-  if (generate.isError) return <p role="alert">{problem(generate.error, m.gen__error())}</p>
+  const assistants = useAssistants().data
+  if (generate.isError)
+    return (
+      <p role="alert">
+        {problem(
+          generate.error,
+          assistants && !assistants.active ? m.provider__chooseFirst() : m.gen__error(),
+        )}
+      </p>
+    )
   if (status.isError)
     return (
       <Button variant="outline" onClick={() => void status.refetch()}>
@@ -163,8 +173,12 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
       </Button>
     )
   if (running) return null
-  if (status.data?.status === 'failed')
-    return <p role="alert">{m.outline__failed({ step: status.data.step })}</p>
+  if (status.data?.status === 'failed') {
+    const { step, problem: code, assistant, resumeAt } = status.data
+    return (
+      <p role="alert">{workProblem(code, assistant, resumeAt) ?? m.outline__failed({ step })}</p>
+    )
+  }
   if (!result) return null
   return (
     <div className="space-y-2 text-sm">

@@ -7,6 +7,7 @@ import {
   readJson,
   writeJson,
 } from '../packages/functions/src/job-applier/storage.js'
+import { postSetup, setUpFromTerminal } from '../packages/functions/src/providers/terminal-setup.js'
 
 type Binding = {
   thread: string
@@ -80,7 +81,25 @@ export async function lead(
     return result
   })
 }
+/** `job-applier setup` for an installation that ships only this script. */
+export async function setup(args: string[], { api, environment } = leadHost()) {
+  const option = (name: string) => {
+    const at = args.indexOf('--' + name)
+    return at < 0 ? undefined : args[at + 1]
+  }
+  const input = {
+    answer: option('answer'),
+    thread: option('thread'),
+    automation: option('automation'),
+  }
+  const bind = async (thread: string, automation: string) => {
+    await lead(['bind', thread, automation])
+  }
+  return setUpFromTerminal(input, { post: postSetup(api), bind, environment })
+}
 async function main() {
-  console.log(JSON.stringify(await lead(leadHost().args)))
+  const { args } = leadHost()
+  const [action, ...rest] = args
+  console.log(JSON.stringify(await (action === 'setup' ? setup(rest) : lead(args))))
 }
 if (import.meta.main) void main()

@@ -480,6 +480,8 @@ export async function collectOutcomes(
     for (const r of page) {
       const occurredAt = new Date(r.updatedAt).getTime()
       if (occurredAt < since || !['completed', 'failed', 'cancelled'].includes(r.status)) continue
+      // Setup shows its own checks where the person started them.
+      if (r.workflow === 'checkAssistant') continue
       const own = ownOutcome[r.workflow]?.(r.input ?? {}, r.id)
       const quiet = ['reviewApplicationInbox', 'linkedinOutreach', 'reconcileApplications']
       if (r.status === 'completed' && (own || quiet.includes(r.workflow))) continue
