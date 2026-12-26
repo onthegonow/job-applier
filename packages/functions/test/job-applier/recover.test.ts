@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
-import { getSingletonServices } from '@pikku/core/state'
 import { sql } from 'kysely'
 import { requestAssessment, readReview } from '../../src/job-applier/assessment.js'
 import { claim, enqueue, lookup, status, type Run } from '../../src/job-applier/codex-queue.js'
@@ -418,11 +417,9 @@ async function waitingFill(t: TestContext) {
   const { handler } = asked.steps!
   const context = JSON.parse(JSON.stringify(asked.steps!.context))
   const call = (name: string, input: unknown) =>
-    answerStep(
-      getSingletonServices() as never,
-      { handler, context },
-      { name, input },
-    ) as ReturnType<typeof field>
+    answerStep(host.services() as never, { handler, context }, { name, input }) as ReturnType<
+      typeof field
+    >
   return {
     ...host,
     ticket,

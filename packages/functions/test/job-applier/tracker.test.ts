@@ -1025,6 +1025,8 @@ void test('star queues one download, validates the job, and preserves tracker ed
           },
         ],
         paths,
+        // A desktop app may collect the task hours later.
+        Date.now() + 6 * 60 * 60_000,
       )
       return { saved: true }
     }

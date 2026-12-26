@@ -267,6 +267,8 @@ export async function localApp(
         dying = { name, died }
       })
     },
+    /** The app's services as they are now, after any restart. */
+    services: () => app!.services,
     rpc: () => rpcService.getContextRPCService(app!.services as never, {}),
     /** A request from the app's own page. */
     async request(method: string, path: string, body?: unknown) {

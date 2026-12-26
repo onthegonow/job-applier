@@ -407,15 +407,15 @@ export function saveTurn(services: StepServices, turn: Started, paths = jobAppli
   return withReason(async () => {
     const row = await lookup(db, turn)
     if (row && (await isActive(db, turn)) && !(await resultSaved(db, turn, paths))) {
-      const { schema, save } = kinds[row.kind as Run['kind']]
+      const kind = kinds[row.kind as Run['kind']]
       const open = { services, turn, paths }
       const answer = async () => {
         const task = { taskId: turn.requestId, provider: turn.provider }
-        const value = await collectTask(db, task, await schema(open))
+        const value = await collectTask(db, task, await kind.schema(open))
         const stopped = Blocked.safeParse(value).data
         return stopped ? block(stopped.blocked) : value
       }
-      await save(open, answer, turn)
+      await kind.save(open, answer, turn)
     }
     const saved = await resultSaved(db, turn, paths)
     await dropTask(db, turn)
