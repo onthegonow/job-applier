@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { roles } from '../job-applier/title-groups.js'
 
 /** The main résumé that a job's copy comes from. */
 export const Resume = z.enum(['us', 'eu', 'eu-enterprise'])
@@ -39,3 +40,57 @@ export const RecoveredDecisions = z.object({
   unknown: z.number(),
   undecided: z.number(),
 })
+
+export const TitleGroup = z.enum(roles)
+export const RuleKind = z.enum(['keep', 'change', 'style'])
+export const RuleSection = z.enum([...LearningSection.options, 'any'])
+export const Rule = z.object({
+  ruleId: z.string(),
+  /** Empty for a pattern across résumés. */
+  resume: Resume.nullable(),
+  text: z.string(),
+  kind: RuleKind,
+  section: RuleSection,
+  titleGroup: TitleGroup.nullable(),
+  status: z.enum(['suggested', 'on', 'off']),
+  origin: z.enum(['learned', 'starter', 'typed']),
+  contested: z.boolean(),
+})
+export const RuleView = Rule.extend({
+  /** Not used for 90 days or 20 jobs. It stays on until the person decides. */
+  stale: z.boolean(),
+  lastUsedMs: z.number().nullable(),
+  accepted: z.number(),
+  decided: z.number(),
+  support: z.array(z.object({ jobId: z.string().nullable(), decisions: z.number() })),
+  /** The résumé rules behind a pattern. */
+  basedOn: z.array(z.string()),
+})
+export const RulesView = z.object({
+  enabled: z.boolean(),
+  resumes: z.array(Resume),
+  limit: z.number(),
+  rules: z.array(RuleView),
+})
+export const RuleKey = z.object({ ruleId: z.string().min(1).max(100) })
+export const SaveRuleInput = Rule.pick({
+  resume: true,
+  kind: true,
+  section: true,
+  titleGroup: true,
+}).extend({ ruleId: z.string().max(100).optional(), text: z.string().max(400) })
+export const SwitchRuleInput = RuleKey.extend({ on: z.boolean() })
+export const RuleSettings = z.object({ enabled: z.boolean() })
+/** `problem` says why nothing was changed. */
+export const RuleSaved = z.object({
+  problem: z
+    .enum(['length', 'number', 'employer', 'title', 'name', 'quote', 'full', 'missing'])
+    .nullable(),
+})
+export const RunRulesInput = z.object({ runId: z.string().min(1).max(128) })
+export const RunRules = z.object({
+  baseline: z.boolean(),
+  fields: z.record(z.string(), z.array(z.string())),
+})
+
+export const NoInput = z.object({})

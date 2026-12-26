@@ -159,6 +159,8 @@ type Props = {
   onSave: (snapshot: PlateSnapshot) => void
   onSelect?: (ids: string[]) => void
   locked?: boolean
+  /** The rules behind each suggestion, by field. */
+  shaped?: { baseline: boolean; fields: Record<string, string[]> }
 }
 export function PlateWorkspace({
   kind,
@@ -170,6 +172,7 @@ export function PlateWorkspace({
   onSave,
   onSelect,
   locked = false,
+  shaped,
 }: Props) {
   const { template, order, styles, bullets } = useMemo(() => layout(html ?? ''), [html])
   const [value, setValue] = useState(
@@ -401,6 +404,9 @@ export function PlateWorkspace({
                         </div>
                       )}
                       <p className="text-xs text-muted-foreground">{m.lab__guidance()}</p>
+                      {shaped?.baseline && (
+                        <p className="text-xs text-muted-foreground">{m.rules__baseline()}</p>
+                      )}
                     </>
                   ) : (
                     <p className="text-sm">{m.changes__emptyReview()}</p>
@@ -418,6 +424,12 @@ export function PlateWorkspace({
                         </span>
                         <span className="font-semibold">{asI18n(text)}</span>
                         <span>{asI18n(reason)}</span>
+                        {!authored.has(id) &&
+                          shaped?.fields[id]?.map((rule) => (
+                            <span key={rule} className="text-xs text-muted-foreground">
+                              {m.rules__shaped({ rule })}
+                            </span>
+                          ))}
                         {!!placeholder && (
                           <span className="rounded bg-score-fair p-1 text-score-ink">
                             {m.changes__prompt({ prompt: placeholder })}

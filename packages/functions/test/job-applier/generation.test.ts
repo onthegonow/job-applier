@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeDocument, reviewAndAmend } from '../../src/job-applier/document-model.js'
+import { digest } from '../../src/job-applier/storage.js'
 import { DocumentContext } from '../../src/job-applier/outline.schemas.js'
 import type { Turn } from '../../src/job-applier/codex-client.js'
 
@@ -101,7 +102,7 @@ for (const type of ['resume', 'letter'] as const) {
         assert.deepEqual(payload.requirements, inputs.requirements)
         assert.equal(payload.resume, inputs.resume)
         if (type === 'letter') assert.match(turn.prompt, /writing sample only/)
-        else assert.match(turn.prompt, /Product Leader and Founder/)
+        else assert.doesNotMatch(turn.prompt, /Founder/)
       }
       if (type === 'letter') assert.match(turns[1].prompt, /abrupt jump/)
       assert.match(turns[0].name, /Generate$/)
@@ -117,6 +118,42 @@ for (const type of ['resume', 'letter'] as const) {
     },
   )
 }
+// Digests of the prompts before rules existed. The résumé ones lack only the headline sentence.
+const before = {
+  resume: [
+    '68ae3afe106719393f90b2c552f95d2caf30e0672b9386b4265b11b8114f678a',
+    'c92e50cd772beb723662e1d142fe96265ecfbfa6ad6f33d5841a9985cf958648',
+  ],
+  letter: [
+    '09d13a58234681bfde7c7e651b425f483e341871e28a418a5862da7ef2cc9b16',
+    '33bea49df50222765ab2371edd9f1e1c8973e1201ac97f0ea5011976dcaf0489',
+  ],
+}
+void test('without rules each prompt is the old one, and rules add one block to a résumé', async () => {
+  async function prompts(type: 'resume' | 'letter', preferences?: string) {
+    const turns: Turn[] = []
+    const answer = type === 'letter' ? { text: 'Dear team,\n\n' + first } : { changes: [] }
+    const call = async (turn: Turn) => {
+      turns.push(turn)
+      return turns.length === 2 ? { ...answer, ...review(evidence) } : answer
+    }
+    const written = await writeDocument(source(type), call, preferences)
+    // The synthetic letter does not quote the evidence, so only its prompt matters here.
+    await reviewAndAmend(written, call, preferences).catch(() => {})
+    return turns
+  }
+  for (const type of ['resume', 'letter'] as const)
+    assert.deepEqual(
+      (await prompts(type)).map((turn) => digest(turn.prompt)),
+      before[type],
+    )
+  const block = 'Preferences\nR1 (bullet, style): Open with the outcome.'
+  const plain = await prompts('resume')
+  for (const [i, turn] of (await prompts('resume', block)).entries()) {
+    assert.equal(turn.prompt.replace('\n' + block, ''), plain[i].prompt)
+    assert.notEqual(turn.requestId, plain[i].requestId)
+  }
+})
 void test('a two-sentence opening can lead with the work before naming verified years', async () => {
   const text =
     'Dear team,\n\nI built our sales team and signed five customers. That was my first product launch in 12 years in software.'

@@ -17,6 +17,8 @@ type Edit = z.infer<typeof SavedEdit>
 type Paths = ReturnType<typeof jobApplierPaths>
 type Written = Pick<z.infer<typeof DocumentContext>, 'id' | 'region' | 'title'>
 
+export const idsOf = (json: string) => JSON.parse(json) as string[]
+
 /** The text the editor saves when a suggestion is accepted, with its open prompt. */
 export const acceptedText = (s: { proposedText: string; placeholder: string | null }) =>
   s.proposedText + (s.placeholder ? ' [[' + s.placeholder.replace(/[[\]]/g, '').trim() + ']]' : '')
@@ -38,8 +40,40 @@ export function sectionsOf(template: string) {
 export const mainResume = (jobId: string, region: ResumeId, paths = jobApplierPaths()): ResumeId =>
   parentRegion(region, paths.root, jobId)
 
-/** The run's row, written once. A step that runs again finds the first one. */
-export async function ensureRun(db: Db, runId: string, data: Written, paths = jobApplierPaths()) {
+/**
+ * The rules a run may use, strongest first: this résumé before patterns, typed before the rest,
+ * then the newest. A baseline run leaves the learned ones out.
+ */
+async function rulesInForce(tx: Db, resume: ResumeId, titleGroup: string, baseline: number) {
+  const rules = await tx
+    .selectFrom('jobApplierLearningRules')
+    .select(['ruleId', 'origin', 'pattern'])
+    .where('status', '=', 'on')
+    .where((e) =>
+      e.exists(e.selectFrom('jobApplierLearningSettings').select('id').where('enabled', '=', 1)),
+    )
+    .where((e) => e.or([e('resume', '=', resume), e('pattern', '=', 1)]))
+    .where((e) => e.or([e('titleGroup', 'is', null), e('titleGroup', '=', titleGroup)]))
+    .orderBy('createdMs', 'desc')
+    .orderBy('ruleId')
+    .execute()
+  const rank = (r: (typeof rules)[number]) => r.pattern * 2 + Number(r.origin !== 'typed')
+  return rules
+    .filter((rule) => !baseline || rule.origin !== 'learned')
+    .sort((a, b) => rank(a) - rank(b))
+}
+
+/**
+ * The run's row, written once. A step that runs again finds the first one. `writing` freezes the
+ * rules the writer is about to be shown, so the reviewer sees the same ones.
+ */
+export async function ensureRun(
+  db: Db,
+  runId: string,
+  data: Written,
+  paths = jobApplierPaths(),
+  writing = false,
+) {
   const resume = mainResume(data.id, data.region === 'EU' ? 'eu' : 'us', paths)
   return db.transaction().execute(async (tx) => {
     const saved = await tx
@@ -48,14 +82,19 @@ export async function ensureRun(db: Db, runId: string, data: Written, paths = jo
       .where('runId', '=', runId)
       .executeTakeFirst()
     if (saved) return saved
+    const titleGroup = roleOf(data.title)
+    const baseline = await isBaseline(tx, data.id)
+    const rules = writing ? await rulesInForce(tx, resume, titleGroup, baseline) : []
     return tx
       .insertInto('jobApplierLearningRuns')
       .values({
         runId,
         jobId: data.id,
         resume,
-        titleGroup: roleOf(data.title),
-        baseline: await isBaseline(tx, data.id),
+        titleGroup,
+        baseline,
+        rulesJson: JSON.stringify(rules.map((rule) => rule.ruleId)),
+        learnedRules: rules.filter((rule) => rule.origin === 'learned').length,
         provider: null,
         model: null,
         createdMs: Date.now(),
@@ -81,6 +120,7 @@ export function suggestionRows(
   runId: string,
   changes: z.infer<typeof Proposal>['changes'],
   sectionOf: (field: string) => Section | undefined,
+  rules: string[] = [],
 ) {
   return changes.flatMap((change) => {
     const section = sectionOf(change.field)
@@ -96,6 +136,8 @@ export function suggestionRows(
       placeholder: change.placeholder ?? null,
       example: change.example ?? null,
       reason: change.reason ?? '',
+      // The prompt labels the run's rules R1, R2 and so on. Any other label is ignored.
+      rulesJson: JSON.stringify(rules.filter((_, i) => change.rules?.includes('R' + (i + 1)))),
     }
   })
 }
@@ -161,7 +203,7 @@ export async function recordSuggestions(
   try {
     const run = await ensureRun(kysely, runId, data, paths)
     const { template } = editorSnapshot(run.resume, paths.root)
-    const rows = suggestionRows(runId, result.changes, sectionsOf(template))
+    const rows = suggestionRows(runId, result.changes, sectionsOf(template), idsOf(run.rulesJson))
     await kysely.transaction().execute(async (tx) => {
       // A reviewer step that ran twice may have answered differently. The last answer is shown.
       await tx.deleteFrom('jobApplierLearningSuggestions').where('runId', '=', runId).execute()
@@ -247,7 +289,59 @@ export async function recordEdit(db: Db, edit: Edit, paths: Paths = jobApplierPa
   })
   const events = [...decided, ...edited]
   if (events.length) await db.insertInto('jobApplierLearningEvents').values(events).execute()
+  if (events.some((event) => event.kind === 'reject')) await contestRules(db)
   return events
+}
+
+/** The last word on each suggestion: accepted, rejected, or open again after an undo. */
+export const lastDecisions = (db: Db) =>
+  db
+    .selectFrom('jobApplierLearningEvents as e')
+    .innerJoin('jobApplierLearningSuggestions as s', 's.suggestionId', 'e.suggestionId')
+    .innerJoin('jobApplierLearningRuns as r', 'r.runId', 's.runId')
+    .select(['e.eventId', 'e.kind', 'e.reason', 'e.batch', 'e.atMs', 'e.jobId', 's.rulesJson'])
+    .where('e.kind', 'in', ['accept', 'reject', 'undo'])
+    .where('r.recovered', '=', 0)
+    .where((e) =>
+      e.not(
+        e.exists(
+          e
+            .selectFrom('jobApplierLearningEvents as later')
+            .select('later.eventId')
+            .whereRef('later.suggestionId', '=', 'e.suggestionId')
+            .whereRef('later.eventId', '>', 'e.eventId')
+            .where('later.kind', 'in', ['accept', 'reject', 'undo']),
+        ),
+      ),
+    )
+    .execute()
+
+/** A bulk click may be unread, so it counts for half. */
+export const weight = (batch: number) => (batch > 1 ? 0.5 : 1)
+
+/** Two decisions against a rule since it was switched on turn it off and ask the person. */
+async function contestRules(db: Db) {
+  const rules = await db
+    .selectFrom('jobApplierLearningRules')
+    .select(['ruleId', 'switchedOnMs'])
+    .where('status', '=', 'on')
+    .execute()
+  if (!rules.length) return
+  const rejects = (await lastDecisions(db)).filter(
+    // An untrue or irrelevant suggestion says nothing about the wording a rule asks for.
+    (d) => d.kind === 'reject' && d.reason !== 'untrue' && d.reason !== 'irrelevant',
+  )
+  for (const { ruleId, switchedOnMs } of rules) {
+    const against = rejects
+      .filter((d) => d.atMs >= (switchedOnMs ?? 0) && idsOf(d.rulesJson).includes(ruleId))
+      .reduce((sum, d) => sum + weight(d.batch), 0)
+    if (against >= 2)
+      await db
+        .updateTable('jobApplierLearningRules')
+        .set({ status: 'off', contested: 1 })
+        .where('ruleId', '=', ruleId)
+        .execute()
+  }
 }
 
 /** The person's save is already on disk, so a problem with its record is logged and no more. */

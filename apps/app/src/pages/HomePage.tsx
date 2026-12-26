@@ -1,4 +1,4 @@
-import { useSearch } from '@tanstack/react-router'
+import { Link, useSearch } from '@tanstack/react-router'
 import { markPrompts } from '@/lib/passages'
 import { LiveEditor } from '@/plate/LiveEditor'
 import { resumeSuggestions, type PlateSnapshot } from '@/plate/PlateWorkspace'
@@ -301,6 +301,11 @@ function Draft({
   )
   const { locked, result } = generation.state
   const run = generation.plan.data?.runId ?? 'manual'
+  const shaped = useQuery({
+    queryKey: ['run-rules', run],
+    queryFn: () => desktop.post('/editor/rules/run', { runId: run }),
+    enabled: !!result && run !== 'manual',
+  })
   const frame = useRef<HTMLIFrameElement>(null)
   const scroll = usePaneScroll(paneKey + ':' + kind)
   const bind = useCallback(
@@ -423,6 +428,11 @@ function Draft({
         <>
           {picker}
           {jobId && editable && <ResumeGeneration {...generation} disabled={busy || conflict} />}
+          {editable && (
+            <Button asChild size="sm" variant="link">
+              <Link to="/app/rules">{m.rules__title()}</Link>
+            </Button>
+          )}
           <span role="status" className="ms-auto text-xs text-muted-foreground">
             {readOnly
               ? m.job__reference()
@@ -459,6 +469,7 @@ function Draft({
                 onBusy={setBusy}
                 commit={commit}
                 locked={locked || conflict}
+                shaped={shaped.data}
                 onSelect={(ids) => {
                   select()
                   setReview({ kind, ids })
