@@ -223,6 +223,14 @@
       }
     },
     {
+      "files": ["scripts/check-text-isolation.ts"],
+      "rules": {
+        "no-restricted-imports": "off",
+        "node/no-process-env": "off",
+        "no-restricted-properties": "off"
+      }
+    },
+    {
       "files": [
         "**/*.test.ts",
         "**/*.test.tsx",

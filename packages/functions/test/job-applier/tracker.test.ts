@@ -8,7 +8,7 @@ import { enqueue, claim, recoverRuns, status } from '../../src/job-applier/codex
 import { readReview, requestAssessment } from '../../src/job-applier/assessment.js'
 import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
 import { researchWebsite, publicPage } from '../../src/job-applier/company-research.js'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -56,6 +56,8 @@ async function setup() {
     '0020-narrative-links.sql',
     '0021-fill-progress.sql',
     '0022-submissions.sql',
+    '0023-inbox.sql',
+    '0024-mail.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),
@@ -821,7 +823,7 @@ void test('browser verification survives a closed handoff and invalidates only a
   await assert.rejects(updateTracker(db, store, { jobId, version: 1, verification }, paths))
 })
 
-void test('tray confirmation freezes the verified revision and steps once, leaving outreach open', async (t) => {
+async function confirmsOnce(t: TestContext, start: string, ends: string) {
   const { db, store, paths, capture, close } = await setup()
   t.after(close)
   const jobId = '42'
@@ -855,10 +857,27 @@ void test('tray confirmation freezes the verified revision and steps once, leavi
     },
     paths,
   )
+  const row = await db
+    .selectFrom('jobApplierApplications')
+    .select('dataJson')
+    .where('jobId', '=', jobId)
+    .executeTakeFirstOrThrow()
+  await db
+    .updateTable('jobApplierApplications')
+    .set({
+      dataJson: JSON.stringify({
+        ...JSON.parse(row.dataJson),
+        status: start,
+        baseline: { status: 'New' },
+      }),
+    })
+    .where('jobId', '=', jobId)
+    .execute()
   const saved = await confirm(ready.version)
   assert.match(saved.applied, /^\d{4}-\d{2}-\d{2}$/)
   assert.ok(Date.parse(saved.submittedAt!))
-  assert.equal(saved.status, 'Applied')
+  assert.equal(saved.status, ends)
+  assert.deepEqual(saved.baseline, { status: 'Applied' })
   const { version } = saved
   await assert.rejects(confirm(version))
   await assert.rejects(
@@ -890,7 +909,11 @@ void test('tray confirmation freezes the verified revision and steps once, leavi
   assert.equal(snapshot?.pages[0].fields[0].answer, '7')
   assert.equal(snapshot?.pages[0].fields[0].verified, true)
   assert.equal((await db.selectFrom('jobApplierSubmissions').selectAll().execute()).length, 1)
-})
+}
+void test('tray confirmation freezes the verified revision and steps once, leaving outreach open', (t) =>
+  confirmsOnce(t, 'New', 'Applied'))
+void test('confirming a submission keeps an interview status and records the date', (t) =>
+  confirmsOnce(t, 'Interview Requested', 'Interview Requested'))
 
 void test('archived opportunities stay discoverable by ID and restore with their star and progress', async (t) => {
   const { db, store, paths, close } = await setup()
@@ -1055,6 +1078,7 @@ void test('interview statuses are stamped by the server and do not submit an app
   const noted = await change({ notes: 'Call booked', statusSetAt: 1 })
   assert.equal(noted.statusSetAt, moved.statusSetAt)
   assert.equal((await read()).statusSetAt, moved.statusSetAt)
+  assert.deepEqual(noted.baseline, { status: 'Interview Scheduled', at: moved.statusSetAt })
   // Still open, so the earlier stage can be chosen again.
   assert.equal((await change({ status: 'In review' })).status, 'In review')
 })
