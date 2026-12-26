@@ -130,6 +130,12 @@ export async function app(t: TestContext) {
   const db = await database()
   t.after(() => db.destroy())
   const workflows = new InMemoryWorkflowService()
+  // Waits keep their place in the workflow but not their length.
+  const real = workflows as unknown as {
+    scheduleSleep(runId: string, stepId: string, duration: unknown): Promise<boolean>
+  }
+  const scheduleSleep = real.scheduleSleep.bind(workflows)
+  real.scheduleSleep = (runId, stepId) => scheduleSleep(runId, stepId, 50)
   const catalogSheets = localSheetStore(db)
   const services = {
     logger,
