@@ -53,7 +53,8 @@ const nextRunId = (workflow: string, key: string, previous: string) =>
  * Joining a running workflow can miss work saved after it read its data. Such a workflow must check
  * for new work as its last step.
  *
- * `key` names the work and belongs to one workflow, such as `inbox:<mailbox>`. Keep it stable.
+ * `key` names the work within its workflow, such as `inbox:<mailbox>`. Keep it stable. Another
+ * workflow can use the same key for its own runs.
  *
  * Do NOT call this, or start the run, inside a database transaction. Commit the work first. Pikku
  * saves runs on its own connection, so the run would outlive a rollback, and with SQLite's single
@@ -70,33 +71,28 @@ export async function nextRun(
   if (kysely.isTransaction)
     throw new Error('nextRun cannot run inside a database transaction. Commit first.')
 
-  const find = async (runId: string) => {
-    const run = await workflowService.getRun(runId)
-    if (run && run.workflow !== workflow)
-      throw new Error(`Run key ${key} already belongs to the workflow ${run.workflow}`)
-    return run
-  }
-
+  // Each workflow has its own row, so two that use one key never see each other's runs.
+  const runKey = JSON.stringify([workflow, key])
   const saved = (
     await kysely
       .selectFrom('jobApplierRunKeys')
       .select('runId')
-      .where('runKey', '=', key)
+      .where('runKey', '=', runKey)
       .executeTakeFirst()
   )?.runId
 
   // Follow the IDs past ended runs. A run started since the last save is on this path.
   let runId = saved ?? nextRunId(workflow, key, '')
-  let run = await find(runId)
+  let run = await workflowService.getRun(runId)
   if (!run && saved) {
     runId = nextRunId(workflow, key, saved)
-    run = await find(runId)
+    run = await workflowService.getRun(runId)
     if (!run && again === 'never') return { runId: saved }
   }
   let found = run?.id
   while (run && ended.has(run.status)) {
     const id = nextRunId(workflow, key, runId)
-    const later = await find(id)
+    const later = await workflowService.getRun(id)
     if (!later && again === 'never') break
     runId = id
     run = later
@@ -109,7 +105,7 @@ export async function nextRun(
   if (found && found !== saved)
     await kysely
       .insertInto('jobApplierRunKeys')
-      .values({ runKey: key, runId: found })
+      .values({ runKey, runId: found })
       .onConflict((conflict) =>
         conflict
           .column('runKey')

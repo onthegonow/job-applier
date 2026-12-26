@@ -173,8 +173,8 @@ void test('an unrelated start error is thrown and saves nothing', async (t) => {
   assert.equal(await savedId(), undefined)
 })
 
-void test('two workflows given one key at once never share a run', async (t) => {
-  const { services, start } = await setup(t)
+void test('two workflows sharing a key each start their own run', async (t) => {
+  const { store, services, start } = await setup(t)
   const work = { key, again: 'never' } as const
   const [one, other] = await Promise.all([
     nextRun(services, { ...work, workflow: 'dispatchCodex' }),
@@ -183,10 +183,26 @@ void test('two workflows given one key at once never share a run', async (t) => 
   assert.notEqual(one.runId, other.runId)
   for (const { runId } of [one, other]) assert.match(runId, /^[0-9a-f]{64}$/)
 
-  // Once the key is saved for one workflow, the other is refused.
+  // Each keeps its own run once both are saved.
+  for (const [workflow, { runId }] of [
+    ['dispatchCodex', one],
+    ['researchCompany', other],
+  ] as const) {
+    assert.deepEqual(await start('never', workflow), { runId, started: true })
+    assert.deepEqual(await start('never', workflow), { runId, started: false })
+    assert.equal((await store.getRun(runId))?.workflow, workflow)
+  }
+  assert.deepEqual(await start('never'), { runId: one.runId, started: false })
+})
+
+void test('a workflow still starts after another with the same key had its run deleted', async (t) => {
+  const { pikkuKysely, store, start } = await setup(t)
+  const { runId } = await start('never')
   await start('never')
-  await start('never')
-  await assert.rejects(start('never', 'researchCompany'), /already belongs to the workflow/)
+  await new KyselyWorkflowRunService(pikkuKysely).deleteRun(runId)
+  const other = await start('never', 'researchCompany')
+  assert.equal(other.started, true)
+  assert.equal((await store.getRun(other.runId))?.workflow, 'researchCompany')
 })
 
 void test('never does not repeat finished work whose run was deleted', async (t) => {
