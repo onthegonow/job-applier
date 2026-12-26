@@ -69,6 +69,8 @@ export function CodexNotice({ status }: { status: Status }) {
       m.codex__issue_fileAccess()
     ) : run.reason === 'browser' || run.reason === 'permission' ? (
       m.codex__browser()
+    ) : run.reason === 'missing' ? (
+      m.mac__needsAssistant()
     ) : run.reason === 'interrupted' ? (
       m.codex__interrupted()
     ) : run.reason === 'connection' ? (

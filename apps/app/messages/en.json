@@ -727,5 +727,16 @@
   "lab__rejectAll": "Reject all",
   "lab__guidance": "Select a comment to see the proposed change and its linked requirements.",
   "mac__previewBanner": "Preview copy. Changes here stay in this copy, and nothing is sent.",
-  "mac__previewRefused": "This is a preview copy. Sending, form filling and syncing are turned off."
+  "mac__previewRefused": "This is a preview copy. Sending, form filling and syncing are turned off.",
+  "mac__setupTitle": "Get started",
+  "mac__setupFirstJob": "Your tracker is empty. Open Tools and choose Create capture form to save your first LinkedIn posting.",
+  "mac__setupMissing": "These are optional until you need them:",
+  "mac__setupTools": "Open Tools",
+  "mac__needsResume": "Résumé: to edit, tailor or export a résumé, add your main one as template.html and start.json. The US version goes in {us} and the EU version in {eu}.",
+  "mac__needsLetterProfile": "Cover letters: add your examples and LinkedIn address as {file}.",
+  "mac__needsScoring": "Match scores: add your weights and markets as {file}.",
+  "mac__needsAssistant": "Assistant: nothing was started, because the ChatGPT app is not installed. Install it in Applications and sign in, then try again.",
+  "mac__setupAssistant": "Assistant: to capture questions, assess fit, draft or check email, install the ChatGPT app in Applications and sign in.",
+  "mac__setupBefore": "Add this first",
+  "mac__setupRecheck": "Check again"
 }

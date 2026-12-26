@@ -1,5 +1,6 @@
 import { runMacPdfScript, runRenderer } from '../lib/preview-guard.js'
 import { previewMode, refuseInPreview } from '../lib/preview.js'
+import { assistantProgram } from '../providers/adapters/program.js'
 import { focusScript } from './focus-application.js'
 import { macPdfScript } from './mac-pdf-script.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
@@ -347,13 +348,12 @@ export function runMacPdf(input: string, program = '/usr/bin/osascript') {
   })
 }
 
-// Use the desktop installation first. A shell npm shim may be stale or missing.
+export const installedAssistant = () => assistantProgram(process.env, existsSync)
+
 function codexCommand(root: string) {
   refuseInPreview()
-  const bundled =
-    '/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'
-  const binary = process.env.JOB_APPLIER_CODEX_BIN || (existsSync(bundled) ? bundled : 'codex')
-  const { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } = process.env
+  const { binary, path: PATH } = installedAssistant()
+  const { HOME, USER, LANG, TMPDIR, CODEX_HOME } = process.env
   return { binary, options: { cwd: root, env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } } }
 }
 

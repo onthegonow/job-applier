@@ -35,6 +35,7 @@ const reasons: Record<string, TaskError['code']> = {
   review: 'needs_user',
   fileAccess: 'needs_user',
   unavailable: 'unavailable',
+  missing: 'unavailable',
 }
 
 // A text task has no effects outside its own thread, unless a tool was reported.
