@@ -1,0 +1,110 @@
+import { createHash } from 'node:crypto'
+import type { SingletonServices } from '#pikku/function'
+
+type Workflows = NonNullable<SingletonServices['workflowService']>
+type WorkflowStatus = NonNullable<Awaited<ReturnType<Workflows['getRun']>>>['status']
+
+// Everything else, including suspended and compensating, can still move.
+const ended: ReadonlySet<WorkflowStatus> = new Set<WorkflowStatus>([
+  'completed',
+  'failed',
+  'cancelled',
+  'compensated',
+  'compensation_failed',
+])
+
+/**
+ * Options for `rpc.startWorkflow`. Pikku passes `runId` through, but its generated type leaves it
+ * out and refuses an object that shares none of its fields. Naming `startNode`, which is never
+ * set, makes this fit without a cast.
+ */
+type StartOptions = { runId: string; startNode?: undefined }
+
+/** The same key and previous run always give the same ID. */
+const nextRunId = (key: string, previous: string) =>
+  `${key}:${createHash('sha256').update(previous).digest('hex').slice(0, 32)}`
+
+/**
+ * Find the run that already has this saved work, or the ID to start it with. The handler starts it,
+ * because Pikku must see the workflow's name there (PKU942):
+ *
+ *   const next = await nextRun({ kysely, workflowService }, { workflow: 'x', key, again })
+ *   if (next.start) {
+ *     try { await rpc.startWorkflow('x', input, next.start) }
+ *     catch (error) { if (!(await workflowService.getRun(next.runId))) throw error }
+ *   }
+ *
+ * Callers at the same moment get the same ID, so Pikku creates one run. The catch covers the
+ * caller that lost, and a run that was created and then failed: read its status for the outcome.
+ *
+ * A run that has not ended (running, waiting, suspended or compensating) is always returned.
+ * Once it has ended, `again: 'never'` still returns it and `'when-finished'` gives a new ID.
+ * If Pikku no longer has the saved run, the work starts again, even with `'never'`.
+ *
+ * `key` names the work and belongs to one workflow, such as `inbox:<mailbox>`. It becomes part of
+ * the run ID, so keep it stable and free of personal details.
+ *
+ * Do NOT call this, or start the run, inside a database transaction. Commit the work first. Pikku
+ * saves runs on its own connection, so the run would outlive a rollback, and with SQLite's single
+ * connection the two would wait for each other forever. Passing a transaction as `kysely` throws.
+ * Passing the outer `kysely` from inside one cannot be detected and hangs.
+ */
+export async function nextRun(
+  services: Pick<SingletonServices, 'kysely' | 'workflowService'>,
+  work: { workflow: string; key: string; again: 'never' | 'when-finished' },
+): Promise<{ runId: string; start?: StartOptions }> {
+  const { kysely, workflowService } = services
+  const { workflow, key, again } = work
+  if (!workflowService) throw new Error('nextRun needs the workflow service')
+  if (kysely.isTransaction)
+    throw new Error('nextRun cannot run inside a database transaction. Commit first.')
+
+  const find = async (runId: string) => {
+    const run = await workflowService.getRun(runId)
+    if (run && run.workflow !== workflow)
+      throw new Error(`Run key ${key} already belongs to the workflow ${run.workflow}`)
+    return run
+  }
+
+  const saved = (
+    await kysely
+      .selectFrom('jobApplierRunKeys')
+      .select('runId')
+      .where('runKey', '=', key)
+      .executeTakeFirst()
+  )?.runId
+
+  // Follow the IDs past ended runs. A run started since the last save is on this path.
+  let runId = saved ?? nextRunId(key, '')
+  let run = await find(runId)
+  if (!run && saved) {
+    runId = nextRunId(key, saved)
+    run = await find(runId)
+  }
+  let found = run?.id
+  while (run && ended.has(run.status)) {
+    const id = nextRunId(key, runId)
+    const later = await find(id)
+    if (!later && again === 'never') break
+    runId = id
+    run = later
+    found = later?.id ?? found
+  }
+
+  // Save only a run that exists. An ID saved before its start would look like a deleted run to the
+  // next caller, who would move on and start a duplicate. A slower caller must not replace a newer
+  // run, so only the run read above is replaced.
+  if (found && found !== saved)
+    await kysely
+      .insertInto('jobApplierRunKeys')
+      .values({ runKey: key, runId: found })
+      .onConflict((conflict) =>
+        conflict
+          .column('runKey')
+          .doUpdateSet({ runId: found })
+          .where('jobApplierRunKeys.runId', '=', saved ?? ''),
+      )
+      .execute()
+
+  return run ? { runId } : { runId, start: { runId } }
+}
