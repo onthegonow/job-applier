@@ -2,8 +2,13 @@ import { receiveIntake, refreshOpportunities, listScoutJobs } from '../../src/jo
 import { editApplication, readSubmission } from '../../src/job-applier/submission.js'
 import { trackerActivity } from '../../src/job-applier/activity.js'
 import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
-import { askAssistant, resultSaved, saveTurnResult } from '../../src/job-applier/codex-actions.js'
-import { browserPermission, type Turn } from '../../src/job-applier/codex-client.js'
+import {
+  requestProvider,
+  resultSaved,
+  saveTurn,
+  startTurn,
+} from '../../src/job-applier/codex-actions.js'
+import { browserPermission } from '../../src/job-applier/codex-client.js'
 import { claim, enqueue, settle, status, type Ticket } from '../../src/job-applier/codex-queue.js'
 import { readReview, requestAssessment } from '../../src/job-applier/assessment.js'
 import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
@@ -39,25 +44,37 @@ import {
   browserWork,
   coverStatus,
 } from '../../src/job-applier/tracker.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
 import { freshDatabase } from '../lib/fixtures/synthetic.js'
+import { browserAssistant, field } from './fixtures/browser-assistant.js'
 
 // The workflow's steps in order, without its host. recover.test.ts runs the real one.
 async function executeCodex(
   db: Kysely<DB>,
-  store: Parameters<typeof askAssistant>[1],
+  store: ReturnType<typeof localSheetStore>,
   ticket: Ticket,
   paths: ReturnType<typeof jobApplierPaths>,
-  call: Parameters<typeof askAssistant>[4],
+  work: Parameters<typeof browserAssistant>[0],
 ) {
   const { turn, attempt } = await claim(db, { getRun: async () => null }, ticket, 'run')
   if (turn !== 'mine') return status(db, ticket)
   const owned = { jobId: ticket.jobId, requestId: ticket.requestId, attempt: attempt! }
+  const services = { kysely: db, catalogSheets: store }
+  // A field call has only the app's own folder to go by.
+  const before = process.env.JOB_APPLIER_ROOT
+  process.env.JOB_APPLIER_ROOT = paths.root
+  setProviderForTests(browserAssistant(work).provider)
   try {
-    const receipt = await askAssistant(db, store, owned, paths, call)
-    await saveTurnResult(db, store, owned, receipt, paths)
+    const provider = await requestProvider(db, owned)
+    const started = await startTurn(services, { ...owned, provider }, 'run', paths)
+    await saveTurn(services, started, paths)
   } catch (error) {
     const saved = await resultSaved(db, owned, paths)
     await settle(db, owned, { saved, reason: (error as Error).message })
+  } finally {
+    setProviderForTests(null)
+    if (before === undefined) delete process.env.JOB_APPLIER_ROOT
+    else process.env.JOB_APPLIER_ROOT = before
   }
   return status(db, ticket)
 }
@@ -496,17 +513,17 @@ void test('résumé completion saves highlighted evidence atomically and recheck
   )
 })
 
-void test('Codex capture persists all fields and enables optional letter, then resumes the same thread for review', async (t) => {
+void test('Codex capture persists all fields and enables optional letter, then a review runs as a text task', async (t) => {
   const { db, store, paths, close } = await setup()
   t.after(close)
   const jobId = '42'
   const result = await updateTracker(db, store, { jobId, version: 0, request: 'capture' }, paths)
   const ticket = result.action!
   const threadId = crypto.randomUUID()
-  const capture = async (turn: Turn) => {
-    await turn.verifyBrowserTask!()
+  const capture: Parameters<typeof executeCodex>[4] = async (turn) => {
+    await turn.thread!.verify()
     assert.match(turn.prompt, /job-applier-window/)
-    await turn.ready(threadId)
+    await turn.thread!.opened(threadId)
     return {
       company: 'Example',
       title: 'Head of Product',
@@ -556,8 +573,8 @@ void test('Codex capture persists all fields and enables optional letter, then r
   assert.ok(!JSON.stringify(pending).includes('Managed people'))
   const completed = await executeCodex(db, store, run, paths, async (turn) => {
     assert.equal((await activity()).find((a) => a.requestId === review.revision)?.state, 'running')
-    assert.equal(turn.verifyBrowserTask, undefined)
-    assert.equal(turn.threadId, threadId)
+    assert.equal(turn.capability, 'text')
+    assert.equal(turn.thread, undefined)
     assert.match(turn.prompt, /Managed people/)
     return {
       findings: [
@@ -645,17 +662,21 @@ void test('a fill verifies the URL and reports continuation without advancing or
       paths,
     )
     const result = await executeCodex(db, store, queued.action!, paths, async (turn) => {
-      await turn.verifyBrowserTask!()
+      await turn.thread!.verify()
       assert.match(turn.prompt, /job-applier-window/)
       assert.match(turn.prompt, /Never advance or submit/)
-      await assert.rejects(turn.approveFill!('https://example.org/other'), /tab/)
-      const assignment = (await turn.approveFill!('https://example.org/apply')) as {
-        number: number
-        action: { answer: string }
-      }
-      assert.equal(assignment.action.answer, '7')
+      assert.deepEqual(
+        await field(turn, 'approved_form_answers', { url: 'https://example.org/other' }),
+        { stop: true, blocked: 'tab' },
+      )
+      const assignment = await field(turn, 'approved_form_answers', {
+        url: 'https://example.org/apply',
+      })
+      assert.equal(assignment.action!.answer, '7')
       assert.equal((await status(db, queued.action!)).progress?.fields[0].state, 'filling')
-      assert.deepEqual(await turn.reportField!({ number: 1, state: 'filled' }), { done: true })
+      assert.deepEqual(await field(turn, 'report_form_field', { number: 1, state: 'filled' }), {
+        done: true,
+      })
       return { valid: true, review: true, nextAction }
     })
     assert.equal(result.state, nextAction === 'unknown' ? 'blocked' : 'done')
@@ -679,7 +700,7 @@ void test('an outreach request saves a draft on the intended job without marking
     paths,
   )
   const result = await executeCodex(db, store, request.action!, paths, async (turn) => {
-    await turn.verifyBrowserTask!()
+    await turn.thread!.verify()
     assert.match(turn.prompt, /Never send or connect/)
     return {
       lead: 'Sample',
@@ -989,7 +1010,7 @@ void test('star queues one download, validates the job, and preserves tracker ed
   assert.equal((await status(db, first.action)).state, 'cancelled')
   const browser =
     (id: string) =>
-    async ({ prompt }: Turn) => {
+    async ({ prompt }: { prompt: string }) => {
       const token = prompt.match(/intake\/([\w-]{32})/)![1]
       const body = 'About the job ' + 'Lead product teams. '.repeat(30)
       await receiveIntake(
@@ -1004,6 +1025,8 @@ void test('star queues one download, validates the job, and preserves tracker ed
           },
         ],
         paths,
+        // A desktop app may collect the task hours later.
+        Date.now() + 6 * 60 * 60_000,
       )
       return { saved: true }
     }

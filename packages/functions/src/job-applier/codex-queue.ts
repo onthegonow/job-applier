@@ -6,7 +6,7 @@ import { assistantById } from '../providers/detect.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { assessment, pendingAssessments } from './assessment.js'
 import { applicationFolder, jobApplierPaths, lockedApplication } from './storage.js'
-import { idleSeconds, pendingField } from './fill-progress.js'
+import { idleSeconds, pendingField, startProgress, type Progress } from './fill-progress.js'
 import {
   FillProgress,
   CodexRun as SavedRun,
@@ -45,25 +45,28 @@ const cancelled = (row: Pick<Row, 'state' | 'reason'>) =>
 export async function status(db: Store, ticket: Ticket) {
   const saved = await lookup(db, ticket)
   const row = saved && cancelled(saved) ? { ...saved, state: 'cancelled' } : saved
-  if (row?.kind === 'fill') {
-    const progress = row.progressJson
-      ? FillProgress.parse(JSON.parse(row.progressJson))
-      : { activityAt: row.updatedAt, fields: [] }
-    const field = pendingField(progress)
-    if (field && row.state === 'blocked') {
-      field.state = 'error'
-      field.issue ??= row.reason === 'fileAccess' ? 'fileAccess' : 'browser'
-    }
-    return Status.parse({ ...row, progress, idleSeconds: idleSeconds(progress) })
+  if (!row) return Status.parse({ state: 'blocked', threadId: null, reason: 'legacy' })
+  // Each request is a task under its own ID, whichever assistant has it.
+  const task = await taskQueue(db).peek(row.requestId)
+  const app = assistantById(task?.provider ?? null)
+  const resumeAt = row.state === 'blocked' ? (task?.resumeMs ?? undefined) : undefined
+  const view = { ...row, assistant: app?.name, resumeAt }
+  if (row.kind !== 'fill') return Status.parse(view)
+  const progress = row.progressJson
+    ? FillProgress.parse(JSON.parse(row.progressJson))
+    : { activityAt: row.updatedAt, fields: [] }
+  const field = pendingField(progress)
+  if (field && row.state === 'blocked') {
+    field.state = 'error'
+    field.issue ??= row.reason === 'fileAccess' ? 'fileAccess' : 'browser'
   }
-  if (row?.kind === 'review') {
-    // A review is a text task under its request's ID, whichever assistant has it.
-    const task = await taskQueue(db).peek(row.requestId)
-    const assistant = assistantById(task?.provider ?? null)?.name
-    const resumeAt = row.state === 'blocked' ? (task?.resumeMs ?? undefined) : undefined
-    return Status.parse({ ...row, assistant, resumeAt })
-  }
-  return Status.parse(row ?? { state: 'blocked', threadId: null, reason: 'legacy' })
+  // A task that a desktop app collects may wait a long time before its first field.
+  const waiting = app?.wokenBy === 'plugin' && !progress.fields.length
+  return Status.parse({
+    ...view,
+    progress,
+    idleSeconds: waiting ? undefined : idleSeconds(progress),
+  })
 }
 
 export async function stopRun(db: Store, requestId: string) {
@@ -226,17 +229,50 @@ export async function settle(
   return (await lookup(db, turn))?.state ?? 'blocked'
 }
 
+/**
+ * Changes a fill's saved progress in one transaction, so calls that overlap each see the last
+ * one. Nothing is returned for a turn that is over or was never begun.
+ */
+export function changeProgress(
+  db: Store,
+  turn: OwnedTurn,
+  change: (progress: Progress) => void,
+): Promise<Progress | undefined> {
+  return db.transaction().execute(async (tx) => {
+    const row = await lookup(tx, turn)
+    if (row?.kind !== 'fill' || !row.progressJson || !(await isActive(tx, turn))) return
+    const progress = FillProgress.parse(JSON.parse(row.progressJson))
+    change(progress)
+    await edit(tx, turn)
+      .set({ progressJson: JSON.stringify(progress), updatedAt: Date.now() })
+      .execute()
+    return progress
+  })
+}
+
+/** Marks a fill as begun, once. From here on it can only finish or be blocked. */
+export async function beginFill(db: Store, turn: OwnedTurn) {
+  const row = await edit(db, turn)
+    .where('progressJson', 'is', null)
+    .set({ progressJson: JSON.stringify(startProgress([])), updatedAt: Date.now() })
+    .returning('requestId')
+    .executeTakeFirst()
+  return Boolean(row)
+}
+
 export async function openTurn(db: Store, turn: OwnedTurn) {
   const row = await lookup(db, turn)
   if (row?.state !== 'running' || row.attempts !== turn.attempt || cancelled(row)) return
-  // Dynamic tools are registered at thread creation. Reuse a field-aware
-  // thread for subsequent fills, but never a legacy one.
+  // Tools are registered at thread creation. Reuse a field-aware thread for
+  // subsequent fills, but never a legacy one or one made for other work.
   const previous = await db
     .selectFrom(table)
     .select('threadId')
     .where('jobId', '=', turn.jobId)
     .where('threadId', 'is not', null)
-    .$if(row.kind === 'fill', (q) => q.where('progressJson', 'is not', null))
+    .$if(row.kind === 'fill', (q) =>
+      q.where('kind', '=', 'fill').where('progressJson', 'is not', null),
+    )
     .orderBy('updatedAt', 'desc')
     .executeTakeFirst()
   return {

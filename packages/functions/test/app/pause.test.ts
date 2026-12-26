@@ -21,8 +21,16 @@ import { taskQueue } from '../../src/providers/task-queue.js'
 import { setup } from './harness.test.js'
 
 const claim = 'claimAssistantTurn'
-const turn = 'askAssistantOnce'
-const every = [claim, turn, 'saveAssistantResult', 'publishCodexOutcome']
+const turn = 'startAssistantTurn'
+const choose = 'chooseTurnAssistant'
+const every = [
+  claim,
+  choose,
+  turn,
+  'checkAssistantTurn',
+  'saveAssistantTurn',
+  'publishCodexOutcome',
+]
 
 function recorder() {
   const calls: string[] = []
@@ -30,7 +38,7 @@ function recorder() {
   const call = async (name: string) => {
     calls.push(name)
     await during[name]?.()
-    return name === claim ? { turn: 'mine', attempt: 1 } : { state: 'done' }
+    return name === claim ? { turn: 'mine', attempt: 1 } : { state: 'done', done: true }
   }
   return { calls, during, call }
 }
@@ -67,11 +75,11 @@ void test('a step in progress finishes, and the next one waits', async (t) => {
   await settled()
   assert.equal(counted, 1)
   assert.equal(workInProgress(), 0)
-  assert.deepEqual(calls, [claim, turn])
+  assert.deepEqual(calls, [claim, choose, turn])
   const steps = await services.workflowRunService.getRunSteps(runId)
   assert.deepEqual(
     steps.map((step) => step.status),
-    ['succeeded', 'succeeded'],
+    ['succeeded', 'succeeded', 'succeeded'],
   )
   await setPersonPause(services, false)
   await settled()

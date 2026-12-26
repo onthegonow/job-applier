@@ -75,7 +75,7 @@ void test('every workflow step states how often Pikku may repeat it', () => {
 
 void test('work with another retry owner, or none, is never repeated by Pikku', () => {
   for (const step of [
-    'askAssistantOnce',
+    'startAssistantTurn',
     'sendOutreachMessage',
     'searchOutreachLeads',
     'scanApplicationMail',

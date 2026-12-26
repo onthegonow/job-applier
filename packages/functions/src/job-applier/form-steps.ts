@@ -1,6 +1,116 @@
-import type { StepHandler } from '../providers/task-steps.js'
+import { z } from 'zod'
+import type { StepHandler, StepServices } from '../providers/task-steps.js'
+import { changeProgress, isActive, type OwnedTurn } from './codex-queue.js'
+import { FieldIssue, FieldReport, TurnTicket } from './codex.schemas.js'
+import { planFields } from './fill-fields.js'
+import { pendingField, recordField, startProgress, type Progress } from './fill-progress.js'
+import { formUrl, getSubmissionForm } from './forms.js'
+import { jobApplierPaths } from './storage.js'
+import { JobState } from './tracker.schemas.js'
+import { browserWork } from './tracker.js'
 
+const Start = z.object({ url: z.string().url() })
+/** Tells the worker to stop. It gives the reason back as its own answer. */
+const refuse = (blocked: 'review' | 'tab') => ({ stop: true, blocked })
+
+/** The form, its approved answers and what goes in each field, from saved records only. */
+export async function fillWork(
+  { kysely, catalogSheets }: StepServices,
+  { jobId, requestId }: Pick<OwnedTurn, 'jobId' | 'requestId'>,
+  paths = jobApplierPaths(),
+) {
+  const work = await browserWork(kysely, catalogSheets, { jobId, token: requestId }, paths)
+  const { kind, formId, answerIds } = work.request
+  if (kind !== 'fill' || !formId) throw new Error('Not a form request')
+  const page = await getSubmissionForm(catalogSheets, jobId, formId, paths)
+  const { dataJson } = await kysely
+    .selectFrom('jobApplierApplications')
+    .select('dataJson')
+    .where('jobId', '=', jobId)
+    .executeTakeFirstOrThrow()
+  return { work, page, formId, answerIds, job: JobState.parse(JSON.parse(dataJson)) }
+}
+
+/** A repeated report, such as one whose reply was lost, changes nothing. */
+const alreadyRecorded = (progress: Progress, { number, state }: z.infer<typeof FieldReport>) =>
+  progress.fields.some((f) => f.number === number && f.state === state)
+
+async function nextAssignment(services: StepServices, turn: OwnedTurn, input?: { url: string }) {
+  const { work, page, job } = await fillWork(services, turn)
+  const plans = planFields(page, work, job, jobApplierPaths())
+  if (input && (formUrl(input.url) !== page.formUrl || page.formUrl.includes('[redacted]')))
+    return refuse('tab')
+  // Only the first call starts the sequence. A later one gets the field that is still open.
+  const progress = await changeProgress(services.kysely, turn, (saved) => {
+    if (input && !saved.fields.length) Object.assign(saved, startProgress([...plans.keys()]))
+  })
+  if (!progress) return refuse('review')
+  const field = pendingField(progress)
+  if (!field) return { done: true }
+  const { number, attempts } = field
+  const plan = plans.get(number)
+  if (!plan) return refuse('review')
+  const action = await plan()
+  if (!(await isActive(services.kysely, turn))) return refuse('review')
+  const { observedLabel, label } = page.fields[number - 1]
+  return {
+    number,
+    attempt: attempts,
+    ...(attempts > 1 ? { waitSeconds: attempts - 1 } : {}),
+    label: observedLabel ?? label,
+    action,
+  }
+}
+
+/**
+ * Hands out one field at a time. Every call reads the saved form, its approved answers and the
+ * saved progress again, so nothing is assigned twice, whatever happened between two calls.
+ */
 export const formSteps: StepHandler = {
-  tools: [],
-  answer: () => Promise.reject(new Error('unavailable')),
+  tools: [
+    {
+      name: 'approved_form_answers',
+      description:
+        'Start the approved field sequence once after verifying the visible application. Returns one assignment. If it returns stop, do nothing more and answer with its blocked reason.',
+      inputSchema: {
+        type: 'object',
+        properties: { url: { type: 'string' } },
+        required: ['url'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'report_form_field',
+      description:
+        'Report the current field after checking it. Returns the next assignment, done or stop. Never send values.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          number: { type: 'integer' },
+          state: { type: 'string', enum: FieldReport.shape.state.options },
+          issue: { type: 'string', enum: FieldIssue.options },
+        },
+        required: ['number', 'state'],
+        additionalProperties: false,
+      },
+    },
+  ],
+  async answer(services, context, { name, input }) {
+    try {
+      const turn = TurnTicket.parse(context)
+      if (!(await isActive(services.kysely, turn))) return refuse('review')
+      if (name === 'approved_form_answers')
+        return await nextAssignment(services, turn, Start.parse(input))
+      if (name !== 'report_form_field') return refuse('review')
+      const report = FieldReport.parse(input)
+      // Saved first: what is on the page stays known even if no further field can be given.
+      const saved = await changeProgress(services.kysely, turn, (progress) => {
+        if (!alreadyRecorded(progress, report)) recordField(progress, report)
+      })
+      return saved ? await nextAssignment(services, turn) : refuse('review')
+    } catch {
+      // A changed answer, form or document, or a call out of turn. Its text may be private.
+      return refuse('review')
+    }
+  },
 }
