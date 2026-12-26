@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { type Status, CodexNotice } from './CodexStatus'
 import { useState } from 'react'
 import { Copy } from 'lucide-react'
@@ -69,7 +70,7 @@ export function RequestNotice({
       >
         {m.flow__cancel()}
       </Button>
-      {change.isError && <span role="alert">{m.flow__error()}</span>}
+      {change.isError && <span role="alert">{problem(change.error, m.flow__error())}</span>}
     </div>
   )
 }

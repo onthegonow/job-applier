@@ -1,3 +1,4 @@
+import './lib/preview-guard.js'
 import { pikkuConfig } from '#pikku/setup'
 import { lockDataFolder } from './lib/data-lock.js'
 

@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { desktop } from '@/lib/desktop'
 import { useQueries, useQuery, useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
@@ -252,7 +253,7 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
               )}
             </div>
             {offline ? (
-              <p role="alert">{m.inbox__offline()}</p>
+              <p role="alert">{problem(update.error, m.inbox__offline())}</p>
             ) : feed.data?.error ? (
               <p role="alert">{m.inbox__error()}</p>
             ) : (

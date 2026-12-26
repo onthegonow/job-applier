@@ -1,3 +1,4 @@
+import { previewMode } from '../lib/preview.js'
 import { ensureResumeReady } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
 import type { ScoringProfile } from './scout.js'
@@ -556,6 +557,7 @@ async function commitTracker(
     next.lastAction = ''
   }
   const download =
+    !previewMode() &&
     !current.selected &&
     next.selected &&
     !current.downloaded &&

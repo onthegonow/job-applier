@@ -59,6 +59,7 @@ export const changeLetterOutline = pikkuSessionlessFunc({
 })
 export const startDocumentGeneration = pikkuSessionlessFunc({
   description: 'Start one reviewed proposal per job. Reuse an active run on duplicate clicks.',
+  tags: ['outbound'],
   auth: false,
   input: StartGeneration,
   output: WorkflowRunOutput,

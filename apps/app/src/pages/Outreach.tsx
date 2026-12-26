@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { useJob, isSubmitted, type Job } from '@/lib/tracker'
@@ -155,7 +156,7 @@ function Board({ job }: { job: Job }) {
       <h1 className="text-xl font-semibold">{m.out__title()}</h1>
       {(query.isError || isError) && (
         <p role="alert">
-          {m.flow__error()}
+          {problem(mutation.error, m.flow__error())}
           {dirty && <Button onClick={() => mutate('edit')}>{m.out__retry()}</Button>}
         </p>
       )}

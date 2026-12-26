@@ -84,6 +84,7 @@ export const changeJobTracker = pikkuSessionlessFunc({
 })
 export const getBrowserRequest = pikkuSessionlessFunc({
   description: 'Verify the exact form and revisions before a requested browser fill.',
+  tags: ['outbound'],
   auth: false,
   readonly: true,
   input: BrowserWorkInput,

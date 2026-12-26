@@ -58,6 +58,7 @@ export const editDocumentCitation = pikkuSessionlessFunc({
 })
 export const requestDocumentAssessment = pikkuSessionlessFunc({
   description: 'Queue one explicitly requested assessment of a saved draft.',
+  tags: ['outbound'],
   auth: false,
   input: AssessmentInput,
   output: AssessmentResponse,

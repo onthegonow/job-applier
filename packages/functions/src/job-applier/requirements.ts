@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { collect, extract } from './extract.js'
+import { refuseInPreview } from '../lib/preview.js'
 import { load } from 'cheerio'
 import { z } from 'zod'
 import {
@@ -93,6 +94,7 @@ export function requirementExtractor(
   return {
     model,
     async extract(posting, catalog, rankingExample) {
+      refuseInPreview() // This caller would replace the refusal with its own message.
       const headers = {
         'Content-Type': 'application/json',
         ...(key ? { Authorization: 'Bearer ' + key } : {}),
