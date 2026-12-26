@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -105,6 +106,15 @@ export function writePrivate(path: string, data: Buffer | string): void {
   } finally {
     rmSync(temporary, { force: true })
   }
+}
+
+/**
+ * A descriptor to lock with `flock`. Node opens files close-on-exec, so programs
+ * this process starts do not keep the lock.
+ */
+export function openLockFile(path: string): number {
+  mkdirSync(dirname(path), { recursive: true })
+  return openSync(path, 'a')
 }
 
 export function archiveLetterPdf(folder: string, file: string, version: string): void {

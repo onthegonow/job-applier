@@ -1,5 +1,5 @@
-import { mkdirSync, openSync, closeSync } from 'node:fs'
 import { join } from 'node:path'
+import { openLockFile } from '../job-applier/storage.js'
 
 /** `flock` flags, the same on macOS and Linux. */
 const EXCLUSIVE_OR_FAIL = 2 | 4
@@ -21,11 +21,8 @@ export async function lockDataFolder(dir: string): Promise<void> {
     process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6',
     { flock: { args: ['i32', 'i32'], returns: 'i32' } },
   )
-  mkdirSync(dir, { recursive: true })
-  // Node opens files close-on-exec, so programs the server starts do not keep it.
-  const file = openSync(join(dir, 'server.lock'), 'a')
+  const file = openLockFile(join(dir, 'server.lock'))
   if (symbols.flock(file, EXCLUSIVE_OR_FAIL) !== 0) {
-    closeSync(file)
     throw new Error(`Another Job Applier server is already using ${dir}.`)
   }
   // Left open for as long as the process lives.
