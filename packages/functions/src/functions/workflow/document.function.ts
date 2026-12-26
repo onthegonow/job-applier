@@ -1,5 +1,6 @@
 import { editApplication } from '../../job-applier/submission.js'
-import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
+import { savedLetterPdf } from '../../job-applier/letter-pdf.js'
+import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { DocumentContext, Written, Proposal } from '../../job-applier/outline.schemas.js'
 import { writeDocument, reviewAndAmend } from '../../job-applier/document-model.js'
@@ -21,7 +22,7 @@ export const reviewAndAmendDocument = pikkuSessionlessFunc({
   auth: false,
   input: Written,
   output: Proposal,
-  func: async ({ catalogSheets, kysely, logger }, data, { rpc }) => {
+  func: async ({ catalogSheets, kysely, logger, workflowService }, data, { rpc }) => {
     const result = await reviewAndAmend(data)
     // The durable workflow output is the proposal. Only an explicit user decision
     // can write résumé text. Pending suggestions are never evidence.
@@ -36,10 +37,18 @@ export const reviewAndAmendDocument = pikkuSessionlessFunc({
     const saved = await editApplication(kysely, data.id, () =>
       adoptLetter(result, data.requirements),
     )
-    for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, data.id)) {
-      await rpc
-        .startWorkflow('refreshLetterPdf', pdf)
-        .catch(() => logger.warn('Cover letter PDF queued for recovery.'))
+    for (const pdf of await savedLetterPdf({ kysely, catalogSheets, logger }, data.id)) {
+      try {
+        const next = await nextRun({ kysely, workflowService }, pdf)
+        if (next.start)
+          await rpc
+            .startWorkflow('refreshLetterPdf', pdf.input, next.start)
+            .catch(async (error) => {
+              if (!(await workflowService?.getRun(next.runId))) throw error
+            })
+      } catch (error) {
+        logger.warn('Cover letter PDF did not start.', error)
+      }
     }
     await indexPassages(kysely, data, result, saved.version)
     return { ...result, appliedVersion: saved.version }

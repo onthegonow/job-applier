@@ -1,7 +1,8 @@
 import { readSubmission } from '../../job-applier/submission.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
 import { trackerActivity } from '../../job-applier/activity.js'
-import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
+import { savedLetterPdf } from '../../job-applier/letter-pdf.js'
+import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { refuseInPreview } from '../../lib/preview.js'
 import {
@@ -60,18 +61,27 @@ export const changeJobTracker = pikkuSessionlessFunc({
   auth: false,
   input: TrackerChange,
   output: TrackerRow,
-  func: async ({ kysely, catalogSheets, logger }, data, { rpc }) => {
+  func: async ({ kysely, catalogSheets, logger, workflowService }, data, { rpc }) => {
     const { ticket, action, letterChecked, ...row } = await updateTracker(
       kysely,
       catalogSheets,
       data,
     )
-    if (letterChecked)
-      for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, row.id)) {
-        await rpc
-          .startWorkflow('refreshLetterPdf', pdf)
-          .catch(() => logger.warn('Cover letter PDF queued for recovery.'))
+    if (letterChecked) {
+      for (const pdf of await savedLetterPdf({ kysely, catalogSheets, logger }, row.id)) {
+        try {
+          const next = await nextRun({ kysely, workflowService }, pdf)
+          if (next.start)
+            await rpc
+              .startWorkflow('refreshLetterPdf', pdf.input, next.start)
+              .catch(async (error) => {
+                if (!(await workflowService?.getRun(next.runId))) throw error
+              })
+        } catch (error) {
+          logger.warn('Cover letter PDF did not start.', error)
+        }
       }
+    }
     if (action)
       await rpc
         .startWorkflow('dispatchCodex', action)

@@ -1,6 +1,6 @@
 import { ConflictError } from '#pikku/error'
 import { editApplication } from '../../job-applier/submission.js'
-import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
+import { savedLetterPdf } from '../../job-applier/letter-pdf.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 import {
   JobKey,
@@ -12,6 +12,7 @@ import {
   PrintLetterInput,
   PrintLetterOutput,
 } from '../../job-applier/letter.schemas.js'
+import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { listLetters, readArchive, letters } from '../../job-applier/letters.js'
 
@@ -36,15 +37,27 @@ export const editCoverLetter = pikkuSessionlessFunc({
   auth: false,
   input: LetterCommand,
   output: LetterDraft,
-  func: async ({ catalogSheets, kysely, logger }, { id, action, ...data }, { rpc }) => {
+  func: async (
+    { catalogSheets, kysely, logger, workflowService },
+    { id, action, ...data },
+    { rpc },
+  ) => {
     if (!(await permitsLetter(catalogSheets, id)))
       throw new ConflictError('Capture the employer’s cover letter field first.')
     const saved = await editApplication(kysely, id, () => letters(action, id, data))
     if (action === 'save') {
-      for (const pdf of await pendingLetterPdfs({ kysely, catalogSheets, logger }, id)) {
-        await rpc
-          .startWorkflow('refreshLetterPdf', pdf)
-          .catch(() => logger.warn('Cover letter PDF queued for recovery.'))
+      for (const pdf of await savedLetterPdf({ kysely, catalogSheets, logger }, id)) {
+        try {
+          const next = await nextRun({ kysely, workflowService }, pdf)
+          if (next.start)
+            await rpc
+              .startWorkflow('refreshLetterPdf', pdf.input, next.start)
+              .catch(async (error) => {
+                if (!(await workflowService?.getRun(next.runId))) throw error
+              })
+        } catch (error) {
+          logger.warn('Cover letter PDF did not start.', error)
+        }
       }
       await catalogSheets.requestSync()
     }
