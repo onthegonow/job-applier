@@ -120,12 +120,9 @@ fn signal(pid: u32, signal: &str) -> bool {
 async fn run(app: &AppHandle) -> Result<(), Failed> {
     let env = settings::environment();
     let paths = app.path();
-    let default_dir = paths.app_data_dir().map_err(text)?;
-    let settings = settings::resolve(&env, &settings::launch_file(app).map_err(text)?, &default_dir)
-        .map_err(|message| Failed::new("SETTINGS", message))?;
-    if settings.data_dir == default_dir {
-        std::fs::create_dir_all(&default_dir).map_err(text)?;
-    }
+    let settings = settings::of(app).map_err(|message| Failed::new("SETTINGS", message))?;
+    settings::prepare(&settings.data_dir)
+        .map_err(|message| Failed::new("DATA_FOLDER", message))?;
 
     let port = match settings.port {
         Some(port) => port,

@@ -20,6 +20,7 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
 import { AssistantNotice } from '@/components/AssistantNotice'
+import { GetStarted } from '@/components/SetupNotice'
 import { CopyButton } from '@/components/editor/BrowserRequest'
 import {
   isSubmitted as applied,
@@ -430,6 +431,11 @@ export function Tracker() {
           <JobBoards />
         </TabsContent>
         <TabsContent value="jobs" className="min-w-0">
+          {!data.jobs.length && (
+            <div className="mb-3">
+              <GetStarted />
+            </div>
+          )}
           <div className="rounded-xl border bg-background p-3 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center gap-3">
               <Label htmlFor="group-by">{m.flow__groupBy()}</Label>

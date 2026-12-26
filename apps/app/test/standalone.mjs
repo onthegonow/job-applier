@@ -16,6 +16,8 @@ try {
   assert.equal((await updates.json()).installed, app.version)
   assert.equal(tracker.status(), 200)
   assert.ok(Array.isArray((await tracker.json()).jobs))
+  // A new install asks for an assistant first, and "Later" leaves the app usable.
+  await page.getByRole('dialog').getByRole('button', { name: 'Later' }).click()
   await page.getByRole('link', { name: 'Job Stats' }).waitFor()
 } finally {
   await browser.close()

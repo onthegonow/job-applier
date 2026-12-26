@@ -4,23 +4,15 @@
 // keys on this Mac, and offers it to Early. `--dry-run` signs with no certificate and
 // with a throwaway key, skips Apple, and keeps the result in a folder. `--replace-key` is for
 // a lost or stolen updater key: copies people have now cannot install such a release.
-import {
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  readSync,
-  closeSync,
-  readdirSync,
-  rmSync,
-  symlinkSync,
-} from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
+import { leaks } from './check-mac-privacy.mjs'
 import { chooseBucket } from './release/bucket.ts'
-import { checkBuild, run, sha256, sourceOf, tryServer, type Run } from './release/build.ts'
+import { checkBuild, run, sha256, sourceOf, type Run } from './release/build.ts'
 import { checkNext, commitInUse, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
+import { sign, signApp } from './sign-mac.mjs'
 
 if (process.platform !== 'darwin') throw new Error('A release is signed on the owner’s Mac.')
 const replaceKey = process.argv.includes('--replace-key')
@@ -35,38 +27,10 @@ if (!/^\d+$/.test(id)) throw new Error('Give the number of a “Build Mac app”
 const root = resolve(import.meta.dirname, '..')
 const tauri = join(root, 'node_modules/.bin/tauri')
 const work = mkdtempSync(join(tmpdir(), 'job-applier-release-'))
+const adHoc = Boolean(dryRun)
 const say = (text: string) => console.log(`• ${text}`)
 const secret = (service: string) =>
   run('/usr/bin/security', ['find-generic-password', '-s', service, '-w'])
-
-/** Every program inside the app, innermost first, without the app's own. */
-function nested(app: string) {
-  const main = run('/usr/bin/plutil', [
-    ...['-extract', 'CFBundleExecutable', 'raw'],
-    join(app, 'Contents/Info.plist'),
-  ])
-  return readdirSync(join(app, 'Contents'), { recursive: true, withFileTypes: true })
-    .filter((entry) => entry.isFile())
-    .map((entry) => join(entry.parentPath, entry.name))
-    .filter((path) => path !== join(app, 'Contents/MacOS', main) && isProgram(path))
-    .toSorted((a, b) => b.length - a.length)
-}
-function isProgram(path: string) {
-  const start = Buffer.alloc(4)
-  const file = openSync(path, 'r')
-  readSync(file, start, 0, 4, 0)
-  closeSync(file)
-  return ['cffaedfe', 'cafebabe', 'cafebabf'].includes(start.toString('hex'))
-}
-
-function sign(path: string, entitlements?: string) {
-  run('/usr/bin/codesign', [
-    ...['--force', '--options', 'runtime'],
-    ...(entitlements ? ['--entitlements', entitlements] : []),
-    ...(dryRun ? ['--sign', '-'] : ['--timestamp', '--sign', 'Developer ID Application']),
-    path,
-  ])
-}
 
 /** Sends a file to Apple, waits, and fastens the answer to `target`. */
 function notarize(file: string, target: string) {
@@ -126,15 +90,9 @@ try {
   const unpacked = join(work, 'app')
   run('/usr/bin/ditto', ['-x', '-k', join(work, manifest.file), unpacked])
   const app = join(unpacked, 'Job Applier.app')
-  const server = join(app, 'Contents/MacOS/pikku-server')
-  const programs = nested(app)
-  if (!programs.includes(server)) throw new Error('The app has no server in it.')
-  for (const path of programs)
-    sign(path, path === server ? join(root, 'release/server.entitlements') : undefined)
-  sign(app)
-  run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
-  // A signed server that cannot run or open its database fails here and not on someone's Mac.
-  await tryServer(server, join(app, 'Contents/Resources/db/sqlite'), version)
+  const personal = leaks(app)
+  if (personal.length) throw new Error(`Personal details in the app:\n${personal.join('\n')}`)
+  await signApp(app, { adHoc, entitlements: join(root, 'release/server.entitlements') })
 
   say('Waiting for Apple. This can take a few minutes')
   const zip = join(work, 'notarize.zip')
@@ -159,7 +117,7 @@ try {
     ...['create', '-volname', 'Job Applier', '-srcfolder', contents],
     ...['-format', 'UDZO', '-quiet', image],
   ])
-  sign(image)
+  sign(image, { adHoc })
   notarize(image, image)
 
   say(dryRun ? `Writing to ${dryRun}` : 'Uploading, then offering it to Early')

@@ -226,7 +226,10 @@ export function refreshOpportunities(
 ): ScoutJob[] {
   const batch = validateBatch(items)
   const assessment = reviewMapSchema.parse(reviews)
-  const profile = readScoringProfile(paths)
+  // Only a review is scored, so a new install can save postings before it has a profile.
+  let profile: ScoringProfile | undefined
+  const score = (review: PostingReview) =>
+    rankOpportunity(review, (profile ??= readScoringProfile(paths)))
   for (const [id, review] of Object.entries(assessment)) {
     const item = batch.get(id)
     if (!item) throw new Error('Reviews must refer to this capture batch.')
@@ -236,7 +239,7 @@ export function refreshOpportunities(
         throw new Error('Use exact Series A wording from the listing.')
       }
     }
-    rankOpportunity(review, profile)
+    score(review)
   }
 
   const pathsToWrite = new Map<string, string>()
@@ -280,8 +283,7 @@ export function refreshOpportunities(
   }
 
   for (const row of Object.values(rows)) {
-    row.score =
-      row.review && row.review.track !== false ? rankOpportunity(row.review, profile) : null
+    row.score = row.review && row.review.track !== false ? score(row.review) : null
     for (const version of row.versions) {
       const path = resolveArchive(row.id, version.path, paths)
       if (!pathsToWrite.has(path)) archivePath(row.id, { ...row, versions: [version] }, paths)

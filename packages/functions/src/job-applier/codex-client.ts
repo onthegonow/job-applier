@@ -160,6 +160,7 @@ export async function codexTurn(input: Turn) {
     authorized = false
   let turnThread: string | undefined, turnId: string | undefined
   let timedOut = false
+  let missing = false
   const stop = () => {
     stopped = true
     child.kill()
@@ -182,7 +183,10 @@ export async function codexTurn(input: Turn) {
     warned = false
   }
   input.signal.addEventListener('abort', stop)
-  child.on('error', stop)
+  child.on('error', (error: NodeJS.ErrnoException) => {
+    missing = error.code === 'ENOENT'
+    stop()
+  })
   child.stdin.on('error', stop)
   function send(msg: unknown) {
     if (stopped || input.signal.aborted) throw new ActionError('interrupted')
@@ -406,6 +410,8 @@ export async function codexTurn(input: Turn) {
       }
     }
   } catch (error) {
+    // Nothing ran, so there is nothing to check before trying again.
+    if (missing) throw new ActionError('missing')
     // A reported limit or sign-out stands, even if the deadline passed while reading it.
     if (timedOut && !(error instanceof ActionError && error.code)) throw new ActionError('timeout')
     throw error

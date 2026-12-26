@@ -65,7 +65,7 @@ Open [Job Applier](http://127.0.0.1:7104/app). The executable serves the fronten
 
 ## Mac app
 
-On an Apple silicon Mac with Rust installed in `~/.cargo`, build an unsigned app.
+On an Apple silicon Mac with Rust installed in `~/.cargo`, build an unsigned app. For a signed DMG that someone else can install, see [Mac release](docs/mac-release.md).
 
 ```sh
 bun install --frozen-lockfile
@@ -74,9 +74,9 @@ bun run package:mac
 open "apps/app/src-tauri/target/release/bundle/macos/Job Applier.app"
 ```
 
-The app runs its own copy of the server on a free loopback port, applies the database migrations first and keeps its data in `~/Library/Application Support/tech.benpollack.job-applier`. Closing the window leaves the menu-bar icon and the server running. Quitting stops both.
+The app runs its own copy of the server on a free loopback port, applies the database migrations first and keeps its data in `~/Library/Application Support/Job Applier/Data`, which it makes on first launch. Closing the window leaves the menu-bar icon and the server running. Quitting stops both.
 
-To point it at another copy of your data, set any of `JOB_APPLIER_ROOT`, `PIKKU_DATA_DIR`, `PIKKU_DATABASE_FILE`, `JOB_APPLIER_PREVIEW` and `JOB_APPLIER_PORT` in its environment. An app opened from Finder has none of these, so put them in `~/Library/Application Support/Job Applier/launch.json` instead. The environment replaces the whole file when it sets any of them.
+To point it at another copy of your data, set any of `JOB_APPLIER_ROOT`, `PIKKU_DATA_DIR`, `PIKKU_DATABASE_FILE`, `JOB_APPLIER_PREVIEW` and `JOB_APPLIER_PORT` in its environment. An app opened from Finder has none of these, so put them in `~/Library/Application Support/Job Applier/launch.json` instead. The environment replaces the whole file when it sets any of them, and starts a separate app even if Job Applier is already open.
 
 ```json
 {

@@ -1,12 +1,92 @@
-# Releasing the Mac app
+# Mac release
+
+There are two ways to make the app:
+
+- **A DMG built on this Mac**, to give to someone directly. See [Build a DMG here](#build-a-dmg-here).
+- **A release through the update server**, which installed copies then update from. GitHub compiles it and this Mac signs it. See [Release through the update server](#release-through-the-update-server).
+
+Both sign with `scripts/sign-mac.mjs`, which signs the server first and then the app, with the hardened runtime, and starts the signed server on an empty database.
+
+They differ in one right. `package:dmg` signs the server's two native libraries before compiling them in, so its server only needs `allow-jit` (`scripts/mac-server.entitlements`). GitHub has no certificate, so the libraries in its build are not signed by our team. That server also needs `disable-library-validation` (`release/server.entitlements`), and does not start without it.
+
+## Supported Macs
+
+Apple silicon with macOS 14 or later. The two programs and the two native libraries inside are arm64 only. The window needs macOS 14 as built, the server's Bun runtime needs 13, and the vector library that Pikku adds to SQLite needs 14. `bun test scripts/mac-app.test.ts` reads both facts from the finished app.
+
+An Intel version needs a Bun, SQLite and vector library built for x64. It does not exist yet.
+
+## Build a DMG here
+
+### Before the first build
+
+- Xcode command line tools and Rust in `~/.cargo`.
+- A `Developer ID Application` certificate for team `XWW34782F3` in the login keychain. The first signing may ask to use the key: click **Always Allow**.
+
+### Build and sign
+
+```sh
+bun install --frozen-lockfile
+bunx --bun pikku bootstrap
+bun run package:dmg
+```
+
+The result is `.deploy/mac/Job-Applier-<version>-arm64.dmg`. The version comes from the root `package.json`. Nothing is sent to Apple except the request for a signing timestamp.
+
+`package:dmg` runs these steps and stops at the first that fails:
+
+1. `scripts/mac-sqlite.mjs` compiles SQLite from the source in the locked `better-sqlite3` development dependency. Pikku would otherwise copy the build Mac's Homebrew library, which only supports the macOS version that Mac runs.
+2. `scripts/package-mac.mjs --signed` builds the app. It signs the server's two native libraries before Bun compiles them in, and removes build paths from the server and from Rust.
+3. `scripts/sign-mac.mjs app` signs the server, then the app around it, with the hardened runtime and a timestamp. It then starts the signed server on an empty database.
+4. `scripts/check-mac-privacy.mjs` fails if the app holds the builder's name, account, email address, home folder or project folder. The certificate name, the bundle identifier and the public addresses in `release/settings.json` are allowed.
+5. `hdiutil` makes the DMG with an Applications shortcut, and the DMG is signed.
+
+`bun run package:dmg --no-build` repeats steps 3 to 5. `bun run package:mac` builds an unsigned app for use on this Mac.
+
+The server has one entitlement, `com.apple.security.cs.allow-jit`. Without it the server stops with "bun:ffi requires the JIT". It does not need permission to load other people's libraries, because its own are signed by the same team. The window has no entitlement.
+
+### Check it
+
+```sh
+bun test scripts/mac-app.test.ts
+JOB_APPLIER_SERVER="apps/app/src-tauri/target/release/bundle/macos/Job Applier.app/Contents/MacOS/pikku-server" bun run test:mac-pdf
+```
+
+To open a build without touching real data or the copy of Job Applier you are using, give it an empty home folder and a port. Naming a setting in the environment also makes it a separate app, so it does not hand over to the one already open. `JOB_APPLIER_TEST_WINDOW` places its window without taking the focus.
+
+```sh
+home=$(mktemp -d)
+env -i PATH=/usr/bin:/bin HOME="$home" CFFIXED_USER_HOME="$home" TMPDIR="$TMPDIR" \
+  JOB_APPLIER_PORT=47000 JOB_APPLIER_TEST_WINDOW=-1700,100 \
+  "Job Applier.app/Contents/MacOS/job-applier"
+```
+
+`HOME` moves the app's data and `CFFIXED_USER_HOME` moves the window's cookies and cache.
+
+### Notarize
+
+Until Apple has notarized the DMG, a Mac that downloads it refuses to open the app. The account owner does this once, with an [app-specific password](https://support.apple.com/102654) that nobody else sees:
+
+```sh
+xcrun notarytool store-credentials job-applier-notary --team-id XWW34782F3
+```
+
+Then, for each release:
+
+```sh
+bun run notarize:mac
+```
+
+This uploads the DMG to Apple, waits for the answer and attaches it to the DMG. Without the profile it stops and says so. If Apple refuses, `xcrun notarytool log <submission id> --keychain-profile job-applier-notary` gives the reasons.
+
+## Release through the update server
 
 GitHub compiles the app without signing it. This Mac signs it, because the keys are here. Versions only move forward: a bad release is fixed by the next one.
 
-## Set up once
+### Set up once
 
 Do these in order. Nothing here has been done yet.
 
-### 1. Allow the signed server to run, and Apple to check it
+#### 1. Allow the signed server to run, and Apple to check it
 
 1. The Developer ID certificate is in your login Keychain. Check that this prints one “Developer ID Application” line:
 
@@ -20,7 +100,7 @@ Do these in order. Nothing here has been done yet.
    xcrun notarytool store-credentials job-applier-notary
    ```
 
-### 2. Make the updater key
+#### 2. Make the updater key
 
 This key proves to installed apps that an update is yours. **If you lose it, no installed copy can update again and everyone reinstalls by hand.** Make it once.
 
@@ -58,7 +138,7 @@ This key proves to installed apps that an update is yours. **If you lose it, no 
 
 Until step 5 is done, the app says “This build cannot update itself yet” and never asks the update server.
 
-### 3. Open the invite gate
+#### 3. Open the invite gate
 
 The gate is a small Cloudflare Worker in front of a private bucket. The address is `updates.benpollack.tech`. To use another, change `release/settings.json`, `release/gate/wrangler.jsonc` and the endpoint in `tauri.macos.conf.json` together, **before the first release**: installed copies only ever ask the address they were built with.
 
@@ -94,15 +174,15 @@ The gate is a small Cloudflare Worker in front of a private bucket. The address 
 
    It shows an install link and a code, once. Names stay in `~/Library/Application Support/Job Applier Releases/invites.json` on this Mac.
 
-### 4. Make the bug-report address work
+#### 4. Make the bug-report address work
 
 Reports go to the address in `release/settings.json`. Send yourself a message there before you invite anyone.
 
-### 5. Put the build workflow on `main`
+#### 5. Put the build workflow on `main`
 
 GitHub only shows **Run workflow** for a file that is on the default branch, which is `main`. Merge `.github/workflows/build-mac.yml` there first. The run itself can then use any branch.
 
-## Each release
+### Each release
 
 1. Raise `version` in `package.json` and commit it. It is the only place a version is written.
 2. On GitHub, open Actions, **Build Mac app**, **Run workflow**, and choose the branch. Note the run's number from its address.
@@ -127,7 +207,7 @@ To try step 3 without Apple, Cloudflare or your updater key, add `--dry-run` and
 bun run release:mac 123456789 --dry-run /tmp/job-applier-dry-run
 ```
 
-## Invites
+### Invites
 
 ```bash
 bun run invite:list
@@ -139,7 +219,7 @@ bun run invite:off "Their name"
 
 Turning a code off stops that person's downloads and updates. A copy they already have keeps working. A lost code cannot be shown again: turn it off and add a new one.
 
-## The first release and the first promotion
+### The first release and the first promotion
 
 After the five set-up steps:
 
@@ -149,7 +229,7 @@ After the five set-up steps:
 4. Make a second invite without `--early`. Its link must say that there is no release yet.
 5. Promote the version. The link must now download it.
 
-## When something goes wrong
+### When something goes wrong
 
 | What you see | What to do |
 |---|---|
@@ -160,7 +240,7 @@ After the five set-up steps:
 | The updater key may be stolen | Turn off every invite, so nobody is offered anything. Make a new key, then release and promote with `--replace-key`. Then give everyone a new invite and have them install by hand: their old copies trust the stolen key |
 | The updater key is lost | Make a new one, then release and promote with `--replace-key`. Send everyone their install link again: old copies cannot install it |
 
-### Changing the updater key
+#### Changing the updater key
 
 An installed copy trusts the key it was built with, so the change takes one release:
 
@@ -169,6 +249,27 @@ An installed copy trusts the key it was built with, so the change takes one rele
 3. Wait until everyone has it. A copy that skips this version can only be updated by hand. The promote command refuses to go further before this version has gone to everyone, but it cannot see who has installed it.
 4. Replace the old key and password in the Keychain with the new ones.
 
-## Safety copies
+### Safety copies
 
 Before a new version changes the database, the app saves a copy in `backups` in its data folder and keeps the last two. The app has no button that restores one. Use it only to repair data by hand, with the app closed.
+
+## What a new person sees
+
+macOS asks once whether to open an app downloaded from the internet. The app then makes `~/Library/Application Support/Job Applier/Data` and opens an empty tracker with a **Get started** panel. It needs no Bun, Node or browser. The panel lists what is still missing and where each file goes: a scoring profile, a main résumé, a letter profile and the ChatGPT app. The résumé and cover letter screens say the same when opened too early. There is no résumé import yet, so those files are made by hand or by an assistant.
+
+If the data folder cannot be written, the app says so and does not start. A `launch.json` beside `Data` still points the app at another folder.
+
+## macOS permissions
+
+| Feature                                       | What macOS asks                                                                 |
+| --------------------------------------------- | ------------------------------------------------------------------------------- |
+| Opening the tracker, saving, editing          | Nothing                                                                         |
+| Printing résumés and letters to PDF           | Nothing. It uses the system's own `osascript`, WebKit and PDFKit                |
+| Downloading a file from the window            | May ask for access to the Downloads folder                                      |
+| Bringing an application's browser tab forward | Would need Automation access to the browser. Not available in this build, below |
+| Work done by the ChatGPT app                  | Asked by that app, under its own name                                           |
+| Saving an invite code for updates | The code goes in the Keychain. macOS may ask to use it after an update |
+
+The app adds no login item and listens only on `127.0.0.1`.
+
+Bringing a browser tab forward sends Apple Events. A signed app needs the `com.apple.security.automation.apple-events` entitlement and an `NSAppleEventsUsageDescription` text for that, and has neither. The button then reports that it could not find the tab. Add both together, and test it by accepting the prompt.

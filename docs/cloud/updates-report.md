@@ -102,7 +102,7 @@ You do not need to quit your tracker. No test uses port 7104.
 
 - The swap, the restart and the new version's first migration in one go. Linux tests stop at the swap.
 - Anything only a Mac has: Keychain, Applications check, disk images, administrator prompt, menu item, Mail draft, WKWebView.
-- That the server runs with the three entitlements in `release/server.entitlements`. One lets it load libraries that you did not sign. Making a PDF is not part of the script's check, so make one by hand.
+- That a GitHub-built server runs with the two entitlements in `release/server.entitlements`. A local build with libraries that the team did not sign ran with them, and did not run without the second. One lets it load libraries that you did not sign. Making a PDF is not part of the script's check, so make one by hand.
 - The separate update window from the menu bar.
 - `codesign`, `notarytool`, stapling, the disk image and `release-mac.ts` beyond its unit-tested parts.
 - The gate on Cloudflare itself. Its code ran in Bun with a folder as the bucket.
