@@ -1,4 +1,5 @@
 // How the plugin finds and calls Job Applier on this Mac.
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -11,6 +12,10 @@ const local = join(
   'local',
 )
 export const localFile = (...parts) => join(local, ...parts)
+
+/** Where the guard says which of the plugin's agents is about to claim a task. */
+export const guardFile = (taskId) =>
+  localFile('assistant', 'guard-' + createHash('sha256').update(taskId).digest('hex'))
 
 /** The thread chosen in Job Applier, or undefined. */
 export function chosenThread() {

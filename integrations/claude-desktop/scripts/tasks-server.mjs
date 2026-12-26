@@ -1,7 +1,8 @@
-// The plugin's MCP server: four tools that pass one request each to Job Applier.
+// The plugin's MCP server: five tools that pass one request each to Job Applier.
 import { randomUUID } from 'node:crypto'
+import { readFileSync, rmSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { call } from './job-applier.mjs'
+import { call, guardFile } from './job-applier.mjs'
 
 const sessionId = randomUUID()
 const text = (description) => ({ type: 'string', description })
@@ -34,6 +35,16 @@ const tools = [
       _meta: { 'anthropic/maxResultSizeChars': 500_000 },
     },
   ),
+  tool(
+    'task_step',
+    'For a worker agent only. Makes one of the calls that a claimed task names and returns its answer.',
+    {
+      taskId,
+      claimToken,
+      name: text('The name of the call, as the task gives it.'),
+      input: { type: 'object', description: 'The input of that call.', additionalProperties: true },
+    },
+  ),
   tool('submit_result', 'For a worker agent only. Submits the answer to a claimed task.', {
     taskId,
     claimToken,
@@ -52,14 +63,30 @@ const tools = [
 
 // A finished answer should survive a restart of Job Applier, so an unreachable server gets
 // about a minute. A refusal is final.
-async function patiently(path, body) {
+async function patiently(path, body, again = () => true) {
   for (let pause = 500; ; pause *= 2) {
     try {
       return await call(path, body)
     } catch (error) {
-      if (error.cause === 'refused' || pause > 32_000) throw error
+      if (error.cause === 'refused' || pause > 32_000 || !again(error)) throw error
       await new Promise((resolve) => setTimeout(resolve, pause))
     }
+  }
+}
+
+// A step may allow something that must happen once. It is asked again only if it never arrived.
+const neverArrived = (error) =>
+  [error.code, error.cause?.code].some((code) => /^(ConnectionRefused|ECONNREFUSED)$/.test(code))
+
+/** The agent that the guard saw claim this task, once. Without it the app gives text tasks only. */
+function guarded(taskId) {
+  try {
+    const file = guardFile(taskId)
+    const worker = readFileSync(file, 'utf8')
+    rmSync(file)
+    return worker
+  } catch {
+    return undefined
   }
 }
 
@@ -71,10 +98,21 @@ const run = {
       if (!next) throw new Error('no part')
       return next
     }
-    const { claim } = await patiently('claim', { taskId, sessionId })
+    const { claim } = await patiently('claim', {
+      taskId,
+      sessionId,
+      worker: guarded(taskId),
+    })
     if (!claim) throw new Error('unclaimable')
     const { schema: answerSchema, ...rest } = claim
     return { ...rest, answerSchema }
+  },
+  async task_step(input) {
+    const { live, answer } = await patiently('step', input, neverArrived).catch((error) => {
+      throw error.cause === 'refused' || neverArrived(error) ? error : new Error('lost')
+    })
+    if (!live) throw new Error('over')
+    return answer ?? {}
   },
   submit_result: (input) => patiently('submit', input),
   release_task: (input) => patiently('release', input),
@@ -86,7 +124,11 @@ async function callTool({ name, arguments: input = {} }) {
   try {
     return reply(JSON.stringify(await run[name](input)))
   } catch (error) {
-    if (error.message === 'unclaimable') return reply('This task is not waiting any more.', true)
+    if (error.message === 'unclaimable') return reply('This task is not waiting any more, or is not for this kind of worker.', true)
+    if (error.message === 'over')
+      return reply('This claim is over, or parts of the task were not read. Stop.', true)
+    if (error.message === 'lost')
+      return reply('The answer was lost. Stop, and do nothing more on the page.', true)
     if (error.message === 'no part')
       return reply('That part is not available. Read parts in order while the claim lasts.', true)
     if (error.cause === 'refused') return reply('Job Applier refused the request.', true)
@@ -99,7 +141,7 @@ async function answer({ method, params }) {
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'job-applier', version: '0.1.0' },
+      serverInfo: { name: 'job-applier', version: '0.2.0' },
     }
   if (method === 'ping') return {}
   if (method === 'tools/list') return { tools }

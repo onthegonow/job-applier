@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -92,7 +94,7 @@ void test('the worker may use exactly the three task tools', () => {
   assert.doesNotMatch(front, /mcpServers|skills|memory|\*/)
 })
 
-void test('the MCP server offers four tools and loads them without a search', async (t) => {
+void test('the MCP server offers five tools and loads them without a search', async (t) => {
   const { root } = await setup(t)
   const client = mcpClient(root)
   t.after(client.close)
@@ -101,7 +103,7 @@ void test('the MCP server offers four tools and loads them without a search', as
   const tools = result?.tools as { name: string; _meta?: Record<string, unknown> }[]
   assert.deepEqual(
     tools.map((tool) => tool.name),
-    ['list_tasks', 'claim_task', 'submit_result', 'release_task'],
+    ['list_tasks', 'claim_task', 'task_step', 'submit_result', 'release_task'],
   )
   assert.equal(tools[1]._meta?.['anthropic/maxResultSizeChars'], 500_000)
   assert.equal(json('.mcp.json').mcpServers.tasks.alwaysLoad, true)
@@ -215,4 +217,153 @@ void test('nothing in the plugin starts the command line or names a fixed port',
     const text = readFileSync(file, 'utf8')
     assert.doesNotMatch(text, /claude -p|\bclaude\s+(auth|login|mcp|plugin)\b|7104/, file)
   }
+})
+
+const ours = 'mcp__plugin_job-applier_tasks__'
+const chrome = 'mcp__claude-in-chrome__'
+const gmail = 'mcp__f0930f65-78d5-4f9e-9d65-000000000000__'
+
+/** Runs the shipped guard as the desktop app does before a tool call. */
+function guard(input: unknown, root: string, folder = plugin, path = process.env.PATH) {
+  // Without a matcher the hook runs before every tool.
+  const [{ matcher, hooks }] = json('hooks/hooks.json').hooks.PreToolUse
+  assert.equal(matcher, undefined)
+  const { status, stdout } = spawnSync('/bin/sh', ['-c', hooks[0].command], {
+    env: { HOME: root, PATH: path, CLAUDE_PLUGIN_ROOT: folder, JOB_APPLIER_ROOT: root },
+    input: typeof input === 'string' ? input : JSON.stringify(input),
+    encoding: 'utf8',
+  })
+  if (status !== 0) return status === 2 ? 'blocked' : 'failed ' + status
+  if (!stdout) return 'open'
+  const { hookEventName, permissionDecision } = JSON.parse(stdout).hookSpecificOutput
+  assert.equal(hookEventName, 'PreToolUse')
+  return permissionDecision as string
+}
+
+void test('the guard holds each of the plugin’s agents to its few tools', async (t) => {
+  const { root } = await setup(t)
+  const use = (agent: string, tool: string) =>
+    guard({ agent_type: 'job-applier:' + agent, tool_name: tool, tool_input: {} }, root)
+  const open = {
+    worker: [ours + 'claim_task', ours + 'submit_result', ours + 'release_task'],
+    'browser-worker': [
+      ours + 'task_step',
+      chrome + 'computer',
+      chrome + 'file_upload',
+      'ToolSearch',
+    ],
+    'mail-reader': [
+      ours + 'claim_task',
+      gmail + 'search_threads',
+      gmail + 'get_thread',
+      gmail + 'get_message',
+      'ToolSearch',
+    ],
+  }
+  for (const [agent, tools] of Object.entries(open))
+    for (const tool of tools) assert.equal(use(agent, tool), 'open', agent + ' ' + tool)
+  const shut = {
+    worker: ['Bash', 'ToolSearch', ours + 'task_step', chrome + 'navigate'],
+    'browser-worker': [
+      'Bash',
+      'Read',
+      'WebFetch',
+      gmail + 'get_message',
+      chrome + 'browser_batch',
+      chrome + 'autofill_credential',
+      ours + 'list_tasks',
+    ],
+    'mail-reader': [
+      'Bash',
+      'Write',
+      'Agent',
+      ...['send_message', 'create_draft', 'trash_thread', 'label_message', 'forward'].map(
+        (name) => gmail + name,
+      ),
+      gmail + 'download_gmail_attachment',
+      gmail + 'get_message_and_send',
+      ours + 'task_step',
+      chrome + 'navigate',
+      'mcp__plugin_other_server__get_message',
+    ],
+    'some-later-agent': [ours + 'claim_task'],
+  }
+  for (const [agent, tools] of Object.entries(shut))
+    for (const tool of tools) assert.equal(use(agent, tool), 'deny', agent + ' ' + tool)
+})
+
+void test('the guard blocks our agents when it cannot decide, and nobody else ever', async (t) => {
+  const { root } = await setup(t)
+  const ourCall = { agent_type: 'job-applier:mail-reader', tool_name: gmail + 'get_message' }
+  const others = [
+    { tool_name: 'Bash', tool_input: { command: 'synthetic' } },
+    { agent_type: 'mail-reader', tool_name: 'Bash' },
+    { agent_type: 'other:worker', tool_name: 'Bash' },
+    // The main thread starts one of our agents, or only talks about it.
+    { tool_name: 'Agent', tool_input: { subagent_type: 'job-applier:mail-reader' } },
+    { tool_name: 'Write', tool_input: { content: JSON.stringify(ourCall) } },
+    { agent_type: 'other', tool_name: 'X', tool_input: { agent_type: 'job-applier:worker' } },
+  ]
+  for (const other of others) assert.equal(guard(other, root), 'open', JSON.stringify(other))
+  assert.equal(guard({ agent_type: 'job-applier:mail-reader' }, root), 'blocked')
+  assert.equal(guard(JSON.stringify(ourCall).slice(0, -1), root), 'blocked')
+  assert.equal(guard(JSON.stringify(ourCall, null, 2), root), 'open')
+  const broken = join(root, 'broken')
+  cpSync(plugin, broken, { recursive: true })
+  writeFileSync(join(broken, 'scripts/guard.mjs'), 'this is not a program')
+  assert.equal(guard(ourCall, root, broken), 'blocked')
+  assert.equal(guard(others[0], root, broken), 'open')
+  // No Bun and no Node.js on this Mac.
+  writeFileSync(join(broken, 'scripts/run.sh'), 'exit 1')
+  assert.equal(guard(ourCall, root, broken), 'blocked')
+  assert.equal(guard(others[0], root, broken), 'open')
+})
+
+void test('browser and mail tasks reach only the agent that the guard has just seen', async (t) => {
+  const { root, queue } = await setup(t)
+  const client = mcpClient(root)
+  t.after(client.close)
+  await client.ready
+  await queue.offer({ ...task('mail'), kind: 'connector.gmail.read' })
+  const claim = async (agent?: string) => {
+    if (agent)
+      guard(
+        {
+          agent_type: 'job-applier:' + agent,
+          tool_name: ours + 'claim_task',
+          tool_input: { taskId: 'mail' },
+        },
+        root,
+      )
+    return !(await client.tool('claim_task', { taskId: 'mail' })).isError
+  }
+  assert.equal(await claim(), false, 'the guard did not run')
+  assert.equal(await claim('worker'), false)
+  assert.equal(await claim('browser-worker'), false)
+  assert.equal(await claim(), false, 'an earlier sighting does not count')
+  assert.equal(await claim('mail-reader'), true)
+})
+
+void test('a step whose answer is lost is not asked again', { timeout: 30_000 }, async (t) => {
+  const { root, access } = await setup(t)
+  let asked = 0
+  const server = createServer((req) => {
+    asked += 1
+    req.socket.destroy()
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const { port } = server.address() as AddressInfo
+  writeFileSync(
+    join(root, 'local/assistant-access.json'),
+    JSON.stringify({ ...access, url: `http://127.0.0.1:${port}/api` }),
+  )
+  const client = mcpClient(root)
+  t.after(client.close)
+  await client.ready
+  const given = { taskId: 'one', claimToken: 'token', name: 'synthetic', input: {} }
+  const reply = await client.tool('task_step', given)
+  assert.ok(reply.isError)
+  assert.match(reply.text, /lost/)
+  assert.equal(asked, 1)
 })
