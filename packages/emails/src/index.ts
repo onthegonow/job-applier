@@ -22,13 +22,11 @@ type Entry<N extends EmailName> = {
 
 const templates: { [N in EmailName]: Entry<N> } = {
   'magic-link': {
-    body: (data, locale) =>
-      createElement(magicLink.MagicLink, { ...data, locale }),
+    body: (data, locale) => createElement(magicLink.MagicLink, { ...data, locale }),
     subject: magicLink.subject,
   },
   'reset-password': {
-    body: (data, locale) =>
-      createElement(resetPassword.ResetPassword, { ...data, locale }),
+    body: (data, locale) => createElement(resetPassword.ResetPassword, { ...data, locale }),
     subject: resetPassword.subject,
   },
 }

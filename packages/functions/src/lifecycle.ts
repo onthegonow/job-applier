@@ -29,7 +29,11 @@ export const lifecycle = pikkuServerLifecycle({
     const { created, skipped } = await provisionVirtualUsers(
       {
         auth,
-        scopeService: scopeService ?? new KyselyScopeService(kysely as unknown as ConstructorParameters<typeof KyselyScopeService>[0]),
+        scopeService:
+          scopeService ??
+          new KyselyScopeService(
+            kysely as unknown as ConstructorParameters<typeof KyselyScopeService>[0],
+          ),
         logger,
       },
       {

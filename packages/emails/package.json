@@ -1,7 +1,7 @@
 {
   "name": "@project/emails",
-  "type": "module",
   "private": true,
+  "type": "module",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

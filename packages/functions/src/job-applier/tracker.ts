@@ -365,7 +365,7 @@ export async function archiveTrackerJobs(
         .selectFrom('jobApplierApplications')
         .select(['dataJson', 'version'])
         .where('jobId', '=', jobId)
-        .executeTakeFirstOrThrow(()=>new ConflictError('Job not found. Refresh the tracker.'))
+        .executeTakeFirstOrThrow(() => new ConflictError('Job not found. Refresh the tracker.'))
       const state = JobState.parse(JSON.parse(row.dataJson))
       if (!!state.hiddenFromTracker === hidden) continue
       if (version !== row.version)
@@ -379,7 +379,7 @@ export async function archiveTrackerJobs(
         .where('jobId', '=', jobId)
         .where('version', '=', version)
         .returning('jobId')
-        .executeTakeFirstOrThrow(()=>new ConflictError('A newer tracker change was saved.'))
+        .executeTakeFirstOrThrow(() => new ConflictError('A newer tracker change was saved.'))
       changed++
     }
     return { changed }
@@ -581,7 +581,7 @@ async function commitTracker(
       .where('jobId', '=', current.id)
       .where('version', '=', change.version)
       .returning('version')
-      .executeTakeFirstOrThrow(()=>new ConflictError('A newer tracker change was saved.'))
+      .executeTakeFirstOrThrow(() => new ConflictError('A newer tracker change was saved.'))
     if (snapshot) {
       await tx
         .insertInto('jobApplierSubmissions')

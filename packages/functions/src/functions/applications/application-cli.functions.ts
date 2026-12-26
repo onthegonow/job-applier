@@ -73,7 +73,8 @@ export const confirmLocalReceipt = pikkuSessionlessFunc({
     let receipt = ''
     for await (const part of process.stdin) {
       receipt += part
-      if (receipt.length > 32_000) throw new BadRequestError('The receipt exceeds 32,000 characters.')
+      if (receipt.length > 32_000)
+        throw new BadRequestError('The receipt exceeds 32,000 characters.')
     }
     const result = await logApplicationAttempt(id, approvedHash, receipt)
     if (result === 'submitted')

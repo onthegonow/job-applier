@@ -18,8 +18,20 @@ wireHTTP({
   auth: false,
   middleware: [localOperator],
 })
-wireHTTP({ method: 'get', route: '/scout/intake/:token', func: showScoutIntake, auth: false, middleware: [localOperator] })
-wireHTTP({ method: 'post', route: '/scout/intake/:token', func: submitScoutIntake, auth: false, middleware: [localOperator] })
+wireHTTP({
+  method: 'get',
+  route: '/scout/intake/:token',
+  func: showScoutIntake,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/scout/intake/:token',
+  func: submitScoutIntake,
+  auth: false,
+  middleware: [localOperator],
+})
 wireHTTP({
   method: 'get',
   route: '/scout/jobs',
