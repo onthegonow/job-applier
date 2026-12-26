@@ -47,7 +47,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'checkText: Wait for the answer': '30s for 12h',
     'connectorCatalogPlan: The connector confirms the planned rows': '15min',
     'dispatchCodex: Wait for this job': '15s for 1h',
-    'dispatchCodex: Wait for the review': '15s for 12h',
+    'dispatchCodex: Wait for the answer': '15s for 12h',
     'generateReviewedDocument: Wait for the draft': '15s for 12h',
     'generateReviewedDocument: Wait for the review': '15s for 12h',
     'linkedinOutreach: Collect simultaneous approvals': '15s',

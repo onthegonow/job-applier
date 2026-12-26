@@ -4,8 +4,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { assessment, requestAssessment } from '../../src/job-applier/assessment.js'
 import { status } from '../../src/job-applier/codex-queue.js'
-import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
-import { importJobs, updateTracker } from '../../src/job-applier/tracker.js'
+import { importJobs } from '../../src/job-applier/tracker.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { answerAsWorker, app, mac, type Installed } from './setup-machine.test.js'
@@ -171,7 +170,7 @@ void test(
     chooseAssistant('codex')
     const turn = { jobId: '42', requestId: now().revision, attempt: 1 }
     assert.equal(
-      ((await run('chooseReviewAssistant', turn)) as { provider: string }).provider,
+      ((await run('chooseTurnAssistant', turn)) as { provider: string }).provider,
       'claude',
     )
     while ((await state()).state !== 'done') await new Promise((r) => setTimeout(r, 50))
@@ -180,20 +179,6 @@ void test(
     assert.deepEqual(started(), [])
   },
 )
-
-void test('a browser request queued before the switch is blocked without starting anything', async (t) => {
-  const { db, run, start, settled, started } = await reviewing(t, { chatGpt: true, claude: true })
-  const store = localSheetStore(db)
-  const { action } = await updateTracker(db, store, { jobId: '42', version: 0, request: 'capture' })
-  const ticket = action!
-  chooseAssistant('claude')
-  await start('dispatchCodex', ticket)
-  await settled()
-  const { state, reason } = await status(db, ticket)
-  assert.deepEqual([state, reason], ['blocked', 'unsupported'])
-  await run('startSavedRequests', null)
-  assert.deepEqual(started(), [])
-})
 
 void test('an app removed while a review waits is named, and the other is not used', async (t) => {
   const { install, request, settled, state, plan } = await reviewing(t, {
@@ -217,7 +202,7 @@ void test('a review that already belongs to a removed app says so and stays ther
   })
   chooseAssistant('codex')
   await requestAssessment(draft, undefined, 'background')
-  await run('chooseReviewAssistant', { jobId: '42', requestId: now().revision, attempt: 1 })
+  await run('chooseTurnAssistant', { jobId: '42', requestId: now().revision, attempt: 1 })
   chooseAssistant('claude')
   install({ chatGpt: false })
   await run('startSavedRequests', null)

@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
-import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { sql } from 'kysely'
 import { requestAssessment, readReview } from '../../src/job-applier/assessment.js'
 import { claim, enqueue, lookup, status, type Run } from '../../src/job-applier/codex-queue.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
-import { writeJson } from '../../src/job-applier/storage.js'
 import { readTracker, updateTracker } from '../../src/job-applier/tracker.js'
+import type { TaskRequest } from '../../src/providers/contract.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { approvedFill, page } from './fixtures/approved-fill.js'
+import { browserAssistant, field } from './fixtures/browser-assistant.js'
 import oldGraph from './fixtures/dispatch-before-0027.json' with { type: 'json' }
 
 const captured = {
@@ -21,56 +22,48 @@ const reviewed = {
   findings: [{ number: 1, status: 'covered', quotes: ['Led teams.'], reason: 'Direct evidence.' }],
 }
 
-const standIn = String.raw`// Speaks the app-server protocol, logs each turn it is asked for, and answers from assistant.json.
-const fs = require('node:fs')
-if (process.argv[2] === 'archive') process.exit(0)
-const plan = JSON.parse(fs.readFileSync('assistant.json', 'utf8'))
-const thread = { id: '00000000-0000-4000-8000-0000000000aa' }
-const turn = { id: 'turn', status: 'completed' }
-const emit = (message) => console.log(JSON.stringify(message))
-const call = (id, tool, args) =>
-  emit({
-    id,
-    method: 'item/tool/call',
-    params: { threadId: thread.id, turnId: turn.id, tool, arguments: args },
-  })
-const finish = () => {
-  const item = { type: 'agentMessage', text: JSON.stringify(plan.answer) }
-  emit({ method: 'item/completed', params: { threadId: thread.id, turnId: turn.id, item } })
-  emit({ method: 'turn/completed', params: { threadId: thread.id, turn } })
-}
-const lines = require('node:readline').createInterface({ input: process.stdin })
-lines.on('close', () => process.exit(0))
-lines.on('line', (line) => {
-  const { id, method, params } = JSON.parse(line)
-  if (!method && id === 9001) {
-    fs.appendFileSync('fields.log', 'entered\n')
-    if (!plan.hang) call(9002, 'report_form_field', { number: 1, state: 'filled' })
-    return
-  }
-  if (!method && id === 9002) return finish()
-  if (id === undefined) return
-  emit({ id, result: { thread, turn, isolatedDynamicTools: true } })
-  if (method !== 'turn/start') return
-  fs.appendFileSync('pids.log', process.pid + '\n')
-  fs.appendFileSync('turns.log', params.clientUserMessageId + '\n')
-  if (plan.fill) call(9001, 'approved_form_answers', { url: plan.fill })
-  else if (!plan.hang) finish()
-})
-`
-
 async function app(t: TestContext) {
-  const host = await localApp(t, { synthetic: true, assistant: standIn })
-  const { root, db, paths, log } = host
+  const host = await localApp(t, { synthetic: true })
+  type Plan = { answer?: unknown; hang?: boolean; fill?: string }
+  let plan: Plan = {}
+  const entered: string[] = []
+  let assistant!: ReturnType<typeof browserAssistant>
+  // What one turn does. A turn that hangs dies with the app.
+  const work = async (request: TaskRequest<unknown>) => {
+    const { answer, fill, hang } = plan
+    if (fill) {
+      await field(request, 'approved_form_answers', { url: fill })
+      entered.push('entered')
+    }
+    if (hang) return new Promise(() => {})
+    if (fill) await field(request, 'report_form_field', { number: 1, state: 'filled' })
+    return answer
+  }
+  const use = (later = false) => {
+    assistant = browserAssistant(work, later)
+    setProviderForTests(assistant.provider)
+  }
+  use()
+  t.after(() => setProviderForTests(null))
+  const { db, paths } = host
   await db.deleteFrom('jobApplierCatalogRows').execute()
   const store = localSheetStore(db, undefined, paths)
   const check = () => host.schedule('startSavedRequests')
   return {
     ...host,
     store,
-    assistant: (plan: object) => writeJson(join(root, 'assistant.json'), plan),
-    turns: () => log('turns.log'),
-    fields: () => log('fields.log'),
+    assistant: (next: Plan) => void (plan = next),
+    /** Tasks wait for the test from now on, as they do for the desktop app. */
+    later: () => use(true),
+    browser: () => assistant,
+    turns: () => assistant.requests,
+    fields: () => entered,
+    /** Kills the app. A turn it was running itself is lost with it. */
+    async kill() {
+      await host.kill()
+      for (const { taskId } of assistant.requests)
+        if (assistant.task(taskId)?.state.state === 'running') assistant.lose(taskId)
+    },
     check,
     /** A review requested the way the app does it. */
     async askReview() {
@@ -164,9 +157,9 @@ async function app(t: TestContext) {
 
 for (const { at, moment, turns, answer = captured, state = 'done' } of [
   { at: 'claimAssistantTurn', moment: 'after', turns: 1 },
-  { at: 'askAssistantOnce', moment: 'after', turns: 2 },
-  { at: 'saveAssistantResult', moment: 'before', turns: 1 },
-  { at: 'saveAssistantResult', moment: 'after', turns: 1 },
+  { at: 'startAssistantTurn', moment: 'after', turns: 2 },
+  { at: 'saveAssistantTurn', moment: 'before', turns: 1 },
+  { at: 'saveAssistantTurn', moment: 'after', turns: 1 },
   {
     at: 'settleAssistantTurn',
     moment: 'after',
@@ -200,7 +193,7 @@ void test('a filled page whose record was lost is recorded without a second fill
   const host = await app(t)
   host.assistant({ fill: page, answer: { review: true, valid: true, nextAction: 'submit' } })
   const ticket = await host.fill()
-  const died = host.dieAt('saveAssistantResult', 'before')
+  const died = host.dieAt('saveAssistantTurn', 'before')
   await host.start()
   await host.check()
   await died
