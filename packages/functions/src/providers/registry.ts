@@ -5,6 +5,8 @@ import type { DB } from '#job-db/schema.gen.js'
 import { textProviders } from './adapters/index.js'
 import type { Capability, Provider, TaskError, TaskRequest, TaskState } from './contract.js'
 import { nextStep } from './policy.js'
+import { activeAssistant, textRefusal } from './settings.js'
+import { taskQueue } from './task-queue.js'
 
 /**
  * A failed task. Pikku stores a step error's name, message and `code`, so those
@@ -24,18 +26,32 @@ export function setProviderForTests(provider: Provider | null): void {
   replacement = provider
 }
 
-/** The provider for a capability, or the one that `id` names: a task ends where it began. */
+/** The person's provider, or the one that `id` names: a task ends where it began. */
 export async function providerFor(
   kysely: Kysely<DB>,
   _capability: z.infer<typeof Capability>,
   id?: string,
 ): Promise<Provider> {
   if (replacement) return replacement
-  const [first, ...others] = textProviders(kysely)
-  const provider = id === undefined ? first : [first, ...others].find((each) => each.id === id)
+  const wanted = id ?? chosenProvider()
+  const provider = textProviders(kysely).find((each) => each.id === wanted)
   if (provider) return provider
   const message = 'This assistant is not available.'
   throw new ProviderError({ code: 'unavailable', message, effects: 'none' })
+}
+
+/** The provider that new text work goes to. It throws when none is chosen or it is gone. */
+export function chosenProvider(): string {
+  if (replacement) return replacement.id
+  const message = textRefusal()
+  if (message) throw new ProviderError({ code: 'unavailable', message, effects: 'none' })
+  return activeAssistant()!.id
+}
+
+/** The provider this task belongs to: the one recorded for it, or else the person's choice. */
+export async function pinnedProvider(kysely: Kysely<DB>, taskId: string): Promise<string> {
+  const queue = taskQueue(kysely)
+  return (await queue.read(taskId))?.provider ?? queue.pin(taskId, chosenProvider())
 }
 
 /** What a workflow keeps between its steps. The prompt and the answer never go there. */

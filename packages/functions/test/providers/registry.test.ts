@@ -8,6 +8,8 @@ import {
   runTask as runTaskWith,
   setProviderForTests,
 } from '../../src/providers/registry.js'
+import { chatGptApp } from '../../src/providers/adapters/apps.js'
+import { setMachineForTests } from '../../src/providers/detect.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { database } from './assistant-server.test.js'
 import { fakeProvider, type FakeReply } from './fake-provider.js'
@@ -35,7 +37,10 @@ function use(t: { after: (fn: () => void) => void }, script: FakeReply[]) {
 
 const rejected = { answer: '{"count":"private-earlier-answer"}' }
 
-void test('the chosen provider is Codex until a test replaces it', async (t) => {
+void test('the only installed provider is used until a test replaces it', async (t) => {
+  const { override } = chatGptApp
+  setMachineForTests({ env: { [override]: '/app' }, home: '', exists: () => true })
+  t.after(() => setMachineForTests(null))
   assert.equal((await providerFor(db, 'text')).id, 'codex')
   use(t, [])
   assert.equal((await providerFor(db, 'text')).id, 'fake')

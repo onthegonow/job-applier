@@ -1,0 +1,129 @@
+import type { z } from 'zod'
+import type { SingletonServices } from '#pikku/function'
+import {
+  AssistantProblem,
+  type AssistantView,
+  type SetupView,
+} from '../functions/providers/provider.schemas.js'
+import { nextRun } from '../lib/start-once.js'
+import { textProviders } from './adapters/index.js'
+import { assistantApps, type AssistantApp } from './adapters/apps.js'
+import { Blocker } from './contract.js'
+import { isInstalled } from './detect.js'
+import { activeAssistant, chooseAssistant, readSettings } from './settings.js'
+import { chosenThread } from './task-access.js'
+import { taskQueue } from './task-queue.js'
+
+type Services = Pick<SingletonServices, 'kysely' | 'workflowService'>
+type View = z.infer<typeof AssistantView>
+type Setup = z.infer<typeof SetupView>
+type Trouble = Pick<View, 'state' | 'problem' | 'resumeAt'>
+
+/** One check per assistant at a time. Its run is the only record of how it went. */
+export const checkRun = (provider: string) =>
+  ({ workflow: 'checkAssistant', key: 'setup:' + provider }) as const
+
+const problem = (code: View['problem'], resumeAt: number | null = null): Trouble => ({
+  state: 'problem',
+  problem: code,
+  resumeAt,
+})
+const unchecked: Trouble = { state: 'unchecked', problem: null, resumeAt: null }
+
+async function lastCheck({ kysely, workflowService }: Services, id: string) {
+  const { runId, start } = await nextRun(
+    { kysely, workflowService },
+    { ...checkRun(id), again: 'never' },
+  )
+  return start ? null : ((await workflowService?.getRun(runId)) ?? null)
+}
+
+/** How ready an installed assistant is, from what can be seen and its last check. */
+async function readiness(services: Services, app: AssistantApp): Promise<Trouble> {
+  const queue = taskQueue(services.kysely)
+  const provider = textProviders(services.kysely).find(({ id }) => id === app.id)
+  const blocker = (await provider?.blocker?.()) ?? null
+  const run = await lastCheck(services, app.id)
+  if (run && !['completed', 'failed', 'cancelled'].includes(run.status))
+    return { state: 'checking', problem: null, resumeAt: null }
+  if (run?.status === 'completed') {
+    // A thread that is busy with other work is still a thread that has answered.
+    if (blocker && blocker !== 'not_listening') return problem(blocker)
+    const { errorCode = null, resumeMs = null } = (await queue.standing(app.id)) ?? {}
+    const { data } = AssistantProblem.safeParse(errorCode)
+    return data ? problem(data, resumeMs) : { ...unchecked, state: 'ready' }
+  }
+  if (blocker) return problem(blocker)
+  if (run?.status !== 'failed') return unchecked
+  const { data: seen } = AssistantProblem.safeParse(run.error?.message)
+  if (seen) {
+    // What was missing then is there now, so the check is worth repeating.
+    const visible = Blocker.safeParse(seen).success && !['cannot_open', 'signed_out'].includes(seen)
+    return visible ? unchecked : problem(seen)
+  }
+  const failure = await queue.failureOf(run.id)
+  return problem(
+    AssistantProblem.safeParse(failure?.errorCode).data ?? 'check_failed',
+    failure?.resumeMs,
+  )
+}
+
+async function look(services: Services, app: AssistantApp, declined: string[]): Promise<View> {
+  const installed = isInstalled(app)
+  const { id, name, download, automation, wokenBy, threadVariable } = app
+  return {
+    id,
+    name,
+    download,
+    automation,
+    wokenBy,
+    threadVariable,
+    installed,
+    // An assistant that is not installed is never asked anything.
+    ...(installed ? await readiness(services, app) : problem('not_installed')),
+    thread: chosenThread(wokenBy) ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
+  }
+}
+
+/** The next thing to do, and the assistant it concerns. */
+export function nextStepOf(
+  assistants: View[],
+  chosen: string | null,
+): Pick<Setup, 'next' | 'about'> {
+  const installed = assistants.filter((each) => each.installed)
+  const subject = chosen
+    ? assistants.find(({ id }) => id === chosen)
+    : installed.length === 1
+      ? installed[0]
+      : undefined
+  if (!subject) return { next: installed.length ? 'choose' : 'install', about: null }
+  const step = (next: Setup['next']) => ({ next, about: subject.id })
+  if (!subject.installed) return step('install')
+  if (subject.state === 'unchecked') return step('check')
+  if (subject.state === 'checking') return step('wait')
+  // Asked once: after a no, it is a problem the person can come back to.
+  if (subject.problem === 'no_thread' && subject.thread === 'open') return step('thread')
+  if (subject.state === 'problem') return step('fix')
+  return step(subject.thread === 'open' ? 'thread' : 'done')
+}
+
+export async function readSetup(services: Services): Promise<Setup> {
+  const settings = readSettings()
+  const assistants = await Promise.all(
+    assistantApps.map((app) => look(services, app, settings?.withoutThread ?? [])),
+  )
+  let chosen = settings?.provider ?? null
+  const installed = assistants.filter((each) => each.installed)
+  // The only assistant there is, once it has shown that it works.
+  if (!chosen && installed.length === 1 && installed[0].state === 'ready') {
+    chooseAssistant(installed[0].id)
+    chosen = installed[0].id
+  }
+  return {
+    assistants,
+    chosen,
+    active: activeAssistant()?.id ?? null,
+    unreadable: settings === null,
+    ...nextStepOf(assistants, chosen),
+  }
+}

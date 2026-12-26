@@ -1,0 +1,159 @@
+// Shared by the setup tests; it has none of its own. Lint lets only `*.test.ts` files use
+// processes, files and the environment. A temporary Mac: stand-ins for the assistants' programs
+// that log every start, and the compiled workflows on an empty database.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { TestContext } from 'node:test'
+import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow'
+import { pikkuState } from '@pikku/core/state'
+import type { z } from 'zod'
+import { pikkuServices } from '#pikku/setup'
+import { setUpAssistant } from '../../src/functions/providers/provider.function.js'
+import type { SetupInput, SetupView } from '../../src/functions/providers/provider.schemas.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
+import { database } from './assistant-server.test.js'
+import { logger } from './workflow-host.test.js'
+
+export type Plan = {
+  account?: object | null
+  answer?: unknown
+  /** The structured error of a turn that fails. */
+  error?: object
+  resetsAt?: number
+  exit?: boolean
+}
+
+// Speaks the app-server protocol from plan.json beside it, and logs each start and prompt.
+const program = String.raw`#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+const here = (name) => path.join(__dirname, name)
+fs.appendFileSync(here('started.log'), process.argv.slice(1).join(' ') + '\n')
+const plan = JSON.parse(fs.readFileSync(here('plan.json'), 'utf8'))
+if (plan.exit) process.exit(1)
+const thread = { id: '00000000-0000-4000-8000-0000000000aa' }
+const emit = (message) => console.log(JSON.stringify(message))
+require('node:readline').createInterface({ input: process.stdin }).on('close', () => process.exit(0)).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line)
+  if (id === undefined) return
+  if (method === 'initialize') return emit({ id, result: { userAgent: 'codex/1.2.3' } })
+  if (method === 'account/read') return emit({ id, result: { account: plan.account === undefined ? { type: 'chatgpt' } : plan.account, requiresOpenaiAuth: true } })
+  if (method === 'account/rateLimits/read') return emit({ id, result: { rateLimits: { primary: { usedPercent: 100, resetsAt: plan.resetsAt } } } })
+  emit({ id, result: { thread, turn: { id: 'turn' }, isolatedDynamicTools: true } })
+  if (method !== 'turn/start') return
+  fs.appendFileSync(here('prompts.log'), JSON.stringify(params.input[0].text) + '\n')
+  const answers = Array.isArray(plan.answer) ? plan.answer : [plan.answer ?? { sum: 42 }]
+  const turns = fs.readFileSync(here('prompts.log'), 'utf8').trim().split('\n').length
+  const text = JSON.stringify(answers[Math.min(turns, answers.length) - 1])
+  if (!plan.error) emit({ method: 'item/completed', params: { threadId: thread.id, turnId: 'turn', item: { type: 'agentMessage', text } } })
+  emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: 'turn', status: plan.error ? 'failed' : 'completed', error: plan.error } } })
+})
+`
+const names = [
+  'JOB_APPLIER_ROOT',
+  'FRONTEND_URL',
+  'JOB_APPLIER_CODEX_BIN',
+  'JOB_APPLIER_CLAUDE_APP',
+]
+
+export type Installed = { chatGpt?: boolean; claude?: boolean }
+
+/** The temporary Mac, with only what `installed` names on it. */
+export function mac(t: TestContext, installed: Installed) {
+  const root = mkdtempSync(join(tmpdir(), 'job-applier-setup-'))
+  const before = names.map((name) => [name, process.env[name]] as const)
+  const chatGpt = join(root, 'codex')
+  const claude = join(root, 'Claude.app')
+  process.env.JOB_APPLIER_ROOT = root
+  process.env.FRONTEND_URL = 'http://127.0.0.1:4999'
+  // Both are named, so a test never sees the assistants of the Mac it runs on.
+  process.env.JOB_APPLIER_CODEX_BIN = chatGpt
+  process.env.JOB_APPLIER_CLAUDE_APP = claude
+  t.after(() => {
+    for (const [name, value] of before)
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    rmSync(root, { recursive: true, force: true })
+  })
+  const install = ({ chatGpt: one, claude: two }: Installed) => {
+    if (one !== undefined) rmSync(chatGpt, { force: true })
+    if (one) writeFileSync(chatGpt, program, { mode: 0o755 })
+    if (two === false) rmSync(claude, { recursive: true, force: true })
+    if (two) mkdirSync(claude, { recursive: true })
+  }
+  const lines = (name: string) =>
+    existsSync(join(root, name)) ? readFileSync(join(root, name), 'utf8').trim().split('\n') : []
+  const settings = join(root, 'local/settings.json')
+  install(installed)
+  const plan = (value: Plan) => writeFileSync(join(root, 'plan.json'), JSON.stringify(value))
+  plan({})
+  return {
+    root,
+    plan,
+    install,
+    /** Every program started, by its path. */
+    started: () => lines('started.log'),
+    prompts: () => lines('prompts.log').map((line) => JSON.parse(line) as string),
+    settings: () => (existsSync(settings) ? readFileSync(settings, 'utf8') : null),
+    writeSettings(text: string) {
+      mkdirSync(join(root, 'local'), { recursive: true })
+      writeFileSync(settings, text)
+    },
+    bind(automation: string, thread: string = crypto.randomUUID()) {
+      mkdirSync(join(root, 'local/lead'), { recursive: true })
+      writeFileSync(
+        join(root, 'local/lead/binding.json'),
+        JSON.stringify({ thread, automation, cursor: 'synthetic' }),
+      )
+    },
+  }
+}
+
+/** The compiled workflows with their real functions, on an empty tracker. */
+export async function app(t: TestContext) {
+  const db = await database()
+  t.after(() => db.destroy())
+  const workflows = new InMemoryWorkflowService()
+  const services = { logger, kysely: db, workflowService: workflows }
+  await pikkuServices(async () => ({}))({} as never, services as never)
+  const functions = pikkuState(null, 'function', 'functions')
+  const rpc = {
+    rpcWithWire: (name: string, data: unknown, wire: object) =>
+      (functions.get(name) as { func: (...args: unknown[]) => Promise<unknown> }).func(
+        services,
+        data,
+        { ...wire, rpc: { startWorkflow } },
+      ),
+  }
+  const ended: Promise<unknown>[] = []
+  async function startWorkflow(name: string, input: unknown, options?: { runId: string }) {
+    const runId = options?.runId ?? crypto.randomUUID()
+    // This service keeps runs in memory. A task looks for its run in the database.
+    await db
+      .insertInto('workflowRuns')
+      .values({ workflowRunId: runId, workflow: name, status: 'running', input: '{}' } as never)
+      .execute()
+    ended.push(
+      workflows
+        .startWorkflow(name, input as never, { type: 'internal' }, rpc as never, {
+          inline: true,
+          runId,
+        })
+        .catch(() => {}),
+    )
+    return { runId }
+  }
+  return {
+    db,
+    workflows,
+    queue: taskQueue(db),
+    start: startWorkflow,
+    /** Waits for every started run that does not pause. */
+    settled: () => Promise.all(ended),
+    setup: (input: z.infer<typeof SetupInput> = {}) =>
+      setUpAssistant.func(services as never, input, { rpc: { startWorkflow } } as never) as Promise<
+        z.infer<typeof SetupView>
+      >,
+  }
+}

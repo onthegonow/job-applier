@@ -1,0 +1,70 @@
+import { z } from 'zod'
+import { Blocker, ErrorCode } from '../../providers/contract.js'
+import { StartedTextTask, TextTaskProgress } from '../assistant/text-task.schemas.js'
+
+export const ProviderKey = z.object({ provider: z.string().max(50) })
+export const NoProviderInput = z.object({})
+export const ProviderTask = StartedTextTask
+
+/** `check_failed` is a check that ended without a reason of its own. */
+export const AssistantProblem = z.enum([
+  ...Blocker.options,
+  ...ErrorCode.options,
+  'wrong_answer',
+  'check_failed',
+])
+
+export const AssistantView = z.object({
+  id: z.string(),
+  name: z.string(),
+  installed: z.boolean(),
+  state: z.enum(['ready', 'checking', 'unchecked', 'problem']),
+  problem: AssistantProblem.nullable(),
+  /** Epoch milliseconds, when a usage limit's reset time is known. */
+  resumeAt: z.number().nullable(),
+  download: z.string(),
+  /** Whether mail, LinkedIn and form filling run on it. */
+  automation: z.boolean(),
+  wokenBy: z.enum(['heartbeat', 'plugin']),
+  threadVariable: z.string(),
+  thread: z.enum(['chosen', 'declined', 'open']),
+})
+
+export const SetupView = z.object({
+  assistants: z.array(AssistantView),
+  /** The person's saved choice. */
+  chosen: z.string().nullable(),
+  /** The assistant that new work goes to. Null while the person still has to choose. */
+  active: z.string().nullable(),
+  /** The settings file could not be read, so the choice is asked again. */
+  unreadable: z.boolean(),
+  /** The assistant the next step is about. */
+  about: z.string().nullable(),
+  next: z.enum(['install', 'choose', 'check', 'wait', 'fix', 'thread', 'done']),
+})
+
+export const SetupInput = z.object({
+  choose: z.string().max(50).optional(),
+  /** An assistant's ID, or `all` for every installed one that was not checked yet. */
+  check: z.string().max(50).optional(),
+  /** Do without a main thread for this assistant. */
+  withoutThread: z.string().max(50).optional(),
+})
+
+export const AssistantLook = z.object({ problem: Blocker.nullable() })
+export const AssistantCheck = z.object({ correct: z.boolean() })
+export const AssistantCheckProgress = TextTaskProgress
+
+export const TerminalSetupInput = z.object({
+  answer: z.string().max(200).optional(),
+  thread: z.string().max(100).optional(),
+  automation: z.string().max(200).optional(),
+  json: z.boolean().optional(),
+})
+export const TerminalSetup = z.object({
+  next: SetupView.shape.next,
+  question: z.string(),
+  answers: z.array(z.string()),
+  chosen: z.string().nullable(),
+  assistants: z.array(z.object({ name: z.string(), state: z.string() })),
+})
