@@ -19,6 +19,41 @@ export const settings = () =>
 const inbox = 'jobApplierInbox',
   events = 'jobApplierEvents',
   subs = 'jobApplierSubscribers'
+// Recover a lost worker even when no process remains to report its timeout.
+export async function expireInboxWorker(db: Store, mailbox: string, now = Date.now()) {
+  await db.transaction().execute(async (tx) => {
+    const row = await tx
+      .selectFrom(inbox)
+      .select('leaseId')
+      .where('mailbox', '=', mailbox)
+      .where('leaseUntil', '<=', now)
+      .where('leaseId', 'is not', null)
+      .executeTakeFirst()
+    if (!row?.leaseId) return
+    const expired = await tx
+      .updateTable(inbox)
+      .set({ leaseId: null, leaseUntil: 0, lastError: 'timeout' })
+      .where('mailbox', '=', mailbox)
+      .where('leaseId', '=', row.leaseId)
+      .where('leaseUntil', '<=', now)
+      .returning('mailbox')
+      .executeTakeFirst()
+    if (!expired) return
+    await tx
+      .insertInto(events)
+      .values({
+        eventKey: 'scan-failure:' + row.leaseId,
+        mailbox,
+        kind: 'inboxFailure',
+        occurredAt: now,
+        summary:
+          'Gmail worker timed out without returning a result. The previous checkpoint is intact. Retry Check email.',
+      })
+      .onConflict((c) => c.column('eventKey').doNothing())
+      .execute()
+  })
+}
+
 export async function begin(
   db: Store,
   mailbox: string,
@@ -26,6 +61,7 @@ export async function begin(
   now = Date.now(),
   hours = defaultHours,
 ) {
+  await expireInboxWorker(db, mailbox, now)
   const id = randomUUID()
   await db
     .insertInto(inbox)
@@ -173,6 +209,7 @@ export async function runInboxWorker(
   window: z.infer<typeof InboxBatch>,
   scan: (w: z.infer<typeof InboxBatch>) => Promise<Mail[]>,
 ) {
+  let firstTimeout = false
   for (let attempt = 1; ; attempt++) {
     try {
       const events = await scan(window)
@@ -180,7 +217,8 @@ export async function runInboxWorker(
       return { ...window, events }
     } catch (error) {
       const reason = error instanceof Error ? error.message : ''
-      if (reason === 'timeout' && attempt === 1) {
+      if (reason !== 'mailbox' && attempt === 1) {
+        firstTimeout = reason === 'timeout'
         await db
           .insertInto(events)
           .values({
@@ -188,7 +226,10 @@ export async function runInboxWorker(
             mailbox: window.mailbox,
             kind: 'inboxWarning',
             occurredAt: Date.now(),
-            summary: 'Gmail worker timed out. Retrying once with a fresh session.',
+            summary:
+              reason === 'timeout'
+                ? 'Gmail worker timed out. Retrying once with a fresh session.'
+                : 'Gmail unavailable or no usable result. Retrying once with a fresh session.',
           })
           .onConflict((c) => c.column('eventKey').doNothing())
           .execute()
@@ -197,9 +238,12 @@ export async function runInboxWorker(
       return {
         ...window,
         events: [],
-        error: ['connector', 'mailbox', 'timeout', 'response'].includes(reason)
-          ? reason
-          : 'incomplete',
+        error:
+          reason === 'timeout' && !firstTimeout
+            ? 'retryTimeout'
+            : ['connector', 'mailbox', 'timeout', 'response'].includes(reason)
+              ? reason
+              : 'incomplete',
       }
     }
   }
@@ -229,17 +273,19 @@ export async function commitMail(db: Store, b: z.infer<typeof AttributedBatch>) 
           eventKey: 'scan-failure:' + b.id,
           mailbox: b.mailbox,
           kind: 'inboxFailure',
-          occurredAt: b.end,
+          occurredAt: Date.now(),
           summary:
-            b.error === 'timeout'
-              ? 'Gmail scan failed after two timeouts. The previous checkpoint is intact.'
-              : b.error === 'response'
-                ? 'Gmail worker returned no usable result. The previous checkpoint is intact.'
-                : b.error === 'connector'
-                  ? 'Gmail scan paused. Check the Gmail connection in Codex and retry Check email.'
-                  : b.error === 'mailbox'
-                    ? 'Gmail scan blocked. The connected account differs from the configured mailbox.'
-                    : 'Gmail scan incomplete. Check Codex and Gmail access. The previous checkpoint is intact.',
+            b.error === 'retryTimeout'
+              ? 'Gmail retry timed out. The previous checkpoint is intact.'
+              : b.error === 'timeout'
+                ? 'Gmail scan failed after two timeouts. The previous checkpoint is intact.'
+                : b.error === 'response'
+                  ? 'Gmail worker returned no usable result. The previous checkpoint is intact.'
+                  : b.error === 'connector'
+                    ? 'Gmail unavailable after two attempts. Check the Gmail connection in Codex and retry Check email.'
+                    : b.error === 'mailbox'
+                      ? 'Gmail scan blocked. The connected account differs from the configured mailbox.'
+                      : 'Gmail scan incomplete. Check Codex and Gmail access. The previous checkpoint is intact.',
         })
         .onConflict((c) => c.column('eventKey').doNothing())
         .execute()

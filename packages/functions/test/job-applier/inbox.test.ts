@@ -13,6 +13,7 @@ import {
   collectOutcomes,
   publishReplies,
   runInboxWorker,
+  expireInboxWorker,
 } from '../../src/job-applier/inbox.js'
 import { MailScan } from '../../src/job-applier/inbox.schemas.js'
 const mailbox = 'test@example.org'
@@ -254,4 +255,38 @@ void test('second timeout emits one failure and stops, no response fails, empty 
   const recovered = await attempt(async () => (calls === 2 ? scan() : []))
   assert.equal(recovered.error, null)
   assert.ok(recovered.lastCheck > 0)
+})
+
+void test('Gmail outages retry once, fail visibly and preserve the successful checkpoint', async (t) => {
+  const db = await setup()
+  t.after(() => db.destroy())
+  const first = await begin(db, mailbox, true)
+  await commitMail(db, { ...first, events: [] })
+  for (const reason of ['connector', 'response', 'mailbox', 'unavailable']) {
+    const w = await begin(db, mailbox, true)
+    let calls = 0
+    const result = await runInboxWorker(db, { ...w, events: [] }, async () => {
+      calls++
+      throw Error(reason)
+    })
+    await commitMail(db, result)
+    const f = await feed(db, { session: 'outages' }, config)
+    assert.equal(calls, reason === 'mailbox' ? 1 : 2)
+    assert.equal(f.lastCheck, first.end)
+    assert.equal(f.events.at(-1)?.kind, 'inboxFailure')
+    assert.equal(f.busy, false)
+  }
+})
+void test('a disappeared worker produces one timeout even after repeated scheduler ticks and cannot commit late', async (t) => {
+  const db = await setup()
+  t.after(() => db.destroy())
+  const w = await begin(db, mailbox, true)
+  await expireInboxWorker(db, mailbox, w.end + 900000)
+  await expireInboxWorker(db, mailbox, w.end + 900001)
+  await commitMail(db, { ...w, events: [] })
+  const f = await feed(db, { session: 'expired' }, config)
+  assert.equal(f.lastCheck, 0)
+  assert.equal(f.error, 'timeout')
+  assert.equal(f.events.length, 1)
+  assert.equal(f.busy, false)
 })
