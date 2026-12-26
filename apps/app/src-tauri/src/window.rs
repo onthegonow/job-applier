@@ -75,6 +75,9 @@ pub fn fail(app: &AppHandle, message: String) {
 
 /// Brings the window to the front, opening it first if it was closed.
 pub fn show(app: &AppHandle) {
+    if crate::no_window() {
+        return;
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
         let _ = window.show();
