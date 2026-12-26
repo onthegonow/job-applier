@@ -19,9 +19,9 @@ const eventKey = (mailbox: string, messageId: string) =>
   digest(JSON.stringify(['mail', mailbox, messageId]))
 
 /**
- * Brings one application up to date with its filed, received mail. All of it is
- * replayed oldest first, so mail that arrives late still counts in its place, and
- * statusFromMail skips whatever is not newer than the last status decision.
+ * Works out one application's status again: every filed, received message replayed
+ * oldest first over its baseline. Arrival order does not matter, and a message that
+ * was moved away no longer counts.
  */
 async function applyMail(tx: Kysely<DB>, jobId: string) {
   const app = await tx
@@ -42,79 +42,89 @@ async function applyMail(tx: Kysely<DB>, jobId: string) {
     .orderBy('sentAt')
     .orderBy('messageId')
     .execute()
-  const before = { status: state.status, statusSetAt: state.statusSetAt }
+  const baseline = state.baseline ?? { status: state.status, at: state.statusSetAt }
+  const next = { status: baseline.status, statusSetAt: baseline.at }
   for (const row of rows) {
     const kind = row.kind as (typeof statusKinds)[number]
-    const status = statusFromMail(state, { kind, at: row.sentAt })
+    const status = statusFromMail(next, { kind, at: row.sentAt })
     if (!status) continue
-    state.status = status
-    state.statusSetAt = row.sentAt
+    next.status = status
+    next.statusSetAt = row.sentAt
   }
-  if (state.statusSetAt === before.statusSetAt) return false
+  if (next.status === state.status && next.statusSetAt === state.statusSetAt) return false
   await tx
     .updateTable('jobApplierApplications')
-    .set({ dataJson: JSON.stringify(state), version: app.version + 1 })
+    .set({ dataJson: JSON.stringify({ ...state, ...next, baseline }), version: app.version + 1 })
     .where('jobId', '=', jobId)
     .execute()
-  return state.status !== before.status
+  return next.status !== state.status
 }
 
+async function requireApplications(tx: Kysely<DB>, jobIds: string[]) {
+  if (!jobIds.length) return
+  const found = await tx
+    .selectFrom('jobApplierApplications')
+    .select('jobId')
+    .where('jobId', 'in', jobIds)
+    .execute()
+  if (found.length !== jobIds.length) throw new NotFoundError('Job not found. Refresh the tracker.')
+}
+
+const eventRow = (
+  mailbox: string,
+  mail: Pick<MailItem, 'messageId' | 'threadId' | 'kind' | 'summary' | 'sentAt'>,
+  jobId: string | null,
+) => ({
+  eventKey: eventKey(mailbox, mail.messageId),
+  mailbox,
+  messageId: mail.messageId,
+  threadId: mail.threadId,
+  jobId,
+  kind: mail.kind,
+  summary: mail.summary,
+  occurredAt: mail.sentAt,
+})
+
+/** Runs in the caller's transaction when given one, so a checkpoint can commit with it. */
 export async function saveMail(db: Kysely<DB>, mailbox: string, items: MailItem[]) {
-  return db.transaction().execute(async (tx) => {
-    let added = 0
-    let statuses = 0
-    const jobs = new Set<string>()
-    for (const item of [...items].sort((a, b) => a.sentAt - b.sentAt)) {
-      // A thread the person filed keeps its later mail on the same job.
-      const person = await tx
-        .selectFrom(mails)
-        .select('jobId')
-        .where('mailbox', '=', mailbox)
-        .where('threadId', '=', item.threadId)
-        .where('filedBy', '=', 'person')
-        .where('jobId', 'is not', null)
-        .where('sentAt', '<', item.sentAt)
-        .orderBy('sentAt', 'desc')
-        .executeTakeFirst()
-      const jobId = person?.jobId ?? item.jobId
-      const state = person ? 'filed' : item.state
-      if (state === 'filed' && !jobId) throw new BadRequestError('Filed mail needs an application.')
-      const { candidates, ...fields } = item
-      const inserted = await tx
-        .insertInto(mails)
-        .values({
-          ...fields,
+  const save = async (tx: Kysely<DB>) => {
+    const filed = items.filter((item) => item.state === 'filed')
+    if (filed.some((item) => !item.jobId))
+      throw new BadRequestError('Filed mail needs an application.')
+    await requireApplications(tx, [...new Set(filed.map((item) => item.jobId!))])
+    if (!items.length) return { added: 0, statuses: 0 }
+    const sorted = [...items].sort((a, b) => a.sentAt - b.sentAt)
+    const inserted = await tx
+      .insertInto(mails)
+      .values(
+        sorted.map(({ candidates, ...item }) => ({
+          ...item,
           mailbox,
-          jobId,
-          state,
-          filedBy: state === 'review' ? null : 'app',
+          filedBy: item.state === 'review' ? null : 'app',
           candidatesJson: JSON.stringify(candidates),
-        })
-        .onConflict((c) => c.columns(['mailbox', 'messageId']).doNothing())
-        .returning('messageId')
-        .executeTakeFirst()
-      if (!inserted) continue
-      added++
-      if (state === 'dismissed') continue
+        })),
+      )
+      .onConflict((c) => c.columns(['mailbox', 'messageId']).doNothing())
+      .returning('messageId')
+      .execute()
+    // A message repeated in one batch was stored once, from its first copy.
+    const fresh = new Set(inserted.map((row) => row.messageId))
+    const added = sorted.filter((item) => fresh.delete(item.messageId))
+    const shown = added.filter((item) => item.state !== 'dismissed')
+    if (shown.length)
       await tx
         .insertInto(events)
-        .values({
-          eventKey: eventKey(mailbox, item.messageId),
-          mailbox,
-          messageId: item.messageId,
-          threadId: item.threadId,
-          jobId,
-          kind: item.kind,
-          summary: item.summary,
-          occurredAt: item.sentAt,
-        })
+        .values(
+          shown.map((item) => eventRow(mailbox, item, item.state === 'filed' ? item.jobId : null)),
+        )
         .onConflict((c) => c.column('eventKey').doNothing())
         .execute()
-      if (state === 'filed' && jobId) jobs.add(jobId)
-    }
-    for (const jobId of jobs) if (await applyMail(tx, jobId)) statuses++
-    return { added, statuses }
-  })
+    let statuses = 0
+    for (const jobId of new Set(added.flatMap((i) => (i.state === 'filed' ? [i.jobId!] : []))))
+      if (await applyMail(tx, jobId)) statuses++
+    return { added: added.length, statuses }
+  }
+  return db.isTransaction ? save(db) : db.transaction().execute(save)
 }
 
 /** The person's decision: file a message under an application, or dismiss it with null. */
@@ -125,44 +135,30 @@ export async function fileMail(
   await db.transaction().execute(async (tx) => {
     const mail = await tx
       .selectFrom(mails)
-      .select(['threadId', 'sentAt'])
+      .selectAll()
       .where('mailbox', '=', mailbox)
       .where('messageId', '=', messageId)
       .executeTakeFirstOrThrow(() => new NotFoundError('Message not found.'))
-    if (jobId)
-      await tx
-        .selectFrom('jobApplierApplications')
-        .select('jobId')
-        .where('jobId', '=', jobId)
-        .executeTakeFirstOrThrow(() => new NotFoundError('Job not found. Refresh the tracker.'))
+    if (jobId) await requireApplications(tx, [jobId])
     await tx
       .updateTable(mails)
       .set({ jobId, state: jobId ? 'filed' : 'dismissed', filedBy: 'person' })
       .where('mailbox', '=', mailbox)
       .where('messageId', '=', messageId)
       .execute()
-    const moved = [messageId]
-    if (jobId) {
-      const later = await tx
-        .updateTable(mails)
-        .set({ jobId, state: 'filed', filedBy: 'app' })
-        .where('mailbox', '=', mailbox)
-        .where('threadId', '=', mail.threadId)
-        .where('sentAt', '>', mail.sentAt)
-        .where((eb) => eb.or([eb('filedBy', 'is', null), eb('filedBy', '!=', 'person')]))
-        .returning('messageId')
+    if (jobId)
+      await tx
+        .insertInto(events)
+        .values(eventRow(mailbox, { ...mail, kind: mail.kind as MailItem['kind'] }, jobId))
+        .onConflict((c) => c.column('eventKey').doUpdateSet({ jobId }))
         .execute()
-      moved.push(...later.map((row) => row.messageId))
-    }
-    await tx
-      .updateTable(events)
-      .set({ jobId })
-      .where(
-        'eventKey',
-        'in',
-        moved.map((id) => eventKey(mailbox, id)),
-      )
-      .execute()
-    if (jobId) await applyMail(tx, jobId)
+    else
+      await tx
+        .updateTable(events)
+        .set({ jobId })
+        .where('eventKey', '=', eventKey(mailbox, messageId))
+        .execute()
+    const previous = mail.state === 'filed' ? mail.jobId : null
+    for (const id of new Set([previous, jobId])) if (id) await applyMail(tx, id)
   })
 }

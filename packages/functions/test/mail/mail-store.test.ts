@@ -159,67 +159,149 @@ void test('the order mail arrives in does not change where an application ends u
       }
 })
 
-void test("a person's filing survives a rescan and moves between jobs", async (t) => {
+void test('a late older message counts in its place whichever is saved first', async (t) => {
+  const cases = [
+    { later: 'interview_requested', earlier: 'interview_scheduled', ends: 'Interview Scheduled' },
+    { later: 'interview_requested', earlier: 'rejection', ends: 'Rejected' },
+  ] as const
+  for (const { later, earlier, ends } of cases)
+    for (const olderFirst of [false, true]) {
+      const db = await setup(t)
+      await job(db, '1')
+      const items = [
+        mail({ kind: later, sentAt: base + 20 }),
+        mail({ kind: earlier, sentAt: base + 10 }),
+      ]
+      if (olderFirst) items.reverse()
+      for (const item of items) await saveMail(db, mailbox, [item])
+      const state = await read(db, '1')
+      assert.equal(state.status, ends, JSON.stringify({ later, earlier, olderFirst }))
+      assert.equal(state.statusSetAt, base + 10)
+      assert.deepEqual(state.baseline, { status: 'Applied' })
+    }
+})
+
+void test('moving or dismissing a message undoes the status it gave', async (t) => {
+  const db = await setup(t)
+  await job(db, '1')
+  await job(db, '2')
+  const item = mail({ kind: 'rejection' })
+  await saveMail(db, mailbox, [item])
+  assert.equal((await read(db, '1')).status, 'Rejected')
+  await fileMail(db, { mailbox, messageId: item.messageId, jobId: '2' })
+  assert.equal((await read(db, '1')).status, 'Applied')
+  assert.equal((await read(db, '1')).statusSetAt, undefined)
+  assert.equal((await read(db, '2')).status, 'Rejected')
+  await fileMail(db, { mailbox, messageId: item.messageId, jobId: null })
+  assert.equal((await read(db, '2')).status, 'Applied')
+  assert.deepEqual(
+    (await events(db)).map((e) => e.jobId),
+    [null],
+  )
+})
+
+void test('a status the person set beats older mail and survives a move', async (t) => {
+  const db = await setup(t)
+  const decided = { status: 'Interview Complete', statusSetAt: base + 10 }
+  await job(db, '1', { ...decided, baseline: { status: decided.status, at: base + 10 } })
+  await job(db, '2')
+  const old = mail({ kind: 'rejection', sentAt: base + 5 })
+  const newer = mail({ kind: 'offer', sentAt: base + 20 })
+  await saveMail(db, mailbox, [old, newer])
+  assert.equal((await read(db, '1')).status, 'Offer')
+  await fileMail(db, { mailbox, messageId: newer.messageId, jobId: '2' })
+  assert.equal((await read(db, '1')).status, 'Interview Complete')
+  assert.equal((await read(db, '1')).statusSetAt, base + 10)
+})
+
+void test('one recruiter thread about two roles is decided message by message', async (t) => {
   const db = await setup(t)
   await job(db, '1')
   await job(db, '2')
   const first = mail({ threadId: 'thread', state: 'review', jobId: null, sentAt: base + 1 })
-  const later = mail({ threadId: 'thread', state: 'review', jobId: null, sentAt: base + 2 })
-  const earlier = mail({ threadId: 'thread', state: 'review', jobId: null, sentAt: base })
-  await saveMail(db, mailbox, [earlier, first, later])
+  const waiting = mail({ threadId: 'thread', state: 'review', jobId: null, sentAt: base + 2 })
+  await saveMail(db, mailbox, [first, waiting])
   await fileMail(db, { mailbox, messageId: first.messageId, jobId: '1' })
+  assert.equal((await stored(db))[1].state, 'review')
+
+  const rejection = mail({ threadId: 'thread', jobId: '2', kind: 'rejection', sentAt: base + 3 })
+  await saveMail(db, mailbox, [rejection])
+  assert.equal((await read(db, '1')).status, 'Interview Requested')
+  assert.equal((await read(db, '2')).status, 'Rejected')
+
+  // A later scan never changes what the person filed.
+  await saveMail(db, mailbox, [{ ...first, state: 'dismissed', jobId: null }])
   assert.deepEqual(
     (await stored(db)).map((r) => [r.jobId, r.state, r.filedBy]),
     [
-      [null, 'review', null],
       ['1', 'filed', 'person'],
-      ['1', 'filed', 'app'],
+      [null, 'review', null],
+      ['2', 'filed', 'app'],
     ],
   )
-  assert.equal((await read(db, '1')).status, 'Interview Requested')
-  await saveMail(db, mailbox, [{ ...first, state: 'dismissed', jobId: null }])
-  assert.equal((await stored(db))[1].jobId, '1')
-
-  const next = mail({
-    threadId: 'thread',
-    jobId: '2',
-    kind: 'interview_scheduled',
-    sentAt: base + 3,
-  })
-  await saveMail(db, mailbox, [next])
-  assert.equal((await stored(db))[3].jobId, '1')
-  assert.equal((await read(db, '1')).status, 'Interview Scheduled')
-  assert.equal((await read(db, '2')).status, 'Applied')
-
-  await fileMail(db, { mailbox, messageId: first.messageId, jobId: '2' })
-  assert.deepEqual(
-    (await stored(db)).map((r) => r.jobId),
-    [null, '2', '2', '2'],
-  )
-  assert.equal((await read(db, '2')).status, 'Interview Scheduled')
-  assert.deepEqual(
-    (await events(db)).map((e) => e.jobId),
-    [null, '2', '2', '2'],
-  )
-
-  await fileMail(db, { mailbox, messageId: first.messageId, jobId: null })
-  const rows = await stored(db)
-  assert.deepEqual([rows[1].jobId, rows[1].state, rows[1].filedBy], [null, 'dismissed', 'person'])
-  assert.equal(rows[2].jobId, '2')
 })
 
-void test('filing rejects an unknown message or application and changes nothing', async (t) => {
+void test('an item in review names no job in the feed until it is filed', async (t) => {
+  const db = await setup(t)
+  await job(db, '1')
+  const review = mail({ state: 'review', jobId: '1' })
+  const dismissed = mail({ state: 'dismissed', jobId: null })
+  await saveMail(db, mailbox, [review, dismissed])
+  assert.deepEqual(
+    (await events(db)).map((e) => e.jobId),
+    [null],
+  )
+  await fileMail(db, { mailbox, messageId: review.messageId, jobId: '1' })
+  await fileMail(db, { mailbox, messageId: dismissed.messageId, jobId: '1' })
+  assert.deepEqual(
+    (await events(db)).map((e) => [e.messageId, e.jobId, e.occurredAt, e.kind]),
+    [
+      [review.messageId, '1', review.sentAt, review.kind],
+      [dismissed.messageId, '1', dismissed.sentAt, dismissed.kind],
+    ],
+  )
+})
+
+void test('unknown messages and applications are refused and nothing changes', async (t) => {
   const db = await setup(t)
   await job(db, '1')
   const item = mail({ state: 'review', jobId: null })
   await saveMail(db, mailbox, [item])
-  await assert.rejects(fileMail(db, { mailbox, messageId: 'missing', jobId: '1' }))
-  await assert.rejects(fileMail(db, { mailbox, messageId: item.messageId, jobId: '999' }))
+  await assert.rejects(fileMail(db, { mailbox, messageId: 'missing', jobId: '1' }), {
+    name: 'NotFoundError',
+  })
+  await assert.rejects(fileMail(db, { mailbox, messageId: item.messageId, jobId: '999' }), {
+    name: 'NotFoundError',
+  })
+  await assert.rejects(saveMail(db, mailbox, [mail(), mail({ jobId: '999' })]), {
+    name: 'NotFoundError',
+  })
   await assert.rejects(saveMail(db, mailbox, [mail({ jobId: null })]))
   assert.deepEqual(
     (await stored(db)).map((r) => [r.jobId, r.state]),
     [[null, 'review']],
   )
+  assert.equal(
+    MailItem.safeParse({ ...item, candidates: ['1', '2', '3', '4', '5', '6'] }).success,
+    false,
+  )
+})
+
+void test("the caller's transaction takes the mail with it", async (t) => {
+  const db = await setup(t)
+  await job(db, '1')
+  await assert.rejects(
+    db.transaction().execute(async (tx) => {
+      assert.deepEqual(await saveMail(tx, mailbox, [mail()]), { added: 1, statuses: 1 })
+      throw new Error('checkpoint failed')
+    }),
+    /checkpoint failed/,
+  )
+  assert.equal((await stored(db)).length, 0)
+  assert.equal((await events(db)).length, 0)
+  assert.equal((await read(db, '1')).status, 'Applied')
+  await db.transaction().execute((tx) => saveMail(tx, mailbox, [mail()]))
+  assert.equal((await read(db, '1')).status, 'Interview Requested')
 })
 
 void test('hidden applications get the mail and keep their status', async (t) => {
@@ -235,10 +317,10 @@ void test('a failure halfway leaves nothing behind', async (t) => {
   await job(db, '1')
   await sql
     .raw(
-      "CREATE TRIGGER fail BEFORE INSERT ON job_applier_events WHEN NEW.summary = 'fail' BEGIN SELECT RAISE(ABORT, 'stop'); END",
+      "CREATE TRIGGER fail BEFORE UPDATE ON job_applier_applications BEGIN SELECT RAISE(ABORT, 'stop'); END",
     )
     .execute(db)
-  await assert.rejects(saveMail(db, mailbox, [mail(), mail({ summary: 'fail' })]))
+  await assert.rejects(saveMail(db, mailbox, [mail()]), /stop/)
   assert.equal((await stored(db)).length, 0)
   assert.equal((await events(db)).length, 0)
   assert.equal((await read(db, '1')).status, 'Applied')
@@ -277,9 +359,13 @@ void test('the migration keeps existing rows and lets later mail move them', asy
     ...required,
     status: 'Interviewing',
     statusSetAt: migrated.statusSetAt,
+    baseline: { status: 'Interviewing', at: migrated.statusSetAt },
     version: 1,
   })
   assert.equal((await read(db, '2')).statusSetAt, base)
+  assert.deepEqual((await read(db, '2')).baseline, { status: 'Offer', at: base })
+  assert.deepEqual((await read(db, '3')).baseline, { status: 'Applied' })
+  assert.deepEqual((await read(db, '4')).baseline, { status: 'New' })
   assert.equal((await read(db, '3')).statusSetAt, undefined)
   assert.equal((await read(db, '4')).statusSetAt, undefined)
   assert.deepEqual(
@@ -294,48 +380,103 @@ void test('the migration keeps existing rows and lets later mail move them', asy
   assert.equal((await read(db, '1')).status, 'Rejected')
 })
 
-void test('a confirmed receipt records the applied date without replacing a later status', async (t) => {
-  const db = await setup(t)
+const posting = {
+  company: 'Example',
+  title: 'Head of Product',
+  url: 'https://linkedin.com/jobs/view/1/',
+  versions: [],
+}
+function workspace(t: TestContext, ids: string[]) {
   const paths = jobApplierPaths(mkdtempSync(join(tmpdir(), 'mail-receipt-')))
   t.after(() => rmSync(paths.root, { recursive: true, force: true }))
-  const posting = {
-    company: 'Example',
-    title: 'Head of Product',
-    url: 'https://linkedin.com/jobs/view/1/',
-    versions: [],
-  }
-  const before = [
-    'Interview Requested',
-    'Offer',
-    'Rejected',
-    'Closed',
-    'New',
-    'In review',
-    'Preparing',
-  ]
-  const ids = before.map((_, i) => String(i + 1))
   writeJson(
     join(paths.opportunities, 'jobs.json'),
     Object.fromEntries(ids.map((id) => [id, posting])),
   )
+  return paths
+}
+const confirm = (paths: ReturnType<typeof jobApplierPaths>, id: string) =>
+  writeJson(join(paths.local, 'applications', id, 'target.json'), {
+    submitted: { confirmed: '2020-01-02T10:00:00.000Z' },
+  })
+
+void test('a confirmed receipt sets Applied unless the row has gone further', async (t) => {
+  const db = await setup(t)
+  const kept = [
+    'Interview Requested',
+    'Interview Scheduled',
+    'Interview Complete',
+    'Interviewing',
+    'Offer',
+    'Negotiating',
+    'Rejected',
+    'Closed',
+  ]
+  const before = [...kept, 'New', 'In review', 'Preparing', 'Untracked']
+  const ids = before.map((_, i) => String(i + 1))
+  const paths = workspace(t, ids)
   await importJobs(db, paths)
   for (const [i, status] of before.entries()) {
     const { version: _version, ...state } = await read(db, ids[i])
     await db
       .updateTable('jobApplierApplications')
-      .set({ dataJson: JSON.stringify({ ...state, status }) })
+      .set({ dataJson: JSON.stringify({ ...state, status, baseline: { status } }) })
       .where('jobId', '=', ids[i])
       .execute()
-    writeJson(join(paths.local, 'applications', ids[i], 'target.json'), {
-      submitted: { confirmed: '2020-01-02T10:00:00.000Z' },
-    })
+    confirm(paths, ids[i])
   }
   await importJobs(db, paths)
   for (const [i, status] of before.entries()) {
     const state = await read(db, ids[i])
-    const moves = i >= 4
+    const expected = kept.includes(status) ? status : 'Applied'
     assert.equal(state.applied, '2020-01-02', status)
-    assert.equal(state.status, moves ? 'Applied' : status)
-    assert.equal(state.statusSetAt, moves ? Date.parse('2020-01-02T10:00:00.000Z') : undefined)
+    assert.equal(state.status, expected, status)
+    assert.deepEqual(state.baseline, { status: expected }, status)
   }
+})
+
+void test('a receipt and a recruiter end the same whichever is seen first', async (t) => {
+  for (const receiptFirst of [false, true]) {
+    const db = await setup(t)
+    const paths = workspace(t, ['1'])
+    await importJobs(db, paths)
+    const item = mail({ sentAt: base })
+    if (!receiptFirst) await saveMail(db, mailbox, [item])
+    confirm(paths, '1')
+    await importJobs(db, paths)
+    if (receiptFirst) await saveMail(db, mailbox, [item])
+    const state = await read(db, '1')
+    assert.equal(state.status, 'Interview Requested', String(receiptFirst))
+    assert.equal(state.applied, '2020-01-02')
+    await fileMail(db, { mailbox, messageId: item.messageId, jobId: null })
+    assert.equal((await read(db, '1')).status, 'Applied', String(receiptFirst))
+  }
+})
+
+void test('a row imported after the migration gets a baseline', async (t) => {
+  const db = await setup(t)
+  const paths = workspace(t, [])
+  const row = Array<string>(25).fill('')
+  const rows = ['Interviewing', 'New'].map((status, i) => {
+    const cells = [...row]
+    cells[0] = 'Head of Product'
+    cells[1] = 'Example'
+    cells[3] = status
+    cells[17] = String(i + 1)
+    return cells
+  })
+  await db
+    .insertInto('jobApplierWorkbook')
+    .values({
+      name: 'Opportunities',
+      gridJson: JSON.stringify({ name: 'Opportunities', display: [row, ...rows], values: [] }),
+      importedAt: '2020-01-01',
+    })
+    .execute()
+  const before = Date.now()
+  await importJobs(db, paths)
+  const late = await read(db, '1')
+  assert.ok(late.statusSetAt >= before)
+  assert.deepEqual(late.baseline, { status: 'Interviewing', at: late.statusSetAt })
+  assert.deepEqual((await read(db, '2')).baseline, { status: 'New' })
 })

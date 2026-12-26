@@ -38,6 +38,7 @@ import {
   type TrackerRow,
   type BrowserWorkInput,
 } from './tracker.schemas.js'
+import { markSubmitted } from './application-status.js'
 
 type RecordState = z.infer<typeof JobState>
 type Row = z.infer<typeof TrackerRow>
@@ -448,7 +449,9 @@ async function commitTracker(
     if (change.confirmSubmission && !/^Ready to submit/i.test(current.lastAction))
       throw new ConflictError('Recheck the application before recording it.')
     const now = new Date()
-    next.status = 'Applied'
+    // A status picked in the same change is kept if it is further than Applied.
+    if (change.patch?.status === 'Applied') next.status = current.status
+    markSubmitted(next)
     next.submittedAt = now.toISOString()
     next.applied = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
       .toISOString()
@@ -564,7 +567,11 @@ async function commitTracker(
     current.source === 'LinkedIn'
       ? { jobId: current.id, requestId: randomUUID() }
       : undefined
-  if (next.status !== current.status) next.statusSetAt = Date.now()
+  // The person's own choice beats any mail sent before it.
+  if (next.status !== current.status && !(submitting && next.status === 'Applied')) {
+    next.statusSetAt = Date.now()
+    next.baseline = { status: next.status, at: next.statusSetAt }
+  }
   const snapshot = submitting ? await snapshotSubmission(store, current, paths) : undefined
 
   const version = change.version + 1,

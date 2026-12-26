@@ -25,3 +25,11 @@ WHERE CASE WHEN json_valid(data_json) THEN
   json_extract(data_json, '$.status') IN ('Interview Requested','Interview Scheduled','Interview Complete','Offer','Negotiating','Interviewing','Rejected','Closed')
   AND json_type(data_json, '$.statusSetAt') IS NULL
 ELSE 0 END;
+-- Every status written before mail was stored is the baseline that mail is replayed over.
+UPDATE job_applier_applications
+SET data_json = json_set(data_json, '$.baseline', json_patch('{}', json_object(
+  'status', json_extract(data_json, '$.status'),
+  'at', json_extract(data_json, '$.statusSetAt'))))
+WHERE CASE WHEN json_valid(data_json) THEN
+  json_type(data_json, '$.status') = 'text' AND json_type(data_json, '$.baseline') IS NULL
+ELSE 0 END;

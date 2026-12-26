@@ -25,7 +25,7 @@ export const MailItem = z.object({
   kind: MailItemKind,
   summary: z.string().trim().min(1).max(280),
   jobId: JobId.nullable(),
-  candidates: z.array(JobId),
+  candidates: z.array(JobId).max(5),
   state: MailState,
   movesForward: MovesForward,
 })

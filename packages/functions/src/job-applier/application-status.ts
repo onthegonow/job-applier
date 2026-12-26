@@ -64,3 +64,33 @@ export const statusFromMail = (
   const move = moves[mail.kind]
   return move.from.includes(status) && move.to !== status ? move.to : null
 }
+
+/** Statuses an application is at or past once an employer has answered or it has ended. */
+const answered = (status: string) =>
+  interviewing.includes(status) || status === 'Rejected' || status === 'Closed'
+
+type Decided = {
+  status: string
+  statusSetAt?: number
+  /** The last status that did not come from mail. Mail is replayed over it. */
+  baseline?: { status: string; at?: number }
+}
+
+/** For a row written for the first time: mail older than an answered status cannot move it. */
+export function startBaseline(state: Decided, now: number) {
+  const at = answered(state.status) ? now : undefined
+  state.statusSetAt = at
+  state.baseline = { status: state.status, at }
+}
+
+/**
+ * A receipt or a confirmed submission. It adds no time limit of its own: a
+ * recruiter's earlier mail counts the same whether it was read before or after.
+ */
+export function markSubmitted(state: Decided) {
+  const baseline = state.baseline ?? { status: state.status, at: state.statusSetAt }
+  state.baseline = answered(baseline.status) ? baseline : { ...baseline, status: 'Applied' }
+  if (answered(state.status)) return
+  state.status = 'Applied'
+  state.statusSetAt = baseline.at
+}
