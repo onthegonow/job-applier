@@ -28,9 +28,11 @@ async function run(provider: Provider, task = request()): Promise<TaskResult<Ans
   }
 }
 
-function failure(result: TaskResult<Answer>): TaskError {
+function failure(provider: Provider, result: TaskResult<Answer>): TaskError {
   if (result.ok) assert.fail('expected the run to fail')
   assert.equal(result.run.error, result.error.code)
+  assert.equal(result.run.provider, provider.id)
+  assert.ok(!result.error.message.includes(request().prompt))
   return result.error
 }
 
@@ -51,44 +53,46 @@ export function contractCases(name: string, make: (reply: FakeReply) => Promise<
   })
 
   void test(`${name}: a wrong shape is invalid output and is not quoted`, async () => {
-    const error = failure(await run(await make({ answer: '{"ok":"yes"}' })))
+    const provider = await make({ answer: '{"ok":"yes"}' })
+    const error = failure(provider, await run(provider))
     assert.equal(error.code, 'invalid_output')
     assert.doesNotMatch(error.message, /yes/)
   })
 
   void test(`${name}: text that is not JSON is invalid output`, async () => {
-    const error = failure(await run(await make({ answer: 'Sure! Here it is' })))
+    const provider = await make({ answer: 'Sure! Here it is' })
+    const error = failure(provider, await run(provider))
     assert.equal(error.code, 'invalid_output')
     assert.doesNotMatch(error.message, /Sure/)
   })
 
-  void test(`${name}: a turn that passes its deadline times out`, async () => {
+  void test(`${name}: a turn that passes its deadline times out`, { timeout: 5000 }, async () => {
     const provider = await make({ hang: true })
     const started = Date.now()
-    const error = failure(await run(provider, request({ deadlineMs: 50 })))
+    const error = failure(provider, await run(provider, request({ deadlineMs: 50 })))
     assert.equal(error.code, 'timeout')
     assert.ok(Date.now() - started < 2000)
   })
 
-  void test(`${name}: an aborted turn is cancelled`, async (t) => {
+  void test(`${name}: an aborted turn is cancelled`, { timeout: 5000 }, async (t) => {
     const provider = await make({ hang: true })
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 20)
     t.after(() => clearTimeout(timer))
     const started = Date.now()
-    const error = failure(await run(provider, request({ signal: controller.signal })))
+    const error = failure(provider, await run(provider, request({ signal: controller.signal })))
     assert.equal(error.code, 'cancelled')
     assert.ok(Date.now() - started < 2000)
   })
 
   void test(`${name}: signed out is reported`, async () => {
     const reply = { code: 'signed_out', message: 'Sign in to continue.', effects: 'none' } as const
-    const result = await run(await make({ error: reply }))
-    const error = failure(result)
+    const provider = await make({ error: reply })
+    const result = await run(provider)
+    const error = failure(provider, result)
     assert.equal(error.code, 'signed_out')
     assert.equal(error.effects, 'none')
     assert.ok(error.message.length > 0)
-    assert.ok(!error.message.includes(request().prompt))
     assert.equal(result.run.error, 'signed_out')
   })
 }

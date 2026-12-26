@@ -597,7 +597,7 @@ void test('an interrupted fill requires manual review and another explicit actio
   await enqueue(db, task)
   await claim(db, task)
   await db.updateTable('jobApplierCodexRuns').set({ updatedAt: 1 }).execute()
-  assert.deepEqual(await recoverRuns(db), [])
+  assert.deepEqual(await recoverRuns(db, async () => {}), [])
   assert.equal((await status(db, task)).state, 'blocked')
 })
 

@@ -1,4 +1,4 @@
-import type { Kysely } from 'kysely'
+import type { Kysely, Selectable } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
 import { idleSeconds, pendingField } from './fill-progress.js'
@@ -96,26 +96,34 @@ export async function claim(db: Store, ticket: Ticket) {
     }
   })
 }
-export async function recoverRuns(db: Store) {
+export async function recoverRuns(
+  db: Store,
+  blocked: (tx: Store, row: Selectable<DB[typeof table]>) => Promise<void>,
+) {
   // No automatic repeat of form entry after a crash. Other incomplete turns can resume once.
   const now = Date.now()
-  await db
-    .updateTable(table)
-    .set((e) => ({
-      state: e
-        .case()
-        .when('kind', '=', 'fill')
-        .then('blocked')
-        .when('attempts', '>=', 2)
-        .then('blocked')
-        .else('queued')
-        .end(),
-      reason: 'interrupted',
-      updatedAt: now - 60000,
-    }))
-    .where('state', '=', 'running')
-    .where('updatedAt', '<', now - 360000)
-    .execute()
+  await db.transaction().execute(async (tx) => {
+    const rows = await tx
+      .updateTable(table)
+      .set((e) => ({
+        state: e
+          .case()
+          .when('kind', '=', 'fill')
+          .then('blocked')
+          .when('attempts', '>=', 2)
+          .then('blocked')
+          .else('queued')
+          .end(),
+        reason: 'interrupted',
+        updatedAt: now - 60000,
+      }))
+      .where('state', '=', 'running')
+      .where('updatedAt', '<', now - 360000)
+      .returningAll()
+      .execute()
+    // A blocked run gets no workflow, so its outcome is recorded with the change itself.
+    for (const row of rows) if (row.state === 'blocked') await blocked(tx, row)
+  })
   return db
     .selectFrom(table)
     .select(['jobId', 'requestId'])

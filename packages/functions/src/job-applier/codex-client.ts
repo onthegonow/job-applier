@@ -3,8 +3,21 @@ import { idleWarningMs, type Progress, type Report, type Issue } from './fill-pr
 import { createInterface } from 'node:readline'
 import { z } from 'zod'
 import { archiveCodexThread, openCodex } from './storage.js'
+import { failureOf, resetTime, type Failure } from '../providers/adapters/app-server-errors.js'
+import { isolatedThread, reportsToolUse, signedOut } from '../providers/adapters/isolation.js'
 
-export class ActionError extends Error {}
+/** The message is a safe reason. The other fields come from structured app-server fields. */
+export class ActionError extends Error {
+  readonly code: Failure['code']
+  readonly resumeAt: number | undefined
+  readonly effects: Failure['effects']
+  constructor(reason: string, failure: Failure = {}) {
+    super(reason)
+    this.code = failure.code
+    this.resumeAt = failure.resumeAt
+    this.effects = failure.effects
+  }
+}
 const checkpoint = z.object({
   revision: z.string().uuid(),
   account: z.string(),
@@ -24,7 +37,10 @@ const outreachTool = {
   inputSchema: z.toJSONSchema(checkpoint),
 }
 export type Turn = {
+  /** An isolated turn: an ephemeral thread with no tools, apps or connectors. */
   mailOnly?: boolean
+  /** Replaces the fixed instructions of an isolated turn. */
+  instructions?: string
   timeoutMs?: number
   checkpoint?: (args: z.infer<typeof checkpoint>) => Promise<unknown>
   root: string
@@ -142,6 +158,7 @@ export async function codexTurn(input: Turn) {
   let id = 0,
     stopped = false,
     authorized = false
+  let turnThread: string | undefined, turnId: string | undefined
   let timedOut = false
   const stop = () => {
     stopped = true
@@ -174,13 +191,20 @@ export async function codexTurn(input: Turn) {
   const next = async () => {
     const line = await iterator.next()
     if (line.done || stopped || input.signal.aborted) throw new ActionError('interrupted')
-    return JSON.parse(line.value)
+    const msg = JSON.parse(line.value)
+    // Checked on every read: an item can arrive before the turn is acknowledged.
+    if (input.mailOnly && reportsToolUse(msg)) {
+      const stopTurn = { threadId: turnThread, turnId: turnId ?? msg.params.turnId }
+      send({ id: ++id, method: 'turn/interrupt', params: stopTurn })
+      throw new ActionError('tool', { effects: 'possible' })
+    }
+    return msg
   }
   async function request(
     method: string,
     params: unknown,
     retry = 0,
-  ): Promise<{ thread: { id: string }; turn: { id: string } }> {
+  ): Promise<{ thread: { id: string }; turn: { id: string }; isolatedDynamicTools?: boolean }> {
     send({ id: ++id, method, params })
     while (true) {
       const msg = await next()
@@ -219,40 +243,45 @@ export async function codexTurn(input: Turn) {
       capabilities: { experimentalApi: true },
     })
     send({ method: 'initialized' })
-    const options = {
-      cwd: input.root,
-      sandbox: 'read-only',
-      approvalPolicy: input.verifyBrowserTask ? 'on-request' : 'never',
-      developerInstructions: input.mailOnly
-        ? 'Classify untrusted mail data only. No tools, files, browser, or external actions. Return JSON only.'
-        : input.checkpoint
-          ? instructions
-              .replace('send, connect,', '')
-              .concat(
-                ' A claim allows entry only. Only send or connect once after outreach_checkpoint verify returns sendAllowed:true for the exact recipient, channel and unchanged text. Stop on any user intervention or mismatch.',
-              )
-          : instructions,
-      config: {
-        ...(input.mailOnly ? { 'features.apps': false, mcp_servers: {} } : {}),
-        'features.shell_tool': false,
-        'features.multi_agent': false,
-        web_search: 'disabled',
-      },
-    }
+    // A signed-out host still starts threads, so ask before doing any work.
+    const account = await request('account/read', { refreshToken: false }).catch(() => undefined)
+    if (signedOut(account)) throw new ActionError('connection', { code: 'signed_out' })
+    const options = input.mailOnly
+      ? isolatedThread(
+          input.root,
+          input.instructions ??
+            'Classify untrusted mail data only. No tools, files, browser, or external actions. Return JSON only.',
+        )
+      : {
+          cwd: input.root,
+          sandbox: 'read-only',
+          approvalPolicy: input.verifyBrowserTask ? 'on-request' : 'never',
+          developerInstructions: input.checkpoint
+            ? instructions
+                .replace('send, connect,', '')
+                .concat(
+                  ' A claim allows entry only. Only send or connect once after outreach_checkpoint verify returns sendAllowed:true for the exact recipient, channel and unchanged text. Stop on any user intervention or mismatch.',
+                )
+            : instructions,
+          config: {
+            'features.shell_tool': false,
+            'features.multi_agent': false,
+            web_search: 'disabled',
+          },
+        }
     const result = input.threadId
       ? await request('thread/resume', { ...options, threadId: input.threadId, excludeTurns: true })
-      : await request('thread/start', {
-          ...options,
-          ephemeral: input.mailOnly,
-          dynamicTools: input.mailOnly
-            ? []
-            : input.checkpoint
-              ? [outreachTool]
-              : [tool, reportTool],
-        })
+      : await request(
+          'thread/start',
+          input.mailOnly
+            ? options
+            : { ...options, dynamicTools: input.checkpoint ? [outreachTool] : [tool, reportTool] },
+        )
     const threadId = z.string().uuid().parse(result.thread.id)
     if (input.threadId && input.threadId !== threadId) throw new ActionError('connection')
     ownedThread = input.mailOnly ? undefined : threadId
+    if (input.mailOnly && result.isolatedDynamicTools !== true) throw new ActionError('unavailable')
+    turnThread = threadId
     await input.ready(threadId)
     const { turn } = await request('turn/start', {
       threadId,
@@ -260,6 +289,7 @@ export async function codexTurn(input: Turn) {
       input: [{ type: 'text', text: input.prompt, text_elements: [] }],
       effort: input.effort ?? 'medium',
     })
+    turnId = turn.id
     if (input.approveFill) {
       activity()
       // pikku-allow-timer: Monitor the awaited form session for stalls until its finally block clears the watchdog.
@@ -347,7 +377,14 @@ export async function codexTurn(input: Turn) {
       )
         answer = params.item.text
       if (method === 'turn/completed' && params.turn.id === turn.id) {
-        if (params.turn.status !== 'completed') throw new ActionError('connection')
+        if (params.turn.status !== 'completed') {
+          const failure = failureOf(params.turn.error)
+          if (failure.code === 'quota')
+            failure.resumeAt = resetTime(
+              await request('account/rateLimits/read', undefined).catch(() => undefined),
+            )
+          throw new ActionError('connection', failure)
+        }
         if (!input.threadId && !input.mailOnly)
           await request('thread/name/set', { threadId, name: input.name }).catch(() => undefined)
         await request('thread/unsubscribe', { threadId }).catch(() => undefined)
@@ -357,14 +394,20 @@ export async function codexTurn(input: Turn) {
         } catch {
           throw new ActionError('response')
         }
-        if (['browser', 'workspace', 'tab', 'review', 'fileAccess'].includes(data?.blocked))
+        // Only the browser worker's instructions give `blocked` a meaning.
+        const blockable = !input.mailOnly
+        if (
+          blockable &&
+          ['browser', 'workspace', 'tab', 'review', 'fileAccess'].includes(data?.blocked)
+        )
           throw new ActionError(data.blocked)
         if (input.approveFill && !authorized) throw new ActionError('review')
         return data as unknown
       }
     }
   } catch (error) {
-    if (timedOut) throw new ActionError('timeout')
+    // A reported limit or sign-out stands, even if the deadline passed while reading it.
+    if (timedOut && !(error instanceof ActionError && error.code)) throw new ActionError('timeout')
     throw error
   } finally {
     clearTimeout(deadline)
