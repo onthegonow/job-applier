@@ -14,6 +14,7 @@ const localStorageSteps = [
   'saveCompanyResearch',
   'saveInboxEvents',
   'settleCompanyResearch',
+  'settleAssistantTurn',
 ]
 
 type Call = { where: string; step: string; retries: number | undefined }
@@ -74,7 +75,7 @@ void test('every workflow step states how often Pikku may repeat it', () => {
 
 void test('work with another retry owner, or none, is never repeated by Pikku', () => {
   for (const step of [
-    'runCodexTurn',
+    'askAssistantOnce',
     'runOutreachBatch',
     'scanApplicationMail',
     'reconcileApplications',

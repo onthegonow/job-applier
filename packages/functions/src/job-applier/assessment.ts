@@ -89,6 +89,7 @@ export function pendingAssessments(paths = jobApplierPaths()) {
 export async function requestAssessment(
   input: z.infer<typeof AssessmentInput>,
   paths = jobApplierPaths(),
+  revision: string = randomUUID(),
 ) {
   loadJob(input.jobId, paths)
   return lockedApplication(applicationFolder(input.jobId, paths), () => {
@@ -106,7 +107,7 @@ export async function requestAssessment(
     const review = AssessmentView.parse({
       ...input,
       criteria,
-      revision: randomUUID(),
+      revision,
       findings: [],
       pending: true,
     })

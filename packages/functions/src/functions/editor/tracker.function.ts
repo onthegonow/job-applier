@@ -1,5 +1,6 @@
 import { readSubmission } from '../../job-applier/submission.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
+import { requestRun } from '../../job-applier/codex-queue.js'
 import { trackerActivity } from '../../job-applier/activity.js'
 import { letterPdfStates, savedLetterPdf } from '../../job-applier/letter-pdf.js'
 import { researchOnce } from '../../job-applier/company-start.js'
@@ -84,9 +85,12 @@ export const changeJobTracker = pikkuSessionlessFunc({
       }
     }
     if (action)
-      await rpc
-        .startWorkflow('dispatchCodex', action)
-        .catch(() => logger.warn('Codex request queued for recovery.'))
+      try {
+        const { start } = await nextRun({ kysely, workflowService }, requestRun(action))
+        if (start) await rpc.startWorkflow('dispatchCodex', action, start)
+      } catch {
+        logger.warn('The request is saved and will start on the next check.')
+      }
     if (ticket) {
       try {
         const next = await nextRun({ kysely, workflowService }, researchOnce(ticket))

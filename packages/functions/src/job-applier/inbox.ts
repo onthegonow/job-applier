@@ -462,6 +462,10 @@ export async function collectOutcomes(
   now = Date.now(),
 ) {
   const marker = ':workflow-checkpoint'
+  // Workflows that record their own outcome before they fail, and how that event's key begins.
+  const ownOutcome: Record<string, (input: Record<string, unknown>) => string> = {
+    dispatchCodex: ({ requestId }) => 'codex:' + String(requestId) + ':',
+  }
   const previous = await db
     .selectFrom(subs)
     .select('lastSequence')
@@ -473,16 +477,17 @@ export async function collectOutcomes(
     for (const r of page) {
       const occurredAt = new Date(r.updatedAt).getTime()
       if (occurredAt < since || !['completed', 'failed', 'cancelled'].includes(r.status)) continue
-      if (
-        r.status === 'completed' &&
-        [
-          'reviewApplicationInbox',
-          'linkedinOutreach',
-          'dispatchCodex',
-          'reconcileApplications',
-        ].includes(r.workflow)
-      )
-        continue
+      const own = ownOutcome[r.workflow]?.(r.input ?? {})
+      const quiet = ['reviewApplicationInbox', 'linkedinOutreach', 'reconcileApplications']
+      if (r.status === 'completed' && (own || quiet.includes(r.workflow))) continue
+      const recorded =
+        own &&
+        (await db
+          .selectFrom(events)
+          .select('eventKey')
+          .where('eventKey', 'like', own + '%')
+          .executeTakeFirst())
+      if (recorded) continue
       const jobId = r.input?.jobId ?? r.input?.id
       await db
         .insertInto(events)

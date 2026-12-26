@@ -43,6 +43,7 @@ export async function trackerActivity(
       .select(['jobId', 'state', 'document', 'threadId', 'requestId'])
       .where('kind', '=', 'review')
       .where('state', 'in', ['queued', 'running', 'blocked'])
+      .where((e) => e.or([e('reason', 'is', null), e('reason', '!=', 'cancelled')]))
       .execute(),
     db
       .selectFrom('jobApplierCompanies')

@@ -107,6 +107,47 @@ void test('workflow notifications survive replay and omit private payloads', asy
   assert.equal(f.events[0].jobId, 'a')
   assert.ok(!JSON.stringify(f).includes('PRIVATE'))
 })
+void test('a failed request is reported once, by its own outcome or as a failed workflow', async (t) => {
+  const runs = {
+    listRuns: async () => [
+      {
+        id: 'run',
+        workflow: 'dispatchCodex',
+        status: 'failed',
+        input: { jobId: 'a', requestId: 'request' },
+        updatedAt: new Date(now),
+        createdAt: new Date(now),
+        wire: {},
+      },
+    ],
+  } as unknown as Parameters<typeof collectOutcomes>[1]
+  for (const [recorded, summary] of [
+    ['request', 'capture · blocked'],
+    ['another', 'dispatchCodex · failed'],
+    [undefined, 'dispatchCodex · failed'],
+  ]) {
+    const db = await setup()
+    t.after(() => db.destroy())
+    if (recorded)
+      await db
+        .insertInto('jobApplierEvents')
+        .values({
+          eventKey: 'codex:' + recorded + ':blocked:1',
+          jobId: recorded === 'request' ? 'a' : 'b',
+          kind: 'capture',
+          summary: 'capture · blocked',
+          occurredAt: now,
+        })
+        .execute()
+    // Polling again adds nothing.
+    for (const later of [0, 1000]) await collectOutcomes(db, runs, now + later)
+    const own = (await feed(db, { session: 'test' }, config)).events.filter((e) => e.jobId === 'a')
+    assert.deepEqual(
+      own.map((e) => e.summary),
+      [summary],
+    )
+  }
+})
 void test('an interview updates only the matched application and preserves its other fields', async (t) => {
   const db = await setup()
   t.after(() => db.destroy())

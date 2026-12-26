@@ -47,9 +47,15 @@ async function setup(t: TestContext) {
   )
 
   const steps = { turns: 0, run: async (): Promise<unknown> => ({}) }
+  let state = 'done'
   const standIn = {
     rpcWithWire: async (name: string) => {
-      if (name !== 'runCodexTurn') return { state: 'done' }
+      if (name === 'claimAssistantTurn') {
+        state = 'done'
+        return { turn: 'mine', attempt: 1 }
+      }
+      if (name === 'settleAssistantTurn') state = 'blocked'
+      if (name !== 'askAssistantOnce') return { state }
       steps.turns++
       return steps.run()
     },

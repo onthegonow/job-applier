@@ -1,4 +1,5 @@
-import { downloadInstruction, downloadListing } from './download.js'
+import { archiveListing, captureListing, downloadInstruction } from './download.js'
+import { refuseInPreview } from '../lib/preview.js'
 import { editApplication, assertOpen } from './submission.js'
 import {
   pendingField,
@@ -8,7 +9,7 @@ import {
   type Progress,
 } from './fill-progress.js'
 import { planFields } from './fill-fields.js'
-import { JobState, type FillVerification } from './tracker.schemas.js'
+import { JobState } from './tracker.schemas.js'
 import { z } from 'zod'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, type JobApplierPaths } from './storage.js'
@@ -18,9 +19,20 @@ import { matchingQuestions, captureSubmissionForm, formUrl, getSubmissionForm } 
 import { readReview, completeAssessment } from './assessment.js'
 import { AssessmentResult } from './assessment.schemas.js'
 import { codexTurn, ActionError, type Turn } from './codex-client.js'
-import { claim, lookup, status, type Ticket, type Run, type Store } from './codex-queue.js'
+import { CodexRun, type TurnReceipt } from './codex.schemas.js'
+import {
+  edit,
+  isActive,
+  lookup,
+  openTurn,
+  settle,
+  type OwnedTurn,
+  type Ticket,
+  type Run,
+  type Store,
+} from './codex-queue.js'
 
-const table = 'jobApplierCodexRuns'
+type Receipt = z.infer<typeof TurnReceipt>
 const block = (why: string): never => {
   throw new ActionError(why)
 }
@@ -45,75 +57,122 @@ const instructions = {
     'Review the entire supplied document at once, in context across roles. Evaluate every numbered requirement independently. Prefer user-highlighted priorityQuotes after verifying them, then find other exact, distinct passages. Multiple passages can support one requirement. Assess all parts and thresholds. Never invent claims. Return {"findings":[{"number":1,"status":"covered","reason":"brief evidence or gap","quotes":["verbatim document substring"]}]}. Use covered only for a complete demonstration, partial for related but incomplete evidence, missing for no support. Use [] for missing and up to 12 quotes otherwise. Include every requirement in order. Never change the document.',
 }
 type Call = typeof codexTurn
-export async function executeCodex(
+// Pikku stores a failed step's message, so it only ever holds a short reason.
+async function withReason<T>(work: () => Promise<T>) {
+  try {
+    return await work()
+  } catch (error) {
+    if (error instanceof ActionError) throw error
+    const safe = new ActionError(error instanceof z.ZodError ? 'response' : 'review')
+    if (error instanceof Error) safe.name = error.name
+    throw safe
+  }
+}
+const checkActive = (db: Store, turn: OwnedTurn) => async () => {
+  if (!(await isActive(db, turn))) block('cancelled')
+}
+
+/** One assistant turn: the only step that reaches outside the app. It is never repeated. */
+export function askAssistant(
   db: Store,
   store: GoogleSheetsGateway,
-  ticket: Ticket,
+  ticket: OwnedTurn,
   paths = jobApplierPaths(),
   call: Call = codexTurn,
+): Promise<Receipt> {
+  return withReason(async () => {
+    refuseInPreview()
+    const opened = await openTurn(db, ticket)
+    if (!opened) return block('cancelled')
+    if (opened.begun) return block('interrupted')
+    const { run, threadId } = opened
+    const control = new AbortController()
+    const active = checkActive(db, ticket)
+    // pikku-allow-timer: Pikku can't signal a running step, so a cancel is polled only while this turn is live. The finally block clears it.
+    const poll = setInterval(() => void active().catch(() => control.abort()), 1500)
+    const turn: Turn = {
+      root: paths.root,
+      requestId: run.requestId,
+      signal: control.signal,
+      saveProgress:
+        run.kind === 'fill'
+          ? async (data: Progress) => {
+              await active()
+              await edit(db, ticket)
+                .set({ progressJson: JSON.stringify(data), updatedAt: Date.now() })
+                .execute()
+            }
+          : undefined,
+      threadId,
+      prompt: '',
+      name: 'Job Applier · ' + run.jobId,
+      ready: async (id) => {
+        await active()
+        await edit(db, ticket).set({ threadId: id, updatedAt: Date.now() }).execute()
+      },
+    }
+    try {
+      if (turn.saveProgress) await turn.saveProgress(startProgress([]))
+      return await perform(db, store, paths, run, turn, call, active)
+    } finally {
+      clearInterval(poll)
+    }
+  })
+}
+
+/** Whether the result is already in the app's own records, so nothing is left to do. */
+export async function resultSaved(db: Store, ticket: Ticket, paths = jobApplierPaths()) {
+  const { jobId, requestId } = ticket
+  const row = await lookup(db, ticket)
+  if (!row || row.reason === 'cancelled') return false
+  if (row.kind === 'review') {
+    const { document } = CodexRun.parse({ ...row, document: row.document ?? undefined })
+    const review = document && readReview({ jobId, document }, paths).review
+    return !!review && review.revision === requestId && !review.pending
+  }
+  if (row.kind === 'download') {
+    const job = await db
+      .selectFrom('jobApplierJobs')
+      .select('archived')
+      .where('jobId', '=', jobId)
+      .executeTakeFirst()
+    return !!job?.archived
+  }
+  // Saving a result and removing its request are one tracker change.
+  const job = await db
+    .selectFrom('jobApplierApplications')
+    .select('dataJson')
+    .where('jobId', '=', jobId)
+    .executeTakeFirst()
+  return (
+    !!job && !JobState.parse(JSON.parse(job.dataJson)).requests.some((r) => r.token === requestId)
+  )
+}
+
+/** Local records only, so Pikku may repeat it. */
+export function saveTurnResult(
+  db: Store,
+  store: GoogleSheetsGateway,
+  ticket: OwnedTurn,
+  receipt: Receipt,
+  paths = jobApplierPaths(),
 ) {
-  const task = await claim(db, ticket)
-  if (!task) return { state: (await status(db, ticket)).state }
-  const { run, attempt, threadId } = task
-  const { jobId, requestId } = run
-  const control = new AbortController()
-  const active = async () => {
+  return withReason(async () => {
+    const { jobId, requestId } = ticket
     const row = await lookup(db, ticket)
-    if (row?.state !== 'running' || row.attempts !== attempt) block('cancelled')
-  }
-  // pikku-allow-timer: Poll cancellation only while awaiting this browser turn. The finally block clears the poll.
-  const poll = setInterval(() => void active().catch(() => control.abort()), 1500)
-  const edit = () =>
-    db
-      .updateTable(table)
-      .where('requestId', '=', requestId)
-      .where('attempts', '=', attempt)
-      .where('state', '=', 'running')
-  const progress = startProgress([])
-  const turn: Turn = {
-    root: paths.root,
-    requestId,
-    signal: control.signal,
-    saveProgress:
-      run.kind === 'fill'
-        ? async (data: Progress) => {
-            await active()
-            await edit()
-              .set({ progressJson: JSON.stringify(data), updatedAt: Date.now() })
-              .execute()
-          }
-        : undefined,
-    threadId,
-    prompt: '',
-    name: 'Job Applier · ' + jobId,
-    ready: async (id) => {
-      await active()
-      await edit().set({ threadId: id, updatedAt: Date.now() }).execute()
-    },
-  }
-  try {
-    if (turn.saveProgress) await turn.saveProgress(progress)
-    const result = await perform(db, store, paths, run, turn, call, active)
-    await edit().set({ state: 'done', updatedAt: Date.now() }).execute()
-    return result
-  } catch (error) {
-    const reason =
-      error instanceof ActionError
-        ? error.message
-        : error instanceof z.ZodError
-          ? 'response'
-          : 'review'
-    await edit()
-      .set({
-        state: reason === 'cancelled' ? 'cancelled' : 'blocked',
-        reason,
-        updatedAt: Date.now(),
-      })
-      .execute()
-    return { state: (await status(db, ticket)).state }
-  } finally {
-    clearInterval(poll)
-  }
+    if (await isActive(db, ticket)) {
+      if (row?.kind === 'download') await archiveListing(db, ticket, paths, checkActive(db, ticket))
+      else if (row?.kind !== 'review' && !(await resultSaved(db, ticket, paths))) {
+        const { version } = await browserWork(db, store, { jobId, token: requestId }, paths)
+        const { verification, fields } = receipt
+        const result = fields ? 'Captured ' + fields + ' application fields.' : ''
+        const finish = { token: requestId, result }
+        await updateTracker(db, store, { jobId, version, verification, finish }, paths, true)
+      }
+    }
+    const saved = await resultSaved(db, ticket, paths)
+    return settle(db, ticket, { saved, reason: 'review' })
+  })
 }
 
 async function perform(
@@ -124,7 +183,7 @@ async function perform(
   turn: Turn,
   call: Call,
   active: () => Promise<void>,
-) {
+): Promise<Receipt> {
   const { jobId, requestId, kind, document } = run
   const ask = async (data: unknown) => {
     turn.prompt = [
@@ -141,8 +200,8 @@ async function perform(
   if (kind !== 'lead') await assertOpen(db, jobId)
   if (kind === 'download') {
     turn.verifyBrowserTask = active
-    await downloadListing(db, { jobId, requestId }, paths, ask, active)
-    return { state: 'done' as const }
+    await captureListing(db, { jobId, requestId }, paths, ask, active)
+    return {}
   }
   if (kind === 'review') {
     if (!document) return block('review')
@@ -162,7 +221,7 @@ async function perform(
       () => completeAssessment({ ...key, revision: requestId, ...findings }, paths),
       paths,
     )
-    return { state: 'done' as const }
+    return {}
   }
   const current = () => browserWork(db, store, { jobId, token: requestId }, paths)
   const work = await current()
@@ -177,9 +236,6 @@ async function perform(
     .executeTakeFirstOrThrow()
   const { applied } = JSON.parse(row.dataJson)
   const input = { jobId, title, company, url, application, applied }
-  let patch: { lead: string; profile: string; message: string } | undefined
-  let result: string
-  let verification: z.infer<typeof FillVerification> | undefined
   if (kind === 'capture') {
     const output = await ask({ ...input, savedQuestions: await matchingQuestions(store) })
     const observed = z.object({ company: z.string(), title: z.string() }).parse(output)
@@ -203,8 +259,9 @@ async function perform(
     )
     const verified = await getSubmissionForm(store, jobId, saved.formId, paths)
     if (verified.fields.length !== data.capture.fields.length) block('review')
-    result = 'Captured ' + verified.fields.length + ' application fields.'
-  } else if (kind === 'fill') {
+    return { fields: verified.fields.length }
+  }
+  if (kind === 'fill') {
     const formId = work.request.formId
     if (!formId) return block('review')
     const page = await getSubmissionForm(store, jobId, formId, paths)
@@ -276,32 +333,26 @@ async function perform(
           : 'incomplete',
       )
     if (answer.nextAction === 'unknown') return block('incomplete')
-    verification = {
+    const verification = {
       formId,
       url: page.formUrl,
       answerIds: work.request.answerIds,
       fieldIds: progress.fields.map((f) => page.fields[f.number - 1].fieldId),
       nextAction: answer.nextAction,
     }
-    result = ''
-  } else {
-    patch = z
-      .object({
-        lead: z.string().min(1).max(200),
-        profile: z.string().url(),
-        message: z.string().min(1).max(6000),
-      })
-      .parse(await ask(input))
-    result = 'Draft ready for review.'
+    return { verification }
   }
+  // The draft holds private text, so it is saved here instead of passing through Pikku.
+  const patch = z
+    .object({
+      lead: z.string().min(1).max(200),
+      profile: z.string().url(),
+      message: z.string().min(1).max(6000),
+    })
+    .parse(await ask(input))
   const latest = await current()
-  if (patch && latest.version !== work.version) block('review')
-  await updateTracker(
-    db,
-    store,
-    { jobId, version: latest.version, patch, verification, finish: { token: requestId, result } },
-    paths,
-    true,
-  )
-  return { state: 'done' as const }
+  if (latest.version !== work.version) block('review')
+  const finish = { token: requestId, result: 'Draft ready for review.' }
+  await updateTracker(db, store, { jobId, version: latest.version, patch, finish }, paths, true)
+  return {}
 }
