@@ -1,5 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { previewMacPdf, printMacResume } from '../../src/job-applier/mac-pdf.js'
 
 const page = (body: string) =>
@@ -30,6 +33,7 @@ void test('macOS prints without running scripts or loading anything', mac, async
       `<style>@import url(${url}/css);body{background:url(${url}/background)}</style>` +
         `<link rel="stylesheet" href="${url}/link"><meta http-equiv="refresh" content="0;url=${url}/go">` +
         `<img src="${url}/image"><iframe src="${url}/frame"></iframe>` +
+        `<noscript><meta http-equiv="refresh" content="0;url=${url}/noscript"></noscript>` +
         `<script>fetch('${url}/script')</script><p>Text</p>`,
     ),
   )
@@ -42,4 +46,21 @@ void test('a Mac without the system renderer says so', async () => {
   const missing = '/nonexistent/osascript'
   await assert.rejects(printMacResume(page('<p>Text</p>'), missing), /macOS could not create/)
   await assert.rejects(previewMacPdf(Buffer.from('%PDF'), missing), /macOS could not create/)
+})
+
+void test('a renderer that stops early never yields a partial document', mac, async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'mac-pdf-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const program = join(folder, 'renderer')
+  for (const ending of [
+    "printf '%%PDF-1.4 %%%%EOF'; exit 1",
+    "printf '%%PDF-1.4 %%%%EOF'; kill -9 $$",
+    "printf '%%PDF-1.4'; head -c 17000000 /dev/zero; printf '%%%%EOF'",
+    "printf '%%PDF-1.4 cut short'",
+  ]) {
+    writeFileSync(program, '#!/bin/sh\n/bin/cat >/dev/null\n' + ending + '\n', { mode: 0o700 })
+    await assert.rejects(printMacResume(page('<p>Text</p>'), program), /macOS could not create/)
+  }
+  writeFileSync(program, "#!/bin/sh\n/bin/cat >/dev/null\nprintf '%%PDF-1.4 %%%%EOF'\n")
+  assert.equal((await printMacResume(page('<p>Text</p>'), program)).toString(), '%PDF-1.4 %%EOF')
 })

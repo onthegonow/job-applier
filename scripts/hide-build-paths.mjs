@@ -8,6 +8,9 @@ import { join, resolve } from 'node:path'
 
 const unit = resolve('.deploy/standalone/root')
 const root = resolve('.') + '/'
+// The check below looks for the home folder, so it proves nothing for a checkout elsewhere.
+if (!root.startsWith(homedir() + '/'))
+  throw new Error('Build from a repository inside your home folder.')
 if (!(await Bun.file(join(unit, 'bundle.js')).exists()))
   throw new Error('Run `pikku deploy plan -p standalone` first.')
 for await (const name of new Glob('bundle*.js').scan({ cwd: unit })) {

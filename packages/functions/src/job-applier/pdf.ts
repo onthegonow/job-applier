@@ -2,7 +2,8 @@ import { join } from 'node:path'
 import PDFDocument from 'pdfkit'
 import type { Canvas } from '@napi-rs/canvas'
 import { UnprocessableContentError } from '#pikku/error'
-import { previewMacPdf, printMacResume, resumeOverflows } from './mac-pdf.js'
+import { resumeOverflows } from './mac-pdf-script.js'
+import { previewMacPdf, printMacResume } from './mac-pdf.js'
 import { chromiumOverride, pathExists, type Region } from './storage.js'
 
 export type PrintableLetter = {
