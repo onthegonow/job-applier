@@ -217,7 +217,8 @@ export async function runInboxWorker(
       return { ...window, events }
     } catch (error) {
       const reason = error instanceof Error ? error.message : ''
-      if (reason !== 'mailbox' && attempt === 1) {
+      // A tool may have run, so a scan stopped by one is not repeated.
+      if (reason !== 'mailbox' && reason !== 'tool' && attempt === 1) {
         firstTimeout = reason === 'timeout'
         await db
           .insertInto(events)

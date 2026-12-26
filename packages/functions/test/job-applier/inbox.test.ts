@@ -277,6 +277,24 @@ void test('Gmail outages retry once, fail visibly and preserve the successful ch
     assert.equal(f.busy, false)
   }
 })
+void test('a scan stopped by a tool use is not retried', async (t) => {
+  const db = await setup()
+  t.after(() => db.destroy())
+  const w = await begin(db, mailbox, true)
+  let calls = 0
+  const result = await runInboxWorker(db, { ...w, events: [] }, async () => {
+    calls++
+    throw Error('tool')
+  })
+  assert.equal(calls, 1)
+  assert.equal(result.error, 'incomplete')
+  await commitMail(db, result)
+  const f = await feed(db, { session: 'tool' }, config)
+  assert.deepEqual(
+    f.events.map((e) => e.kind),
+    ['inboxFailure'],
+  )
+})
 void test('a disappeared worker produces one timeout even after repeated scheduler ticks and cannot commit late', async (t) => {
   const db = await setup()
   t.after(() => db.destroy())
