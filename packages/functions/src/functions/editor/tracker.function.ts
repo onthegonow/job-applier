@@ -1,7 +1,7 @@
 import { readSubmission } from '../../job-applier/submission.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
 import { trackerActivity } from '../../job-applier/activity.js'
-import { savedLetterPdf } from '../../job-applier/letter-pdf.js'
+import { letterPdfStates, savedLetterPdf } from '../../job-applier/letter-pdf.js'
 import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { refuseInPreview } from '../../lib/preview.js'
@@ -34,9 +34,10 @@ export const readJobTracker = pikkuSessionlessFunc({
   readonly: true,
   input: TrackerInput,
   output: TrackerData,
-  func: async ({ kysely, catalogSheets, workflowRunService }) => {
+  func: async ({ kysely, catalogSheets, workflowRunService, logger }) => {
     const data = await readTracker(kysely, catalogSheets)
-    return { ...data, activity: await trackerActivity(kysely, data.jobs, workflowRunService) }
+    const jobs = await letterPdfStates(data.jobs, workflowRunService, logger)
+    return { ...data, jobs, activity: await trackerActivity(kysely, jobs, workflowRunService) }
   },
 })
 export const setTrackerArchive = pikkuSessionlessFunc({

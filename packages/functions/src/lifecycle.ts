@@ -28,10 +28,12 @@ export const lifecycle = pikkuServerLifecycle({
     await schedulerService.start()
     await schedulerService
       .scheduleRPC(1, 'recoverCompanyResearch', null)
-      .catch((error) => logger.warn('Startup recovery will retry on the next schedule.', error))
+      .catch((error) => logger.warn('Job records will be indexed on the next schedule.', error))
     await schedulerService
       .scheduleRPC(1, 'recoverLetterPdfs', null)
-      .catch((error) => logger.warn('Letter PDF recovery will retry on the next schedule.', error))
+      .catch((error) =>
+        logger.warn('Missing letter PDFs will start at the next launch or save.', error),
+      )
     const gate = resolveVirtualUserSignIn(await variables.get(VIRTUAL_USER_SIGN_IN_OPT_IN_ENV))
     if (gate.reason !== 'allow-outside-dev-env') {
       return
