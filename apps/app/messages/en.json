@@ -3,7 +3,7 @@
   "inbox__check": "Check email",
   "inbox__busy": "Checking email…",
   "inbox__last": "Email checked {when}",
-  "inbox__error": "Email check incomplete. Check Codex’s Gmail connection and account, then retry.",
+  "inbox__error": "Email check incomplete. Check the assistant’s Gmail connection and account, then retry.",
   "inbox__offline": "Activity feed unavailable",
   "inbox__clear": "Dismiss updates",
   "inbox__open": "Open email",

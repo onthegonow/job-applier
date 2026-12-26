@@ -5,12 +5,14 @@ import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { sql } from 'kysely'
 import { z } from 'zod'
 import type { Provider, TaskRequest, TaskState } from '../../src/providers/contract.js'
 import { parseAnswer } from '../../src/providers/parse-answer.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import type { ConnectorSession, Connectors } from '../../src/mail/mail-source.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
+import oldGraph from './inbox-before-0036.json' with { type: 'json' }
 
 const mailbox = 'person@example.org'
 const hour = 3600000
@@ -290,14 +292,21 @@ for (const shape of shapes) {
         email(now - 2 * day + 3 * hour),
         email(now - hour),
       ]
-      const { asked } = machine(t, shape, { mails })
+      let answers = 0
+      let death: Promise<void> | undefined
+      const { asked } = machine(t, shape, {
+        mails,
+        // The second answer is ready, and its save is what dies.
+        alter: (answer) => {
+          if (++answers === 2) death = app.dieAt('saveInboxEvents', moment)
+          return answer
+        },
+      })
       const { feed, over, saved, state, app } = await tracker(t, now - 3 * day)
       await feed(true)
-      await until('the first save', async () => (await saved()).length === 1)
-      const { cursorMs } = await state()
-      const died = app.dieAt('saveInboxEvents', moment)
-      await died
-      assert.ok((await state()).cursorMs >= cursorMs)
+      await until('the crash to be set', () => !!death)
+      await death
+      assert.equal((await saved()).length, moment === 'before' ? 1 : 2)
       await app.lapse()
       await app.start()
       await over()
@@ -389,4 +398,43 @@ void test('mail that an earlier version reported is not read again', async (t) =
 void test('the answer shape survives as JSON Schema', async () => {
   const { MailAnswer } = await import('../../src/mail/mail-decision.js')
   assert.ok(z.toJSONSchema(MailAnswer, { io: 'input' }))
+})
+
+void test('a check left unfinished by an earlier version ends, and its mail is read next', async (t) => {
+  const now = Date.now()
+  machine(t, 'reads', { mails: [email(now - hour)] })
+  const { feed, over, saved, state, db, app } = await tracker(t, now - 3 * hour)
+  await app.crash()
+  await db
+    .updateTable('jobApplierInbox')
+    .set({ leaseId: 'old', leaseUntil: now + hour, lastAttempt: now - 60_000 })
+    .execute()
+  const { graphHash } = oldGraph
+  await sql`insert into workflow_versions(workflow_name,graph_hash,graph,source)
+    values('reviewApplicationInbox',${graphHash},${JSON.stringify(oldGraph)},'dsl')`.execute(db)
+  await sql`insert into workflow_runs(workflow_run_id,workflow,status,input,graph_hash,inline,wire,created_at,updated_at)
+    values('old-run','reviewApplicationInbox','running','{"manual":false}',${graphHash},0,'{}','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`.execute(
+    db,
+  )
+  const batch = JSON.stringify({ id: 'old', mailbox, start: 0, end: now, events: [] })
+  await sql`insert into workflow_step(workflow_step_id,workflow_run_id,step_name,rpc_name,data,status,result,retries,current_attempt,created_at,updated_at)
+    values('old-step','old-run','Read and classify new mail','scanApplicationMail','{"manual":false}','succeeded',${batch},0,1,'2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`.execute(
+    db,
+  )
+  await app.start()
+  const status = async () =>
+    (
+      await db
+        .selectFrom('workflowRuns')
+        .select('status')
+        .where('workflowRunId', '=', 'old-run')
+        .executeTakeFirstOrThrow()
+    ).status
+  await until('the old run to end', async () => (await status()) === 'failed', 20_000)
+  assert.equal((await state()).cursorMs, now - 3 * hour)
+  // It never finished, so the schedule goes on at once.
+  await app.schedule('pollInbox')
+  await until('the new check', async () => (await saved()).length === 1, 20_000)
+  await over()
+  assert.equal((await feed()).error, null)
 })

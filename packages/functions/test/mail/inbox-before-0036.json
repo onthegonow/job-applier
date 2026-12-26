@@ -1,0 +1,74 @@
+{
+  "name": "reviewApplicationInbox",
+  "pikkuFuncId": "reviewApplicationInbox",
+  "source": "dsl",
+  "auth": false,
+  "nodes": {
+    "Read and classify new mail": {
+      "nodeId": "Read and classify new mail",
+      "rpcName": "scanApplicationMail",
+      "stepNameExpr": "Read and classify new mail",
+      "next": "Attribute relevant mail",
+      "input": {
+        "$passthrough": {
+          "$ref": "trigger"
+        }
+      },
+      "inputExpr": ["data"],
+      "outputVar": "scan",
+      "options": {
+        "retries": 0
+      },
+      "stepHash": "95d72cb2a226"
+    },
+    "Attribute relevant mail": {
+      "nodeId": "Attribute relevant mail",
+      "rpcName": "attributeMail",
+      "stepNameExpr": "Attribute relevant mail",
+      "next": "Commit inbox events and checkpoint",
+      "input": {
+        "$passthrough": {
+          "$ref": "trigger"
+        }
+      },
+      "inputExpr": ["step", "scan"],
+      "outputVar": "batch",
+      "options": {
+        "retries": 2,
+        "retryDelay": "5s"
+      },
+      "stepHash": "b1136f3152f5"
+    },
+    "Commit inbox events and checkpoint": {
+      "nodeId": "Commit inbox events and checkpoint",
+      "rpcName": "saveInboxEvents",
+      "stepNameExpr": "Commit inbox events and checkpoint",
+      "returns": true,
+      "input": {
+        "$passthrough": {
+          "$ref": "trigger"
+        }
+      },
+      "inputExpr": ["step", "batch"],
+      "options": {
+        "retries": 3,
+        "retryDelay": "2s"
+      },
+      "stepHash": "f41983f20e35"
+    }
+  },
+  "entryNodeIds": ["Read and classify new mail"],
+  "graphHash": "c9fe8b1bfe43",
+  "deterministic": true,
+  "plannedSteps": [
+    {
+      "stepName": "Read and classify new mail"
+    },
+    {
+      "stepName": "Attribute relevant mail"
+    },
+    {
+      "stepName": "Commit inbox events and checkpoint"
+    }
+  ]
+}
