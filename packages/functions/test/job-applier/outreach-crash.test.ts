@@ -421,7 +421,7 @@ void test('a failed search shows as failed and leaves no text behind', async (t)
 })
 
 /** A run that an earlier version saved, about to do its one remaining step. */
-async function oldRun(host: Awaited<ReturnType<typeof app>>, rpcName: string, input: object) {
+async function oldRun(host: Awaited<ReturnType<typeof app>>, rpcName: string, input?: object) {
   const graph = {
     name: 'linkedinOutreach',
     pikkuFuncId: 'linkedinOutreach',
@@ -433,7 +433,7 @@ async function oldRun(host: Awaited<ReturnType<typeof app>>, rpcName: string, in
         nodeId: 'step',
         stepName: 'The step of an earlier version',
         rpcName,
-        inputExpr: ['data'],
+        inputExpr: input ? ['obj', ...Object.entries(input)] : ['data'],
         options: { retries: 0 },
       },
     },
@@ -441,9 +441,7 @@ async function oldRun(host: Awaited<ReturnType<typeof app>>, rpcName: string, in
   await sql`insert into workflow_versions(workflow_name,graph_hash,graph,source)
     values('linkedinOutreach','before',${JSON.stringify(graph)},'dsl')`.execute(host.db)
   await sql`insert into workflow_runs(workflow_run_id,workflow,status,input,graph_hash,wire,updated_at)
-    values('old','linkedinOutreach','running',${JSON.stringify(input)},'before','{}',1)`.execute(
-    host.db,
-  )
+    values('old','linkedinOutreach','running','{"mode":"send"}','before','{}',1)`.execute(host.db)
 }
 const oldRunDone = (host: Awaited<ReturnType<typeof app>>) =>
   until('the old run', async () =>
@@ -457,7 +455,7 @@ void test('a run from before outreach had steps finishes and its approval is sen
     await send(request.prompt, request.steps!.answer, sends)
     return '{}'
   })
-  await oldRun(host, 'runOutreachBatch', { mode: 'send' })
+  await oldRun(host, 'runOutreachBatch')
   await host.start()
   await until('the message', async () => (await host.state('alex')) === 'sent')
   assert.deepEqual(sends, [person('alex') + ' Hello alex'])
@@ -466,7 +464,7 @@ void test('a run from before outreach had steps finishes and its approval is sen
 
 void test('a send saved before the update goes to the next run and is sent once', async (t) => {
   const a = lead('alex', 'queued')
-  const host = await app(t, { '42': { account, leads: [a] } })
+  const host = await app(t, { '42': { account, checked: Date.now(), leads: [a] } })
   host.collects()
   await host.start()
   await host.outreach({ jobId: '42', action: 'read' })
