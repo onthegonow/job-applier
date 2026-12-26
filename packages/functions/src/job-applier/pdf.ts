@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import PDFDocument from 'pdfkit'
 import type { Canvas } from '@napi-rs/canvas'
-import { chromiumOverride, pathExists, type Region } from './storage.js'
+import { chromiumArgs, chromiumOverride, pathExists, type Region } from './storage.js'
 
 export type PrintableLetter = {
   region: Region
@@ -175,7 +175,11 @@ export async function printResume(html: string): Promise<Buffer> {
       : pathExists(macChrome)
         ? macChrome
         : undefined)
-  const browser = await chromium.launch({ executablePath, timeout: 15_000 })
+  const browser = await chromium.launch({
+    executablePath,
+    args: chromiumArgs(),
+    timeout: 15_000,
+  })
   try {
     const page = await browser.newPage({ offline: true, javaScriptEnabled: false })
     page.setDefaultTimeout(15_000)

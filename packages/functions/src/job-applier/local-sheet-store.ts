@@ -5,6 +5,7 @@ import type { DB } from '#job-db/schema.gen.js'
 import type { Kysely, Transaction } from 'kysely'
 import { QuestionsTab, QuestionHeaders } from './forms.js'
 import type { GoogleSheetsGateway, SheetUpdate } from './google-sheets.js'
+import { previewMode, refuseInPreview } from '../lib/preview.js'
 import { jobApplierPaths, lockedApplication } from './storage.js'
 
 const requirementsTab = 'Job Requirements'
@@ -257,6 +258,7 @@ export function localSheetStore(
     )
 
   function remote(override?: GoogleSheetsGateway): GoogleSheetsGateway {
+    refuseInPreview()
     const gateway = override ?? upstream
     if (!gateway)
       throw new ServiceUnavailableError(
@@ -268,7 +270,9 @@ export function localSheetStore(
   const catalogsFrom = (gateway: GoogleSheetsGateway) =>
     Promise.all(tabs.map(async (tab) => parseCatalog(tab, await gateway.read(tabRange(tab)))))
 
+  // A preview saves edits as already matching the Sheet, so none can be pushed later.
   async function queue(connection: Connection): Promise<void> {
+    if (previewMode()) return
     await connection
       .insertInto('jobApplierCatalogSync')
       .values({ id: syncId, queuedRevision: 1 })
@@ -420,7 +424,7 @@ export function localSheetStore(
               recordId: id,
               localRow: localRow,
               cellsJson: encode(cells),
-              baselineJson: sameId?.baselineJson ?? null,
+              baselineJson: previewMode() ? encode(cells) : (sameId?.baselineJson ?? null),
               conflictJson: sameId?.conflictJson ?? null,
             }
             if (sameId) Object.assign(sameId, next)
@@ -545,11 +549,12 @@ export function localSheetStore(
           const observed = optional(row.conflictJson)
           if (choice === 'sheet' && observed === null)
             throw new ConflictError('The sheet row was removed. Keep the local row to restore it.')
+          const kept = choice === 'sheet' ? encode(observed) : row.cellsJson
           await tx
             .updateTable('jobApplierCatalogRows')
             .set({
-              cellsJson: choice === 'sheet' ? encode(observed) : row.cellsJson,
-              baselineJson: observed ? encode(observed) : null,
+              cellsJson: kept,
+              baselineJson: previewMode() ? kept : observed ? encode(observed) : null,
               conflictJson: null,
             })
             .where('tab', '=', tab)

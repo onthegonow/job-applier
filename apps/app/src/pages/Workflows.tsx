@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { Disclosure } from '@/components/Disclosure'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useState } from 'react'
@@ -199,7 +200,7 @@ function DiscoveryCard({ onStart }: { onStart: (id: string) => void }) {
         </form>
         {(intake.isError || discovery.isError) && (
           <p role="alert" className="text-sm text-destructive">
-            {m.run__discoveryError()}
+            {problem(discovery.error ?? intake.error, m.run__discoveryError())}
           </p>
         )}
       </CardContent>
@@ -325,7 +326,7 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
           </Button>
           {prepare.isError && (
             <p role="alert" className="text-sm text-destructive">
-              {m.run__applicationError()}
+              {problem(prepare.error, m.run__applicationError())}
             </p>
           )}
         </form>
@@ -412,7 +413,7 @@ function RunTimeline({ runId }: { runId: string }) {
           runId={runId}
           review={run.review}
           busy={review.isPending || review.isSuccess}
-          error={review.isError}
+          error={review.error}
           onDecision={(approve) => {
             if (run.review) review.mutate({ runId, approve, resumeSha256: run.review.resumeSha256 })
           }}
@@ -475,7 +476,7 @@ function ReviewGate({
   runId: string
   review: NonNullable<Run['review']>
   busy: boolean
-  error: boolean
+  error: Error | null
   onDecision: (approve: boolean) => void
 }) {
   return (
@@ -519,7 +520,7 @@ function ReviewGate({
       </div>
       {error && (
         <p role="alert" className="text-sm text-destructive">
-          {m.run__decisionError()}
+          {problem(error, m.run__decisionError())}
         </p>
       )}
     </section>

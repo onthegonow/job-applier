@@ -1,3 +1,4 @@
+import { problem } from '@/lib/preview'
 import { ReviewLinks } from './ResumeChanges'
 import { useCodexStatus } from './CodexStatus'
 import { usePaneOpen, usePaneScroll } from '@/lib/pane'
@@ -470,7 +471,7 @@ export function useAssessment(
       </Button>
       <span role="status" className="empty:hidden">
         {request.isError || query.isError
-          ? m.job__recalcFailed()
+          ? problem(request.error, m.job__recalcFailed())
           : review?.pending || active?.kind === document
             ? null
             : evidenceChanged
