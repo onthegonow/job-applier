@@ -153,6 +153,8 @@ void test('mapping a finished interview marks the application Interview Complete
   await mapInterview(db, { interviewId: id, jobId: '42', round: ' Recruiter call ' })
   const after = await state(db)
   assert.equal(after.status, 'Interview Complete')
+  // Mail is replayed over the baseline, so a later email must start from here.
+  assert.deepEqual(after.baseline, { status: 'Interview Complete', at: after.statusSetAt })
   assert.equal(after.statusSetAt, Date.parse('2026-12-01T10:00:00Z'))
   assert.equal(after.notes, 'kept')
   assert.equal(after.version, 2)

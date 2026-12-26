@@ -28,7 +28,13 @@ export async function markInterviewComplete(
     .updateTable('jobApplierApplications')
     .set({
       version: row.version + 1,
-      dataJson: JSON.stringify({ ...state, status: 'Interview Complete', statusSetAt: at }),
+      dataJson: JSON.stringify({
+        ...state,
+        status: 'Interview Complete',
+        statusSetAt: at,
+        // Mail is replayed over the baseline, so without this a later email would undo it.
+        baseline: { status: 'Interview Complete', at },
+      }),
     })
     .where('jobId', '=', jobId)
     .execute()
