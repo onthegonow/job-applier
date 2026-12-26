@@ -1,6 +1,11 @@
 import { z } from 'zod'
 
-export type Failure = { code?: 'quota' | 'signed_out'; resumeAt?: number }
+export type Failure = {
+  code?: 'quota' | 'signed_out'
+  resumeAt?: number
+  /** `possible` when a tool may have run. */
+  effects?: 'possible'
+}
 
 const usedUp = [
   'usageLimitExceeded',
