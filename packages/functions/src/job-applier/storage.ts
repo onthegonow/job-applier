@@ -1,4 +1,5 @@
 import { focusScript } from './focus-application.js'
+import { macPdfScript } from './mac-pdf-script.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
 import { execFile, spawn } from 'node:child_process'
@@ -312,6 +313,30 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
     )
     child.stdin?.on('error', reject)
     child.stdin?.end(JSON.stringify(request))
+  })
+}
+
+/** Runs the PDF script with `osascript`, which ships with macOS. */
+export function runMacPdf(input: string, program = '/usr/bin/osascript') {
+  const { HOME, TMPDIR, USER, LANG } = process.env
+  return new Promise<{ output: Buffer; failed: boolean; log: string }>((resolve) => {
+    const child = execFile(
+      program,
+      ['-l', 'JavaScript', '-e', macPdfScript],
+      {
+        encoding: 'buffer',
+        env: { HOME, TMPDIR, USER, LANG },
+        timeout: 45_000,
+        killSignal: 'SIGKILL',
+        maxBuffer: 16 * 1024 * 1024,
+      },
+      // A failed run can leave part of a document in `output`.
+      (error, output, stderr) =>
+        resolve({ output, failed: !!error, log: stderr.toString() || (error?.message ?? '') }),
+    )
+    // An early exit is reported above, with its reason.
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(input)
   })
 }
 

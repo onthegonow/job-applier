@@ -12,6 +12,7 @@
   "scripts": {
     "job-applier": "bun packages/functions/.pikku/cli/job-applier.gen.ts",
     "package:standalone": "bun scripts/package-standalone.mjs",
+    "test:mac-pdf": "JOB_APPLIER_SERVER=\"${JOB_APPLIER_SERVER:-.deploy/standalone/root-dist/root}\" bun test ./scripts/mac-pdf.test.ts",
     "package:mac": "bun scripts/package-mac.mjs",
     "prebuild": "bun test apps/app/test/controls.test.mjs && bunx --bun pikku all",
     "build": "bun run --filter '*' --if-present build",
@@ -50,5 +51,8 @@
     "css-what": "^8.1.0",
     "mysql2": "^3.27.0",
     "parse5": "^8.1.1"
+  },
+  "patchedDependencies": {
+    "unicode-properties@2.0.2": "patches/unicode-properties@2.0.2.patch"
   }
 }
