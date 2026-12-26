@@ -1,0 +1,18 @@
+{
+  "packages/functions/src/functions/editor/annotations.function.ts": 1,
+  "packages/functions/src/functions/editor/outline.function.ts": 1,
+  "packages/functions/src/functions/inbox/inbox.function.ts": 1,
+  "packages/functions/src/job-applier/applications.ts": 4,
+  "packages/functions/src/job-applier/assessment.ts": 3,
+  "packages/functions/src/job-applier/codex-actions.ts": 1,
+  "packages/functions/src/job-applier/codex-client.ts": 1,
+  "packages/functions/src/job-applier/drafts.ts": 2,
+  "packages/functions/src/job-applier/inbox.ts": 8,
+  "packages/functions/src/job-applier/letters.ts": 4,
+  "packages/functions/src/job-applier/local-sheet-store.ts": 3,
+  "packages/functions/src/job-applier/outline.ts": 1,
+  "packages/functions/src/job-applier/outreach.ts": 1,
+  "packages/functions/src/job-applier/requirements.ts": 2,
+  "packages/functions/src/job-applier/scout.ts": 3,
+  "packages/functions/src/job-applier/storage.ts": 2
+}
