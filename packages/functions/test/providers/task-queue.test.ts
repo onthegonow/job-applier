@@ -3,10 +3,12 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { promptParts, taskQueue } from '../../src/providers/task-queue.js'
 import { database } from './assistant-server.test.js'
 
 const task = {
+  provider: 'synthetic',
   taskId: 'synthetic-task',
   kind: 'text',
   prompt: 'synthetic private prompt',
@@ -66,20 +68,20 @@ void test('an expired claim goes back, its token stops working, and three claims
   const { queue, clock, row, assertCleared } = await setup(t)
   await queue.offer(task)
   const first = await claimed(queue)
-  clock.now += task.deadlineMs
-  assert.deepEqual(await queue.waiting(), [], 'the caller gets to report the timeout first')
-  clock.now += 60_001
+  clock.now += task.deadlineMs - 1
+  assert.deepEqual(await queue.waiting(), [])
+  clock.now += 1
   assert.equal((await queue.waiting()).length, 1)
   assert.equal((await queue.submit(id, first.claimToken, '{"ok":true}')).result, 'refused')
   const second = await claimed(queue)
   assert.notEqual(second.claimToken, first.claimToken)
   assert.equal((await queue.submit(id, first.claimToken, '{"ok":true}')).result, 'refused')
-  clock.now += task.deadlineMs + 60_001
+  clock.now += task.deadlineMs
   await claimed(queue)
-  clock.now += task.deadlineMs + 60_001
+  clock.now += task.deadlineMs
   assert.equal(await queue.claim(id, 'fourth'), null)
   const { state, errorCode } = await row()
-  assert.deepEqual([state, errorCode], ['failed', 'interrupted'])
+  assert.deepEqual([state, errorCode], ['failed', 'timeout'])
   await assertCleared()
 })
 
@@ -91,25 +93,25 @@ void test('an answer survives a restart between claim and submit, and is not ask
   await taskQueue(before).offer(task)
   const claim = await claimed(taskQueue(before))
   await before.destroy()
-  const { createBunSqliteKysely } = await import('@pikku/kysely-bun-sqlite')
   const after: typeof before = createBunSqliteKysely({ filename: file })
   t.after(() => after.destroy())
   const queue = taskQueue(after)
   assert.equal((await queue.submit(id, claim.claimToken, '{"ok":true}')).result, 'accepted')
   await queue.offer({ ...task, prompt: 'must not replace the first prompt' })
   assert.deepEqual(await queue.waiting(), [])
-  assert.equal(await queue.take(id), '{"ok":true}')
+  assert.equal((await queue.read(id))?.answer, '{"ok":true}')
 })
 
-void test('the text is gone once the answer is taken, and a later offer asks again', async (t) => {
+void test('the text is gone once the answer is cleared, and a later offer asks again', async (t) => {
   const { queue, row, assertCleared } = await setup(t)
   await queue.offer(task)
   const { claimToken } = await claimed(queue)
   assert.equal((await queue.submit(id, claimToken, '{"ok":true}')).result, 'accepted')
   assert.equal((await row()).prompt, null)
   assert.equal((await queue.submit(id, claimToken, '{"ok":false}')).result, 'refused')
-  assert.equal(await queue.take(id), '{"ok":true}')
-  assert.equal(await queue.take(id), null)
+  assert.equal((await queue.read(id))?.answer, '{"ok":true}')
+  await queue.clear(id)
+  assert.equal((await row()).state, 'answered')
   await assertCleared()
   await queue.offer(task)
   assert.equal((await claimed(queue)).prompt, task.prompt)
@@ -134,13 +136,13 @@ void test('one repair is allowed and the rejection never quotes the answer', asy
 void test('a cancelled task cannot be claimed or answered, waiting or claimed', async (t) => {
   const { queue, row, assertCleared } = await setup(t)
   await queue.offer(task)
-  await queue.cancel(id)
+  await queue.clear(id)
   assert.equal((await row()).state, 'cancelled')
   assert.equal(await queue.claim(id, 'worker'), null)
   await assertCleared()
   await queue.offer(task)
   const { claimToken } = await claimed(queue)
-  await queue.cancel(id)
+  await queue.clear(id)
   assert.equal((await queue.submit(id, claimToken, '{"ok":true}')).result, 'refused')
   await assertCleared()
 })

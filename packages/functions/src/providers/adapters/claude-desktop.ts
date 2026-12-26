@@ -1,19 +1,13 @@
-import { getSingletonServices } from '@pikku/core/state'
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { macAppVersion, previewCopy } from '../../job-applier/storage.js'
-import {
-  ErrorCode,
-  type Provider,
-  type ProviderStatus,
-  type TaskError,
-  type TaskRequest,
-  type TaskResult,
-} from '../contract.js'
-import { parseAnswer } from '../parse-answer.js'
+import type { Provider, ProviderStatus, TaskError } from '../contract.js'
+import { storedTask } from '../stored-task.js'
 import { assistantAccess, chosenThread } from '../task-access.js'
-import { queueChange, queueVersion, taskQueue, type TaskQueue } from '../task-queue.js'
+import { taskQueue } from '../task-queue.js'
+
+const id = 'claude'
 
 const messages: Record<TaskError['code'], string> = {
   signed_out: 'Sign in to the Claude app to continue.',
@@ -27,55 +21,11 @@ const messages: Record<TaskError['code'], string> = {
   cancelled: 'The task was cancelled.',
 }
 
-// A worker has only the three task tools, so a text task has no effects outside the queue.
-const taskError = (code: TaskError['code'], message = messages[code]): TaskError => ({
-  code,
-  message,
-  effects: 'none',
-})
-
-// Another process can change a row without waking this one.
-const recheckMs = 2000
 // The waiter calls in every few seconds, so a longer silence means it is not running.
 const listeningMs = 90_000
 
-/** Waits for the answer, however long the task stays unclaimed. */
-async function collect(
-  queue: TaskQueue,
-  { taskId, signal }: TaskRequest<unknown>,
-): Promise<{ answer: string } | { error: TaskError }> {
-  for (;;) {
-    const since = queueVersion()
-    if (signal.aborted) {
-      await queue.cancel(taskId)
-      return { error: taskError('cancelled') }
-    }
-    const task = await queue.read(taskId)
-    if (task?.state === 'answered') {
-      const answer = await queue.take(taskId)
-      return answer === null ? { error: taskError('interrupted') } : { answer }
-    }
-    if (task?.state === 'failed') {
-      const code = ErrorCode.safeParse(task.errorCode).data ?? 'interrupted'
-      return { error: taskError(code, task.errorMessage ?? undefined) }
-    }
-    if (!task || task.state === 'cancelled') return { error: taskError('cancelled') }
-    let wait = recheckMs
-    if (task.claimHash && task.claimMs !== null) {
-      const left = task.claimMs + task.deadlineMs - Date.now()
-      if (left <= 0) {
-        // Read again: either this ended the claim or an answer came in first.
-        await queue.fail(taskId, task.claimHash, 'timeout')
-        continue
-      }
-      wait = Math.min(wait, left)
-    }
-    await queueChange(since, wait, signal)
-  }
-}
-
 type Deps = {
-  kysely?: Kysely<DB>
+  kysely: Kysely<DB>
   /** The desktop app's bundle. */
   app?: string
 }
@@ -83,20 +33,18 @@ type Deps = {
 export function claudeDesktopProvider({
   kysely,
   app = '/Applications/Claude.app',
-}: Deps = {}): Provider {
-  // Read on use: the app's services do not exist yet when a provider is created.
-  const openQueue = () =>
-    taskQueue(kysely ?? (getSingletonServices() as unknown as { kysely: Kysely<DB> }).kysely)
+}: Deps): Provider {
+  const queue = taskQueue(kysely)
 
   return {
-    id: 'claude',
+    id,
+    ...storedTask(queue, id, messages),
 
-    async check(): Promise<ProviderStatus> {
-      const queue = openQueue()
+    async status(): Promise<ProviderStatus> {
       if (!previewCopy()) assistantAccess()
       const version = await macAppVersion(app)
       const installed = version !== null
-      const signedIn = await queue.signInConfirmed()
+      const signedIn = await queue.signInConfirmed(id)
       const { plugin, thread } = await queue.lastSeen()
       const problem = () => {
         if (!installed) return 'The Claude app is not installed.'
@@ -122,43 +70,28 @@ export function claudeDesktopProvider({
       }
     },
 
-    async run<T>(request: TaskRequest<T>): Promise<TaskResult<T>> {
-      const startedAt = Date.now()
-      const record = (error: TaskError['code'] | null) => ({
-        taskId: request.taskId,
-        provider: 'claude',
-        model: null,
-        startedAt,
-        durationMs: Date.now() - startedAt,
-        error,
-      })
-      const failed = (error: TaskError): TaskResult<T> => ({
-        ok: false,
-        error,
-        run: record(error.code),
-      })
-      if (request.capability !== 'text' || previewCopy()) return failed(taskError('unavailable'))
-      if (request.signal.aborted) return failed(taskError('cancelled'))
-      try {
-        const queue = openQueue()
-        assistantAccess()
-        await queue.offer({
-          taskId: request.taskId,
-          kind: request.capability,
-          prompt: request.prompt,
-          schema: z.toJSONSchema(request.schema, { io: 'input', unrepresentable: 'any' }),
-          deadlineMs: request.deadlineMs,
-        })
-        const collected = await collect(queue, request)
-        if ('error' in collected) return failed(collected.error)
-        const parsed = parseAnswer(collected.answer, request.schema)
-        return parsed.ok
-          ? { ok: true, value: parsed.value, run: record(null) }
-          : failed(taskError('invalid_output', parsed.message))
-      } catch {
-        // The cause can hold task text, so it is dropped.
-        return failed(taskError(request.signal.aborted ? 'cancelled' : 'interrupted'))
+    /** Stores the task for the desktop app to claim. A worker has no effects outside it. */
+    async start(request) {
+      const { taskId, capability, prompt, schema, deadlineMs } = request
+      const task = { taskId, provider: id, kind: capability, deadlineMs }
+      const refused =
+        capability !== 'text' || previewCopy()
+          ? 'unavailable'
+          : request.signal.aborted
+            ? 'cancelled'
+            : null
+      if (refused) {
+        const error = { code: refused, message: messages[refused], effects: 'none' } as const
+        await queue.store(task, Date.now(), { error })
+        return
       }
+      assistantAccess()
+      await queue.offer({
+        ...task,
+        runId: request.runId,
+        prompt,
+        schema: z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }),
+      })
     },
   }
 }

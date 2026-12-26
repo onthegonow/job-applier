@@ -8,7 +8,7 @@ import { claudeDesktopProvider } from '../../src/providers/adapters/claude-deskt
 import type { TaskRequest } from '../../src/providers/contract.js'
 import { accessFile } from '../../src/providers/task-access.js'
 import { assistantServer, claimNext, mcpClient } from './assistant-server.test.js'
-import { contractCases } from './contract-cases.js'
+import { complete, contractCases } from './contract-cases.js'
 import type { FakeReply } from './fake-provider.js'
 
 const open: (() => Promise<void> | void)[] = []
@@ -20,7 +20,11 @@ after(closeAll)
 /** A stand-in for the desktop app's worker, on the real MCP server and routes. */
 async function standIn(client: ReturnType<typeof mcpClient>, reply: FakeReply) {
   const { taskId, claimToken } = await claimNext(client)
-  if ('hang' in reply) return
+  if ('hang' in reply) {
+    // A worker that never answers loses its claim. Two more get the task, then it has failed.
+    for (let more = 0; more < 2; more++) await claimNext(client)
+    return
+  }
   if ('error' in reply) {
     await client.tool('release_task', { taskId, claimToken, reason: reply.error.code })
     return
@@ -66,10 +70,9 @@ async function setup(t: TestContext) {
 
 void test('an unclaimed task outlives its deadline, which counts from the claim', async (t) => {
   const { provider, client } = await setup(t)
-  let settled = false
-  const run = provider.run(request({ deadlineMs: 1000 })).finally(() => (settled = true))
+  const run = complete(provider, request({ deadlineMs: 1000 }))
   await sleep(1500)
-  assert.equal(settled, false)
+  assert.deepEqual(await provider.check('synthetic-task'), { state: 'waiting' })
   const { taskId, claimToken } = await claimNext(client)
   await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })
   const result = await run
@@ -79,7 +82,7 @@ void test('an unclaimed task outlives its deadline, which counts from the claim'
 void test('cancelling while waiting stops the task and removes its text', async (t) => {
   const { provider, client, db } = await setup(t)
   const control = new AbortController()
-  const run = provider.run(request({ signal: control.signal }))
+  const run = complete(provider, request({ signal: control.signal }))
   while (!(await client.tool('list_tasks')).text.includes('synthetic-task')) await sleep(10)
   control.abort()
   const result = await run
@@ -89,9 +92,25 @@ void test('cancelling while waiting stops the task and removes its text', async 
   assert.ok((await client.tool('claim_task', { taskId: 'synthetic-task' })).isError)
 })
 
+void test('start returns at once, and collecting an unfinished task ends it', async (t) => {
+  const { provider, client, queue } = await setup(t)
+  await provider.start(request())
+  assert.deepEqual(await provider.check('synthetic-task'), { state: 'waiting' })
+  const { taskId, claimToken } = await claimNext(client)
+  assert.deepEqual(await provider.check('synthetic-task'), { state: 'running' })
+  for (let times = 0; times < 2; times++) {
+    const result = await provider.collect('synthetic-task', request().schema)
+    assert.equal(!result.ok && result.error.code, 'timeout')
+  }
+  const late = await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })
+  assert.equal(JSON.parse(late.text).result, 'refused')
+  assert.deepEqual(await queue.waiting(), [])
+})
+
 void test('a restarted step picks up the answer it had asked for', async (t) => {
   const { provider, client, queue, db } = await setup(t)
   await queue.offer({
+    provider: 'claude',
     taskId: 'synthetic-task',
     kind: 'text',
     prompt: 'asked before the restart',
@@ -100,10 +119,10 @@ void test('a restarted step picks up the answer it had asked for', async (t) => 
   })
   const { taskId, claimToken } = await claimNext(client)
   await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })
-  const result = await provider.run(request())
+  const result = await complete(provider, request())
   assert.ok(result.ok)
   const row = await db.selectFrom('jobApplierAssistantTasks').selectAll().executeTakeFirstOrThrow()
-  assert.deepEqual([row.claims, row.prompt, row.answer], [1, null, null])
+  assert.deepEqual([row.claims, row.prompt], [1, null])
 })
 
 void test('a worker gets exactly the prompt and schema the caller gave', async (t) => {
@@ -118,7 +137,7 @@ void test('a worker gets exactly the prompt and schema the caller gave', async (
   for (const prompt of ['short ' + line, long]) {
     const taskId = 'exact-' + prompt.length
     const answer = JSON.stringify({ ok: true, items: [] })
-    const run = provider.run({ ...request(), taskId, prompt, schema })
+    const run = complete(provider, { ...request(), taskId, prompt, schema })
     const claim = await claimNext(client)
     assert.deepEqual(claim.answerSchema, z.toJSONSchema(schema, { io: 'input' }))
     const { claimToken, parts } = claim
@@ -142,7 +161,7 @@ void test('a worker gets exactly the prompt and schema the caller gave', async (
 void test('a rule JSON Schema cannot carry is still checked, and is invalid output', async (t) => {
   const { provider, client } = await setup(t)
   const schema = z.object({ ok: z.boolean().refine((ok) => !ok) })
-  const run = provider.run(request({ schema }))
+  const run = complete(provider, request({ schema }))
   const { taskId, claimToken } = await claimNext(client)
   await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })
   const result = await run
@@ -151,7 +170,7 @@ void test('a rule JSON Schema cannot carry is still checked, and is invalid outp
 
 void test('task text reaches only the claim: not the list, logs, arguments or errors', async (t) => {
   const { provider, client, logged, access } = await setup(t)
-  const run = provider.run(request())
+  const run = complete(provider, request())
   let list = ''
   while (!list.includes('synthetic-task')) list = (await client.tool('list_tasks')).text
   assert.deepEqual(JSON.parse(list), { tasks: [{ taskId: 'synthetic-task', kind: 'text' }] })
@@ -172,7 +191,7 @@ void test('task text reaches only the claim: not the list, logs, arguments or er
 })
 
 void test('the routes refuse a caller without the token and any preview copy', async (t) => {
-  const { access } = await setup(t)
+  const { access, db } = await setup(t)
   assert.equal(statSync(accessFile()).mode & 0o777, 0o600)
   const call = (token: string) =>
     fetch(access.url + '/assistant/tasks/list', {
@@ -189,21 +208,22 @@ void test('the routes refuse a caller without the token and any preview copy', a
   process.env.JOB_APPLIER_PREVIEW = '1'
   t.after(() => delete process.env.JOB_APPLIER_PREVIEW)
   assert.equal(await call(access.token), 401)
-  const result = await claudeDesktopProvider().run(request())
+  const result = await complete(claudeDesktopProvider({ kysely: db }), request())
   assert.equal(!result.ok && result.error.code, 'unavailable')
 })
 
-void test('other capabilities are unavailable and store nothing', async (t) => {
+void test('other capabilities are unavailable and store no text', async (t) => {
   const { provider, db } = await setup(t)
-  const result = await provider.run(request({ capability: 'browser.act' }))
+  const result = await complete(provider, request({ capability: 'browser.act' }))
   assert.equal(!result.ok && result.error.code, 'unavailable')
-  assert.deepEqual(await db.selectFrom('jobApplierAssistantTasks').selectAll().execute(), [])
+  const row = await db.selectFrom('jobApplierAssistantTasks').selectAll().executeTakeFirstOrThrow()
+  assert.deepEqual([row.state, row.prompt, row.answerSchema], ['failed', null, null])
 })
 
-void test('check says what it can see, and sign-in only after an answer', async (t) => {
+void test('status says what it can see, and sign-in only after an answer', async (t) => {
   const { root, db, client, queue } = await setup(t)
   const signal = new AbortController().signal
-  const missing = await claudeDesktopProvider({ kysely: db, app: join(root, 'absent.app') }).check(
+  const missing = await claudeDesktopProvider({ kysely: db, app: join(root, 'absent.app') }).status(
     signal,
   )
   assert.equal(missing.installed, false)
@@ -217,24 +237,24 @@ void test('check says what it can see, and sign-in only after an answer', async 
     '<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>1.2.3</string></dict></plist>',
   )
   const provider = claudeDesktopProvider({ kysely: db, app })
-  const before = await provider.check(signal)
+  const before = await provider.status(signal)
   assert.deepEqual([before.installed, before.version, before.signedIn], [true, '1.2.3', false])
   assert.equal(before.collector?.signIn, 'not confirmed')
   assert.match(before.collector?.problem ?? '', /plugin/)
 
   client.notify('notifications/initialized')
   while (!(await queue.lastSeen()).plugin) await sleep(10)
-  assert.match((await provider.check(signal)).collector?.problem ?? '', /Choose/)
+  assert.match((await provider.status(signal)).collector?.problem ?? '', /Choose/)
 
   mkdirSync(join(root, 'local/lead'), { recursive: true })
   writeFileSync(join(root, 'local/lead/binding.json'), JSON.stringify({ thread: 'synthetic' }))
-  assert.match((await provider.check(signal)).collector?.problem ?? '', /not listening/)
+  assert.match((await provider.status(signal)).collector?.problem ?? '', /not listening/)
   await queue.seen('thread')
-  const run = provider.run(request())
+  const run = complete(provider, request())
   const { taskId, claimToken } = await claimNext(client)
   await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })
   await run
-  const ready = await provider.check(signal)
+  const ready = await provider.status(signal)
   assert.deepEqual([ready.signedIn, ready.collector?.signIn], [true, 'confirmed'])
   assert.equal(ready.collector?.problem, null)
   assert.ok(ready.collector?.threadSeenAt)

@@ -22,12 +22,17 @@ export const plugin = fileURLToPath(
   new URL('../../../../integrations/claude-desktop/', import.meta.url),
 )
 
+const migrations = new URL('../../../../db/sqlite/', import.meta.url)
+
+/** A database with every migration of the app. */
 export async function database(filename = ':memory:') {
   const db = createBunSqliteKysely<DB>({ filename })
-  const file = new URL('../../../../db/sqlite/0026-assistant-tasks.sql', import.meta.url)
-  const migration = readFileSync(file, 'utf8').replace(/--.*$/gm, '')
-  for (const statement of migration.split(';').filter((part) => part.trim()))
-    await sql.raw(statement).execute(db)
+  for (const file of readdirSync(migrations).sort()) {
+    if (!file.endsWith('.sql')) continue
+    const migration = readFileSync(new URL(file, migrations), 'utf8').replace(/--.*$/gm, '')
+    for (const statement of migration.split(';').filter((part) => part.trim()))
+      await sql.raw(statement).execute(db)
+  }
   return db
 }
 

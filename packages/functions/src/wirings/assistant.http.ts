@@ -7,6 +7,7 @@ import {
   submitAssistantTask,
   waitForAssistantTasks,
 } from '../functions/assistant/tasks.function.js'
+import { checkTextProvider } from '../functions/assistant/text-task.function.js'
 import { assistantOnly } from '../middleware/assistant-access.middleware.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
@@ -51,4 +52,11 @@ wireHTTP({
   auth: false,
   func: waitForAssistantTasks,
   middleware: [localOperator, assistantOnly],
+})
+wireHTTP({
+  method: 'post',
+  route: '/assistant/check',
+  auth: false,
+  func: checkTextProvider,
+  middleware: [localOperator],
 })

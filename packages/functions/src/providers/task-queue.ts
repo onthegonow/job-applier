@@ -3,7 +3,7 @@ import type { Kysely, Updateable } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { digest } from '../job-applier/storage.js'
-import type { ErrorCode } from './contract.js'
+import type { ErrorCode, TaskError } from './contract.js'
 import { parseAnswer } from './parse-answer.js'
 
 type Code = z.infer<typeof ErrorCode>
@@ -24,6 +24,8 @@ export const SubmitOutcome = z.object({
 
 export type Offer = {
   taskId: string
+  provider: string
+  runId?: string
   kind: string
   prompt: string
   /** JSON Schema of the answer. */
@@ -35,9 +37,6 @@ const maxClaims = 3
 // Under the 50,000 characters above which the desktop app moves a tool result to a file,
 // which a worker cannot open. Measured as JSON, because that is how a part travels.
 const maxPart = 40_000
-// A waiting caller reports the timeout first. The claim lapses after this only when there is
-// no caller, for example while the app restarts.
-const graceMs = 60_000
 const announceAgainMs = 30 * 60_000
 
 const tasks = 'jobApplierAssistantTasks'
@@ -53,33 +52,8 @@ const newTask = {
   announcedMs: null,
   errorCode: null,
   errorMessage: null,
-}
-
-let version = 0
-const waiters = new Set<() => void>()
-function changed() {
-  version += 1
-  for (const wake of waiters) wake()
-}
-
-/** Grows with every change this process makes to the queue. */
-export const queueVersion = () => version
-
-/** Resolves on the next change after `since`, when `ms` pass, or on abort. */
-export function queueChange(since: number, ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer)
-      waiters.delete(done)
-      signal?.removeEventListener('abort', done)
-      resolve()
-    }
-    // pikku-allow-timer: Bound one awaited wait for a queue change. `done` clears it.
-    const timer = setTimeout(done, ms)
-    waiters.add(done)
-    signal?.addEventListener('abort', done, { once: true })
-    if (version !== since || signal?.aborted) done()
-  })
+  errorEffects: null,
+  resumeMs: null,
 }
 
 /** The caller checks its own schema too, so a rule JSON Schema cannot carry is not lost. */
@@ -111,18 +85,38 @@ export type TaskQueue = ReturnType<typeof taskQueue>
 
 /** Tasks a desktop assistant collects. Every change is one conditional statement. */
 export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
-  /** Ends claims whose worker has gone. */
+  /**
+   * Ends tasks whose workflow run is over or gone, then claims whose time is up. Every call
+   * settles them first, so a crash or a cancelled run never leaves work to hand out.
+   */
   async function expire() {
+    await db
+      .updateTable(tasks)
+      .set({ ...noText, state: 'cancelled', updatedMs: now() })
+      .where('state', 'in', ['waiting', 'claimed'])
+      .where('runId', 'is not', null)
+      .where((e) =>
+        e.not(
+          e.exists(
+            e
+              .selectFrom('workflowRuns')
+              .select('workflowRunId')
+              .whereRef('workflowRunId', '=', 'jobApplierAssistantTasks.runId')
+              .where('status', 'in', ['running', 'suspended']),
+          ),
+        ),
+      )
+      .execute()
     const lapsed = await db
       .selectFrom(tasks)
       .select(['taskId', 'claims', 'claimHash'])
       .where('state', '=', 'claimed')
-      .where((e) => e(e('claimMs', '+', e.ref('deadlineMs')), '<', now() - graceMs))
+      .where((e) => e(e('claimMs', '+', e.ref('deadlineMs')), '<=', now()))
       .execute()
     for (const { taskId, claims, claimHash } of lapsed) {
       if (!claimHash) continue
       if (claims < maxClaims) await putBack(taskId, claimHash)
-      else await fail(taskId, claimHash, 'interrupted')
+      else await fail(taskId, claimHash, 'timeout')
     }
   }
 
@@ -136,7 +130,6 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       .where('claimHash', '=', claimHash)
       .returning('taskId')
       .executeTakeFirst()
-    if (row) changed()
     return Boolean(row)
   }
 
@@ -157,15 +150,16 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
   }
 
   return {
-    fail,
     waiting,
 
-    /** Stores a task, or attaches to it while it is open or its answer is untaken. */
-    async offer({ taskId, kind, prompt, schema, deadlineMs }: Offer) {
+    /** Stores a task, or attaches to it while it is open or its answer is not cleared. */
+    async offer({ taskId, provider, runId, kind, prompt, schema, deadlineMs }: Offer) {
       await expire()
       const at = now()
       const fresh = {
         ...newTask,
+        provider,
+        runId: runId ?? null,
         kind,
         prompt,
         answerSchema: JSON.stringify(schema),
@@ -192,7 +186,6 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
             ),
         )
         .execute()
-      changed()
     },
 
     async claim(taskId: string, sessionId: string) {
@@ -215,7 +208,6 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .returning(['prompt', 'answerSchema', 'deadlineMs'])
         .executeTakeFirst()
       if (!row?.prompt || !row.answerSchema) return null
-      changed()
       const parts = promptParts(row.prompt)
       return {
         claimToken,
@@ -321,37 +313,68 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       return news.length ? length : 0
     },
 
-    read(taskId: string) {
-      return db
-        .selectFrom(tasks)
-        .select(['state', 'claimHash', 'claimMs', 'deadlineMs', 'errorCode', 'errorMessage'])
+    /** Stores the outcome of a task that was never offered to a worker. */
+    async store(
+      {
+        taskId,
+        provider,
+        kind,
+        deadlineMs,
+      }: Pick<Offer, 'taskId' | 'provider' | 'kind' | 'deadlineMs'>,
+      startedMs: number,
+      outcome: { answer: string } | { error: TaskError },
+    ) {
+      const result =
+        'answer' in outcome
+          ? { state: 'answered' as const, answer: outcome.answer }
+          : {
+              state: 'failed' as const,
+              errorCode: outcome.error.code,
+              errorMessage: outcome.error.message,
+              errorEffects: outcome.error.effects,
+              resumeMs: outcome.error.resumeAt ?? null,
+            }
+      const row = {
+        ...newTask,
+        ...noText,
+        provider,
+        kind,
+        deadlineMs,
+        createdMs: startedMs,
+        updatedMs: now(),
+        ...result,
+      }
+      await db
+        .insertInto(tasks)
+        .values({ taskId, ...row })
+        .onConflict((c) => c.column('taskId').doUpdateSet(row))
+        .execute()
+    },
+
+    async read(taskId: string) {
+      await expire()
+      return db.selectFrom(tasks).selectAll().where('taskId', '=', taskId).executeTakeFirst()
+    },
+
+    /** Ends a task that nobody finished in time. */
+    async giveUp(taskId: string) {
+      await db
+        .updateTable(tasks)
+        .set({ ...noText, state: 'failed', errorCode: 'timeout', updatedMs: now() })
         .where('taskId', '=', taskId)
-        .executeTakeFirst()
+        .where('state', 'in', ['waiting', 'claimed'])
+        .execute()
     },
 
-    /** Hands the answer to the caller once and deletes it. */
-    take(taskId: string) {
-      return db.transaction().execute(async (tx) => {
-        const row = await tx
-          .selectFrom(tasks)
-          .select('answer')
-          .where('taskId', '=', taskId)
-          .where('state', '=', 'answered')
-          .executeTakeFirst()
-        if (!row?.answer) return null
-        await tx.updateTable(tasks).set(noText).where('taskId', '=', taskId).execute()
-        return row.answer
-      })
-    },
-
-    async cancel(taskId: string) {
+    /** Cancels an open task. Of an answered one only the text goes. */
+    async clear(taskId: string) {
       await db
         .updateTable(tasks)
         .set({ ...noText, state: 'cancelled', updatedMs: now() })
         .where('taskId', '=', taskId)
-        .where('state', 'in', ['waiting', 'claimed', 'answered'])
+        .where('state', 'in', ['waiting', 'claimed'])
         .execute()
-      changed()
+      await db.updateTable(tasks).set(noText).where('taskId', '=', taskId).execute()
     },
 
     async seen(caller: 'plugin' | 'thread') {
@@ -370,10 +393,11 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     },
 
     /** True when the latest evidence is an accepted answer, not a sign-out. */
-    async signInConfirmed() {
+    async signInConfirmed(provider: string) {
       const latest = await db
         .selectFrom(tasks)
         .select('state')
+        .where('provider', '=', provider)
         .where((e) => e.or([e('state', '=', 'answered'), e('errorCode', '=', 'signed_out')]))
         .orderBy('updatedMs', 'desc')
         .limit(1)

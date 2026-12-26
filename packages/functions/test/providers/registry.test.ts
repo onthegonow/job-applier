@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import { KyselyLeaseService, KyselyWorkflowService } from '@pikku/kysely'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
-import { sql } from 'kysely'
 import { z } from 'zod'
-import type { DB } from '#job-db/schema.gen.js'
 import {
   ProviderError,
   providerFor,
-  runTask,
+  runTask as runTaskWith,
   setProviderForTests,
 } from '../../src/providers/registry.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
+import { database } from './assistant-server.test.js'
 import { fakeProvider, type FakeReply } from './fake-provider.js'
+
+const db = await database()
+after(() => db.destroy())
+const runTask = (task: Parameters<typeof runTaskWith>[1]) => runTaskWith(db, task)
 
 const request = () => ({
   capability: 'text' as const,
@@ -34,11 +36,24 @@ function use(t: { after: (fn: () => void) => void }, script: FakeReply[]) {
 const rejected = { answer: '{"count":"private-earlier-answer"}' }
 
 void test('the chosen provider is Codex until a test replaces it', async (t) => {
-  assert.equal((await providerFor('text')).id, 'codex')
+  assert.equal((await providerFor(db, 'text')).id, 'codex')
   use(t, [])
-  assert.equal((await providerFor('text')).id, 'fake')
+  assert.equal((await providerFor(db, 'text')).id, 'fake')
   setProviderForTests(null)
-  assert.equal((await providerFor('text')).id, 'codex')
+  assert.equal((await providerFor(db, 'text')).id, 'codex')
+})
+
+void test('a task keeps the provider it started with, and an unknown one is refused', async () => {
+  assert.equal((await providerFor(db, 'text', 'claude')).id, 'claude')
+  await assert.rejects(providerFor(db, 'text', 'absent'), { code: 'unavailable' })
+})
+
+void test('one attempt does not wait for a provider that collects its tasks', async () => {
+  const taskId = 'needs-a-workflow'
+  await assert.rejects(runTaskWith(db, { ...request(), taskId }, 'claude'), {
+    code: 'unavailable',
+  })
+  assert.deepEqual(await taskQueue(db).waiting(), [])
 })
 
 void test('a valid answer is returned from one attempt with a new task ID', async (t) => {
@@ -86,16 +101,8 @@ void test('no other failure is attempted again', async (t) => {
 
 // The saved-workflow store the app uses, on the app's own migrations.
 async function workflowStore(t: { after: (fn: () => Promise<void>) => void }) {
-  const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
+  const db = await database()
   t.after(() => db.destroy())
-  const folder = new URL('../../../../db/sqlite/', import.meta.url)
-  for (const file of readdirSync(folder)
-    .filter((name) => name.endsWith('.sql'))
-    .sort()) {
-    const migration = readFileSync(new URL(file, folder), 'utf8').replace(/--.*$/gm, '')
-    for (const statement of migration.split(';').filter((part) => part.trim()))
-      await sql.raw(statement).execute(db)
-  }
   const kysely = db as unknown as ConstructorParameters<typeof KyselyLeaseService>[0]
   const store = new KyselyWorkflowService(kysely, { leaseService: new KyselyLeaseService(kysely) })
   await store.init()

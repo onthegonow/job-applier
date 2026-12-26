@@ -1,8 +1,12 @@
--- Text tasks that a desktop assistant collects. The prompt, schema and answer are cleared
--- when the caller has the answer, and when the task fails or is cancelled. Only a hash of
--- the claim token is kept.
+-- Text tasks and their answers. A desktop assistant claims the waiting ones; a provider that
+-- answers at once stores only the outcome. The prompt and schema are cleared with the answer,
+-- the answer once it is saved elsewhere, and all of them when the task fails or is cancelled.
+-- Only a hash of the claim token is kept.
 CREATE TABLE job_applier_assistant_tasks (
   task_id TEXT PRIMARY KEY NOT NULL,
+  provider TEXT NOT NULL,
+  -- The workflow run that waits for the answer. When the run is over, so is the task.
+  run_id TEXT,
   kind TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('waiting','claimed','answered','failed','cancelled')),
   prompt TEXT,
@@ -18,6 +22,8 @@ CREATE TABLE job_applier_assistant_tasks (
   announced_ms INTEGER,
   error_code TEXT,
   error_message TEXT,
+  error_effects TEXT CHECK (error_effects IN ('none','possible')),
+  resume_ms INTEGER,
   created_ms INTEGER NOT NULL,
   updated_ms INTEGER NOT NULL
 );

@@ -1,5 +1,5 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
-import { queueChange, queueVersion, taskQueue } from '../../providers/task-queue.js'
+import { taskQueue } from '../../providers/task-queue.js'
 import {
   ClaimTaskInput,
   ClaimTaskOutput,
@@ -66,25 +66,15 @@ export const releaseAssistantTask = pikkuSessionlessFunc({
   }),
 })
 
-// Another process can add a task without waking this one.
-const recheckMs = 2000
-
 export const waitForAssistantTasks = pikkuSessionlessFunc({
-  description: 'Hold the chosen thread’s waiter until there is work to announce or time runs out.',
+  description: 'Say how many tasks wait and are not announced yet. The plugin’s waiter asks again.',
   auth: false,
   input: WaitForTasksInput,
   output: WaitForTasksOutput,
-  func: async ({ kysely }, { repeat, waitMs }) => {
+  func: async ({ kysely }, { repeat }) => {
     const queue = taskQueue(kysely)
     await queue.seen('plugin')
     await queue.seen('thread')
-    const end = Date.now() + waitMs
-    for (;;) {
-      const since = queueVersion()
-      const waiting = await queue.announce(repeat)
-      const left = end - Date.now()
-      if (waiting || left <= 0) return { waiting }
-      await queueChange(since, Math.min(left, recheckMs))
-    }
+    return { waiting: await queue.announce(repeat) }
   },
 })

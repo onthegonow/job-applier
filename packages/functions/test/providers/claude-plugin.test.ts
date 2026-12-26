@@ -56,6 +56,7 @@ async function setup(t: TestContext) {
 }
 
 const task = (taskId: string) => ({
+  provider: 'claude',
   taskId,
   kind: 'text',
   prompt: 'synthetic private prompt',
