@@ -1,0 +1,26 @@
+// Loaded before every file of `bun run test:unit`. Each one gets its own empty folders, even when
+// the shell names real ones, so no test can read or change anybody's data.
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after } from 'node:test'
+
+const folder = mkdtempSync(join(tmpdir(), 'job-applier-unit-'))
+after(() => rmSync(folder, { recursive: true, force: true }))
+// Whatever a test leaves in the temporary folder goes with it.
+process.env.TMPDIR = folder
+for (const [name, value] of Object.entries({ JOB_APPLIER_ROOT: 'root', PIKKU_DATA_DIR: 'data' })) {
+  process.env[name] = join(folder, value)
+  mkdirSync(join(folder, value))
+}
+// Nothing here may start the assistant installed on this Mac. Tests bring their own stand-in.
+process.env.JOB_APPLIER_CODEX_BIN = join(folder, 'no-assistant')
+// Settings that would point a test at a live database or Sheet, or turn preview on.
+for (const name of [
+  'JOB_APPLIER_API',
+  'JOB_APPLIER_GOOGLE_ACCESS_TOKEN',
+  'JOB_APPLIER_PREVIEW',
+  'JOB_APPLIER_RUNTIME_DB',
+  'PIKKU_DATABASE_FILE',
+])
+  delete process.env[name]

@@ -70,8 +70,8 @@ async function setup(t: TestContext) {
 
 void test('an unclaimed task outlives its deadline, which counts from the claim', async (t) => {
   const { provider, client } = await setup(t)
-  const run = complete(provider, request({ deadlineMs: 1000 }))
-  await sleep(1500)
+  const run = complete(provider, request({ deadlineMs: 400 }))
+  await sleep(600)
   assert.deepEqual(await provider.check('synthetic-task'), { state: 'waiting' })
   const { taskId, claimToken } = await claimNext(client)
   await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })

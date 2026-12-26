@@ -18,6 +18,18 @@ async function setup(t: TestContext) {
   const server = await assistantServer()
   mkdirSync(join(server.root, 'local/lead'), { recursive: true })
   writeFileSync(join(server.root, 'local/lead/binding.json'), JSON.stringify({ thread }))
+  const quick = join(server.root, 'quick.mjs')
+  const paused = join(server.root, 'pauses.log')
+  writeFileSync(paused, '')
+  writeFileSync(
+    quick,
+    `import { appendFileSync } from 'node:fs'
+     const wait = setTimeout
+     globalThis.setTimeout = (run, ms) => {
+       appendFileSync(${JSON.stringify(paused)}, 'x')
+       return wait(run, ms / 10)
+     }`,
+  )
   const children: ReturnType<typeof spawn>[] = []
   t.after(async () => {
     children.forEach((child) => child.kill())
@@ -31,6 +43,8 @@ async function setup(t: TestContext) {
         PATH: process.env.PATH,
         CLAUDE_PLUGIN_ROOT: folder,
         CLAUDE_PLUGIN_OPTION_DATA_FOLDER: server.root,
+        // The waiter's own pauses pass ten times faster. Its clock and requests do not.
+        BUN_OPTIONS: '--preload ' + quick,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -52,7 +66,8 @@ async function setup(t: TestContext) {
   const listening = async (count = 1) => {
     while (waits() < count) await sleep(10)
   }
-  return { ...server, hook, waits, listening }
+  const pauses = () => readFileSync(paused, 'utf8').length
+  return { ...server, hook, waits, pauses, listening }
 }
 
 const task = (taskId: string) => ({
@@ -155,11 +170,13 @@ void test(
   'a stopped server is waited for quietly, without a busy loop',
   { timeout: 30_000 },
   async (t) => {
-    const { hook, queue, stop, start, waits } = await setup(t)
+    const { hook, queue, stop, start, waits, pauses } = await setup(t)
     await stop()
     const waiter = hook()
-    await sleep(1500)
+    // It asked, found nobody and paused, twice, without giving up or hurrying.
+    while (waiter.state.running && pauses() < 2) await sleep(10)
     assert.equal(waiter.state.running, true)
+    assert.ok(pauses() <= 3)
     await start()
     await queue.offer(task('one'))
     const { code, output } = await waiter.done
@@ -178,10 +195,10 @@ void test(
     cpSync(plugin, copy, { recursive: true })
     const file = join(copy, 'hooks/hooks.json')
     const timeout = hookOf('Stop').timeout
-    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '62'))
+    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '61'))
     const started = Date.now()
     assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })
-    assert.ok(Date.now() - started >= 1500)
+    assert.ok(Date.now() - started >= 750)
     await stop()
     assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })
   },

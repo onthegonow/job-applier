@@ -79,6 +79,7 @@ void test('work with another retry owner, or none, is never repeated by Pikku', 
     'sendOutreachMessage',
     'searchOutreachLeads',
     'scanApplicationMail',
+    'writeCatalogRows',
     'reconcileApplications',
   ]) {
     assert.ok(retriesOf(step).length > 0, step + ' is no longer called')

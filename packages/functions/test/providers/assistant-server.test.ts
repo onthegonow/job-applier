@@ -11,30 +11,17 @@ import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fetch as route } from '@pikku/core/http'
 import { setSingletonServices } from '@pikku/core/state'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
-import { sql } from 'kysely'
-import type { DB } from '#job-db/schema.gen.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
 import { assistantAccess } from '../../src/providers/task-access.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
+import { freshDatabase } from '../lib/fixtures/synthetic.js'
 
 export const plugin = fileURLToPath(
   new URL('../../../../integrations/claude-desktop/', import.meta.url),
 )
 
-const migrations = new URL('../../../../db/sqlite/', import.meta.url)
-
 /** A database with every migration of the app. */
-export async function database(filename = ':memory:') {
-  const db = createBunSqliteKysely<DB>({ filename })
-  for (const file of readdirSync(migrations).sort()) {
-    if (!file.endsWith('.sql')) continue
-    const migration = readFileSync(new URL(file, migrations), 'utf8').replace(/--.*$/gm, '')
-    for (const statement of migration.split(';').filter((part) => part.trim()))
-      await sql.raw(statement).execute(db)
-  }
-  return db
-}
+export const database = (filename?: string) => freshDatabase(filename)
 
 /** The app's own routes and middleware over a temporary folder and database. */
 export async function assistantServer() {

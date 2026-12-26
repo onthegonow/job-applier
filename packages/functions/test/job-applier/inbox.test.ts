@@ -1,9 +1,5 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
-import { sql } from 'kysely'
-import type { DB } from '#job-db/schema.gen.js'
 import {
   match,
   attribute,
@@ -48,21 +44,9 @@ void test('two roles, conflicting evidence, repeated contacts and uncertain matc
   assert.equal(match(social, [a], []).lead, a.contacts[0].id)
   assert.equal(MailScan.safeParse({ mailbox, complete: false, events: [] }).success, false)
 })
-async function setup() {
-  const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
-  for (const file of ['0023-inbox.sql', '0028-outreach.sql'])
-    for (const statement of readFileSync(
-      new URL('../../../../db/sqlite/' + file, import.meta.url),
-      'utf8',
-    )
-      .split(';')
-      .filter((p) => p.trim()))
-      await sql.raw(statement).execute(db)
-  return db
-}
+
 void test('overlap, interrupted scan, expired lease, multi-person digest, replay and independent sessions', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
+  const db = await appDatabase(t)
   const w = await begin(db, mailbox, false, now)
   assert.equal((await begin(db, mailbox, true, now)).id, '')
   assert.deepEqual((await attribute(db, { ...w, events: [] })).events, [])
@@ -86,8 +70,7 @@ void test('overlap, interrupted scan, expired lease, multi-person digest, replay
   assert.equal((await feed(db, { session: 'two' }, config)).events.length, 3)
 })
 void test('workflow notifications survive replay and omit private payloads', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
+  const db = await appDatabase(t)
   const runs = {
     listRuns: async () => [
       {
@@ -127,8 +110,7 @@ void test('a failed request is reported once, by its own outcome or as a failed 
     ['another', 'dispatchCodex · failed'],
     [undefined, 'dispatchCodex · failed'],
   ]) {
-    const db = await setup()
-    t.after(() => db.destroy())
+    const db = await appDatabase(t)
     if (recorded)
       await db
         .insertInto('jobApplierEvents')
@@ -167,8 +149,7 @@ void test('a failed outreach run is reported once, whether or not it could recor
     ['run', 'outreach-worker:run'],
     ['another', 'workflow:run:failed'],
   ]) {
-    const db = await setup()
-    t.after(() => db.destroy())
+    const db = await appDatabase(t)
     await db
       .insertInto('jobApplierEvents')
       .values({
@@ -186,25 +167,26 @@ void test('a failed outreach run is reported once, whether or not it could recor
   }
 })
 void test('an interview updates only the matched application and preserves its other fields', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
-  await sql
-    .raw(
-      'CREATE TABLE job_applier_applications (job_id TEXT PRIMARY KEY, data_json TEXT, version INTEGER)',
-    )
-    .execute(db)
-  await sql
-    .raw('CREATE TABLE job_applier_companies (company_id TEXT PRIMARY KEY, name TEXT)')
-    .execute(db)
-  await sql
-    .raw('CREATE TABLE job_applier_jobs (job_id TEXT PRIMARY KEY, company_id TEXT, title TEXT)')
-    .execute(db)
-  await sql.raw("INSERT INTO job_applier_companies VALUES ('example','Example')").execute(db)
-  await sql
-    .raw(
-      "INSERT INTO job_applier_jobs VALUES ('88888888888','example','Head of Product'),('99999999999','example','Senior PM')",
-    )
-    .execute(db)
+  const db = await appDatabase(t)
+  await db
+    .insertInto('jobApplierCompanies')
+    .values({ companyId: 'example', name: 'Example' })
+    .execute()
+  for (const [jobId, title] of [
+    ['88888888888', 'Head of Product'],
+    ['99999999999', 'Senior PM'],
+  ])
+    await db
+      .insertInto('jobApplierJobs')
+      .values({
+        jobId,
+        companyId: 'example',
+        title,
+        listingUrl: `https://linkedin.com/jobs/view/${jobId}/`,
+        source: 'LinkedIn',
+        location: 'Berlin',
+      })
+      .execute()
   const state = {
     completed: [],
     status: 'Applied',
@@ -235,13 +217,7 @@ void test('an interview updates only the matched application and preserves its o
 })
 
 void test('an application with no applied date is moved and stays unsubmitted', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
-  await sql
-    .raw(
-      'CREATE TABLE job_applier_applications (job_id TEXT PRIMARY KEY, data_json TEXT, version INTEGER)',
-    )
-    .execute(db)
+  const db = await appDatabase(t)
   const state = {
     completed: [],
     status: 'New',
@@ -269,8 +245,7 @@ void test('an application with no applied date is moved and stays unsubmitted', 
 })
 
 void test('scheduled scans respect the eight-hour default and custom intervals, manual scans bypass the delay', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
+  const db = await appDatabase(t)
   const hour = 3600000
   const first = await begin(db, mailbox, false, now)
   await commitMail(db, { ...first, events: [] })
@@ -286,8 +261,7 @@ void test('scheduled scans respect the eight-hour default and custom intervals, 
 })
 
 void test('persisted LinkedIn replies survive missed publication without exposing the message or repeating on replay', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
+  const db = await appDatabase(t)
   const lead = {
     name: 'Alex',
     id: 'https://www.linkedin.com/in/alex',
@@ -311,6 +285,7 @@ void test('persisted LinkedIn replies survive missed publication without exposin
 })
 
 import { collectMail } from '../../src/job-applier/mail-agent.js'
+import { appDatabase } from '../lib/fixtures/synthetic.js'
 
 void test('pin the selected Gmail link for profile and every page, deduplicate results and reject wrong profiles before search', async () => {
   const w = { mailbox, start: now - 60000, end: now, id: 'a' }
@@ -343,8 +318,7 @@ void test('pin the selected Gmail link for profile and every page, deduplicate r
   )
 })
 void test('second timeout emits one failure and stops, no response fails, empty successful retry advances cursor', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
+  const db = await appDatabase(t)
   let calls = 0
   const scan = async () => {
     calls++
@@ -374,8 +348,7 @@ void test('second timeout emits one failure and stops, no response fails, empty 
 })
 
 void test('Gmail outages retry once, fail visibly and preserve the successful checkpoint', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
+  const db = await appDatabase(t)
   const first = await begin(db, mailbox, true)
   await commitMail(db, { ...first, events: [] })
   for (const reason of ['connector', 'response', 'mailbox', 'unavailable']) {
@@ -394,8 +367,7 @@ void test('Gmail outages retry once, fail visibly and preserve the successful ch
   }
 })
 void test('a scan stopped by a tool use is not retried', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
+  const db = await appDatabase(t)
   const w = await begin(db, mailbox, true)
   let calls = 0
   const result = await runInboxWorker(db, { ...w, events: [] }, async () => {
@@ -412,8 +384,7 @@ void test('a scan stopped by a tool use is not retried', async (t) => {
   )
 })
 void test('a disappeared worker produces one timeout even after repeated scheduler ticks and cannot commit late', async (t) => {
-  const db = await setup()
-  t.after(() => db.destroy())
+  const db = await appDatabase(t)
   const w = await begin(db, mailbox, true)
   await expireInboxWorker(db, mailbox, w.end + 900000)
   await expireInboxWorker(db, mailbox, w.end + 900001)
