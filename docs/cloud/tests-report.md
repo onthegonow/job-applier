@@ -161,7 +161,7 @@ The new suite has not been run on a Mac.
 `feat/apply-app` had no newer commits when this was written. I tried merging both other cloud branches in a scratch copy:
 
 - **Learning** (`claude/affectionate-turing-40k15z`): no conflicts. Add `'suggestRules: Wait for the rules': '30s for 12h'` to `timing.test.ts`. Its own tests pass. One takes about 30 s, so the merged suite takes 37 s.
-- **Updates** (`claude/awesome-turing-l6xry8`): conflicts in `apps/app/messages/en.json`, also without this branch. It started from an older commit, so its pause and bug report tests expect a step called `runCodexTurn` that the base has replaced, and the release check in the preview guard calls the removed `latestRelease()`. The same tests fail when it is merged with the base alone.
+- **Updates** (`claude/awesome-turing-l6xry8`): conflicts in `apps/app/messages/en.json`, also without this branch. It started from an older commit, so its pause and bug report tests expect a step called `runCodexTurn` that the base has replaced, and the preview test still calls `latestRelease()`, which that branch removed. The same tests fail when it is merged with the base alone.
 
 For later merges:
 
@@ -178,7 +178,7 @@ For later merges:
 | `bun run format:check` | Pass |
 | `pikku i18n list` | Pass, nothing missing |
 | `tsc` and `lint` in `apps/app` | Pass |
-| `pikku validate` | Fails with 21 errors. The base fails too, with 29. Some of the 21 come from test helpers that import from `@pikku/core`, where I found no `#pikku` export to use instead |
+| `pikku validate` | **Fails with 21 errors.** The base fails too, with about 18. The extra ones come from the new test helpers, which import from `@pikku/core` where I found no `#pikku` export to use instead |
 
 ## Time and tests per file
 
