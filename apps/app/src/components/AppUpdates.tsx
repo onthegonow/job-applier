@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Download } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { Download } from 'lucide-react'
+import { useContext, useEffect, useState } from 'react'
 import { Button } from '@project/blocks/ui/button'
 import {
   Sheet,
@@ -12,10 +12,11 @@ import {
   SheetTrigger,
 } from '@project/blocks/ui/sheet'
 import { m } from '@/i18n/messages'
-import { desktop } from '@/lib/desktop'
+import { desktop, PendingSaveContext } from '@/lib/desktop'
+import { inMacApp, reportUnsaved, useAppUpdate } from '@/lib/updates'
+import { UpdatePanel } from './UpdatePanel'
 
 const day = 86_400_000
-const releases = 'https://github.com/onthegonow/opportunity-scout/releases'
 const deferred = 'job-applier:defer-update'
 
 function readDeferral() {
@@ -27,17 +28,25 @@ function readDeferral() {
 }
 
 export function AppUpdates() {
-  const update = useQuery({
+  // A browser tab cannot ask the Mac app, so it shows what the app told the server.
+  const heard = useQuery({
     queryKey: ['app-updates'],
     queryFn: () => desktop.post('/editor/updates', {}),
     networkMode: 'always',
-    staleTime: day,
-    refetchInterval: day,
+    refetchInterval: 60_000,
     retry: false,
   })
+  const { update, ask } = useAppUpdate()
+  const unsaved = useContext(PendingSaveContext)
+  useEffect(() => {
+    reportUnsaved(unsaved)
+    return () => reportUnsaved(false)
+  }, [unsaved])
   const [later, setLater] = useState(readDeferral)
   const [hidden, until] = later.split(':')
-  const { installed, latest, available } = update.data ?? {}
+  const installed = update?.installed ?? heard.data?.installed
+  const latest = update ? update.latest : heard.data?.latest
+  const available = update ? latest !== null : heard.data?.available
   useEffect(() => {
     if (!until) return
     const delay = Math.min(day, Math.max(0, Number(until) - Date.now()))
@@ -75,48 +84,24 @@ export function AppUpdates() {
           </SheetDescription>
         </SheetHeader>
         <div className="space-y-4 px-4 pb-4 text-sm">
-          <p role="status">
-            {update.isFetching
-              ? m.update__checking()
-              : update.isError || !latest
-                ? m.update__offline()
-                : available
-                  ? m.update__new({ version: latest })
-                  : m.update__current()}
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button asChild size="sm">
-              <a
-                href={available && latest ? `${releases}/tag/v${latest}` : releases}
-                target="_blank"
-                rel="noreferrer"
-              >
-                {m.update__open()}
-                <ArrowUpRight aria-hidden />
-              </a>
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={update.isFetching}
-              onClick={() => void update.refetch()}
-            >
-              {m.update__check()}
-            </Button>
-            {show && (
-              <SheetClose asChild>
-                <Button variant="ghost" size="sm" onClick={defer}>
-                  {m.update__later()}
-                </Button>
-              </SheetClose>
-            )}
-          </div>
-          <h3 className="font-semibold">{m.update__manual()}</h3>
-          <ol className="list-decimal space-y-3 ps-5 leading-6">
-            <li>{m.update__download()}</li>
-            <li>{m.update__backup()}</li>
-            <li>{m.update__install()}</li>
-          </ol>
+          {update ? (
+            <UpdatePanel update={update} ask={ask} unsaved={unsaved} />
+          ) : (
+            !inMacApp() && (
+              <p role="status">
+                {available && latest
+                  ? m.update__elsewhere({ version: latest })
+                  : m.update__app_only()}
+              </p>
+            )
+          )}
+          {show && (
+            <SheetClose asChild>
+              <Button variant="ghost" size="sm" onClick={defer}>
+                {m.update__later()}
+              </Button>
+            </SheetClose>
+          )}
         </div>
       </SheetContent>
     </Sheet>

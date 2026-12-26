@@ -7,6 +7,7 @@
     "tauri": "tauri",
     "dev": "vite dev --port 7104",
     "build": "vite build",
+    "build:recovery": "vite build --config vite.recovery.config.ts",
     "preview": "vite preview --port 7104",
     "lint": "oxlint && bun test test/controls.test.mjs",
     "i18n:compile": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide",

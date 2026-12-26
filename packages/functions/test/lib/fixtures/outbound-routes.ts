@@ -59,7 +59,6 @@ const routes: Record<string, () => unknown> = {
   assistantTurn: () => codexTurn({ root, instruction: 'synthetic', data: {} }),
   assistantArchive: () => storage.archiveCodexThread(root, thread),
   browserFocus: () => storage.focusApplicationTab('https://example.com/form'),
-  releaseCheck: () => storage.latestRelease(),
   sheetsRead: () => sheets.read('A1:B2'),
   sheetsWrite: () => sheets.write([{ range: 'A1', values: [['x']] }]),
   requirementsModel: () =>

@@ -4,16 +4,27 @@
   "identifier": "tech.benpollack.job-applier",
   "mainBinaryName": "job-applier",
   "build": {
-    "devUrl": null
+    "devUrl": null,
+    "frontendDist": "recovery",
+    "beforeBuildCommand": "bun run build:recovery"
   },
   "app": {
     "security": {
-      "capabilities": ["window"]
+      "capabilities": ["window", "update"]
     }
   },
   "bundle": {
     "resources": {
       "../../../db/sqlite/": "db/sqlite/"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY",
+      "endpoints": [
+        "https://updates.benpollack.tech/v1/updates/{{target}}/{{arch}}/{{current_version}}"
+      ],
+      "requireSignedVersion": true
     }
   }
 }

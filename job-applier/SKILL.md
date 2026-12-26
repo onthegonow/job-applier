@@ -60,3 +60,7 @@ Capture the visible employer form before changing answers. In the bound computer
 Store the returned JSON from the Forms interface or pipe it to `bun run job-applier capture-form ID` to save locally. Each form ID maps to a redacted URL and a private, inert local HTML file. Repeated captures update the question associations without adding duplicate rows or files.
 
 Treat suggested answers as evidence for review. Save and explicitly approve an exact answer revision before reusing it. Job-specific answers stay scoped to the job and require review in the live form. Keep sensitive and credential values out of the tracker. Use only currently approved global professional facts when drawing on Forms evidence for a résumé or letter, and check those facts against the source before writing a claim.
+
+## Report a problem with Job Applier
+
+When a Job Applier step keeps failing, follow [report-bug](report-bug/SKILL.md). It sends nothing before the person has read the exact text and said yes.

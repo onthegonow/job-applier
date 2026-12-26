@@ -449,6 +449,17 @@ void test('Work named by a run that has ended is never sent by the next one', as
   assert.deepEqual((await chooseMessages(db, 'next', runs('next'))).messages, [])
   assert.deepEqual(await states(db), { [jobA]: ['uncertain'], [jobB]: ['blocked'] })
 })
+void test('A run held by Pause keeps its browser and its messages', async (t) => {
+  const { db } = await store(t, { [jobA]: { account, leads: [saved('queued')] } })
+  const held = { getRun: async () => ({ status: 'suspended' }) as never }
+  assert.equal(await reserveBrowser(db, 'held', held), true)
+  assert.equal(await reserveBrowser(db, 'next', held), false)
+  const { messages } = await chooseMessages(db, 'held', held)
+  assert.equal(messages.length, 1)
+  await db.updateTable('jobApplierOutreachState').set({ browserRun: 'next' }).execute()
+  assert.deepEqual((await chooseMessages(db, 'next', held)).messages, [])
+  assert.deepEqual(await states(db), { [jobA]: ['queued'] })
+})
 void test('An application that was closed or never submitted blocks its approved message', async (t) => {
   const { db, raw, services } = await store(t, { [jobA]: { account, leads: [saved('queued')] } })
   raw.exec(

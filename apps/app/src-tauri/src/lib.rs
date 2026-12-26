@@ -5,7 +5,7 @@
 // The webview points at the sidecar's own HTTP origin rather than at
 // `tauri://localhost`, so cookies are first-party and there is no CORS. The
 // sidecar is the application; this shell only supervises it: `server` runs it,
-// `window` shows it and `menu` is the menu-bar icon.
+// `window` shows it, `menu` is the menu-bar icon and `update` replaces the app.
 
 // A sidecar shell is a desktop program by construction, and saying so here is
 // the difference between an answer and a linker error: `bun build --compile`
@@ -16,13 +16,18 @@ compile_error!(
     "This app runs a bundled pikku server as a sidecar, which iOS and Android do not permit. Drop native.bundleServer from the frontend's config to bundle only the UI, or set native.url to open a deployed server."
 );
 
+#[cfg(debug_assertions)]
+mod drive;
+mod host;
+mod invite;
+mod location;
 mod menu;
 mod pikku;
+mod prepare;
 mod server;
 mod settings;
+mod update;
 mod window;
-
-use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager, RunEvent};
 use tauri_plugin_shell::process::Command;
@@ -47,35 +52,44 @@ pub fn run() {
         window::show(app);
     }));
 
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut app = pikku::plugins(builder)
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![
+            update::update_state,
+            update::update_check,
+            update::update_install,
+            update::update_invite,
+            update::update_unsaved,
+            update::update_by_hand,
+            update::server_retry,
+        ])
         .setup(|app| {
-            app.manage(window::Shell {
-                page: Mutex::new(window::Page::Starting),
-                child: Mutex::new(None),
-            });
+            app.manage(window::Shell::default());
+            app.manage(update::Updates::default());
             menu::add(app)?;
             server::start(app.handle().clone());
+            update::watch(app.handle().clone());
+            #[cfg(debug_assertions)]
+            drive::listen(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while running the app");
+    #[cfg(target_os = "macos")]
     if no_window() {
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     }
     app.run(|app, event| match event {
-            // Closing the window leaves the menu-bar icon and the server. A
-            // message about a failed start has nothing worth keeping open.
+            // Closing the window leaves the menu-bar icon and the server.
             RunEvent::ExitRequested {
                 code: None, api, ..
             } => {
-                let failed = matches!(
-                    *app.state::<window::Shell>().page.lock().unwrap(),
-                    window::Page::Failed(_)
-                );
-                if !failed {
+                if !window::closing_quits(app) {
                     api.prevent_exit();
                 }
             }
+            #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => window::show(app),
             RunEvent::Exit => server::stop(app),
             _ => {}

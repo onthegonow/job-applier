@@ -224,36 +224,6 @@ export function selectRegion(job: JobRecord, explicit?: Region): Region {
 export const pathExists = existsSync
 export const realPath = realpathSync
 export const readPrivate = (path: string): Buffer => readFileSync(path)
-// No shell, input from the client, or GitHub credentials in the browser.
-export async function latestRelease() {
-  const { HOME, PATH, XDG_CONFIG_HOME, GH_CONFIG_DIR, GH_TOKEN, GITHUB_TOKEN } = process.env
-  const { stdout } = await promisify(execFile)(
-    'gh',
-    [
-      'api',
-      '--hostname',
-      'github.com',
-      'repos/onthegonow/opportunity-scout/releases/latest',
-      '--jq',
-      '{tag_name, draft, prerelease}',
-    ],
-    {
-      timeout: 5000,
-      maxBuffer: 4096,
-      env: {
-        HOME,
-        PATH,
-        XDG_CONFIG_HOME,
-        GH_CONFIG_DIR,
-        GH_TOKEN,
-        GITHUB_TOKEN,
-        GH_PROMPT_DISABLED: '1',
-        GH_NO_UPDATE_NOTIFIER: '1',
-      },
-    },
-  )
-  return JSON.parse(stdout)
-}
 
 export const chromiumOverride = () => process.env.PRINT_CHROMIUM
 // Set only for the renderer a preview starts. Pages are always printed offline;

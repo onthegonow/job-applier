@@ -229,6 +229,7 @@ function QuestionCatalog() {
 function CatalogQuestion({ row }: { row: QuestionRow }) {
   const [editing, setEditing] = useState(false)
   const [value, setValue] = useState(row.question)
+  usePendingEdit(editing && value !== row.question)
   const client = useQueryClient()
   const save = useMutation({
     mutationFn: (text: string) =>

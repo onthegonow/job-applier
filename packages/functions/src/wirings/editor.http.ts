@@ -68,14 +68,6 @@ wireHTTP({
   auth: false,
   middleware: [localOperator],
 })
-import { getAppUpdates } from '../functions/editor/updates.function.js'
-wireHTTP({
-  method: 'post',
-  route: '/editor/updates',
-  func: getAppUpdates,
-  auth: false,
-  middleware: [localOperator],
-})
 import { documentAnnotations } from '../functions/editor/annotations.function.js'
 wireHTTP({
   method: 'post',

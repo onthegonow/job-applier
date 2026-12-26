@@ -4,6 +4,8 @@
 
 /* Workspace packages are symlinked into node_modules, which Tailwind does not scan. */
 @source '../../../../packages/blocks/src';
+/* The Mac app's own page is built from another folder (`vite.recovery.config.ts`). */
+@source '..';
 
 @layer base {
   * {
