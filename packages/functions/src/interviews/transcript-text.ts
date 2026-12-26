@@ -38,6 +38,8 @@ type Line = {
   text: string
   alone: boolean
   colon: boolean
+  /** Starts "something:", whether or not the something reads as a name. */
+  label: boolean
   /** The time follows the name, as in "Alex Example  00:01:02". */
   signed: boolean
 }
@@ -52,14 +54,15 @@ function readLine(raw: string): Line {
   }
   const label = labelled.exec(rest)
   let name = (label ? label[1] : rest).trim()
-  const trail = trailingTime.exec(name)
+  // The pattern backtracks over spaces, so it only sees something as short as a name line.
+  const trail = name.length <= 100 ? trailingTime.exec(name) : null
   if (trail) name = trail[1].trim()
   if (name.length <= 60 && nameLike.test(name)) {
     if (trail) at = seconds(trail[2] ?? trail[3] ?? trail[4])
     const text = label ? (label[2] ?? '').trim() : ''
-    return { raw, at, name, text, alone: !text, colon: !!label, signed: !!trail }
+    return { raw, at, name, text, alone: !text, colon: !!label, label: !!label, signed: !!trail }
   }
-  return { raw, at, text: rest, alone: false, colon: false, signed: false }
+  return { raw, at, text: rest, alone: false, colon: false, label: !!label, signed: false }
 }
 
 /** Keeps a label as a speaker only when the file shows it is one. */
@@ -94,7 +97,9 @@ function plainTurns(text: string): Turn[] {
     else {
       // Not a speaker after all, so the whole line is what was said.
       const said = line.name ? line.raw.trim().replace(leadingTime, '$4') : line.text
-      if (current && line.at === null && (!current.text || (current.speaker && !gap)))
+      // An unknown label may be somebody else, so it never continues the person before it.
+      const other = line.label && current?.speaker
+      if (current && !other && line.at === null && (!current.text || (current.speaker && !gap)))
         current.text = current.text ? current.text + ' ' + said : said
       else turns.push({ speaker: null, at: line.at, text: said, raw: line.raw.trim() })
     }
@@ -140,9 +145,22 @@ function cueTurns(text: string): Turn[] {
       if (!identifier && !(i < first && /^WEBVTT\b/.test(line))) say(line)
     })
   }
+  const voiced = (line: string) => /^\s*<v(?:\.[^\s>]*)?\s+([^\s>][^>]*)>/.exec(line)?.[1].trim()
+  // The same evidence as in plain text decides a label. A voice tag is evidence by itself,
+  // and the cue's own time is not: every line in a subtitle file has one.
+  const isSpeaker = speakers(
+    cues.flatMap((cue) =>
+      cue.lines.map((raw): Line => {
+        const voice = voiced(raw)
+        const line = readLine(unmarked(raw))
+        return voice ? { ...line, name: voice, alone: false, colon: true } : line
+      }),
+    ),
+  )
   const turns: Turn[] = []
   for (const cue of cues) {
     let speaker: string | null = null
+    let tagged = false
     let said: string[] = []
     const end = () => {
       const text = said.join(' ')
@@ -155,14 +173,19 @@ function cueTurns(text: string): Turn[] {
       else turns.push({ speaker, at: cue.at, text })
     }
     for (const line of cue.lines) {
-      const voice = /^\s*<v(?:\.[^\s>]*)?\s+([^>]+)>/.exec(line)
+      const voice = voiced(line)
       let words = unmarked(line)
       const label = voice ? null : labelled.exec(words)
-      const name = voice?.[1].trim() ?? (label && nameLike.test(label[1]) ? label[1] : undefined)
+      const read = label ? readLine(words) : null
+      const name = voice ?? (read?.colon && isSpeaker(read) ? read.name : undefined)
       if (name) {
         end()
         speaker = name
+        tagged = !!voice
         if (label) words = label[2] ?? ''
+      } else if (label && speaker && !tagged) {
+        end()
+        speaker = null
       }
       if (words) said.push(words)
     }
@@ -171,13 +194,48 @@ function cueTurns(text: string): Turn[] {
   return turns
 }
 
-/** Joins neighbours until the transcript fits, writing labels into the text if speakers differ. */
+/** Joins neighbouring groups that may be joined, only as far as the limit needs. */
+function join(groups: Turn[][], allowed: (first: Turn[], next: Turn[]) => boolean): Turn[][] {
+  let before: number
+  do {
+    before = groups.length
+    let need = groups.length - MAX_SEGMENTS
+    const joined: Turn[][] = []
+    for (let i = 0; i < groups.length; i++) {
+      const next = groups[i + 1]
+      if (need > 0 && next && allowed(groups[i], next)) {
+        joined.push([...groups[i], ...next])
+        i++
+        need--
+      } else joined.push(groups[i])
+    }
+    groups = joined
+  } while (groups.length < before && groups.length > MAX_SEGMENTS)
+  return groups
+}
+
+const oneSpeaker = (turns: Turn[]) => turns.every((turn) => turn.speaker === turns[0].speaker)
+
+/**
+ * Makes the transcript fit. Each person is joined with themselves first. Only then are
+ * different people joined, with labels in the text, and words nobody is named for never
+ * follow a label.
+ */
 function fit(turns: Turn[]): Turn[] {
   if (turns.length <= MAX_SEGMENTS) return turns
-  const size = Math.ceil(turns.length / MAX_SEGMENTS)
-  return Array.from({ length: Math.ceil(turns.length / size) }, (_, i) => {
-    const group = turns.slice(i * size, (i + 1) * size)
-    const same = group.every((turn) => turn.speaker === group[0].speaker)
+  let groups = join(
+    turns.map((turn) => [turn]),
+    (first, next) => oneSpeaker([...first, ...next]),
+  )
+  groups = join(
+    groups,
+    (first, next) =>
+      next.every((turn) => turn.speaker) || [...first, ...next].every((turn) => !turn.speaker),
+  )
+  if (groups.length > MAX_SEGMENTS)
+    throw new BadRequestError('The transcript has too many short lines. Split the file.')
+  return groups.map((group) => {
+    const same = oneSpeaker(group)
     return {
       speaker: same ? group[0].speaker : null,
       at: group[0].at,

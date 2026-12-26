@@ -9,15 +9,16 @@ import { markInterviewComplete } from './interview-status.js'
 import { parseTranscriptText } from './transcript-text.js'
 
 const bucket = 'files'
-const uploaded = /^interviews\/[0-9a-f-]{36}-[A-Za-z0-9._-]{1,80}$/
+const uploaded = /^interviews\/[0-9a-f-]{36}\.(?:txt|md|vtt|srt)$/
 
 const stored = async (content: ContentService, key: string) =>
   (await content.listFilesByPrefix(bucket, key)).includes(key)
 
 export async function transcriptUpload(content: ContentService, name: string, contentType: string) {
-  if (!/\.(?:txt|md|vtt|srt)$/i.test(name))
-    throw new BadRequestError('Choose a .txt, .md, .vtt or .srt file.')
-  const fileKey = `interviews/${randomUUID()}-${name.replace(/[^A-Za-z0-9._-]/g, '_').slice(-80)}`
+  const extension = /\.(?:txt|md|vtt|srt)$/i.exec(name)?.[0].toLowerCase()
+  if (!extension) throw new BadRequestError('Choose a .txt, .md, .vtt or .srt file.')
+  // Storage logs its keys, and a file name can name a person or a meeting.
+  const fileKey = `interviews/${randomUUID()}${extension}`
   return content.getUploadURL({ bucket, fileKey, contentType })
 }
 
@@ -133,7 +134,7 @@ export async function mapInterview(
     // An imported file carries no times. Its transcript exists, so the call is over.
     const time = interview.endedAt ?? interview.startedAt
     const at = time ? Date.parse(time) : interview.createdAt
-    if (at <= Date.now()) await markInterviewComplete(tx, jobId, at)
+    if (at <= Date.now()) await markInterviewComplete(tx, jobId, at, !!time)
   })
 }
 

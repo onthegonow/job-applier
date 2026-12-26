@@ -161,3 +161,80 @@ void test('words that only look like structure are kept', () => {
     '1\n00:00:01,000 --> 00:00:02,000\nFirst.\n\nNOTE that it shipped.\n\nYes.\n00:00:03,000 --> 00:00:04,000\nDone.'
   assert.equal(spoken('a.srt', srt).join(' '), 'First. NOTE that it shipped. Yes. Done.')
 })
+
+void test('a capitalised word before a colon in a subtitle is not a speaker without evidence', () => {
+  const vtt = [
+    'WEBVTT',
+    '',
+    '00:01.000 --> 00:02.000',
+    'we had a slow start',
+    '',
+    '00:03.000 --> 00:04.000',
+    'Note: nobody complained',
+    '',
+    '00:05.000 --> 00:06.000',
+    'So: we shipped',
+  ].join('\n')
+  const t = parseTranscriptText('n.vtt', vtt)
+  assert.deepEqual(t.attendees, [])
+  assert.equal(
+    t.segments.map((s) => s.text).join(' '),
+    'we had a slow start Note: nobody complained So: we shipped',
+  )
+})
+
+void test('an unconfirmed label is never given to the person before it', () => {
+  for (const line of [
+    'Jordan: Have you run pricing?',
+    'Jane Doe, Acme: Have you run pricing?',
+    'jane: Have you run pricing?',
+    '李雷: Have you run pricing?',
+  ]) {
+    const text = `recording starts\n\nAlex: hello\nSam: hi\nAlex: go on\nSam: sure\n${line}`
+    assert.deepEqual(rows('j.txt', text).slice(4), [
+      ['Sam', null, 'sure'],
+      [null, null, line],
+    ])
+  }
+})
+
+const quickly = (name: string, text: string) => {
+  const start = performance.now()
+  parseTranscriptText(name, text)
+  assert.ok(performance.now() - start < 500, `${name} took too long`)
+}
+
+void test('long runs of spaces do not stall the parser', () => {
+  const spaces = ' '.repeat(40_000)
+  quickly('plain.txt', `a${spaces}b`)
+  quickly('voice.vtt', `WEBVTT\n\n00:01.000 --> 00:02.000\n<v${spaces}b`)
+})
+
+void test('a very long call keeps its speakers by joining each person with themselves', () => {
+  const lines = Array.from(
+    { length: 9000 },
+    (_, i) => `${(i + 1) % 4 < 2 ? 'Alex' : 'Sam'}: word${i}`,
+  )
+  const t = Transcript.parse(parseTranscriptText('long.txt', lines.join('\n')))
+  assert.equal(t.segments.length, 5000)
+  assert.ok(t.segments.every((s) => s.speaker === 'Alex' || s.speaker === 'Sam'))
+})
+
+void test('joining never puts unattributed words after a name', () => {
+  const lines = Array.from({ length: 7500 }, (_, i) => {
+    const at = new Date(i * 1000).toISOString().slice(11, 19)
+    return `[${at}] ${['Alex: ', 'Sam: ', ''][i % 3]}w${i}${i % 3 === 2 ? 'unknown' : ''}`
+  })
+  const t = Transcript.parse(parseTranscriptText('gaps.txt', lines.join('\n')))
+  for (const { speaker, text } of t.segments) {
+    if (speaker) assert.doesNotMatch(text, /unknown/)
+    else assert.doesNotMatch(text, /(Alex|Sam):.*unknown/)
+  }
+  assert.equal(
+    t.segments
+      .map((s) => s.text)
+      .join(' ')
+      .match(/\bw\d+/g)!.length,
+    7500,
+  )
+})

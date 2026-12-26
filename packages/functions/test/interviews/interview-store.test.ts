@@ -178,6 +178,7 @@ void test('the status only moves when the existing rule allows it', async (t) =>
       '2026-12-01T10:00:00Z',
       'Interview Scheduled',
     ],
+    ['Interview Scheduled', 1000, null, 'Interview Scheduled'],
     ['Applied', undefined, '2999-01-01T00:00:00Z', 'Applied'],
   ]
   for (const [status, statusSetAt, endedAt, expected] of cases) {
@@ -187,6 +188,12 @@ void test('the status only moves when the existing rule allows it', async (t) =>
     await mapInterview(db, { interviewId: id, jobId: '42', round: '' })
     assert.equal((await state(db)).status, expected, `${status} ${statusSetAt} ${endedAt}`)
   }
+})
+
+void test('the storage key holds nothing from the file name', async (t) => {
+  const { content } = await setup(t)
+  const { fileKey } = await transcriptUpload(content, 'Alex Example offer.VTT', 'text/vtt')
+  assert.match(fileKey, /^interviews\/[0-9a-f-]{36}\.vtt$/)
 })
 
 void test('mapping to a missing role or interview changes nothing', async (t) => {
