@@ -22,34 +22,24 @@ export const dispatchCodex = pikkuWorkflowFunc({
       }
       // A crash skips this catch: Pikku ends the run, and the request's next run settles the turn.
       try {
-        if (claim.result.review) {
-          const review = await workflow.do('Choose the assistant', 'chooseReviewAssistant', turn, {
-            retries: 2,
-            retryDelay: '2s',
-          })
-          await workflow.do('Start the review', 'startAssistantReview', review, { retries: 0 })
-          await workflow.waitFor('Wait for the review', {
-            check: 'checkAssistantReview',
-            input: review,
-            until: (r) => r.done,
-            every: '15s',
-            timeout: '12h',
-          })
-          await workflow.do('Save the review', 'saveAssistantReview', review, {
-            retries: 2,
-            retryDelay: '2s',
-          })
-        } else {
-          const receipt = await workflow.do('Ask the assistant', 'askAssistantOnce', turn, {
-            retries: 0,
-          })
-          await workflow.do(
-            'Save the checked result',
-            'saveAssistantResult',
-            { ...turn, receipt },
-            { retries: 2, retryDelay: '2s' },
-          )
-        }
+        const assigned = await workflow.do('Choose the assistant', 'chooseTurnAssistant', turn, {
+          retries: 2,
+          retryDelay: '2s',
+        })
+        const started = await workflow.do('Ask the assistant', 'startAssistantTurn', assigned, {
+          retries: 0,
+        })
+        await workflow.waitFor('Wait for the answer', {
+          check: 'checkAssistantTurn',
+          input: started,
+          until: (r) => r.done,
+          every: '15s',
+          timeout: '12h',
+        })
+        await workflow.do('Save the checked result', 'saveAssistantTurn', started, {
+          retries: 2,
+          retryDelay: '2s',
+        })
       } catch (e) {
         await workflow.do(
           'Settle the failed turn',

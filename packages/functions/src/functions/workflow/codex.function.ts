@@ -1,29 +1,24 @@
-import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import {
+  AssignedTurn,
   CodexStatus,
-  ReviewProgress,
-  ReviewTurn,
+  StartedTurn,
   TurnClaim,
   TurnFailure,
-  TurnReceipt,
+  TurnProgress,
   TurnRequest,
-  TurnResult,
   TurnState,
   TurnTicket,
 } from '../../job-applier/codex.schemas.js'
 import { nextRun } from '../../lib/start-once.js'
 import {
-  askAssistant,
-  dropReview,
+  dropTask,
+  requestProvider,
   resultSaved,
-  reviewDone,
-  reviewProvider,
-  saveReview,
-  saveTurnResult,
-  startReview,
+  saveTurn,
+  startTurn,
+  turnDone,
 } from '../../job-applier/codex-actions.js'
-import { automationRefusal } from '../../providers/settings.js'
 import {
   claim,
   lookup,
@@ -67,54 +62,34 @@ export const claimAssistantTurn = pikkuSessionlessFunc({
   func: async ({ kysely, workflowService }, ticket, { workflowStep }) => {
     const { runId } = workflowStep!
     const saved = await resultSaved(kysely, ticket)
-    const turn = await claim(kysely, workflowService!, ticket, runId, saved)
-    return { ...turn, review: (await lookup(kysely, ticket))?.kind === 'review' }
+    return claim(kysely, workflowService!, ticket, runId, saved)
   },
 })
-export const chooseReviewAssistant = pikkuSessionlessFunc({
-  description: 'Record which assistant has this review. It stays there to the end.',
+export const chooseTurnAssistant = pikkuSessionlessFunc({
+  description: 'Record which assistant has this request. It stays there to the end.',
   input: TurnTicket,
-  output: ReviewTurn,
-  func: async ({ kysely }, turn) => ({ ...turn, provider: await reviewProvider(kysely, turn) }),
+  output: AssignedTurn,
+  func: async ({ kysely }, turn) => ({ ...turn, provider: await requestProvider(kysely, turn) }),
 })
-export const startAssistantReview = pikkuSessionlessFunc({
-  description: 'Give a document review to its assistant as one text task.',
-  input: ReviewTurn,
-  output: ReviewTurn,
-  func: async ({ kysely }, turn, { workflowStep }) => {
-    await startReview(kysely, turn, workflowStep!.runId)
-    return turn
-  },
+export const startAssistantTurn = pikkuSessionlessFunc({
+  description: 'Give a request to its assistant as one task. Form entry is never begun twice.',
+  input: AssignedTurn,
+  output: StartedTurn,
+  func: async ({ kysely, catalogSheets }, turn, { workflowStep }) =>
+    startTurn({ kysely, catalogSheets }, turn, workflowStep!.runId),
 })
-export const checkAssistantReview = pikkuSessionlessFunc({
-  description: 'Say whether a review is answered, failed or cancelled.',
-  input: ReviewTurn,
-  output: ReviewProgress,
-  func: async ({ kysely }, turn) => ({ done: await reviewDone(kysely, turn) }),
+export const checkAssistantTurn = pikkuSessionlessFunc({
+  description: 'Say whether a request is answered, failed or cancelled.',
+  input: StartedTurn,
+  output: TurnProgress,
+  func: async ({ kysely }, turn) => ({ done: await turnDone(kysely, turn) }),
 })
-export const saveAssistantReview = pikkuSessionlessFunc({
-  description: 'Check a review against its document, save it and finish the request.',
-  input: ReviewTurn,
+export const saveAssistantTurn = pikkuSessionlessFunc({
+  description: 'Check an answer against the saved records, save it and finish the request.',
+  input: StartedTurn,
   output: TurnState,
-  func: async ({ kysely }, turn) => TurnState.parse({ state: await saveReview(kysely, turn) }),
-})
-export const askAssistantOnce = pikkuSessionlessFunc({
-  description: 'Run one assistant turn and check its answer. A turn is never repeated.',
-  input: TurnTicket,
-  output: TurnReceipt,
-  func: async ({ kysely, catalogSheets }, turn) => {
-    // A review saved before reviews were text tasks still finishes where it began.
-    if (automationRefusal() && (await lookup(kysely, turn))?.kind !== 'review')
-      throw new ConflictError('unsupported')
-    return askAssistant(kysely, catalogSheets, turn)
-  },
-})
-export const saveAssistantResult = pikkuSessionlessFunc({
-  description: 'Record a checked result in the tracker or archive and finish the request.',
-  input: TurnResult,
-  output: TurnState,
-  func: async ({ kysely, catalogSheets }, { receipt, ...turn }) =>
-    TurnState.parse({ state: await saveTurnResult(kysely, catalogSheets, turn, receipt) }),
+  func: async ({ kysely, catalogSheets }, turn) =>
+    TurnState.parse({ state: await saveTurn({ kysely, catalogSheets }, turn) }),
 })
 export const settleAssistantTurn = pikkuSessionlessFunc({
   description: 'Decide what a failed turn leaves: blocked, cancelled or already saved.',
@@ -122,14 +97,23 @@ export const settleAssistantTurn = pikkuSessionlessFunc({
   output: TurnState,
   func: async ({ kysely }, { message, ...turn }) => {
     const reason = /^[a-z_]{1,20}$/i.test(message) ? message : 'review'
-    await dropReview(kysely, turn)
+    await dropTask(kysely, turn)
     const saved = await resultSaved(kysely, turn)
     return TurnState.parse({ state: await settle(kysely, turn, { saved, reason }) })
   },
 })
-// Runs saved before the update still name this step. It hands them to the current workflow.
+export const getCodexStatus = pikkuSessionlessFunc({
+  description: 'Read the state of this exact Job Applier request and its local thread link.',
+  auth: false,
+  readonly: true,
+  input: TurnRequest,
+  output: CodexStatus,
+  func: async ({ kysely }, data) => status(kysely, data),
+})
+// Runs saved before the update still name this step, so it must stay callable. The schedule
+// below uses it for the same purpose.
 export const runCodexTurn = pikkuSessionlessFunc({
-  description: 'Hand a request from an earlier version to the current workflow.',
+  description: 'Start the current workflow for a saved request, unless one has it.',
   input: TurnRequest,
   output: TurnState,
   func: async ({ kysely, workflowService }, ticket, { rpc }) => {
@@ -145,22 +129,13 @@ export const runCodexTurn = pikkuSessionlessFunc({
     return { state }
   },
 })
-export const getCodexStatus = pikkuSessionlessFunc({
-  description: 'Read the state of this exact Job Applier request and its local thread link.',
-  auth: false,
-  readonly: true,
-  input: TurnRequest,
-  output: CodexStatus,
-  func: async ({ kysely }, data) => status(kysely, data),
-})
 export const startSavedRequests = pikkuVoidFunc({
   description: 'Start a workflow for each saved request that has no live run.',
-  func: async ({ kysely, workflowService, logger }, _data, { rpc }) => {
+  func: async ({ kysely, logger }, _data, { rpc }) => {
     await recoverAssessments(kysely)
     for (const ticket of await unfinished(kysely))
       try {
-        const { start } = await nextRun({ kysely, workflowService }, requestRun(ticket))
-        if (start) await rpc.startWorkflow('dispatchCodex', ticket, start)
+        await rpc.invoke('runCodexTurn', ticket)
       } catch {
         logger.warn('A saved request did not start. The next check tries again.')
       }

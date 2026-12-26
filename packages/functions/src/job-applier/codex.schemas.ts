@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { Subject } from './assessment.schemas.js'
-import { FillVerification } from './tracker.schemas.js'
 export const TurnRequest = Subject.pick({ jobId: true }).extend({ requestId: z.string().uuid() })
 export const TurnState = z.object({
   state: z.enum(['queued', 'running', 'done', 'blocked', 'cancelled']),
@@ -9,17 +8,11 @@ export const TurnTicket = TurnRequest.extend({ attempt: z.number().int().positiv
 export const TurnClaim = z.object({
   turn: z.enum(['mine', 'wait', 'over']),
   attempt: z.number().int().optional(),
-  /** A review is a text task, so it goes to the assistant the person chose. */
-  review: z.boolean().optional(),
 })
-// Pikku stores step results: IDs and counts only, never answers, quotes or drafts.
-export const TurnReceipt = z.object({
-  fields: z.number().int().optional(),
-  verification: FillVerification.optional(),
-})
-export const TurnResult = TurnTicket.extend({ receipt: TurnReceipt })
-export const ReviewTurn = TurnTicket.extend({ provider: z.string() })
-export const ReviewProgress = z.object({ done: z.boolean() })
+// Pikku stores step results: IDs and numbers only, never answers, quotes or drafts.
+export const AssignedTurn = TurnTicket.extend({ provider: z.string() })
+export const StartedTurn = AssignedTurn.extend({ version: z.number().int().optional() })
+export const TurnProgress = z.object({ done: z.boolean() })
 export const TurnFailure = TurnTicket.extend({ message: z.string() })
 export const FieldIssue = z.enum([
   'browser',
@@ -53,7 +46,7 @@ export const CodexStatus = TurnState.extend({
   idleSeconds: z.number().optional(),
   threadId: z.string().uuid().nullable(),
   reason: z.string().nullable(),
-  /** The name of the assistant that has this review. */
+  /** The name of the assistant that has this request. */
   assistant: z.string().optional(),
   /** Epoch milliseconds, when a usage limit's reset time is known. */
   resumeAt: z.number().optional(),
