@@ -99,6 +99,8 @@ export function build(port: number): Built {
         ...['--config', JSON.stringify(settings)],
       ]
       const kind = mac ? ['--bundles', 'app'] : ['--no-bundle']
+      // Tauri copies the migrations here and never removes one, so an earlier build's stay.
+      rmSync(join(target, 'debug/db'), { recursive: true, force: true })
       sh([tauri, 'build', '--debug', ...kind, ...config], join(copy, 'apps/app'), {
         CARGO_TARGET_DIR: target,
       })
