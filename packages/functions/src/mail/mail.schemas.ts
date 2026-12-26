@@ -35,3 +35,32 @@ export const MailItem = z.object({
   contact: z.string().max(1000).nullable().default(null),
 })
 export type MailItem = z.infer<typeof MailItem>
+
+// What a mail check keeps between its steps: IDs, times and counts, never an address or text.
+export const MailCheckInput = z.object({ manual: z.boolean() })
+export const MailCheck = z.object({
+  /** A hash of the address. */
+  mailbox: z.string(),
+  until: z.number(),
+  turns: z.array(z.number()),
+})
+export const MailTurn = z.object({ mailbox: z.string(), until: z.number() })
+export const MailTask = z.object({
+  taskId: z.string(),
+  provider: z.string(),
+  start: z.number(),
+  end: z.number(),
+  /** How many messages of this window were stored before. */
+  saved: z.number(),
+  /** Message IDs, when the app read the mail itself. */
+  supplied: z.array(z.string()).optional(),
+  more: z.boolean().optional(),
+})
+export const MailAsked = z.discriminatedUnion('asked', [
+  z.object({ asked: z.literal(false) }),
+  MailTask.extend({ asked: z.literal(true) }),
+])
+export type MailAsked = z.infer<typeof MailAsked>
+export const MailAnswered = z.object({ mailbox: z.string(), task: MailAsked })
+export const MailCheckResult = z.object({ added: z.number() })
+export const MailCheckFailure = z.object({ runId: z.string(), message: z.string() })

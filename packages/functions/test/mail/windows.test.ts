@@ -7,8 +7,14 @@ const day = 24 * hour
 const now = Date.UTC(2026, 0, 1)
 
 void test('windows start at the last check, and only a new mailbox reaches back 60 days', () => {
-  assert.deepEqual(nextWindow({ cursorMs: null }, now), { start: now - 60 * day, end: now - 59 * day })
-  assert.deepEqual(nextWindow({ cursorMs: now - 2 * hour }, now), { start: now - 3 * hour, end: now })
+  assert.deepEqual(nextWindow({ cursorMs: null }, now), {
+    start: now - 60 * day,
+    end: now - 59 * day,
+  })
+  assert.deepEqual(nextWindow({ cursorMs: now - 2 * hour }, now), {
+    start: now - 3 * hour,
+    end: now,
+  })
   const asleep = nextWindow({ cursorMs: now - 10 * day }, now)!
   assert.deepEqual(asleep, { start: now - 10 * day - hour, end: now - 9 * day - hour })
   assert.equal(nextWindow({ cursorMs: now }, now), null)
