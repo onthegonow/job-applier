@@ -53,11 +53,9 @@ function readLine(raw: string): Line {
   const label = labelled.exec(rest)
   let name = (label ? label[1] : rest).trim()
   const trail = trailingTime.exec(name)
-  if (trail) {
-    name = trail[1].trim()
-    at = seconds(trail[2] ?? trail[3] ?? trail[4])
-  }
+  if (trail) name = trail[1].trim()
   if (name.length <= 60 && nameLike.test(name)) {
+    if (trail) at = seconds(trail[2] ?? trail[3] ?? trail[4])
     const text = label ? (label[2] ?? '').trim() : ''
     return { raw, at, name, text, alone: !text, colon: !!label, signed: !!trail }
   }
@@ -124,11 +122,12 @@ function cueTurns(text: string): Turn[] {
     if (!cues.length) cues.push({ at: null, lines: [] })
     cues.at(-1)!.lines.push(line)
   }
+  const vtt = text.startsWith('WEBVTT')
   for (const block of text.split(/\n[ \t]*\n/)) {
     const lines = block.split('\n').filter((line) => line.trim())
     const first = lines.findIndex((line) => cueTiming.test(line))
     if (first < 0) {
-      if (!/^(?:WEBVTT|NOTE|STYLE|REGION)\b/.test(lines[0] ?? '')) lines.forEach(say)
+      if (!vtt || !/^(?:WEBVTT|NOTE|STYLE|REGION)\b/.test(lines[0] ?? '')) lines.forEach(say)
       continue
     }
     lines.forEach((line, i) => {
@@ -136,7 +135,8 @@ function cueTurns(text: string): Turn[] {
       if (timing) return cues.push({ at: seconds(timing[1]), lines: [] })
       // The line above a timing is its identifier. SRT numbers them, WebVTT names them.
       const identifier =
-        cueTiming.test(lines[i + 1] ?? '') && (/^\s*\d+\s*$/.test(line) || (i === 0 && first === 1))
+        cueTiming.test(lines[i + 1] ?? '') &&
+        (/^\s*\d+\s*$/.test(line) || (vtt && i === 0 && first === 1))
       if (!identifier && !(i < first && /^WEBVTT\b/.test(line))) say(line)
     })
   }

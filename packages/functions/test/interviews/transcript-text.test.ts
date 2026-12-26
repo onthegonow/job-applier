@@ -152,3 +152,12 @@ void test('a name alone on its line needs a colon, a time after it or a repeat',
     ],
   )
 })
+
+void test('words that only look like structure are kept', () => {
+  assert.deepEqual(rows('t.txt', 'we meet again on friday (3:00)'), [
+    [null, null, 'we meet again on friday (3:00)'],
+  ])
+  const srt =
+    '1\n00:00:01,000 --> 00:00:02,000\nFirst.\n\nNOTE that it shipped.\n\nYes.\n00:00:03,000 --> 00:00:04,000\nDone.'
+  assert.equal(spoken('a.srt', srt).join(' '), 'First. NOTE that it shipped. Yes. Done.')
+})
