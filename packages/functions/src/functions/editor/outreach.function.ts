@@ -1,41 +1,152 @@
 import { publishReplies } from '../../job-applier/inbox.js'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { refuseInPreview } from '../../lib/preview.js'
+import { nextRun } from '../../lib/start-once.js'
 import {
   OutreachInput,
   OutreachView,
   OutreachTicket,
   OutreachResult,
+  OutreachRun,
+  OutreachReady,
+  OutreachChosen,
+  OutreachMessages,
+  OutreachSend,
+  OutreachSent,
+  OutreachSearch,
+  OutreachSearched,
+  OutreachDue,
+  OutreachFailure,
 } from '../../job-applier/outreach.schemas.js'
-import { outreach, processOutreach, due, queue } from '../../job-applier/outreach.js'
+import { outreach } from '../../job-applier/outreach.js'
+import {
+  approvalsSettled,
+  checkRecipients,
+  chooseMessages,
+  dueReplyChecks,
+  monitoringDue,
+  releaseBrowser,
+  reserveBrowser,
+  searchLeads,
+  sendMessage,
+  settleRun,
+} from '../../job-applier/outreach-run.js'
+
+const workflow = 'linkedinOutreach'
+// One check at a time. The next starts only when the last has ended.
+const replyCheck = { workflow, key: 'outreach-replies', again: 'when-finished' } as const
+
 export const manageOutreach = pikkuSessionlessFunc({
   description: 'Read leads, save a revision or enqueue explicit outreach approvals.',
   auth: false,
   input: OutreachInput,
   output: OutreachView,
-  func: async ({ kysely, catalogSheets }, input, { rpc }) => {
+  func: async ({ kysely, catalogSheets, workflowService }, input, { rpc }) => {
     if (input.action === 'approve' || input.action === 'find') refuseInPreview()
-    const result = await outreach({ kysely, catalogSheets }, input)
-    if (input.action === 'approve' || input.action === 'find')
-      await rpc.startWorkflow('linkedinOutreach', {
-        mode: input.action === 'approve' ? 'send' : 'find',
-      })
-    return result
+    return outreach({ kysely, catalogSheets }, input, async ({ input: ticket, key }) => {
+      const next = await nextRun(
+        { kysely, workflowService },
+        { workflow, key, again: 'when-finished' },
+      )
+      if (next.start) {
+        try {
+          await rpc.startWorkflow('linkedinOutreach', ticket, next.start)
+        } catch (error) {
+          if (!(await workflowService?.getRun(next.runId))) throw error
+        }
+      }
+      return { runId: next.runId, started: !!next.start }
+    })
   },
 })
+export const checkOutreachApprovals = pikkuSessionlessFunc({
+  description: 'Check that nobody has approved another message in the last 15 seconds.',
+  input: OutreachRun,
+  output: OutreachReady,
+  func: async ({ kysely }) => ({ ready: await approvalsSettled(kysely) }),
+})
+export const reserveOutreachBrowser = pikkuSessionlessFunc({
+  description: 'Take the one LinkedIn browser session, unless another unfinished run has it.',
+  input: OutreachRun,
+  output: OutreachReady,
+  func: async ({ kysely, workflowRunService }, { runId }) => ({
+    ready: await reserveBrowser(kysely, runId, workflowRunService),
+  }),
+})
+export const chooseOutreachMessages = pikkuSessionlessFunc({
+  description: 'Collect the approved messages that can no longer be cancelled.',
+  input: OutreachRun,
+  output: OutreachChosen,
+  func: async ({ kysely, workflowRunService }, { runId }) =>
+    chooseMessages(kysely, runId, workflowRunService),
+})
+export const checkOutreachRecipients = pikkuSessionlessFunc({
+  description: 'Keep recipients of active, submitted applications whom nobody has contacted.',
+  input: OutreachMessages,
+  output: OutreachChosen,
+  func: async ({ kysely, catalogSheets }, data) => checkRecipients({ kysely, catalogSheets }, data),
+})
+export const sendOutreachMessage = pikkuSessionlessFunc({
+  description: 'Send one approved message or invitation. This is never repeated.',
+  input: OutreachSend,
+  output: OutreachSent,
+  func: async ({ kysely, catalogSheets }, data) => sendMessage({ kysely, catalogSheets }, data),
+})
+export const findOutreachReplyChecks = pikkuSessionlessFunc({
+  description: 'List applications whose sent messages are due for a reply check.',
+  output: OutreachDue,
+  func: async ({ kysely }) => dueReplyChecks(kysely),
+})
+export const searchOutreachLeads = pikkuSessionlessFunc({
+  description: 'Read LinkedIn for people or replies on one application, without sending.',
+  input: OutreachSearch,
+  output: OutreachSearched,
+  func: async ({ kysely, catalogSheets }, data) => searchLeads({ kysely, catalogSheets }, data),
+})
+export const finishOutreach = pikkuSessionlessFunc({
+  description: 'Publish new replies and give the browser back.',
+  input: OutreachRun,
+  output: OutreachReady,
+  func: async ({ kysely }, { runId }) => {
+    await publishReplies(kysely)
+    await releaseBrowser(kysely, runId)
+    return { ready: true }
+  },
+})
+export const settleInterruptedOutreach = pikkuSessionlessFunc({
+  description: 'Mark messages that may have been sent as uncertain and give the browser back.',
+  input: OutreachFailure,
+  output: OutreachReady,
+  func: async ({ kysely }, data) => {
+    await settleRun(kysely, data)
+    return { ready: true }
+  },
+})
+/**
+ * It only starts the workflow, and only when something is due: replies every six hours, or
+ * messages and searches whose run was killed. Runs that began before outreach had its own steps
+ * still call this by name, so keep the name. Pikku drops a function nothing refers to.
+ */
 export const runOutreachBatch = pikkuSessionlessFunc({
-  description: 'Claim one browser session and reconcile LinkedIn outreach.',
+  description: 'Start a check when replies are due or an ended run left work open.',
   input: OutreachTicket,
   output: OutreachResult,
-  func: async ({ kysely, catalogSheets }, { mode }) => {
-    const result = await processOutreach({ kysely, catalogSheets }, mode)
-    await publishReplies(kysely)
-    return result
+  func: async ({ kysely, workflowService, workflowRunService }, _data, { rpc }) => {
+    if (!(await monitoringDue(kysely, workflowRunService))) return { processed: false }
+    const next = await nextRun({ kysely, workflowService }, replyCheck)
+    if (next.start) {
+      try {
+        await rpc.startWorkflow('linkedinOutreach', { mode: 'recover' }, next.start)
+      } catch (error) {
+        if (!(await workflowService?.getRun(next.runId))) throw error
+      }
+    }
+    return { processed: true }
   },
 })
-export const recoverOutreach = pikkuVoidFunc({
-  description: 'Recover interrupted outreach and check monitored conversations.',
-  func: async (_s, _data, { rpc }) => {
-    if (due(queue())) await rpc.startWorkflow('linkedinOutreach', { mode: 'recover' })
+export const monitorOutreach = pikkuVoidFunc({
+  description: 'Run the scheduled outreach check.',
+  func: async (_services, _data, { rpc }) => {
+    await rpc.invoke('runOutreachBatch', { mode: 'recover' })
   },
 })

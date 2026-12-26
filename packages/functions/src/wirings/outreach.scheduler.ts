@@ -1,7 +1,7 @@
 import { wireScheduler } from '#pikku/scheduler'
-import { recoverOutreach } from '../functions/editor/outreach.function.js'
+import { monitorOutreach } from '../functions/editor/outreach.function.js'
 wireScheduler({
-  name: 'recoverOutreach',
-  schedule: '* * * * *',
-  func: recoverOutreach,
+  name: 'monitorOutreach',
+  schedule: '*/5 * * * *',
+  func: monitorOutreach,
 })

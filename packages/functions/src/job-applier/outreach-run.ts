@@ -1,0 +1,410 @@
+// The steps of the linkedinOutreach workflow. Pikku owns order, waiting and recovery. Each
+// step names its run, so work that a dead run left behind is never mistaken for its own.
+import { MissingServiceError } from '#pikku/error'
+import type { SingletonServices } from '../application-types.js'
+import type { z } from 'zod'
+import { codexTurn, type Turn } from './codex-client.js'
+import { readDraft } from './letters.js'
+import { discover } from './outreach-search.js'
+import type {
+  OutreachFailure,
+  OutreachMessage,
+  OutreachMessages,
+  OutreachSearch,
+} from './outreach.schemas.js'
+import {
+  active,
+  addLead,
+  approvalWindow,
+  contactedElsewhere,
+  importQueue,
+  inTransaction,
+  jobs,
+  lastApproval,
+  loadBoard,
+  loadLead,
+  merge,
+  routeOutreach,
+  saveBoard,
+  saveLead,
+  submitted,
+  type Lead,
+  type Services,
+  type Store,
+} from './outreach.js'
+import { jobApplierPaths } from './storage.js'
+
+const boardTable = 'jobApplierOutreachBoards'
+const leadTable = 'jobApplierOutreachLeads'
+const stateTable = 'jobApplierOutreachState'
+const checkEvery = 6 * 3600000
+type Runs = Pick<NonNullable<SingletonServices['workflowRunService']>, 'getRun'>
+type Message = z.infer<typeof OutreachMessage>
+
+async function browserRun(db: Store) {
+  const row = await db
+    .selectFrom(stateTable)
+    .select('browserRun')
+    .where('id', '=', 1)
+    .executeTakeFirst()
+  return row?.browserRun ?? undefined
+}
+/** Which of these runs can still act. Ask before opening a transaction: runs share its connection. */
+async function unfinished(ids: (string | null)[], runs?: Runs) {
+  if (!runs) throw new MissingServiceError('workflowRunService is required')
+  const known = [...new Set(ids.filter((id) => id !== null))]
+  const found = await Promise.all(known.map((id) => runs.getRun(id)))
+  return new Set(known.filter((_, i) => found[i]?.status === 'running'))
+}
+
+/** Take the one LinkedIn browser session for this run, unless an unfinished run has it. */
+export async function reserveBrowser(db: Store, runId: string, runs?: Runs) {
+  await importQueue(db)
+  const holder = await browserRun(db)
+  if (holder === runId) return true
+  if (holder && (await unfinished([holder], runs)).has(holder)) return false
+  const { numUpdatedRows } = await db
+    .updateTable(stateTable)
+    .set({ browserRun: runId })
+    .where('id', '=', 1)
+    .where('browserRun', holder ? '=' : 'is', holder ?? null)
+    .executeTakeFirst()
+  return numUpdatedRows === 1n
+}
+export async function releaseBrowser(db: Store, runId: string) {
+  // Approved for this run after it had chosen its messages. The next check picks these up.
+  await db
+    .updateTable(leadTable)
+    .set({ runId: null })
+    .where('runId', '=', runId)
+    .where('state', '=', 'queued')
+    .execute()
+  await db
+    .updateTable(stateTable)
+    .set({ browserRun: null })
+    .where('browserRun', '=', runId)
+    .execute()
+}
+export async function approvalsSettled(db: Store) {
+  return (await lastApproval(db)) + approvalWindow <= Date.now()
+}
+
+const waitingRows = (db: Store) =>
+  db
+    .selectFrom(leadTable)
+    .select(['jobId', 'profile', 'revision', 'state', 'runId', 'approvedAt'])
+    .where('state', 'in', ['queued', 'sending'])
+    .orderBy('approvedAt')
+    .orderBy('position')
+    .execute()
+const searchingRows = (db: Store) =>
+  db.selectFrom(boardTable).select(['jobId', 'searchRun']).where('search', 'is not', null).execute()
+
+/**
+ * Give this run its approved messages, and any approved before the update, once the time to
+ * cancel has passed. First close what a killed run left behind: Pikku fails such a run without
+ * reaching its catch. A message it was sending may have left, so it is uncertain. One it never
+ * started is blocked. Neither is sent again, and an unfinished run keeps its messages.
+ */
+export async function chooseMessages(db: Store, runId: string, runs?: Runs) {
+  const [leads, searches] = await Promise.all([waitingRows(db), searchingRows(db)])
+  const live = await unfinished(
+    [...leads.map((l) => l.runId), ...searches.map((b) => b.searchRun)],
+    runs,
+  )
+  return inTransaction(db, async (tx) => {
+    if ((await browserRun(tx)) !== runId) throw Error('expired')
+    const messages: Message[] = []
+    for (const row of leads) {
+      const key = { jobId: row.jobId, id: row.profile, revision: row.revision }
+      const found = await loadLead(tx, key.jobId, key.id, key.revision)
+      // Cancelled, edited or picked up by its own run since it was listed.
+      if (!found || found.lead.state !== row.state || (found.runId ?? null) !== row.runId) continue
+      if (row.runId && row.runId !== runId && live.has(row.runId)) continue
+      if (row.state === 'sending')
+        await saveLead(tx, key.jobId, found.lead, { ...found.lead, state: 'uncertain' })
+      else if (row.runId && row.runId !== runId)
+        await saveLead(tx, key.jobId, found.lead, { ...found.lead, state: 'blocked' })
+      else if ((row.approvedAt ?? 0) + approvalWindow <= Date.now()) {
+        await saveLead(tx, key.jobId, found.lead, found.lead, { runId })
+        messages.push(key)
+      }
+    }
+    for (const { jobId, searchRun } of searches)
+      if (searchRun && searchRun !== runId && !live.has(searchRun))
+        await endSearch(tx, jobId, searchRun, 'interrupted', true)
+    return { messages }
+  })
+}
+
+/** Keep the messages that may still go out. The browser checks each person again on LinkedIn. */
+export async function checkRecipients(
+  s: Services,
+  { runId, messages }: z.infer<typeof OutreachMessages>,
+) {
+  if (!messages.length) return { messages }
+  const list = await jobs(s)
+  return inTransaction(s.kysely, async (tx) => {
+    const ready: Message[] = []
+    for (const message of messages) {
+      const { jobId, id, revision } = message
+      const found = await loadLead(tx, jobId, id, revision)
+      if (found?.lead.state !== 'queued' || found.runId !== runId) continue
+      const job = list.find((j) => j.id === jobId)
+      if (active(job) && submitted(job) && !(await contactedElsewhere(tx, jobId, [id])).size)
+        ready.push(message)
+      else await saveLead(tx, jobId, found.lead, { ...found.lead, state: 'blocked' })
+    }
+    return { messages: ready }
+  })
+}
+
+const sendPrompt = (targets: unknown[]) =>
+  `Browser task. Only process supplied recipients. Verify exact signed-in account URL, profile, name, current company and role. Check the LIVE degree on the profile FIRST. A Message button does not mean you are connected. Stop on account mismatch or restrictions. Skip prior outreach, new messages, pending invitations, unknown or changed relationships. Never use InMail, Sales Navigator, paid messaging, or Send profile in a message.
+Read the degree badge beside the recipient's name in the top profile card, not the mutual list or recommendations. For a 2nd or 3rd degree profile the FIRST action is to open More (…) in that same header beside Follow or Message. Look there for Connect (accessible name Invite [full name] to connect). Ignore Message [name], Send profile in a message, Follow and Sales Navigator. If More is absent or has no Connect, look for a dedicated Connect button in that same profile header. If Pending, Withdraw, or no Connect is shown, stop for this person. Select Connect → Add a note, verify the invite dialog names the intended recipient. Report entry more-connect if found in More or header-connect if the direct button was needed after checking More. Never open Message for them. If a personalized invitation is unavailable, skip. Never send without a note. If the visible LinkedIn character limit is lower than the approved text length, stop. Never shorten or truncate the note. For verified 1st degree ONLY open the regular Message conversation and report entry first-degree-chat. Never switch from the approved channel.
+Before entering text call outreach_checkpoint action claim with revision, profile, account, relationship (first/second/third) and surface (invitation-note or direct-chat) from the visible composer. Claim returns text for entry ONLY. Paste the exact returned string in one plain-text operation into the empty composer. Preserve every space, trailing space, punctuation mark, paragraph break and blank line. Never retype, trim, reflow or normalize. Read back the entire rendered textarea .value (or contenteditable innerText) using read-only browser evaluation, including all content above or below the scroll viewport. Visual wrapping is not a newline. Do not rely on screenshots, visible fragments, character counts or textContent. Call outreach_checkpoint action verify with the same identifiers, entry, degree and surface and observedText copied from this full readback, never from the claim. Only sendAllowed:true authorizes one send. Immediately before clicking Send recheck recipient and full value against the verified value. On mismatch, unreadable content or user intervention stop, leave their editor open and never overwrite their edits. Never retry or send a follow-up. After visible confirmation call action sent with same identifiers, entry and original degree, surface pending-invitation for visible Pending or sent-chat for the exact outgoing chat bubble, and optional chat thread URL. Close only your own tabs. Return {}. Targets ` +
+  JSON.stringify(targets)
+
+export type Checkpoint = Parameters<NonNullable<Turn['checkpoint']>>[0]
+/**
+ * Send one approved message. The text is released once, by moving this exact revision from
+ * queued to sending, so running this step again finds nothing to send.
+ */
+export async function sendMessage(s: Services, input: Message & { runId: string }) {
+  const { kysely: db } = s
+  const { runId, jobId, id, revision } = input
+  const [found, b, job] = await Promise.all([
+    loadLead(db, jobId, id, revision),
+    loadBoard(db, jobId),
+    jobs(s).then((list) => list.find((j) => j.id === jobId)),
+  ])
+  if (found?.lead.state !== 'queued' || found.runId !== runId || !job || !b?.account)
+    return { state: found?.lead.state ?? ('draft' as const) }
+  const target = {
+    jobId,
+    id,
+    revision,
+    name: found.lead.name,
+    role: found.lead.role,
+    connection: found.lead.connection,
+    approvedChannel:
+      found.lead.connection === 'none' ? 'INVITATION WITH NOTE ONLY' : 'FIRST-DEGREE CHAT ONLY',
+    company: job.company,
+    account: b.account,
+  }
+  const verify = async () => {
+    const now = await loadLead(db, jobId, id, revision)
+    if ((await browserRun(db)) !== runId || now?.lead.state === 'uncertain') throw Error('expired')
+  }
+  const checkpoint = async (args: Checkpoint) => {
+    if (args.revision !== revision || args.profile !== id || args.account !== target.account)
+      return { stop: true }
+    const current = (await jobs(s)).find((j) => j.id === jobId)
+    return inTransaction(db, async (tx) => {
+      const now = await loadLead(tx, jobId, id, revision)
+      if (!now || now.runId !== runId || (await browserRun(tx)) !== runId) return { stop: true }
+      if (
+        args.action !== 'sent' &&
+        (!active(current) ||
+          current?.company !== target.company ||
+          !submitted(current) ||
+          (await contactedElsewhere(tx, jobId, [id])).size)
+      )
+        return { stop: true }
+      const next: Lead = { ...now.lead }
+      const outcome = routeOutreach(next, args)
+      if (
+        outcome.saved &&
+        !next.invite &&
+        args.thread?.startsWith('https://www.linkedin.com/messaging/thread/')
+      )
+        next.thread = args.thread
+      await saveLead(tx, jobId, now.lead, next)
+      return outcome
+    })
+  }
+  await codexTurn({
+    name: 'Job Applier · Approved outreach',
+    root: jobApplierPaths().root,
+    requestId: revision,
+    signal: new AbortController().signal,
+    ready: verify,
+    verifyBrowserTask: verify,
+    prompt: sendPrompt([target]),
+    checkpoint,
+  })
+  // The assistant finished without confirming a send. A failure is settled by the workflow.
+  return inTransaction(db, async (tx) => {
+    const now = await loadLead(tx, jobId, id, revision)
+    if (!now) return { state: 'draft' as const }
+    const state = stopped(now.lead.state)
+    if (state !== now.lead.state && now.runId === runId)
+      await saveLead(tx, jobId, now.lead, { ...now.lead, state })
+    return { state }
+  })
+}
+/** Where an unconfirmed message ends: possibly sent, or never typed. */
+const stopped = (state: Lead['state']): Lead['state'] =>
+  state === 'sending' ? 'uncertain' : state === 'queued' ? 'blocked' : state
+
+/** Sent messages are checked for replies every six hours. */
+export async function dueReplyChecks(db: Store) {
+  await importQueue(db)
+  const before = Date.now() - checkEvery
+  const rows = await db
+    .selectFrom('jobApplierOutreachBoards as b')
+    .select(['b.jobId', 'b.search', 'b.searchRun', 'b.attemptedAt', 'b.checkedAt'])
+    .select((eb) =>
+      eb
+        .exists(
+          eb
+            .selectFrom('jobApplierOutreachLeads as l')
+            .select('l.profile')
+            .whereRef('l.jobId', '=', 'b.jobId')
+            .where('l.state', '=', 'sent'),
+        )
+        .as('sent'),
+    )
+    .execute()
+  return {
+    jobIds: rows
+      .filter((b) =>
+        b.search
+          ? !b.searchRun // Asked for before the update, so no run has it.
+          : b.sent && Math.max(b.attemptedAt ?? 0, b.checkedAt ?? 0) < before,
+      )
+      .map((b) => b.jobId),
+  }
+}
+/** Whether an hourly check has anything to do, including work whose run has ended. */
+export async function monitoringDue(db: Store, runs?: Runs) {
+  if ((await dueReplyChecks(db)).jobIds.length) return true
+  const [leads, searches] = await Promise.all([waitingRows(db), searchingRows(db)])
+  const ids = [...leads.map((l) => l.runId), ...searches.map((b) => b.searchRun)]
+  if (!ids.length) return false
+  const live = await unfinished(ids, runs)
+  return ids.some((id) => !id || !live.has(id))
+}
+
+async function endSearch(
+  db: Store,
+  jobId: string,
+  runId: string,
+  error?: string,
+  interrupted = false,
+) {
+  const b = await loadBoard(db, jobId)
+  if (b?.searchRun !== runId) return
+  const next = { ...b, search: undefined, searchRun: undefined }
+  // A reply check that was cut off did not happen, so it stays due.
+  if (interrupted && b.search === 'monitor') await saveBoard(db, jobId, next)
+  else await saveBoard(db, jobId, { ...next, error, attempt: Date.now() })
+}
+/** Read LinkedIn for new people or replies on one application. Nothing is sent. */
+export async function searchLeads(s: Services, input: z.infer<typeof OutreachSearch>) {
+  const { kysely: db } = s
+  const { runId, jobId } = input
+  const job = (await jobs(s)).find((j) => j.id === jobId)
+  const begun = await inTransaction(db, async (tx) => {
+    if ((await browserRun(tx)) !== runId) throw Error('expired')
+    const b = (await loadBoard(tx, jobId)) ?? { leads: [] }
+    if (b.search && b.searchRun && b.searchRun !== runId) return
+    const search = b.search ?? input.search
+    await saveBoard(tx, jobId, { ...b, search, searchRun: runId })
+    if (active(job)) return { ...b, search }
+    await endSearch(tx, jobId, runId, b.error)
+    return
+  })
+  if (!begun || !job) return { checked: false }
+  const monitor = begun.search === 'monitor'
+  const result = await discover(
+    {
+      company: job.company,
+      title: job.title,
+      applied: job.applied,
+      lead: job.lead,
+      profile: job.profile,
+      background: readDraft(jobId, jobApplierPaths()).current?.text,
+      existing: begun.leads
+        .filter((l) => !monitor || l.state === 'sent')
+        .map((l) => ({
+          id: l.id,
+          name: l.name,
+          role: l.role,
+          invitation: l.invite,
+          needsPhoto: l.photo === undefined,
+          mutualProfiles: l.mutualProfiles?.map(({ id, name, photo }) => ({
+            id,
+            name,
+            needsPhoto: !photo,
+          })),
+          sent: l.sentAt ? l.text : undefined,
+          thread: l.thread,
+        })),
+    },
+    runId,
+    async () => {
+      if ((await browserRun(db)) !== runId) throw Error('expired')
+    },
+    monitor,
+  )
+  return inTransaction(db, async (tx) => {
+    const b = await loadBoard(tx, jobId)
+    if (b?.searchRun !== runId) return { checked: false }
+    const prior = new Map(b.leads.map((l) => [l.id, { ...l }]))
+    merge(b, result)
+    await saveBoard(tx, jobId, b)
+    for (const [position, l] of b.leads.entries()) {
+      const before = prior.get(l.id)
+      if (before) await saveLead(tx, jobId, before, l)
+      else await addLead(tx, jobId, position, l)
+    }
+    await endSearch(tx, jobId, runId, result.leads.length ? undefined : 'empty')
+    return { checked: true }
+  })
+}
+
+const failures: Record<string, string> = {
+  timeout: 'LinkedIn worker timed out. Check Step 4 before retrying.',
+  busy: 'LinkedIn stayed busy with other outreach. Check Step 4 before retrying.',
+  response: 'LinkedIn worker returned no usable result. Check Step 4 before retrying.',
+}
+/** The one notice for a failed run. Its key lets the outcome feed skip a second one. */
+export const failureKey = (runId: string) => 'outreach-worker:' + runId
+/**
+ * Close everything a failed run left open. A message whose text was released may have
+ * been sent, so it ends as uncertain. One that never got that far is blocked. Only this run's
+ * own rows change, so repeating this step is safe.
+ */
+export async function settleRun(db: Store, input: z.infer<typeof OutreachFailure>) {
+  const { runId, reason } = input
+  await inTransaction(db, async (tx) => {
+    const uncertain: string[] = []
+    const others: string[] = []
+    for (const row of (await waitingRows(tx)).filter((r) => r.runId === runId)) {
+      const found = await loadLead(tx, row.jobId, row.profile, row.revision)
+      if (!found) continue
+      const state = stopped(found.lead.state)
+      await saveLead(tx, row.jobId, found.lead, { ...found.lead, state })
+      ;(state === 'uncertain' ? uncertain : others).push(row.jobId)
+    }
+    for (const { jobId, searchRun } of await searchingRows(tx)) {
+      if (searchRun !== runId) continue
+      await endSearch(tx, jobId, runId, reason.slice(0, 30))
+      others.push(jobId)
+    }
+    await tx
+      .insertInto('jobApplierEvents')
+      .values({
+        eventKey: failureKey(runId),
+        jobId: uncertain[0] ?? others[0] ?? null,
+        kind: 'outreachFailure',
+        occurredAt: Date.now(),
+        summary:
+          failures[reason] ?? 'LinkedIn outreach did not finish. Check Step 4 before retrying.',
+      })
+      .onConflict((c) => c.column('eventKey').doNothing())
+      .execute()
+    await releaseBrowser(tx, runId)
+  })
+}
