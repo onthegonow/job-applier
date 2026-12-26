@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { checkTask, clearTask, collectTask, startTask } from '../../providers/registry.js'
 import {
@@ -46,7 +47,7 @@ export const startTextCheck = pikkuSessionlessFunc({
   input: TextCheckInput,
   output: StartedTextTask,
   func: async ({ kysely }, { provider }, { workflowStep }) => {
-    if (!workflowStep) throw new Error('This runs only as a workflow step')
+    if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
     return startTask(
       kysely,
       {
