@@ -14,7 +14,6 @@
   "packages/functions/src/job-applier/codex-client.ts": 10,
   "packages/functions/src/job-applier/codex-queue.ts": 5,
   "packages/functions/src/job-applier/codex.schemas.ts": 4,
-  "packages/functions/src/job-applier/document-model.ts": 4,
   "packages/functions/src/job-applier/download.ts": 4,
   "packages/functions/src/job-applier/fill-progress.ts": 1,
   "packages/functions/src/job-applier/google-sheets.ts": 1,

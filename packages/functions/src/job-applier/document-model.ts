@@ -1,6 +1,4 @@
 import { z } from 'zod'
-import { codexTurn } from './codex-client.js'
-import { digest, jobApplierPaths } from './storage.js'
 import {
   Changes,
   Critique,
@@ -36,44 +34,6 @@ const stageRequest = (stage: Stage, data: Context, prompt: string, preferences: 
   ),
 })
 
-// Runs saved before the assistant could be chosen still come here. Every stage starts a separate,
-// read-only thread. The critic cannot see the writer's reasoning.
-async function ask(
-  stage: Stage,
-  data: Context,
-  prompt: string,
-  call: typeof codexTurn,
-  preferences: string,
-) {
-  const key = digest(
-    [
-      stage,
-      data.id,
-      data.contextHash,
-      data.version,
-      JSON.stringify(data),
-      ...block(preferences),
-    ].join('|'),
-  )
-  const requestId =
-    key.slice(0, 8) +
-    '-' +
-    key.slice(8, 12) +
-    '-4' +
-    key.slice(13, 16) +
-    '-8' +
-    key.slice(17, 20) +
-    '-' +
-    key.slice(20, 32)
-  return call({
-    root: jobApplierPaths().root,
-    name: 'Job Applier · ' + data.company + ' · ' + stage,
-    signal: AbortSignal.timeout(timeLimit),
-    requestId,
-    ready: async () => {},
-    ...stageRequest(stage, data, prompt, preferences),
-  })
-}
 function format(data: Context) {
   return data.document === 'letter'
     ? '"text":"complete letter"'
@@ -140,9 +100,6 @@ export const draftTask = (data: Context, preferences = '') => ({
   schema: answerSchema(data, {}, (answer) => acceptDraft(data, answer)),
   deadlineMs: timeLimit,
 })
-export async function writeDocument(data: Context, call = codexTurn, preferences = '') {
-  return acceptDraft(data, await ask('Generate', data, draftPrompt(data), call, preferences))
-}
 const amended = z.object({ critique: Critique, validation: Verification })
 const reviewPrompt = (data: Draft) =>
   [
@@ -162,10 +119,6 @@ export const reviewTask = (data: Draft, preferences = '') => ({
   schema: answerSchema(data, amended.shape, (answer) => acceptReview(data, answer)),
   deadlineMs: timeLimit,
 })
-export async function reviewAndAmend(data: Draft, call = codexTurn, preferences = '') {
-  const answer = await ask('Review and amend', data, reviewPrompt(data), call, preferences)
-  return acceptReview(data, answer)
-}
 export function acceptReview(data: Draft, answer: unknown) {
   const { text, changes } = parseDocument(data, answer)
   const { critique, validation } = amended.parse(answer)
