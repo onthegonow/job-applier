@@ -6,15 +6,15 @@ On install or first launch, run `bun run lead status` in the repository. If unbo
 
 1. **Read the skill before you write code.** The skills are in `node_modules/@pikku/skills/skills/<name>/SKILL.md`. Start with `pikku-build`, then the ones for your change:
 
-   | Work | Skill |
-   | --- | --- |
-   | Multi-step, scheduled, waiting or retried work | `pikku-workflow` |
-   | Storing or serving files | `pikku-content` |
-   | Shared services and backends | `pikku-services`, `pikku-service-backends` |
-   | Database access | `pikku-kysely` |
-   | Routes, schedules, triggers and webhooks | `pikku-wiring`, `pikku-webhook` |
-   | Debugging a failure | `pikku-incidents` |
-   | Reviewing any change | `pikku-review` |
+   | Work                                           | Skill                                      |
+   | ---------------------------------------------- | ------------------------------------------ |
+   | Multi-step, scheduled, waiting or retried work | `pikku-workflow`                           |
+   | Storing or serving files                       | `pikku-content`                            |
+   | Shared services and backends                   | `pikku-services`, `pikku-service-backends` |
+   | Database access                                | `pikku-kysely`                             |
+   | Routes, schedules, triggers and webhooks       | `pikku-wiring`, `pikku-webhook`            |
+   | Debugging a failure                            | `pikku-incidents`                          |
+   | Reviewing any change                           | `pikku-review`                             |
 
 2. **Check calls with `pikku doc <name>`** and compiled steps with `pikku meta workflows get <name>`. Don't guess an API.
 3. **Pikku's workflow run owns progress, retries and crash recovery.** No private queues, status machines, leases, retry loops, `setInterval` polling, background promises or recovery schedules. A schedule only starts a workflow.
@@ -22,6 +22,8 @@ On install or first launch, run `bun run lead status` in the repository. If unbo
 5. **Steps can run twice.** Give every effect a stable key from the workflow's own data. A message, form entry or other outside effect that can't be checked is never repeated: it ends as uncertain.
 6. **App-owned files go through the `content` service** in a declared bucket, with the key on the row. App state belongs in the database, not JSON files. Files a person opens or edits in their own folders stay ordinary files.
 7. **If Pikku can't do it, stop and say so** with the command you ran and what it returned. Don't build a substitute.
+
+`scripts/pikku-native.test.ts` fails when new hand-rolled timers, leases or file writes appear. Never raise its baseline; lower it as you remove old ones.
 
 Test only the files that cover your change. Never test untouched code or the résumé editor. The wider suite runs once, when branches are combined.
 
