@@ -14,8 +14,6 @@ export type AssistantApp = {
   wokenBy: 'heartbeat' | 'plugin'
   /** The variable that holds the thread's ID inside that assistant's own shell. */
   threadVariable: string
-  /** Whether mail, LinkedIn and form filling run on it. */
-  automation: boolean
 }
 
 const codexProgram =
@@ -29,7 +27,6 @@ export const chatGptApp: AssistantApp = {
   download: 'https://chatgpt.com/download',
   wokenBy: 'heartbeat',
   threadVariable: 'CODEX_THREAD_ID',
-  automation: true,
 }
 
 export const claudeApp: AssistantApp = {
@@ -40,7 +37,6 @@ export const claudeApp: AssistantApp = {
   download: 'https://claude.com/download',
   wokenBy: 'plugin',
   threadVariable: 'CLAUDE_CODE_SESSION_ID',
-  automation: false,
 }
 
 export const assistantApps: readonly AssistantApp[] = [chatGptApp, claudeApp]

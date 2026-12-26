@@ -1,5 +1,6 @@
 import { wireHTTP } from '#pikku/http'
 import {
+  answerAssistantTaskStep,
   claimAssistantTask,
   listAssistantTasks,
   readAssistantTaskPart,
@@ -30,6 +31,13 @@ wireHTTP({
   route: '/assistant/tasks/part',
   auth: false,
   func: readAssistantTaskPart,
+  middleware: [localOperator, assistantOnly],
+})
+wireHTTP({
+  method: 'post',
+  route: '/assistant/tasks/step',
+  auth: false,
+  func: answerAssistantTaskStep,
   middleware: [localOperator, assistantOnly],
 })
 wireHTTP({

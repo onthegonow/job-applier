@@ -67,6 +67,16 @@ function fix(app: View, code: z.infer<typeof AssistantProblem>): string {
   }
 }
 
+/** What the assistant lacked in its last task of that kind. Writing works without it. */
+const lacks = ({ name, missing }: View) => [
+  ...(missing.browser
+    ? [`${name} could not use the browser in its last browser task. Connect its browser extension.`]
+    : []),
+  ...(missing.mail
+    ? [`${name} could not read mail in its last mail task. Connect Gmail in the ${name} app.`]
+    : []),
+]
+
 const check = 'Check again'
 
 function question(setup: Setup): Pick<z.infer<typeof TerminalSetup>, 'question' | 'answers'> {
@@ -156,7 +166,7 @@ export async function setUpFromTerminal(
     chosen: assistants.find(({ id }) => id === chosen)?.name ?? null,
     assistants: assistants.map((each) => ({
       name: each.name,
-      state: each.problem ? fix(each, each.problem) : each.state,
+      state: [each.problem ? fix(each, each.problem) : each.state, ...lacks(each)].join(' '),
     })),
   }
 }

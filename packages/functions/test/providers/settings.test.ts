@@ -65,11 +65,11 @@ for (const text of ['{"provider":"cla', '', '[]', 'null', '{"provider":7}', '{"p
     assert.equal(readFileSync(kept, 'utf8'), text)
   })
 
-void test('mail, LinkedIn and forms say plainly that they do not run on Claude', (t) => {
+void test('mail, LinkedIn and forms run on either assistant', (t) => {
   mac(t, { chatGpt: true, claude: true })
   chooseAssistant('claude')
   assert.equal(textRefusal(), null)
-  assert.equal(automationRefusal(), 'This is not available with Claude yet.')
+  assert.equal(automationRefusal(), null)
   chooseAssistant('codex')
   assert.equal(automationRefusal(), null)
 })

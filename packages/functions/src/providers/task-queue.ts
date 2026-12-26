@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { Kysely, Updateable } from 'kysely'
+import type { ExpressionBuilder, Kysely, Updateable } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { digest } from '../job-applier/storage.js'
-import type { ErrorCode, TaskError } from './contract.js'
+import { Blocked, type ErrorCode, type TaskError } from './contract.js'
 import { parseAnswer } from './parse-answer.js'
 
 type Code = z.infer<typeof ErrorCode>
@@ -31,7 +31,13 @@ export type Offer = {
   /** JSON Schema of the answer. */
   schema: object
   deadlineMs: number
+  /** What answers the worker's calls while it works. */
+  steps?: { handler: string; context: Record<string, unknown> }
+  /** Hand it out once. When that claim is lost, what it did is unknown and it is never repeated. */
+  once?: boolean
 }
+
+type Stored = Pick<Offer, 'taskId' | 'provider' | 'kind' | 'deadlineMs' | 'runId' | 'once'>
 
 const maxClaims = 3
 // Under the 50,000 characters above which the desktop app moves a tool result to a file,
@@ -40,7 +46,14 @@ const maxPart = 40_000
 const announceAgainMs = 30 * 60_000
 
 const tasks = 'jobApplierAssistantTasks'
-const noText = { prompt: null, answerSchema: null, answer: null, claimHash: null }
+const noText = {
+  prompt: null,
+  answerSchema: null,
+  answer: null,
+  claimHash: null,
+  stepHandler: null,
+  stepContext: null,
+}
 const newTask = {
   answer: null,
   claims: 0,
@@ -54,6 +67,8 @@ const newTask = {
   errorMessage: null,
   errorEffects: null,
   resumeMs: null,
+  singleClaim: 0,
+  toolMissing: 0,
 }
 
 /** The caller checks its own schema too, so a rule JSON Schema cannot carry is not lost. */
@@ -80,6 +95,10 @@ export function promptParts(prompt: string): string[] {
   } while (start < prompt.length)
   return parts
 }
+
+/** False for work that is done at most once and was already handed out. */
+const neverLost = (e: ExpressionBuilder<DB, typeof tasks>) =>
+  e.or([e(`${tasks}.singleClaim`, '=', 0), e(`${tasks}.claims`, '=', 0)])
 
 export type TaskQueue = ReturnType<typeof taskQueue>
 
@@ -109,13 +128,14 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       .execute()
     const lapsed = await db
       .selectFrom(tasks)
-      .select(['taskId', 'claims', 'claimHash'])
+      .select(['taskId', 'claims', 'claimHash', 'singleClaim'])
       .where('state', '=', 'claimed')
       .where((e) => e(e('claimMs', '+', e.ref('deadlineMs')), '<=', now()))
       .execute()
-    for (const { taskId, claims, claimHash } of lapsed) {
+    for (const { taskId, claims, claimHash, singleClaim } of lapsed) {
       if (!claimHash) continue
-      if (claims < maxClaims) await putBack(taskId, claimHash)
+      if (singleClaim) await lose(taskId, claimHash)
+      else if (claims < maxClaims) await putBack(taskId, claimHash)
       else await fail(taskId, claimHash, 'timeout')
     }
   }
@@ -136,8 +156,24 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
   const putBack = (taskId: string, claimHash: string) =>
     update(taskId, claimHash, { state: 'waiting', claimHash: null, announcedMs: null })
 
-  const fail = (taskId: string, claimHash: string, errorCode: Code, errorMessage?: string) =>
-    update(taskId, claimHash, { ...noText, state: 'failed', errorCode, errorMessage })
+  const fail = (
+    taskId: string,
+    claimHash: string,
+    errorCode: Code,
+    errorMessage?: string,
+    toolMissing = 0,
+  ) =>
+    update(taskId, claimHash, { ...noText, state: 'failed', errorCode, errorMessage, toolMissing })
+
+  /** Ends work that may have changed something outside before its claim was lost. */
+  const lose = (taskId: string, claimHash: string, toolMissing = 0) =>
+    update(taskId, claimHash, {
+      ...noText,
+      state: 'failed',
+      errorCode: 'unknown_outcome',
+      errorEffects: 'possible',
+      toolMissing,
+    })
 
   async function waiting() {
     await expire()
@@ -153,7 +189,8 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     waiting,
 
     /** Stores a task, or attaches to it while it is open or its answer is not cleared. */
-    async offer({ taskId, provider, runId, kind, prompt, schema, deadlineMs }: Offer) {
+    async offer(offer: Offer) {
+      const { taskId, provider, runId, kind, prompt, schema, deadlineMs, steps, once } = offer
       await expire()
       const at = now()
       const fresh = {
@@ -163,6 +200,9 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         kind,
         prompt,
         answerSchema: JSON.stringify(schema),
+        stepHandler: steps?.handler ?? null,
+        stepContext: steps ? JSON.stringify(steps.context) : null,
+        singleClaim: once ? 1 : 0,
         deadlineMs,
         state: 'waiting' as const,
         createdMs: at,
@@ -175,6 +215,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
           c
             .column('taskId')
             .doUpdateSet(fresh)
+            .where(neverLost)
             .where((e) =>
               e.or([
                 e('jobApplierAssistantTasks.state', 'in', ['failed', 'cancelled']),
@@ -188,7 +229,8 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .execute()
     },
 
-    async claim(taskId: string, sessionId: string) {
+    /** `kinds` is what this worker can do. Any other task stays for a worker that can. */
+    async claim(taskId: string, sessionId: string, kinds?: readonly string[]) {
       await expire()
       const claimToken = randomUUID()
       const at = now()
@@ -205,6 +247,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         }))
         .where('taskId', '=', taskId)
         .where('state', '=', 'waiting')
+        .$if(!!kinds, (q) => q.where('kind', 'in', kinds!))
         .returning(['prompt', 'answerSchema', 'deadlineMs'])
         .executeTakeFirst()
       if (!row?.prompt || !row.answerSchema) return null
@@ -238,6 +281,26 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       return { part, parts: parts.length, prompt: parts[part - 1] }
     },
 
+    /**
+     * Renews the claim of a worker that asks for leave, and says what answers it. Null when the
+     * claim is over, the task has no such calls, or its rules were not all read yet.
+     */
+    async step(taskId: string, claimToken: string) {
+      const claimHash = digest(claimToken)
+      await expire()
+      const row = await db
+        .selectFrom(tasks)
+        .select(['prompt', 'partsRead', 'stepHandler', 'stepContext'])
+        .where('taskId', '=', taskId)
+        .where('state', '=', 'claimed')
+        .where('claimHash', '=', claimHash)
+        .executeTakeFirst()
+      if (!row?.prompt || !row.stepHandler) return null
+      if (row.partsRead < promptParts(row.prompt).length) return null
+      if (!(await update(taskId, claimHash, { claimMs: now() }))) return null
+      return { handler: row.stepHandler, context: JSON.parse(row.stepContext ?? '{}') as unknown }
+    },
+
     async submit(
       taskId: string,
       claimToken: string,
@@ -251,7 +314,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       }
       const row = await db
         .selectFrom(tasks)
-        .select(['prompt', 'answerSchema', 'rejected', 'partsRead'])
+        .select(['prompt', 'answerSchema', 'rejected', 'partsRead', 'singleClaim'])
         .where('taskId', '=', taskId)
         .where('state', '=', 'claimed')
         .where('claimHash', '=', claimHash)
@@ -265,11 +328,16 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         }
       const parsed = parseAnswer(answer, answerSchema(row.answerSchema))
       if (parsed.ok) {
-        const accepted = await update(taskId, claimHash, { ...noText, state: 'answered', answer })
+        const { data } = Blocked.safeParse(parsed.value)
+        const toolMissing = data?.blocked === 'browser' ? 1 : 0
+        const done = { ...noText, state: 'answered' as const, answer, toolMissing }
+        const accepted = await update(taskId, claimHash, done)
         return accepted ? { result: 'accepted', message: 'Accepted. The task is done.' } : refused
       }
       if (row.rejected) {
-        const ended = await fail(taskId, claimHash, 'invalid_output', parsed.message)
+        const ended = row.singleClaim
+          ? await lose(taskId, claimHash)
+          : await fail(taskId, claimHash, 'invalid_output', parsed.message)
         return ended ? { result: 'failed', message: parsed.message } : refused
       }
       const kept = await update(taskId, claimHash, { rejected: 1 })
@@ -282,13 +350,15 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       await expire()
       const row = await db
         .selectFrom(tasks)
-        .select('claims')
+        .select(['claims', 'kind', 'singleClaim'])
         .where('taskId', '=', taskId)
         .where('claimHash', '=', claimHash)
         .executeTakeFirst()
+      const toolMissing = reason === 'unavailable' && row && row.kind !== 'text' ? 1 : 0
+      if (row?.singleClaim) return lose(taskId, claimHash, toolMissing)
       return reason === 'interrupted' && row && row.claims < maxClaims
         ? putBack(taskId, claimHash)
-        : fail(taskId, claimHash, reason)
+        : fail(taskId, claimHash, reason, undefined, toolMissing)
     },
 
     /**
@@ -313,15 +383,41 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       return news.length ? length : 0
     },
 
+    /**
+     * Records work that is done once, by an assistant that runs inside the calling step. False
+     * when it already began: if that call died, the task ends as unknown and is not repeated.
+     */
+    async begin({ taskId, provider, runId, kind, deadlineMs }: Stored) {
+      await expire()
+      const at = now()
+      const row = {
+        ...newTask,
+        ...noText,
+        provider,
+        runId: runId ?? null,
+        kind,
+        state: 'claimed' as const,
+        singleClaim: 1,
+        claims: 1,
+        claimHash: digest(randomUUID()),
+        claimMs: at,
+        // The turn ends itself at its deadline, so this one only finds a dead one.
+        deadlineMs: deadlineMs + 60_000,
+        createdMs: at,
+        updatedMs: at,
+      }
+      const begun = await db
+        .insertInto(tasks)
+        .values({ taskId, ...row })
+        .onConflict((c) => c.column('taskId').doUpdateSet(row).where(neverLost))
+        .returning('taskId')
+        .executeTakeFirst()
+      return Boolean(begun)
+    },
+
     /** Stores the outcome of a task that was never offered to a worker. */
     async store(
-      {
-        taskId,
-        provider,
-        kind,
-        deadlineMs,
-        runId,
-      }: Pick<Offer, 'taskId' | 'provider' | 'kind' | 'deadlineMs' | 'runId'>,
+      { taskId, provider, kind, deadlineMs, runId, once }: Stored,
       startedMs: number,
       outcome: { answer: string } | { error: TaskError },
     ) {
@@ -338,6 +434,10 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       const row = {
         ...newTask,
         ...noText,
+        // Work that never began may be asked again. Any other may not.
+        ...(once && !('error' in outcome && outcome.error.effects === 'none')
+          ? { singleClaim: 1, claims: 1 }
+          : {}),
         provider,
         runId: runId ?? null,
         kind,
@@ -410,6 +510,14 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
 
     /** Ends a task that nobody finished in time. */
     async giveUp(taskId: string) {
+      const claimed = await db
+        .selectFrom(tasks)
+        .select('claimHash')
+        .where('taskId', '=', taskId)
+        .where('state', '=', 'claimed')
+        .where('singleClaim', '=', 1)
+        .executeTakeFirst()
+      if (claimed?.claimHash) await lose(taskId, claimed.claimHash)
       await db
         .updateTable(tasks)
         .set({ ...noText, state: 'failed', errorCode: 'timeout', updatedMs: now() })
@@ -455,6 +563,24 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .limit(1)
         .executeTakeFirst()
       return latest?.state === 'answered'
+    },
+
+    /** The kinds of work whose latest finished task did not have the tools it needed. */
+    async missingTools(provider: string) {
+      const rows = await db
+        .selectFrom(tasks)
+        .select(['kind', 'toolMissing'])
+        .where('provider', '=', provider)
+        .where('kind', '!=', 'text')
+        .where('claims', '>', 0)
+        .where((e) => e.or([e('state', '=', 'answered'), e('toolMissing', '=', 1)]))
+        .orderBy('updatedMs', 'desc')
+        .execute()
+      const latest = (part: string) => rows.find(({ kind }) => kind.startsWith(part))?.toolMissing
+      return {
+        browser: Boolean(latest('browser.')),
+        mail: Boolean(latest('connector.gmail.')),
+      }
     },
 
     /** The sign-out or usage limit that the provider's latest work ran into, if it still counts. */

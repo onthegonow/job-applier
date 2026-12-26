@@ -20,15 +20,12 @@ export function useAssistants(watch = false) {
 }
 
 /**
- * Why mail, LinkedIn and form filling cannot run now, or null. While the answer is unknown it
- * is null too: the server refuses such work itself.
+ * Whether there is no assistant that work could go to. While the answer is unknown it is false:
+ * the server refuses such work itself.
  */
 export function useAutomationRefusal() {
   const { data } = useAssistants()
-  if (!data) return null
-  const active = data.assistants.find((each) => each.id === data.active)
-  if (!active) return { name: null }
-  return active.automation ? null : { name: active.name }
+  return !!data && !data.active
 }
 
 const when = (time: number) => new Date(time).toLocaleString()

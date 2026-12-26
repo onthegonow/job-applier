@@ -67,7 +67,7 @@ export function activeAssistant(): AssistantApp | null {
   return installed.length === 1 ? installed[0] : null
 }
 
-/** Why no text work can start now, for a person to read, or null. */
+/** Why no work can start now, for a person to read, or null. */
 export function textRefusal(): string | null {
   const app = activeAssistant()
   if (!app) return 'Choose an assistant in Settings first.'
@@ -76,22 +76,14 @@ export function textRefusal(): string | null {
     : `The ${app.name} app is not installed. Install it or choose another assistant in Settings.`
 }
 
-/** Why mail, LinkedIn and form filling cannot start now, or null. */
-export function automationRefusal(): string | null {
-  const app = activeAssistant()
-  if (app && !app.automation) return `This is not available with ${app.name} yet.`
-  return textRefusal()
-}
-
-export function requireAutomation(): void {
-  // A preview copy starts nothing, whichever assistant is chosen.
-  if (previewMode()) throw previewError()
-  const refusal = automationRefusal()
-  if (refusal) throw new ConflictError(refusal)
-}
+/** Mail, LinkedIn and form filling run on every assistant that text work runs on. */
+export const automationRefusal = textRefusal
 
 export function requireText(): void {
+  // A preview copy starts nothing, whichever assistant is chosen.
   if (previewMode()) throw previewError()
   const refusal = textRefusal()
   if (refusal) throw new ConflictError(refusal)
 }
+
+export const requireAutomation = requireText

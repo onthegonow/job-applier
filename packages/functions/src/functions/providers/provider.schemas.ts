@@ -21,8 +21,8 @@ export const AssistantView = z.object({
   /** Epoch milliseconds, when a usage limit's reset time is known. */
   resumeAt: z.number().nullable(),
   download: z.string(),
-  /** Whether mail, LinkedIn and form filling run on it. */
-  automation: z.boolean(),
+  /** What its last task that needed the browser or mail did not have. */
+  missing: z.object({ browser: z.boolean(), mail: z.boolean() }),
   wokenBy: z.enum(['heartbeat', 'plugin']),
   threadVariable: z.string(),
   thread: z.enum(['chosen', 'declined', 'open']),

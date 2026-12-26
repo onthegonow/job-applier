@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { z } from 'zod'
+import { codexProvider } from '../../src/providers/adapters/codex-text.js'
+import { Blocked, type TaskRequest } from '../../src/providers/contract.js'
+import type { BoundSteps } from '../../src/providers/task-steps.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
+import { database } from './assistant-server.test.js'
+
+const original = process.env.JOB_APPLIER_CODEX_BIN
+const threadId = '11111111-2222-4333-8444-555555555555'
+type Ask = { method: string; params: Record<string, unknown> }
+
+/** Stands in for the program: it asks the app each question in turn, then answers the task. */
+function browserStandIn(t: TestContext, asks: Ask[], answer = '{"ok":true}') {
+  const root = mkdtempSync(join(tmpdir(), 'job-applier-browser-'))
+  const log = join(root, 'log')
+  writeFileSync(
+    join(root, 'stand-in'),
+    `#!/usr/bin/env node
+const fs=require('node:fs')
+if(process.argv[2]==='archive')process.exit(0)
+const asks=${JSON.stringify(asks)}
+const thread={id:'${threadId}'},turn={id:'turn',status:'completed'}
+const emit=m=>console.log(JSON.stringify(m))
+const next=()=>{
+ const ask=asks.shift()
+ if(ask?.method==='item/completed'){emit(ask);return next()}
+ if(ask)return emit({id:'ask',...ask})
+ emit({method:'item/completed',params:{threadId:thread.id,turnId:'turn',item:{type:'agentMessage',text:${JSON.stringify(answer)}}}})
+ emit({method:'turn/completed',params:{threadId:thread.id,turn}})
+}
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+ fs.appendFileSync(${JSON.stringify(log)},line+'\\n')
+ const {id,method}=JSON.parse(line)
+ if(id==='ask')return next()
+ if(!id)return
+ emit({id,result:{thread,turn}})
+ if(method==='turn/start')next()
+})
+`,
+    { mode: 0o700 },
+  )
+  process.env.JOB_APPLIER_CODEX_BIN = join(root, 'stand-in')
+  t.after(() => {
+    process.env.JOB_APPLIER_CODEX_BIN = original
+    rmSync(root, { recursive: true, force: true })
+  })
+  return () =>
+    readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+}
+
+const inTurn = { threadId, turnId: 'turn' }
+const call = (tool: string, input: unknown): Ask => ({
+  method: 'item/tool/call',
+  params: { ...inTurn, tool, arguments: input },
+})
+const access: Ask = {
+  method: 'mcpServer/elicitation/request',
+  params: {
+    ...inTurn,
+    serverName: 'cua_repl',
+    mode: 'form',
+    message: 'Allow Computer Use to use "Brave Browser"?',
+    requestedSchema: { type: 'object' },
+  },
+}
+const steps = (answer: BoundSteps['answer'], handler: BoundSteps['handler'] = 'outreach') => ({
+  handler,
+  context: {},
+  tools: [{ name: 'synthetic_check', description: 'Synthetic.', inputSchema: {} }],
+  answer,
+})
+const request = (changes: Partial<TaskRequest<unknown>> = {}): TaskRequest<unknown> => ({
+  taskId: crypto.randomUUID(),
+  capability: 'browser.act',
+  prompt: 'synthetic prompt',
+  schema: z.union([Blocked, z.object({ ok: z.boolean() })]),
+  effort: 'medium',
+  tools: [],
+  deadlineMs: 10_000,
+  signal: new AbortController().signal,
+  ...changes,
+})
+
+async function setup(t: TestContext) {
+  const kysely = await database()
+  t.after(() => kysely.destroy())
+  return { kysely, queue: taskQueue(kysely), provider: codexProvider({ kysely }) }
+}
+
+void test('a browser turn asks for leave through its steps and reports to its thread', async (t) => {
+  const { provider } = await setup(t)
+  const failed = {
+    method: 'item/completed',
+    params: {
+      ...inTurn,
+      item: {
+        type: 'mcpToolCall',
+        server: 'cua_repl',
+        status: 'failed',
+        error: { message: 'Allow access to file URLs' },
+      },
+    },
+  }
+  const sent = browserStandIn(t, [access, failed, call('synthetic_check', { sample: 1 })])
+  const seen: unknown[] = []
+  let verified = 0
+  const task = request({
+    steps: steps(async (given) => {
+      seen.push(given)
+      return { sendAllowed: true }
+    }),
+    thread: {
+      title: 'Synthetic',
+      opened: async (id) => void seen.push(id),
+      verify: async () => void (verified += 1),
+      acted: async (issue) => void seen.push(issue),
+    },
+  })
+  await provider.start(task)
+  const result = await provider.collect(task.taskId, task.schema)
+  assert.ok(result.ok)
+  assert.deepEqual(result.value, { ok: true })
+  assert.deepEqual(seen, [
+    threadId,
+    'fileAccess',
+    { name: 'synthetic_check', input: { sample: 1 } },
+  ])
+  assert.equal(verified, 2, 'before the turn and before the browser was granted')
+  const replies = sent().filter(({ id }) => id === 'ask')
+  assert.equal(replies[0].result.action, 'accept')
+  assert.match(JSON.stringify(replies[1]), /sendAllowed/)
+  const { params } = sent().find(({ method }) => method === 'thread/start')
+  assert.deepEqual(
+    params.dynamicTools.map((tool: { name: string }) => tool.name),
+    ['synthetic_check'],
+  )
+  assert.match(params.developerInstructions, /sendAllowed:true/)
+})
+
+void test('a job’s thread is resumed, and its first turn already has the form’s tools', async (t) => {
+  const { provider } = await setup(t)
+  const sent = browserStandIn(t, [])
+  const thread = { title: 'Synthetic', opened: async () => {}, verify: async () => {} }
+  await provider.start(request({ capability: 'browser.read', thread }))
+  await provider.start(request({ capability: 'browser.read', thread: { ...thread, id: threadId } }))
+  const starts = sent().filter(({ method }) => method === 'thread/start')
+  assert.equal(starts.length, 1)
+  assert.ok(Array.isArray(starts[0].params.dynamicTools))
+  assert.ok(
+    sent().some(({ method, params }) => method === 'thread/resume' && params.threadId === threadId),
+  )
+})
+
+void test('a worker’s own reason, and one that a step gives, are answers', async (t) => {
+  const { provider } = await setup(t)
+  const task = request()
+  browserStandIn(t, [], '{"blocked":"tab"}')
+  await provider.start(task)
+  const own = await provider.collect(task.taskId, task.schema)
+  assert.deepEqual(own.ok && own.value, { blocked: 'tab' })
+  browserStandIn(t, [call('synthetic_check', {})])
+  const refused = request({ steps: steps(() => Promise.reject(new Error('review'))) })
+  await provider.start(refused)
+  const given = await provider.collect(refused.taskId, refused.schema)
+  assert.deepEqual(given.ok && given.value, { blocked: 'review' })
+})
+
+void test('a call no step knows ends the turn, which may have had effects and is not repeated', async (t) => {
+  const { provider } = await setup(t)
+  const sent = browserStandIn(t, [call('another_tool', {})])
+  const task = request({ steps: steps(async () => ({})) })
+  await provider.start(task)
+  await provider.start(task)
+  const state = await provider.check(task.taskId)
+  assert.ok(state.state === 'failed')
+  assert.deepEqual([state.error.code, state.error.effects], ['needs_user', 'possible'])
+  assert.equal(sent().filter(({ method }) => method === 'turn/start').length, 1)
+})
+
+void test('reading may be asked again after a failure', async (t) => {
+  const { provider } = await setup(t)
+  browserStandIn(t, [], 'not JSON')
+  const task = request({ capability: 'browser.read' })
+  await provider.start(task)
+  const state = await provider.check(task.taskId)
+  assert.ok(state.state === 'failed')
+  assert.deepEqual([state.error.code, state.error.effects], ['invalid_output', 'none'])
+  browserStandIn(t, [])
+  await provider.start(task)
+  assert.deepEqual(await provider.check(task.taskId), { state: 'ready' })
+})
+
+void test('work that a killed app had begun is not begun again', async (t) => {
+  const { provider, kysely } = await setup(t)
+  const sent = browserStandIn(t, [])
+  const task = request()
+  const begun = { taskId: task.taskId, provider: 'codex', kind: 'browser.act', deadlineMs: 10_000 }
+  const clock = { now: Date.now() - 20_000 }
+  assert.equal(await taskQueue(kysely, () => clock.now).begin(begun), true)
+  await provider.start(task)
+  assert.throws(sent, /ENOENT/, 'nothing was started')
+  assert.deepEqual(await provider.check(task.taskId), { state: 'running' })
+  clock.now -= 60_000
+  await kysely
+    .updateTable('jobApplierAssistantTasks')
+    .set({ claimMs: clock.now })
+    .where('taskId', '=', task.taskId)
+    .execute()
+  const state = await provider.check(task.taskId)
+  assert.ok(state.state === 'failed')
+  assert.deepEqual([state.error.code, state.error.effects], ['unknown_outcome', 'possible'])
+  await provider.start(task)
+  assert.throws(sent, /ENOENT/)
+})
+
+void test('the app calls connectors without a turn', async (t) => {
+  const { provider } = await setup(t)
+  const root = mkdtempSync(join(tmpdir(), 'job-applier-connector-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  process.env.JOB_APPLIER_CODEX_BIN = join(root, 'stand-in')
+  t.after(() => void (process.env.JOB_APPLIER_CODEX_BIN = original))
+  writeFileSync(
+    join(root, 'stand-in'),
+    `#!/usr/bin/env node
+const emit=m=>console.log(JSON.stringify(m))
+require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
+ const {id,method,params}=JSON.parse(line)
+ if(!id)return
+ if(method==='turn/start')process.exit(1)
+ if(method==='mcpServerStatus/list')return emit({id,result:{data:[{name:params.serverName,tools:{'synthetic.read':{}}}]}})
+ if(method==='mcpServer/tool/call')return emit({id,result:params.tool==='synthetic.read'?{structuredContent:params.arguments}:{isError:true}})
+ emit({id,result:{thread:{id:'thread'}}})
+})
+`,
+    { mode: 0o700 },
+  )
+  const seen = await provider.connectors!(async ({ tools, call }) => [
+    Object.keys(tools),
+    await call('synthetic.read', { sample: 1 }),
+  ])
+  assert.deepEqual(seen, [['synthetic.read'], { sample: 1 }])
+  await assert.rejects(
+    provider.connectors!(({ call }) => call('synthetic.other', {})),
+    { message: 'connector' },
+  )
+})

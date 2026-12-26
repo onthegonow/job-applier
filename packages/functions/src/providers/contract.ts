@@ -89,6 +89,13 @@ export type TaskState =
   | { state: 'waiting' | 'running' | 'ready' }
   | { state: 'failed'; error: TaskError }
 
+export type ConnectorSession = {
+  /** The connector's own inventory, by tool name (`gmail.search_emails`). */
+  tools: Record<string, { inputSchema?: unknown; _meta?: { link_accounts?: unknown } }>
+  /** Returns `structuredContent`. Throws Error('connector') on an error or no content. */
+  call(tool: string, args: Record<string, unknown>): Promise<unknown>
+}
+
 export type ProviderStatus = {
   installed: boolean
   launches: boolean
@@ -114,9 +121,12 @@ export interface Provider {
   status(signal: AbortSignal): Promise<ProviderStatus>
   /** What is known to be missing, found without starting anything. */
   blocker?(): Promise<z.infer<typeof Blocker> | null>
+  /** Only where the app itself can call the person's connectors, without a model turn. */
+  connectors?: <T>(use: (session: ConnectorSession) => Promise<T>) => Promise<T>
   /**
    * One attempt under the request's `taskId`. Starting a task again attaches to it while it is
-   * open or its answer is not cleared; one that failed or was cleared is asked anew.
+   * open or its answer is not cleared; one that failed or was cleared is asked anew. Work that
+   * changes something outside is never asked again once a worker had it.
    */
   start<T>(request: TaskRequest<T>): Promise<void>
   check(taskId: string): Promise<TaskState>

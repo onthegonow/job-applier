@@ -8,6 +8,8 @@ import { claudeDesktopProvider } from '../../src/providers/adapters/claude-deskt
 import type { TaskRequest } from '../../src/providers/contract.js'
 import { accessFile } from '../../src/providers/task-access.js'
 import { assistantServer, claimNext, mcpClient } from './assistant-server.test.js'
+import { outreachSteps } from '../../src/job-applier/outreach-steps.js'
+import { bindSteps, type StepHandler } from '../../src/providers/task-steps.js'
 import { complete, contractCases } from './contract-cases.js'
 import type { FakeReply } from './fake-provider.js'
 
@@ -214,7 +216,7 @@ void test('the routes refuse a caller without the token and any preview copy', a
 
 void test('other capabilities are unavailable and store no text', async (t) => {
   const { provider, db } = await setup(t)
-  const result = await complete(provider, request({ capability: 'browser.act' }))
+  const result = await complete(provider, request({ capability: 'connector.calendar.write' }))
   assert.equal(!result.ok && result.error.code, 'unavailable')
   const row = await db.selectFrom('jobApplierAssistantTasks').selectAll().executeTakeFirstOrThrow()
   assert.deepEqual([row.state, row.prompt, row.answerSchema], ['failed', null, null])
@@ -265,3 +267,80 @@ void test(
     assert.ok(ready.collector?.threadSeenAt)
   },
 )
+
+/** Stands in for the outreach handler, so the calls are seen and nothing else is needed. */
+function stubSteps(t: TestContext, answer: StepHandler['answer']) {
+  const original = { ...outreachSteps }
+  t.after(() => Object.assign(outreachSteps, original))
+  Object.assign(outreachSteps, {
+    tools: [{ name: 'synthetic_check', description: 'Synthetic leave.', inputSchema: {} }],
+    answer,
+  })
+}
+
+const post = (access: { url: string; token: string }, path: string, body: unknown) =>
+  fetch(access.url + '/assistant/tasks/' + path, {
+    method: 'POST',
+    headers: {
+      Origin: new URL(access.url).origin,
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + access.token,
+    },
+    body: JSON.stringify(body),
+  })
+
+void test('a browser worker asks for leave from saved context, across a restart', async (t) => {
+  const { db, provider, access, stop, start, logged } = await setup(t)
+  const calls: unknown[] = []
+  stubSteps(t, async (_services, context, call) => {
+    calls.push({ context, call })
+    if (call.name === 'tab') throw new Error('tab')
+    if (call.name === 'broken') throw new Error('private words')
+    return { sendAllowed: true }
+  })
+  const services = { kysely: db } as unknown as Parameters<typeof bindSteps>[0]
+  const steps = bindSteps(services, 'outreach', { revision: 'one' })
+  await provider.start(request({ capability: 'browser.act', steps }))
+  const taskId = 'synthetic-task'
+  const claimBy = async (worker?: string) => {
+    const response = await post(access, 'claim', { taskId, sessionId: 'synthetic', worker })
+    return ((await response.json()) as { claim: { claimToken: string; prompt: string } | null })
+      .claim
+  }
+  assert.equal(await claimBy(), null, 'a text worker cannot take browser work')
+  assert.equal(await claimBy('job-applier:mail-reader'), null)
+  const claim = await claimBy('job-applier:browser-worker')
+  assert.ok(claim)
+  assert.ok(claim.prompt.endsWith('synthetic private prompt'))
+  assert.match(claim.prompt, /synthetic_check: Synthetic leave\./)
+  const step = (name: string, claimToken = claim.claimToken) =>
+    post(access, 'step', { taskId, claimToken, name, input: { sample: 1 } })
+  assert.deepEqual(await (await step('synthetic_check')).json(), {
+    live: true,
+    answer: { sendAllowed: true },
+  })
+  await stop()
+  await start()
+  assert.equal((await step('synthetic_check')).status, 200)
+  const seen = {
+    context: { revision: 'one' },
+    call: { name: 'synthetic_check', input: { sample: 1 } },
+  }
+  assert.deepEqual(calls, [seen, seen])
+  assert.deepEqual(await (await step('tab')).json(), {
+    live: true,
+    answer: { stop: true, blocked: 'tab' },
+  })
+  const broken = await step('broken')
+  assert.equal(broken.status, 409)
+  assert.doesNotMatch((await broken.text()) + logged.join(), /private words/)
+  await provider.clear(taskId)
+  assert.deepEqual(await (await step('synthetic_check')).json(), { live: false, answer: null })
+  assert.equal(calls.length, 4, 'a cancelled task asks nothing')
+  const state = await provider.check(taskId)
+  assert.equal(state.state === 'failed' && state.error.effects, 'possible')
+  // The step that started it runs again: neither it nor a refusal hides that a worker had it.
+  await provider.start(request({ capability: 'browser.act', steps }))
+  await provider.start(request({ capability: 'browser.act', steps, signal: AbortSignal.abort() }))
+  assert.deepEqual(await provider.check(taskId), state)
+})

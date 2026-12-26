@@ -70,12 +70,12 @@ async function readiness(services: Services, app: AssistantApp): Promise<Trouble
 
 async function look(services: Services, app: AssistantApp, declined: string[]): Promise<View> {
   const installed = isInstalled(app)
-  const { id, name, download, automation, wokenBy, threadVariable } = app
+  const { id, name, download, wokenBy, threadVariable } = app
   return {
     id,
     name,
     download,
-    automation,
+    missing: await taskQueue(services.kysely).missingTools(id),
     wokenBy,
     threadVariable,
     installed,

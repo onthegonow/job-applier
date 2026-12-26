@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { app, mac } from './setup-machine.test.js'
+import { answerAsWorker, app, mac } from './setup-machine.test.js'
 
 const of = <T extends { id: string }>(assistants: T[], id: string) =>
   assistants.find((each) => each.id === id)!
@@ -168,4 +168,16 @@ void test('two checks at once are one check', async (t) => {
   await Promise.all([setup({ check: 'codex' }), setup({ check: 'codex' })])
   await settled()
   assert.equal(prompts().length, 1)
+})
+
+void test('setup names what the last browser and mail tasks lacked, and starts nothing', async (t) => {
+  const { started } = mac(t, { claude: true })
+  const { setup, queue } = await app(t)
+  const missing = async () => of((await setup()).assistants, 'claude').missing
+  assert.deepEqual(await missing(), { browser: false, mail: false })
+  const task = { provider: 'claude', prompt: 'x', schema: {}, deadlineMs: 60_000 }
+  await queue.offer({ ...task, taskId: 'page', kind: 'browser.act', once: true })
+  await answerAsWorker(queue, { blocked: 'browser' })
+  assert.deepEqual(await missing(), { browser: true, mail: false })
+  assert.deepEqual(started(), [])
 })

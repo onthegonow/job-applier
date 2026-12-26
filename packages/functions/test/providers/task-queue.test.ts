@@ -173,3 +173,101 @@ void test('waiting work is announced once, then again after half an hour or on a
   clock.now += 30 * 60_000 + 1
   assert.equal(await queue.announce(false), 3)
 })
+
+const act = {
+  ...task,
+  kind: 'browser.act',
+  once: true,
+  steps: { handler: 'outreach', context: { revision: 'synthetic' } },
+}
+const lost = async (row: () => Promise<Record<string, unknown>>) => {
+  const { state, errorCode, errorEffects, stepContext } = await row()
+  assert.deepEqual(
+    [state, errorCode, errorEffects, stepContext],
+    ['failed', 'unknown_outcome', 'possible', null],
+  )
+}
+
+void test('work that changes something outside is handed out once, however its claim ends', async (t) => {
+  const ends: Record<string, (s: Awaited<ReturnType<typeof setup>>, token: string) => unknown> = {
+    lapsed: ({ clock }) => (clock.now += task.deadlineMs),
+    interrupted: ({ queue }, token) => queue.release(id, token, 'interrupted'),
+    unavailable: ({ queue }, token) => queue.release(id, token, 'unavailable'),
+    collected: ({ queue }) => queue.giveUp(id),
+    invalid: async ({ queue }, token) => {
+      await queue.submit(id, token, '{}')
+      assert.equal((await queue.submit(id, token, '{}')).result, 'failed')
+    },
+  }
+  for (const [name, end] of Object.entries(ends)) {
+    const s = await setup(t)
+    await s.queue.offer(act)
+    const { claimToken } = await claimed(s.queue)
+    await end(s, claimToken)
+    assert.deepEqual(await s.queue.waiting(), [], name)
+    await lost(s.row)
+    // The step that started it runs again after a crash.
+    await s.queue.offer(act)
+    assert.equal(await s.queue.claim(id, 'again'), null, name)
+    assert.equal(await s.queue.step(id, claimToken), null, name)
+    await lost(s.row)
+  }
+})
+
+void test('once cancelled or cleared after a claim it is not asked again, but unclaimed it may be', async (t) => {
+  const { queue } = await setup(t)
+  await queue.offer(act)
+  await queue.clear(id)
+  await queue.offer(act)
+  const { claimToken } = await claimed(queue)
+  assert.equal((await queue.submit(id, claimToken, '{"ok":true}')).result, 'accepted')
+  await queue.clear(id)
+  await queue.offer(act)
+  assert.deepEqual(await queue.waiting(), [])
+})
+
+void test('each step renews the claim, and nothing is answered once it is over', async (t) => {
+  const { queue, clock } = await setup(t)
+  await queue.offer(act)
+  const { claimToken } = await claimed(queue)
+  for (let times = 0; times < 4; times++) {
+    clock.now += task.deadlineMs - 1
+    assert.deepEqual(await queue.step(id, claimToken), {
+      handler: 'outreach',
+      context: { revision: 'synthetic' },
+    })
+  }
+  assert.equal(await queue.step(id, 'wrong'), null)
+  await queue.clear(id)
+  assert.equal(await queue.step(id, claimToken), null)
+})
+
+void test('leave is refused until every part of the rules was read, and to a task without steps', async (t) => {
+  const { queue } = await setup(t)
+  await queue.offer({ ...act, prompt: 'rule '.repeat(20_000) })
+  const { claimToken, parts } = await claimed(queue)
+  assert.equal(await queue.step(id, claimToken), null)
+  for (let part = 2; part <= parts; part++) await queue.readPart(id, claimToken, part)
+  assert.ok(await queue.step(id, claimToken))
+  await queue.offer({ ...task, taskId: 'plain' })
+  const plain = await queue.claim('plain', 'worker')
+  assert.equal(await queue.step('plain', plain!.claimToken), null)
+})
+
+void test('missing tools are remembered from the last task that needed them', async (t) => {
+  const { queue, clock } = await setup(t)
+  const missing = () => queue.missingTools('synthetic')
+  const schema = {}
+  await queue.offer({ ...task, kind: 'browser.read', schema })
+  const first = await claimed(queue)
+  await queue.submit(id, first.claimToken, '{"blocked":"browser"}')
+  await queue.offer({ ...task, taskId: 'mail', kind: 'connector.gmail.read' })
+  const mail = await queue.claim('mail', 'worker')
+  await queue.release('mail', mail!.claimToken, 'unavailable')
+  assert.deepEqual(await missing(), { browser: true, mail: true })
+  clock.now += 1
+  await queue.offer({ ...task, taskId: 'later', kind: 'browser.act', schema })
+  const later = await queue.claim('later', 'worker')
+  await queue.submit('later', later!.claimToken, '{"blocked":"tab"}')
+  assert.deepEqual(await missing(), { browser: false, mail: true })
+})
