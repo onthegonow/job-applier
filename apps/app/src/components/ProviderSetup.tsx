@@ -1,0 +1,286 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  ArrowUpRight,
+  Check,
+  CircleAlert,
+  CircleDashed,
+  LoaderCircle,
+  Settings,
+} from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Button } from '@project/blocks/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@project/blocks/ui/card'
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from '@project/blocks/ui/sheet'
+import { m } from '@/i18n/messages'
+import { desktop } from '@/lib/desktop'
+import { problem } from '@/lib/preview'
+import {
+  assistantKey,
+  assistantProblem,
+  useAssistants,
+  type Assistant,
+  type Setup,
+} from '@/lib/provider'
+import { CopyButton } from './editor/BrowserRequest'
+
+const dismissed = 'job-applier:setup-later'
+
+function wasDismissed() {
+  try {
+    return sessionStorage.getItem(dismissed) !== null
+  } catch {
+    return false
+  }
+}
+
+type Change = { choose?: string; check?: string; withoutThread?: string }
+
+function useSetup(open: boolean) {
+  const client = useQueryClient()
+  const query = useAssistants(open)
+  const change = useMutation({
+    mutationFn: (input: Change) => desktop.post('/assistant/setup', input),
+    onMutate: () => client.cancelQueries({ queryKey: assistantKey }),
+    onSuccess: (data) => client.setQueryData<Setup>(assistantKey, data),
+  })
+  return { data: query.data, query, change }
+}
+
+const bothNames = ({ assistants: [first, second] }: Setup) => ({
+  first: first.name,
+  second: second.name,
+})
+
+const stateIcons = {
+  ready: Check,
+  checking: LoaderCircle,
+  unchecked: CircleDashed,
+  problem: CircleAlert,
+}
+
+function AssistantCard({
+  assistant,
+  setup,
+  change,
+}: {
+  assistant: Assistant
+  setup: Setup
+  change: ReturnType<typeof useSetup>['change']
+}) {
+  const heading = useId()
+  const { id, name, installed, state } = assistant
+  const chosen = setup.chosen === id
+  const Icon = stateIcons[state]
+  const text = {
+    ready: m.provider__ready(),
+    checking: m.provider__checking(),
+    unchecked: m.provider__unchecked(),
+    problem: assistantProblem(assistant),
+  }[state]
+  return (
+    <Card variant="panel" role="group" aria-labelledby={heading}>
+      <CardHeader>
+        <CardTitle>
+          <span id={heading}>
+            {chosen ? m.provider__inUse({ name }) : m.provider__name({ name })}
+          </span>
+        </CardTitle>
+      </CardHeader>
+      <CardContent layout="stack">
+        <p role="status" className="flex items-start gap-2 text-sm">
+          <Icon
+            aria-hidden
+            className={
+              state === 'checking'
+                ? 'mt-0.5 size-4 shrink-0 motion-safe:animate-spin'
+                : state === 'problem' && installed
+                  ? 'mt-0.5 size-4 shrink-0 text-destructive'
+                  : 'mt-0.5 size-4 shrink-0'
+            }
+          />
+          {text}
+        </p>
+        {!assistant.automation && installed && (
+          <p className="text-xs text-muted-foreground">{m.provider__limits({ name })}</p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {installed && !chosen && (
+            <Button
+              size="sm"
+              disabled={change.isPending}
+              onClick={() => change.mutate({ choose: id })}
+            >
+              {m.provider__use({ name })}
+            </Button>
+          )}
+          {installed && (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={m.provider__checkLabel({ name })}
+              disabled={change.isPending || state === 'checking'}
+              onClick={() => change.mutate({ check: id })}
+            >
+              {m.provider__check()}
+            </Button>
+          )}
+          {!installed && (
+            <Button size="sm" variant="outline" asChild>
+              <a href={assistant.download} target="_blank" rel="noreferrer">
+                {m.provider__get({ name })}
+                <ArrowUpRight aria-hidden />
+              </a>
+            </Button>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
+
+function MainThread({
+  assistant,
+  change,
+}: {
+  assistant: Assistant
+  change: ReturnType<typeof useSetup>['change']
+}) {
+  const { id, name, thread } = assistant
+  return (
+    <section className="space-y-2">
+      <h3 className="font-semibold">{m.provider__threadTitle()}</h3>
+      {thread === 'chosen' ? (
+        <p>{m.provider__threadChosen({ name })}</p>
+      ) : (
+        <>
+          <p>{m.provider__threadHelp({ name })}</p>
+          <p className="rounded-md border bg-muted p-3 text-xs">{m.provider__threadPrompt()}</p>
+          <div className="flex flex-wrap gap-2">
+            <CopyButton label={m.provider__threadCopy()} text={m.provider__threadPrompt()} />
+            {thread === 'open' && (
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={change.isPending}
+                onClick={() => change.mutate({ withoutThread: id })}
+              >
+                {m.provider__threadLater()}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </section>
+  )
+}
+
+function SetupSteps({
+  setup,
+  change,
+}: {
+  setup: Setup
+  change: ReturnType<typeof useSetup>['change']
+}) {
+  const { assistants, chosen, next } = setup
+  const installed = assistants.filter((each) => each.installed)
+  const about = assistants.find((each) => each.id === (chosen ?? setup.about))
+  const names = bothNames(setup)
+  // Once per opening. What was checked before is not checked again.
+  const started = useRef(false)
+  const { mutate } = change
+  const unchecked = installed.some((each) => each.state === 'unchecked')
+  useEffect(() => {
+    if (started.current || !unchecked) return
+    started.current = true
+    mutate({ check: 'all' })
+  }, [unchecked, mutate])
+  return (
+    <>
+      {setup.unreadable && <p role="alert">{m.provider__unreadable()}</p>}
+      <h3 className="font-semibold">
+        {next === 'choose'
+          ? m.provider__question(names)
+          : next === 'done'
+            ? m.provider__done({ name: about?.name ?? '' })
+            : m.provider__assistants()}
+      </h3>
+      {!installed.length && <p>{m.provider__none(names)}</p>}
+      {assistants.map((assistant) => (
+        <AssistantCard key={assistant.id} assistant={assistant} setup={setup} change={change} />
+      ))}
+      {about?.installed && about.problem !== 'no_plugin' && (chosen || installed.length === 1) && (
+        <MainThread assistant={about} change={change} />
+      )}
+    </>
+  )
+}
+
+export function ProviderSetup() {
+  const [opened, open] = useState<boolean>()
+  const { data, query, change } = useSetup(!!opened)
+  const preview = useQuery({
+    queryKey: ['preview'],
+    queryFn: () => desktop.post('/editor/preview', {}),
+    staleTime: Infinity,
+  })
+  // First launch: nothing was chosen, so ask. A preview copy never does.
+  const asks = preview.data?.preview === false && data?.chosen === null && !wasDismissed()
+  if (opened === undefined && asks) open(true)
+  const attention = !!data?.chosen && (data.next === 'fix' || data.next === 'install')
+  const setOpen = (next: boolean) => {
+    open(next)
+    if (next) return
+    change.reset()
+    try {
+      sessionStorage.setItem(dismissed, '1')
+    } catch {
+      // Closing still counts for this page.
+    }
+  }
+  return (
+    <Sheet open={!!opened} onOpenChange={setOpen}>
+      <SheetTrigger asChild>
+        <Button
+          size="sm"
+          variant={attention ? 'secondary' : 'ghost'}
+          aria-label={attention ? m.provider__settingsAttention() : m.provider__settings()}
+          title={m.provider__settings()}
+        >
+          {attention ? <CircleAlert aria-hidden /> : <Settings aria-hidden />}
+          <span className="hidden md:inline">{m.provider__settings()}</span>
+        </Button>
+      </SheetTrigger>
+      <SheetContent closeLabel={m.provider__close()} className="overflow-y-auto">
+        <SheetHeader>
+          <SheetTitle>{m.provider__settings()}</SheetTitle>
+          <SheetDescription>{data && m.provider__intro(bothNames(data))}</SheetDescription>
+        </SheetHeader>
+        <div className="space-y-4 px-4 pb-4 text-sm">
+          {data ? (
+            <SetupSteps setup={data} change={change} />
+          ) : query.isError ? (
+            <Button size="sm" variant="outline" onClick={() => void query.refetch()}>
+              {m.provider__retry()}
+            </Button>
+          ) : (
+            <p role="status">{m.provider__loading()}</p>
+          )}
+          {change.isError && <p role="alert">{problem(change.error, m.provider__failed())}</p>}
+          <SheetClose asChild>
+            <Button size="sm" variant={data?.next === 'done' ? 'default' : 'outline'}>
+              {data?.next === 'done' ? m.provider__finish() : m.provider__later()}
+            </Button>
+          </SheetClose>
+        </div>
+      </SheetContent>
+    </Sheet>
+  )
+}

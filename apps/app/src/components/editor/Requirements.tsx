@@ -1,6 +1,7 @@
 import { problem } from '@/lib/preview'
 import { ReviewLinks } from './ResumeChanges'
 import { useCodexStatus } from './CodexStatus'
+import { workProblem } from '@/lib/provider'
 import { usePaneOpen, usePaneScroll } from '@/lib/pane'
 import {
   HighlightButton,
@@ -375,7 +376,7 @@ export function useAssessment(
     },
   })
   const review = query.data?.review
-  const codex = useCodexStatus(jobId, review?.pending ? review.revision : undefined)
+  const { data: run } = useCodexStatus(jobId, review?.pending ? review.revision : undefined)
   // Keep the initial estimate fixed through autosaves. An explicit request creates
   // a new, revision-bound model review. Old offsets are never used on changed text.
   const [initial, remember] = useState('')
@@ -460,7 +461,7 @@ export function useAssessment(
           request.isPending ||
           saving ||
           query.isPending ||
-          (review?.pending && codex.data?.state !== 'blocked' && !stale && !evidenceChanged)
+          (review?.pending && run?.state !== 'blocked' && !stale && !evidenceChanged)
         }
         onClick={() => {
           select()
@@ -473,7 +474,9 @@ export function useAssessment(
         {request.isError || query.isError
           ? problem(request.error, m.job__recalcFailed())
           : review?.pending || active?.kind === document
-            ? null
+            ? run?.state === 'blocked'
+              ? workProblem(run.reason, run.assistant, run.resumeAt)
+              : null
             : evidenceChanged
               ? m.cite__dirty()
               : stale

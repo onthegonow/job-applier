@@ -17,6 +17,8 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { Textarea } from '@project/blocks/ui/textarea'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { isSubmitted, useJob, useChange, type Job } from '@/lib/tracker'
+import { AssistantNotice } from '@/components/AssistantNotice'
+import { useAutomationRefusal } from '@/lib/provider'
 import { FieldStatus, useCodexStatus } from '@/components/editor/CodexStatus'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Input } from '@project/blocks/ui/input'
@@ -321,6 +323,7 @@ function CatalogQuestion({ row }: { row: QuestionRow }) {
 
 function EmployerPages({ job }: { job: Job }) {
   const client = useQueryClient()
+  const refusal = useAutomationRefusal()
   const change = useChange()
   const pages = useQuery({
     queryKey: ['submission-forms', job.id, job.pages],
@@ -370,13 +373,14 @@ function EmployerPages({ job }: { job: Job }) {
         </Button>
         <Button
           size="sm"
-          disabled={!!pending || change.isPending}
+          disabled={!!pending || change.isPending || !!refusal}
           onClick={() => change.mutate({ jobId: job.id, version: job.version, request: 'capture' })}
         >
           {current ? m.flow__next() : m.flow__capture()}
         </Button>
       </div>
-      {!pending && !current && !pages.isPending ? (
+      <AssistantNotice feature="forms" />
+      {!pending && !current && !pages.isPending && !refusal ? (
         <p className="rounded-lg border bg-background p-5 text-sm">{m.flow__captureHint()}</p>
       ) : null}
       {change.isError || pages.isError ? (
@@ -425,6 +429,7 @@ function nonempty(answer: Answer | undefined) {
   return Array.isArray(answer) ? answer.length > 0 : !!answer?.trim()
 }
 function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
+  const refusal = useAutomationRefusal()
   const client = useQueryClient()
   const change = useChange()
   const page = useQuery({
@@ -739,7 +744,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
           {m.flow__answers()}
         </Button>
         <Button
-          disabled={saving || !!queued || !usable.some((f) => nonempty(value(f)))}
+          disabled={saving || !!queued || !!refusal || !usable.some((f) => nonempty(value(f)))}
           onClick={() => void save(true)}
         >
           {m.flow__fill()}

@@ -3,7 +3,7 @@
   "apps/app/src/components/ActivityTray.tsx": 3,
   "apps/app/src/components/editor/BrowserRequest.tsx": 2,
   "apps/app/src/components/editor/CodexStatus.tsx": 24,
-  "apps/app/src/components/editor/Requirements.tsx": 3,
+  "apps/app/src/components/editor/Requirements.tsx": 2,
   "apps/app/src/lib/activity.ts": 1,
   "apps/app/src/pages/Forms.tsx": 2,
   "packages/functions/src/functions/editor/assessment.function.ts": 6,

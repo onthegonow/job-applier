@@ -63,7 +63,7 @@ lines.on('line', (line) => {
   }
   if (!method && id === 9002) return finish()
   if (id === undefined) return
-  emit({ id, result: { thread, turn } })
+  emit({ id, result: { thread, turn, isolatedDynamicTools: true } })
   if (method !== 'turn/start') return
   fs.appendFileSync('turns.log', params.clientUserMessageId + '\n')
   if (plan.fill) call(9001, 'approved_form_answers', { url: plan.fill })
