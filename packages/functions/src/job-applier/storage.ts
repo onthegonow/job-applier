@@ -403,3 +403,21 @@ export const leadHost = () => ({
   thread: process.env.CODEX_THREAD_ID,
   api: process.env.JOB_APPLIER_API ?? 'http://127.0.0.1:7104/api',
 })
+
+/** A preview copy must not hand work to a desktop assistant. */
+export const previewCopy = () => process.env.JOB_APPLIER_PREVIEW === '1'
+
+/** The version of an installed Mac app, or null when it is absent or unreadable. */
+export async function macAppVersion(app: string): Promise<string | null> {
+  const info = join(app, 'Contents/Info.plist')
+  try {
+    const { stdout } = await promisify(execFile)(
+      '/usr/bin/plutil',
+      ['-extract', 'CFBundleShortVersionString', 'raw', info],
+      { timeout: 5000, maxBuffer: 4096 },
+    )
+    return stdout.trim() || null
+  } catch {
+    return null
+  }
+}

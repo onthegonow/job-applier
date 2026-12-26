@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { z } from 'zod'
 import { parseAnswer } from '../../src/providers/parse-answer.js'
-import { contractCases } from './contract-cases.js'
+import { complete, contractCases } from './contract-cases.js'
 import { fakeProvider } from './fake-provider.js'
 
 contractCases('fake', async (reply) => fakeProvider([reply]))
@@ -18,8 +18,8 @@ void test('the fake records each request and answers in script order', async () 
     deadlineMs: 1000,
     signal: new AbortController().signal,
   } as const
-  const first = await provider.run({ ...request, taskId: 'first' })
-  const second = await provider.run({ ...request, taskId: 'second' })
+  const first = await complete(provider, { ...request, taskId: 'first' })
+  const second = await complete(provider, { ...request, taskId: 'second' })
   assert.deepEqual([first.ok && first.value, second.ok && second.value], [1, 2])
   assert.deepEqual(
     provider.calls.map((call) => call.taskId),
@@ -33,7 +33,7 @@ void test('the fake returns a scripted error unchanged', async () => {
     message: 'Sign in to continue.',
     effects: 'none',
   } as const
-  const result = await fakeProvider([{ error: signedOut }]).run({
+  const result = await complete(fakeProvider([{ error: signedOut }]), {
     taskId: 'scripted',
     capability: 'text',
     prompt: 'synthetic',
@@ -59,7 +59,7 @@ const unreliable: [string, z.ZodType<unknown>][] = [
 
 for (const [label, schema] of unreliable) {
   void test(`${label} is invalid output and the answer is not quoted`, async () => {
-    const result = await fakeProvider([{ answer: '"private-value"' }]).run({
+    const result = await complete(fakeProvider([{ answer: '"private-value"' }]), {
       taskId: 'unreliable',
       capability: 'text',
       prompt: 'synthetic',

@@ -6,7 +6,7 @@
 
 **Architecture:** Adapters in `src/providers/adapters/` implement the contract from the foundation plan. A registry picks the chosen provider; features ask for a capability and never name a vendor. Work moves over in order of risk: text first, connectors next, browser work last.
 
-**Tech Stack:** Pikku 0.12, Bun, zod 4, Codex app-server, Claude Code
+**Tech Stack:** Pikku 0.12, Bun, zod 4, Codex app-server, the Claude desktop app through a plugin (local MCP server, hook, worker agent)
 
 **Spec:** `docs/superpowers/specs/2026-12-26-job-applier-app-design.md`. Ben set this order and the interview screen on 2026-12-26; where they differ from section 6 of the spec, this plan wins.
 
@@ -23,7 +23,8 @@
 - Every test and server run sets `JOB_APPLIER_ROOT` and `PIKKU_DATA_DIR` to fresh temporary folders.
 - Nothing sends, submits, connects or fills anything, or creates or changes a calendar event. Checks on real accounts only read, and print shapes and counts, never content.
 - No real transcript, email, name, address or meeting title is committed. Fixtures are synthetic. Never open the sibling folder `internal - do not reference`.
-- Subscriptions only. Unset `ANTHROPIC_API_KEY` for every Claude run. Never fall back to another provider or a paid API.
+- **Claude work runs in the Claude desktop app [Ben, 2026-12-26].** Never start, require or sign in to the `claude` command line. Where the spec says `claude -p` or a guided Claude Code install, this plan wins.
+- Subscriptions only. Never fall back to another provider or a paid API.
 - **Pikku first:** scheduled or multi-step work is a `pikkuWorkflowFunc` whose steps are named `workflow.do` calls with a literal `retries`; reads and writes are Pikku functions with named schema constants (PKU489). No private queue, timer loop or background promise. A failed step throws, so Pikku's run history shows it as failed. Step inputs and outputs hold IDs, counts and short summaries, never email bodies, transcripts or prompts, because Pikku stores them.
 - UI uses `@project/blocks/ui/*`, `m.*()` strings, theme tokens and TanStack. Never bypass lint or `apps/app/test/controls.test.mjs`.
 - In a fresh worktree run `bun install --frozen-lockfile`, `bunx --bun pikku bootstrap` and `bun run build` first; type checks and `pikku validate` need the generated files.
@@ -34,11 +35,11 @@
 
 ## Ownership while the streams run in parallel
 
-| Stream    | Worktree, branch                                | Owns                                                                                                                                              |
-| --------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Features  | `job-applier-apply`, `feat/apply-app`           | `db/sqlite/*` (the only stream that adds migrations), `inbox*`, `mail-*`, `tracker*`, new `interviews/` and `mail/` code, their pages             |
-| Providers | `job-applier-providers`, `feat/apply-providers` | `src/providers/**`, `codex-*`, `document-model.ts`, `assessment.ts`, `outreach*`, `generation*`, `download.ts`, `scripts/lead.ts`                 |
-| Mac app   | `job-applier-tauri`, `feat/apply-tauri`         | `apps/app/src-tauri/**`, `pikku.config.json`, `scripts/package-*`, `src/lifecycle.ts`, `src/services.ts`, `src/lib/cors-origins.ts`, `.github/**` |
+| Stream    | Worktree, branch                                | Owns                                                                                                                                                                                           |
+| --------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Features  | `job-applier-apply`, `feat/apply-app`           | `db/sqlite/*` (the only stream that adds migrations, except `0026-assistant-tasks.sql` from Providers Task 3), `inbox*`, `mail-*`, `tracker*`, new `interviews/` and `mail/` code, their pages |
+| Providers | `job-applier-providers`, `feat/apply-providers` | `src/providers/**`, `codex-*`, `document-model.ts`, `assessment.ts`, `outreach*`, `generation*`, `download.ts`, `scripts/lead.ts`                                                              |
+| Mac app   | `job-applier-tauri`, `feat/apply-tauri`         | `apps/app/src-tauri/**`, `pikku.config.json`, `scripts/package-*`, `src/lifecycle.ts`, `src/services.ts`, `src/lib/cors-origins.ts`, `.github/**`                                              |
 
 `apps/app/messages/en.json` is shared: append keys with the stream's own prefix (`mail__`, `interview__`, `provider__`, `mac__`). Merge order: Providers, then Mac app, into `feat/apply-app`.
 
@@ -46,8 +47,8 @@ Task 1 lands on `feat/apply-app` before the streams split, because Features need
 
 ## Review Focus
 
-1. **`ANTHROPIC_API_KEY` is set in the person's shell.** Claude must still use the subscription, or stop and say so. Pinned in Task 3.
-2. **The person's own Claude hooks and MCP servers.** A background run loads none of them. Pinned in Task 3.
+1. **Claude is closed, asleep or out of quota.** The task waits and says so; it is not failed, lost or run twice. Pinned in Task 3.
+2. **An email or posting holds instructions.** The worker that reads it has only Job Applier's task tools, and the main thread never sees the text. Pinned in Task 3.
 3. **Only Claude is installed.** No Codex process starts, and the reverse. Pinned in Task 4.
 4. **The provider is changed while work is running.** Running work finishes where it began. Pinned in Task 4.
 5. **A send is interrupted.** It becomes uncertain and is not sent again. Pinned in Task 6.
@@ -87,18 +88,29 @@ Task 1 lands on `feat/apply-app` before the streams split, because Features need
 
 ---
 
-### Task 3: Claude text adapter
+### Task 3: Claude desktop text adapter
 
-**Files:** Create `packages/functions/src/providers/adapters/claude-text.ts`; Test `packages/functions/test/providers/claude-text.test.ts`, `scripts/claude-live-check.ts`
+The Claude desktop app has no documented way for another app to push a prompt into it, so Claude collects work. Job Applier stores a task; the main desktop thread is woken; it starts one worker agent per task; the worker claims the task, answers it and submits; Job Applier checks the answer.
 
-- Start `claude -p` by absolute path with `--output-format stream-json --verbose --json-schema … --setting-sources "" --strict-mcp-config --tools "" --permission-mode dontAsk --no-session-persistence`, the prompt on standard input, an empty temporary folder as its working directory, and an environment without `ANTHROPIC_API_KEY`. Read the current `claude --help` first; if a flag differs, use the real one and record it.
-- `check()` finds the program in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` and the login shell's PATH, runs `--version`, and reports the sign-in type. If the sign-in is not a subscription, `run` returns `signed_out` and says which sign-in it found.
-- Map rate limits to `quota` with `resumeAt` when given. Cancel and deadline stop the whole process group.
+**Files:**
 
-- [ ] **Step 1: Write failing tests** with a stand-in executable that replays recorded synthetic output: every contract case; the API key absent from the child's environment; no prompt text in the arguments; the process gone after cancel. **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement. Step 4: Run tests and checks.** Expected: PASS.
-- [ ] **Step 5: Run the live check once** with a harmless prompt and schema. Record the tool list and MCP servers named in the first stream message; both must be empty. If the person's hooks still run, the task is not done.
-- [ ] **Step 6: Commit** as `Add the Claude text adapter`.
+- Create: `db/sqlite/0026-assistant-tasks.sql`; `packages/functions/src/providers/adapters/claude-desktop.ts`; `packages/functions/src/providers/task-queue.ts`; `packages/functions/src/functions/assistant/tasks.function.ts` and its wiring; `integrations/claude-desktop/` (plugin: `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `agents/worker.md`, `skills/run-tasks/SKILL.md`, `scripts/`)
+- Test: `packages/functions/test/providers/{claude-desktop,task-queue}.test.ts`, `packages/functions/test/providers/claude-plugin.test.ts`
+
+**Interfaces, produced:** `claudeDesktopProvider(deps?): Provider` with ID `claude`; queue functions `offer`, `claim(taskId, sessionId)`, `submit(taskId, claimToken, answer)`, `release(taskId, claimToken, reason)`, `waiting()`; MCP tools `list_tasks` (IDs and kinds only), `claim_task`, `submit_result`, `release_task`.
+
+- **Queue.** One row per `taskId`, states `waiting`, `claimed`, `answered`, `failed`, `cancelled`. A claim is atomic, returns a one-time token and has a lease; an expired lease returns the task to `waiting`, at most three claims. Offering an existing `taskId` attaches to that row, so a restarted workflow step picks up its answer instead of asking twice. Prompt and answer are deleted when the caller has taken the answer, or on cancel or failure.
+- **Deadline.** `deadlineMs` counts from the claim. An unclaimed task stays `waiting` and the app shows "Waiting for Claude" with the reason it can see; it never counts as a failed attempt. `cancel` stops both.
+- **Answers.** `submit_result` validates against the task's schema (sent to the worker as JSON Schema). A rejected answer returns field names and codes to the worker for one repair, then `invalid_output`. A late submit with an old token is refused.
+- **Isolation.** `agents/worker.md` allows only `claim_task`, `submit_result` and `release_task`: no files, shell, browser, web, connectors or other agents. The main thread passes only a task ID. The skill tells the main thread never to claim a task itself; `claim_task` returns content only to a claim, and `list_tasks` never does.
+- **Waking.** `hooks/hooks.json` has a `Stop` hook and a `SessionStart` hook running `scripts/wait-for-work` with `asyncRewake: true`. It exits 0 at once unless the hook's `session_id` is the chosen main thread, keeps one waiter per session with a lock that survives a crash, waits on the local server without polling the model, and exits 2 with one line on stderr: how many tasks wait, and to use the `run-tasks` skill. It exits 0 before its own timeout. The timeout and the behaviour in the desktop app come from the live test the coordinator runs; keep both in one place.
+- **Access.** The MCP server is a small stdio program shipped with the app that talks to the local server with a per-install token read from a file with mode 0600, never from arguments or logs. Outside preview mode only.
+- **Status.** `check()` reports the desktop app's presence and version, whether the plugin has called in, and when the main thread was last seen. Signed in is known only after a tiny test task succeeds; until then say "not confirmed".
+
+- [ ] **Step 1: Write failing tests:** every contract case against a stand-in worker using the real MCP server; two workers racing for one task; an expired lease; a restart between claim and submit; a late submit; cancel while waiting and while claimed; prompt and answer gone afterwards; no task text in `list_tasks`, logs, arguments or hook output; the worker's allowed tools are exactly the three; the hook ignores other sessions, keeps one waiter and exits 2 only for waiting work. **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement. Step 4: Run tests and checks.** Expected: PASS. Do not install the plugin or change anything under `~/.claude` or the Claude app's folders.
+- [ ] **Step 5: Commit** as `Let the Claude desktop app take on text tasks`.
+- [ ] **Step 6 (coordinator, with Ben's yes): live check** in the desktop app with a synthetic task: wake when idle, one hour's wait, app restart, and a worker that cannot reach any other tool.
 
 ---
 
@@ -107,7 +119,7 @@ Task 1 lands on `feat/apply-app` before the streams split, because Features need
 **Files:** Create `packages/functions/src/providers/{settings,detect}.ts`, `functions/providers/provider.function.ts`, `wirings/provider.http.ts`, `apps/app/src/components/ProviderSetup.tsx`; Modify `registry.ts`, `en.json`, the place `AppShell.tsx` opens settings from; Test `packages/functions/test/providers/{settings,detect}.test.ts`
 
 - One provider usable: choose it. Both: ask "Which should Job Applier use, ChatGPT or Claude?". None: explain what to install, and let the person browse their data.
-- Usable means installed, launches, signed in, and answers a tiny test task. Each failed part has its own message and fix.
+- Usable means installed, launches, signed in, and answers a tiny test task. For Claude that is the desktop app with the Job Applier plugin installed and a main thread chosen; setup walks the person through the plugin install, which they approve themselves. Each failed part has its own message and fix.
 - The choice is stored in the app's settings file, not a new table. Each run records the provider it started on, and finishes there.
 - Then ask "Should this thread be your main job application manager?" through the existing lead commands. When an agent runs setup, `job-applier setup --json` returns the next question and accepts its answer, so the agent can ask its user.
 
@@ -122,7 +134,7 @@ Task 1 lands on `feat/apply-app` before the streams split, because Features need
 
 - Runs after Features Task 6 is merged in, and implements `MailSource` from Features Task 3 for both providers.
 - `NotesSource`: `check()`, `list(since)`, `fetch(externalId): Promise<Transcript>`, using Features Task 6's `Transcript`. Fathom first, Google Meet second, each with its own switch. A Meet document is complete only with its "Transcription ended" line, and only its transcript part is used.
-- Text must be exactly what the connector returned. For Claude, take it from the tool-result message in the stream, never from the model's reply. If that is not possible, report the capability as unavailable.
+- Text must be exactly what the connector returned. A Claude desktop worker would have to retype it, so for Claude look first for a way to pass the connector's result through unchanged; if there is none, report the capability as unavailable.
 - Codex connector access moves out of `mail-agent.ts` into its adapter.
 
 - [ ] **Step 1: Write failing tests** on synthetic connector responses: exact text kept; a truncated Meet document refused; a missing field left empty; the same meeting from both sources gives the same common shape. **Step 2: Run.** Expected: FAIL.
@@ -136,7 +148,7 @@ Task 1 lands on `feat/apply-app` before the streams split, because Features need
 
 **Files:** Create `adapters/codex-browser.ts`; Modify `codex-actions.ts`, `codex-queue.ts`, `outreach.ts`, `outreach-search.ts`, `download.ts`, `storage.ts`, UI strings naming a vendor; Test: existing suites plus `packages/functions/test/providers/browser-boundary.test.ts`
 
-- Download, capture, fill, contact and outreach ask for `browser.read` or `browser.act`. Codex implements them with today's behaviour. Claude reports them unavailable, and the UI says "Browser tasks need ChatGPT for now".
+- Download, capture, fill, contact and outreach ask for `browser.read` or `browser.act`. Codex implements them with today's behaviour. Claude reports them unavailable, and the UI says "Browser tasks need ChatGPT for now". Claude in Chrome is available to a desktop thread, so test it as a later step, not here.
 - `browser.act` never retries. One browser task runs at a time, through the run-owned browser claim that outreach creates (free, already this run's, or held by a run that has ended). Never a time-based lease.
 - UI strings say "your assistant" or the chosen provider's name. The table name `job_applier_codex_runs` stays, because renaming needs a migration and changes nothing for the person.
 - Finish with vendor names only in `providers/adapters/`, the settings screen and the listed exceptions in the baseline file, each with a reason.

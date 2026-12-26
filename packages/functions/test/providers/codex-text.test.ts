@@ -2,14 +2,21 @@ import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { test, type TestContext } from 'node:test'
+import { after, test, type TestContext } from 'node:test'
 import { z } from 'zod'
 import { ActionError, codexTurn, type Turn } from '../../src/job-applier/codex-client.js'
-import { codexProvider } from '../../src/providers/adapters/codex-text.js'
+import { codexProvider as codexProviderWith } from '../../src/providers/adapters/codex-text.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
 import { scanMail } from '../../src/job-applier/mail-agent.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
-import { contractCases } from './contract-cases.js'
+import { database } from './assistant-server.test.js'
+import { complete, contractCases } from './contract-cases.js'
 import type { FakeReply } from './fake-provider.js'
+
+const db = await database()
+after(() => db.destroy())
+const codexProvider = (deps: { turn?: typeof codexTurn } = {}) =>
+  codexProviderWith({ kysely: db, ...deps })
 
 /** Behaves as `codexTurn` does for the reply: parsed data, or an `ActionError`. */
 const scripted =
@@ -37,10 +44,14 @@ const scripted =
     })
   }
 
-contractCases('codex', async (reply) => codexProvider({ turn: scripted(reply) }))
+contractCases('codex', async (reply) => {
+  const kysely = await database()
+  after(() => kysely.destroy())
+  return codexProviderWith({ kysely, turn: scripted(reply) })
+})
 
 const request = (changes: Partial<TaskRequest<unknown>> = {}): TaskRequest<unknown> => ({
-  taskId: 'synthetic-task',
+  taskId: crypto.randomUUID(),
   capability: 'text',
   prompt: 'synthetic prompt',
   schema: z.object({ ok: z.boolean() }),
@@ -52,7 +63,7 @@ const request = (changes: Partial<TaskRequest<unknown>> = {}): TaskRequest<unkno
 })
 
 async function failed(turn: typeof codexTurn, changes: Partial<TaskRequest<unknown>> = {}) {
-  const result = await codexProvider({ turn }).run(request(changes))
+  const result = await complete(codexProvider({ turn }), request(changes))
   assert.ok(!result.ok)
   return result.error
 }
@@ -65,12 +76,13 @@ const throwing =
 
 void test('a text task runs isolated, with its own instructions and the request limits', async () => {
   let seen: Turn | undefined
+  const task = request({ tools: ['ignored'] })
   await codexProvider({
     turn: async (input) => {
       seen = input
       return { ok: true }
     },
-  }).run(request({ tools: ['ignored'] }))
+  }).start(task)
   assert.ok(seen)
   assert.equal(seen.mailOnly, true)
   assert.match(seen.instructions ?? '', /No tools/)
@@ -78,11 +90,29 @@ void test('a text task runs isolated, with its own instructions and the request 
   assert.equal(seen.prompt, 'synthetic prompt')
   assert.equal(seen.effort, 'high')
   assert.equal(seen.timeoutMs, 10_000)
-  assert.equal(seen.requestId, 'synthetic-task')
+  assert.equal(seen.requestId, task.taskId)
   assert.equal(seen.threadId, undefined)
   assert.equal(seen.checkpoint, undefined)
   assert.equal(seen.approveFill, undefined)
   assert.equal(seen.verifyBrowserTask, undefined)
+})
+
+void test('the answer waits in the database, never in a claimable task', async () => {
+  const task = request()
+  let turns = 0
+  const provider = codexProvider({
+    turn: async () => {
+      turns += 1
+      return { ok: true }
+    },
+  })
+  await provider.start(task)
+  assert.deepEqual(await codexProvider().check(task.taskId), { state: 'ready' })
+  assert.deepEqual(await taskQueue(db).waiting(), [])
+  assert.equal(await taskQueue(db).claim(task.taskId, 'worker'), null)
+  await provider.start(task)
+  assert.equal(turns, 1, 'a step that runs again after a crash asks once')
+  assert.ok((await codexProvider().collect(task.taskId, task.schema)).ok)
 })
 
 void test('other capabilities are unavailable and start no turn', async () => {
@@ -266,7 +296,7 @@ void test('a quota failure resumes when the last used-up window resets', async (
 
 void test('the text adapter reports quota through the real turn', async (t) => {
   standIn(t, { info: 'usageLimitExceeded' })
-  const result = await codexProvider().run(request())
+  const result = await complete(codexProvider(), request())
   assert.ok(!result.ok)
   assert.equal(result.error.code, 'quota')
   assert.doesNotMatch(JSON.stringify(result), /private/)
@@ -274,12 +304,12 @@ void test('the text adapter reports quota through the real turn', async (t) => {
 
 void test('the real turn tells a deadline from a cancellation', { timeout: 10_000 }, async (t) => {
   standIn(t, { hang: true })
-  const late = await codexProvider().run(request({ deadlineMs: 300 }))
+  const late = await complete(codexProvider(), request({ deadlineMs: 300 }))
   assert.equal(!late.ok && late.error.code, 'timeout')
   const control = new AbortController()
   const timer = setTimeout(() => control.abort(), 300)
   t.after(() => clearTimeout(timer))
-  const stopped = await codexProvider().run(request({ signal: control.signal }))
+  const stopped = await complete(codexProvider(), request({ signal: control.signal }))
   assert.equal(!stopped.ok && stopped.error.code, 'cancelled')
 })
 
@@ -305,7 +335,7 @@ void test('an isolated turn asks for a thread with nothing inherited', async (t)
 
 void test('an isolation the server does not confirm starts no turn', async (t) => {
   const { requests } = standIn(t, { confirmsIsolation: false })
-  const result = await codexProvider().run(request())
+  const result = await complete(codexProvider(), request())
   assert.ok(!result.ok)
   assert.deepEqual([result.error.code, result.error.effects], ['unavailable', 'none'])
   assert.ok(!requests().some((r) => r.method === 'turn/start'))
@@ -323,7 +353,7 @@ const toolItems = [
 for (const type of toolItems) {
   void test(`a ${type} item stops an isolated turn, which may have had effects`, async (t) => {
     const { requests } = standIn(t, { item: { method: 'item/started', type } })
-    const result = await codexProvider().run(request())
+    const result = await complete(codexProvider(), request())
     assert.ok(!result.ok)
     assert.deepEqual([result.error.code, result.error.effects], ['interrupted', 'possible'])
     const stop = requests().find((r) => r.method === 'turn/interrupt')
@@ -337,7 +367,7 @@ for (const item of [
 ]) {
   void test(`a tool item is caught from ${item.method}${item.early ? ' before the turn is acknowledged' : ''}`, async (t) => {
     standIn(t, { item })
-    const result = await codexProvider().run(request())
+    const result = await complete(codexProvider(), request())
     assert.equal(!result.ok && result.error.effects, 'possible')
   })
 }
@@ -345,13 +375,13 @@ for (const item of [
 void test('messages and reasoning are not tool use', async (t) => {
   for (const type of ['userMessage', 'reasoning', 'plan']) {
     standIn(t, { item: { method: 'item/started', type } })
-    assert.ok((await codexProvider().run(request())).ok, type)
+    assert.ok((await complete(codexProvider(), request())).ok, type)
   }
 })
 
 void test('signed out is read from the account before any thread starts', async (t) => {
   const { requests } = standIn(t, { account: null, requiresOpenaiAuth: true })
-  const result = await codexProvider().run(request())
+  const result = await complete(codexProvider(), request())
   assert.equal(!result.ok && result.error.code, 'signed_out')
   assert.ok(!requests().some((r) => /^(thread|turn)\//.test(r.method)))
 })
@@ -362,9 +392,9 @@ void test('a text answer may use a field named blocked', async (t) => {
   await assert.rejects(codexTurn({ ...turnInput(root), mailOnly: false }), { message: 'review' })
 })
 
-void test('check reports the version and a subscription sign-in without a turn', async (t) => {
+void test('status reports the version and a subscription sign-in without a turn', async (t) => {
   const { requests } = standIn(t, { account: { type: 'chatgpt' } })
-  assert.deepEqual(await codexProvider().check(new AbortController().signal), {
+  assert.deepEqual(await codexProvider().status(new AbortController().signal), {
     installed: true,
     launches: true,
     signedIn: true,
@@ -374,15 +404,15 @@ void test('check reports the version and a subscription sign-in without a turn',
   assert.ok(!requests().some((r) => /^(thread|turn)\//.test(r.method)))
 })
 
-void test('check does not count an API key as signed in', async (t) => {
+void test('status does not count an API key as signed in', async (t) => {
   standIn(t, { account: { type: 'apiKey' } })
-  assert.equal((await codexProvider().check(new AbortController().signal)).signedIn, false)
+  assert.equal((await codexProvider().status(new AbortController().signal)).signedIn, false)
 })
 
-void test('check reports a missing program', async (t) => {
+void test('status reports a missing program', async (t) => {
   const { root } = standIn(t, {})
   process.env.JOB_APPLIER_CODEX_BIN = join(root, 'absent')
-  assert.deepEqual(await codexProvider().check(new AbortController().signal), {
+  assert.deepEqual(await codexProvider().status(new AbortController().signal), {
     installed: false,
     launches: false,
     signedIn: false,
@@ -391,17 +421,17 @@ void test('check reports a missing program', async (t) => {
   })
 })
 
-void test('check returns at once when already cancelled', { timeout: 5000 }, async (t) => {
+void test('status returns at once when already cancelled', { timeout: 5000 }, async (t) => {
   const { root } = standIn(t, {})
-  const status = await codexProvider().check(AbortSignal.abort())
+  const status = await codexProvider().status(AbortSignal.abort())
   assert.equal(status.launches, false)
   assert.ok(!existsSync(join(root, 'requests')), 'no process was started')
 })
 
-void test('check returns when cancelled just after starting', { timeout: 5000 }, async (t) => {
+void test('status returns when cancelled just after starting', { timeout: 5000 }, async (t) => {
   standIn(t, { silent: true })
   const control = new AbortController()
-  const pending = codexProvider().check(control.signal)
+  const pending = codexProvider().status(control.signal)
   control.abort()
   assert.equal((await pending).launches, false)
 })

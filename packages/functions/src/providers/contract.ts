@@ -35,6 +35,8 @@ export type TaskRequest<T> = {
   tools: readonly string[]
   deadlineMs: number
   signal: AbortSignal
+  /** The workflow run that waits for the answer. When it is over, the task is too. */
+  runId?: string
 }
 
 export type TaskError = {
@@ -59,19 +61,44 @@ export type TaskResult<T> =
   | { ok: true; value: T; run: RunRecord }
   | { ok: false; error: TaskError; run: RunRecord }
 
+/** Where a started task is. It never holds the answer. */
+export type TaskState =
+  | { state: 'waiting' | 'running' | 'ready' }
+  | { state: 'failed'; error: TaskError }
+
 export type ProviderStatus = {
   installed: boolean
   launches: boolean
   signedIn: boolean
   version: string | null
   capabilities: readonly z.infer<typeof Capability>[]
+  /** Only for a provider that collects its tasks instead of being started. */
+  collector?: {
+    signIn: 'confirmed' | 'not confirmed'
+    pluginSeenAt: number | null
+    threadSeenAt: number | null
+    /** Why a waiting task may not be collected yet, for a person to read. */
+    problem: string | null
+  }
 }
 
+/**
+ * A task is started, checked and collected in separate calls, so a workflow does the waiting.
+ * A task that fails says so in `check` and `collect`; none of these calls throws for it.
+ */
 export interface Provider {
   readonly id: string
-  check(signal: AbortSignal): Promise<ProviderStatus>
-  /** One attempt. Failures resolve as `ok: false`; the retry owner decides what follows. */
-  run<T>(request: TaskRequest<T>): Promise<TaskResult<T>>
+  status(signal: AbortSignal): Promise<ProviderStatus>
+  /**
+   * One attempt under the request's `taskId`. Starting a task again attaches to it while it is
+   * open or its answer is not cleared; one that failed or was cleared is asked anew.
+   */
+  start<T>(request: TaskRequest<T>): Promise<void>
+  check(taskId: string): Promise<TaskState>
+  /** The checked answer, the same every time until `clear`. It ends an unfinished task. */
+  collect<T>(taskId: string, schema: z.ZodType<T>): Promise<TaskResult<T>>
+  /** Cancels an open task and deletes the text of any other. */
+  clear(taskId: string): Promise<void>
 }
 
 export const changesOutside = (capability: z.infer<typeof Capability>): boolean =>

@@ -4,7 +4,9 @@ import {
   type TaskError,
   type TaskRequest,
   type TaskResult,
+  type TaskState,
 } from '../../src/providers/contract.js'
+import type { z } from 'zod'
 import { parseAnswer } from '../../src/providers/parse-answer.js'
 
 export type FakeReply = { answer: string } | { error: TaskError } | { hang: true }
@@ -24,15 +26,29 @@ function hang({ signal, deadlineMs }: TaskRequest<unknown>): Promise<TaskError> 
   })
 }
 
-/** Answers each `run` with the next scripted reply. */
+/** Answers each task it starts with the next scripted reply. */
 export function fakeProvider(
   script: readonly FakeReply[],
 ): Provider & { calls: TaskRequest<unknown>[] } {
   const calls: TaskRequest<unknown>[] = []
+  const tasks = new Map<string, { answer: string } | { error: TaskError }>()
+  const gone: TaskError = { code: 'cancelled', message: 'The task was cancelled.', effects: 'none' }
+  const answer = async (request: TaskRequest<unknown>, reply?: FakeReply) => {
+    if (!reply)
+      return {
+        error: { code: 'unavailable', message: 'No reply is scripted.', effects: 'none' } as const,
+      }
+    if ('hang' in reply) return { error: await hang(request) }
+    if ('error' in reply) return reply
+    const parsed = parseAnswer(reply.answer, request.schema)
+    return parsed.ok
+      ? reply
+      : { error: { code: 'invalid_output', message: parsed.message, effects: 'none' } as const }
+  }
   return {
     id: 'fake',
     calls,
-    async check() {
+    async status() {
       return {
         installed: true,
         launches: true,
@@ -41,33 +57,29 @@ export function fakeProvider(
         capabilities: Capability.options,
       }
     },
-    async run<T>(request: TaskRequest<T>): Promise<TaskResult<T>> {
-      const startedAt = Date.now()
-      const reply = script[calls.length]
+    async start(request) {
+      const { taskId } = request
+      const task = tasks.get(taskId)
+      if (task && 'answer' in task) return
       calls.push(request)
-      const record = (error: TaskError['code'] | null) => ({
-        taskId: request.taskId,
-        provider: 'fake',
-        model: null,
-        startedAt,
-        durationMs: Date.now() - startedAt,
-        error,
-      })
-      const failed = (error: TaskError): TaskResult<T> => ({
-        ok: false,
-        error,
-        run: record(error.code),
-      })
-
-      if (!reply) {
-        return failed({ code: 'unavailable', message: 'No reply is scripted.', effects: 'none' })
-      }
-      if ('error' in reply) return failed(reply.error)
-      if ('hang' in reply) return failed(await hang(request))
-      const parsed = parseAnswer(reply.answer, request.schema)
-      return parsed.ok
-        ? { ok: true, value: parsed.value, run: record(null) }
-        : failed({ code: 'invalid_output', message: parsed.message, effects: 'none' })
+      tasks.set(taskId, await answer(request, script[calls.length - 1]))
+    },
+    async check(taskId): Promise<TaskState> {
+      const task = tasks.get(taskId) ?? { error: gone }
+      return 'error' in task ? { state: 'failed', error: task.error } : { state: 'ready' }
+    },
+    async collect<T>(taskId: string, schema: z.ZodType<T>): Promise<TaskResult<T>> {
+      const task = tasks.get(taskId) ?? { error: gone }
+      const run = { taskId, provider: 'fake', model: null, startedAt: 0, durationMs: 0 }
+      if ('error' in task)
+        return { ok: false, error: task.error, run: { ...run, error: task.error.code } }
+      const parsed = parseAnswer(task.answer, schema)
+      if (!parsed.ok) throw new Error('A stored answer was checked before')
+      return { ok: true, value: parsed.value, run: { ...run, error: null } }
+    },
+    async clear(taskId) {
+      const task = tasks.get(taskId)
+      if (task && 'answer' in task) tasks.delete(taskId)
     },
   }
 }
