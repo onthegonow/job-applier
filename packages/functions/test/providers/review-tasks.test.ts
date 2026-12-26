@@ -132,30 +132,6 @@ void test('a replaced review is never revived', async (t) => {
   assert.equal((await status(db, { jobId: '42', requestId: first })).state, 'cancelled')
 })
 
-void test('mail, LinkedIn and forms are refused with Claude, and start nothing', async (t) => {
-  const { run, started, db, plan } = await reviewing(t, { chatGpt: true, claude: true })
-  plan({ answer: {} })
-  const refused = /not available with Claude yet/
-  chooseAssistant('claude')
-  const { version = 0 } =
-    (await db
-      .selectFrom('jobApplierApplications')
-      .select('version')
-      .where('jobId', '=', '42')
-      .executeTakeFirst()) ?? {}
-  await assert.rejects(
-    run('changeJobTracker', { jobId: '42', version, request: 'capture' }),
-    refused,
-  )
-  await assert.rejects(run('manageOutreach', { jobId: '42', action: 'find' }), refused)
-  await assert.rejects(run('reserveOutreachBrowser', { runId: 'run' }), refused)
-  assert.deepEqual(await run('runOutreachBatch', { mode: 'recover' }), { processed: false })
-  await run('pollInbox', null)
-  await run('changeJobTracker', { jobId: '42', version, patch: { selected: true } })
-  assert.deepEqual(await db.selectFrom('jobApplierCodexRuns').selectAll().execute(), [])
-  assert.deepEqual(started(), [])
-})
-
 void test(
   'choosing Claude moves reviews there, and a queued one stays where it began',
   { timeout: 60_000 },
@@ -180,20 +156,6 @@ void test(
     assert.deepEqual(started(), [])
   },
 )
-
-void test('a browser request queued before the switch is blocked without starting anything', async (t) => {
-  const { db, run, start, settled, started } = await reviewing(t, { chatGpt: true, claude: true })
-  const store = localSheetStore(db)
-  const { action } = await updateTracker(db, store, { jobId: '42', version: 0, request: 'capture' })
-  const ticket = action!
-  chooseAssistant('claude')
-  await start('dispatchCodex', ticket)
-  await settled()
-  const { state, reason } = await status(db, ticket)
-  assert.deepEqual([state, reason], ['blocked', 'unsupported'])
-  await run('startSavedRequests', null)
-  assert.deepEqual(started(), [])
-})
 
 void test('an app removed while a review waits is named, and the other is not used', async (t) => {
   const { install, request, settled, state, plan } = await reviewing(t, {

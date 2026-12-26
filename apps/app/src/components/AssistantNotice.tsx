@@ -1,20 +1,12 @@
 import { m } from '@/i18n/messages'
 import { useAutomationRefusal } from '@/lib/provider'
 
-const texts = {
-  forms: m.provider__noForms,
-  outreach: m.provider__noOutreach,
-  listings: m.provider__noListings,
-  mail: m.provider__noMail,
-}
-
-/** Says plainly that a feature does not run on the chosen assistant yet. */
-export function AssistantNotice({ feature }: { feature: keyof typeof texts }) {
-  const refusal = useAutomationRefusal()
-  if (!refusal) return null
+/** Says why this page's work cannot start: no assistant is chosen. */
+export function AssistantNotice(_: { feature?: string }) {
+  if (!useAutomationRefusal()) return null
   return (
     <p role="note" className="rounded-lg border bg-muted p-3 text-sm">
-      {refusal.name ? texts[feature]({ name: refusal.name }) : m.provider__chooseFirst()}
+      {m.provider__chooseFirst()}
     </p>
   )
 }

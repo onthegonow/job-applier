@@ -871,7 +871,8 @@
   "provider__ready": "Ready",
   "provider__checking": "Checking with one tiny task…",
   "provider__unchecked": "Not checked yet",
-  "provider__limits": "Email, LinkedIn and form filling are not available with {name} yet.",
+  "provider__missingBrowser": "{name} could not use the browser in its last browser task. Connect its browser extension, then try that task again.",
+  "provider__missingMail": "{name} could not read your email in its last check. Connect Gmail in the {name} app, then check email again.",
   "provider__unreadable": "The saved settings could not be read, so please choose again. A copy of the old file was kept.",
   "provider__threadTitle": "Should this thread be your main job application manager?",
   "provider__threadHelp": "A main thread gets your job application updates. Open the {name} thread you want to use and paste this:",
@@ -899,9 +900,5 @@
   "provider__workTimeout": "{name} did not answer in time. Open its app, then try again.",
   "provider__workInvalid": "{name} gave an answer that could not be used. Nothing was changed. Try again.",
   "provider__workUnavailable": "{name} is not available. Check it in Settings, then try again.",
-  "provider__workUnsupported": "This is not available with your chosen assistant yet.",
-  "provider__noForms": "Capturing and filling forms is not available with {name} yet. You can still open the form and fill it in yourself.",
-  "provider__noOutreach": "Finding people and sending on LinkedIn is not available with {name} yet. You can still write drafts here and send them yourself.",
-  "provider__noListings": "Downloading starred listings is not available with {name} yet.",
-  "provider__noMail": "Checking email is not available with {name} yet."
+  "provider__workUnsupported": "Your assistant could not do this when you asked. Try again."
 }

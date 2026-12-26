@@ -106,8 +106,11 @@ function AssistantCard({
         />
         {text}
       </p>
-      {!assistant.automation && installed && (
-        <p className="text-xs text-muted-foreground">{m.provider__limits({ name })}</p>
+      {installed && assistant.missing.browser && (
+        <p className="text-sm">{m.provider__missingBrowser({ name })}</p>
+      )}
+      {installed && assistant.missing.mail && (
+        <p className="text-sm">{m.provider__missingMail({ name })}</p>
       )}
       <div className="flex flex-wrap gap-2">
         {installed && !chosen && (
