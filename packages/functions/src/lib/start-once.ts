@@ -4,7 +4,8 @@ import type { SingletonServices } from '#pikku/function'
 type Workflows = NonNullable<SingletonServices['workflowService']>
 type WorkflowStatus = NonNullable<Awaited<ReturnType<Workflows['getRun']>>>['status']
 
-// Everything else, including suspended and compensating, can still move.
+// Everything else, including suspended and compensating, can still move. `cancelled` is here because
+// Pikku never resumes such a run, but a step it was in may still be working.
 const ended: ReadonlySet<WorkflowStatus> = new Set<WorkflowStatus>([
   'completed',
   'failed',
@@ -20,9 +21,11 @@ const ended: ReadonlySet<WorkflowStatus> = new Set<WorkflowStatus>([
  */
 type StartOptions = { runId: string; startNode?: undefined }
 
-/** The same key and previous run always give the same ID. */
-const nextRunId = (key: string, previous: string) =>
-  `${key}:${createHash('sha256').update(previous).digest('hex').slice(0, 32)}`
+/** The same workflow, key and previous run always give the same ID. */
+const nextRunId = (workflow: string, key: string, previous: string) =>
+  createHash('sha256')
+    .update(JSON.stringify([workflow, key, previous]))
+    .digest('hex')
 
 /**
  * Find the run that already has this saved work, or the ID to start it with. The handler starts it,
@@ -39,10 +42,18 @@ const nextRunId = (key: string, previous: string) =>
  *
  * A run that has not ended (running, waiting, suspended or compensating) is always returned.
  * Once it has ended, `again: 'never'` still returns it and `'when-finished'` gives a new ID.
- * If Pikku no longer has the saved run, the work starts again, even with `'never'`.
  *
- * `key` names the work and belongs to one workflow, such as `inbox:<mailbox>`. It becomes part of
- * the run ID, so keep it stable and free of personal details.
+ * A saved run that Pikku no longer has already ran and was deleted, for example by `clearRuns`. So
+ * `'never'` returns its ID, which `getRun` will not find, and `'when-finished'` starts again. A run
+ * is saved by the first call that finds it. One deleted before any such call leaves no trace.
+ *
+ * Never cancel a run that has outside effects. It counts as ended at once, while its step may still
+ * be working, so `'when-finished'` could start a second copy beside it.
+ *
+ * Joining a running workflow can miss work saved after it read its data. Such a workflow must check
+ * for new work as its last step.
+ *
+ * `key` names the work and belongs to one workflow, such as `inbox:<mailbox>`. Keep it stable.
  *
  * Do NOT call this, or start the run, inside a database transaction. Commit the work first. Pikku
  * saves runs on its own connection, so the run would outlive a rollback, and with SQLite's single
@@ -75,15 +86,16 @@ export async function nextRun(
   )?.runId
 
   // Follow the IDs past ended runs. A run started since the last save is on this path.
-  let runId = saved ?? nextRunId(key, '')
+  let runId = saved ?? nextRunId(workflow, key, '')
   let run = await find(runId)
   if (!run && saved) {
-    runId = nextRunId(key, saved)
+    runId = nextRunId(workflow, key, saved)
     run = await find(runId)
+    if (!run && again === 'never') return { runId: saved }
   }
   let found = run?.id
   while (run && ended.has(run.status)) {
-    const id = nextRunId(key, runId)
+    const id = nextRunId(workflow, key, runId)
     const later = await find(id)
     if (!later && again === 'never') break
     runId = id

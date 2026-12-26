@@ -173,25 +173,47 @@ void test('an unrelated start error is thrown and saves nothing', async (t) => {
   assert.equal(await savedId(), undefined)
 })
 
-void test('a key cannot be shared by two workflows', async (t) => {
-  const { start } = await setup(t)
+void test('two workflows given one key at once never share a run', async (t) => {
+  const { services, start } = await setup(t)
+  const work = { key, again: 'never' } as const
+  const [one, other] = await Promise.all([
+    nextRun(services, { ...work, workflow: 'dispatchCodex' }),
+    nextRun(services, { ...work, workflow: 'researchCompany' }),
+  ])
+  assert.notEqual(one.runId, other.runId)
+  for (const { runId } of [one, other]) assert.match(runId, /^[0-9a-f]{64}$/)
+
+  // Once the key is saved for one workflow, the other is refused.
+  await start('never')
   await start('never')
   await assert.rejects(start('never', 'researchCompany'), /already belongs to the workflow/)
 })
 
-for (const again of ['never', 'when-finished'] as const)
-  void test(`a saved run Pikku no longer has is started again (${again})`, async (t) => {
-    const { pikkuKysely, start, savedId } = await setup(t)
-    const { runId } = await start(again)
-    await start('never')
-    assert.equal(await savedId(), runId)
-    await new KyselyWorkflowRunService(pikkuKysely).deleteRun(runId)
-    const next = await start(again)
-    assert.equal(next.started, true)
-    assert.notEqual(next.runId, runId)
-    assert.deepEqual(await start('never'), { runId: next.runId, started: false })
-    assert.equal(await savedId(), next.runId)
-  })
+void test('never does not repeat finished work whose run was deleted', async (t) => {
+  const { pikkuKysely, steps, start, runs, savedId } = await setup(t)
+  const { runId } = await start('never')
+  await start('never')
+  await new KyselyWorkflowRunService(pikkuKysely).deleteRun(runId)
+  assert.deepEqual(await start('never'), { runId, started: false })
+  assert.equal(await runs(), 0)
+  assert.equal(steps.turns, 1)
+  assert.equal(await savedId(), runId)
+})
+
+void test('when-finished starts again after its run was deleted', async (t) => {
+  const { pikkuKysely, start, savedId } = await setup(t)
+  const { runId } = await start('when-finished')
+  await start('never')
+  assert.equal(await savedId(), runId)
+  const runService = new KyselyWorkflowRunService(pikkuKysely)
+  await runService.deleteRun(runId)
+  const next = await start('when-finished')
+  assert.equal(next.started, true)
+  assert.notEqual(next.runId, runId)
+  // The key still names the deleted run, and never finds the one that followed it.
+  assert.deepEqual(await start('never'), { runId: next.runId, started: false })
+  assert.equal(await savedId(), next.runId)
+})
 
 void test('inside a transaction it refuses and starts nothing', async (t) => {
   const { kysely, services, start, runs, savedId } = await setup(t)
