@@ -33,9 +33,7 @@ function details() {
 
 /** Every detail found in `app`, as "what in which file at which offset". */
 export function leaks(app = builtApp) {
-  const allowed = [conf.identifier, new URL(release.updateOrigin).host, release.supportEmail].map(
-    (text) => Buffer.from(text.toLowerCase()),
-  )
+  const allowed = [conf.identifier, new URL(release.updateOrigin).host, release.supportEmail]
   const found = []
   for (const name of new Glob('**/*').scanSync({ cwd: app, dot: true })) {
     // Lower case without moving a byte.
@@ -46,9 +44,10 @@ export function leaks(app = builtApp) {
       for (const encoding of ['utf8', 'utf16le']) {
         const wanted = Buffer.from(text.toLowerCase(), encoding)
         for (let at = bytes.indexOf(wanted); at !== -1; at = bytes.indexOf(wanted, at + 1)) {
-          const isAllowed = allowed.some((text) =>
-            bytes.subarray(Math.max(0, at - text.length), at + text.length).includes(text),
-          )
+          const isAllowed = allowed.some((address) => {
+            const text = Buffer.from(address.toLowerCase(), encoding)
+            return bytes.subarray(Math.max(0, at - text.length), at + text.length).includes(text)
+          })
           const inCertificate = bytes.subarray(Math.max(0, at - 400), at).includes(certificate)
           if (!isAllowed && !inCertificate) found.push(`${what} in ${name} at ${at}`)
         }

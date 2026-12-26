@@ -1,8 +1,9 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { previewMarker } from '../../packages/functions/src/lib/preview.ts'
 
 /** Written by `.github/workflows/build-mac.yml` beside the app it built. */
 export type Manifest = { commit: string; version: string; file: string; sha256: string }
@@ -62,6 +63,8 @@ export async function tryServer(server: string, migrations: string, version: str
   const place = mkdtempSync(join(tmpdir(), 'job-applier-signed-'))
   const data = join(place, 'data')
   mkdirSync(data)
+  // As a preview it can send nothing, and it only starts as one with this marker.
+  writeFileSync(join(data, previewMarker), '{}')
   const port = 17_630
   const env = {
     PATH: '/usr/bin:/bin',

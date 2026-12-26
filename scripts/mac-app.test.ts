@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import app from '../package.json' with { type: 'json' }
+import release from '../release/settings.json' with { type: 'json' }
 import conf from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
 import { leaks } from './check-mac-privacy.mjs'
 import { checkServer, checkSignature, programs } from './sign-mac.mjs'
@@ -157,10 +158,13 @@ describe.skipIf(!wanted)('the Mac app bundle', () => {
     writeFileSync(join(planted, 'a'), 'x' + homedir().toUpperCase())
     writeFileSync(join(planted, 'b'), Buffer.from(homedir(), 'utf16le'))
     writeFileSync(join(planted, 'c'), plist('CFBundleIdentifier'))
+    for (const encoding of ['utf8', 'utf16le'] as const)
+      writeFileSync(join(planted, 'd-' + encoding), Buffer.from(release.supportEmail, encoding))
     const found = leaks(planted).join()
     expect(found).toContain('the home folder in a')
     expect(found).toContain('the home folder in b')
     expect(found).not.toContain('in c')
+    expect(found).not.toContain('in d')
   }, 60_000)
 
   describe.skipIf(!signed)('when signed', () => {
