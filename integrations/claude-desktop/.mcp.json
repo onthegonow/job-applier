@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "tasks": {
+      "command": "sh",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/run.sh", "tasks-server"],
+      "env": { "CLAUDE_PLUGIN_OPTION_DATA_FOLDER": "${user_config.data_folder}" },
+      "alwaysLoad": true
+    }
+  }
+}

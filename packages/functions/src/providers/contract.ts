@@ -65,6 +65,14 @@ export type ProviderStatus = {
   signedIn: boolean
   version: string | null
   capabilities: readonly z.infer<typeof Capability>[]
+  /** Only for a provider that collects its tasks instead of being started. */
+  collector?: {
+    signIn: 'confirmed' | 'not confirmed'
+    pluginSeenAt: number | null
+    threadSeenAt: number | null
+    /** Why a waiting task may not be collected yet, for a person to read. */
+    problem: string | null
+  }
 }
 
 export interface Provider {
