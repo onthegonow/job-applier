@@ -4,19 +4,13 @@ import { test, type TestContext } from 'node:test'
 import { sql } from 'kysely'
 import { requestAssessment, readReview } from '../../src/job-applier/assessment.js'
 import { claim, enqueue, lookup, status, type Run } from '../../src/job-applier/codex-queue.js'
-import {
-  captureSubmissionForm,
-  getSubmissionForm,
-  reviseSubmissionAnswer,
-} from '../../src/job-applier/forms.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { writeJson } from '../../src/job-applier/storage.js'
 import { readTracker, updateTracker } from '../../src/job-applier/tracker.js'
-import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
+import { approvedFill, page } from './fixtures/approved-fill.js'
 import oldGraph from './fixtures/dispatch-before-0027.json' with { type: 'json' }
 
-const page = 'https://example.org/apply'
 const captured = {
   company: 'Example',
   title: 'Head of Product',
@@ -152,35 +146,9 @@ async function app(t: TestContext) {
       return run
     },
     async fill() {
-      const jobId = '42'
-      const capture = { url: page, fields: [{ label: 'Years', kind: 'number', required: false }] }
-      const form = await captureSubmissionForm(store, CaptureInput.parse({ jobId, capture }), paths)
-      const { fields } = await getSubmissionForm(store, jobId, form.formId, paths)
-      const meta = {
-        jobId,
-        formId: form.formId,
-        questionId: fields[0].questionId,
-        scope: 'job' as const,
-      }
-      const draft = await reviseSubmissionAnswer(
-        store,
-        { ...meta, action: 'save', answer: '7' },
-        paths,
-      )
-      const approved = await reviseSubmissionAnswer(
-        store,
-        { ...meta, action: 'approve', expectedAnswerId: draft.answerId },
-        paths,
-      )
-      const { version } = (await readTracker(db, store, paths)).jobs.find((j) => j.id === jobId)!
-      const { action } = await updateTracker(
-        db,
-        store,
-        { jobId, version, request: 'fill', formId: form.formId, answerIds: [approved.answerId] },
-        paths,
-      )
-      await due(action!.requestId)
-      return action!
+      const action = await approvedFill(db, store, paths)
+      await due(action.requestId)
+      return action
     },
     job: async () => (await readTracker(db, store, paths)).jobs.find((j) => j.id === '42')!,
   }
