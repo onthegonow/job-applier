@@ -305,6 +305,22 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
   })
 }
 
+/** Runs a JavaScript for Automation script with `osascript`, which ships with macOS. */
+export function runMacScript(script: string, input: string, program = '/usr/bin/osascript') {
+  return new Promise<{ output: Buffer; log: string }>((resolve) => {
+    const child = execFile(
+      program,
+      ['-l', 'JavaScript', '-e', script],
+      { encoding: 'buffer', timeout: 45_000, maxBuffer: 16 * 1024 * 1024 },
+      (error, output, stderr) =>
+        resolve({ output, log: stderr.toString() || (error?.message ?? '') }),
+    )
+    // An early exit is reported above, with its reason.
+    child.stdin?.on('error', () => {})
+    child.stdin?.end(input)
+  })
+}
+
 // Use the desktop installation first. A shell npm shim may be stale or missing.
 function codexCommand(root: string) {
   const bundled =

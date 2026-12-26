@@ -43,7 +43,7 @@ Each app table uses TanStack Table for sorting, search and per-column filtering.
 
 ## Standalone build
 
-After local setup, build the app and package it with the PDF renderer. Keep the unpacked `pdf-renderer` directory beside the executable. Résumé printing uses an installed Chromium browser. Set `PRINT_CHROMIUM` to its absolute executable path if automatic detection fails.
+After local setup, build the app and package it. On macOS, PDFs use the WebKit and PDF tools built into the system, so nothing else is needed; `bun run test:mac-pdf` checks both kinds against the built server. On Linux, keep the unpacked `pdf-renderer` directory beside the executable. Résumé printing uses an installed Chromium browser. Set `PRINT_CHROMIUM` to its absolute executable path if automatic detection fails.
 
 ```sh
 bun run build

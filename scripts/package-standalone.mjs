@@ -35,7 +35,8 @@ async function include(name, parent, optional = false) {
 // Pikku scans for a bundle and can pick the previous root-dist as its input.
 await $`rm -rf ${join(base, 'root-dist')}`
 await $`bunx --bun pikku deploy plan -p standalone`
-await $`bunx --bun pikku deploy apply -p standalone --runtime bun`
+await $`bun scripts/hide-build-paths.mjs`
+await $`bunx --bun pikku deploy apply -p standalone --runtime bun --from-plan`
 if (!(await Bun.file(join(base, 'root-dist/root')).exists()))
   throw new Error('Missing standalone executable')
 await $`bun build scripts/lead.ts --target=bun --outfile ${join(base, 'root-dist/lead.mjs')}`
@@ -44,8 +45,11 @@ await Bun.write(
   join(base, 'root-dist/AGENTS.md'),
   'On first launch run bun lead.mjs status with JOB_APPLIER_ROOT set. Ask which agent thread should be designated as the Job Applier Lead and follow INBOX-WORKFLOW.md. Use bun lead.mjs instead of bun run lead.',
 )
-const external = dependencies.map((name) => '--external=' + name)
-await $`bun build packages/functions/src/job-applier/pdf-renderer.ts --target=bun --outfile ${join(target, 'worker.mjs')} ${external}`
-for (const name of dependencies) await include(name, process.cwd())
+// macOS renders PDFs with its own WebKit and PDFKit. See mac-pdf.ts.
+if (process.platform !== 'darwin') {
+  const external = dependencies.map((name) => '--external=' + name)
+  await $`bun build packages/functions/src/job-applier/pdf-renderer.ts --target=bun --outfile ${join(target, 'worker.mjs')} ${external}`
+  for (const name of dependencies) await include(name, process.cwd())
+}
 // Recreate the archive so removed dependencies cannot survive a previous build.
 await $`rm -f root-dist.zip && zip -1qr root-dist.zip root-dist`.cwd(base)
