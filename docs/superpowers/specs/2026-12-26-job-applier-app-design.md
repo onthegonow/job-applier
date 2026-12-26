@@ -102,7 +102,7 @@ Provider details also leak into `storage.ts` (binary path, thread archiving), `c
 ### Track B: Provider layer
 
 - **B1 [you]** One interface; every agent call goes through it. Nothing outside an adapter may name Codex, Claude, a binary or a thread ID, and a lint test enforces that.
-- **B2 [you]** All background work uses the chosen provider and that person's own subscription. No silent fallback to the other provider or to a paid API. `claude -p` always uses `ANTHROPIC_API_KEY` when it is set, so the app checks which login is active, shows it, and pauses if it is not the one the person chose. It must not disable Claude Code's other sign-in methods, because Anthropic's terms forbid that.
+- **B2 [you]** All background work uses the chosen provider and that person's own subscription. No silent fallback to the other provider or to a paid API. `claude -p` always uses `ANTHROPIC_API_KEY` when it is set, so the app checks which login is active, shows it, and pauses if it is not the one the person chose. It leaves Claude Code's other sign-in methods alone.
 - **B3 [you]** Every agent call is a step in a durable Pikku workflow, including functions 13 and 14.
 - **B4 [proposed]** Callers ask for a capability, not a provider: `text`, `connector.gmail.read`, `connector.calendar.read`, `connector.calendar.write`, `connector.sheets.write`, `notes.list`, `notes.fetch`, `browser.read`, `browser.act`, `lead.wake`. Each adapter reports what it supports on this Mac, and the UI explains what is unavailable.
 - **B5 [proposed]** One request shape: task ID, prompt, JSON schema, effort, allowed tools, deadline, cancel signal. One result shape: validated output, or a typed error such as `signed_out`, `quota`, `timeout`, `interrupted`, `invalid_output`, `needs_user`, `unknown_outcome`.
@@ -139,12 +139,7 @@ Each task has exactly one retry owner, and the attempt count is stored.
 | Live tools during a run | App-server dynamic tools | A local MCP server **[verify]** |
 | Program to launch | Inside ChatGPT.app | The desktop app keeps a private, versioned copy. Depend on a separately installed `claude`, not that copy |
 
-**Terms.** Anthropic's page has two relevant parts, both read directly:
-
-- **Running Claude Code in a product is allowed** under its Commercial Terms if the program is unmodified, no sign-in method is removed or restricted, and each person signs in with and pays for their own account. Their own subscription counts.
-- **Offering Claude.ai login, handling its tokens, or routing requests through plan credentials for users is not allowed,** and developers building on Claude are told to use API keys.
-
-So the app launches the person's own `claude`, never sees a credential, and never uses Claude's name or logo in its own branding. How the two parts apply to background work is a judgment for Anthropic. **Their written answer is a gate for the public release.** Because that is now soon, and work runs unattended after Quit, the question should go to Anthropic at the start of the project. OpenAI documents the Codex app server for integrations; its terms need a full review before the public release too.
+**Sign-in.** The app launches the person's own, unmodified `claude`, signed in with their own plan. It never sees a credential, removes no sign-in option, and does not use Claude's name or logo in its own branding.
 
 ### Track C: First run and the main thread
 
@@ -251,8 +246,8 @@ Six conversations were read. Only one was a formal interview. Counts and judgmen
 
 The review showed that the original three tracks depend on each other: C needs A's port and token and B's adapters, D's attribution needs B's Gmail and calendar access, and A's import needs D's final records.
 
-0. **Foundation, one session, first.** Reconcile the three open branches, which the reviewer measured at 113 to 215 files different from main. Decide opportunity identity, port and pairing, retry ownership and the provider interface. Send Anthropic the terms question. Run the spikes:
-   - A signed Tauri build with the background service, opened on a second Mac, that keeps working after Quit
+0. **Foundation, one session, first.** Reconcile the three open branches, which the reviewer measured at 113 to 215 files different from main. Decide opportunity identity, port and pairing, retry ownership and the provider interface. Run the spikes:
+   - A signed Tauri build with the background service, installed on this Mac as a downloaded app would be, that keeps working after Quit
    - Claude driving a signed-in browser, and how setup detects that it is authorised
    - Claude reading Gmail and Calendar
    - Whether a visible Claude thread shows an event sent to it
@@ -260,8 +255,8 @@ The review showed that the original three tracks depend on each other: C needs A
    - Fetching one existing Fathom meeting and one Google Meet document in a background run, with exact text and the right calendar event
 1. **Three pieces that can run in parallel:** the Mac shell with the background service, signing and packaging; the text adapter against a fake provider; the notes layer and transcript extraction on synthetic fixtures.
 2. **Then, in order:** browser and connector adapters; first run and main thread; calendar tracking; email attribution; the Fathom adapter, then Google Meet, then grading; import of your existing data.
-3. **Tester release.** Clean-Mac install with each provider, then kill-and-restart tests at every step. Your current install is replaced here.
-4. **Public release.** Needs Anthropic's written answer, a review of OpenAI's terms, the licence decisions in B12, a public download and update location, a privacy notice, and fixes from testers.
+3. **Tester release.** The first tester's Mac is the first clean-Mac install, with each provider, then kill-and-restart tests at every step. Your current install is replaced here.
+4. **Public release.** Needs a review of OpenAI's terms, the licence decisions in B12, a public download and update location, a privacy notice, and fixes from testers.
 
 ## 7. Acceptance checks
 
@@ -283,7 +278,7 @@ The review showed that the original three tracks depend on each other: C needs A
 
 | # | Question | Your answer | What it changed |
 |---|---|---|---|
-| 1 | Who is it for? | "myself and a few testers, soon to go public" | Added a public release stage, and moved the Anthropic question to the start |
+| 1 | Who is it for? | "myself and a few testers, soon to go public" | Added a public release stage |
 | 2 | Claude version without browser features? | "it should send an installer warning to the agent installing this so they can let their user know to auth browser driving" | C9 |
 | 3 | Replace your current install? | "yes" | A5, at the tester release |
 | 4 | Which email? | "wakeup and scan "new" email in the inbox and recently sent email in the inbox from the last 60 days" | D1. I read 60 days as the first look back, for both inbox and sent |

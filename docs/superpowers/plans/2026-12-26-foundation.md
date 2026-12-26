@@ -26,13 +26,12 @@
 
 | What | Before | Why |
 |---|---|---|
-| Send the question to Anthropic | Any time, soonest is best | Their answer gates the public release |
-| Yes to downloading Bun 1.5.0 and Rust | Tasks 6 and 9 | The repo asks for Bun 1.5.0 and this Mac has 1.4.4. No Rust was found |
+| Yes to downloading Rust | Task 9 | It compiles the Mac app shell. Building needs it; using the app does not |
 | Fathom connected in Claude and in Codex | Task 8 | No Fathom connector was visible to either |
 | A throwaway chat in the Claude desktop app | Task 7 | Tests whether a visible chat shows an event |
-| Notarization credentials stored in the Keychain, and a second Mac | Task 9, last steps | Only you can create them |
+| Notarization credentials stored in the Keychain | Task 9, Step 5 | Only you can create them |
 
-Tasks 1 to 6 need only the Bun download. A missing item blocks its own steps, not the rest.
+Bun 1.5.0 was installed on 2026-12-26, so Tasks 1 to 6 need nothing. A missing item blocks its own steps, not the rest.
 
 ## Decisions this plan fixes
 
@@ -66,11 +65,10 @@ The three existing database-only steps with `retries: 3` may stay. The three-att
 
 ---
 
-### Task 1: Baseline and the question for Anthropic
+### Task 1: Baseline
 
 **Files:**
 - Create: `docs/superpowers/results/2026-12-26-foundation.md`
-- Create: `docs/superpowers/results/anthropic-question.md`
 
 **Interfaces:**
 - Produces: a results file with one heading per spike (`Kill and restart`, `Claude background runs`, `Notes sources`, `Mac shell`), each with **Question**, **Result** (`pass`, `fail` or `blocked`), **Evidence**, **What it changes**.
@@ -89,18 +87,7 @@ Run every check in Global Constraints with a temporary `JOB_APPLIER_ROOT`. Write
 For each of the three branches, run `git diff --diff-filter=A --name-only $(git merge-base main <branch>) <branch>` and list the files absent from `main`.
 Expected: only `OUTREACH.md`, `outreach-preview.tsx`, `PLATE-LAB.md`, the `plate-lab` files, `plate-parity.ts` and `0020-pikku-runtime.sql`. Record anything else and ask Ben before continuing.
 
-- [ ] **Step 4: Write the question**
-
-`anthropic-question.md` contains exactly this. Ben sends it; an agent never does.
-
-> I'm building a Mac app that helps people manage job applications. It would run each person's own, unmodified Claude Code installation with `claude -p`. They install Claude Code and sign in themselves with their own Claude plan. The app never sees or stores a credential, offers no Claude login of its own, and removes no sign-in option. A background service runs some of these tasks on a schedule, so work can continue while the app window is closed.
->
-> 1. Is this allowed for an app distributed to the public, with people using their Free, Pro, Max, Team or Enterprise plan?
-> 2. Does scheduled background use change the answer?
-> 3. Do we need to accept the Commercial Terms or have a separate agreement, even if the app is free?
-> 4. May such runs use the person's own connectors and Claude in Chrome?
-
-- [ ] **Step 5: Commit** both files with message `Record foundation baseline and Anthropic question`.
+- [ ] **Step 4: Commit** as `Record foundation baseline`.
 
 ---
 
@@ -429,8 +416,8 @@ Work on a throwaway branch `spike/mac-shell` in its own worktree. Nothing from i
 - [ ] **Step 3: Check its life cycle.** Pass: a 60-second fake task finishes after Quit; the service returns after `kill -9` and after logging out and in; it is listed in Login Items; switching it off there is detected; unregistering leaves no process and no login item.
 - [ ] **Step 4: Sign everything** with the Developer ID certificate, hardened runtime and a secure timestamp, including the server, the PDF renderer and its native canvas library. Record the fewest entitlements that let the Bun server start. Pass: `codesign --verify --deep --strict` succeeds and Steps 1 to 3 still pass.
 - [ ] **Step 5: Notarize.** Ben runs `xcrun notarytool store-credentials` himself. An agent only uses the saved profile name. Pass: accepted, stapled, and `spctl -a -vv` reports a notarized Developer ID.
-- [ ] **Step 6: Open the DMG on the second Mac.** Pass: no security override, Step 3 holds there, and a Keychain read and a PDF export work. List every macOS permission prompt for A11.
-- [ ] **Step 7: Remove the test service and app from both Macs. Record the results and commit them on `feat/apply-app`** as `Record Mac shell findings`.
+- [ ] **Step 6: Install from the DMG on this Mac as a stranger would.** Put the DMG through a real browser download so macOS marks it as quarantined, then install and open it from Finder. Use the test port and temporary data folder, so the live tracker on 7104 is untouched. Pass: no security override, Step 3 holds, and a Keychain read and a PDF export work with `PATH` limited to the system folders. List every macOS permission prompt for A11. Record what this Mac cannot prove, because it already has developer tools and granted permissions; the first tester's Mac covers that.
+- [ ] **Step 7: Remove the test service and app. Record the results and commit them on `feat/apply-app`** as `Record Mac shell findings`.
 
 ---
 
