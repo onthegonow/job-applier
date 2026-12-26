@@ -31,12 +31,12 @@
 
 ## Needed from Ben
 
-| What | Before | Why |
-|---|---|---|
-| Yes to downloading Rust | Task 9 | It compiles the Mac app shell. Building needs it; using the app does not |
-| Fathom connected in Claude and in Codex | Task 8 | No Fathom connector was visible to either |
-| A throwaway chat in the Claude desktop app | Task 7 | Tests whether a visible chat shows an event |
-| Notarization credentials stored in the Keychain | Task 9, Step 5 | Only you can create them |
+| What                                            | Before         | Why                                                                      |
+| ----------------------------------------------- | -------------- | ------------------------------------------------------------------------ |
+| Yes to downloading Rust                         | Task 9         | It compiles the Mac app shell. Building needs it; using the app does not |
+| Fathom connected in Claude and in Codex         | Task 8         | No Fathom connector was visible to either                                |
+| A throwaway chat in the Claude desktop app      | Task 7         | Tests whether a visible chat shows an event                              |
+| Notarization credentials stored in the Keychain | Task 9, Step 5 | Only you can create them                                                 |
 
 Bun 1.5.0 was installed on 2026-12-26, so Tasks 1 to 6 need nothing. A missing item blocks its own steps, not the rest.
 
@@ -50,13 +50,13 @@ Bun 1.5.0 was installed on 2026-12-26, so Tasks 1 to 6 need nothing. A missing i
 
 **Retry ownership.**
 
-| Work | The one retry owner | Pikku step setting |
-|---|---|---|
-| Codex runs in `jobApplierCodexRuns` | `recoverRuns`, using the stored `attempts` | `retries: 0` |
-| LinkedIn outreach | Nobody. Unknown sends become `uncertain` | `retries: 0` |
-| Mail scan | The scan's own single retry, then the next scheduled scan | `retries: 0` |
-| Child workflows | The child's own steps | `retries: 0` |
-| Everything else, including new text tasks | The Pikku step | An explicit number, at most 2, so three attempts in total |
+| Work                                      | The one retry owner                                       | Pikku step setting                                        |
+| ----------------------------------------- | --------------------------------------------------------- | --------------------------------------------------------- |
+| Codex runs in `jobApplierCodexRuns`       | `recoverRuns`, using the stored `attempts`                | `retries: 0`                                              |
+| LinkedIn outreach                         | Nobody. Unknown sends become `uncertain`                  | `retries: 0`                                              |
+| Mail scan                                 | The scan's own single retry, then the next scheduled scan | `retries: 0`                                              |
+| Child workflows                           | The child's own steps                                     | `retries: 0`                                              |
+| Everything else, including new text tasks | The Pikku step                                            | An explicit number, at most 2, so three attempts in total |
 
 The three existing database-only steps with `retries: 3` may stay. The three-attempt limit is for agent work.
 
@@ -75,9 +75,11 @@ The three existing database-only steps with `retries: 3` may stay. The three-att
 ### Task 1: Baseline
 
 **Files:**
+
 - Create: `docs/superpowers/results/2026-12-26-foundation.md`
 
 **Interfaces:**
+
 - Produces: a results file with one heading per spike (`Kill and restart`, `Claude background runs`, `Notes sources`, `Mac shell`), each with **Question**, **Result** (`pass`, `fail` or `blocked`), **Evidence**, **What it changes**.
 
 - [ ] **Step 1: Prepare the worktree**
@@ -103,6 +105,7 @@ Expected: only `OUTREACH.md`, `outreach-preview.tsx`, `PLATE-LAB.md`, the `plate
 Today `requestDocumentAssessment` writes the review file, then inserts the database row. A stop between the two leaves the review pending forever.
 
 **Files:**
+
 - Modify: `packages/functions/src/job-applier/assessment.schemas.ts` (`AssessmentView`)
 - Modify: `packages/functions/src/job-applier/assessment.ts` (`requestAssessment`)
 - Modify: `packages/functions/src/job-applier/codex-queue.ts` (`recoverRuns`)
@@ -110,6 +113,7 @@ Today `requestDocumentAssessment` writes the review file, then inserts the datab
 - Test: `packages/functions/test/job-applier/tracker.test.ts`
 
 **Interfaces:**
+
 - Produces: `AssessmentView.dispatch?: 'background'`; `requestAssessment(input, paths?, dispatch?: 'background')`; `queueAssessment(db: Store, key: { jobId: string; document: NonNullable<Run['document']> }, paths?: JobApplierPaths): Promise<Ticket | undefined>`; `recoverRuns(db: Store, paths?: JobApplierPaths)`.
 
 `git show feat/pikku-upgrade:packages/functions/src/job-applier/codex-queue.ts` has a working version. Port only `queueAssessment` and the pending-review loop. Name the marker `background`, not `codex`. Keep `main`'s `editApplication` guard, `bodyOnly` field and `eu-enterprise` document type, which the branch lacks.
@@ -135,7 +139,10 @@ void test('a replaced review revision is never revived', async (t) => {
   // two background requests for one document, then recovery
   await recoverRuns(db, paths)
   const rows = await db.selectFrom('jobApplierCodexRuns').selectAll().execute()
-  assert.deepEqual(rows.map((r) => r.requestId), [second.review.revision])
+  assert.deepEqual(
+    rows.map((r) => r.requestId),
+    [second.review.revision],
+  )
 })
 ```
 
@@ -153,11 +160,13 @@ Expected: the first and third fail with zero rows.
 ### Task 3: Provider contract and failure policy
 
 **Files:**
+
 - Create: `packages/functions/src/providers/contract.ts`
 - Create: `packages/functions/src/providers/policy.ts`
 - Test: `packages/functions/test/providers/policy.test.ts`
 
 **Interfaces:**
+
 - Produces, from `contract.ts`:
 
 ```ts
@@ -208,9 +217,12 @@ export const changesOutside: (capability: z.infer<typeof Capability>) => boolean
 
 ```ts
 export type NextStep =
-  | { do: 'retry'; delayMs: number } | { do: 'repair' }
-  | { do: 'pause'; until: number | null } | { do: 'ask_user' }
-  | { do: 'mark_uncertain' } | { do: 'stop' }
+  | { do: 'retry'; delayMs: number }
+  | { do: 'repair' }
+  | { do: 'pause'; until: number | null }
+  | { do: 'ask_user' }
+  | { do: 'mark_uncertain' }
+  | { do: 'stop' }
 export function nextStep(
   error: TaskError,
   run: { capability: z.infer<typeof Capability>; attempt: number; repaired: boolean },
@@ -221,24 +233,24 @@ export function nextStep(
 
 - [ ] **Step 1: Write the failing tests**, one per row
 
-| Capability | Error, effects | attempt, repaired | Expected |
-|---|---|---|---|
-| `text` | `timeout`, none | 1, false | `{ do: 'retry', delayMs: 5000 }` |
-| `text` | `interrupted`, none | 2, false | `{ do: 'retry', delayMs: 30000 }` |
-| `text` | `timeout`, none | 3, false | `{ do: 'stop' }` |
-| `text` | `invalid_output`, none | 1, false | `{ do: 'repair' }` |
-| `text` | `invalid_output`, none | 1, true | `{ do: 'stop' }` |
-| `text` | `quota`, none, `resumeAt: 9000` | 1, false | `{ do: 'pause', until: 9000 }` |
-| `text` | `signed_out`, none | 1, false | `{ do: 'pause', until: null }` |
-| `browser.act` | `quota`, none | 1, false | `{ do: 'pause', until: null }` |
-| `browser.act` | `quota`, possible | 1, false | `{ do: 'mark_uncertain' }` |
-| `browser.act` | `signed_out`, possible | 1, false | `{ do: 'mark_uncertain' }` |
-| `browser.act` | `timeout`, none | 1, false | `{ do: 'ask_user' }` |
-| `browser.act` | `invalid_output`, possible | 1, false | `{ do: 'mark_uncertain' }` |
-| `text` | `needs_user`, none | 1, false | `{ do: 'ask_user' }` |
-| `browser.read` | `unavailable`, none | 1, false | `{ do: 'ask_user' }` |
-| `browser.act` | `cancelled`, none | 1, false | `{ do: 'stop' }` |
-| `browser.act` | `cancelled`, possible | 1, false | `{ do: 'mark_uncertain' }` |
+| Capability     | Error, effects                  | attempt, repaired | Expected                          |
+| -------------- | ------------------------------- | ----------------- | --------------------------------- |
+| `text`         | `timeout`, none                 | 1, false          | `{ do: 'retry', delayMs: 5000 }`  |
+| `text`         | `interrupted`, none             | 2, false          | `{ do: 'retry', delayMs: 30000 }` |
+| `text`         | `timeout`, none                 | 3, false          | `{ do: 'stop' }`                  |
+| `text`         | `invalid_output`, none          | 1, false          | `{ do: 'repair' }`                |
+| `text`         | `invalid_output`, none          | 1, true           | `{ do: 'stop' }`                  |
+| `text`         | `quota`, none, `resumeAt: 9000` | 1, false          | `{ do: 'pause', until: 9000 }`    |
+| `text`         | `signed_out`, none              | 1, false          | `{ do: 'pause', until: null }`    |
+| `browser.act`  | `quota`, none                   | 1, false          | `{ do: 'pause', until: null }`    |
+| `browser.act`  | `quota`, possible               | 1, false          | `{ do: 'mark_uncertain' }`        |
+| `browser.act`  | `signed_out`, possible          | 1, false          | `{ do: 'mark_uncertain' }`        |
+| `browser.act`  | `timeout`, none                 | 1, false          | `{ do: 'ask_user' }`              |
+| `browser.act`  | `invalid_output`, possible      | 1, false          | `{ do: 'mark_uncertain' }`        |
+| `text`         | `needs_user`, none              | 1, false          | `{ do: 'ask_user' }`              |
+| `browser.read` | `unavailable`, none             | 1, false          | `{ do: 'ask_user' }`              |
+| `browser.act`  | `cancelled`, none               | 1, false          | `{ do: 'stop' }`                  |
+| `browser.act`  | `cancelled`, possible           | 1, false          | `{ do: 'mark_uncertain' }`        |
 
 Add a loop over every `ErrorCode` and all three outside-changing capabilities with both `effects` values, asserting the result is never `retry` or `repair`. Assert `unknown_outcome` gives `mark_uncertain` for those three.
 
@@ -252,6 +264,7 @@ Add a loop over every `ErrorCode` and all three outside-changing capabilities wi
 ### Task 4: Fake provider, contract tests and the vendor boundary
 
 **Files:**
+
 - Create: `packages/functions/src/providers/parse-answer.ts`
 - Create: `packages/functions/test/providers/fake-provider.ts`
 - Create: `packages/functions/test/providers/contract-cases.ts`
@@ -260,21 +273,22 @@ Add a loop over every `ErrorCode` and all three outside-changing capabilities wi
 - Create: `provider-boundary-baseline.json`
 
 **Interfaces:**
+
 - Consumes: Task 3's types.
 - Produces: `parseAnswer<T>(text: string, schema: z.ZodType<T>): { ok: true; value: T } | { ok: false; message: string }`; `fakeProvider(script: readonly FakeReply[]): Provider & { calls: TaskRequest<unknown>[] }` where `FakeReply = { answer: string } | { error: TaskError } | { hang: true }`; `contractCases(name: string, make: (reply: FakeReply) => Promise<Provider>): void`, which stage 1 runs unchanged against each real adapter.
 
 - [ ] **Step 1: Write the contract cases**, using schema `z.object({ ok: z.boolean() })`
 
-| Case | Reply | Must hold |
-|---|---|---|
-| valid answer | `{"ok":true}` | `ok: true`, value `{ ok: true }`, `run.taskId` matches |
-| fenced answer | the same inside a `json` code fence | `ok: true` |
-| wrong shape | `{"ok":"yes"}` | `invalid_output`, and `message` does not contain `yes` |
-| not JSON | `Sure! Here it is` | `invalid_output` |
-| deadline | hang, `deadlineMs: 50` | `timeout` within 2 seconds |
-| cancel | hang, abort after 20 ms | `cancelled` within 2 seconds |
-| signed out | that error | returned unchanged, `run.error` is `signed_out` |
-| no exception | every case above | `run()` resolves and never rejects |
+| Case          | Reply                               | Must hold                                              |
+| ------------- | ----------------------------------- | ------------------------------------------------------ |
+| valid answer  | `{"ok":true}`                       | `ok: true`, value `{ ok: true }`, `run.taskId` matches |
+| fenced answer | the same inside a `json` code fence | `ok: true`                                             |
+| wrong shape   | `{"ok":"yes"}`                      | `invalid_output`, and `message` does not contain `yes` |
+| not JSON      | `Sure! Here it is`                  | `invalid_output`                                       |
+| deadline      | hang, `deadlineMs: 50`              | `timeout` within 2 seconds                             |
+| cancel        | hang, abort after 20 ms             | `cancelled` within 2 seconds                           |
+| signed out    | that error                          | returned unchanged, `run.error` is `signed_out`        |
+| no exception  | every case above                    | `run()` resolves and never rejects                     |
 
 - [ ] **Step 2: Write the boundary test.** It scans tracked `.ts`, `.tsx`, `.mjs` and `.json` files under `packages/functions/src`, `apps/app/src`, `apps/app/messages` and `scripts`, skipping `*.gen.ts`, tests, `scripts/provider-boundary.test.ts` and `packages/functions/src/providers/adapters/`. It counts lines matching `/codex|claude|cua_repl/i` per file and compares them with the baseline.
 
@@ -297,32 +311,54 @@ assert.deepEqual(stale, [], 'Lower these counts in provider-boundary-baseline.js
 Pikku retries a step five times when no number is given. `runOutreachBatch`, which sends messages, gives none. The packaged server also falls back to memory with only a warning when durable workflow storage fails.
 
 **Files:**
+
 - Modify: `packages/functions/src/wirings/{codex,outreach,inbox,company,job-applier}.workflow.ts`
 - Create: `packages/functions/src/lib/durable-storage.ts`
 - Modify: `packages/functions/src/lifecycle.ts` (add `beforeStart`)
 - Test: `packages/functions/test/job-applier/retries.test.ts`, `packages/functions/test/lib/durable-storage.test.ts`
 
 **Interfaces:**
+
 - Produces: `assertDurableStorage(services: { workflowService?: unknown; kysely: Kysely<DB> }, packaged: boolean): Promise<void>`.
 
 - [ ] **Step 1: Write the retry test.** Parse each `wirings/*.workflow.ts` with `oxc-parser`, and collect every `workflow.do(name, step, data, options)` call.
 
 ```ts
-assert.deepEqual(withoutRetries, [])   // every call passes a literal `retries`
-for (const step of ['runCodexTurn', 'runOutreachBatch', 'scanApplicationMail',
-                    'researchCompany', 'reconcileApplications'])
-  assert.deepEqual(retriesOf(step).filter((n) => n !== 0), [], step)
+assert.deepEqual(withoutRetries, []) // every call passes a literal `retries`
+for (const step of [
+  'runCodexTurn',
+  'runOutreachBatch',
+  'scanApplicationMail',
+  'researchCompany',
+  'reconcileApplications',
+])
+  assert.deepEqual(
+    retriesOf(step).filter((n) => n !== 0),
+    [],
+    step,
+  )
 assert.equal(retriesOf('runOutreachBatch').length, 2)
 ```
 
 - [ ] **Step 2: Write the storage tests**
 
 ```ts
-await assert.rejects(assertDurableStorage({ workflowService: new InMemoryWorkflowService(), kysely }, true), /cannot save its work/)
-await assert.rejects(assertDurableStorage({ workflowService: undefined, kysely }, true), /cannot save its work/)
-await assert.rejects(assertDurableStorage({ workflowService: durable, kysely: withoutLeaseTable }, true), /cannot save its work/)
+await assert.rejects(
+  assertDurableStorage({ workflowService: new InMemoryWorkflowService(), kysely }, true),
+  /cannot save its work/,
+)
+await assert.rejects(
+  assertDurableStorage({ workflowService: undefined, kysely }, true),
+  /cannot save its work/,
+)
+await assert.rejects(
+  assertDurableStorage({ workflowService: durable, kysely: withoutLeaseTable }, true),
+  /cannot save its work/,
+)
 await assert.doesNotReject(assertDurableStorage({ workflowService: durable, kysely }, true))
-await assert.doesNotReject(assertDurableStorage({ workflowService: new InMemoryWorkflowService(), kysely }, false))
+await assert.doesNotReject(
+  assertDurableStorage({ workflowService: new InMemoryWorkflowService(), kysely }, false),
+)
 ```
 
 - [ ] **Step 3: Run both files.** Expected: FAIL. The retry test lists the two outreach steps, the mail scan and the child workflow calls.
@@ -336,24 +372,26 @@ await assert.doesNotReject(assertDurableStorage({ workflowService: new InMemoryW
 ### Task 6: Prove recovery by killing the packaged server
 
 **Files:**
+
 - Create: `scripts/test-packaged-recovery.mjs`
 - Modify: `.github/workflows/ci.yml` (run it after the existing packaged test)
 - Modify: `docs/superpowers/results/2026-12-26-foundation.md`
 
 **Interfaces:**
+
 - Consumes: `.deploy/standalone/root-dist/root` from `bun run package:standalone`; `JOB_APPLIER_CODEX_BIN`, which already lets a test replace the agent program.
 
 The script writes a fake agent program, modelled on the one in `test/job-applier/thread-cleanup.test.ts`, that appends one line to `calls.log` per started turn and then waits until a `release` file appears. It starts the server on a free loopback port with fresh folders, seeds synthetic data as `scripts/test-packaged-pdf.mjs` does, and stops it with `SIGKILL`. To avoid waiting six minutes, it moves the row's `updatedAt`, or the outreach run's `until`, into the past while the server is stopped.
 
 - [ ] **Step 1: Write the scenarios**
 
-| Kill during | After restart, assert |
-|---|---|
-| A document review turn | The same `requestId` reaches `done`, `attempts` is 2, `calls.log` has 2 lines |
-| The same review, killed twice | State is `blocked` with reason `interrupted`, and there is no third call |
-| A form fill turn | State is `blocked`, `calls.log` has 1 line |
+| Kill during                                       | After restart, assert                                                                         |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| A document review turn                            | The same `requestId` reaches `done`, `attempts` is 2, `calls.log` has 2 lines                 |
+| The same review, killed twice                     | State is `blocked` with reason `interrupted`, and there is no third call                      |
+| A form fill turn                                  | State is `blocked`, `calls.log` has 1 line                                                    |
 | An outreach send, after `claim` and before `sent` | The lead is `uncertain`, `calls.log` has 1 line, and still 1 after two more scheduler minutes |
-| Any of these | No row stays `running`, and no fake agent process survives |
+| Any of these                                      | No row stays `running`, and no fake agent process survives                                    |
 
 Add one start with an unreadable database file, asserting a non-zero exit and that the port never opens.
 
@@ -371,6 +409,7 @@ Expected: every scenario prints `ok`. A failure is a finding: use superpowers:sy
 Throwaway scripts live in the session scratch folder. Only the results are committed.
 
 **Files:**
+
 - Modify: `docs/superpowers/results/2026-12-26-foundation.md`
 
 Starting command, run from an empty folder with `ANTHROPIC_API_KEY` unset:
@@ -396,6 +435,7 @@ If Step 5 fails, browser features stay locked for Claude users (C9). If Step 6 f
 ### Task 8: Spike: transcripts from Fathom and Google Meet
 
 **Files:**
+
 - Modify: `docs/superpowers/results/2026-12-26-foundation.md`
 
 Use one meeting Ben picks for each source. Read only. Delete fetched text from the scratch folder afterwards.
@@ -414,6 +454,7 @@ If a connector works in chat but not in the background, that source moves to its
 ### Task 9: Spike: signed app with a background service
 
 **Files:**
+
 - Modify: `docs/superpowers/results/2026-12-26-foundation.md`
 
 Work on a throwaway branch `spike/mac-shell` in its own worktree. Nothing from it is merged.
@@ -431,6 +472,7 @@ Work on a throwaway branch `spike/mac-shell` in its own worktree. Nothing from i
 ### Task 10: Close the foundation
 
 **Files:**
+
 - Modify: `docs/superpowers/specs/2026-12-26-job-applier-app-design.md`
 - Modify: `docs/superpowers/results/2026-12-26-foundation.md`
 
