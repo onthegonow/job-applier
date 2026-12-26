@@ -56,6 +56,7 @@ async function setup() {
     '0020-narrative-links.sql',
     '0021-fill-progress.sql',
     '0022-submissions.sql',
+    '0028-outreach.sql',
   ]) {
     const migration = readFileSync(
       new URL('../../../../db/sqlite/' + file, import.meta.url),

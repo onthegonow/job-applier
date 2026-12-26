@@ -50,13 +50,14 @@ void test('two roles, conflicting evidence, repeated contacts and uncertain matc
 })
 async function setup() {
   const db = createBunSqliteKysely<DB>({ filename: ':memory:' })
-  for (const statement of readFileSync(
-    new URL('../../../../db/sqlite/0023-inbox.sql', import.meta.url),
-    'utf8',
-  )
-    .split(';')
-    .filter((p) => p.trim()))
-    await sql.raw(statement).execute(db)
+  for (const file of ['0023-inbox.sql', '0028-outreach.sql'])
+    for (const statement of readFileSync(
+      new URL('../../../../db/sqlite/' + file, import.meta.url),
+      'utf8',
+    )
+      .split(';')
+      .filter((p) => p.trim()))
+      await sql.raw(statement).execute(db)
   return db
 }
 void test('overlap, interrupted scan, expired lease, multi-person digest, replay and independent sessions', async (t) => {

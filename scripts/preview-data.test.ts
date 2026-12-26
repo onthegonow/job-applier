@@ -221,16 +221,15 @@ void test(
     const older = join(folder(t), 'sqlite')
     cpSync(migrations, older, { recursive: true })
     const last = readdirSync(older).toSorted().at(-1)!
+    rmSync(join(older, last))
     const { from, file, to } = await source(t, older)
-    // Same start state, minus the newest migration.
     const db = new Database(file)
-    db.exec(
-      `drop table job_applier_inbox; drop table job_applier_events; drop table job_applier_subscribers`,
-    )
     const tracking = db
       .query<{ name: string }, []>("select name from sqlite_master where name like '%migration%'")
       .get()!.name
-    db.query(`delete from "${tracking}" where name=?`).run(last)
+    const applied = (at: Database) =>
+      at.query(`select count(*) total from "${tracking}" where name=?`).get(last)
+    assert.deepEqual(applied(db), { total: 0 })
     db.exec('pragma wal_checkpoint(truncate)')
     db.close()
     rmSync(file + '-wal', { force: true })
@@ -240,7 +239,8 @@ void test(
     assert.equal(result.status, 0, result.stderr)
     assert.deepEqual(snapshot(from), before)
     const copied = new Database(join(to, 'data/pikku.db'), { readonly: true })
-    assert.equal(rowCounts(copied).job_applier_inbox, 0)
+    assert.deepEqual(applied(copied), { total: 1 })
+    assert.equal(rowCounts(copied).job_applier_inbox, 1)
     assert.equal(rowCounts(copied).job_applier_codex_runs, 2)
     copied.close()
   },
