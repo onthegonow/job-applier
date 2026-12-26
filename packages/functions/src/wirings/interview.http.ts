@@ -8,8 +8,16 @@ import {
   importUploadedTranscript,
   requestTranscriptUpload,
 } from '../functions/interviews/interview.function.js'
+import { startInterviewReading } from '../functions/interviews/reading.function.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
+wireHTTP({
+  method: 'post',
+  route: '/interviews/read-transcript',
+  auth: false,
+  func: startInterviewReading,
+  middleware: [localOperator],
+})
 wireHTTP({
   method: 'post',
   route: '/interviews/list',

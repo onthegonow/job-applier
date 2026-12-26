@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { StartedTextTask } from '../functions/assistant/text-task.schemas.js'
 
 export const Segment = z.object({
   id: z.number().int(),
@@ -68,19 +69,26 @@ export const MapInterviewInput = z.object({
 })
 export const InterviewIdInput = z.object({ interviewId: z.string() })
 
-/** `reading`, `failed` and `done` are written by the reader; an import starts at `none`. */
-export const ReadingState = z.enum(['none', 'reading', 'failed', 'done'])
+/** `done` is saved with the items. The others come from the run that reads the transcript. */
+export const ReadingState = z.enum(['none', 'reading', 'failed', 'done', 'too_long'])
 export const InterviewSummary = z.object({
   id: z.string(),
   jobId: z.string().nullable(),
   round: z.string(),
   title: z.string(),
   startedAt: z.string().nullable(),
-  state: ReadingState,
 })
 export const InterviewListInput = z.object({})
 export const InterviewList = z.object({ interviews: z.array(InterviewSummary) })
 export const InterviewDetail = InterviewSummary.extend({
+  state: ReadingState,
+  /** Items dropped because their quotes are not in the transcript. */
+  leftOut: z.number(),
   items: z.array(InterviewItem),
   segments: z.array(Segment),
 })
+
+export const ReadingInput = InterviewIdInput.extend({ revision: z.string() })
+export const StartReadingInput = ReadingInput.extend({ provider: z.string() })
+export const SaveReadingInput = ReadingInput.extend({ task: StartedTextTask })
+export const ReadingResult = z.object({ saved: z.number(), leftOut: z.number() })

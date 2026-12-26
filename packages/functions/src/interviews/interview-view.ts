@@ -1,49 +1,71 @@
-import { sql, type Kysely } from 'kysely'
+import type { Kysely } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { NotFoundError } from '#pikku/error'
-import { InterviewItem, ReadingState, Transcript } from './interview.schemas.js'
-import type { InterviewDetail, InterviewSummary } from './interview.schemas.js'
+import type { SingletonServices } from '#pikku/function'
+import { hasEnded, nextRun } from '../lib/start-once.js'
+import { InterviewItem } from './interview.schemas.js'
+import type { InterviewDetail, ReadingState } from './interview.schemas.js'
+import { transcriptOf, tooLong } from './read-transcript.js'
 
-const summaries = (db: Kysely<DB>) =>
-  db
-    .selectFrom('jobApplierInterviews')
-    .select(['id', 'jobId', 'round', 'title', 'startedAt', 'extractionState'])
-type Row = Awaited<ReturnType<ReturnType<typeof summaries>['execute']>>[number]
-const summary = ({ extractionState, ...row }: Row): z.infer<typeof InterviewSummary> => ({
-  ...row,
-  state: ReadingState.parse(extractionState),
+type Services = Pick<SingletonServices, 'kysely' | 'workflowService'>
+
+/** Each transcript revision is read once. A failed reading can be asked for again. */
+export const readingWork = (interviewId: string, revision: string) => ({
+  workflow: 'readInterviewTranscript',
+  key: JSON.stringify([interviewId, revision]),
 })
 
+/** The run that last read this revision, if there is one. */
+export async function readingRun(services: Services, interviewId: string, revision: string) {
+  if (!services.workflowService) return
+  const work = { ...readingWork(interviewId, revision), again: 'never' as const }
+  return services.workflowService.getRun((await nextRun(services, work)).runId)
+}
+
+const summaries = (db: Kysely<DB>) =>
+  db.selectFrom('jobApplierInterviews').select(['id', 'jobId', 'round', 'title', 'startedAt'])
+
 export async function listInterviews(db: Kysely<DB>) {
-  const rows = await summaries(db).orderBy('createdAt', 'desc').orderBy('id').execute()
-  return { interviews: rows.map(summary) }
+  return {
+    interviews: await summaries(db).orderBy('createdAt', 'desc').orderBy('id').execute(),
+  }
 }
 
 /** One interview with its items in the order they came up, and the transcript they quote. */
 export async function readInterview(
-  db: Kysely<DB>,
+  services: Services,
   interviewId: string,
 ): Promise<z.infer<typeof InterviewDetail>> {
-  const row = await summaries(db)
+  const { kysely } = services
+  const { extractionState, ...row } = await summaries(kysely)
+    .select(['extractionState', 'leftOut'])
     .where('id', '=', interviewId)
     .executeTakeFirstOrThrow(() => new NotFoundError('Interview not found.'))
-  const items = await db
+  const items = await kysely
     .selectFrom('jobApplierInterviewItems')
     .select('dataJson')
     .where('interviewId', '=', interviewId)
     .orderBy('position')
     .execute()
-  // A later revision is a later row.
-  const transcript = await db
-    .selectFrom('jobApplierTranscripts')
-    .select('dataJson')
-    .where('interviewId', '=', interviewId)
-    .orderBy(sql`rowid`, 'desc')
-    .executeTakeFirstOrThrow()
+  const { revision, transcript } = await transcriptOf(kysely, interviewId)
+  const { segments } = transcript
+  // Only a saved reading is on the row. The run knows the rest, so a crash leaves nothing stale.
+  let state: z.infer<typeof ReadingState> = 'done'
+  if (extractionState !== 'done') {
+    const run = await readingRun(services, interviewId, revision)
+    state = tooLong(segments)
+      ? 'too_long'
+      : !run
+        ? 'none'
+        : hasEnded(run.status)
+          ? 'failed'
+          : 'reading'
+  }
   return {
-    ...summary(row),
+    ...row,
+    state,
     items: items.map((item) => InterviewItem.parse(JSON.parse(item.dataJson))),
-    segments: Transcript.parse(JSON.parse(transcript.dataJson)).segments,
+    segments,
   }
 }

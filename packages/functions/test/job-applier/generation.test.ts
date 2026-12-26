@@ -1,9 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeDocument, reviewAndAmend } from '../../src/job-applier/document-model.js'
+import {
+  acceptDraft,
+  acceptReview,
+  draftTask,
+  reviewTask,
+} from '../../src/job-applier/document-model.js'
 import { digest } from '../../src/job-applier/storage.js'
 import { DocumentContext } from '../../src/job-applier/outline.schemas.js'
-import type { Turn } from '../../src/job-applier/codex-client.js'
+
+type Turn = Pick<ReturnType<typeof draftTask>, 'prompt' | 'effort'>
+type Answer = (turn: Turn) => Promise<unknown>
+type Draft = ReturnType<typeof acceptDraft>
+const writeDocument = async (data: Parameters<typeof draftTask>[0], call: Answer, rules?: string) =>
+  acceptDraft(data, await call(draftTask(data, rules)))
+const reviewAndAmend = async (data: Draft, call: Answer, rules?: string) =>
+  acceptReview(data, await call(reviewTask(data, rules)))
 
 const evidence = 'Signed five customers.'
 const résumé = '12 years in product.\n' + evidence
@@ -105,8 +117,6 @@ for (const type of ['resume', 'letter'] as const) {
         else assert.doesNotMatch(turn.prompt, /Founder/)
       }
       if (type === 'letter') assert.match(turns[1].prompt, /abrupt jump/)
-      assert.match(turns[0].name, /Generate$/)
-      assert.match(turns[1].name, /Review and amend$/)
       assert.match(turns[1].prompt, /First pass/)
       assert.ok(result.eligible)
       assert.equal(
@@ -114,7 +124,6 @@ for (const type of ['resume', 'letter'] as const) {
         type === 'letter' ? 'Dear team,\n\n' + first : first + '\n' + evidence,
       )
       assert.equal(Object.keys(result.critique).length, 8)
-      assert.notEqual(turns[0].requestId, turns[1].requestId)
     },
   )
 }
@@ -151,7 +160,6 @@ void test('without rules each prompt is the old one, and rules add one block to 
   const plain = await prompts('resume')
   for (const [i, turn] of (await prompts('resume', block)).entries()) {
     assert.equal(turn.prompt.replace('\n' + block, ''), plain[i].prompt)
-    assert.notEqual(turn.requestId, plain[i].requestId)
   }
 })
 void test('a two-sentence opening can lead with the work before naming verified years', async () => {

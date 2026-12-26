@@ -18,7 +18,9 @@ import {
   removeInterview,
   transcriptUpload,
 } from '../../interviews/interview-store.js'
-import { listInterviews, readInterview } from '../../interviews/interview-view.js'
+import { listInterviews, readingRun, readInterview } from '../../interviews/interview-view.js'
+import { transcriptOf } from '../../interviews/read-transcript.js'
+import { clearTask } from '../../providers/registry.js'
 import { parseTranscriptText } from '../../interviews/transcript-text.js'
 
 export const getInterviews = pikkuSessionlessFunc({
@@ -33,10 +35,10 @@ export const getInterviews = pikkuSessionlessFunc({
 export const getInterview = pikkuSessionlessFunc({
   description: 'Read one interview with its questions, requirements, answers and transcript.',
   auth: false,
-  readonly: true,
   input: InterviewIdInput,
   output: InterviewDetail,
-  func: async ({ kysely }, { interviewId }) => readInterview(kysely, interviewId),
+  func: async ({ kysely, workflowService }, { interviewId }) =>
+    readInterview({ kysely, workflowService }, interviewId),
 })
 
 export const requestTranscriptUpload = pikkuSessionlessFunc({
@@ -52,7 +54,14 @@ export const importUploadedTranscript = pikkuSessionlessFunc({
   auth: false,
   input: TranscriptFileInput,
   output: ImportResult,
-  func: async ({ kysely, content }, data) => importTranscriptFile(kysely, content, data),
+  func: async ({ kysely, content, logger }, data, { rpc }) => {
+    const imported = await importTranscriptFile(kysely, content, data)
+    // The import is saved by now, so a reading that cannot start leaves a button to start it.
+    await rpc
+      .invoke('startInterviewReading', { interviewId: imported.id })
+      .catch((error) => logger.warn('Reading an interview did not start.', error))
+    return imported
+  },
 })
 
 export const importPastedTranscript = pikkuSessionlessFunc({
@@ -60,8 +69,14 @@ export const importPastedTranscript = pikkuSessionlessFunc({
   auth: false,
   input: TranscriptPasteInput,
   output: ImportResult,
-  func: async ({ kysely }, { title, text }) =>
-    importTranscript(kysely, parseTranscriptText(title, text)),
+  func: async ({ kysely, logger }, { title, text }, { rpc }) => {
+    const imported = await importTranscript(kysely, parseTranscriptText(title, text))
+    // The import is saved by now, so a reading that cannot start leaves a button to start it.
+    await rpc
+      .invoke('startInterviewReading', { interviewId: imported.id })
+      .catch((error) => logger.warn('Reading an interview did not start.', error))
+    return imported
+  },
 })
 
 export const attachInterview = pikkuSessionlessFunc({
@@ -75,6 +90,18 @@ export const deleteInterview = pikkuSessionlessFunc({
   description: 'Delete an interview, its transcript, its items and the stored file.',
   auth: false,
   input: InterviewIdInput,
-  func: async ({ kysely, content }, { interviewId }) =>
-    removeInterview(kysely, content, interviewId),
+  func: async ({ kysely, content, workflowService }, { interviewId }) => {
+    const latest = await transcriptOf(kysely, interviewId).catch(() => undefined)
+    await removeInterview(kysely, content, interviewId)
+    if (!latest) return
+    // A reading still under way holds the transcript in its task. Without it, the run ends.
+    const run = await readingRun({ kysely, workflowService }, interviewId, latest.revision)
+    if (!run) return
+    const tasks = await kysely
+      .selectFrom('jobApplierAssistantTasks')
+      .select(['taskId', 'provider'])
+      .where('runId', '=', run.id)
+      .execute()
+    for (const task of tasks) await clearTask(kysely, task)
+  },
 })

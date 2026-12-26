@@ -1,4 +1,5 @@
 import { useCallback, useId, useRef, useState } from 'react'
+import type { I18nString } from '@pikku/react'
 import { useMutation } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import {
@@ -166,13 +167,28 @@ function Detail({ interview, onDeleted }: { interview: Interview; onDeleted: () 
           {m.interview__reading()}
         </p>
       ) : state === 'failed' ? (
-        <p role="alert" className="text-sm text-destructive">
-          {m.interview__failed()}
-        </p>
-      ) : state === 'none' && !items.length ? (
-        <p className="text-sm">{m.interview__notRead()}</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-sm text-destructive">
+            {m.interview__failed()}
+          </p>
+          <ReadAgain id={interview.id} label={m.interview__retry()} />
+        </div>
+      ) : state === 'none' ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm">{m.interview__notRead()}</p>
+          <ReadAgain id={interview.id} label={m.interview__read()} />
+        </div>
+      ) : state === 'too_long' ? (
+        <p className="text-sm">{m.interview__tooLong()}</p>
       ) : (
         !items.length && <p className="text-sm">{m.interview__nothingFound()}</p>
+      )}
+      {data.leftOut > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {data.leftOut === 1
+            ? m.interview__leftOutOne()
+            : m.interview__leftOut({ count: data.leftOut })}
+        </p>
       )}
       {items.length > 0 && (
         <Tabs
@@ -213,6 +229,26 @@ function Detail({ interview, onDeleted }: { interview: Interview; onDeleted: () 
           />
         )}
       </Sheet>
+    </>
+  )
+}
+
+function ReadAgain({ id, label }: { id: string; label: I18nString }) {
+  const refresh = useRefreshInterviews()
+  const read = useMutation({
+    mutationFn: () => desktop.post('/interviews/read-transcript', { interviewId: id }),
+    onSuccess: refresh,
+  })
+  return (
+    <>
+      <Button size="sm" variant="outline" disabled={read.isPending} onClick={() => read.mutate()}>
+        {label}
+      </Button>
+      {read.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {problem(read.error, m.interview__readFailed())}
+        </p>
+      )}
     </>
   )
 }

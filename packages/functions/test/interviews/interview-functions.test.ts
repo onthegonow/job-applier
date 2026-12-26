@@ -23,7 +23,7 @@ void test('the page adds, reads, attaches and deletes an interview', async (t) =
   const pasted = { title: 'Screen', text: clean }
   const { id } = await app.post('/interviews/import-text', pasted)
   assert.deepEqual(await app.post('/interviews/import-text', pasted), { id, duplicate: true })
-  const row = { id, jobId: null, round: '', title: 'Screen', startedAt: null, state: 'none' }
+  const row = { id, jobId: null, round: '', title: 'Screen', startedAt: null }
   assert.deepEqual(await app.post('/interviews/list', {}), { interviews: [row] })
 
   // Stored out of order, shown in the order they came up.

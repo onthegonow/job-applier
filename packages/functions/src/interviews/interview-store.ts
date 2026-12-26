@@ -49,13 +49,15 @@ export async function importTranscript(
       return { id: same.interviewId, duplicate: true }
     }
     const id = known[0]?.interviewId ?? randomUUID()
-    if (known.length)
+    if (known.length) {
+      // The old items quote the old words, so this revision is read afresh.
+      await tx.deleteFrom('jobApplierInterviewItems').where('interviewId', '=', id).execute()
       await tx
         .updateTable('jobApplierInterviews')
-        .set({ title, startedAt, endedAt })
+        .set({ title, startedAt, endedAt, extractionState: 'none', leftOut: 0 })
         .where('id', '=', id)
         .execute()
-    else
+    } else
       await tx
         .insertInto('jobApplierInterviews')
         .values({ id, title, startedAt, endedAt, createdAt: Date.now() })

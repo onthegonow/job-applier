@@ -14,7 +14,6 @@
     "packages/functions/src/job-applier/codex-client.ts": 6,
   "packages/functions/src/job-applier/codex-queue.ts": 5,
   "packages/functions/src/job-applier/codex.schemas.ts": 4,
-  "packages/functions/src/job-applier/document-model.ts": 4,
   "packages/functions/src/job-applier/download.ts": 3,
   "packages/functions/src/job-applier/fill-progress.ts": 1,
   "packages/functions/src/job-applier/form-steps.ts": 2,
