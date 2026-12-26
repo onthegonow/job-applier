@@ -12,6 +12,12 @@
 
 ## Global Constraints
 
+- **Pikku native, no hand-rolled substitutes (Ben, 2026-12-26).** Read the matching skill in `node_modules/@pikku/skills/skills/` before writing code (`pikku-workflow`, `pikku-content`, `pikku-build`, `pikku-services`, `pikku-kysely`; `pikku-incidents` when debugging) and check calls with `pikku doc`. Reviewers use `pikku-review` and give each changed function its verdict.
+  - Pikku's workflow run owns the state, retries and crash recovery of multi-step work. Don't add a status table, lease, retry loop or recovery schedule that repeats them. A domain table may hold what the person sees or a unique key that stops an effect happening twice.
+  - Waiting for anything outside is `workflow.waitFor` or `workflow.sleep`, never a step held open, a timer or a check-and-sleep loop. Waiting for the person is `workflow.approval`.
+  - Steps can run twice after a crash, so an effect uses a stable key built from the workflow's own data. An outside effect that can't be checked stays at `retries: 0` and ends as uncertain.
+  - A schedule only starts a workflow.
+  - Files the app stores go through Pikku's `content` service in a declared bucket, with the key saved on the row. Files the person owns in their own folders stay ordinary files, reached through one injected service.
 - App name `Job Applier`, bundle identifier `tech.benpollack.job-applier`, signing team `XWW34782F3`.
 - Work only in this stream's own worktree. Never build, install, migrate or run a server in the `opportunity-scout` checkout, and never use port 7104: the owner's live tracker runs there.
 - Every test and server run sets `JOB_APPLIER_ROOT` and `PIKKU_DATA_DIR` to fresh temporary folders.
@@ -21,7 +27,8 @@
 - **Pikku first:** scheduled or multi-step work is a `pikkuWorkflowFunc` whose steps are named `workflow.do` calls with a literal `retries`; reads and writes are Pikku functions with named schema constants (PKU489). No private queue, timer loop or background promise. A failed step throws, so Pikku's run history shows it as failed. Step inputs and outputs hold IDs, counts and short summaries, never email bodies, transcripts or prompts, because Pikku stores them.
 - UI uses `@project/blocks/ui/*`, `m.*()` strings, theme tokens and TanStack. Never bypass lint or `apps/app/test/controls.test.mjs`.
 - In a fresh worktree run `bun install --frozen-lockfile`, `bunx --bun pikku bootstrap` and `bun run build` first; type checks and `pikku validate` need the generated files.
-- Checks before finishing a task that changes code: `bunx --bun pikku all`, `bun run lint`, `bun run format:check`, `bunx --bun pikku validate`, `bunx --bun pikku i18n list`, `(cd apps/app && bun run tsc && bun run lint)`, `(cd packages/functions && bun run tsc)`, `bun test`.
+- Checks before finishing a task that changes code: `bunx --bun pikku all`, `bun run lint`, `bun run format:check`, `bunx --bun pikku validate`, `bunx --bun pikku i18n list`, `(cd apps/app && bun run tsc && bun run lint)`, `(cd packages/functions && bun run tsc)`, and `bun test` on the test files that cover the changed files only. Never test untouched code or the résumé editor. The wider suite runs once, when branches are combined. "All checks" in a task means this list.
+- Any visible test window opens on the non-primary monitor without taking focus, or the check is skipped and reported.
 - Commits end with `Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>`. Do not push.
 - Do not touch files another stream owns (listed under Ownership). Report the need instead.
 
