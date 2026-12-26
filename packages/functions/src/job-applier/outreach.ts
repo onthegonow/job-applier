@@ -3,13 +3,17 @@ import { randomUUID } from 'node:crypto'
 import type { Insertable, Kysely, Selectable } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
-import type { SingletonServices } from '../application-types.js'
+import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, readJson } from './storage.js'
 import { readTracker } from './tracker.js'
-import type { Checkpoint } from './outreach-run.js'
-import type { discover } from './outreach-search.js'
+import type { SearchResult } from './outreach-search.js'
 import { invitationLimit } from './outreach.schemas.js'
-import type { OutreachLead, OutreachInput, OutreachTicket } from './outreach.schemas.js'
+import type {
+  OutreachCheckpoint,
+  OutreachInput,
+  OutreachLead,
+  OutreachTicket,
+} from './outreach.schemas.js'
 
 export type Store = Kysely<DB>
 export type Lead = z.infer<typeof OutreachLead>
@@ -22,7 +26,7 @@ export type Board = {
   error?: string
   attempt?: number
 }
-export type Services = Pick<SingletonServices, 'kysely' | 'catalogSheets'>
+export type Services = { kysely: Store; catalogSheets: GoogleSheetsGateway }
 type Job = Awaited<ReturnType<typeof readTracker>>['jobs'][number]
 /** `run` names the job being searched by the workflow run that has the browser. */
 export type Queue = { boards: Record<string, Board>; run?: { jobId: string } }
@@ -287,7 +291,7 @@ export function change(b: Board, input: LeadInput, applied: boolean, duplicate =
   l.revision = randomUUID()
   return l
 }
-export function merge(b: Board, result: Awaited<ReturnType<typeof discover>>) {
+export function merge(b: Board, result: SearchResult) {
   if (b.account && b.account !== result.account) throw Error('account')
   b.account = result.account
   for (const x of result.leads) {
@@ -438,6 +442,15 @@ export async function outreach(s: Services, input: LeadInput, start: Start) {
     error: b?.error,
   }
 }
+/** The run that has the one LinkedIn browser session. */
+export async function browserRun(db: Store) {
+  const row = await db
+    .selectFrom(stateTable)
+    .select('browserRun')
+    .where('id', '=', 1)
+    .executeTakeFirst()
+  return row?.browserRun ?? undefined
+}
 /** When the newest message still waiting to be sent was approved. */
 export async function lastApproval(db: Store) {
   const row = await db
@@ -449,7 +462,10 @@ export async function lastApproval(db: Store) {
 }
 export function routeOutreach(
   l: Lead,
-  args: Pick<Checkpoint, 'relationship' | 'surface' | 'action' | 'entry' | 'observedText'>,
+  args: Pick<
+    z.infer<typeof OutreachCheckpoint>,
+    'relationship' | 'surface' | 'action' | 'entry' | 'observedText'
+  >,
 ) {
   const { relationship, surface, action } = args
   const invite = l.connection === 'none'

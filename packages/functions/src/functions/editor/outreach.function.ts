@@ -1,3 +1,4 @@
+import { ConflictError } from '#pikku/error'
 import { publishReplies } from '../../job-applier/inbox.js'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { refuseInPreview } from '../../lib/preview.js'
@@ -13,8 +14,12 @@ import {
   OutreachChosen,
   OutreachMessages,
   OutreachSend,
+  OutreachSendAnswer,
+  OutreachSending,
   OutreachSent,
   OutreachSearch,
+  OutreachSearchAnswer,
+  OutreachSearching,
   OutreachSearched,
   OutreachDue,
   OutreachFailure,
@@ -28,12 +33,19 @@ import {
   monitoringDue,
   releaseBrowser,
   reserveBrowser,
-  searchLeads,
-  sendMessage,
+  saveSearch,
+  saveSend,
   settleRun,
+  startSearch,
+  startSend,
+  type TaskStep,
 } from '../../job-applier/outreach-run.js'
 
 const workflow = 'linkedinOutreach'
+function stepOf(step?: TaskStep): TaskStep {
+  if (!step) throw new ConflictError('This runs only as a workflow step')
+  return step
+}
 // One check at a time. The next starts only when the last has ended.
 const replyCheck = { workflow, key: 'outreach-replies', again: 'when-finished' } as const
 
@@ -93,10 +105,17 @@ export const checkOutreachRecipients = pikkuSessionlessFunc({
   func: async ({ kysely, catalogSheets }, data) => checkRecipients({ kysely, catalogSheets }, data),
 })
 export const sendOutreachMessage = pikkuSessionlessFunc({
-  description: 'Send one approved message or invitation. This is never repeated.',
+  description: 'Ask for one approved message or invitation to be sent. This is never repeated.',
   input: OutreachSend,
+  output: OutreachSending,
+  func: async ({ kysely, catalogSheets }, data, { workflowStep }) =>
+    startSend({ kysely, catalogSheets }, data, stepOf(workflowStep)),
+})
+export const saveOutreachSend = pikkuSessionlessFunc({
+  description: 'Settle one message: sent if that was confirmed, otherwise uncertain or blocked.',
+  input: OutreachSendAnswer,
   output: OutreachSent,
-  func: async ({ kysely, catalogSheets }, data) => sendMessage({ kysely, catalogSheets }, data),
+  func: async ({ kysely }, data) => saveSend(kysely, data),
 })
 export const findOutreachReplyChecks = pikkuSessionlessFunc({
   description: 'List applications whose sent messages are due for a reply check.',
@@ -106,8 +125,15 @@ export const findOutreachReplyChecks = pikkuSessionlessFunc({
 export const searchOutreachLeads = pikkuSessionlessFunc({
   description: 'Read LinkedIn for people or replies on one application, without sending.',
   input: OutreachSearch,
+  output: OutreachSearching,
+  func: async ({ kysely, catalogSheets }, data, { workflowStep }) =>
+    startSearch({ kysely, catalogSheets }, data, stepOf(workflowStep)),
+})
+export const saveOutreachSearch = pikkuSessionlessFunc({
+  description: 'Keep the people and replies that a search found.',
+  input: OutreachSearchAnswer,
   output: OutreachSearched,
-  func: async ({ kysely, catalogSheets }, data) => searchLeads({ kysely, catalogSheets }, data),
+  func: async ({ kysely }, data) => saveSearch(kysely, data),
 })
 export const finishOutreach = pikkuSessionlessFunc({
   description: 'Publish new replies and give the browser back.',

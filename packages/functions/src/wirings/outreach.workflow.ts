@@ -1,8 +1,10 @@
 import { pikkuWorkflowFunc } from '#pikku/workflow'
 import { OutreachTicket, OutreachResult } from '../job-applier/outreach.schemas.js'
 // A send is never repeated. If one fails, the catch settles this run's leads. If the app dies
-// during one, Pikku fails the run without reaching the catch, and the next run that
-// monitorOutreach starts settles them in "Choose approved messages".
+// inside a step that asks for one, Pikku fails the run without reaching the catch, and the next
+// run that monitorOutreach starts settles them in "Choose approved messages". If it dies while a
+// desktop assistant works, the run goes on waiting after the restart. The waits are long because
+// that assistant may be closed, and the wait for the browser is longer so it outlasts one.
 export const linkedinOutreach = pikkuWorkflowFunc({
   description:
     'Batch approvals, discover leads and monitor replies in one browser session at a time.',
@@ -27,8 +29,8 @@ export const linkedinOutreach = pikkuWorkflowFunc({
         check: 'reserveOutreachBrowser',
         input: run,
         until: (r) => r.ready,
-        every: '15s',
-        timeout: '2h',
+        every: '30s',
+        timeout: '24h',
       })
       if (browser.timedOut) throw new Error('busy')
       if (data.mode !== 'find') {
@@ -45,7 +47,7 @@ export const linkedinOutreach = pikkuWorkflowFunc({
           { retries: 2, retryDelay: '2s' },
         )
         for (const message of checked.messages) {
-          await workflow.do(
+          const sending = await workflow.do(
             `Send approved message to ${message.id}`,
             'sendOutreachMessage',
             {
@@ -53,20 +55,65 @@ export const linkedinOutreach = pikkuWorkflowFunc({
               jobId: message.jobId,
               id: message.id,
               revision: message.revision,
+              waits: true,
             },
             { retries: 0 },
           )
+          if (sending.task) {
+            await workflow.waitFor(`Wait for the message to ${message.id}`, {
+              check: 'checkTextTask',
+              input: sending.task,
+              until: (r) => r.done,
+              every: '15s',
+              timeout: '12h',
+            })
+            await workflow.do(
+              `Record the message to ${message.id}`,
+              'saveOutreachSend',
+              {
+                runId: workflow.runId,
+                jobId: message.jobId,
+                id: message.id,
+                revision: message.revision,
+                task: sending.task,
+              },
+              { retries: 2, retryDelay: '2s' },
+            )
+            await workflow.do(`Clear the task for ${message.id}`, 'clearTextTask', sending.task, {
+              retries: 2,
+              retryDelay: '2s',
+            })
+          }
           processed = true
         }
       }
       if (data.mode === 'find' && data.jobId) {
-        const found = await workflow.do(
+        const finding = await workflow.do(
           'Discover connections without sending',
           'searchOutreachLeads',
-          { runId: workflow.runId, jobId: data.jobId, search: 'find' },
+          { runId: workflow.runId, jobId: data.jobId, search: 'find', waits: true },
           { retries: 0 },
         )
-        processed = found.checked
+        if (finding.task) {
+          await workflow.waitFor('Wait for the people found', {
+            check: 'checkTextTask',
+            input: finding.task,
+            until: (r) => r.done,
+            every: '15s',
+            timeout: '12h',
+          })
+          const found = await workflow.do(
+            'Save the people found',
+            'saveOutreachSearch',
+            { runId: workflow.runId, jobId: data.jobId, task: finding.task },
+            { retries: 2, retryDelay: '2s' },
+          )
+          processed = found.checked
+          await workflow.do('Clear the search task', 'clearTextTask', finding.task, {
+            retries: 2,
+            retryDelay: '2s',
+          })
+        }
       }
       if (data.mode === 'recover') {
         const due = await workflow.do(
@@ -76,12 +123,31 @@ export const linkedinOutreach = pikkuWorkflowFunc({
           { retries: 2, retryDelay: '2s' },
         )
         for (const jobId of due.jobIds) {
-          await workflow.do(
+          const checking = await workflow.do(
             `Check replies for ${jobId}`,
             'searchOutreachLeads',
-            { runId: workflow.runId, jobId: jobId, search: 'monitor' },
+            { runId: workflow.runId, jobId: jobId, search: 'monitor', waits: true },
             { retries: 0 },
           )
+          if (checking.task) {
+            await workflow.waitFor(`Wait for the replies for ${jobId}`, {
+              check: 'checkTextTask',
+              input: checking.task,
+              until: (r) => r.done,
+              every: '15s',
+              timeout: '12h',
+            })
+            await workflow.do(
+              `Save the replies for ${jobId}`,
+              'saveOutreachSearch',
+              { runId: workflow.runId, jobId: jobId, task: checking.task },
+              { retries: 2, retryDelay: '2s' },
+            )
+            await workflow.do(`Clear the check for ${jobId}`, 'clearTextTask', checking.task, {
+              retries: 2,
+              retryDelay: '2s',
+            })
+          }
           processed = true
         }
       }
