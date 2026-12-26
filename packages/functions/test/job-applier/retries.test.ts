@@ -78,7 +78,6 @@ void test('work with another retry owner, or none, is never repeated by Pikku', 
     'startAssistantTurn',
     'sendOutreachMessage',
     'searchOutreachLeads',
-    'scanApplicationMail',
     'writeCatalogRows',
     'reconcileApplications',
   ]) {

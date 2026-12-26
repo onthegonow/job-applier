@@ -88,28 +88,3 @@ export const turnInput = (root: string): Turn => ({
   prompt: 'synthetic prompt',
   mailOnly: true,
 })
-
-// One synthetic mailbox, as the host's own connector calls read it, and its classification.
-export const window = {
-  id: 'window',
-  mailbox: 'person@example.com',
-  start: 1_000_000,
-  end: 2_000_000,
-}
-export const tools = {
-  'gmail.get_profile': { email: 'person@example.com' },
-  'gmail.search_emails': {
-    emails: [
-      {
-        id: 'aaaaaaaaaa01',
-        thread_id: 'bbbbbbbbbb01',
-        email_ts: new Date(1_500_000).toISOString(),
-        subject: 'Synthetic receipt',
-      },
-    ],
-  },
-}
-export const answer = JSON.stringify({
-  complete: true,
-  events: [{ index: 0, kind: 'receipt', summary: 'Synthetic update' }],
-})

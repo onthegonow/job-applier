@@ -1,73 +1,90 @@
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { refuseInPreview } from '../../lib/preview.js'
+import { nextRun } from '../../lib/start-once.js'
 import { automationRefusal, requireAutomation } from '../../providers/settings.js'
+import { FeedInput, FeedView } from '../../job-applier/inbox.schemas.js'
+import { settings, feed, collectOutcomes, publishReplies } from '../../job-applier/inbox.js'
 import {
-  InboxTrigger,
-  InboxBatch,
-  AttributedBatch,
-  InboxResult,
-  FeedInput,
-  FeedView,
-} from '../../job-applier/inbox.schemas.js'
+  askAboutMail,
+  checkpoint,
+  mailboxKey,
+  openCheck,
+  recordFailure,
+  sameMailboxAs,
+  saveDecisions,
+} from '../../mail/mail-scan.js'
 import {
-  settings,
-  scanCutoff,
-  begin,
-  attribute,
-  commitMail,
-  runInboxWorker,
-  expireInboxWorker,
-  feed,
-  collectOutcomes,
-  publishReplies,
-} from '../../job-applier/inbox.js'
-import { scanMail } from '../../job-applier/mail-agent.js'
+  MailAnswered,
+  MailAsked,
+  MailCheck,
+  MailCheckFailure,
+  MailCheckInput,
+  MailCheckResult,
+  MailTurn,
+} from '../../mail/mail.schemas.js'
+import { checkDue } from '../../mail/windows.js'
+
+// One check of a mailbox at a time. The next starts only when the last has ended.
+const mailCheck = (mailbox: string) =>
+  ({
+    workflow: 'reviewApplicationInbox',
+    key: 'inbox:' + mailboxKey(mailbox),
+    again: 'when-finished',
+  }) as const
 
 export const scanApplicationMail = pikkuSessionlessFunc({
-  description: 'Wake a read-only agent for one leased mailbox window without loading jobs.',
-  input: InboxTrigger,
-  output: InboxBatch,
+  description: 'Fix how far this check goes and how many turns it may take.',
+  input: MailCheckInput,
+  output: MailCheck,
   func: async ({ kysely }, { manual }) => {
-    const { mailbox, enabled, scanIntervalHours } = settings()
-    if (!mailbox || (!manual && !enabled))
-      return { id: '', mailbox: '', start: 0, end: 0, events: [] }
-    // Before the window opens, so mail that arrives meanwhile is read later.
+    const { mailbox, enabled } = settings()
+    if (!mailbox || (!manual && !enabled)) return { mailbox: '', until: 0, turns: [] }
     requireAutomation()
-    const window = await begin(kysely, mailbox, manual, Date.now(), scanIntervalHours)
-    if (!window.id) return { ...window, events: [] }
-    return runInboxWorker(kysely, { ...window, events: [] }, scanMail)
+    return openCheck(kysely, mailbox)
   },
 })
 export const attributeMail = pikkuSessionlessFunc({
-  description: 'Match relevant messages to active applications and outreach contacts.',
-  input: InboxBatch,
-  output: AttributedBatch,
-  func: async ({ kysely }, data) => attribute(kysely, data),
+  description:
+    'Give the oldest unread mail to the assistant, which decides what each message is about.',
+  input: MailTurn,
+  output: MailAsked,
+  func: async ({ kysely }, { mailbox, until }, { workflowStep }) => {
+    requireAutomation()
+    return askAboutMail(kysely, sameMailboxAs(mailbox, settings().mailbox), until, workflowStep!)
+  },
 })
 export const saveInboxEvents = pikkuSessionlessFunc({
-  description:
-    'Commit deduplicated events, status changes and the successful mailbox cursor together.',
-  input: AttributedBatch,
-  output: InboxResult,
-  func: async ({ kysely }, data) => commitMail(kysely, data),
+  description: 'Check the decisions, then save mail, statuses and the checkpoint together.',
+  input: MailAnswered,
+  output: MailCheckResult,
+  func: async ({ kysely }, { mailbox, task }) =>
+    task.asked
+      ? saveDecisions(kysely, sameMailboxAs(mailbox, settings().mailbox), task)
+      : { added: 0 },
+})
+export const recordFailedMailCheck = pikkuSessionlessFunc({
+  description: 'Show why a mail check stopped and delete the text of its tasks.',
+  input: MailCheckFailure,
+  output: MailCheckFailure,
+  func: async ({ kysely }, failure) => {
+    await recordFailure(kysely, settings().mailbox, failure)
+    return failure
+  },
 })
 export const pollInbox = pikkuVoidFunc({
-  description: 'Catch up after downtime and schedule mailbox scans at the configured interval.',
-  func: async ({ kysely }, _, { rpc }) => {
-    const { mailbox, enabled, scanIntervalHours } = settings()
-    if (!mailbox || !enabled || automationRefusal()) return
-    await expireInboxWorker(kysely, mailbox)
-    const state = await kysely
-      .selectFrom('jobApplierInbox')
-      .selectAll()
-      .where('mailbox', '=', mailbox)
-      .executeTakeFirst()
-    if (
-      !state ||
-      (state.leaseUntil <= Date.now() &&
-        state.lastAttempt <= scanCutoff(Date.now(), scanIntervalHours))
-    )
-      await rpc.startWorkflow('reviewApplicationInbox', { manual: false })
+  description: 'Start a mail check when one is due, or finish one that ran out of turns.',
+  func: async ({ kysely, workflowService }, _, { rpc }) => {
+    const { mailbox, enabled, scanIntervalHours: hours } = settings()
+    if (!mailbox || automationRefusal()) return
+    const due = checkDue(await checkpoint(kysely, mailbox), { enabled, hours }, Date.now())
+    if (!due) return
+    const { runId, start } = await nextRun({ kysely, workflowService }, mailCheck(mailbox))
+    try {
+      const manual = due === 'continue'
+      if (start) await rpc.startWorkflow('reviewApplicationInbox', { manual }, start)
+    } catch (error) {
+      if (!(await workflowService?.getRun(runId))) throw error
+    }
   },
 })
 export const readAgentUpdates = pikkuSessionlessFunc({
@@ -76,14 +93,23 @@ export const readAgentUpdates = pikkuSessionlessFunc({
   auth: false,
   input: FeedInput,
   output: FeedView,
-  func: async ({ kysely }, input, { rpc }) => {
+  func: async ({ kysely, workflowService }, input, { rpc }) => {
     // Copied events belong to the live app. Only the app's own tray may read them here.
     if (input.session !== 'activity-tray') refuseInPreview()
-    if (input.check && settings().mailbox) {
+    const config = settings()
+    const { mailbox } = config
+    if (!mailbox) return feed(kysely, input, config)
+    const { runId, start } = await nextRun({ kysely, workflowService }, mailCheck(mailbox))
+    if (input.check) {
       requireAutomation()
-      await rpc.startWorkflow('reviewApplicationInbox', { manual: true })
+      try {
+        // A second click joins the check that is running.
+        if (start) await rpc.startWorkflow('reviewApplicationInbox', { manual: true }, start)
+      } catch (error) {
+        if (!(await workflowService?.getRun(runId))) throw error
+      }
     }
-    return feed(kysely, input)
+    return feed(kysely, input, config, !start || !!input.check)
   },
 })
 

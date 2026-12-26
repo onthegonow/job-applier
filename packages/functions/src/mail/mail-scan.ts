@@ -1,0 +1,349 @@
+import type { Kysely } from 'kysely'
+import type { DB } from '#job-db/schema.gen.js'
+import { BadRequestError } from '#pikku/error'
+import { digest } from '../job-applier/storage.js'
+import { queue } from '../job-applier/outreach.js'
+import { JobState } from '../job-applier/tracker.schemas.js'
+import type { Provider } from '../providers/contract.js'
+import {
+  clearTask,
+  collectTask,
+  pinnedProvider,
+  providerFor,
+  startTask,
+} from '../providers/registry.js'
+import { taskQueue } from '../providers/task-queue.js'
+import {
+  checkDecision,
+  mailPrompt,
+  MailAnswer,
+  quoted,
+  readLimit,
+  supplyLimit,
+  type Application,
+  type Filing,
+} from './mail-decision.js'
+import { gmailSource, sameMailbox, type Connectors, type Mail } from './mail-source.js'
+import type { MailAsked, MailItem } from './mail.schemas.js'
+import { saveMail } from './mail-store.js'
+import { nextWindow, windowsLeft } from './windows.js'
+
+type Store = Kysely<DB>
+const inbox = 'jobApplierInbox'
+const mails = 'jobApplierMail'
+const events = 'jobApplierEvents'
+// A turn or a worker reads at most `readLimit` messages in this time.
+const deadlineMs = 20 * 60_000
+// Turns beyond one for each day, for days with more mail than one task holds.
+const spareTurns = 10
+// About a quarter of what one request can carry.
+const supplyCharacters = 250_000
+
+/** Names a mailbox in run history, where its address does not belong. */
+export const mailboxKey = (mailbox: string) => digest(mailbox.trim().toLowerCase())
+
+export async function checkpoint(db: Store, mailbox: string) {
+  return db.selectFrom(inbox).selectAll().where('mailbox', '=', mailbox).executeTakeFirst()
+}
+const cursorOf = (row: { cursorMs: number } | undefined) => row?.cursorMs || null
+
+/** Fixes how far this check goes. Mail that arrives meanwhile waits for the next one. */
+export async function openCheck(db: Store, mailbox: string, now = Date.now()) {
+  const until = Math.floor(now / 1000) * 1000
+  await db
+    .insertInto(inbox)
+    .values({ mailbox, lastAttempt: until })
+    .onConflict((c) => c.column('mailbox').doUpdateSet({ lastAttempt: until }))
+    .execute()
+  const windows = windowsLeft(cursorOf(await checkpoint(db, mailbox)), until)
+  const turns = windows ? Array.from({ length: windows + spareTurns }, (_, i) => i + 1) : []
+  return { mailbox: mailboxKey(mailbox), until, turns }
+}
+
+const within = (start: number, end: number) => (e: { sentAt: number }) =>
+  e.sentAt >= start && e.sentAt < end
+
+/** Messages already saved, or reported by a version that kept only events. */
+async function knownIn(db: Store, mailbox: string, { start, end }: { start: number; end: number }) {
+  const saved = await db
+    .selectFrom(mails)
+    .select(['messageId', 'sentAt'])
+    .where('mailbox', '=', mailbox)
+    .where('sentAt', '>=', start)
+    .where('sentAt', '<', end)
+    .execute()
+  const reported = await db
+    .selectFrom(events)
+    .select(['messageId', 'occurredAt as sentAt'])
+    .where('mailbox', '=', mailbox)
+    .where('occurredAt', '>=', start)
+    .where('occurredAt', '<', end)
+    .where('messageId', 'is not', null)
+    .execute()
+  const ids = [...saved, ...reported].filter(within(start, end)).map((row) => row.messageId!)
+  return { ids: [...new Set(ids)], saved: saved.length }
+}
+
+async function applications(db: Store): Promise<Application[]> {
+  const { boards } = await queue(db)
+  const rows = await db
+    .selectFrom('jobApplierApplications as a')
+    .leftJoin('jobApplierJobs as j', 'j.jobId', 'a.jobId')
+    .leftJoin('jobApplierCompanies as c', 'c.companyId', 'j.companyId')
+    .select(['a.jobId', 'a.dataJson', 'j.title', 'c.name'])
+    .orderBy('a.jobId')
+    .execute()
+  return rows.map((row) => {
+    const state = JobState.parse(JSON.parse(row.dataJson))
+    return {
+      jobId: row.jobId,
+      company: row.name ?? '',
+      role: row.title ?? '',
+      status: state.status,
+      applied: state.applied,
+      hidden: !!state.hiddenFromTracker,
+      recruiter: state.lead,
+      contacts: (boards[row.jobId]?.leads ?? []).map(({ id, name, role }) => ({ id, name, role })),
+    }
+  })
+}
+
+async function filings(db: Store, mailbox: string): Promise<Filing[]> {
+  const rows = await db
+    .selectFrom(mails)
+    .select(['threadId', 'sender', 'jobId', 'filedBy'])
+    .where('mailbox', '=', mailbox)
+    .where('state', '=', 'filed')
+    .orderBy('sentAt', 'desc')
+    .limit(300)
+    .execute()
+  return rows.map((row) => ({ ...row, jobId: row.jobId!, filedBy: row.filedBy ?? 'app' }))
+}
+
+/** Set by an assistant whose connectors the app may call itself. */
+const connectorsOf = (provider: Provider) => (provider as { connectors?: Connectors }).connectors
+
+async function advance(db: Store, mailbox: string, cursorMs: number) {
+  await db
+    .updateTable(inbox)
+    .set({ cursorMs, lastError: null })
+    .where('mailbox', '=', mailbox)
+    .execute()
+}
+
+/** Messages the app read itself: the oldest that fit in one request. */
+async function supply(connectors: Connectors, window: Window, known: string[]) {
+  return connectors(async (session) => {
+    const source = await gmailSource(session, window.mailbox)
+    const fresh = (await source.list(window)).filter((id) => !known.includes(id))
+    const read = fresh.length ? await source.read(fresh.slice(0, supplyLimit)) : []
+    let characters = 0
+    const taken = read.filter(
+      ({ body }, i) => (characters += body.length) <= supplyCharacters || i === 0,
+    )
+    // Only the first ones in a row, so the rest are read next.
+    return { mail: taken, more: fresh.length > taken.length }
+  })
+}
+type Window = { mailbox: string; start: number; end: number }
+
+/**
+ * Gives the oldest unread mail to the assistant. Days in which the app finds nothing new are
+ * passed over. The result holds IDs only.
+ */
+export async function askAboutMail(
+  db: Store,
+  mailbox: string,
+  until: number,
+  step: { invocationId: string; runId: string },
+): Promise<MailAsked> {
+  const taskId = step.invocationId
+  const provider = await providerFor(db, 'connector.gmail.read', await pinnedProvider(db, taskId))
+  const connectors = connectorsOf(provider)
+  for (;;) {
+    const next = nextWindow({ cursorMs: cursorOf(await checkpoint(db, mailbox)) }, until)
+    if (!next) return { asked: false }
+    const window = { mailbox, ...next }
+    const { ids: known, saved } = await knownIn(db, mailbox, window)
+    const supplied = connectors ? await supply(connectors, window, known) : null
+    if (supplied && !supplied.mail.length) {
+      await advance(db, mailbox, next.end)
+      continue
+    }
+    const started = await startTask(
+      db,
+      {
+        taskId,
+        runId: step.runId,
+        capability: supplied ? 'text' : 'connector.gmail.read',
+        prompt: mailPrompt({
+          window,
+          applications: await applications(db),
+          filings: await filings(db, mailbox),
+          supplied: supplied?.mail ?? null,
+          known,
+        }),
+        schema: MailAnswer,
+        effort: 'medium',
+        tools: [],
+        deadlineMs,
+        signal: new AbortController().signal,
+      },
+      provider.id,
+    )
+    return {
+      asked: true,
+      ...started,
+      ...next,
+      saved,
+      ...(supplied && {
+        supplied: supplied.mail.map((mail) => mail.messageId),
+        more: supplied.more,
+      }),
+    }
+  }
+}
+
+/** Throws unless the answer covers one mailbox and every message, once. */
+function requireWhole(answer: MailAnswer, mailbox: string, asked: MailAsked & { asked: true }) {
+  if (!sameMailbox(answer.mailbox, mailbox)) throw Error('mailbox')
+  const read = new Set(answer.read)
+  const decided = new Set(answer.decisions.map((each) => each.messageId))
+  const expected = asked.supplied ?? answer.read
+  const whole =
+    answer.complete &&
+    read.size === answer.read.length &&
+    decided.size === answer.decisions.length &&
+    read.size === decided.size &&
+    read.size === expected.length &&
+    expected.every((id) => read.has(id) && decided.has(id))
+  if (!whole || (!asked.supplied && read.size > readLimit)) throw Error('incomplete')
+}
+
+/** Files the checked decisions and moves the checkpoint, together. It can run twice. */
+export async function saveDecisions(
+  db: Store,
+  mailbox: string,
+  asked: MailAsked & { asked: true },
+) {
+  const answer = await collectTask(db, asked, MailAnswer)
+  requireWhole(answer, mailbox, asked)
+  // The text is fetched again, because it was never stored.
+  let texts: Map<string, Mail> | null = null
+  if (asked.supplied) {
+    const connectors = connectorsOf(await providerFor(db, 'text', asked.provider))
+    if (!connectors) throw Error('connector')
+    const ids = asked.supplied
+    texts = new Map(
+      (await connectors(async (session) => (await gmailSource(session, mailbox)).read(ids))).map(
+        (mail) => [mail.messageId, mail],
+      ),
+    )
+  }
+  const jobs = await applications(db)
+  const jobIds = new Set(jobs.map((job) => job.jobId))
+  const items = answer.decisions.map((decision): MailItem => {
+    const mail = texts?.get(decision.messageId)
+    const text = mail ? mail.subject + '\n' + mail.body : null
+    const { threadId, sentAt, sender, subject } = mail ?? {
+      ...decision,
+      sentAt: Date.parse(decision.sentAt),
+    }
+    // Some seconds either side, because Gmail searches in whole seconds.
+    if (sentAt < asked.start - 60_000 || sentAt > asked.end + 60_000) throw Error('incomplete')
+    const result = checkDecision(decision, jobIds, text)
+    const jobId = result.state === 'filed' ? result.jobId : null
+    const own = jobs.find((job) => job.jobId === jobId)?.contacts
+    const about = result.state !== 'not-job'
+    return {
+      messageId: decision.messageId,
+      threadId,
+      sentAt,
+      sender: sender.slice(0, 500),
+      subject: subject.slice(0, 1000),
+      direction: sender.toLowerCase().includes(mailbox.toLowerCase()) ? 'sent' : decision.direction,
+      kind: about ? decision.kind : 'other',
+      // Private mail keeps no description.
+      summary: (about && decision.summary.trim().slice(0, 280)) || 'No summary.',
+      jobId,
+      candidates: result.state === 'review' ? result.candidates : [],
+      state: about ? (result.state as 'filed' | 'review') : 'dismissed',
+      movesForward:
+        quoted(decision.movesForwardQuote, text) === false ? 'unclear' : decision.movesForward,
+      quoteChecked: about && quoted(decision.matchQuote, text) === true,
+      contact: own?.find((contact) => contact.id === decision.contact)?.id ?? null,
+    }
+  })
+  const more = asked.supplied ? !!asked.more : answer.more
+  return db.transaction().execute(async (tx) => {
+    const { added } = await saveMail(tx, mailbox, items)
+    if (!more) await advance(tx, mailbox, asked.end)
+    else if ((await knownIn(tx, mailbox, asked)).saved <= asked.saved) throw Error('incomplete')
+    return { added }
+  })
+}
+
+const failures: Record<string, string> = {
+  mailbox: 'The connected Gmail account is not the one in the settings.',
+  connector: 'Gmail could not be read. Check its connection in the assistant.',
+  unavailable: 'The assistant could not read Gmail. Check its connection in the assistant.',
+  needs_user: 'The assistant needs you before it can read Gmail.',
+  signed_out: 'Sign in to the assistant.',
+  quota: 'The assistant’s usage limit is reached.',
+  timeout: 'The assistant did not finish in time.',
+  invalid_output: 'The assistant’s answer could not be used.',
+  incomplete: 'The assistant did not read every message.',
+}
+
+/** Shows the failure once until it changes. The checkpoint stays where it was. */
+export async function recordFailure(
+  db: Store,
+  mailbox: string | undefined,
+  { runId, message }: { runId: string; message: string },
+  now = Date.now(),
+) {
+  const tasks = await db
+    .selectFrom('jobApplierAssistantTasks')
+    .select(['taskId', 'provider'])
+    .where('runId', '=', runId)
+    .execute()
+  // Before clearing, which changes when a task was last used.
+  const code = (await taskQueue(db).ofRun(runId))?.errorCode
+  // Another message could hold anything, so only a known reason is kept.
+  const reason = Object.hasOwn(failures, message)
+    ? message
+    : code && Object.hasOwn(failures, code)
+      ? code
+      : 'incomplete'
+  if (mailbox) {
+    const previous = await checkpoint(db, mailbox)
+    await db.transaction().execute(async (tx) => {
+      await tx
+        .insertInto(inbox)
+        .values({ mailbox, lastAttempt: now, lastError: reason })
+        .onConflict((c) => c.column('mailbox').doUpdateSet({ lastAttempt: now, lastError: reason }))
+        .execute()
+      if (previous?.lastError === reason) return
+      await tx
+        .insertInto(events)
+        .values({
+          eventKey: failedCheckKey(runId),
+          mailbox,
+          kind: 'inboxFailure',
+          occurredAt: now,
+          summary:
+            'Email check did not finish. ' + failures[reason] + ' Nothing was lost. Check again.',
+        })
+        .onConflict((c) => c.column('eventKey').doNothing())
+        .execute()
+    })
+  }
+  for (const task of tasks) await clearTask(db, task)
+}
+export const failedCheckKey = (runId: string) => 'scan-failure:' + runId
+
+export function sameMailboxAs(key: string, mailbox: string | undefined) {
+  // The person changed the mailbox while this check was running.
+  if (!mailbox || mailboxKey(mailbox) !== key) throw new BadRequestError('mailbox')
+  return mailbox
+}

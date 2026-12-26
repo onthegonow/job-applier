@@ -59,6 +59,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'refreshLetterPdf: Let consecutive autosaves settle': '1s',
     'researchCompany: Give the website an hour to recover': '1h',
     'reviewApplication: Review the prepared application': '7d',
+    'reviewApplicationInbox: tpl,Wait for the decisions ,item,turn,': '30s for 12h',
     'suggestRules: Wait for the rules': '30s for 12h',
   })
 })

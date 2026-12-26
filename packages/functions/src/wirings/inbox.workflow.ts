@@ -1,21 +1,62 @@
 import { pikkuWorkflowFunc } from '#pikku/workflow'
-import { InboxTrigger, InboxResult } from '../job-applier/inbox.schemas.js'
+import { MailCheckInput, MailCheckResult } from '../mail/mail.schemas.js'
+
+// The shape in `text-task.workflow.ts`, once for each part of the mail since the last check. Each
+// part moves the checkpoint with what it saved, so a check that stops continues from there. Steps
+// carry IDs, times and counts. A run from an earlier version finds other inputs here and ends as
+// failed. Its mail was not saved, so the next check reads it.
 export const reviewApplicationInbox = pikkuWorkflowFunc({
   auth: false,
-  description: 'Check incoming mail before looking up applications and recording events.',
-  input: InboxTrigger,
-  output: InboxResult,
+  description: 'Read every new email since the last check and file it under its application.',
+  input: MailCheckInput,
+  output: MailCheckResult,
   func: async (_, data, { workflow }) => {
-    const scan = await workflow.do('Read and classify new mail', 'scanApplicationMail', data, {
-      retries: 0,
-    })
-    const batch = await workflow.do('Attribute relevant mail', 'attributeMail', scan, {
-      retries: 2,
-      retryDelay: '5s',
-    })
-    return await workflow.do('Commit inbox events and checkpoint', 'saveInboxEvents', batch, {
-      retries: 3,
-      retryDelay: '2s',
-    })
+    let added = 0
+    try {
+      const check = await workflow.do('Open the mail check', 'scanApplicationMail', data, {
+        retries: 2,
+        retryDelay: '2s',
+      })
+      for (const turn of check.turns) {
+        const asked = await workflow.do(
+          `Give new mail to the assistant ${turn}`,
+          'attributeMail',
+          { mailbox: check.mailbox, until: check.until },
+          { retries: 2, retryDelay: '5s' },
+        )
+        if (asked.asked) {
+          await workflow.waitFor(`Wait for the decisions ${turn}`, {
+            check: 'checkTextTask',
+            input: { taskId: asked.taskId, provider: asked.provider },
+            until: (task) => task.done,
+            every: '30s',
+            timeout: '12h',
+          })
+          // Throws the task's own reason, or a timeout when it is still open.
+          const saved = await workflow.do(
+            `Save mail and checkpoint ${turn}`,
+            'saveInboxEvents',
+            { mailbox: check.mailbox, task: asked },
+            { retries: 2, retryDelay: '5s' },
+          )
+          added += saved.added
+          await workflow.do(
+            `Clear the task text ${turn}`,
+            'clearTextTask',
+            { taskId: asked.taskId, provider: asked.provider },
+            { retries: 2, retryDelay: '5s' },
+          )
+        }
+      }
+    } catch (error) {
+      await workflow.do(
+        'Record the failed check',
+        'recordFailedMailCheck',
+        { runId: workflow.runId, message: (error as Error).message },
+        { retries: 2, retryDelay: '2s' },
+      )
+      throw new Error('Email check did not finish')
+    }
+    return { added }
   },
 })
