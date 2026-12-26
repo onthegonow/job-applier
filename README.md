@@ -85,7 +85,7 @@ To point it at another copy of your data, set any of `JOB_APPLIER_ROOT`, `PIKKU_
 }
 ```
 
-Set both folder keys together. With only `JOB_APPLIER_ROOT`, the database stays in the default folder. The app does not start when a named folder or database file is missing. `server.log` in the data folder records what the server printed.
+Set both folder keys or neither. With them set, the database (`pikku.db` in the data folder, or `PIKKU_DATABASE_FILE`) must already exist. The app does not start when a named folder or database is missing, or when any of them is inside a checkout or worktree of this repository, following symlinks. Keep the copy outside, without its `.git`. `server.log` in the data folder records what the server printed.
 
 `bun test scripts/mac-app.test.ts` checks a built app. Add `JOB_APPLIER_APP_LAUNCH=1` to also open it with temporary data.
 

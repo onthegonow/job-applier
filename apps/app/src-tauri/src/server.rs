@@ -67,9 +67,7 @@ async fn run(app: &AppHandle) -> Result<(), String> {
         "PIKKU_MIGRATIONS_DIR",
         folder(&paths.resource_dir().map_err(text)?.join("db/sqlite")),
     );
-    if let Some(file) = &settings.database_file {
-        set("PIKKU_DATABASE_FILE", folder(file));
-    }
+    set("PIKKU_DATABASE_FILE", folder(&settings.database_file));
     if let Some(preview) = settings.preview {
         set("JOB_APPLIER_PREVIEW", preview);
     }

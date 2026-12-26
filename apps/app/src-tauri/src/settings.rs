@@ -20,7 +20,7 @@ const SECRETS: [&str; 2] = ["BETTER_AUTH_SECRET", "PIKKU_CONTENT_SIGNING_KEY"];
 #[derive(Debug)]
 pub struct Settings {
     pub data_dir: PathBuf,
-    pub database_file: Option<PathBuf>,
+    pub database_file: PathBuf,
     pub root: PathBuf,
     pub preview: Option<String>,
     pub port: Option<u16>,
@@ -62,14 +62,83 @@ pub fn resolve(
         }
         Ok(Some(path))
     };
-    let data_dir = path("PIKKU_DATA_DIR", false)?.unwrap_or_else(|| default_dir.to_path_buf());
+    let root = path("JOB_APPLIER_ROOT", false)?;
+    let data = path("PIKKU_DATA_DIR", false)?;
+    let database = path("PIKKU_DATABASE_FILE", true)?;
+    if root.is_some() != data.is_some() {
+        return Err("JOB_APPLIER_ROOT and PIKKU_DATA_DIR must be set together or not at all. Job Applier did not start.".into());
+    }
+    let chosen = root.is_some();
+    let data_dir = real(&data.unwrap_or_else(|| default_dir.to_path_buf()))?;
+    let root = match root {
+        Some(root) => real(&root)?,
+        None => data_dir.clone(),
+    };
+    let database_file = real(&database.unwrap_or_else(|| data_dir.join("pikku.db")))?;
+    if chosen && !database_file.is_file() {
+        return Err(format!(
+            "There is no database at {}. Job Applier did not start, so that no empty data is created in its place.",
+            database_file.display()
+        ));
+    }
+    // `local` and `outputs` are what the server writes under the root.
+    for place in [
+        &data_dir,
+        &database_file,
+        &root,
+        &real(&root.join("local"))?,
+        &real(&root.join("outputs"))?,
+    ] {
+        refuse_checkout(place)?;
+    }
     Ok(Settings {
-        root: path("JOB_APPLIER_ROOT", false)?.unwrap_or_else(|| data_dir.clone()),
-        database_file: path("PIKKU_DATABASE_FILE", true)?,
+        data_dir,
+        database_file,
+        root,
         preview: given.get("JOB_APPLIER_PREVIEW").cloned(),
         port,
-        data_dir,
     })
+}
+
+/// `path` with every symlink followed, as far as it exists.
+fn real(path: &Path) -> Result<PathBuf, String> {
+    match path.canonicalize() {
+        Ok(found) => Ok(found),
+        Err(error) if error.kind() == ErrorKind::NotFound && !path.is_symlink() => {
+            match (path.parent(), path.file_name()) {
+                (Some(parent), Some(name)) => Ok(real(parent)?.join(name)),
+                _ => Ok(path.to_path_buf()),
+            }
+        }
+        Err(error) => Err(format!(
+            "Cannot follow {}: {error}. Job Applier did not start.",
+            path.display()
+        )),
+    }
+}
+
+/// A checkout or worktree of this repository holds data that a running tracker
+/// may be using, so nothing inside one is opened.
+fn refuse_checkout(path: &Path) -> Result<(), String> {
+    for folder in path.ancestors() {
+        // `.git` is a folder in a checkout and a file in a worktree.
+        if folder.join(".git").symlink_metadata().is_err() {
+            continue;
+        }
+        let ours = match std::fs::read_to_string(folder.join("package.json")) {
+            Ok(text) => serde_json::from_str::<Value>(&text)
+                .map_or(true, |package| package["name"] == "@project/root"),
+            Err(error) => error.kind() != ErrorKind::NotFound,
+        };
+        if ours {
+            return Err(format!(
+                "{} is inside a Job Applier checkout ({}). The app only opens a copy kept outside it, so it did not start.",
+                path.display(),
+                folder.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn read_launch_file(file: &Path) -> Result<HashMap<&'static str, String>, String> {
@@ -156,7 +225,7 @@ mod tests {
             ));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).unwrap();
-            Folder(path)
+            Folder(path.canonicalize().unwrap())
         }
         fn path(&self) -> &str {
             self.0.to_str().unwrap()
@@ -186,7 +255,7 @@ mod tests {
         let found = resolve(&env(&[]), &dir.0.join("launch.json"), Path::new("/default")).unwrap();
         assert_eq!(found.data_dir, Path::new("/default"));
         assert_eq!(found.root, Path::new("/default"));
-        assert_eq!(found.database_file, None);
+        assert_eq!(found.database_file, Path::new("/default/pikku.db"));
         assert_eq!(found.preview, None);
         assert_eq!(found.port, None);
     }
@@ -204,7 +273,7 @@ mod tests {
         let found = resolve(&env(&[]), &file, Path::new("/default")).unwrap();
         assert_eq!(found.data_dir, dir.0);
         assert_eq!(found.root, dir.0);
-        assert_eq!(found.database_file, Some(database));
+        assert_eq!(found.database_file, database);
         assert_eq!(found.preview, Some("1".into()));
         assert_eq!(found.port, Some(4567));
     }
@@ -214,13 +283,12 @@ mod tests {
         let dir = Folder::new("environment");
         let file = dir.launch(r#"{"JOB_APPLIER_PREVIEW":"from-file"}"#);
         let found = resolve(
-            &env(&[("JOB_APPLIER_ROOT", dir.path())]),
+            &env(&[("JOB_APPLIER_PORT", "4567")]),
             &file,
             Path::new("/default"),
         )
         .unwrap();
-        assert_eq!(found.root, dir.0);
-        assert_eq!(found.data_dir, Path::new("/default"));
+        assert_eq!(found.port, Some(4567));
         assert_eq!(found.preview, None);
     }
 
@@ -265,6 +333,83 @@ mod tests {
                 "{port}"
             );
         }
+    }
+
+    /// A folder that looks like a checkout or a worktree of this repository.
+    fn checkout(dir: &Folder, git_is_a_file: bool) -> PathBuf {
+        let repo = dir.0.join(if git_is_a_file { "worktree" } else { "checkout" });
+        std::fs::create_dir_all(repo.join("data")).unwrap();
+        std::fs::write(repo.join("package.json"), r#"{"name":"@project/root"}"#).unwrap();
+        if git_is_a_file {
+            std::fs::write(repo.join(".git"), "gitdir: elsewhere").unwrap();
+        } else {
+            std::fs::create_dir(repo.join(".git")).unwrap();
+        }
+        std::fs::write(repo.join("data/pikku.db"), "").unwrap();
+        repo
+    }
+
+    fn launch(pairs: &[(&str, &Path)]) -> Result<Settings, String> {
+        let pairs: Vec<_> = pairs
+            .iter()
+            .map(|(key, path)| (*key, path.to_str().unwrap()))
+            .collect();
+        resolve(&env(&pairs), Path::new("/nowhere"), Path::new("/default"))
+    }
+
+    #[test]
+    fn nothing_inside_a_checkout_of_this_repository_is_opened() {
+        use std::os::unix::fs::symlink;
+        let dir = Folder::new("checkout");
+        let safe = dir.0.join("safe");
+        std::fs::create_dir(&safe).unwrap();
+        std::fs::write(safe.join("pikku.db"), "").unwrap();
+        for git_is_a_file in [false, true] {
+            let repo = checkout(&dir, git_is_a_file);
+            let link = dir.0.join(format!("link-{git_is_a_file}"));
+            symlink(&repo, &link).unwrap();
+            let database_link = dir.0.join(format!("db-{git_is_a_file}"));
+            symlink(repo.join("data/pikku.db"), &database_link).unwrap();
+            // A folder of its own whose files are the checkout's.
+            let linked = dir.0.join(format!("linked-{git_is_a_file}"));
+            std::fs::create_dir(&linked).unwrap();
+            symlink(repo.join("data"), linked.join("local")).unwrap();
+            for place in [repo.join("data"), link.join("data"), repo.clone(), link] {
+                for refused in [
+                    launch(&[("JOB_APPLIER_ROOT", &place), ("PIKKU_DATA_DIR", &safe)]),
+                    launch(&[("JOB_APPLIER_ROOT", &safe), ("PIKKU_DATA_DIR", &place)]),
+                ] {
+                    let message = refused.unwrap_err();
+                    assert!(message.contains("checkout"), "{message}");
+                }
+            }
+            for refused in [
+                launch(&[("PIKKU_DATABASE_FILE", &database_link)]),
+                launch(&[("PIKKU_DATABASE_FILE", &repo.join("data/pikku.db"))]),
+                launch(&[("JOB_APPLIER_ROOT", &linked), ("PIKKU_DATA_DIR", &safe)]),
+            ] {
+                let message = refused.unwrap_err();
+                assert!(message.contains("checkout"), "{message}");
+            }
+        }
+        // Another project's repository is not this one.
+        std::fs::create_dir(safe.join(".git")).unwrap();
+        std::fs::write(safe.join("package.json"), r#"{"name":"other"}"#).unwrap();
+        launch(&[("JOB_APPLIER_ROOT", &safe), ("PIKKU_DATA_DIR", &safe)]).unwrap();
+    }
+
+    #[test]
+    fn the_root_and_data_folders_come_together_with_an_existing_database() {
+        let dir = Folder::new("pair");
+        for key in ["JOB_APPLIER_ROOT", "PIKKU_DATA_DIR"] {
+            let message = launch(&[(key, &dir.0)]).unwrap_err();
+            assert!(message.contains("together"), "{message}");
+        }
+        let both = [("JOB_APPLIER_ROOT", &*dir.0), ("PIKKU_DATA_DIR", &*dir.0)];
+        let message = launch(&both).unwrap_err();
+        assert!(message.contains("pikku.db"), "{message}");
+        std::fs::write(dir.0.join("pikku.db"), "").unwrap();
+        assert_eq!(launch(&both).unwrap().database_file, dir.0.join("pikku.db"));
     }
 
     #[test]
