@@ -10,6 +10,7 @@ import {
   virtualUserEnvironments,
 } from '#pikku/scenarios/pikku-virtual-users.gen.js'
 import { assertDurableStorage } from './lib/durable-storage.js'
+import { previewMode } from './lib/preview.js'
 
 export const lifecycle = pikkuServerLifecycle({
   beforeStart: async ({ workflowService, kysely, variables }) => {
@@ -20,6 +21,10 @@ export const lifecycle = pikkuServerLifecycle({
     await assertDurableStorage({ workflowService, kysely }, packaged)
   },
   afterStart: async ({ auth, scopeService, kysely, logger, variables, schedulerService }) => {
+    if (previewMode()) {
+      logger.info('Preview copy: schedules, recovery and outbound work are off.')
+      return
+    }
     await schedulerService.start()
     await schedulerService
       .scheduleRPC(1, 'recoverCompanyResearch', null)

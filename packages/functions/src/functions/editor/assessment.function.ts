@@ -1,6 +1,7 @@
 import { editApplication } from '../../job-applier/submission.js'
 import { enqueue } from '../../job-applier/codex-queue.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { refuseInPreview } from '../../lib/preview.js'
 import {
   Subject,
   CitationChange,
@@ -62,6 +63,7 @@ export const requestDocumentAssessment = pikkuSessionlessFunc({
   input: AssessmentInput,
   output: AssessmentResponse,
   func: async ({ kysely, logger }, data, { rpc }) => {
+    refuseInPreview()
     const saved = await editApplication(kysely, data.jobId, () => requestAssessment(data))
     const ticket = { jobId: data.jobId, requestId: saved.review.revision }
     await enqueue(kysely, { ...ticket, kind: 'review', document: data.document })

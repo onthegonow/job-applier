@@ -3,6 +3,7 @@ import { request } from 'node:https'
 import { load } from 'cheerio'
 import ipaddr from 'ipaddr.js'
 import type { z } from 'zod'
+import { refuseInPreview } from '../lib/preview.js'
 import type { CompanyFacts, CompanySources } from './company.schemas.js'
 
 type Facts = z.infer<typeof CompanyFacts>
@@ -35,6 +36,7 @@ export function publicPage(input: string, origin?: URL) {
 
 // Resolve once per hop and connect to that public address. Never forward a browser session.
 export async function fetchCompanyPage(address: string): Promise<Page | undefined> {
+  refuseInPreview()
   const origin = publicPage(address)
   if (!origin) return
   let url: URL | undefined = origin

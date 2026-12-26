@@ -3,6 +3,7 @@ import { focusApplicationTab } from '../../job-applier/storage.js'
 import { trackerActivity } from '../../job-applier/activity.js'
 import { pendingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { refuseInPreview } from '../../lib/preview.js'
 import {
   TrackerInput,
   TrackerArchiveInput,
@@ -88,7 +89,11 @@ export const getBrowserRequest = pikkuSessionlessFunc({
   readonly: true,
   input: BrowserWorkInput,
   output: BrowserWork,
-  func: async ({ kysely, catalogSheets }, data) => browserWork(kysely, catalogSheets, data),
+  func: async ({ kysely, catalogSheets }, data) => {
+    // An assistant outside the app reads this before it fills a real form.
+    refuseInPreview()
+    return browserWork(kysely, catalogSheets, data)
+  },
 })
 
 export const getJobBoards = pikkuSessionlessFunc({

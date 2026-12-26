@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { refuseInPreview } from '../../lib/preview.js'
 import { BadRequestError } from '#pikku/error'
 import { listScoutJobs, reviewArchivedBatch } from '../../job-applier/scout.js'
 import { planTrackerSync } from '../../job-applier/sheets-plan.js'
@@ -78,6 +79,7 @@ export const planScoutTracker = pikkuSessionlessFunc({
   errors: [BadRequestError],
   output: trackerPlanSchema,
   func: async (_services, { currentIds, initial, capacity }) => {
+    refuseInPreview()
     try {
       return planTrackerSync(currentIds, initial, capacity)
     } catch (error) {

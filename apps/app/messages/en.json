@@ -725,5 +725,7 @@
   "lab__requirements": "Requirements ({count})",
   "lab__acceptAll": "Accept all",
   "lab__rejectAll": "Reject all",
-  "lab__guidance": "Select a comment to see the proposed change and its linked requirements."
+  "lab__guidance": "Select a comment to see the proposed change and its linked requirements.",
+  "mac__previewBanner": "Preview copy. Changes here stay in this copy, and nothing is sent.",
+  "mac__previewRefused": "This is a preview copy. Sending, form filling and syncing are turned off."
 }
