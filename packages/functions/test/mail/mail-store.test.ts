@@ -8,7 +8,8 @@ import { sql } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import { fileMail, saveMail } from '../../src/mail/mail-store.js'
 import { MailItem } from '../../src/mail/mail.schemas.js'
-import { importJobs } from '../../src/job-applier/tracker.js'
+import { importJobs, updateTracker } from '../../src/job-applier/tracker.js'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { jobApplierPaths, writeJson } from '../../src/job-applier/storage.js'
 
 const mailbox = 'test@example.org'
@@ -479,4 +480,101 @@ void test('a row imported after the migration gets a baseline', async (t) => {
   assert.ok(late.statusSetAt >= before)
   assert.deepEqual(late.baseline, { status: 'Interviewing', at: late.statusSetAt })
   assert.deepEqual((await read(db, '2')).baseline, { status: 'New' })
+})
+
+async function tracked(t: TestContext, state: Record<string, unknown>) {
+  const db = await setup(t)
+  const paths = workspace(t, ['1'])
+  await importJobs(db, paths)
+  const { version: _version, ...imported } = await read(db, '1')
+  await db
+    .updateTable('jobApplierApplications')
+    .set({ dataJson: JSON.stringify({ ...imported, ...state }) })
+    .where('jobId', '=', '1')
+    .execute()
+  const store = localSheetStore(db, undefined, paths)
+  const change = async (input: Omit<Parameters<typeof updateTracker>[2], 'jobId' | 'version'>) =>
+    updateTracker(
+      db,
+      store,
+      { jobId: '1', version: (await read(db, '1')).version, ...input },
+      paths,
+    )
+  return { db, paths, change }
+}
+
+void test('one pick of Applied is the decision, whatever the row said', async (t) => {
+  for (const status of ['New', 'Rejected', 'Closed', 'Interview Requested']) {
+    const { db, change } = await tracked(t, { status, baseline: { status } })
+    const before = Date.now()
+    const picked = await change({ patch: { status: 'Applied' } })
+    assert.equal(picked.status, 'Applied', status)
+    assert.ok(picked.statusSetAt! >= before, status)
+    assert.deepEqual(picked.baseline, { status: 'Applied', at: picked.statusSetAt }, status)
+    assert.match(picked.applied, /^\d{4}-\d{2}-\d{2}$/)
+    await saveMail(db, mailbox, [mail({ sentAt: before - day })])
+    assert.equal((await read(db, '1')).status, 'Applied', status)
+  }
+})
+
+void test('an Untracked row ends the same whether the mail or the submission is seen first', async (t) => {
+  const ready = 'Ready to submit – form complete'
+  for (const via of ['receipt', 'button'] as const)
+    for (const mailFirst of [true, false]) {
+      const label = JSON.stringify({ via, mailFirst })
+      const { db, paths, change } = await tracked(t, {
+        status: 'Untracked',
+        baseline: { status: 'Untracked' },
+        lastAction: ready,
+      })
+      const item = mail({ sentAt: base })
+      if (mailFirst) await saveMail(db, mailbox, [item])
+      if (via === 'receipt') {
+        confirm(paths, '1')
+        await importJobs(db, paths)
+      } else {
+        const saved = await change({ confirmSubmission: true })
+        assert.equal(saved.version, (await read(db, '1')).version, label)
+        assert.equal(saved.status, mailFirst ? 'Interview Requested' : 'Applied', label)
+        const noted = await updateTracker(
+          db,
+          localSheetStore(db, undefined, paths),
+          { jobId: '1', version: saved.version, patch: { notes: 'next edit' } },
+          paths,
+        )
+        assert.equal(noted.status, saved.status, label)
+      }
+      if (!mailFirst) await saveMail(db, mailbox, [item])
+      assert.equal((await read(db, '1')).status, 'Interview Requested', label)
+    }
+})
+
+void test('a rejection from before the application was sent does not reject it', async (t) => {
+  const applied = Date.parse('2020-01-02T10:00:00.000Z')
+  for (const mailFirst of [true, false]) {
+    const db = await setup(t)
+    const paths = workspace(t, ['1'])
+    await importJobs(db, paths)
+    const early = mail({ kind: 'rejection', sentAt: applied - 3 * day })
+    if (mailFirst) await saveMail(db, mailbox, [early])
+    confirm(paths, '1')
+    await importJobs(db, paths)
+    if (!mailFirst) await saveMail(db, mailbox, [early])
+    assert.equal((await read(db, '1')).status, 'Applied', String(mailFirst))
+    // Only the day is known, so a rejection from that day still counts.
+    await saveMail(db, mailbox, [mail({ kind: 'rejection', sentAt: applied - 9 * 3600000 })])
+    assert.equal((await read(db, '1')).status, 'Rejected', String(mailFirst))
+  }
+  const db = await setup(t)
+  await job(db, '1', { applied: '2020-01-02T10:00:00.000Z' })
+  await job(db, '2', { applied: '2020-01-02' })
+  await saveMail(db, mailbox, [
+    mail({ kind: 'rejection', sentAt: applied - 3600000 }),
+    mail({ jobId: '2', sentAt: applied - 3 * day }),
+  ])
+  assert.equal((await read(db, '1')).status, 'Applied')
+  // Interview requests from before the submission still count.
+  assert.equal((await read(db, '2')).status, 'Interview Requested')
+  await saveMail(db, mailbox, [mail({ kind: 'rejection', sentAt: applied + 3600000 })])
+  assert.equal((await read(db, '1')).status, 'Rejected')
 })

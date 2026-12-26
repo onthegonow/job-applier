@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { digest, jobApplierPaths, loadCatalog, readJson } from './storage.js'
 import { JobState, type TrackerRow } from './tracker.schemas.js'
 import { markSubmitted, startBaseline } from './application-status.js'
+import { applyMail } from '../mail/mail-store.js'
 import {
   CompanySources,
   type CompanyReading,
@@ -155,8 +156,11 @@ export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobAppli
           .values({ jobId: row.id, version, dataJson })
           .onConflict((c) => c.column('jobId').doUpdateSet({ version, dataJson }))
           .execute()
-        if (newlyConfirmed)
-          pending.push(await queueCompany(tx, { ...row, version, applied: state.applied }))
+        if (newlyConfirmed) {
+          const replayed = await applyMail(tx, row.id, { keepWithoutMail: true })
+          const saved = { ...row, version: replayed?.version ?? version, applied: state.applied }
+          pending.push(await queueCompany(tx, saved))
+        }
       }
     }
     const due = await tx

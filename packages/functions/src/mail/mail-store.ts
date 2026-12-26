@@ -18,20 +18,34 @@ const statusKinds = [
 const eventKey = (mailbox: string, messageId: string) =>
   digest(JSON.stringify(['mail', mailbox, messageId]))
 
+/** A rejection from before the application was sent is about something else. */
+function predates(sentAt: number, applied: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(applied)) return sentAt < Date.parse(applied)
+  // The stored day may be the local or the UTC one, so a same-day rejection counts in either.
+  const sent = new Date(sentAt)
+  const local = new Date(sentAt - sent.getTimezoneOffset() * 60000)
+  return [sent, local].every((date) => date.toISOString().slice(0, 10) < applied)
+}
+
 /**
  * Works out one application's status again: every filed, received message replayed
  * oldest first over its baseline. Arrival order does not matter, and a message that
- * was moved away no longer counts.
+ * was moved away no longer counts. Returns what it saved, or null for no change.
  */
-async function applyMail(tx: Kysely<DB>, jobId: string) {
+export async function applyMail(
+  tx: Kysely<DB>,
+  jobId: string,
+  // A submission moves no mail, so without any there is nothing to work out again.
+  { keepWithoutMail = false } = {},
+) {
   const app = await tx
     .selectFrom('jobApplierApplications')
     .select(['dataJson', 'version'])
     .where('jobId', '=', jobId)
     .executeTakeFirst()
-  if (!app) return false
+  if (!app) return null
   const state = JobState.parse(JSON.parse(app.dataJson))
-  if (state.hiddenFromTracker) return false
+  if (state.hiddenFromTracker) return null
   const rows = await tx
     .selectFrom(mails)
     .select(['kind', 'sentAt'])
@@ -42,22 +56,25 @@ async function applyMail(tx: Kysely<DB>, jobId: string) {
     .orderBy('sentAt')
     .orderBy('messageId')
     .execute()
+  if (keepWithoutMail && !rows.length) return null
   const baseline = state.baseline ?? { status: state.status, at: state.statusSetAt }
   const next = { status: baseline.status, statusSetAt: baseline.at }
   for (const row of rows) {
     const kind = row.kind as (typeof statusKinds)[number]
+    if (kind === 'rejection' && predates(row.sentAt, state.applied)) continue
     const status = statusFromMail(next, { kind, at: row.sentAt })
     if (!status) continue
     next.status = status
     next.statusSetAt = row.sentAt
   }
-  if (next.status === state.status && next.statusSetAt === state.statusSetAt) return false
+  if (next.status === state.status && next.statusSetAt === state.statusSetAt) return null
+  const version = app.version + 1
   await tx
     .updateTable('jobApplierApplications')
-    .set({ dataJson: JSON.stringify({ ...state, ...next, baseline }), version: app.version + 1 })
+    .set({ dataJson: JSON.stringify({ ...state, ...next, baseline }), version })
     .where('jobId', '=', jobId)
     .execute()
-  return next.status !== state.status
+  return { state: { ...next, baseline }, version, statusChanged: next.status !== state.status }
 }
 
 async function requireApplications(tx: Kysely<DB>, jobIds: string[]) {
@@ -121,7 +138,7 @@ export async function saveMail(db: Kysely<DB>, mailbox: string, items: MailItem[
         .execute()
     let statuses = 0
     for (const jobId of new Set(added.flatMap((i) => (i.state === 'filed' ? [i.jobId!] : []))))
-      if (await applyMail(tx, jobId)) statuses++
+      if ((await applyMail(tx, jobId))?.statusChanged) statuses++
     return { added: added.length, statuses }
   }
   return db.isTransaction ? save(db) : db.transaction().execute(save)

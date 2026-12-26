@@ -39,6 +39,7 @@ import {
   type BrowserWorkInput,
 } from './tracker.schemas.js'
 import { markSubmitted } from './application-status.js'
+import { applyMail } from '../mail/mail-store.js'
 
 type RecordState = z.infer<typeof JobState>
 type Row = z.infer<typeof TrackerRow>
@@ -449,8 +450,6 @@ async function commitTracker(
     if (change.confirmSubmission && !/^Ready to submit/i.test(current.lastAction))
       throw new ConflictError('Recheck the application before recording it.')
     const now = new Date()
-    // A status picked in the same change is kept if it is further than Applied.
-    if (change.patch?.status === 'Applied') next.status = current.status
     markSubmitted(next)
     next.submittedAt = now.toISOString()
     next.applied = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
@@ -568,7 +567,7 @@ async function commitTracker(
       ? { jobId: current.id, requestId: randomUUID() }
       : undefined
   // The person's own choice beats any mail sent before it.
-  if (next.status !== current.status && !(submitting && next.status === 'Applied')) {
+  if (next.status !== current.status && (!submitting || change.patch?.status)) {
     next.statusSetAt = Date.now()
     next.baseline = { status: next.status, at: next.statusSetAt }
   }
@@ -625,7 +624,11 @@ async function commitTracker(
       const request = next.requests.at(-1)!
       await enqueue(tx, { jobId: current.id, requestId: request.token, kind: request.kind })
     }
-    return submitting ? queueCompany(tx, row) : undefined
+    if (!submitting) return undefined
+    // Mail already filed here counts the same as mail read after the submission.
+    const replayed = await applyMail(tx, current.id, { keepWithoutMail: true })
+    if (replayed) Object.assign(row, replayed.state, { version: replayed.version })
+    return queueCompany(tx, row)
   })
   const action = change.request
     ? { jobId: current.id, requestId: next.requests.at(-1)!.token }
