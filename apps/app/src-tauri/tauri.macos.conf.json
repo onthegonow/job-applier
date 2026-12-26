@@ -6,6 +6,11 @@
   "build": {
     "devUrl": null
   },
+  "app": {
+    "security": {
+      "capabilities": ["window"]
+    }
+  },
   "bundle": {
     "resources": {
       "../../../db/sqlite/": "db/sqlite/"
