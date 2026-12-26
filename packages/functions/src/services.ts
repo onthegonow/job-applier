@@ -5,7 +5,6 @@ import * as emails from '@project/emails'
 import { createAuditedKysely } from '@pikku/kysely'
 import { pikkuServices, pikkuWireServices } from '#pikku/setup'
 import { localSheetStore } from './job-applier/local-sheet-store.js'
-import { sheetSyncTickets } from './job-applier/sheet-sync-runtime.js'
 import { googleSheetsGateway } from './job-applier/google-sheets.js'
 import { requirementExtractor } from './job-applier/requirements.js'
 import { declareFlagsTo } from './lib/declared-flag-source.js'
@@ -37,7 +36,6 @@ export const createSingletonServices = pikkuServices(async (config, existingServ
     emailService,
     googleSheets,
     catalogSheets: localSheetStore(kysely, googleSheets),
-    catalogSyncTickets: sheetSyncTickets(),
     requirementsModel,
   }
 })

@@ -1,5 +1,4 @@
 import type { LocalSheetStore } from './job-applier/local-sheet-store.js'
-import type { SheetSyncTickets } from './job-applier/sheet-sync-runtime.js'
 import type { GoogleSheetsGateway } from './job-applier/google-sheets.js'
 import type { RequirementExtractor } from './job-applier/requirements.js'
 import type {
@@ -32,7 +31,6 @@ export interface SingletonServices extends CoreSingletonServices<Config> {
   kysely: Kysely<DB>
   googleSheets?: GoogleSheetsGateway
   catalogSheets: LocalSheetStore
-  catalogSyncTickets: SheetSyncTickets
   requirementsModel?: RequirementExtractor
   // Lazy Better Auth factory, injected by the generated pikkuServices wrapper.
   // MUST be the factory shape `() => Promise<AuthInstance>` to satisfy
