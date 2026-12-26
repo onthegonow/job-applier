@@ -101,6 +101,8 @@ Provider details also leak into `storage.ts` (binary path, thread archiving), `c
 
 ### Track B: Provider layer
 
+> **Changed by Ben on 2026-12-26:** all Claude work and threads use the Claude desktop app, because that is what Job Applier's users have. The `claude` command line is not required, started or signed in to. This replaces every mention of `claude -p` and of a separate Claude Code install in this document (A1, B2, B11, the provider table, Sign-in, C2, C7). The mechanism is in Task 3 of the providers plan.
+
 - **B1 [you]** One interface; every agent call goes through it. Nothing outside an adapter may name Codex, Claude, a binary or a thread ID, and a lint test enforces that.
 - **B2 [you]** All background work uses the chosen provider and that person's own subscription. No silent fallback to the other provider or to a paid API. `claude -p` always uses `ANTHROPIC_API_KEY` when it is set, so the app checks which login is active, shows it, and pauses if it is not the one the person chose. It leaves Claude Code's other sign-in methods alone.
 - **B3 [you]** Every agent call is a step in a durable Pikku workflow, including functions 13 and 14.
