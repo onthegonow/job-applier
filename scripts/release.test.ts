@@ -2,7 +2,15 @@
 // with a key made for this run.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+  chmodSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import app from '../package.json' with { type: 'json' }
@@ -11,7 +19,7 @@ import { gate } from '../release/gate/worker.ts'
 import { codePattern, type Release } from '../release/layout.ts'
 import settings from '../release/settings.json' with { type: 'json' }
 import { folderBucket, r2Bucket } from './release/bucket.ts'
-import { checkBuild, placeholderKey, run, sourceOf, workflow } from './release/build.ts'
+import { checkBuild, placeholderKey, run, sourceOf, tryServer, workflow } from './release/build.ts'
 import { addInvite, listInvites, newCode, turnOff } from './release/invites.ts'
 import { checkNext, commitInUse, promote, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
@@ -19,6 +27,13 @@ import { checkSignature } from './release/signature.ts'
 const root = resolve(import.meta.dir, '..')
 const folder = mkdtempSync(join(tmpdir(), 'job-applier-release-test-'))
 afterAll(() => rmSync(folder, { recursive: true, force: true }))
+
+/** Two minisign keys and a signature, with only the part that names the key. */
+const minisign = (id: string) =>
+  Buffer.from(`untrusted comment: x\n${Buffer.from('ED' + id).toString('base64')}\n`).toString(
+    'base64',
+  )
+const sameKey = () => minisign('synthet1')
 
 let count = 0
 function setUp() {
@@ -29,14 +44,14 @@ function setUp() {
   const image = join(folder, 'image')
   writeFileSync(archive, 'synthetic archive')
   writeFileSync(image, 'synthetic image')
-  const release = (version: string, commit = 'a'.repeat(40)) =>
+  const release = (version: string, commit = 'a'.repeat(40), signature = 'sig') =>
     publish(
       bucket,
       {
         version,
         notes: `Notes for ${version}`,
         date: '2026-12-26T00:00:00Z',
-        signature: 'sig',
+        signature: signature === 'sig' ? minisign('synthet1') : signature,
         sha256: '',
         commit,
       },
@@ -102,7 +117,7 @@ describe('the invite gate', () => {
       notes: 'Notes for 1.0.1',
       pub_date: '2026-12-26T00:00:00Z',
       url: `${settings.updateOrigin}/v1/releases/1.0.1/app.tar.gz`,
-      signature: 'sig',
+      signature: minisign('synthet1'),
     })
     const archive = await ask(new URL(body.url!).pathname, code)
     expect(archive.headers.get('content-length')).toBe('17')
@@ -124,7 +139,7 @@ describe('the invite gate', () => {
     expect(await offer(everyone)).toBe(204)
     // Everyone cannot fetch what only Early has, even by its address.
     expect((await ask('/v1/releases/1.0.1/app.tar.gz', everyone)).status).toBe(404)
-    promote(bucket, '1.0.1')
+    promote(bucket, '1.0.1', sameKey)
     expect(await offer(everyone)).toBe('1.0.1')
     expect((await ask('/v1/releases/1.0.1/app.tar.gz', everyone)).status).toBe(200)
     for (const current of ['1.0.1', '1.1.0', '2.0.0']) expect(await offer(early, current)).toBe(204)
@@ -136,19 +151,19 @@ describe('the invite gate', () => {
 describe('a release', () => {
   test('only moves forward, and everyone may skip a version', () => {
     const { bucket, release } = setUp()
-    expect(commitInUse(bucket)).toBe(null)
+    expect(commitInUse(bucket, 'early')).toBe(null)
     release('1.0.1', 'first')
     // The next one is checked with the key that this version's copies trust.
-    expect(commitInUse(bucket)).toBe('first')
+    expect(commitInUse(bucket, 'early')).toBe('first')
     expect(() => release('1.0.1', 'first')).toThrow('already released')
     expect(() => release('1.0.0')).toThrow('Early already has 1.0.1')
     expect(() => release('1.0')).toThrow('not a version')
-    expect(() => promote(bucket, '1.0.2')).toThrow('not been released')
+    expect(() => promote(bucket, '1.0.2', sameKey)).toThrow('not been released')
     release('1.0.2')
     release('1.0.10')
-    promote(bucket, '1.0.10')
-    promote(bucket, '1.0.10')
-    expect(() => promote(bucket, '1.0.2')).toThrow('only move forward')
+    promote(bucket, '1.0.10', sameKey)
+    promote(bucket, '1.0.10', sameKey)
+    expect(() => promote(bucket, '1.0.2', sameKey)).toThrow('only move forward')
   })
 
   test('is offered last, so an upload that stops half-way is not offered and can be repeated', () => {
@@ -221,6 +236,27 @@ describe('an invite', () => {
   })
 })
 
+describe('a new updater key', () => {
+  test('reaches everyone before a version that needs it', () => {
+    const { bucket, release } = setUp()
+    const keys: Record<string, string> = { a: minisign('old key.'), b: minisign('new key.') }
+    keys.c = keys.b!
+    const keyOf = (commit: string) => keys[commit]!
+    release('1.0.0', 'a', keys.a)
+    promote(bucket, '1.0.0', keyOf)
+    // 1.1.0 brings the new key and is still signed with the old one. 1.2.0 needs it.
+    release('1.1.0', 'b', keys.a)
+    release('1.2.0', 'c', keys.b)
+    expect(() => promote(bucket, '1.2.0', keyOf)).toThrow('another key')
+    promote(bucket, '1.1.0', keyOf)
+    promote(bucket, '1.2.0', keyOf)
+    // A lost key: said on purpose.
+    release('1.3.0', 'a', keys.a)
+    expect(() => promote(bucket, '1.3.0', keyOf)).toThrow('another key')
+    promote(bucket, '1.3.0', null)
+  })
+})
+
 describe('the updater key', () => {
   const file = join(folder, 'signed')
   const key = join(folder, 'throwaway')
@@ -273,6 +309,17 @@ describe('the app from GitHub', () => {
     expect(check({ file: '../app.zip' })).toThrow('strange')
     expect(check({}, { conclusion: 'failure' })).toThrow('successful')
     expect(check({}, { workflowName: 'CI' })).toThrow('successful')
+  })
+
+  test('is refused when its signed server says its version but cannot open a database', async () => {
+    const server = join(folder, 'server.sh')
+    writeFileSync(
+      server,
+      '#!/bin/sh\n[ "$1" = version ] && echo 1.0.1 && exit\necho refused; exit 1\n',
+    )
+    chmodSync(server, 0o755)
+    expect(tryServer(server, folder, '1.0.2')).rejects.toThrow('another version')
+    expect(tryServer(server, folder, '1.0.1')).rejects.toThrow('cannot run “db migrate”')
   })
 
   test('is not released while the updater key is a placeholder', () => {

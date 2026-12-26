@@ -16,4 +16,4 @@ An update never interrupts work. It pauses new work, waits for running steps, an
 
 Downloads are private. Each person has an invite code, which decides whether they get a version Early or with Everyone. GitHub compiles, and only the owner's Mac holds the keys that sign. The signature check cannot be switched off in a released app.
 
-Pause is one switch for all work: the person's is stored, and the update's lapses by itself. Both stop schedules and workflow steps before they start, and never a step in progress.
+Pause is one switch for work that runs by itself: the person's is stored, and the update's lapses by itself. Both stop schedules and workflow steps before they start, and never a step in progress. Something the person does by hand, such as a sheet sync they start, still runs.

@@ -1,8 +1,9 @@
-// bun run release:mac <run> [--notes <file>] [--dry-run <folder>]
+// bun run release:mac <run> [--notes <file>] [--replace-key] [--dry-run <folder>]
 //
 // Takes the unsigned app that GitHub built in <run>, signs and notarizes it with the
 // keys on this Mac, and offers it to Early. `--dry-run` signs with no certificate and
-// with a throwaway key, skips Apple, and keeps the result in a folder.
+// with a throwaway key, skips Apple, and keeps the result in a folder. `--replace-key` is for
+// a lost or stolen updater key: copies people have now cannot install such a release.
 import {
   mkdirSync,
   mkdtempSync,
@@ -17,12 +18,15 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, join, resolve } from 'node:path'
 import { chooseBucket } from './release/bucket.ts'
-import { checkBuild, run, sha256, sourceOf, type Run } from './release/build.ts'
+import { checkBuild, run, sha256, sourceOf, tryServer, type Run } from './release/build.ts'
 import { checkNext, commitInUse, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
 
 if (process.platform !== 'darwin') throw new Error('A release is signed on the owner’s Mac.')
-const { bucket, rest, dryRun } = chooseBucket(process.argv.slice(2))
+const replaceKey = process.argv.includes('--replace-key')
+const { bucket, rest, dryRun } = chooseBucket(
+  process.argv.slice(2).filter((argument) => argument !== '--replace-key'),
+)
 const at = rest.indexOf('--notes')
 const notes = at === -1 ? '' : readFileSync(rest[at + 1] ?? '', 'utf8').trim()
 const [id = ''] = at === -1 ? rest : rest.toSpliced(at, 2)
@@ -114,7 +118,7 @@ try {
   checkNext(bucket, version, manifest.commit)
   // Checked by the copies people have now. It differs from this commit's own key only in
   // the release that changes the key.
-  const inUse = dryRun ? null : commitInUse(bucket)
+  const inUse = dryRun || replaceKey ? null : commitInUse(bucket, 'early')
   if (inUse) run('git', ['fetch', '--quiet', 'origin', inUse])
   const trustedKey = inUse ? sourceOf(inUse).publicKey : source.publicKey
 
@@ -129,9 +133,8 @@ try {
     sign(path, path === server ? join(root, 'release/server.entitlements') : undefined)
   sign(app)
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
-  // A signed server that cannot run its own code fails here and not on someone's Mac.
-  if (run(server, ['version']).split('\n').at(-1)?.trim() !== version)
-    throw new Error('The signed server does not run, or says another version.')
+  // A signed server that cannot run or open its database fails here and not on someone's Mac.
+  await tryServer(server, join(app, 'Contents/Resources/db/sqlite'), version)
 
   say('Waiting for Apple. This can take a few minutes')
   const zip = join(work, 'notarize.zip')

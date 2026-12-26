@@ -11,7 +11,7 @@
 // item, writes one made-up Keychain item, and removes both at the end. It never touches Job
 // Applier, its data or port 7104.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
@@ -57,6 +57,9 @@ func readItem() -> String {
 }
 
 switch CommandLine.arguments.dropFirst().first {
+case "swap":
+  let paths = CommandLine.arguments
+  guard renamex_np(paths[2], paths[3], UInt32(RENAME_SWAP)) == 0 else { perror("swap"); exit(1) }
 case "register":
   var add = item
   add[kSecValueData as String] = Data("made-up".utf8)
@@ -180,9 +183,10 @@ try {
   const stayed = await answer(1)
   record('Asked to stop, it stays stopped', !stayed, stayed ?? 'no answer after 12 seconds')
 
-  // The same two renames as Tauri's updater.
-  renameSync(installed, join(work, 'replaced.app'))
-  renameSync(next, installed)
+  // As Tauri's updater does it: one atomic exchange, then the old app is deleted.
+  trial('swap', next, installed)
+  rmSync(next, { recursive: true, force: true })
+  run('/usr/bin/touch', installed)
   spawnSync('/bin/launchctl', ['kickstart', domain])
   const second = await answer(20)
   record(

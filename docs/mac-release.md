@@ -98,6 +98,10 @@ The gate is a small Cloudflare Worker in front of a private bucket. The address 
 
 Reports go to the address in `release/settings.json`. Send yourself a message there before you invite anyone.
 
+### 5. Put the build workflow on `main`
+
+GitHub only shows **Run workflow** for a file that is on the default branch, which is `main`. Merge `.github/workflows/build-mac.yml` there first. The run itself can then use any branch.
+
 ## Each release
 
 1. Raise `version` in `package.json` and commit it. It is the only place a version is written.
@@ -137,7 +141,7 @@ Turning a code off stops that person's downloads and updates. A copy they alread
 
 ## The first release and the first promotion
 
-After the four set-up steps:
+After the five set-up steps:
 
 1. Release a version and install it from your own invite link. Drag it to Applications and open it. macOS must not warn you.
 2. Enter your code under **App updates**. It must say you are up to date.
@@ -153,8 +157,8 @@ After the four set-up steps:
 | “The signed server does not run” | The hardened runtime blocked it. See `release/server.entitlements` |
 | “signed with another key” | The Keychain key is not the one in that commit. Do not publish. Find the right key |
 | A bad version is out | Fix it, raise the version, release again. The app can update even when its server does not start |
-| The updater key may be stolen | Turn off every invite. Then change the key, as below |
-| The updater key is lost | Make a new one, release, and send everyone their install link again |
+| The updater key may be stolen | Turn off every invite, so nobody is offered anything. Make a new key, then release and promote with `--replace-key`. Then give everyone a new invite and have them install by hand: their old copies trust the stolen key |
+| The updater key is lost | Make a new one, then release and promote with `--replace-key`. Send everyone their install link again: old copies cannot install it |
 
 ### Changing the updater key
 
@@ -162,7 +166,7 @@ An installed copy trusts the key it was built with, so the change takes one rele
 
 1. Make a new key as in set-up step 2, but keep the old one in the Keychain and only commit the new public key.
 2. Release and promote that version. It is signed with the old key and carries the new one. The script checks it against the key of the version people have now.
-3. Wait until everyone has it. A copy that skips this version can only be updated by hand.
+3. Wait until everyone has it. A copy that skips this version can only be updated by hand. The promote command refuses to go further before this version has gone to everyone, but it cannot see who has installed it.
 4. Replace the old key and password in the Keychain with the new ones.
 
 ## Safety copies

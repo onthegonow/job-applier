@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 /** Written by `.github/workflows/build-mac.yml` beside the app it built. */
@@ -51,4 +52,63 @@ export function sourceOf(commit: string, show = (path: string) => run('git', ['s
   if (publicKey === placeholderKey)
     throw new Error('This commit has no updater key yet. See docs/mac-release.md, step 2.')
   return { version, publicKey }
+}
+
+/**
+ * Runs a signed server on an empty database and stops it. `version` alone proves little: it
+ * answers before the server loads the SQLite libraries it carries, which signing can break.
+ */
+export async function tryServer(server: string, migrations: string, version: string) {
+  const place = mkdtempSync(join(tmpdir(), 'job-applier-signed-'))
+  const data = join(place, 'data')
+  mkdirSync(data)
+  const port = 17_630
+  const env = {
+    PATH: '/usr/bin:/bin',
+    HOME: place,
+    HOST: '127.0.0.1',
+    PORT: String(port),
+    FRONTEND_URL: `http://127.0.0.1:${port}`,
+    PIKKU_DATA_DIR: data,
+    JOB_APPLIER_ROOT: data,
+    PIKKU_DATABASE_FILE: join(data, 'pikku.db'),
+    PIKKU_MIGRATIONS_DIR: migrations,
+    JOB_APPLIER_PREVIEW: '1',
+    BETTER_AUTH_SECRET: randomUUID() + randomUUID(),
+    PIKKU_CONTENT_SIGNING_KEY: randomUUID() + randomUUID(),
+  }
+  const once = (...args: string[]) => {
+    const result = spawnSync(server, args, { cwd: data, env, encoding: 'utf8' })
+    if (result.status !== 0)
+      throw new Error(
+        `The signed server cannot run “${args.join(' ')}”.\n${result.stdout ?? ''}${result.stderr ?? result.error}`,
+      )
+    return result.stdout.trim().split('\n').at(-1)?.trim()
+  }
+  try {
+    if (once('version') !== version) throw new Error('The signed server says another version.')
+    once('db', 'migrate')
+    once('backup', join(place, 'copy.db'))
+    const child = spawn(server, [], { cwd: data, env })
+    let said = ''
+    const ready = await new Promise<boolean>((done) => {
+      const timer = setTimeout(() => done(false), 60_000)
+      const end = (good: boolean) => {
+        clearTimeout(timer)
+        done(good)
+      }
+      const read = (chunk: Buffer) => {
+        said += chunk.toString()
+        if (said.includes('pikku: ready on http://')) end(true)
+      }
+      child.stdout.on('data', read)
+      child.stderr.on('data', read)
+      child.on('error', () => end(false))
+      child.on('exit', () => end(false))
+    })
+    child.kill('SIGKILL')
+    if (!ready) throw new Error(`The signed server does not start.\n${said.slice(-3000)}`)
+  } finally {
+    rmSync(place, { recursive: true, force: true })
+  }
 }

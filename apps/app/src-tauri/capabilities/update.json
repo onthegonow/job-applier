@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "update",
-  "description": "The window may see and start an update, from the bundled page and from the app's own server. `window.rs` keeps every other address out of it.",
-  "windows": ["main"],
+  "description": "The windows may see and start an update, from the bundled page and from the app's own server. `window.rs` keeps every other address out of them.",
+  "windows": ["main", "updates"],
   "local": true,
   "remote": { "urls": ["http://127.0.0.1:*"] },
   "permissions": [

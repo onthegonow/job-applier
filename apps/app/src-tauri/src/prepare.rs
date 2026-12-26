@@ -70,11 +70,13 @@ pub fn prepare(
                 .and_then(|file| file.sync_all())
                 .map_err(failed)?;
             std::fs::rename(&part, &copy).map_err(failed)?;
-            keep_newest(&folder);
         }
     }
     // Never `--allow-destructive`: Pikku then refuses a migration that drops data.
-    run(&["db".as_ref(), "migrate".as_ref()], Failure::Migration).map(|_| ())
+    run(&["db".as_ref(), "migrate".as_ref()], Failure::Migration)?;
+    // Only now: after a failure, the oldest copy may be the only one from before any change.
+    keep_newest(&data_dir.join("backups"));
+    Ok(())
 }
 
 /// Reads `12 applied, 3 pending.`
@@ -228,6 +230,25 @@ esac
         assert_eq!(data.copies(), ["before-1.0.0-27.db"]);
         data.put("migrate", "75");
         assert_eq!(data.prepare("1.0.0"), Err(Failure::InUse));
+    }
+
+    #[test]
+    fn the_untouched_copy_stays_until_a_migration_succeeds() {
+        let data = Data::new("half", "27 applied, 2 pending.");
+        data.put("migrate", "1");
+        assert_eq!(data.prepare("1.0.0"), Err(Failure::Migration));
+        // The first of the two was applied before the second failed.
+        data.put("status", "28 applied, 1 pending.");
+        for version in ["1.0.0", "1.0.1"] {
+            assert_eq!(data.prepare(version), Err(Failure::Migration));
+        }
+        assert_eq!(
+            data.copies(),
+            ["before-1.0.0-27.db", "before-1.0.0-28.db", "before-1.0.1-28.db"]
+        );
+        data.put("migrate", "0");
+        data.prepare("1.0.1").unwrap();
+        assert_eq!(data.copies().len(), 2);
     }
 
     #[test]

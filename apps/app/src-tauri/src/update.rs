@@ -413,15 +413,14 @@ struct Found<'a> {
 
 impl Package for Found<'_> {
     fn fits(&self) -> Result<(), Problem> {
-        let (data, database) = settings::places(self.app).map_err(|_| Problem::Disk)?;
-        let copy = with_wal(&database);
+        let places = settings::places(self.app);
         let executable = tauri::process::current_binary(&self.app.env()).ok();
         let here = executable.as_deref().and_then(location::bundle);
         let room = |path: &Path, needed: u64| {
             location::volume(path).is_none_or(|volume| volume.free >= needed)
         };
         // The download is unpacked in the temporary folder.
-        let fits = room(&data, copy + SPARE)
+        let fits = room_for_a_copy(places).is_none_or(|(data, needed)| room(&data, needed))
             && room(&std::env::temp_dir(), SPARE)
             && here.is_none_or(|app| room(&app, SPARE));
         fits.then_some(()).ok_or(Problem::Disk)
@@ -453,6 +452,14 @@ impl Package for Found<'_> {
                 _ => Problem::Install,
             })
     }
+}
+
+/// The data folder and what it needs free. Settings that are wrong stop the server and
+/// not the update, which may be what repairs them.
+fn room_for_a_copy(places: Result<(PathBuf, PathBuf), String>) -> Option<(PathBuf, u64)> {
+    let (data, database) = places.ok()?;
+    let needed = with_wal(&database) + SPARE;
+    Some((data, needed))
 }
 
 /// What a safety copy of the database can take.
@@ -896,6 +903,10 @@ Content-Length: 0
         assert_eq!(with_wal(&folder.join("pikku.db")), 10);
         std::fs::write(folder.join("pikku.db-wal"), [0; 5]).unwrap();
         assert_eq!(with_wal(&folder.join("pikku.db")), 15);
+        let places = (folder.clone(), folder.join("pikku.db"));
+        assert_eq!(room_for_a_copy(Ok(places)), Some((folder.clone(), SPARE + 15)));
+        // Settings that cannot be read do not say that the disk is full.
+        assert_eq!(room_for_a_copy(Err("launch.json is broken".into())), None);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

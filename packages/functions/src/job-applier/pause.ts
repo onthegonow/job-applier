@@ -29,8 +29,6 @@ export async function isPaused(services: Db) {
 }
 
 let working = 0
-// A run held before this process started may still wait, so the first look always happens.
-let mayBeHeld = true
 
 /**
  * Counts a piece of work until the returned function is called. Call it before `isPaused`: then
@@ -47,33 +45,24 @@ export function beginWork() {
 /** Workflow steps and schedules running now. All of them run in this process. */
 export const workInProgress = () => working
 
-export const noteHeldRun = () => {
-  mayBeHeld = true
-}
-
 /**
  * Wakes the runs that Pause held, unless work is still paused. A run goes back to `running` before
- * it is resumed, so if this dies in between Pikku's own recovery finds it.
+ * it is resumed, so if this dies in between Pikku's own recovery finds it. Every schedule looks
+ * again, because Pikku may save a run as suspended just after Pause was lifted.
  */
 export async function resumeHeldRuns(services: Runs) {
   const { workflowService, workflowRunService } = services
-  if (!mayBeHeld || !workflowService || !workflowRunService) return
+  if (!workflowService || !workflowRunService) return
   if (await isPaused(services)) return
-  mayBeHeld = false
-  try {
-    const held: string[] = []
-    for (let offset = 0; ; offset += page) {
-      const runs = await workflowRunService.listRuns({ status: 'suspended', limit: page, offset })
-      held.push(...runs.filter((run) => run.error?.code === HELD).map((run) => run.id))
-      if (runs.length < page) break
-    }
-    for (const id of held) {
-      await workflowService.updateRunStatus(id, 'running')
-      await workflowService.resumeWorkflow(id)
-    }
-  } catch (error) {
-    mayBeHeld = true
-    throw error
+  const held: string[] = []
+  for (let offset = 0; ; offset += page) {
+    const runs = await workflowRunService.listRuns({ status: 'suspended', limit: page, offset })
+    held.push(...runs.filter((run) => run.error?.code === HELD).map((run) => run.id))
+    if (runs.length < page) break
+  }
+  for (const id of held) {
+    await workflowService.updateRunStatus(id, 'running')
+    await workflowService.resumeWorkflow(id)
   }
 }
 

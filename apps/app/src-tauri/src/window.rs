@@ -246,6 +246,34 @@ pub fn show(app: &AppHandle) {
     }
 }
 
+/// Shows the update screen without the server's pages, so a release whose pages are
+/// broken can still be replaced. Without a server the main window shows it already.
+pub fn updates(app: &AppHandle) {
+    if !matches!(now(app), Now::Ready(_)) || crate::no_window() {
+        return show(app);
+    }
+    if let Some(window) = app.get_webview_window("updates") {
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, "updates", WebviewUrl::App("index.html".into()))
+        .title("Job Applier")
+        .inner_size(640.0, 480.0)
+        .on_navigation(|url| match route(url, None) {
+            Route::Load => true,
+            Route::Browser => {
+                browse(url);
+                false
+            }
+            Route::Block => false,
+        })
+        .build();
+    if let Err(error) = built {
+        eprintln!("could not open the update window: {error}");
+    }
+}
+
 /// `name` in `folder`, numbered if a file is already there.
 fn unused(folder: &Path, name: &Path) -> PathBuf {
     let stem = name.file_stem().unwrap_or_default().to_string_lossy();

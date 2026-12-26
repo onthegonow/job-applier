@@ -1,6 +1,6 @@
 import { WorkflowSuspendedException } from '@pikku/core/workflow'
 import { addGlobalMiddleware, pikkuMiddleware } from '#pikku/middleware'
-import { HELD, beginWork, isPaused, noteHeldRun, resumeHeldRuns } from '../job-applier/pause.js'
+import { HELD, beginWork, isPaused, resumeHeldRuns } from '../job-applier/pause.js'
 
 const reason = 'Work is paused'
 const gated = new WeakSet<object>()
@@ -46,10 +46,7 @@ export const pauseGate = pikkuMiddleware({
             logger.warn('Could not read Pause, so this step waits.', error as Error)
             return true
           })
-          if (paused) {
-            noteHeldRun()
-            throw new WorkflowSuspendedException(workflow.runId, reason, HELD)
-          }
+          if (paused) throw new WorkflowSuspendedException(workflow.runId, reason, HELD)
           return await start(...step)
         } finally {
           done()

@@ -16,8 +16,9 @@ import { useAppUpdate, type AppUpdate } from '@/lib/updates'
 import settings from '../../../../release/settings.json'
 import '@/styles/globals.css'
 
-// The page inside the Mac app. It is shown while the server is away: it could not
-// start, or it is making way for an update. Nothing here may need the server.
+// The page inside the Mac app. It is shown while the server is away, because it could not
+// start or is making way for an update, and from the menu bar's update item. Nothing here
+// may need the server.
 
 /** Names and codes only. The message can hold a path, so it stays out. */
 function draft(update: AppUpdate, code: string) {
@@ -70,7 +71,9 @@ function Recovery() {
       ? m.recovery__failed()
       : page === 'updating'
         ? m.recovery__updating()
-        : m.recovery__starting()
+        : page === 'ready'
+          ? m.update__title()
+          : m.recovery__starting()
   return (
     <main className="mx-auto max-w-xl space-y-8 p-10 text-sm leading-6">
       <div className="space-y-4">
@@ -89,7 +92,7 @@ function Recovery() {
         )}
       </div>
       <section className="space-y-3 border-t pt-6">
-        <h2 className="text-base font-semibold">{m.update__title()}</h2>
+        {page !== 'ready' && <h2 className="text-base font-semibold">{m.update__title()}</h2>}
         <p className="text-muted-foreground">
           {m.update__installed({ version: update.installed })}
         </p>

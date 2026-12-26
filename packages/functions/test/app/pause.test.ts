@@ -6,7 +6,6 @@ import {
   beginWork,
   holdForUpdate,
   isPaused,
-  noteHeldRun,
   pauseState,
   releaseUpdate,
   resumeHeldRuns,
@@ -86,7 +85,6 @@ void test('held work survives a restart and starts again on a later schedule', a
   await settled()
   // The process ends here. A new one starts knowing only what the database holds.
   await reopen()
-  noteHeldRun()
   await runScheduledTask({ name: 'recoverCodexTurns' }).catch(() => {})
   await settled()
   assert.deepEqual(calls, [])
@@ -97,6 +95,32 @@ void test('held work survives a restart and starts again on a later schedule', a
     .set({ expiresAt: 0 as never })
     .execute()
   assert.equal(await isPaused({ kysely }), false)
+  await runScheduledTask({ name: 'recoverCodexTurns' }).catch(() => {})
+  await settled()
+  assert.deepEqual(calls, [turn, publish])
+})
+
+void test('a run saved as held just after Pause was lifted is found by the next schedule', async (t) => {
+  const { calls, call } = recorder()
+  const { services, start, settled } = await setup(t, call)
+  await setPersonPause(services, true)
+  const save = services.workflowService.updateRunStatus.bind(services.workflowService)
+  let lifted = false
+  t.mock.method(
+    services.workflowService,
+    'updateRunStatus',
+    async (...args: Parameters<typeof save>) => {
+      if (args[1] === 'suspended' && !lifted) {
+        lifted = true
+        await setPersonPause(services, false)
+      }
+      return save(...args)
+    },
+  )
+  await start()
+  await settled()
+  assert.equal(lifted, true)
+  assert.deepEqual(calls, [])
   await runScheduledTask({ name: 'recoverCodexTurns' }).catch(() => {})
   await settled()
   assert.deepEqual(calls, [turn, publish])
@@ -169,7 +193,6 @@ void test('only runs held by Pause are woken', async (t) => {
     message: 'Waiting for the person',
     code: 'SOMETHING_ELSE',
   } as never)
-  noteHeldRun()
   await resumeHeldRuns(services)
   await settled()
   assert.deepEqual(calls, [])

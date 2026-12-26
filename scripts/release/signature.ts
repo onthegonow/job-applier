@@ -8,6 +8,12 @@ const lines = (text: string) => decode(text).toString('utf8').trimEnd().split('\
 const spki = Buffer.from('302a300506032b6570032100', 'hex')
 const trusted = 'trusted comment: '
 
+/** Whether a signature names this key. `checkSignature` proves it when the release is made. */
+export function signedBy(signature: string, publicKey: string) {
+  const id = (text: string) => decode(lines(text)[1] ?? '').subarray(2, 10)
+  return id(publicKey).length === 8 && id(publicKey).equals(id(signature))
+}
+
 /** Throws unless the key signed exactly this file for exactly this version. */
 export function checkSignature(options: {
   file: string

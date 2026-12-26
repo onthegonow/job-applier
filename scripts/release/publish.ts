@@ -9,6 +9,7 @@ import {
 } from '../../release/layout.ts'
 import { newerVersion, versionPattern } from '../../release/version.ts'
 import { readJson, writeJson, type Bucket } from './bucket.ts'
+import { signedBy } from './signature.ts'
 
 const offered = (bucket: Bucket, channel: Channel) =>
   readJson<Pointer>(bucket, channelKey(channel))?.version ?? null
@@ -22,9 +23,9 @@ function advance(bucket: Bucket, channel: Channel, version: string) {
   writeJson(bucket, channelKey(channel), { version } satisfies Pointer)
 }
 
-/** The commit of the version people have now, whose key their copy trusts. */
-export function commitInUse(bucket: Bucket) {
-  const version = offered(bucket, 'early')
+/** The commit of the version a channel has now, whose key those copies trust. */
+export function commitInUse(bucket: Bucket, channel: Channel) {
+  const version = offered(bucket, channel)
   return version ? (readJson<Release>(bucket, releaseKey(version))?.commit ?? null) : null
 }
 
@@ -53,11 +54,25 @@ export function publish(
   advance(bucket, 'early', release.version)
 }
 
-/** Offers everyone the same files Early already has. */
-export function promote(bucket: Bucket, version: string) {
+/**
+ * Offers everyone the same files Early already has. `keyOf` reads the updater key in a commit:
+ * a version signed with another key than Everyone's copies trust would leave them all behind.
+ * Without it that is accepted, because the old key is lost or stolen.
+ */
+export function promote(
+  bucket: Bucket,
+  version: string,
+  keyOf: ((commit: string) => string) | null,
+) {
   if (!versionPattern.test(version)) throw new Error('Give a version like 1.2.3.')
   const early = offered(bucket, 'early')
-  if (!early || newerVersion(version, early) || !readJson(bucket, releaseKey(version)))
+  const release = readJson<Release>(bucket, releaseKey(version))
+  if (!early || newerVersion(version, early) || !release)
     throw new Error(`${version} has not been released to Early.`)
+  const inUse = commitInUse(bucket, 'everyone')
+  if (keyOf && inUse && !signedBy(release.signature, keyOf(inUse)))
+    throw new Error(
+      `${version} is signed with another key than the version everyone has. First promote the release that brings the new key.`,
+    )
   advance(bucket, 'everyone', version)
 }
