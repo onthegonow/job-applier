@@ -28,9 +28,10 @@ const reasons: Record<string, TaskError['code']> = {
   tab: 'needs_user',
   review: 'needs_user',
   fileAccess: 'needs_user',
+  unavailable: 'unavailable',
 }
 
-// A text task has no effects outside its own thread.
+// A text task has no effects outside its own thread, unless a tool was reported.
 const taskError = (code: TaskError['code'], resumeAt?: number): TaskError => ({
   code,
   message: messages[code],
@@ -41,6 +42,10 @@ const taskError = (code: TaskError['code'], resumeAt?: number): TaskError => ({
 function errorFrom(error: unknown, signal: AbortSignal): TaskError {
   const failure = error instanceof ActionError ? error : undefined
   if (failure?.code) return taskError(failure.code, failure.resumeAt)
+  if (failure?.effects === 'possible') {
+    const message = 'Codex tried to use a tool, so the task was stopped.'
+    return { code: 'interrupted', message, effects: 'possible' }
+  }
   const reason = failure?.message ?? ''
   if (reason === 'timeout') return taskError('timeout')
   // `codexTurn` reports a cancelled turn as interrupted, so the signal decides.
@@ -74,6 +79,8 @@ const absent: ProviderStatus = {
 
 /** Starts the app-server and reads the account. It starts no thread or turn. */
 async function check(signal: AbortSignal): Promise<ProviderStatus> {
+  // Stopping before the lines are being read would leave the loop waiting for ever.
+  if (signal.aborted) return { ...absent }
   const child = openCodex(jobApplierPaths().root)
   const lines = createInterface({ input: child.stdout })
   const status = { ...absent }
@@ -87,10 +94,9 @@ async function check(signal: AbortSignal): Promise<ProviderStatus> {
   child.stderr.resume()
   // pikku-allow-timer: Bound this owned child process. The finally block clears its deadline.
   const deadline = setTimeout(stop, 15_000)
-  signal.addEventListener('abort', stop)
+  signal.addEventListener('abort', stop, { once: true })
   const send = (message: unknown) => child.stdin.write(JSON.stringify(message) + '\n')
   try {
-    if (signal.aborted) stop()
     send({
       id: 1,
       method: 'initialize',

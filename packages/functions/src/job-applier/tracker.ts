@@ -564,6 +564,7 @@ async function commitTracker(
     current.source === 'LinkedIn'
       ? { jobId: current.id, requestId: randomUUID() }
       : undefined
+  if (next.status !== current.status) next.statusSetAt = Date.now()
   const snapshot = submitting ? await snapshotSubmission(store, current, paths) : undefined
 
   const version = change.version + 1,

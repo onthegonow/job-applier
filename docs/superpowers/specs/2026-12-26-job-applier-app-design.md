@@ -161,14 +161,15 @@ Each task has exactly one retry owner, and the attempt count is stored.
 
 - **D1 [you]** Every meeting and email is attributed to an opportunity and its role.
   - **Email:** Job Applier wakes on a schedule and scans new inbox mail and recently sent mail. The first scan looks back 60 days; later scans pick up only what is new.
-  - Every message in range is considered, not only keyword matches. Sender, subject and snippet decide whether it looks job-related, and the full body is read only for those that do.
+  - **Changed by Ben, 26 December:** no mechanical sorting or matching. The agent reads every new email since the last check in full and decides which opportunity it is about and whether that opportunity is moving forward, because recruiters often write from a platform or a separate address. Code only checks the answer: the opportunity must exist and quotes must be real. Unsure answers wait for one click.
+  - **Changed by Ben, 26 December:** Claude and ChatGPT use the same logic. Instructions, context, answer format, checks and filing rules exist once, outside the provider adapters. An adapter only carries the task and the answer.
   - Hidden and closed opportunities still match. Today's scan skips them, skips sent mail, and reads only snippets.
   - **Calendar:** covered by D16.
 - **D2 [proposed]** New records: opportunity, contact, interview round, meeting, transcript, extraction. An opportunity has its own ID, and the LinkedIn ID becomes optional. This is a migration, not just new tables: today's code rejects any job ID that is not a number and builds folder paths from it.
 - **D3 [you]** A scheduled interview leads to a recorded call and an imported transcript, matched through its Google Calendar event.
 - **D4 [you]** From each transcript: the role requirements they stated, the questions they asked, the answers given, and optionally grades and preparation for the next round.
 - **D5 [proposed]** Every extracted item quotes the transcript and links to the line. Unsupported items are dropped.
-- **D6 [proposed]** Attribution uses calendar event, attendees, email domain, thread and title. Only a confident, unique match files itself. Everything else waits for one click.
+- **D6 [proposed]** For meetings, attribution uses calendar event, attendees, email domain, thread and title. Email follows D1. Only a confident, unique match files itself. Everything else waits for one click.
 - **D7 [proposed]** Requirements heard in interviews are stored beside the posting's requirements, never over them. Differences are shown.
 - **D8 [you]** Calls mapped to an interview are graded, and a setting turns that off. For any other chat, the person chooses whether it counts; if it does, it is extracted and graded like an interview. Grades never change the application record.
 - **D9 [you]** Telling participants is the notes tool's job, not Job Applier's. A source qualifies only if its tool can notify participants, and setup asks the person to confirm that notice is on. Job Applier makes no recordings and states no legal conclusion.

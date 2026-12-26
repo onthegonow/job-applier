@@ -30,6 +30,7 @@ import {
   reviseSubmissionAnswer,
 } from '../../src/job-applier/forms.js'
 import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
+import { TrackerChange } from '../../src/job-applier/tracker.schemas.js'
 import {
   archiveTrackerJobs,
   readTracker,
@@ -1018,4 +1019,42 @@ void test('star queues one download, validates the job, and preserves tracker ed
   assert.equal(listScoutJobs(paths)[0].versions.length, 1)
   await star(7, false)
   assert.equal((await star(8, true)).action, undefined)
+})
+
+void test('interview statuses are stamped by the server and do not submit an application', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const read = async () => (await readTracker(db, store, paths)).jobs.find((j) => j.id === '42')!
+  const change = async (patch: Record<string, unknown>) =>
+    updateTracker(
+      db,
+      store,
+      TrackerChange.parse({ jobId: '42', version: (await read()).version, patch }),
+      paths,
+    )
+  // A row stored before this version loads and can still be changed.
+  const row = await db
+    .selectFrom('jobApplierApplications')
+    .select('dataJson')
+    .where('jobId', '=', '42')
+    .executeTakeFirstOrThrow()
+  await db
+    .updateTable('jobApplierApplications')
+    .set({ dataJson: JSON.stringify({ ...JSON.parse(row.dataJson), status: 'Interviewing' }) })
+    .where('jobId', '=', '42')
+    .execute()
+  assert.equal((await read()).status, 'Interviewing')
+  assert.equal((await read()).statusSetAt, undefined)
+
+  const before = Date.now()
+  const moved = await change({ status: 'Interview Scheduled', statusSetAt: 1 })
+  assert.ok(moved.statusSetAt! >= before)
+  assert.equal(moved.applied, '')
+  assert.equal(moved.submittedAt, undefined)
+  assert.equal(moved.ticket, undefined)
+  const noted = await change({ notes: 'Call booked', statusSetAt: 1 })
+  assert.equal(noted.statusSetAt, moved.statusSetAt)
+  assert.equal((await read()).statusSetAt, moved.statusSetAt)
+  // Still open, so the earlier stage can be chosen again.
+  assert.equal((await change({ status: 'In review' })).status, 'In review')
 })
