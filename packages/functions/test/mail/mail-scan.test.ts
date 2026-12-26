@@ -86,6 +86,7 @@ function machine(t: TestContext, shape: Shape, m: Machine) {
     const answer = {
       mailbox: m.account ?? mailbox,
       complete: true,
+      withheld: 0,
       more,
       read: found.map((e) => e.id),
       decisions: found.map(decide),
@@ -319,6 +320,24 @@ for (const shape of shapes) {
       assert.equal((await state()).lastError, null)
     })
 }
+
+void test('mail that Gmail withholds is reported once and does not stop the check', async (t) => {
+  const now = Date.now()
+  machine(t, 'reads', { mails: [email(now - hour)], alter: (a) => ({ ...a, withheld: 1 }) })
+  const { feed, over, saved, state, db } = await tracker(t, now - 3 * hour)
+  await feed(true)
+  await over()
+  assert.equal((await saved()).length, 1)
+  const { cursorMs, lastAttempt, lastError } = await state()
+  assert.deepEqual([cursorMs, lastError], [lastAttempt, null])
+  const told = await db
+    .selectFrom('jobApplierEvents')
+    .select('summary')
+    .where('kind', '=', 'inboxWithheld')
+    .execute()
+  assert.equal(told.length, 1)
+  assert.match(told[0].summary, /some emails \(1\)/)
+})
 
 void test('an instruction inside an email stays data and cannot leave its place', async (t) => {
   const now = Date.now()

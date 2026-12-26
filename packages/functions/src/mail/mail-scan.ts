@@ -277,11 +277,27 @@ export async function saveDecisions(
   const more = asked.supplied ? !!asked.more : answer.more
   return db.transaction().execute(async (tx) => {
     const { added } = await saveMail(tx, mailbox, items)
+    // Asking again would not open them, so the person is told and the check goes on.
+    if (!more && answer.withheld)
+      await tx
+        .insertInto(events)
+        .values({
+          eventKey: 'mail-withheld:' + mailboxKey(mailbox) + ':' + asked.end,
+          mailbox,
+          kind: 'inboxWithheld',
+          occurredAt: asked.end,
+          summary: `Gmail did not let the assistant open some emails (${answer.withheld}) that arrived between ${when(asked.start)} and ${when(asked.end)}. Check them in Gmail yourself.`,
+        })
+        .onConflict((c) => c.column('eventKey').doNothing())
+        .execute()
     if (!more) await advance(tx, mailbox, asked.end)
     else if ((await knownIn(tx, mailbox, asked)).saved <= asked.saved) throw Error('incomplete')
     return { added }
   })
 }
+
+const when = (ms: number) =>
+  new Date(ms).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })
 
 const failures: Record<string, string> = {
   mailbox: 'The connected Gmail account is not the one in the settings.',

@@ -32,6 +32,7 @@ export type MailDecision = z.infer<typeof MailDecision>
 export const MailAnswer = z.object({
   mailbox: z.string(),
   complete: z.boolean(),
+  withheld: z.number().int().min(0),
   more: z.boolean(),
   read: z.array(Id),
   decisions: z.array(MailDecision),
@@ -74,7 +75,8 @@ Use your judgement on the meaning of the whole message:
 
 Answer with one JSON object:
 - mailbox: the address of the mailbox that was read.
-- complete: true only if you read every message listed in read in full. If any could not be read, false.
+- complete: true only if you read every message listed in read in full, and no other message in the window failed to open. The whole plain text of a message is the message in full: it does not matter if its HTML copy is too long to open. A message counted in withheld does not make this false. Any other message that could not be read does.
+- withheld: how many messages in the window the mail service itself said it holds back from you. Do not count a message that failed for any other reason, and do not list these in read. Usually 0.
 - more: true if new messages in the window are left over because of the limit.
 - read: the ID of every message you read.
 - decisions: exactly one for each ID in read, with these fields:
