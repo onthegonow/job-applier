@@ -8,13 +8,19 @@ import http2 from 'node:http2'
 import https from 'node:https'
 import net from 'node:net'
 import tls from 'node:tls'
-import { mkdirSync, mkdtempSync } from 'node:fs'
+import workers from 'node:worker_threads'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const root = mkdtempSync(join(tmpdir(), 'job-applier-routes-'))
 mkdirSync(join(root, 'local'), { recursive: true })
 process.env.JOB_APPLIER_ROOT = root
+if (process.env.JOB_APPLIER_PREVIEW) {
+  process.env.PIKKU_DATA_DIR = join(root, 'data')
+  mkdirSync(process.env.PIKKU_DATA_DIR)
+  writeFileSync(join(root, 'job-applier-preview.json'), '{}')
+}
 
 const src = '../../../src/'
 const storage = await import(src + 'job-applier/storage.js')
@@ -33,6 +39,21 @@ const socketError = (socket: EventEmitter) =>
   new Promise((_, reject) => socket.once('error', reject))
 
 const bun = Reflect.get(globalThis, 'Bun') as Record<string, (input: unknown) => unknown>
+type Client = new (input?: unknown) => unknown
+const clients = bun as unknown as Record<string, Client>
+const shared = bun as unknown as Record<string, Record<string, (input: unknown) => unknown>>
+// Bun.fetch is read-only, so a listener on this Mac stands in for its recorder.
+const { serve } = Reflect.get(globalThis, 'Bun') as {
+  serve(options: object): { url: URL }
+}
+const listener = serve({
+  port: 0,
+  hostname: '127.0.0.1',
+  fetch: () => {
+    calls.push('Bun.fetch')
+    return new Response('ok')
+  },
+})
 const routes: Record<string, () => unknown> = {
   assistant: () => storage.openCodex(root),
   assistantTurn: () => codexTurn({ root, instruction: 'synthetic', data: {} }),
@@ -57,6 +78,23 @@ const routes: Record<string, () => unknown> = {
   bunShell: () => bun.$(['true']),
   bunConnect: () => bun.connect({ hostname: '127.0.0.1', port: 9, socket: { data() {} } }),
   bunUdp: () => bun.udpSocket({}),
+  bunFetch: () => bun.fetch(listener.url.href),
+  bunSql: () => new clients.SQL('postgres://127.0.0.1:9/x'),
+  bunPostgres: () => new clients.postgres('postgres://127.0.0.1:9/x'),
+  bunSharedSql: () => bun.sql(['select 1']),
+  bunRedis: () => new clients.RedisClient('redis://127.0.0.1:9'),
+  bunSharedRedis: () => shared.redis.get('x'),
+  bunS3: () => new clients.S3Client({}),
+  bunSharedS3: () => shared.s3.file('x'),
+  bunDns: () => shared.dns.lookup('example.com'),
+  bunDnsPrefetch: () => shared.dns.prefetch('example.com'),
+  bunFetchSession: () => new clients.FetchSession(),
+  bunCron: () => bun.cron('x'),
+  bunOpenInEditor: () => bun.openInEditor('/dev/null'),
+  dnsResolver: () => new dns.Resolver(),
+  dnsPromisesResolver: () => new dns.promises.Resolver(),
+  worker: () => new Worker('data:text/javascript,fetch("' + listener.url.href + '")'),
+  workerThread: () => new workers.Worker('fetch("' + listener.url.href + '")', { eval: true }),
   fetch: () => fetch('http://127.0.0.1:9/'),
   webSocket: () => new WebSocket('ws://127.0.0.1:9/'),
   http: () => socketError(http.get('http://127.0.0.1:9/')),

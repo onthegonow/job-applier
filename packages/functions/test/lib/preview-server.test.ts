@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { lead, syntheticDatabase, syntheticFiles } from './fixtures/synthetic.js'
@@ -25,6 +25,7 @@ async function start(preview: string) {
   syntheticFiles(root)
   const file = join(root, 'data/pikku.db')
   const db = await syntheticDatabase(file, root)
+  if (preview) writeFileSync(join(root, 'job-applier-preview.json'), '{}')
   const rows = () =>
     Object.fromEntries(
       work.map((table) => [table, db.prepare(`select * from ${table} order by 1`).all()]),
@@ -173,4 +174,62 @@ void test('the same data does start work without the flag', { timeout: 120_000 }
     assert.notDeepEqual(steps(app.rows(), run), steps(app.before.rows, run), run)
   assert.notDeepEqual(app.rows(), app.before.rows)
   assert.ok(app.calls().length > 0, app.output())
+})
+
+// The app must stop before anything opens the database.
+void test('a mix of live and copied folders never starts', { timeout: 60_000 }, async (t) => {
+  const make = async (marked: boolean) => {
+    const root = mkdtempSync(join(tmpdir(), 'job-applier-mix-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const file = join(root, 'data/pikku.db')
+    const db = await syntheticDatabase(file, root)
+    db.exec('pragma wal_checkpoint(truncate); pragma journal_mode=delete')
+    db.close()
+    if (marked)
+      for (const folder of [root, join(root, 'data')])
+        writeFileSync(join(folder, 'job-applier-preview.json'), '{}')
+    return { root, file, data: join(root, 'data') }
+  }
+  const live = await make(false)
+  const copy = await make(true)
+  // Each file beside the databases, with its bytes and its last change.
+  const state = () =>
+    [live, copy].flatMap(({ data }) =>
+      readdirSync(data).map((name) => {
+        const path = join(data, name)
+        return [path, readFileSync(path).toString('base64'), statSync(path).mtimeMs]
+      }),
+    )
+  const mixes: Record<string, Record<string, string>> = {
+    'live files, copied data': { JOB_APPLIER_ROOT: live.root, PIKKU_DATA_DIR: copy.data },
+    'copied files, live data': { JOB_APPLIER_ROOT: copy.root, PIKKU_DATA_DIR: live.data },
+    'copied runtime database alone': {
+      JOB_APPLIER_RUNTIME_DB: copy.file,
+      JOB_APPLIER_ROOT: live.root,
+    },
+  }
+  for (const [name, env] of Object.entries(mixes)) {
+    const before = state()
+    const result = spawnSync(
+      process.execPath,
+      ['--no-env-file', join(import.meta.dirname, 'fixtures/preview-server.ts')],
+      {
+        cwd: live.root,
+        encoding: 'utf8',
+        timeout: 15_000,
+        env: {
+          HOME: live.root,
+          PATH: process.env.PATH,
+          PIKKU_DATABASE_FILE: env.PIKKU_DATA_DIR
+            ? join(env.PIKKU_DATA_DIR, 'pikku.db')
+            : copy.file,
+          ...env,
+        },
+      },
+    )
+    assert.notEqual(result.status, 0, name)
+    assert.match(result.stderr, /one preview copy/, name)
+    assert.doesNotMatch(result.stdout, /READY/, name)
+    assert.deepEqual(state(), before, name)
+  }
 })

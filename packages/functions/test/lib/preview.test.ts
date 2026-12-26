@@ -1,12 +1,25 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { previewMarker, previewMode, previewRefusal } from '../../src/lib/preview.js'
+import {
+  assertWholeCopy,
+  previewMarker,
+  previewMode,
+  previewRefusal,
+} from '../../src/lib/preview.js'
 import { holdBackgroundWork } from '../../src/lib/preview-guard.js'
 
 const refusal = 'This is a preview copy. Sending, form filling and syncing are turned off.'
@@ -37,7 +50,9 @@ void test(
     assert.ok(Object.keys(results).length > 30)
     for (const [name, { error, calls }] of Object.entries(results)) {
       assert.deepEqual(calls, [], name + ' reached the outside')
-      assert.equal(error, refusal, name)
+      // Bun does not let its own fetch be replaced. It is pointed at a dead proxy instead.
+      if (name === 'bunFetch') assert.match(error, /Unable to connect/)
+      else assert.equal(error, refusal, name)
     }
   },
 )
@@ -111,6 +126,123 @@ void test('host services keep reading and refuse to start or resume work', async
   assert.deepEqual(calls, ['stop'])
 })
 
+void test('any one path into a copy turns preview on, through links too', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'job-applier-marker-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const data = join(base, 'copy/data')
+  mkdirSync(data, { recursive: true })
+  writeFileSync(join(data, previewMarker), '{}')
+  writeFileSync(join(data, 'pikku.db'), '')
+  symlinkSync(join(data, 'pikku.db'), join(base, 'linked.db'))
+  for (const file of [join(data, 'pikku.db'), join(base, 'linked.db')]) {
+    assert.equal(previewMode({ JOB_APPLIER_RUNTIME_DB: file }), true, file)
+    assert.equal(previewMode({ PIKKU_DATABASE_FILE: file }), true, file)
+  }
+  mkdirSync(join(base, 'plain'))
+  symlinkSync(join(data, 'pikku.db'), join(base, 'plain/pikku.db'))
+  assert.equal(previewMode({ PIKKU_DATA_DIR: join(base, 'plain') }), true)
+})
+
+void test('a preview needs its files and its database in one marked copy', (t) => {
+  const base = mkdtempSync(join(tmpdir(), 'job-applier-mix-'))
+  t.after(() => rmSync(base, { recursive: true, force: true }))
+  const make = (name: string, marked: boolean) => {
+    const root = join(base, name)
+    mkdirSync(join(root, 'data'), { recursive: true })
+    mkdirSync(join(root, 'local'))
+    writeFileSync(join(root, 'data/pikku.db'), '')
+    if (marked)
+      for (const folder of [root, join(root, 'data')])
+        writeFileSync(join(folder, previewMarker), '{}')
+    return {
+      JOB_APPLIER_ROOT: root,
+      PIKKU_DATA_DIR: join(root, 'data'),
+      PIKKU_DATABASE_FILE: join(root, 'data/pikku.db'),
+      JOB_APPLIER_RUNTIME_DB: join(root, 'data/pikku.db'),
+    }
+  }
+  const copy = make('copy', true)
+  const other = make('other copy', true)
+  const live = make('live', false)
+  const { JOB_APPLIER_ROOT, PIKKU_DATA_DIR, JOB_APPLIER_RUNTIME_DB } = copy
+  assert.doesNotThrow(() => assertWholeCopy(copy))
+  assert.doesNotThrow(() => assertWholeCopy({ JOB_APPLIER_ROOT, PIKKU_DATA_DIR }))
+  assert.doesNotThrow(() => assertWholeCopy({ JOB_APPLIER_ROOT, JOB_APPLIER_RUNTIME_DB }))
+  symlinkSync(copy.JOB_APPLIER_ROOT, join(base, 'linked copy'))
+  assert.doesNotThrow(() =>
+    assertWholeCopy({ ...copy, JOB_APPLIER_ROOT: join(base, 'linked copy') }),
+  )
+
+  symlinkSync(live.PIKKU_DATABASE_FILE, join(copy.PIKKU_DATA_DIR, 'linked.db'))
+  symlinkSync(join(live.JOB_APPLIER_ROOT, 'missing.db'), join(copy.PIKKU_DATA_DIR, 'dangling.db'))
+  const half = make('half', true)
+  rmSync(join(half.JOB_APPLIER_ROOT, 'local'), { recursive: true })
+  symlinkSync(join(live.JOB_APPLIER_ROOT, 'local'), join(half.JOB_APPLIER_ROOT, 'local'))
+  const mixes: Record<string, NodeJS.ProcessEnv> = {
+    'the flag on live folders': live,
+    'nothing set': {},
+    'no database': { JOB_APPLIER_ROOT },
+    'the runtime database alone': { JOB_APPLIER_RUNTIME_DB },
+    'the data folder alone': { PIKKU_DATA_DIR },
+    'live files with copied data': { ...copy, JOB_APPLIER_ROOT: live.JOB_APPLIER_ROOT },
+    'copied files with live data': { ...live, JOB_APPLIER_ROOT },
+    'a live data folder': { ...copy, PIKKU_DATA_DIR: live.PIKKU_DATA_DIR },
+    'a live database file': { ...copy, PIKKU_DATABASE_FILE: live.PIKKU_DATABASE_FILE },
+    'a live runtime database': { ...copy, JOB_APPLIER_RUNTIME_DB: live.JOB_APPLIER_RUNTIME_DB },
+    'two copies': { ...copy, JOB_APPLIER_ROOT: other.JOB_APPLIER_ROOT },
+    'a link to a live database': {
+      ...copy,
+      PIKKU_DATABASE_FILE: join(PIKKU_DATA_DIR, 'linked.db'),
+    },
+    'a link to a database not made yet': {
+      ...copy,
+      PIKKU_DATABASE_FILE: join(PIKKU_DATA_DIR, 'dangling.db'),
+    },
+    'private files linked to the live ones': half,
+  }
+  for (const [name, env] of Object.entries(mixes))
+    assert.throws(() => assertWholeCopy(env), /one preview copy/, name)
+})
+
+void test(
+  'the PDF renderer starts, and any other process is still refused',
+  { timeout: 60_000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'job-applier-renderer-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    writeFileSync(join(root, previewMarker), '{}')
+    const fake =
+      "let n = 0; for await (const part of process.stdin) n += part.length; process.stdout.write('%PDF fake ' + n)"
+    const checkout = 'packages/functions/src/job-applier'
+    for (const folder of ['data', 'pdf-renderer', checkout])
+      mkdirSync(join(root, folder), { recursive: true })
+    writeFileSync(join(root, 'pdf-renderer/worker.mjs'), fake)
+    writeFileSync(join(root, checkout, 'pdf-renderer.ts'), fake)
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      ['--no-env-file', join(import.meta.dirname, 'fixtures/preview-renderer.ts')],
+      {
+        cwd: root,
+        env: {
+          HOME: root,
+          PATH: process.env.PATH,
+          JOB_APPLIER_PREVIEW: '1',
+          JOB_APPLIER_ROOT: root,
+          PIKKU_DATA_DIR: join(root, 'data'),
+          JOB_APPLIER_RENDER_BUN: process.execPath,
+        },
+      },
+    )
+    const result = JSON.parse(stdout.split('RESULT')[1]!)
+    assert.equal(result.packaged, '%PDF fake 2')
+    assert.deepEqual(result.after, [refusal, refusal])
+    assert.notEqual(result.failed, 'started')
+    assert.deepEqual(result.afterFailure, [refusal, refusal])
+    assert.equal(result.pdf, '%PDF fake 2')
+    assert.equal(result.otherScript, refusal)
+  },
+)
+
 // The files allowed to hold a way out of the Mac. A new one must be blocked and listed here.
 const known = {
   'packages/functions/src/lib/preview-guard.ts': 'the guard itself',
@@ -126,7 +258,7 @@ const known = {
   'scripts/test-packaged-pdf.mjs': 'test only',
 }
 const outbound =
-  /child_process|\bBun\.(?:spawn|spawnSync|\$|connect|udpSocket|listen|dns)|from 'bun'|(?<![-.\w])fetch\b|globalThis\.|node:(?:https?|http2|net|tls|dgram|dns|worker_threads|cluster)\b|\bWebSocket\b|\bEventSource\b|new Worker\b|\bbun:ffi\b|playwright|undici|axios|\bexeca\b|createRequire|process\.binding/
+  /child_process|\bBun\.(?:spawn|spawnSync|\$|connect|udpSocket|listen|dns|fetch|FetchSession|SQL|sql|postgres|RedisClient|redis|S3Client|s3|WebView|openInEditor|cron)|from 'bun'|\bBun\[|(?<![-.\w])fetch\b|globalThis\.|node:(?:https?|http2|net|tls|dgram|dns|worker_threads|cluster)\b|\bWebSocket\b|\bEventSource\b|new Worker\b|\bbun:ffi\b|playwright|undici|axios|\bexeca\b|createRequire|process\.binding/
 
 function sources(folder: string): string[] {
   return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {

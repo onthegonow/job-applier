@@ -2,6 +2,7 @@
 import { Database, constants } from 'bun:sqlite'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
+  constants as files,
   chmodSync,
   copyFileSync,
   existsSync,
@@ -100,8 +101,45 @@ function checkFolders(fromArg: string, toArg: string) {
   return { from, to }
 }
 
+function readHeader(file: string) {
+  const header = Buffer.alloc(28)
+  const handle = openSync(file, 'r')
+  readSync(handle, header, 0, 28, 0)
+  closeSync(handle)
+  if (header.subarray(0, 15).toString() !== 'SQLite format 3')
+    fail('The source database is not a SQLite file.')
+  return { wal: header[18] === 2, changes: header.readUInt32BE(24) }
+}
+
+/** What changes with every write, or nothing while a write is under way. */
+function restingState(file: string): string | undefined {
+  if (existsSync(file + '-journal')) return
+  const { ino, size, mtimeNs } = statSync(file, { bigint: true })
+  return [ino, size, mtimeNs, readHeader(file).changes].join(':')
+}
+
 /**
- * Open the source without creating, changing or recovering any file beside it.
+ * Outside WAL mode a reader's lock makes a live write fail. SQLite therefore never opens
+ * the live file: its bytes are cloned between two writes, and only the clone is read.
+ */
+async function cloneBetweenWrites(source: string, clone: string) {
+  const until = Date.now() + 30_000
+  do {
+    const before = restingState(source)
+    if (before) {
+      copyFileSync(source, clone, files.COPYFILE_FICLONE)
+      if (restingState(source) === before) return
+      rmSync(clone, { force: true })
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5 + Math.random() * 20))
+  } while (Date.now() < until)
+  fail(
+    'The live database kept changing or has an unfinished journal. Nothing was copied. Try again when the app is idle.',
+  )
+}
+
+/**
+ * Open a WAL source without creating, changing or recovering any file beside it.
  * A plain read-only connection still writes read marks into the -shm file, so a
  * database in use is opened with that file read-only too.
  */
@@ -110,19 +148,11 @@ function openSource(file: string): Database {
   const shm = existsSync(file + '-shm')
   if (existsSync(file + '-journal'))
     fail('The source database has an unfinished journal. Try again when the app is idle.')
-  const header = Buffer.alloc(20)
-  const handle = openSync(file, 'r')
-  readSync(handle, header, 0, 20, 0)
-  closeSync(handle)
-  if (header.subarray(0, 15).toString() !== 'SQLite format 3')
-    fail('The source database is not a SQLite file.')
   let options = 'mode=ro'
-  if (header[18] === 2) {
-    if (wal && shm) options += '&readonly_shm=1'
-    // Closed cleanly: no process has it open, and SQLite would otherwise create both files.
-    else if (!wal && !shm) options += '&immutable=1'
-    else fail('The source database is only partly open. Start the live app, then try again.')
-  }
+  if (wal && shm) options += '&readonly_shm=1'
+  // Closed cleanly: no process has it open, and SQLite would otherwise create both files.
+  else if (!wal && !shm) options += '&immutable=1'
+  else fail('The source database is only partly open. Start the live app, then try again.')
   const flags = constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI
   // bun:sqlite accepts raw SQLite flags, which its types leave out.
   return new Database(
@@ -131,7 +161,21 @@ function openSource(file: string): Database {
   )
 }
 
-function copyDatabase(source: string, target: string) {
+async function copyDatabase(source: string, target: string) {
+  if (!readHeader(source).wal) {
+    const clone = target + '.clone'
+    await cloneBetweenWrites(source, clone)
+    const db = new Database(clone)
+    try {
+      const check = db.query<{ integrity_check: string }, []>('pragma integrity_check').get()
+      if (check?.integrity_check !== 'ok') fail('The cloned database failed its integrity check.')
+      db.query('vacuum into ?').run(target)
+    } finally {
+      db.close()
+      for (const end of ['', '-journal', '-wal', '-shm']) rmSync(clone + end, { force: true })
+    }
+    return
+  }
   const idle = !existsSync(source + '-wal')
   const db = openSource(source)
   try {
@@ -285,7 +329,7 @@ export async function previewData(fromArg: string, toArg: string, databaseArg?: 
         .map((name) => [realpathSync(live[name]), copied[name]] as const),
     ])
     const file = join(data, 'pikku.db')
-    copyDatabase(realpathSync(source), file)
+    await copyDatabase(realpathSync(source), file)
     const runtime = (await loadSqliteRuntime()).open(file)
     let applied: string[]
     try {

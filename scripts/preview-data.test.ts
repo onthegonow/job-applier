@@ -65,6 +65,16 @@ async function source(t: TestContext, migrationFolder = migrations) {
   return { base, from, file, to: join(base, 'copy') }
 }
 
+// The same data as SQLite keeps it by default, with a rollback journal instead of WAL.
+function withoutWal(file: string) {
+  const db = new Database(file)
+  db.query('vacuum into ?').run(file + '.plain')
+  db.close()
+  for (const end of ['-wal', '-shm']) rmSync(file + end, { force: true })
+  renameSync(file + '.plain', file)
+  assert.equal(readFileSync(file)[18], 1)
+}
+
 // The writer is another process, as the live server is.
 async function openWriter(t: TestContext, file: string) {
   const child = spawn(
@@ -245,6 +255,74 @@ void test(
     copied.close()
   },
 )
+
+// Outside WAL mode a reader's lock makes a live write fail, and that write could be
+// the record that a message was sent.
+void test(
+  'never makes a live write fail when the database is not in WAL mode',
+  { timeout: 90_000 },
+  async (t) => {
+    const { from, file, to } = await source(t)
+    withoutWal(file)
+    const db = new Database(file)
+    db.exec(`
+      create table first_half(n integer); insert into first_half values(0);
+      create table ballast(data blob);
+      with recursive c(i) as (select 1 union all select i+1 from c where i<400)
+        insert into ballast select randomblob(100000) from c;
+      create table second_half(n integer); insert into second_half values(0)`)
+    db.close()
+    const writer = spawn(
+      process.execPath,
+      [
+        '-e',
+        `const {Database}=require('bun:sqlite');const db=new Database(${JSON.stringify(file)});
+         db.exec('pragma busy_timeout=0');let done=0,failed=0;
+         setInterval(()=>{try{db.exec('begin immediate;update first_half set n=n+1;update second_half set n=n+1;commit');done++}
+           catch{failed++;try{db.exec('rollback')}catch{}}
+           if(done===1)console.log('ready')},3);
+         process.on('SIGTERM',()=>{console.log(JSON.stringify({done,failed}));process.exit(0)})`,
+      ],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    )
+    t.after(() => writer.kill('SIGKILL'))
+    let output = ''
+    writer.stdout.on('data', (chunk) => (output += chunk))
+    await new Promise((resolve) => writer.stdout.once('data', resolve))
+    const child = spawn(process.execPath, ['--no-env-file', script, '--from', from, '--to', to], {
+      env: { HOME: process.env.HOME, PATH: process.env.PATH },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    })
+    let errors = ''
+    child.stderr.on('data', (chunk) => (errors += chunk))
+    const status = await new Promise((resolve) => child.once('close', resolve))
+    writer.kill('SIGTERM')
+    await new Promise((resolve) => writer.once('close', resolve))
+    const { done, failed } = JSON.parse(output.split('ready\n').at(-1)!)
+    assert.equal(failed, 0, `${failed} of ${done + failed} live writes failed`)
+    assert.ok(done > 20, String(done))
+    assert.equal(status, 0, errors)
+    const copied = new Database(join(to, 'data/pikku.db'), { readonly: true })
+    assert.deepEqual(copied.query('pragma integrity_check').all(), [{ integrity_check: 'ok' }])
+    const value = (table: string) =>
+      copied.query<{ n: number }, []>(`select n from ${table}`).get()!.n
+    assert.ok(value('first_half') > 0)
+    assert.equal(value('first_half'), value('second_half'))
+    copied.close()
+    assert.deepEqual(readdirSync(join(to, 'data')).toSorted(), [previewMarker, 'pikku.db'])
+  },
+)
+
+void test('gives up clearly when the live database never rests', { timeout: 60_000 }, async (t) => {
+  const { base, from, file, to } = await source(t)
+  withoutWal(file)
+  writeFileSync(file + '-journal', 'unfinished')
+  const before = snapshot(base)
+  const result = copy('--from', from, '--to', to)
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /kept changing|unfinished journal/)
+  assert.deepEqual(snapshot(base), before)
+})
 
 void test('replaces only a copy it made', { timeout: 60_000 }, async (t) => {
   const { from, to } = await source(t)
