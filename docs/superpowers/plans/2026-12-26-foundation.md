@@ -12,6 +12,12 @@
 
 ## Global Constraints
 
+- **Pikku native, no hand-rolled substitutes (Ben, 2026-12-26).** Read the matching skill in `node_modules/@pikku/skills/skills/` before writing code (`pikku-workflow`, `pikku-content`, `pikku-build`, `pikku-services`, `pikku-kysely`; `pikku-incidents` when debugging) and check calls with `pikku doc`. Reviewers use `pikku-review` and give each changed function its verdict.
+  - Pikku's workflow run owns the state, retries and crash recovery of multi-step work. Don't add a status table, lease, retry loop or recovery schedule that repeats them. A domain table may hold what the person sees or a unique key that stops an effect happening twice.
+  - Waiting for anything outside is `workflow.waitFor` or `workflow.sleep`, never a step held open, a timer or a check-and-sleep loop. Waiting for the person is `workflow.approval`.
+  - Steps can run twice after a crash, so an effect uses a stable key built from the workflow's own data. An outside effect that can't be checked stays at `retries: 0` and ends as uncertain.
+  - A schedule only starts a workflow.
+  - Files the app stores go through Pikku's `content` service in a declared bucket, with the key saved on the row. Files the person owns in their own folders stay ordinary files, reached through one injected service.
 - App name: `Job Applier`. Bundle identifier: `tech.benpollack.job-applier`. Signing team: `XWW34782F3`.
 - Work on `feat/apply-app` in this worktree. Never build, migrate or run a server in the main checkout: your live tracker runs there on port 7104.
 - Every test and packaged run sets `JOB_APPLIER_ROOT` and `PIKKU_DATA_DIR` to fresh temporary folders. Never the real `local/` or `outputs/`.
