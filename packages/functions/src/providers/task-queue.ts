@@ -1,0 +1,384 @@
+import { randomUUID } from 'node:crypto'
+import type { Kysely, Updateable } from 'kysely'
+import { z } from 'zod'
+import type { DB } from '#job-db/schema.gen.js'
+import { digest } from '../job-applier/storage.js'
+import type { ErrorCode } from './contract.js'
+import { parseAnswer } from './parse-answer.js'
+
+type Code = z.infer<typeof ErrorCode>
+
+/** `interrupted` puts the task back. Any other reason ends it. */
+export const ReleaseReason = z.enum([
+  'interrupted',
+  'needs_user',
+  'quota',
+  'signed_out',
+  'unavailable',
+])
+
+export const SubmitOutcome = z.object({
+  result: z.enum(['accepted', 'repair', 'failed', 'refused', 'incomplete']),
+  message: z.string(),
+})
+
+export type Offer = {
+  taskId: string
+  kind: string
+  prompt: string
+  /** JSON Schema of the answer. */
+  schema: object
+  deadlineMs: number
+}
+
+const maxClaims = 3
+// Under the 50,000 characters above which the desktop app moves a tool result to a file,
+// which a worker cannot open. Measured as JSON, because that is how a part travels.
+const maxPart = 40_000
+// A waiting caller reports the timeout first. The claim lapses after this only when there is
+// no caller, for example while the app restarts.
+const graceMs = 60_000
+const announceAgainMs = 30 * 60_000
+
+const tasks = 'jobApplierAssistantTasks'
+const noText = { prompt: null, answerSchema: null, answer: null, claimHash: null }
+const newTask = {
+  answer: null,
+  claims: 0,
+  rejected: 0,
+  partsRead: 0,
+  claimHash: null,
+  claimSession: null,
+  claimMs: null,
+  announcedMs: null,
+  errorCode: null,
+  errorMessage: null,
+}
+
+let version = 0
+const waiters = new Set<() => void>()
+function changed() {
+  version += 1
+  for (const wake of waiters) wake()
+}
+
+/** Grows with every change this process makes to the queue. */
+export const queueVersion = () => version
+
+/** Resolves on the next change after `since`, when `ms` pass, or on abort. */
+export function queueChange(since: number, ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      waiters.delete(done)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    // pikku-allow-timer: Bound one awaited wait for a queue change. `done` clears it.
+    const timer = setTimeout(done, ms)
+    waiters.add(done)
+    signal?.addEventListener('abort', done, { once: true })
+    if (version !== since || signal?.aborted) done()
+  })
+}
+
+/** The caller checks its own schema too, so a rule JSON Schema cannot carry is not lost. */
+function answerSchema(stored: string): z.ZodType {
+  try {
+    return z.fromJSONSchema(JSON.parse(stored))
+  } catch {
+    return z.unknown()
+  }
+}
+
+/** Splits a prompt without changing it: the parts joined are the prompt. */
+export function promptParts(prompt: string): string[] {
+  const parts: string[] = []
+  let start = 0
+  do {
+    let end = Math.min(prompt.length, start + maxPart)
+    while (JSON.stringify(prompt.slice(start, end)).length > maxPart)
+      end = start + Math.floor((end - start) / 2)
+    // Keep a surrogate pair together.
+    if (end < prompt.length && /[\ud800-\udbff]/.test(prompt[end - 1])) end -= 1
+    parts.push(prompt.slice(start, end))
+    start = end
+  } while (start < prompt.length)
+  return parts
+}
+
+export type TaskQueue = ReturnType<typeof taskQueue>
+
+/** Tasks a desktop assistant collects. Every change is one conditional statement. */
+export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
+  /** Ends claims whose worker has gone. */
+  async function expire() {
+    const lapsed = await db
+      .selectFrom(tasks)
+      .select(['taskId', 'claims', 'claimHash'])
+      .where('state', '=', 'claimed')
+      .where((e) => e(e('claimMs', '+', e.ref('deadlineMs')), '<', now() - graceMs))
+      .execute()
+    for (const { taskId, claims, claimHash } of lapsed) {
+      if (!claimHash) continue
+      if (claims < maxClaims) await putBack(taskId, claimHash)
+      else await fail(taskId, claimHash, 'interrupted')
+    }
+  }
+
+  /** Changes a claimed task, unless that claim is already over. */
+  async function update(taskId: string, claimHash: string, values: Updateable<DB[typeof tasks]>) {
+    const row = await db
+      .updateTable(tasks)
+      .set({ ...values, updatedMs: now() })
+      .where('taskId', '=', taskId)
+      .where('state', '=', 'claimed')
+      .where('claimHash', '=', claimHash)
+      .returning('taskId')
+      .executeTakeFirst()
+    if (row) changed()
+    return Boolean(row)
+  }
+
+  const putBack = (taskId: string, claimHash: string) =>
+    update(taskId, claimHash, { state: 'waiting', claimHash: null, announcedMs: null })
+
+  const fail = (taskId: string, claimHash: string, errorCode: Code, errorMessage?: string) =>
+    update(taskId, claimHash, { ...noText, state: 'failed', errorCode, errorMessage })
+
+  async function waiting() {
+    await expire()
+    return db
+      .selectFrom(tasks)
+      .select(['taskId', 'kind'])
+      .where('state', '=', 'waiting')
+      .orderBy('createdMs')
+      .execute()
+  }
+
+  return {
+    fail,
+    waiting,
+
+    /** Stores a task, or attaches to it while it is open or its answer is untaken. */
+    async offer({ taskId, kind, prompt, schema, deadlineMs }: Offer) {
+      await expire()
+      const at = now()
+      const fresh = {
+        ...newTask,
+        kind,
+        prompt,
+        answerSchema: JSON.stringify(schema),
+        deadlineMs,
+        state: 'waiting' as const,
+        createdMs: at,
+        updatedMs: at,
+      }
+      await db
+        .insertInto(tasks)
+        .values({ taskId, ...fresh })
+        .onConflict((c) =>
+          c
+            .column('taskId')
+            .doUpdateSet(fresh)
+            .where((e) =>
+              e.or([
+                e('jobApplierAssistantTasks.state', 'in', ['failed', 'cancelled']),
+                e.and([
+                  e('jobApplierAssistantTasks.state', '=', 'answered'),
+                  e('jobApplierAssistantTasks.answer', 'is', null),
+                ]),
+              ]),
+            ),
+        )
+        .execute()
+      changed()
+    },
+
+    async claim(taskId: string, sessionId: string) {
+      await expire()
+      const claimToken = randomUUID()
+      const at = now()
+      const row = await db
+        .updateTable(tasks)
+        .set((e) => ({
+          state: 'claimed',
+          claims: e('claims', '+', 1),
+          claimHash: digest(claimToken),
+          claimSession: sessionId,
+          claimMs: at,
+          partsRead: 1,
+          updatedMs: at,
+        }))
+        .where('taskId', '=', taskId)
+        .where('state', '=', 'waiting')
+        .returning(['prompt', 'answerSchema', 'deadlineMs'])
+        .executeTakeFirst()
+      if (!row?.prompt || !row.answerSchema) return null
+      changed()
+      const parts = promptParts(row.prompt)
+      return {
+        claimToken,
+        part: 1,
+        parts: parts.length,
+        prompt: parts[0],
+        schema: JSON.parse(row.answerSchema) as Record<string, unknown>,
+        deadlineMs: row.deadlineMs,
+      }
+    },
+
+    /** A later part of a claimed prompt. Parts are read in order; null when that is broken. */
+    async readPart(taskId: string, claimToken: string, part: number) {
+      const claimHash = digest(claimToken)
+      await expire()
+      const row = await db
+        .selectFrom(tasks)
+        .select(['prompt', 'partsRead'])
+        .where('taskId', '=', taskId)
+        .where('state', '=', 'claimed')
+        .where('claimHash', '=', claimHash)
+        .executeTakeFirst()
+      if (!row?.prompt || part > row.partsRead + 1) return null
+      const parts = promptParts(row.prompt)
+      if (part < 1 || part > parts.length) return null
+      const partsRead = Math.max(part, row.partsRead)
+      if (!(await update(taskId, claimHash, { partsRead }))) return null
+      return { part, parts: parts.length, prompt: parts[part - 1] }
+    },
+
+    async submit(
+      taskId: string,
+      claimToken: string,
+      answer: string,
+    ): Promise<z.infer<typeof SubmitOutcome>> {
+      const claimHash = digest(claimToken)
+      await expire()
+      const refused = {
+        result: 'refused' as const,
+        message: 'This claim is over. Stop working on this task.',
+      }
+      const row = await db
+        .selectFrom(tasks)
+        .select(['prompt', 'answerSchema', 'rejected', 'partsRead'])
+        .where('taskId', '=', taskId)
+        .where('state', '=', 'claimed')
+        .where('claimHash', '=', claimHash)
+        .executeTakeFirst()
+      if (!row?.prompt || !row.answerSchema) return refused
+      const { length } = promptParts(row.prompt)
+      if (row.partsRead < length)
+        return {
+          result: 'incomplete',
+          message: `Only ${row.partsRead} of ${length} parts were read. Read the rest first.`,
+        }
+      const parsed = parseAnswer(answer, answerSchema(row.answerSchema))
+      if (parsed.ok) {
+        const accepted = await update(taskId, claimHash, { ...noText, state: 'answered', answer })
+        return accepted ? { result: 'accepted', message: 'Accepted. The task is done.' } : refused
+      }
+      if (row.rejected) {
+        const ended = await fail(taskId, claimHash, 'invalid_output', parsed.message)
+        return ended ? { result: 'failed', message: parsed.message } : refused
+      }
+      const kept = await update(taskId, claimHash, { rejected: 1 })
+      return kept ? { result: 'repair', message: parsed.message } : refused
+    },
+
+    /** Ends a claim early. False when the claim was already over. */
+    async release(taskId: string, claimToken: string, reason: z.infer<typeof ReleaseReason>) {
+      const claimHash = digest(claimToken)
+      await expire()
+      const row = await db
+        .selectFrom(tasks)
+        .select('claims')
+        .where('taskId', '=', taskId)
+        .where('claimHash', '=', claimHash)
+        .executeTakeFirst()
+      return reason === 'interrupted' && row && row.claims < maxClaims
+        ? putBack(taskId, claimHash)
+        : fail(taskId, claimHash, reason)
+    },
+
+    /**
+     * How many tasks wait, or 0 when all of them were already announced. Otherwise a thread
+     * that cannot start a worker would be woken again after every turn.
+     */
+    async announce(repeat: boolean) {
+      const { length } = await waiting()
+      if (!length) return 0
+      const at = now()
+      const news = await db
+        .updateTable(tasks)
+        .set({ announcedMs: at })
+        .where('state', '=', 'waiting')
+        .$if(!repeat, (q) =>
+          q.where((e) =>
+            e.or([e('announcedMs', 'is', null), e('announcedMs', '<', at - announceAgainMs)]),
+          ),
+        )
+        .returning('taskId')
+        .execute()
+      return news.length ? length : 0
+    },
+
+    read(taskId: string) {
+      return db
+        .selectFrom(tasks)
+        .select(['state', 'claimHash', 'claimMs', 'deadlineMs', 'errorCode', 'errorMessage'])
+        .where('taskId', '=', taskId)
+        .executeTakeFirst()
+    },
+
+    /** Hands the answer to the caller once and deletes it. */
+    take(taskId: string) {
+      return db.transaction().execute(async (tx) => {
+        const row = await tx
+          .selectFrom(tasks)
+          .select('answer')
+          .where('taskId', '=', taskId)
+          .where('state', '=', 'answered')
+          .executeTakeFirst()
+        if (!row?.answer) return null
+        await tx.updateTable(tasks).set(noText).where('taskId', '=', taskId).execute()
+        return row.answer
+      })
+    },
+
+    async cancel(taskId: string) {
+      await db
+        .updateTable(tasks)
+        .set({ ...noText, state: 'cancelled', updatedMs: now() })
+        .where('taskId', '=', taskId)
+        .where('state', 'in', ['waiting', 'claimed', 'answered'])
+        .execute()
+      changed()
+    },
+
+    async seen(caller: 'plugin' | 'thread') {
+      const seenMs = now()
+      await db
+        .insertInto('jobApplierAssistantSeen')
+        .values({ caller, seenMs })
+        .onConflict((c) => c.column('caller').doUpdateSet({ seenMs }))
+        .execute()
+    },
+
+    async lastSeen() {
+      const rows = await db.selectFrom('jobApplierAssistantSeen').selectAll().execute()
+      const at = (caller: string) => rows.find((row) => row.caller === caller)?.seenMs ?? null
+      return { plugin: at('plugin'), thread: at('thread') }
+    },
+
+    /** True when the latest evidence is an accepted answer, not a sign-out. */
+    async signInConfirmed() {
+      const latest = await db
+        .selectFrom(tasks)
+        .select('state')
+        .where((e) => e.or([e('state', '=', 'answered'), e('errorCode', '=', 'signed_out')]))
+        .orderBy('updatedMs', 'desc')
+        .limit(1)
+        .executeTakeFirst()
+      return latest?.state === 'answered'
+    },
+  }
+}
