@@ -14,7 +14,7 @@ export function useAssistants(watch = false) {
     queryFn: readAssistants,
     staleTime: 30_000,
     refetchInterval: ({ state }) =>
-      watch || state.data?.assistants.some((each) => each.state === 'checking') ? 3000 : false,
+      watch || state.data?.assistants.some((each) => each.state === 'checking') ? 3000 : 30_000,
     retry: 1,
   })
 }

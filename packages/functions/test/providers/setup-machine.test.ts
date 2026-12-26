@@ -125,9 +125,13 @@ export function mac(t: TestContext, installed: Installed) {
   }
 }
 
-/** The compiled workflows with their real functions, on an empty tracker. */
-export async function app(t: TestContext) {
+/**
+ * The compiled workflows with their real functions, on an empty tracker. Claude's plugin has
+ * connected, unless `plugin` says otherwise.
+ */
+export async function app(t: TestContext, { plugin = true } = {}) {
   const db = await database()
+  if (plugin) await taskQueue(db).seen('plugin')
   t.after(() => db.destroy())
   const workflows = new InMemoryWorkflowService()
   // Waits keep their place in the workflow but not their length.

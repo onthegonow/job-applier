@@ -42,8 +42,9 @@ contractCases('claude', async (reply) => {
   const client = mcpClient(server.root)
   open.push(() => server.close(), client.close)
   await client.ready
+  await server.queue.seen('plugin')
   standIn(client, reply).catch(() => {})
-  return claudeDesktopProvider({ kysely: server.db })
+  return claudeDesktopProvider({ kysely: server.db, app: server.root })
 })
 
 const request = (changes: Partial<TaskRequest<{ ok: boolean }>> = {}) => ({
@@ -58,7 +59,7 @@ const request = (changes: Partial<TaskRequest<{ ok: boolean }>> = {}) => ({
   ...changes,
 })
 
-async function setup(t: TestContext) {
+async function setup(t: TestContext, { plugin = true } = {}) {
   await closeAll()
   const server = await assistantServer()
   const client = mcpClient(server.root)
@@ -67,7 +68,9 @@ async function setup(t: TestContext) {
     await server.close()
   })
   await client.ready
-  return { ...server, client, provider: claudeDesktopProvider({ kysely: server.db }) }
+  if (plugin) await server.queue.seen('plugin')
+  const provider = claudeDesktopProvider({ kysely: server.db, app: server.root })
+  return { ...server, client, provider }
 }
 
 void test('an unclaimed task outlives its deadline, which counts from the claim', async (t) => {
@@ -214,6 +217,19 @@ void test('the routes refuse a caller without the token and any preview copy', a
   assert.equal(!result.ok && result.error.code, 'unavailable')
 })
 
+void test('each start looks for the plugin, and names it when it is missing', async (t) => {
+  const { provider, queue } = await setup(t, { plugin: false })
+  await provider.start(request())
+  const state = await provider.check('synthetic-task')
+  assert.ok(state.state === 'failed' && state.error.code === 'unavailable')
+  assert.match(state.error.message, /plugin is missing/)
+  assert.deepEqual(await queue.waiting(), [])
+  // The same task works as soon as the plugin is there.
+  await queue.seen('plugin')
+  await provider.start(request())
+  assert.deepEqual(await provider.check('synthetic-task'), { state: 'waiting' })
+})
+
 void test('other capabilities are unavailable and store no text', async (t) => {
   const { provider, db } = await setup(t)
   const result = await complete(provider, request({ capability: 'connector.calendar.write' }))
@@ -227,7 +243,7 @@ void test(
   'status says what it can see, and sign-in only after an answer',
   { skip: process.platform !== 'darwin' },
   async (t) => {
-    const { root, db, client, queue } = await setup(t)
+    const { root, db, client, queue } = await setup(t, { plugin: false })
     const signal = new AbortController().signal
     const missing = await claudeDesktopProvider({
       kysely: db,

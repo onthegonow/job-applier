@@ -47,8 +47,7 @@ async function readiness(services: Services, app: AssistantApp): Promise<Trouble
   if (run && !['completed', 'failed', 'cancelled'].includes(run.status))
     return { state: 'checking', problem: null, resumeAt: null }
   if (run?.status === 'completed') {
-    // A thread that is busy with other work is still a thread that has answered.
-    if (blocker && blocker !== 'not_listening') return problem(blocker)
+    if (blocker) return problem(blocker)
     const { errorCode = null, resumeMs = null } = (await queue.standing(app.id)) ?? {}
     const { data } = AssistantProblem.safeParse(errorCode)
     return data ? problem(data, resumeMs) : { ...unchecked, state: 'ready' }

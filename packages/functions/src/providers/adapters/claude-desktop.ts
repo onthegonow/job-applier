@@ -23,7 +23,8 @@ const { id } = claudeApp
 // Only what this provider can see without a task.
 const problems: Partial<Record<z.infer<typeof Blocker>, string>> = {
   not_installed: 'The Claude app is not installed.',
-  no_plugin: 'The Job Applier plugin has not connected from Claude yet.',
+  no_plugin:
+    'The Job Applier plugin is missing from Claude. Install or turn it on, then open a new thread.',
   no_thread: 'Choose the main Claude thread for Job Applier.',
   not_listening:
     'The main Claude thread is busy or not listening. Send it a message to start it again.',
@@ -99,8 +100,9 @@ export function claudeDesktopProvider({
     const { plugin, thread } = await queue.lastSeen()
     if (plugin === null) return 'no_plugin'
     if (!chosenThread(claudeApp.wokenBy)) return 'no_thread'
-    if (thread === null || Date.now() - thread > listeningMs) return 'not_listening'
-    return null
+    const silent = thread === null || Date.now() - thread > listeningMs
+    // A thread that was woken stops waiting until its workers are done.
+    return silent && !(await queue.working(id)) ? 'not_listening' : null
   }
 
   return {
@@ -131,7 +133,11 @@ export function claudeDesktopProvider({
       }
     },
 
-    /** Stores the task for the desktop app to claim. */
+    /**
+     * Stores the task for the desktop app to claim. Every flow starts its work here, so this is
+     * also where a missing app or plugin is found each time. Without a thread that listens the
+     * task still waits, and setup says why.
+     */
     async start(request) {
       const { taskId, capability, schema, deadlineMs, steps } = request
       const task = { taskId, provider: id, kind: capability, deadlineMs }
@@ -141,12 +147,17 @@ export function claudeDesktopProvider({
           : request.signal.aborted
             ? 'cancelled'
             : null
-      if (refused) {
-        // The record of work that a worker already had must stay.
+      const missing = refused ? null : await blocker()
+      const gone = missing === 'not_installed' || missing === 'no_plugin'
+      if (refused || gone) {
         const had = await queue.read(taskId)
+        // The record of work that a worker already had must stay.
         if (had?.singleClaim && had.claims) return
-        const error = { code: refused, message: messages[refused], effects: 'none' } as const
-        await queue.store(task, Date.now(), { error })
+        // Work that was handed out before, or its answer, is still good.
+        if (gone && (had?.state === 'waiting' || had?.state === 'claimed' || had?.answer)) return
+        const code = refused ?? 'unavailable'
+        const message = (gone && problems[missing]) || messages[code]
+        await queue.store(task, Date.now(), { error: { code, message, effects: 'none' } })
         return
       }
       assistantAccess()

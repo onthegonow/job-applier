@@ -552,6 +552,19 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       return { plugin: at('plugin'), thread: at('thread') }
     },
 
+    /** True while a worker has one of this provider's tasks. */
+    async working(provider: string) {
+      await expire()
+      const claimed = await db
+        .selectFrom(tasks)
+        .select('taskId')
+        .where('provider', '=', provider)
+        .where('state', '=', 'claimed')
+        .limit(1)
+        .executeTakeFirst()
+      return !!claimed
+    },
+
     /** True when the latest evidence is an accepted answer, not a sign-out. */
     async signInConfirmed(provider: string) {
       const latest = await db

@@ -4,6 +4,7 @@ import { PreviewBanner } from './PreviewBanner'
 import { useState } from 'react'
 import { ActivityTray } from './ActivityTray'
 import { AppUpdates } from './AppUpdates'
+import { AssistantBanner } from './AssistantNotice'
 import { Logo } from './Logo'
 import { ProviderSetup } from './ProviderSetup'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
@@ -31,6 +32,7 @@ export function AppShell() {
       <CompanyProvider>
         <div className="flex h-dvh flex-col bg-muted/40">
           <PreviewBanner />
+          <AssistantBanner />
           <header className="relative shrink-0 border-b bg-background">
             <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
               <Logo className="h-5 2xl:hidden" />

@@ -25,14 +25,22 @@ const logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: qu
 
 function folder(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'job-applier-workflow-'))
-  const before = { root: process.env.JOB_APPLIER_ROOT, url: process.env.FRONTEND_URL }
+  const before = {
+    root: process.env.JOB_APPLIER_ROOT,
+    url: process.env.FRONTEND_URL,
+    claude: process.env.JOB_APPLIER_CLAUDE_APP,
+  }
   process.env.JOB_APPLIER_ROOT = root
+  // Any folder stands in for the installed app.
+  process.env.JOB_APPLIER_CLAUDE_APP = root
   process.env.FRONTEND_URL = 'http://127.0.0.1:4999'
   t.after(() => {
     if (before.root === undefined) delete process.env.JOB_APPLIER_ROOT
     else process.env.JOB_APPLIER_ROOT = before.root
     if (before.url === undefined) delete process.env.FRONTEND_URL
     else process.env.FRONTEND_URL = before.url
+    if (before.claude === undefined) delete process.env.JOB_APPLIER_CLAUDE_APP
+    else process.env.JOB_APPLIER_CLAUDE_APP = before.claude
     rmSync(root, { recursive: true, force: true })
   })
   return root
@@ -43,6 +51,7 @@ async function inProcess(t: TestContext) {
   folder(t)
   const db = await database()
   t.after(() => db.destroy())
+  await taskQueue(db).seen('plugin')
   const workflows = new InMemoryWorkflowService()
   await pikkuServices(async () => ({}))(
     {} as never,
@@ -184,8 +193,9 @@ void test('a task is withdrawn when its run was cancelled, failed or deleted', a
 })
 
 void test('a run survives a killed app while it waits, and offers its task once', async (t) => {
-  const app = await localApp(t)
+  const app = await localApp(t, { env: { JOB_APPLIER_CLAUDE_APP: tmpdir() } })
   await app.start('30s')
+  await taskQueue(app.db).seen('plugin')
   const { runId } = await app.rpc().startWorkflow('checkText', { provider: 'claude' })
   const steps = app.db.selectFrom('workflowStep').where('workflowRunId', '=', runId)
   await until('the wait', () =>

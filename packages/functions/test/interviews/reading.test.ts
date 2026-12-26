@@ -129,6 +129,7 @@ void test('an app killed while saving finishes the reading once', async (t) => {
     else process.env.JOB_APPLIER_CLAUDE_APP = before
   })
   await host.start()
+  await taskQueue(host.db).seen('plugin')
   chooseAssistant('claude')
   const { id } = await host.post('/interviews/import-text', pasted)
   const died = host.dieAt('saveInterviewReading', 'after')

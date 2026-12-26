@@ -7,7 +7,7 @@ const of = <T extends { id: string }>(assistants: T[], id: string) =>
 
 void test('neither installed: says what to install and starts nothing', async (t) => {
   const { started, settings } = mac(t, {})
-  const { setup } = await app(t)
+  const { setup } = await app(t, { plugin: false })
   const view = await setup({ check: 'all' })
   assert.deepEqual([view.next, view.about, view.chosen], ['install', null, null])
   assert.ok(
@@ -19,7 +19,7 @@ void test('neither installed: says what to install and starts nothing', async (t
 
 void test('only ChatGPT: it is checked, then picked, then the thread question', async (t) => {
   const { started, settings, prompts, bind } = mac(t, { chatGpt: true })
-  const { setup, settled } = await app(t)
+  const { setup, settled } = await app(t, { plugin: false })
   assert.deepEqual([(await setup()).next, started()], ['check', []])
   await setup({ check: 'codex' })
   await settled()
@@ -40,7 +40,7 @@ void test('only ChatGPT: it is checked, then picked, then the thread question', 
 
 void test('only Claude: no other program ever starts, and it needs a thread first', async (t) => {
   const { started, bind, settings } = mac(t, { claude: true })
-  const { setup, settled, queue } = await app(t)
+  const { setup, settled, queue } = await app(t, { plugin: false })
   let view = await setup()
   assert.deepEqual([view.next, of(view.assistants, 'claude').problem], ['fix', 'no_plugin'])
   await assert.rejects(setup({ check: 'codex' }), /not installed/)
@@ -76,7 +76,7 @@ void test('only Claude: no other program ever starts, and it needs a thread firs
 
 void test('both: asks, whatever state they are in, and keeps the answer', async (t) => {
   const { started, bind } = mac(t, { chatGpt: true, claude: true })
-  const { setup, settled } = await app(t)
+  const { setup, settled } = await app(t, { plugin: false })
   assert.deepEqual([(await setup()).next, started()], ['choose', []])
   await setup({ check: 'all' })
   await settled()
@@ -102,7 +102,7 @@ for (const { name, plan, problem, turns = 0 } of [
   void test(`${name} has its own problem, picks nothing and can be checked again`, async (t) => {
     const computer = mac(t, { chatGpt: true })
     computer.plan(plan)
-    const { setup, settled } = await app(t)
+    const { setup, settled } = await app(t, { plugin: false })
     await setup({ check: 'codex' })
     await settled()
     let view = await setup()
@@ -120,7 +120,7 @@ void test('out of quota shows when it resets, and stops counting after that', as
   const { plan } = mac(t, { chatGpt: true })
   const resetsAt = Math.floor(Date.now() / 1000) + 3600
   plan({ error: { message: 'x', codexErrorInfo: 'usageLimitExceeded' }, resetsAt })
-  const { setup, settled } = await app(t)
+  const { setup, settled } = await app(t, { plugin: false })
   await setup({ check: 'codex' })
   await settled()
   const view = of((await setup()).assistants, 'codex')
@@ -129,7 +129,7 @@ void test('out of quota shows when it resets, and stops counting after that', as
 
 void test('work that finds the assistant signed out shows in setup', async (t) => {
   mac(t, { chatGpt: true })
-  const { setup, settled, queue } = await app(t)
+  const { setup, settled, queue } = await app(t, { plugin: false })
   await setup({ check: 'codex' })
   await settled()
   const task = { taskId: 'later', provider: 'codex', kind: 'text', deadlineMs: 1 }
@@ -142,7 +142,7 @@ void test('work that finds the assistant signed out shows in setup', async (t) =
 
 void test('an app removed after setup is named, and the other is not used', async (t) => {
   const { install, started } = mac(t, { chatGpt: true, claude: true })
-  const { setup } = await app(t)
+  const { setup } = await app(t, { plugin: false })
   await setup({ choose: 'claude' })
   install({ claude: false })
   const view = await setup()
@@ -154,7 +154,7 @@ void test('an app removed after setup is named, and the other is not used', asyn
 
 void test('without a main thread, the question is not asked twice', async (t) => {
   const { settings } = mac(t, { chatGpt: true })
-  const { setup, settled } = await app(t)
+  const { setup, settled } = await app(t, { plugin: false })
   await setup({ check: 'codex' })
   await settled()
   const view = await setup().then(() => setup({ withoutThread: 'codex' }))
@@ -164,7 +164,7 @@ void test('without a main thread, the question is not asked twice', async (t) =>
 
 void test('two checks at once are one check', async (t) => {
   const { prompts } = mac(t, { chatGpt: true })
-  const { setup, settled } = await app(t)
+  const { setup, settled } = await app(t, { plugin: false })
   await Promise.all([setup({ check: 'codex' }), setup({ check: 'codex' })])
   await settled()
   assert.equal(prompts().length, 1)
@@ -172,7 +172,7 @@ void test('two checks at once are one check', async (t) => {
 
 void test('setup names what the last browser and mail tasks lacked, and starts nothing', async (t) => {
   const { started } = mac(t, { claude: true })
-  const { setup, queue } = await app(t)
+  const { setup, queue } = await app(t, { plugin: false })
   const missing = async () => of((await setup()).assistants, 'claude').missing
   assert.deepEqual(await missing(), { browser: false, mail: false })
   const task = { provider: 'claude', prompt: 'x', schema: {}, deadlineMs: 60_000 }

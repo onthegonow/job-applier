@@ -7,7 +7,7 @@ const thread = '00000000-0000-4000-8000-0000000000bb'
 
 async function terminal(t: Parameters<typeof mac>[0], installed: Parameters<typeof mac>[1]) {
   const computer = mac(t, installed)
-  const running = await app(t)
+  const running = await app(t, { plugin: false })
   const bound: string[][] = []
   const run = async (
     input: Parameters<typeof setUpFromTerminal>[0] = {},
