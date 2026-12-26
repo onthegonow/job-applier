@@ -12,7 +12,7 @@
     "outDir": "dist",
     "rootDir": ".",
     "paths": {
-      "#job-db/*.js": ["./.pikku/db/*.ts"],
+      "#job-db/*.js": ["./packages/functions/.pikku/db/*.ts"],
       "#pikku/*.js": ["./packages/functions/.pikku/*.ts"],
       "#pikku/*": ["./packages/functions/.pikku/*/index.ts"]
     },
