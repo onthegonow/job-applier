@@ -14,6 +14,7 @@ import {
   attribute,
   commitMail,
   runInboxWorker,
+  expireInboxWorker,
   feed,
   collectOutcomes,
   publishReplies,
@@ -51,6 +52,7 @@ export const pollInbox = pikkuVoidFunc({
   func: async ({ kysely }, _, { rpc }) => {
     const { mailbox, enabled, scanIntervalHours } = settings()
     if (!mailbox || !enabled) return
+    await expireInboxWorker(kysely, mailbox)
     const state = await kysely
       .selectFrom('jobApplierInbox')
       .selectAll()

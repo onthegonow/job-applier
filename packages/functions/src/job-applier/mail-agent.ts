@@ -135,7 +135,10 @@ async function readMailbox(window: Window) {
 
 export async function scanMail(window: Window) {
   const expires = Date.now() + 360000
-  const rows = await readMailbox(window)
+  const rows = await readMailbox(window).catch((error: unknown) => {
+    if (error instanceof Error && ['mailbox', 'timeout'].includes(error.message)) throw error
+    throw Error('connector')
+  })
   const events: z.infer<typeof MailEvent>[] = []
   for (let i = 0; i < rows.length; i += 40) {
     const batch = rows.slice(i, i + 40)
