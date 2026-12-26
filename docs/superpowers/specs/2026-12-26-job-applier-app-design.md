@@ -159,7 +159,7 @@ Each task has exactly one retry owner, and the attempt count is stored.
 
 - **D1 [you]** Every meeting and email is attributed to an opportunity and its role.
   - **Email:** Job Applier wakes on a schedule and scans new inbox mail and recently sent mail. The first scan looks back 60 days; later scans pick up only what is new.
-  - Every message in range is considered, not only keyword matches. Sender, subject and snippet decide whether it looks job-related, and the full body is read only for those that do.
+  - Every message in range is considered, not only keyword matches. **Changed by Ben, 26 December:** recruiters often write from a platform or a separate address, so sender and subject cannot decide what a message is about. They only remove obvious bulk mail such as newsletters and receipts; every other message is read in full to see whether an opportunity is moving forward.
   - Hidden and closed opportunities still match. Today's scan skips them, skips sent mail, and reads only snippets.
   - **Calendar:** covered by D16.
 - **D2 [proposed]** New records: opportunity, contact, interview round, meeting, transcript, extraction. An opportunity has its own ID, and the LinkedIn ID becomes optional. This is a migration, not just new tables: today's code rejects any job ID that is not a number and builds folder paths from it.
