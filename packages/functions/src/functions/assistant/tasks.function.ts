@@ -1,7 +1,7 @@
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { isPaused } from '../../job-applier/pause.js'
-import { kindsFor } from '../../providers/adapters/claude-desktop.js'
+import { kindsFor } from '../../providers/worker-kinds.js'
 import { Blocked } from '../../providers/contract.js'
 import { answerStep, StepHandlerName } from '../../providers/task-steps.js'
 import { taskQueue } from '../../providers/task-queue.js'

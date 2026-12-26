@@ -115,7 +115,9 @@ void test('the answer waits in the database, never in a claimable task', async (
 })
 
 void test('other capabilities are unavailable and start no turn', async () => {
-  const error = await failed(async () => assert.fail('no turn'), { capability: 'browser.act' })
+  const error = await failed(async () => assert.fail('no turn'), {
+    capability: 'connector.calendar.write',
+  })
   assert.deepEqual([error.code, error.effects], ['unavailable', 'none'])
 })
 
@@ -271,7 +273,7 @@ void test('status reports the version and a subscription sign-in without a turn'
     launches: true,
     signedIn: true,
     version: '1.2.3',
-    capabilities: ['text'],
+    capabilities: ['text', 'browser.read', 'browser.act'],
   })
   assert.ok(!requests().some((r) => /^(thread|turn)\//.test(r.method)))
 })

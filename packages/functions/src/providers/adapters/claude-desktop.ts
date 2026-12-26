@@ -5,7 +5,6 @@ import { macAppVersion, pathExists, previewCopy } from '../../job-applier/storag
 import {
   changesOutside,
   type Blocker,
-  type Capability,
   type Provider,
   type ProviderStatus,
   type TaskError,
@@ -15,6 +14,7 @@ import { programOf } from '../detect.js'
 import { storedTask } from '../stored-task.js'
 import { assistantAccess, chosenThread } from '../task-access.js'
 import { taskQueue } from '../task-queue.js'
+import { workerKinds } from '../worker-kinds.js'
 import type { BoundSteps } from '../task-steps.js'
 import { claudeApp } from './apps.js'
 
@@ -43,21 +43,6 @@ const messages: Record<TaskError['code'], string> = {
 
 // The waiter calls in every few seconds, so a longer silence means it is not running.
 const listeningMs = 90_000
-
-type Kind = z.infer<typeof Capability>
-const kinds: Record<string, readonly Kind[]> = {
-  'job-applier:worker': ['text'],
-  'job-applier:mail-reader': ['connector.gmail.read'],
-  'job-applier:browser-worker': ['browser.read', 'browser.act'],
-}
-const supported = Object.values(kinds).flat()
-
-/**
- * What a worker may claim. The plugin names the agent only after its guard saw that agent, so
- * mail and pages from strangers never reach one that is not held to its few tools.
- */
-export const kindsFor = (worker = 'job-applier:worker'): readonly Kind[] =>
-  Object.hasOwn(kinds, worker) ? kinds[worker] : []
 
 // Everything these two tell the worker is about its tools. The safety rules are in the prompts.
 const mailRules = [
@@ -136,7 +121,7 @@ export function claudeDesktopProvider({
         launches: installed,
         signedIn,
         version,
-        capabilities: installed ? supported : [],
+        capabilities: installed ? workerKinds : [],
         collector: {
           signIn: signedIn ? 'confirmed' : 'not confirmed',
           pluginSeenAt: plugin,
@@ -151,7 +136,7 @@ export function claudeDesktopProvider({
       const { taskId, capability, schema, deadlineMs, steps } = request
       const task = { taskId, provider: id, kind: capability, deadlineMs }
       const refused =
-        !supported.includes(capability) || previewCopy()
+        !workerKinds.includes(capability) || previewCopy()
           ? 'unavailable'
           : request.signal.aborted
             ? 'cancelled'

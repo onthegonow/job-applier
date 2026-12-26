@@ -37,6 +37,8 @@ export type Offer = {
   once?: boolean
 }
 
+type Stored = Pick<Offer, 'taskId' | 'provider' | 'kind' | 'deadlineMs' | 'runId' | 'once'>
+
 const maxClaims = 3
 // Under the 50,000 characters above which the desktop app moves a tool result to a file,
 // which a worker cannot open. Measured as JSON, because that is how a part travels.
@@ -381,15 +383,41 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       return news.length ? length : 0
     },
 
+    /**
+     * Records work that is done once, by an assistant that runs inside the calling step. False
+     * when it already began: if that call died, the task ends as unknown and is not repeated.
+     */
+    async begin({ taskId, provider, runId, kind, deadlineMs }: Stored) {
+      await expire()
+      const at = now()
+      const row = {
+        ...newTask,
+        ...noText,
+        provider,
+        runId: runId ?? null,
+        kind,
+        state: 'claimed' as const,
+        singleClaim: 1,
+        claims: 1,
+        claimHash: digest(randomUUID()),
+        claimMs: at,
+        // The turn ends itself at its deadline, so this one only finds a dead one.
+        deadlineMs: deadlineMs + 60_000,
+        createdMs: at,
+        updatedMs: at,
+      }
+      const begun = await db
+        .insertInto(tasks)
+        .values({ taskId, ...row })
+        .onConflict((c) => c.column('taskId').doUpdateSet(row).where(neverLost))
+        .returning('taskId')
+        .executeTakeFirst()
+      return Boolean(begun)
+    },
+
     /** Stores the outcome of a task that was never offered to a worker. */
     async store(
-      {
-        taskId,
-        provider,
-        kind,
-        deadlineMs,
-        runId,
-      }: Pick<Offer, 'taskId' | 'provider' | 'kind' | 'deadlineMs' | 'runId'>,
+      { taskId, provider, kind, deadlineMs, runId, once }: Stored,
       startedMs: number,
       outcome: { answer: string } | { error: TaskError },
     ) {
@@ -406,6 +434,10 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       const row = {
         ...newTask,
         ...noText,
+        // Work that never began may be asked again. Any other may not.
+        ...(once && !('error' in outcome && outcome.error.effects === 'none')
+          ? { singleClaim: 1, claims: 1 }
+          : {}),
         provider,
         runId: runId ?? null,
         kind,
