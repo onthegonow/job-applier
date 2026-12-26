@@ -26,3 +26,16 @@ export const SavedEdit = z.object({
   ),
 })
 export const RecordedEdit = z.object({ events: z.number() })
+
+export const RecoverDecisionsInput = z.object({ write: z.boolean().optional() })
+/** Counts only. Nothing a person wrote is printed. */
+export const RecoveredDecisions = z.object({
+  written: z.boolean(),
+  runs: z.number(),
+  unreadable: z.number(),
+  suggestions: z.number(),
+  accepted: z.number(),
+  rejected: z.number(),
+  unknown: z.number(),
+  undecided: z.number(),
+})
