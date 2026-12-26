@@ -35,11 +35,11 @@
 
 ## Ownership while the streams run in parallel
 
-| Stream | Worktree, branch | Owns |
-|---|---|---|
-| Features | `job-applier-apply`, `feat/apply-app` | `db/sqlite/*` (the only stream that adds migrations, except `0026-assistant-tasks.sql` from Providers Task 3), `inbox*`, `mail-*`, `tracker*`, new `interviews/` and `mail/` code, their pages |
-| Providers | `job-applier-providers`, `feat/apply-providers` | `src/providers/**`, `codex-*`, `document-model.ts`, `assessment.ts`, `outreach*`, `generation*`, `download.ts`, `scripts/lead.ts` |
-| Mac app | `job-applier-tauri`, `feat/apply-tauri` | `apps/app/src-tauri/**`, `pikku.config.json`, `scripts/package-*`, `src/lifecycle.ts`, `src/services.ts`, `src/lib/cors-origins.ts`, `.github/**` |
+| Stream    | Worktree, branch                                | Owns                                                                                                                                                                                           |
+| --------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Features  | `job-applier-apply`, `feat/apply-app`           | `db/sqlite/*` (the only stream that adds migrations, except `0026-assistant-tasks.sql` from Providers Task 3), `inbox*`, `mail-*`, `tracker*`, new `interviews/` and `mail/` code, their pages |
+| Providers | `job-applier-providers`, `feat/apply-providers` | `src/providers/**`, `codex-*`, `document-model.ts`, `assessment.ts`, `outreach*`, `generation*`, `download.ts`, `scripts/lead.ts`                                                              |
+| Mac app   | `job-applier-tauri`, `feat/apply-tauri`         | `apps/app/src-tauri/**`, `pikku.config.json`, `scripts/package-*`, `src/lifecycle.ts`, `src/services.ts`, `src/lib/cors-origins.ts`, `.github/**`                                              |
 
 `apps/app/messages/en.json` is shared: append keys with the stream's own prefix (`mail__`, `interview__`, `provider__`, `mac__`). Merge order: Providers, then Mac app, into `feat/apply-app`.
 
@@ -58,6 +58,7 @@ Task 1 lands on `feat/apply-app` before the streams split, because Features need
 ### Task 1: Text adapter for Codex, and the registry
 
 **Files:**
+
 - Create: `packages/functions/src/providers/adapters/codex-text.ts`, `packages/functions/src/providers/registry.ts`
 - Test: `packages/functions/test/providers/{codex-text,registry}.test.ts`
 
@@ -92,6 +93,7 @@ Task 1 lands on `feat/apply-app` before the streams split, because Features need
 The Claude desktop app has no documented way for another app to push a prompt into it, so Claude collects work. Job Applier stores a task; the main desktop thread is woken; it starts one worker agent per task; the worker claims the task, answers it and submits; Job Applier checks the answer.
 
 **Files:**
+
 - Create: `db/sqlite/0026-assistant-tasks.sql`; `packages/functions/src/providers/adapters/claude-desktop.ts`; `packages/functions/src/providers/task-queue.ts`; `packages/functions/src/functions/assistant/tasks.function.ts` and its wiring; `integrations/claude-desktop/` (plugin: `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `agents/worker.md`, `skills/run-tasks/SKILL.md`, `scripts/`)
 - Test: `packages/functions/test/providers/{claude-desktop,task-queue}.test.ts`, `packages/functions/test/providers/claude-plugin.test.ts`
 
@@ -147,7 +149,7 @@ The Claude desktop app has no documented way for another app to push a prompt in
 **Files:** Create `adapters/codex-browser.ts`; Modify `codex-actions.ts`, `codex-queue.ts`, `outreach.ts`, `outreach-search.ts`, `download.ts`, `storage.ts`, UI strings naming a vendor; Test: existing suites plus `packages/functions/test/providers/browser-boundary.test.ts`
 
 - Download, capture, fill, contact and outreach ask for `browser.read` or `browser.act`. Codex implements them with today's behaviour. Claude reports them unavailable, and the UI says "Browser tasks need ChatGPT for now". Claude in Chrome is available to a desktop thread, so test it as a later step, not here.
-- `browser.act` never retries. One browser task runs at a time.
+- `browser.act` never retries. One browser task runs at a time, through the run-owned browser claim that outreach creates (free, already this run's, or held by a run that has ended). Never a time-based lease.
 - UI strings say "your assistant" or the chosen provider's name. The table name `job_applier_codex_runs` stays, because renaming needs a migration and changes nothing for the person.
 - Finish with vendor names only in `providers/adapters/`, the settings screen and the listed exceptions in the baseline file, each with a reason.
 

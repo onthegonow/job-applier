@@ -4,6 +4,8 @@ import type { z } from 'zod'
 import { join } from 'node:path'
 import { digest, jobApplierPaths, loadCatalog, readJson } from './storage.js'
 import { JobState, type TrackerRow } from './tracker.schemas.js'
+import { markSubmitted, startBaseline } from './application-status.js'
+import { applyMail } from '../mail/mail-store.js'
 import {
   CompanySources,
   type CompanyReading,
@@ -143,9 +145,10 @@ export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobAppli
       if (!old || newlyConfirmed) {
         const version = (old?.version ?? 0) + (newlyConfirmed ? 1 : 0)
         const state = prior ?? JobState.parse(row)
+        if (!old) startBaseline(state, Date.now())
         if (newlyConfirmed && receipt) {
           state.applied = receipt.slice(0, 10)
-          state.status = 'Applied'
+          markSubmitted(state)
         }
         const dataJson = JSON.stringify(state)
         await tx
@@ -153,8 +156,11 @@ export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobAppli
           .values({ jobId: row.id, version, dataJson })
           .onConflict((c) => c.column('jobId').doUpdateSet({ version, dataJson }))
           .execute()
-        if (newlyConfirmed)
-          pending.push(await queueCompany(tx, { ...row, version, applied: state.applied }))
+        if (newlyConfirmed) {
+          const replayed = await applyMail(tx, row.id, { keepWithoutMail: true })
+          const saved = { ...row, version: replayed?.version ?? version, applied: state.applied }
+          pending.push(await queueCompany(tx, saved))
+        }
       }
     }
     const due = await tx

@@ -19,9 +19,10 @@ On install or first launch, run `bun run lead status` in the repository. If unbo
 2. **Check calls with `pikku doc <name>`** and compiled steps with `pikku meta workflows get <name>`. Don't guess an API.
 3. **Pikku's workflow run owns progress, retries and crash recovery.** No private queues, status machines, leases, retry loops, `setInterval` polling, background promises or recovery schedules. A schedule only starts a workflow.
 4. **Wait with `workflow.waitFor`, `workflow.sleep` or `workflow.approval`.** Never hold a step open.
-5. **Steps can run twice.** Give every effect a stable key from the workflow's own data. A message, form entry or other outside effect that can't be checked is never repeated: it ends as uncertain.
-6. **App-owned files go through the `content` service** in a declared bucket, with the key on the row. App state belongs in the database, not JSON files. Files a person opens or edits in their own folders stay ordinary files.
-7. **If Pikku can't do it, stop and say so** with the command you ran and what it returned. Don't build a substitute.
+5. **Write `retries` on every step.** Left out, it means 5, and a step cut off by a crash runs again. Use `retries: 0` for every outside effect: a crash then fails the step and the run, and no later step runs. A workflow `catch` sees ordinary errors only, never a crash. Settle the row in the `catch`, then throw, so the failure shows in run history. For crashes, have a schedule or startup check start a follow-up run whose first step settles rows held by a run that has ended or no longer exists. Test this by killing the process. Never return an error as success.
+6. **Give every effect a stable key** from the workflow's own data, and claim work by run ID, so a repeated step recognises its own claim. Pikku can't recover work that was saved but never started: get its run from `nextRun` (`packages/functions/src/lib/start-once.ts`) after the commit, never inside a transaction, and start it in the handler with the workflow's literal name. A message, form entry or other outside effect that can't be checked is never repeated: it ends as uncertain.
+7. **App-owned files go through the `content` service** in a declared bucket, with the key on the row. App state belongs in the database, not JSON files. Files a person opens or edits in their own folders stay ordinary files.
+8. **If Pikku can't do it, stop and say so** with the command you ran and what it returned. Don't build a substitute.
 
 `scripts/pikku-native.test.ts` fails when new hand-rolled timers, leases or file writes appear. Never raise its baseline; lower it as you remove old ones.
 

@@ -1,0 +1,4 @@
+Interviewer: Thanks for joining. How did you know the launch worked?
+Candidate: We tracked week-one use: activation rose after we rebuilt onboarding.
+Interviewer: Have you run enterprise pricing?
+Candidate: Yes, I set the tiers for two products and reviewed them every quarter.
