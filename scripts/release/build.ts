@@ -15,7 +15,6 @@ export function run(program: string, args: string[], env?: Record<string, string
   const result = spawnSync(program, args, {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    // oxlint-disable-next-line node/no-process-env, no-restricted-properties
     env: { ...process.env, ...env },
   })
   // The arguments can name a key, so only the program is said.

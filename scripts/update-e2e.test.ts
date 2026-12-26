@@ -479,25 +479,26 @@ describe.skipIf(!wanted)('an update', () => {
     const { code } = await offer()
     const app = open({ code })
     await app.found()
+    // Only steps are waited for. The server itself waits for an open request before it ends.
+    const slow = post('/editor/update-test', { send: 'slow' }).catch(() => null)
+    await until('the slow request', async () => app.begun().includes('slow'))
     const server = app.server()
-    trouble = (request) => {
-      // Asleep from the last request on, so it cannot act on being asked to stop.
-      if (request.url.includes('/releases/'))
-        setTimeout(() => process.kill(server, 'SIGSTOP'), 1500)
-      return undefined
-    }
-    // Held until the server is asleep: the wait after the download needs it awake.
     app.tell('install')
-    await app.reaches('the stop', (now) => now.phase === 'stopping' || now.problem !== null)
-    const now = await app.reaches('giving up', (state) => state.phase === 'idle', 700)
-    expect(now.problem).toMatch(/^(stop|busy|install)$/)
-    process.kill(server, 'SIGCONT')
-    if (now.problem !== 'install') {
-      await app.ready()
-      await sending(app, 'd')
-      await carriesOn(app, 'd')
-    }
-  }, 900_000)
+    await app.reaches('the stop', (now) => now.phase === 'stopping')
+    await app.reaches('giving up', (now) => now.phase === 'idle' && now.problem === 'stop')
+    // Still the old process, and still alive.
+    process.kill(server, 0)
+    app.go('slow')
+    await slow
+    await app.ready()
+    expect(app.server()).not.toBe(server)
+    writeFileSync(join(app.data, 'begun.txt'), '')
+    await sending(app, 'd')
+    app.go('d-1')
+    app.go('d-2')
+    await until('both messages', async () => app.sent().length === 2)
+    expect(app.sent()).toEqual(['d-1', 'd-2'])
+  }, 180_000)
 
   test('losing power while an update waits loses nothing and sends nothing twice', async () => {
     const { code } = await offer()

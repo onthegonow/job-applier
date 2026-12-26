@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { runScheduledTask } from '@pikku/core/scheduler'
+import { runScheduledTask } from '#pikku/scheduler'
 import {
   HELD,
   beginWork,

@@ -19,7 +19,6 @@ export const productName = 'Job Applier UpdateTest'
 function sh(command: string[], cwd: string, env: Record<string, string> = {}) {
   const result = Bun.spawnSync(command, {
     cwd,
-    // oxlint-disable-next-line node/no-process-env, no-restricted-properties
     env: { ...process.env, ...env },
     stdout: 'pipe',
     stderr: 'pipe',
@@ -110,10 +109,11 @@ export function build(port: number): Built {
       else {
         const programs = join(built, 'Contents/MacOS')
         mkdirSync(programs, { recursive: true })
-        for (const name of ['job-applier', 'pikku-server', 'db'])
-          cpSync(join(target, 'debug', name), join(programs, name), { recursive: true })
-        // Tauri then looks for its resources beside the program.
-        writeFileSync(join(programs, '.cargo-lock'), '')
+        for (const name of ['job-applier', 'pikku-server'])
+          cpSync(join(target, 'debug', name), join(programs, name))
+        // Where Tauri looks for its resources on Linux.
+        const resources = join(built, 'Contents/lib', productName, 'db')
+        cpSync(join(target, 'debug/db'), resources, { recursive: true })
       }
       return built
     }

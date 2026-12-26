@@ -14,7 +14,7 @@ import { UpdatePanel } from '@/components/UpdatePanel'
 import { asI18n, m } from '@/i18n/messages'
 import { useAppUpdate, type AppUpdate } from '@/lib/updates'
 import settings from '../../../../release/settings.json'
-import './recovery.css'
+import '@/styles/globals.css'
 
 // The page inside the Mac app. It is shown while the server is away: it could not
 // start, or it is making way for an update. Nothing here may need the server.

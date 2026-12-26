@@ -223,7 +223,11 @@
       }
     },
     {
-      "files": ["scripts/check-text-isolation.ts"],
+      "files": [
+        "scripts/check-text-isolation.ts",
+        "scripts/{invite,release-*,update-trial}.ts",
+        "scripts/{release,update-e2e}/*.ts"
+      ],
       "rules": {
         "no-restricted-imports": "off",
         "node/no-process-env": "off",

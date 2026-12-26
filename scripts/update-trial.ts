@@ -141,14 +141,13 @@ function build(version: string) {
 }
 
 const trial = (...args: string[]) => run(join(installed, 'Contents/MacOS/trial'), ...args)
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 async function answer(seconds: number) {
   for (let left = seconds * 5; left > 0; left--) {
     const found = await fetch(`http://127.0.0.1:${port}`)
       .then((response) => response.text())
       .catch(() => null)
     if (found) return found
-    await sleep(200)
+    await Bun.sleep(200)
   }
   return null
 }
@@ -177,7 +176,7 @@ try {
   const enabled = trial('status')
 
   spawnSync('/bin/launchctl', ['kill', 'SIGTERM', domain])
-  await sleep(12_000)
+  await Bun.sleep(12_000)
   const stayed = await answer(1)
   record('Asked to stop, it stays stopped', !stayed, stayed ?? 'no answer after 12 seconds')
 

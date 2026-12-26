@@ -34,12 +34,17 @@ export const updateTestFlow = pikkuWorkflowFunc({
   },
 })
 export const updateTestStart = pikkuSessionlessFunc({
-  description: 'Starts the two messages.',
+  description: 'Starts the two messages, or is itself a request that takes long.',
   auth: false,
   input: SendInput,
   output: SendOutput,
   func: async (_services, input, { rpc }) => {
-    void rpc.startWorkflow('updateTestFlow', input)
+    if (input.send === 'slow') {
+      await appendFile(join(data, 'begun.txt'), 'slow\n')
+      while (!existsSync(join(data, 'go-slow'))) await new Promise((r) => setTimeout(r, 50))
+      return { sent: false }
+    }
+    await rpc.startWorkflow('updateTestFlow', input)
     return { sent: false }
   },
 })
