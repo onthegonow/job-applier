@@ -276,7 +276,7 @@ export async function dueReplyChecks(db: Store) {
       .map((b) => b.jobId),
   }
 }
-/** Whether an hourly check has anything to do, including work whose run has ended. */
+/** Whether the scheduled check has anything to do, including work whose run has ended. */
 export async function monitoringDue(db: Store, runs?: Runs) {
   if ((await dueReplyChecks(db)).jobIds.length) return true
   const [leads, searches] = await Promise.all([waitingRows(db), searchingRows(db)])
