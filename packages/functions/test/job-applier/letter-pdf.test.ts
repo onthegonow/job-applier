@@ -193,6 +193,7 @@ void test('unchecking stops the render and rechecking the same revision makes it
   await check([])
   await f.settled()
   assert.equal(existsSync(f.pdf), false)
+  f.hurry()
   await check(['letter'])
   await f.ready()
 })

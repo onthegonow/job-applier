@@ -19,9 +19,16 @@ async function setup(t: TestContext) {
   mkdirSync(join(server.root, 'local/lead'), { recursive: true })
   writeFileSync(join(server.root, 'local/lead/binding.json'), JSON.stringify({ thread }))
   const quick = join(server.root, 'quick.mjs')
+  const paused = join(server.root, 'pauses.log')
+  writeFileSync(paused, '')
   writeFileSync(
     quick,
-    'const wait = setTimeout; globalThis.setTimeout = (run, ms) => wait(run, ms / 10)',
+    `import { appendFileSync } from 'node:fs'
+     const wait = setTimeout
+     globalThis.setTimeout = (run, ms) => {
+       appendFileSync(${JSON.stringify(paused)}, 'x')
+       return wait(run, ms / 10)
+     }`,
   )
   const children: ReturnType<typeof spawn>[] = []
   t.after(async () => {
@@ -59,7 +66,8 @@ async function setup(t: TestContext) {
   const listening = async (count = 1) => {
     while (waits() < count) await sleep(10)
   }
-  return { ...server, hook, waits, listening }
+  const pauses = () => readFileSync(paused, 'utf8').length
+  return { ...server, hook, waits, pauses, listening }
 }
 
 const task = (taskId: string) => ({
@@ -162,11 +170,13 @@ void test(
   'a stopped server is waited for quietly, without a busy loop',
   { timeout: 30_000 },
   async (t) => {
-    const { hook, queue, stop, start, waits } = await setup(t)
+    const { hook, queue, stop, start, waits, pauses } = await setup(t)
     await stop()
     const waiter = hook()
-    await sleep(300)
+    // It asked, found nobody and paused, twice, without giving up or hurrying.
+    while (waiter.state.running && pauses() < 2) await sleep(10)
     assert.equal(waiter.state.running, true)
+    assert.ok(pauses() <= 3)
     await start()
     await queue.offer(task('one'))
     const { code, output } = await waiter.done

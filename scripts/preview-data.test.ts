@@ -260,7 +260,7 @@ void test(
   'never makes a live write fail when the database is not in WAL mode',
   { timeout: 90_000 },
   async (t) => {
-    const { from, file, to } = await source(t)
+    const { base, from, file, to } = await source(t)
     withoutWal(file)
     const db = new Database(file)
     db.exec(`
@@ -274,10 +274,15 @@ void test(
       process.execPath,
       [
         '-e',
-        `const {Database}=require('bun:sqlite');const db=new Database(${JSON.stringify(file)});
+        `const {Database}=require('bun:sqlite');const {readdirSync}=require('node:fs');const db=new Database(${JSON.stringify(file)});
          db.exec('pragma busy_timeout=0');let done=0,failed=0;
-         // Bursts, with rests in which a disk that cannot clone has time to copy the file.
-         setInterval(()=>{if(done&&Date.now()%200>100)return;try{db.exec('begin immediate;update first_half set n=n+1;update second_half set n=n+1;commit');done++}
+         // It writes without a rest, so the first copy always overlaps a write. A disk that can
+         // clone finds its moment between two writes. Others copy byte by byte and need the
+         // rests that start once that first copy has been seen.
+         const clones=process.platform==='darwin';let seen=0;
+         const copying=()=>readdirSync(${JSON.stringify(base)},{recursive:true}).some((name)=>String(name).endsWith('.clone'));
+         setInterval(()=>{if(!clones&&!seen&&copying())seen=Date.now();
+           if(seen&&Date.now()-seen>100&&Date.now()%200>100)return;try{db.exec('begin immediate;update first_half set n=n+1;update second_half set n=n+1;commit');done++}
            catch{failed++;try{db.exec('rollback')}catch{}}
            if(done===1)console.log('ready')},3);
          process.on('SIGTERM',()=>{console.log(JSON.stringify({done,failed}));process.exit(0)})`,

@@ -109,7 +109,7 @@ void test('one failed employer shows as failed, stops nobody else and is not tri
 void test('a crash between the submission and the workflow start is finished at the next launch', async (t) => {
   const f = await setup(t)
   f.receipt('2')
-  const died = f.dieAt('startCompanyResearch', 'before')
+  const died = f.dieStarting('researchCompany')
   await f.start()
   await died
   assert.deepEqual(await f.due(), [quiet])

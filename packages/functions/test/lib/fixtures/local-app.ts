@@ -12,6 +12,7 @@ import { rpcService } from '@pikku/core/rpc'
 import { runScheduledTask } from '@pikku/core/scheduler'
 import { InMemoryQueueService } from '@pikku/core/services/in-memory-queue'
 import { getSingletonServices, pikkuState, setSingletonServices } from '@pikku/core/state'
+import { parseDurationString } from '@pikku/core/utils'
 import { KyselyLeaseService, KyselyWorkflowRunService, KyselyWorkflowService } from '@pikku/kysely'
 import { InMemorySchedulerService } from '@pikku/schedule'
 import { sql } from 'kysely'
@@ -38,10 +39,16 @@ class QuickQueue extends InMemoryQueueService {
     return 'queued'
   }
 }
+type Pause = NonNullable<Parameters<typeof parseDurationString>[0]>
+/** Pikku hands a pause over in milliseconds, or as the text the workflow gives. */
+const milliseconds = (pause: number | string) =>
+  typeof pause === 'number' ? pause : parseDurationString(pause as Pause)
+const launchChecks = ['recoverCompanyResearch', 'recoverLetterPdfs']
+
 class QuickScheduler extends InMemorySchedulerService {
-  launch: Promise<unknown>[] = []
-  /** Pauses this long stay as they are, for a test about a waiting run. */
-  held?: string
+  launch = new Map<string, Promise<unknown>>()
+  /** Pauses this long, in milliseconds, stay as they are, for a test about a waiting run. */
+  held?: number
   override async scheduleRPC(
     ...[delay, ...rest]: Parameters<InMemorySchedulerService['scheduleRPC']>
   ) {
@@ -50,21 +57,24 @@ class QuickScheduler extends InMemorySchedulerService {
       const services = getSingletonServices()
       const rpc = rpcService.getContextRPCService(services as never, {})
       const failed = (error: unknown) => services.logger.error(String(error))
-      this.launch.push(rpc.rpcWithWire(rest[0], rest[1], {}).catch(failed))
+      this.launch.set(rest[0], rpc.rpcWithWire(rest[0], rest[1], {}).catch(failed))
       return 'launch'
     }
-    return super.scheduleRPC(delay === this.held ? delay : 1, ...rest)
+    return super.scheduleRPC(milliseconds(delay) === this.held ? delay : 1, ...rest)
   }
   override async start() {}
 }
 
-/** Pikku waits between a step's attempts on a plain timer. Only that wait is skipped. */
+/** Pikku waits between a step's attempts on a plain timer. Only that wait is skipped, not the
+ * 20 seconds after which a working step renews its claim. */
 function skipRetryDelays(t: TestContext) {
   const wait = globalThis.setTimeout
   const quick = (run: () => void, ms?: number, ...rest: []) =>
     wait(
       run,
-      ms && ms >= 1000 && /workflow-step-retry/.test(new Error().stack ?? '') ? 1 : ms,
+      ms && ms >= 1000 && ms < 20_000 && /workflow-step-retry/.test(new Error().stack ?? '')
+        ? 1
+        : ms,
       ...rest,
     )
   t.mock.method(globalThis, 'setTimeout', quick as typeof setTimeout)
@@ -121,6 +131,7 @@ export async function localApp(
   const output: string[] = []
   const note = (...parts: unknown[]) => void output.push(parts.map(String).join(' '))
 
+  let dying: { name: string; died: () => void } | undefined
   async function boot() {
     const kysely = openDatabase(file)
     await sql`pragma busy_timeout=5000`.execute(kysely)
@@ -132,6 +143,15 @@ export async function localApp(
       leaseService: new KyselyLeaseService(store),
     })
     workflowService.wireQueueWorkers()
+    const startWorkflow = workflowService.startWorkflow.bind(workflowService)
+    workflowService.startWorkflow = async (...args: Parameters<typeof startWorkflow>) => {
+      if (args[0] !== dying?.name) return startWorkflow(...args)
+      const { died } = dying
+      dying = undefined
+      await crash()
+      died()
+      return new Promise(() => {})
+    }
     const logger = { info: note, warn: note, error: note, debug() {}, trace() {}, setLevel() {} }
     const services = await createSingletonServices(
       { port: 0, hostname: '127.0.0.1' } as never,
@@ -208,16 +228,20 @@ export async function localApp(
     paths: jobApplierPaths(root),
     output: () => output.join('\n'),
     /** Starts the app and lets it do what it does at launch. */
-    async start(hold?: string) {
+    async start(hold?: Pause) {
       await crash()
       app = await boot()
-      app.schedulerService.held = hold
+      app.schedulerService.held = hold === undefined ? undefined : milliseconds(hold)
       await lifecycle.beforeStart?.(app.services as never)
       await lifecycle.afterStart?.(app.services as never)
+      const { launch } = app.schedulerService
+      for (const check of launchChecks) assert.ok(launch.has(check), check + ' runs at launch')
       await app.workflowService.recoverWorkflows({ startup: true })
     },
+    /** From here on, no pause stays as it is. */
+    hurry: () => void (app!.schedulerService.held = undefined),
     /** The checks the app makes at launch have finished. */
-    launched: () => Promise.all(app!.schedulerService.launch),
+    launched: () => Promise.all(app!.schedulerService.launch.values()),
     /** Runs one of the app's schedules now. */
     schedule: (name: string) => runScheduledTask({ name }),
     /** Kills the app just before or after the named function does its work. */
@@ -239,15 +263,8 @@ export async function localApp(
     },
     /** Kills the app when it would start the named workflow, just after the save that asked for it. */
     dieStarting(name: string) {
-      const service = app!.workflowService
-      const start = service.startWorkflow.bind(service)
       return new Promise<void>((died) => {
-        service.startWorkflow = async (...args: Parameters<typeof start>) => {
-          if (args[0] !== name) return start(...args)
-          await crash()
-          died()
-          return new Promise(() => {})
-        }
+        dying = { name, died }
       })
     },
     rpc: () => rpcService.getContextRPCService(app!.services as never, {}),
