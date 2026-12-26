@@ -125,3 +125,7 @@ export const SuggestRulesStatus = z.object({
   suggested: z.number(),
   refused: z.number(),
 })
+
+// For the editor, which has no schema library of its own.
+export type Reason = z.infer<typeof RejectReason>
+export type Decision = z.infer<typeof DecisionDetails>

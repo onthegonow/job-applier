@@ -1,11 +1,7 @@
-import type {
-  DecisionDetails,
-  RejectReason,
-} from '../../../../packages/functions/src/learning/learning.schemas'
-import type { z } from 'zod'
+import type { Decision, Reason } from '../../../../packages/functions/src/learning/learning.schemas'
 
-export type Reason = z.infer<typeof RejectReason>
-export type Decided = Record<string, z.infer<typeof DecisionDetails>>
+export type { Reason }
+export type Decided = Record<string, Decision>
 
 /** What one click decided. Your own tracked changes in the same click are not suggestions. */
 export function decided(
