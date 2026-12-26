@@ -6,6 +6,8 @@
     "**/*.gen.tsx",
     "**/.pikku/**",
     "**/.deploy/**",
-    "**/node_modules/**"
+    "**/node_modules/**",
+    "apps/app/src-tauri/capabilities/**",
+    "apps/app/src-tauri/tauri.conf.json"
   ]
 }

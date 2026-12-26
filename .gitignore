@@ -69,3 +69,6 @@ apps/app/src/paraglide/
 # Starter templates, never captured jobs or generated documents
 !emails/partials/*.html
 !emails/templates/*.html
+
+# The Mac app's placeholder page. Tauri needs it at build time.
+!apps/app/src-tauri/ui/index.html

@@ -63,6 +63,32 @@ mkdir -p "$JOB_APPLIER_ROOT" "$PIKKU_DATA_DIR"
 
 Open [Job Applier](http://127.0.0.1:7104/app). The executable serves the frontend and API on one port. Stop the dev server first or choose a free port and set `FRONTEND_URL` to match it. The default paths above start with empty data. For existing data, use the directory containing `local/` and `outputs/` as `JOB_APPLIER_ROOT` and the existing Pikku data directory as `PIKKU_DATA_DIR`. The standalone API uses `/editor/tracker` in place of the development proxy’s `/api/editor/tracker`. Better Auth keeps `/api/auth/*` in both modes.
 
+## Mac app
+
+On an Apple silicon Mac with Rust installed in `~/.cargo`, build an unsigned app.
+
+```sh
+bun install --frozen-lockfile
+bunx --bun pikku bootstrap
+bun run package:mac
+open "apps/app/src-tauri/target/release/bundle/macos/Job Applier.app"
+```
+
+The app runs its own copy of the server on a free loopback port, applies the database migrations first and keeps its data in `~/Library/Application Support/tech.benpollack.job-applier`. Closing the window leaves the menu-bar icon and the server running. Quitting stops both.
+
+To point it at another copy of your data, set any of `JOB_APPLIER_ROOT`, `PIKKU_DATA_DIR`, `PIKKU_DATABASE_FILE`, `JOB_APPLIER_PREVIEW` and `JOB_APPLIER_PORT` in its environment. An app opened from Finder has none of these, so put them in `~/Library/Application Support/Job Applier/launch.json` instead. The environment replaces the whole file when it sets any of them.
+
+```json
+{
+  "JOB_APPLIER_ROOT": "/Users/you/job-applier-copy",
+  "PIKKU_DATA_DIR": "/Users/you/job-applier-copy/db"
+}
+```
+
+Set both folder keys or neither. With them set, the database (`pikku.db` in the data folder, or `PIKKU_DATABASE_FILE`) must already exist. The app does not start when a named folder or database is missing, or when any of them is inside a checkout or worktree of this repository, following symlinks. Keep the copy outside, without its `.git`. `server.log` in the data folder records what the server printed.
+
+`bun test scripts/mac-app.test.ts` checks a built app. To also launch it with temporary data and no window, build a debug bundle with `(cd apps/app && bunx tauri build --debug --bundles app)` and set `JOB_APPLIER_APP_LAUNCH=1` and `JOB_APPLIER_APP` to its path.
+
 ## Releases and updates
 
 The editor checks [private GitHub Releases](https://github.com/onthegonow/opportunity-scout/releases) on startup and daily while open. It uses the local GitHub CLI session. Sign in with `gh auth login` if needed. The version button opens a manual check and download link even when the automatic check is unavailable. **Remind me tomorrow** defers that version for 24 hours. Updates never install or restart the app automatically.

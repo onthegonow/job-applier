@@ -12,6 +12,7 @@
   "scripts": {
     "job-applier": "bun packages/functions/.pikku/cli/job-applier.gen.ts",
     "package:standalone": "bun scripts/package-standalone.mjs",
+    "package:mac": "bun scripts/package-mac.mjs",
     "prebuild": "bun test apps/app/test/controls.test.mjs && bunx --bun pikku all",
     "build": "bun run --filter '*' --if-present build",
     "lead": "bun scripts/lead.ts",

@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "tauri": "tauri",
     "dev": "vite dev --port 7104",
     "build": "vite build",
     "preview": "vite preview --port 7104",
@@ -22,6 +23,7 @@
     "@tanstack/react-router": "^1.132.0",
     "@tanstack/react-start": "^1.132.0",
     "@tanstack/react-table": "^8.21.3",
+    "@tauri-apps/api": "^2",
     "better-auth": "^1.7.32",
     "diff": "^8.0.4",
     "lucide-react": "^0.456.0",
@@ -34,6 +36,7 @@
     "@pikku/vite": "^0.12.4",
     "@shadcn/lint": "^0.2.0",
     "@tailwindcss/vite": "^4.1.0",
+    "@tauri-apps/cli": "^2",
     "@types/node": "^24",
     "@types/react": "^19",
     "@types/react-dom": "19",
