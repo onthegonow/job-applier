@@ -16,6 +16,9 @@ export const accessFile = () => join(jobApplierPaths().local, 'assistant-access.
 /**
  * Where the desktop plugin finds this server, and the token it must present. The file is
  * readable by this user only. The token stays the same when the address changes.
+ *
+ * An ordinary file on purpose: a separate program reads it, and Pikku's content service
+ * cannot limit a file to one user.
  */
 export function assistantAccess(): Access {
   const url = localIntakeUrl('/api')
