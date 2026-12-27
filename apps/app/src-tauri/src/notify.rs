@@ -261,7 +261,7 @@ async fn look(app: &AppHandle, seen: &mut Seen, links: &Links) {
         .notification()
         .builder()
         .id(seen.shown)
-        .title("Job Applier")
+        .title(&app.package_info().name)
         .body(text(&reasons))
         .show();
     match sent {

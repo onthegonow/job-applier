@@ -172,6 +172,8 @@ describe('the app from GitHub', () => {
     expect(check({ file: '../app.zip' })).toThrow('strange')
     expect(check({}, { conclusion: 'failure' })).toThrow('successful')
     expect(check({}, { workflowName: 'CI' })).toThrow('successful')
+    // A release candidate can only be asked for by name, so none is ever offered as an update.
+    expect(check({ channel: 'rc' })).toThrow('built the rc')
   })
 
   test('is refused when its signed server says its version but cannot open a database', async () => {

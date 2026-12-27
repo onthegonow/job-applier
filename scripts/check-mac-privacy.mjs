@@ -7,8 +7,8 @@ import { Glob } from 'bun'
 import { readFileSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
-import conf from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
 import release from '../release/settings.json' with { type: 'json' }
+import { channels } from './release/channel.ts'
 import { builtApp } from './sign-mac.mjs'
 
 const certificate = 'developer id application: '
@@ -33,7 +33,8 @@ function details() {
 
 /** Every detail found in `app`, as "what in which file at which offset". */
 export function leaks(app = builtApp) {
-  const allowed = [conf.identifier, new URL(release.updateOrigin).host, release.supportEmail]
+  const identifiers = Object.values(channels).map(({ identifier }) => identifier)
+  const allowed = [...identifiers, new URL(release.updateOrigin).host, release.supportEmail]
   const found = []
   for (const name of new Glob('**/*').scanSync({ cwd: app, dot: true })) {
     // Lower case without moving a byte.

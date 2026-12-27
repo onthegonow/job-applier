@@ -5,9 +5,12 @@
 import { Glob } from 'bun'
 import { join, resolve } from 'node:path'
 import { tryServer } from './release/build.ts'
+import { channel } from './release/channel.ts'
 
 export const team = 'XWW34782F3'
-export const builtApp = resolve('apps/app/src-tauri/target/release/bundle/macos/Job Applier.app')
+export const builtApp = resolve(
+  `apps/app/src-tauri/target/release/bundle/macos/${channel.name}.app`,
+)
 
 function run(command, timeout) {
   const result = Bun.spawnSync(command, { timeout, stdout: 'pipe', stderr: 'pipe' })
