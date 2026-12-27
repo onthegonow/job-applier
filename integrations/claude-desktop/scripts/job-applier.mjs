@@ -38,6 +38,9 @@ export const appTool = (path, body) => post('tools/' + path, body, 30_000, true)
 /** The main thread's scheduled check: `poll`, or `acknowledge` with the last sequence it handled. */
 export const updates = (path, body) => post('updates/' + path, body, 30_000, true)
 
+/** Which thread is the main one: `read`, `bind` or `release`. `caller` says who asks. */
+export const mainThread = (path, body) => post('thread/' + path, body, 30_000, true)
+
 async function post(path, body, timeoutMs = 30_000, explain = false) {
   // Read every time: the address changes when the app restarts on another port.
   const { url, token } = JSON.parse(readFileSync(localFile('assistant-access.json'), 'utf8'))

@@ -23,7 +23,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@project/blocks/ui/sheet'
-import { m } from '@/i18n/messages'
+import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { useLanding } from '@/lib/landing'
 import { onboardingKey } from '@/lib/onboarding'
@@ -31,6 +31,7 @@ import { problem } from '@/lib/preview'
 import {
   assistantKey,
   assistantProblem,
+  localTime,
   useAssistants,
   type Assistant,
   type Setup,
@@ -52,6 +53,7 @@ type Change = {
   choose?: string
   check?: string
   withoutThread?: string
+  releaseThread?: boolean
   connect?: string
   disconnect?: string
 }
@@ -167,37 +169,108 @@ function AssistantCard({
   )
 }
 
+const threadProblem = ({ state, name }: NonNullable<Setup['mainThread']>) => {
+  switch (state) {
+    case 'waiting':
+      return m.provider__threadWaiting()
+    case 'stale':
+      return m.provider__threadStale({ name })
+    case 'no_heartbeat':
+      return m.provider__threadNoSchedule()
+    case 'checking':
+      return null
+  }
+}
+
+/** Which thread is the main one, however it was chosen. The thread itself does the choosing. */
 function MainThread({
+  setup: { mainThread },
   assistant,
   change,
 }: {
-  assistant: Assistant
+  setup: Setup
+  assistant?: Assistant
   change: ReturnType<typeof useSetup>['change']
 }) {
-  const { id, name, thread } = assistant
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [former, release] = useState<string>()
+  const choosing = assistant?.installed && usesThread(assistant) ? assistant : undefined
+  if (!mainThread && !choosing && !former) return null
+  const trouble = mainThread && threadProblem(mainThread)
+  // Its tools come with a plugin that is not there yet.
+  const unconnected = choosing?.tools === 'not_connected'
   return (
     <section className="space-y-2">
-      <h3 className="font-semibold">{m.provider__threadTitle()}</h3>
-      {thread === 'chosen' ? (
-        <p>{m.provider__threadChosen({ name })}</p>
-      ) : (
+      <h3 ref={heading} tabIndex={-1} className="font-semibold">
+        {m.provider__threadTitle()}
+      </h3>
+      <div role="status" className="space-y-2">
+        {mainThread && (
+          <>
+            <p>{m.provider__threadChosen({ name: mainThread.name })}</p>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+              <dt className="text-muted-foreground">{m.provider__threadBound()}</dt>
+              <dd>
+                {mainThread.boundAt
+                  ? asI18n(localTime(mainThread.boundAt))
+                  : m.provider__threadBoundUnknown()}
+              </dd>
+              <dt className="text-muted-foreground">{m.provider__threadLastCheck()}</dt>
+              <dd>
+                {mainThread.lastCheck
+                  ? asI18n(localTime(mainThread.lastCheck))
+                  : m.provider__threadNever()}
+              </dd>
+            </dl>
+            {trouble && <p>{trouble}</p>}
+          </>
+        )}
+        {!mainThread && former && <p>{m.provider__threadReleased({ name: former })}</p>}
+      </div>
+      {mainThread && (
+        <Button
+          size="sm"
+          variant="outline"
+          aria-disabled={change.isPending}
+          onClick={() => {
+            if (change.isPending) return
+            const { name } = mainThread
+            change.mutate(
+              { releaseThread: true },
+              {
+                onSuccess: () => {
+                  release(name)
+                  // This button goes away with the thread, so focus moves to its section.
+                  heading.current?.focus()
+                },
+              },
+            )
+          }}
+        >
+          {m.provider__threadRelease()}
+        </Button>
+      )}
+      {choosing && unconnected && <p>{m.provider__threadConnectFirst({ name: choosing.name })}</p>}
+      {choosing && !unconnected && (
         <>
-          <p>{m.provider__threadHelp({ name })}</p>
+          <p>
+            {mainThread
+              ? m.provider__threadChange({ name: choosing.name })
+              : m.provider__threadHelp({ name: choosing.name })}
+          </p>
           <p className="rounded-md border bg-muted p-3 text-xs">{m.provider__threadPrompt()}</p>
-          <div className="flex flex-wrap gap-2">
-            <CopyButton label={m.provider__threadCopy()} text={m.provider__threadPrompt()} />
-            {thread === 'open' && (
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={change.isPending}
-                onClick={() => change.mutate({ withoutThread: id })}
-              >
-                {m.provider__threadLater()}
-              </Button>
-            )}
-          </div>
+          <CopyButton label={m.provider__threadCopy()} text={m.provider__threadPrompt()} />
         </>
+      )}
+      {!mainThread && choosing?.thread === 'open' && (
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={change.isPending}
+          onClick={() => change.mutate({ withoutThread: choosing.id })}
+        >
+          {m.provider__threadLater()}
+        </Button>
       )}
     </section>
   )
@@ -337,8 +410,8 @@ function SetupSteps({
       {assistants.map((assistant) => (
         <AssistantCard key={assistant.id} assistant={assistant} setup={setup} change={change} />
       ))}
-      {about && usesThread(about) && <MainThread assistant={about} change={change} />}
       {about?.installed && <MainThreadTools assistant={about} change={change} />}
+      <MainThread setup={setup} assistant={about} change={change} />
     </>
   )
 }

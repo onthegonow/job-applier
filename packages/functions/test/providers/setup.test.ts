@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { answerAsWorker, app, mac } from './setup-machine.test.js'
@@ -216,8 +216,12 @@ void test('the plugin is installed only when asked, once, again after an update,
   assert.doesNotMatch(connected, /mcp_servers\.job-applier/, 'the plugin is the only way in')
 
   // A newer app carries a newer plugin. The installed one stays until the person says so.
-  const installed = join(config, '../plugins/cache/job-applier/job-applier/0.1.0/plugin.json')
-  writeFileSync(installed, readFileSync(installed, 'utf8').replace('0.1.0', '0.0.9'))
+  const copies = join(config, '../plugins/cache/job-applier/job-applier')
+  const installed = join(copies, readdirSync(copies)[0], 'plugin.json')
+  writeFileSync(
+    installed,
+    readFileSync(installed, 'utf8').replace(/"version": ".*"/, '"version": "0.0.9"'),
+  )
   assert.equal(await tools(), 'needs_ok')
   assert.equal(await tools({ connect: 'codex' }), 'connected')
   // The person turned it off, or it came from another copy of Job Applier.
@@ -236,4 +240,44 @@ void test('the plugin is installed only when asked, once, again after an update,
   assert.equal(readFileSync(config, 'utf8'), own)
   writeFileSync(config, 'not = = toml')
   assert.equal(await tools(), 'needs_ok')
+})
+
+void test('settings show the main thread, how its check goes, and release it', async (t) => {
+  const { bind, root } = mac(t, { chatGpt: true, claude: true })
+  const { setup, queue } = await app(t)
+  assert.equal((await setup()).mainThread, null)
+  bind('hb')
+  const file = join(root, 'local/lead/binding.json')
+  const saved = JSON.parse(readFileSync(file, 'utf8'))
+  const long = Date.now() - 60 * 60_000
+  const states = []
+  for (const more of [
+    {},
+    { bound: long },
+    { bound: long, polled: long },
+    { polled: Date.now() },
+    { automation: '' },
+  ]) {
+    writeFileSync(file, JSON.stringify({ ...saved, ...more }))
+    states.push((await setup()).mainThread?.state)
+  }
+  assert.deepEqual(states, ['waiting', 'stale', 'stale', 'checking', 'no_heartbeat'])
+
+  // Hours of silence from another Claude thread say nothing about the one chosen since.
+  await queue.seen('thread')
+  writeFileSync(
+    file,
+    JSON.stringify({ ...saved, automation: 'desktop-plugin', bound: Date.now() + 1000 }),
+  )
+  const { mainThread, assistants } = await setup()
+  assert.deepEqual([mainThread?.assistant, mainThread?.state], ['claude', 'waiting'])
+  assert.deepEqual(
+    [of(assistants, 'claude').thread, of(assistants, 'codex').thread],
+    ['chosen', 'open'],
+  )
+
+  const released = await setup({ releaseThread: true })
+  assert.equal(released.mainThread, null)
+  assert.equal(of(released.assistants, 'claude').thread, 'open')
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { cursor: 'synthetic' })
 })

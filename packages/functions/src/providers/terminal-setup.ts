@@ -7,12 +7,10 @@ import type {
   TerminalSetup,
   TerminalSetupInput,
 } from '../functions/providers/provider.schemas.js'
-import { pluginWake } from './task-access.js'
-
-export { bindLead } from '../job-applier/storage.js'
+import { isThread, pluginWake } from '../job-applier/lead-feed.js'
 
 // Setup for an agent that asks its user. It talks to the running app, which owns the data, and
-// binds the main thread with the same command a person would run.
+// binds the main thread as the lead command does.
 type View = z.infer<typeof AssistantView>
 type Setup = z.infer<typeof SetupView>
 
@@ -129,17 +127,15 @@ function question(setup: Setup): Pick<z.infer<typeof TerminalSetup>, 'question' 
   }
 }
 
-const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
-
 /** What is still missing to bind this thread, or null once it is bound. */
-async function bindThread(
+async function bindAsked(
   app: View,
   { thread, automation }: z.infer<typeof TerminalSetupInput>,
   { bind, environment }: Deps,
 ): Promise<string | null> {
   // Only the yes is consent. The variable just says which thread was asked.
   const id = thread ?? environment[app.threadVariable]
-  if (!id || !uuid.test(id))
+  if (!isThread(id))
     return `This command cannot tell which ${app.name} thread it runs in. Repeat the answer with --thread and that thread's ID.`
   if (app.wokenBy === 'heartbeat' && !automation?.trim())
     return `Create a 15-minute heartbeat for thread ${id} as INBOX-WORKFLOW.md describes, then repeat the answer with --automation and the heartbeat's ID.`
@@ -168,7 +164,7 @@ export async function setUpFromTerminal(
     else if (app && answer === check.toLowerCase()) setup = await deps.post({ check: app.id })
     else if (app && setup.next === 'thread' && /^(yes|no)$/.test(answer)) {
       if (answer === 'no') setup = await deps.post({ withoutThread: app.id })
-      else missing = await bindThread(app, input, deps)
+      else missing = await bindAsked(app, input, deps)
       if (answer === 'yes' && !missing) setup = await deps.post({})
     } else throw new Error('That does not answer the current question: ' + question(setup).question)
   }

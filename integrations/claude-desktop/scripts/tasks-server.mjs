@@ -1,11 +1,11 @@
 // The MCP server of both assistants: tools that pass one request each to Job Applier. Five carry
-// tasks to workers. Two give the main thread the app's own tools, which the app lists and describes.
-// With --main-thread there are no worker tools, and two more for a scheduled check: the assistant
+// tasks to workers. Two give the main thread the app's own tools, which the app lists and describes,
+// and three choose that thread. With --main-thread there are no worker tools, and two more for a scheduled check: the assistant
 // that needs those starts no workers itself.
 import { randomUUID } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { appTool, call, guardFile, updates } from './job-applier.mjs'
+import { appTool, call, guardFile, mainThread, updates } from './job-applier.mjs'
 
 const mainThreadOnly = process.argv.includes('--main-thread')
 const sessionId = randomUUID()
@@ -68,7 +68,39 @@ const workerTools = [
 // when nobody is there. So only the check can run on a schedule.
 const reads = { annotations: { readOnlyHint: true, openWorldHint: false } }
 const acts = { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } }
+const changes = { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } }
 const notes = { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }
+const threadTools = [
+  tool(
+    'read_main_thread',
+    'For a thread the person talks to. Says which thread is the main one, whether it is this one, how its check goes, and what to do next.',
+    {},
+    reads,
+  ),
+  tool(
+    'bind_main_thread',
+    'Makes this thread the main one. Call it only after the person said yes to that question in this thread. It always takes the thread that calls. The answer says what to schedule, if anything.',
+    {},
+    {
+      optional: {
+        automation: text(
+          'The ID of the scheduled task that checks for updates in this thread. Leave it out until that task exists.',
+        ),
+        replace: {
+          type: 'boolean',
+          description: 'True only after the person agreed that this thread replaces the main one.',
+        },
+      },
+      ...changes,
+    },
+  ),
+  tool(
+    'release_main_thread',
+    'Leaves Job Applier without a main thread. Only the main thread can, and only when the person asks for it there.',
+    {},
+    changes,
+  ),
+]
 const appTools = [
   tool(
     'list_app_tools',
@@ -106,7 +138,7 @@ const checkTools = [
     notes,
   ),
 ]
-const tools = [...(mainThreadOnly ? checkTools : workerTools), ...appTools]
+const tools = [...(mainThreadOnly ? checkTools : workerTools), ...threadTools, ...appTools]
 
 // A finished answer should survive a restart of Job Applier, so an unreachable server gets
 // about a minute. A refusal is final.
@@ -134,6 +166,26 @@ function guarded(taskId) {
     return worker
   } catch {
     return undefined
+  }
+}
+
+/**
+ * Who calls, in the words of the assistant that started this server. A model cannot write either
+ * one. Codex sends the thread with every call. Claude gives each session a server of its own and
+ * names the session in its environment.
+ */
+function callerOf(_meta) {
+  if (!mainThreadOnly) return { assistant: 'claude', thread: process.env.CLAUDE_CODE_SESSION_ID }
+  const turn = _meta?.['x-codex-turn-metadata'] ?? {}
+  return {
+    assistant: 'codex',
+    thread: turn.thread_id,
+    helper: Boolean(
+      turn.subagent_kind ||
+      turn.parent_thread_id ||
+      /^(subagent|guardian_review|memory_consolidation)$/.test(turn.thread_source),
+    ),
+    scheduled: /^automation/.test(turn.turn_trigger),
   }
 }
 
@@ -166,17 +218,19 @@ const run = {
   // Asked once: a tool may start something, and the app says so itself if it did not.
   list_app_tools: () => appTool('list', {}),
   call_app_tool: async ({ name, input }) => (await appTool('call', { name, input })).result ?? null,
-  poll_updates: (_input, thread) => updates('poll', { thread }),
-  acknowledge_updates: ({ sequence }, thread) => updates('acknowledge', { thread, sequence }),
+  read_main_thread: (_input, caller) => mainThread('read', { caller }),
+  bind_main_thread: ({ automation, replace }, caller) =>
+    mainThread('bind', { caller, automation, replace }),
+  release_main_thread: (_input, caller) => mainThread('release', { caller }),
+  poll_updates: (_input, { thread }) => updates('poll', { thread }),
+  acknowledge_updates: ({ sequence }, { thread }) => updates('acknowledge', { thread, sequence }),
 }
 
 async function callTool({ name, arguments: input = {}, _meta }) {
   const reply = (value, isError = false) => ({ content: [{ type: 'text', text: value }], isError })
   if (!tools.some((offered) => offered.name === name)) return reply('Unknown tool.', true)
-  // The assistant itself says which thread is calling. A model cannot write this.
-  const thread = _meta?.['x-codex-turn-metadata']?.thread_id
   try {
-    return reply(JSON.stringify(await run[name](input, thread)))
+    return reply(JSON.stringify(await run[name](input, callerOf(_meta))))
   } catch (error) {
     if (error.message === 'unclaimable')
       return reply('This task is not waiting any more, or is not for this kind of worker.', true)
@@ -197,7 +251,7 @@ async function answer({ method, params }) {
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'job-applier', version: '0.3.0' },
+      serverInfo: { name: 'job-applier', version: '0.4.0' },
     }
   if (method === 'ping') return {}
   if (method === 'tools/list') return { tools }

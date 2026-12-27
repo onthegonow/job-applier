@@ -6,13 +6,15 @@ import {
   type AssistantView,
   type SetupView,
 } from '../functions/providers/provider.schemas.js'
+import { isWokenBy, readBinding, type Binding } from '../job-applier/lead-feed.js'
 import { nextRun } from '../lib/start-once.js'
 import { textProviders } from './adapters/index.js'
 import { assistantApps, type AssistantApp } from './adapters/apps.js'
 import { Blocker } from './contract.js'
 import { isInstalled } from './detect.js'
+import { mainThreadOf } from './main-thread.js'
 import { activeAssistant, chooseAssistant, readSettings } from './settings.js'
-import { chosenThread, shareAccess } from './task-access.js'
+import { shareAccess } from './task-access.js'
 import { taskQueue } from './task-queue.js'
 
 type Services = Pick<SingletonServices, 'kysely' | 'workflowService'>
@@ -78,7 +80,12 @@ export async function connectTools(services: Services, id: string, on: boolean) 
   await (on ? tools.connect() : tools.disconnect())
 }
 
-async function look(services: Services, app: AssistantApp, declined: string[]): Promise<View> {
+async function look(
+  services: Services,
+  app: AssistantApp,
+  declined: string[],
+  binding: Binding | null,
+): Promise<View> {
   const installed = isInstalled(app)
   const { id, name, download, wokenBy, threadVariable } = app
   return {
@@ -92,7 +99,7 @@ async function look(services: Services, app: AssistantApp, declined: string[]): 
     // An assistant that is not installed is never asked anything.
     ...(installed ? await readiness(services, app) : problem('not_installed')),
     tools: installed ? (providerOf(services, id)?.appTools?.state() ?? null) : null,
-    thread: chosenThread(wokenBy) ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
+    thread: isWokenBy(binding, wokenBy) ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
   }
 }
 
@@ -121,8 +128,9 @@ export function nextStepOf(
 export async function readSetup(services: Services): Promise<Setup> {
   shareAccess()
   const settings = readSettings()
+  const binding = readBinding()
   const assistants = await Promise.all(
-    assistantApps.map((app) => look(services, app, settings?.withoutThread ?? [])),
+    assistantApps.map((app) => look(services, app, settings?.withoutThread ?? [], binding)),
   )
   let chosen = settings?.provider ?? null
   const installed = assistants.filter((each) => each.installed)
@@ -134,6 +142,9 @@ export async function readSetup(services: Services): Promise<Setup> {
   return {
     assistants,
     chosen,
+    mainThread: binding
+      ? mainThreadOf(binding, (await taskQueue(services.kysely).lastSeen()).thread)
+      : null,
     active: activeAssistant()?.id ?? null,
     unreadable: settings === null,
     ...nextStepOf(assistants, chosen),

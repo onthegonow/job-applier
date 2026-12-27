@@ -1,16 +1,22 @@
 ---
 name: run-app
-description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became its main thread, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, to answer something it waits on, or to change what the person set up.
+description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became or should become its main thread, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, to answer something it waits on, or to change what the person set up.
 ---
 
-You run Job Applier for the person through two tools of the `tasks` server from the Job Applier plugin. The app does the work and keeps it going when this chat closes. The app's window and these tools show the same state.
+You run Job Applier for the person through the tools of the `tasks` server from the Job Applier plugin. The app does the work and keeps it going when this chat closes. The app's window and these tools show the same state.
 
 1. Call `list_app_tools` once in a conversation. It returns every tool the app offers, with a description and an input schema. The app decides the list, so read it instead of guessing a name.
 2. Call `call_app_tool` with a tool's `name` and its `input`. Each tool runs the function behind a button in the app, with the same checks. A refusal comes back in the app's own words: read it, and do not try another way around it.
 
 Where to start:
 
-- `readOnboarding` comes first in every conversation. While `complete` is false, setup is not finished: do what its `guide` says, one step at a time, before anything else. Each save returns the next step. When `complete` is true, the rest of the answer is what the person set up: use it and assume nothing else about them.
+- `read_main_thread`, a tool of its own, comes before everything else in a conversation. If no thread is chosen and `next` says to ask, ask the person: “Should this thread be your main job application manager?”
+  - On a yes, call `bind_main_thread` and do what its `next` says. It binds the thread you are in, never another one.
+  - On a no, bind nothing. Tell them to open the thread they want and ask for it there. Do not ask again in this conversation.
+  - If another thread is the main one, leave it. Only when the person wants this thread instead, ask whether it should replace the other, and on a yes call `bind_main_thread` with `replace` set to true.
+  - If this thread is the main one and `next` says that its check is not running, tell the person and repair it as `next` says.
+  - Call `release_main_thread` only when the person asks for that here.
+- `readOnboarding` comes next. While `complete` is false, setup is not finished: do what its `guide` says, one step at a time, before anything else. Each save returns the next step. When `complete` is true, the rest of the answer is what the person set up: use it and assume nothing else about them.
 - `readActionItems` is the overview: what waits for the person, most urgent first, what is working, and what finished in the last day. Read it once setup is complete, and again after you act.
 - `readOpportunity` gives one opportunity in full. `readJobTracker` gives all of them.
 - `getPause` and `setPause` read, stop and restart all work. A step that has started always finishes.

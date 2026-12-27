@@ -5,6 +5,11 @@ import {
   listOperatorTools,
   pollMainThread,
 } from '../functions/operator/operator.function.js'
+import {
+  bindMainThread,
+  readMainThread,
+  releaseMainThread,
+} from '../functions/providers/main-thread.function.js'
 import { assistantOnly } from '../middleware/assistant-access.middleware.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
@@ -37,5 +42,27 @@ wireHTTP({
   route: '/assistant/updates/acknowledge',
   auth: false,
   func: acknowledgeMainThread,
+  middleware: [localOperator, assistantOnly],
+})
+// Which thread is the main one. The tools server passes on who calls, so these need its token.
+wireHTTP({
+  method: 'post',
+  route: '/assistant/thread/read',
+  auth: false,
+  func: readMainThread,
+  middleware: [localOperator, assistantOnly],
+})
+wireHTTP({
+  method: 'post',
+  route: '/assistant/thread/bind',
+  auth: false,
+  func: bindMainThread,
+  middleware: [localOperator, assistantOnly],
+})
+wireHTTP({
+  method: 'post',
+  route: '/assistant/thread/release',
+  auth: false,
+  func: releaseMainThread,
   middleware: [localOperator, assistantOnly],
 })

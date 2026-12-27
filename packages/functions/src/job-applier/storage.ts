@@ -473,14 +473,6 @@ export const leadHost = () => ({
   api: process.env.JOB_APPLIER_API ?? 'http://127.0.0.1:7104/api',
 })
 
-/** Binds the main thread with the lead command, which owns that file. */
-export async function bindLead(thread: string, automation: string) {
-  const command = fileURLToPath(new URL('../../../../scripts/lead.ts', import.meta.url))
-  await promisify(execFile)(process.execPath, [command, 'bind', thread, automation], {
-    timeout: 15_000,
-  })
-}
-
 /** What detection may see of this Mac. */
 export const machine = () => ({ env: process.env, home: homedir(), exists: existsSync })
 

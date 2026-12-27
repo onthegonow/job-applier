@@ -53,20 +53,3 @@ export function allowsAssistant(authorization: string | null | undefined): boole
     Buffer.from(digest('Bearer ' + current.token)),
   )
 }
-
-/** The heartbeat name of a main thread that the desktop plugin wakes, so it has no schedule. */
-export const pluginWake = 'desktop-plugin'
-
-/**
- * The main thread chosen with `bun run lead bind`, if the given kind of assistant can wake it.
- * The plugin's waiter reads the same file.
- */
-export function chosenThread(wokenBy: 'heartbeat' | 'plugin'): string | null {
-  const file = join(jobApplierPaths().local, 'lead', 'binding.json')
-  const binding = readJson<{ thread: string; automation?: string } | null>(file, null)
-  if (!binding) return null
-  const { thread, automation } = binding
-  // Bindings from before the plugin's own name do not say.
-  if (automation === undefined) return thread
-  return (automation === pluginWake) === (wokenBy === 'plugin') ? thread : null
-}

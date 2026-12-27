@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
+import { chosenThread } from '../../job-applier/lead-feed.js'
 import { macAppVersion, pathExists, previewCopy } from '../../job-applier/storage.js'
 import {
   changesOutside,
@@ -12,7 +13,6 @@ import {
 } from '../contract.js'
 import { programOf } from '../detect.js'
 import { storedTask } from '../stored-task.js'
-import { chosenThread } from '../task-access.js'
 import { taskQueue } from '../task-queue.js'
 import { workerKinds } from '../worker-kinds.js'
 import type { BoundSteps } from '../task-steps.js'

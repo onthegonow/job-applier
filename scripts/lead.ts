@@ -1,17 +1,12 @@
-import { randomUUID } from 'node:crypto'
 import {
-  bindingFile,
+  bindThread,
   checkFeed,
+  checkState,
   leadFolder,
+  readBinding,
   unbound,
-  type Binding,
 } from '../packages/functions/src/job-applier/lead-feed.js'
-import {
-  leadHost,
-  lockedApplication,
-  readJson,
-  writeJson,
-} from '../packages/functions/src/job-applier/storage.js'
+import { leadHost } from '../packages/functions/src/job-applier/storage.js'
 import { postSetup, setUpFromTerminal } from '../packages/functions/src/providers/terminal-setup.js'
 
 /** One request to the app on this Mac. */
@@ -60,37 +55,31 @@ export async function lead(
       },
       folder,
     )
-  return lockedApplication(folder, async () => {
-    const file = bindingFile(folder)
-    const current = readJson<Binding | null>(file, null)
-    if (action === 'bind') {
-      if (
-        !value ||
-        !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(value) ||
-        !automation?.trim()
-      )
-        throw Error('Provide the chosen thread UUID and verified heartbeat ID')
-      if (value !== current?.thread || automation !== current.automation)
-        writeJson(file, { thread: value, automation, cursor: current?.cursor ?? randomUUID() })
-      return 'Bound. Verify by polling from the designated thread.'
+  if (action === 'bind') {
+    if (!value || !automation?.trim())
+      throw Error('Provide the chosen thread UUID and verified heartbeat ID')
+    // The command names the thread, so it is the person's word that it replaces another.
+    await bindThread({ thread: value, automation, replace: true }, folder)
+    return 'Bound. Verify by polling from the designated thread.'
+  }
+  if (action === 'status') {
+    const current = readBinding(folder)
+    if (!current) return unbound
+    const { thread, automation, polled, acknowledged } = current
+    return {
+      thread,
+      automation,
+      acknowledged,
+      lastPoll: polled ? new Date(polled).toISOString() : null,
+      state: {
+        no_heartbeat: 'heartbeat missing',
+        waiting: 'awaiting first poll',
+        stale: 'stale',
+        checking: 'recent poll',
+      }[checkState(current)],
     }
-    if (action === 'status') {
-      if (!current) return unbound
-      const { thread, automation, polled, acknowledged } = current
-      return {
-        thread,
-        automation,
-        acknowledged,
-        lastPoll: polled ? new Date(polled).toISOString() : null,
-        state: !polled
-          ? 'awaiting first poll'
-          : Date.now() - polled > 35 * 60000
-            ? 'stale'
-            : 'recent poll',
-      }
-    }
-    throw Error('Unknown action. Use status, bind, poll, ack, tools, tool or setup.')
-  })
+  }
+  throw Error('Unknown action. Use status, bind, poll, ack, tools, tool or setup.')
 }
 /** `job-applier setup` for an installation that ships only this script. */
 export async function setup(args: string[], { api, environment } = leadHost()) {

@@ -23,7 +23,7 @@ The scheduled check, every 15 minutes in the chosen main thread:
 - Call \`poll_updates\`. It returns what is new, oldest first, and starts nothing.
 - Tell the person what matters and leave out routine work. Stay quiet if nothing is new.
 - When every update is handled, call \`acknowledge_updates\` with the last \`sequence\`. If \`more\` is true, poll again. Never acknowledge an update you did not see or could not handle.
-- In a scheduled check, never call \`call_app_tool\`. What needs doing waits for the person.
+- In a scheduled check, never call \`call_app_tool\`, \`bind_main_thread\` or \`release_main_thread\`. What needs doing waits for the person.
 
 These tools are for this thread only. Never pass them to another agent. If they are missing, the person can connect them in Job Applier's setup.
 `
@@ -31,7 +31,7 @@ These tools are for this thread only. Never pass them to another agent. If they 
 /** The same text as a skill of the ChatGPT plugin. */
 export const mainThreadSkill = () => `---
 name: run-app
-description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became its main thread, for its scheduled check, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, or to answer something it waits on.
+description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became or should become its main thread, for its scheduled check, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, or to answer something it waits on.
 ---
 
 ${mainThreadGuide()}`

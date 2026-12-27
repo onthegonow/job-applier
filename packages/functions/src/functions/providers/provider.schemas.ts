@@ -30,10 +30,23 @@ export const AssistantView = z.object({
   thread: z.enum(['chosen', 'declined', 'open']),
 })
 
+/** The chosen main thread, whichever assistant it is in. */
+export const MainThreadView = z.object({
+  assistant: z.string(),
+  name: z.string(),
+  wokenBy: z.enum(['heartbeat', 'plugin']),
+  /** Epoch milliseconds. Null for a thread chosen before this was kept. */
+  boundAt: z.number().nullable(),
+  /** When it last asked for updates, or last listened for work. */
+  lastCheck: z.number().nullable(),
+  state: z.enum(['checking', 'waiting', 'stale', 'no_heartbeat']),
+})
+
 export const SetupView = z.object({
   assistants: z.array(AssistantView),
   /** The person's saved choice. */
   chosen: z.string().nullable(),
+  mainThread: MainThreadView.nullable(),
   /** The assistant that new work goes to. Null while the person still has to choose. */
   active: z.string().nullable(),
   /** The settings file could not be read, so the choice is asked again. */
@@ -49,6 +62,8 @@ export const SetupInput = z.object({
   check: z.string().max(50).optional(),
   /** Do without a main thread for this assistant. */
   withoutThread: z.string().max(50).optional(),
+  /** Leave the app without a main thread. */
+  releaseThread: z.boolean().optional(),
   /** The person agreed to give this assistant's main thread the app's tools. */
   connect: z.string().max(50).optional(),
   /** Takes them away again. */
