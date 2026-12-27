@@ -34,7 +34,7 @@ const put = (path: string, data: unknown) => {
   return path
 }
 const page = (count: number) =>
-  `<style>@page{size:letter}</style><main>${Array.from({ length: count }, (_, i) => `<li><span data-field="t${i + 1}"></span></li>`).join('')}</main>`
+  `<style>@page{size:letter}</style><main class="page">${Array.from({ length: count }, (_, i) => `<li><span data-field="t${i + 1}"></span></li>`).join('')}</main>`
 
 async function setup(t: TestContext) {
   const server = await assistantServer()
@@ -52,8 +52,9 @@ async function setup(t: TestContext) {
   put(
     join(root, 'packages/functions/src/job-applier/pdf-renderer.ts'),
     `const { html } = await Bun.stdin.json()
-if (html.includes('Too long')) throw Error('Tailored résumé exceeds one page.')
-process.stdout.write('%PDF-' + html)`,
+const long = html.includes('Too long')
+if (long && !html.includes('data-flow')) throw Error('The résumé exceeds one page.')
+process.stdout.write('%PDF-' + (long ? '/Type /Page /Type /Page ' : '') + html)`,
   )
   t.after(() => setMachineForTests(null))
   put(join(root, 'outputs/opportunity-scout/jobs.json'), {
@@ -195,22 +196,26 @@ void test('PDFs are repaired from the text, and names that repeat are told apart
     entry('Twin', 'EU main', '41', text),
     entry('Twin', 'EU main', '42', { ...text, t3: 'For [[whom]]' }),
     entry('Long', 'EU main', null, { ...text, t2: 'Too long' }),
+    entry('Long main', null, null, { ...text, t2: 'Too long' }),
   )
   put(join(root, 'elsewhere/handoff.json'), handoff)
   const { added, pdfs } = await load()
-  assert.equal(added.length, 8)
+  assert.equal(added.length, 9)
   const noted = pdfs.filter((each) => each.note)
   assert.deepEqual(
     noted.map((each) => [each.name, each.state]),
     [
+      // A main résumé is made at any length.
+      ['Long main', 'written'],
       ['Twin – Cook', 'written'],
       ['Long', 'skipped'],
       // It has only its PDF.
       ['Old one', 'written'],
     ],
   )
-  assert.match(noted[0].note ?? '', /placeholders/)
-  assert.match(noted[1].note ?? '', /exceeds one page/)
+  assert.match(noted[1].note ?? '', /placeholders/)
+  assert.match(noted[2].note ?? '', /of this role résumé could not be made: The résumé exceeds/)
+  assert.match(noted[0].note ?? '', /runs to 2 pages.* does not fit one page/)
   assert.deepEqual(
     (await tree()).filter((each) => each.name === 'Twin').map((each) => each.displayName),
     ['Twin – Baker', 'Twin – Cook'],

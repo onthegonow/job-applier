@@ -12,6 +12,8 @@ import { appFolders } from '../providers/adapters/plugin-files.js'
 import { homeFolder } from '../providers/detect.js'
 import {
   editorSnapshot,
+  flowing,
+  flows,
   forkForJob,
   hasCopy,
   hasMadeEditor,
@@ -20,6 +22,7 @@ import {
   jobFolder,
   madeByApp,
   onPaper,
+  pageCount,
   renderDraft,
   replaceMain,
   resume as editResume,
@@ -32,6 +35,7 @@ import {
   type Draft,
 } from './drafts.js'
 import { resumeTreeGuide } from './onboarding-guide.js'
+import { resumePreferences } from './resume-reading.js'
 import { buildResume, resumeFileStem } from './resumes.js'
 import {
   HandoffDraft,
@@ -765,12 +769,14 @@ const printers = 4
 
 /**
  * Prints a résumé's text as it is now and puts that into the person's folder. What was printed is
- * kept in the app's own folder by its text, so a repeated export prints only what changed.
+ * kept in the app's own folder by its text, so a repeated export prints only what changed. A main
+ * résumé is never refused for its length: it runs over pages, and the note says so.
  */
 async function exportOne(
   content: Content,
   row: Row,
   late: boolean,
+  maxPages: number | null,
 ): Promise<Pick<Exported, 'state' | 'note'>> {
   const path = join(row.exportFolder, resumePdf)
   if (previewMode()) return { state: 'skipped', note: 'A preview copy exports nothing.' }
@@ -782,35 +788,66 @@ async function exportOne(
         : { state: 'skipped', note: 'The app has no text of it to make a PDF from.' }
     const html = renderDraft(draft.template, draft.fields)
     const region = row.region === 'eu' ? 'EU' : 'US'
-    const page = {
-      region,
-      release: { region, html_sha256: '', sha256: '' },
-      html,
-      changes: {},
-      original: '',
-      edited: { name: load(html)('h1').first().text() },
-    } satisfies Parameters<typeof buildResume>[0]
-    const folder = join(jobApplierPaths().applier, 'resume-tree', row.id, digest(html).slice(0, 12))
-    const printed = join(folder, resumeFileStem(page) + '.pdf')
-    const note = hasPrompts(draft.fields)
-      ? 'It has unresolved [[placeholders]], so it is not ready to send.'
-      : null
-    if (!pathExists(printed)) {
+    const toPrint = (html: string) => {
+      const page = {
+        region,
+        release: { region, html_sha256: '', sha256: '' },
+        html,
+        changes: {},
+        original: '',
+        edited: { name: load(html)('h1').first().text() },
+      } satisfies Parameters<typeof buildResume>[0]
+      const folder = join(
+        jobApplierPaths().applier,
+        'resume-tree',
+        row.id,
+        digest(html).slice(0, 12),
+      )
+      return {
+        path: join(folder, resumeFileStem(page) + '.pdf'),
+        print: () => buildResume(page, folder),
+      }
+    }
+    const main = row.label === 'main'
+    const own = toPrint(html)
+    const longer = main && !flows(html) ? toPrint(flowing(html)) : null
+    let printed = [own, longer].find((each) => each && pathExists(each.path))?.path
+    if (!printed) {
       if (late) return { state: 'pending', note: 'Not made yet. Call exportResumePdfs to go on.' }
-      await buildResume(page, folder)
+      printed = await own.print().catch((error: unknown) => {
+        if (longer && error instanceof Error && /overflows|exceeds/.test(error.message))
+          return longer.print()
+        throw error
+      })
     }
     const pdf = readPrivate(printed)
+    const pages = pageCount(pdf)
+    const limit = maxPages ?? (longer ? 1 : null)
+    const note =
+      [
+        hasPrompts(draft.fields) &&
+          'It has unresolved [[placeholders]], so it is not ready to send.',
+        main &&
+          limit &&
+          pages > limit &&
+          `It runs to ${pages} pages, because its text does not fit ${limit === 1 ? 'one page' : `${limit} pages`}.`,
+      ]
+        .filter(Boolean)
+        .join(' ') || null
     if (pathExists(path) && readPrivate(path).equals(pdf)) return { state: 'kept', note }
     writePrivate(path, pdf)
     return { state: 'written', note }
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
-    return { state: 'skipped', note: `Its PDF could not be made: ${reason}` }
+    return {
+      state: 'skipped',
+      note: `The PDF of this ${row.label} résumé could not be made: ${reason}`,
+    }
   }
 }
 
 async function exportRows({ kysely: db, content }: Services, rows: Row[], all: Row[]) {
-  const names = await displayNames(db, all)
+  const [names, { maxPages }] = await Promise.all([displayNames(db, all), resumePreferences(db)])
   const pdfs: Exported[] = []
   const until = Date.now() + exportMs
   for (let i = 0; i < rows.length; i += printers) {
@@ -819,7 +856,7 @@ async function exportRows({ kysely: db, content }: Services, rows: Row[], all: R
       id: row.id,
       name: names.get(row.id) ?? row.name,
       path: join(row.exportFolder, resumePdf),
-      ...(await exportOne(content, row, late)),
+      ...(await exportOne(content, row, late, maxPages)),
     }))
     pdfs.push(...(await Promise.all(made)))
   }

@@ -337,7 +337,7 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
         if (error) {
           const message = stderr
             .toString()
-            .match(/(?:Tailored résumé (?:overflows|exceeds)|This exceeds one page)[^\n]*/)?.[0]
+            .match(/(?:The résumé (?:overflows|exceeds)|This exceeds one page)[^\n]*/)?.[0]
           reject(
             new Error(
               message ??
