@@ -30,7 +30,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI4OURBNjg1NEY2M0U0MzYKUldRMjVHTlBoYWFkdVBkMWNiTEdqdU5sVjc2ZWNUTy90YmM3cWF2ZndXN2NjT2FYVkw5U3ZFWloK",
       "endpoints": [
         "https://updates.benpollack.tech/v1/updates/{{target}}/{{arch}}/{{current_version}}"
       ],
