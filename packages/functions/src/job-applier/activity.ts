@@ -3,12 +3,13 @@ import type { SingletonServices } from '#pikku/function'
 import type { z } from 'zod'
 import { Subject } from './assessment.schemas.js'
 import { assessment } from './assessment.js'
-import type { Store } from './codex-queue.js'
+import { RequestStatus, status as requestStatus, type Store } from './codex-queue.js'
 import { DocumentKey } from './outline.schemas.js'
 import { runPath } from './outline.js'
 import { readJson, jobApplierPaths } from './storage.js'
 import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
 
+export { RequestStatus, requestStatus }
 const requests = 'jobApplierCodexRuns'
 /** Browser requests that stopped. Only IDs and the reason's code, never what was asked. */
 export const stoppedRequests = (db: Store) =>
