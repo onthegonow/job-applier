@@ -394,7 +394,7 @@
   "flow__pdf_failed": "PDF failed · save the letter to retry",
   "flow__pdf_empty": "Letter empty",
   "flow__wait": "Not detected",
-  "codex__open": "Open Codex thread",
+  "codex__open": "Open your assistant’s thread",
   "codex__incomplete": "The page is incomplete. Check the field results before retrying.",
   "codex__stalled": "No progress for {seconds}s. Checking for a stalled browser action.",
   "codex__opening": "Checking the application window…",
