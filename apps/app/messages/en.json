@@ -938,6 +938,7 @@
   "setup__saved": "Saved.",
   "setup__failed": "This could not be saved. Try again.",
   "setup__finish": "Finish setup",
+  "setup__dismiss": "Dismiss",
   "setup__complete": "Setup is complete. You can change your résumé and job search in Settings.",
   "mac__setupTitle": "Get started",
   "mac__setupFirstJob": "Your tracker is empty. Ask your assistant in its main thread to run your first job search. To save one LinkedIn posting yourself, open Tools and choose Create capture form.",

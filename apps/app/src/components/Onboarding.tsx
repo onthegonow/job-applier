@@ -183,18 +183,21 @@ function Step({
   )
 }
 
-const takeFocus = (line: HTMLElement | null) => line?.focus()
+const takeFocus = (button: HTMLButtonElement | null) => button?.focus()
 
 /** The first-run steps. The person does them here or with their assistant; both save the same. */
 export function FirstRun() {
   const { data } = useOnboarding()
   const finish = useFinish()
-  // The button goes away with the steps, so focus moves to the line that replaces them.
+  // The button goes away with the steps, so focus moves to the one that replaces it.
   if (data?.complete && finish.isSuccess)
     return (
-      <p role="status" tabIndex={-1} ref={takeFocus} className="mb-3 text-sm outline-none">
-        {m.setup__complete()}
-      </p>
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <p role="status">{m.setup__complete()}</p>
+        <Button size="sm" variant="ghost" ref={takeFocus} onClick={() => finish.reset()}>
+          {m.setup__dismiss()}
+        </Button>
+      </div>
     )
   if (!data || data.complete) return null
   const { assistant, resume, search } = data
