@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { z } from 'zod'
 import { claudeDesktopProvider } from '../../src/providers/adapters/claude-desktop.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
+import { pluginVersion } from '../../src/providers/adapters/plugin-files.js'
 import { accessFile } from '../../src/providers/task-access.js'
 import {
   assistantServer,
@@ -204,18 +205,29 @@ void test('task text reaches only the claim: not the list, logs, arguments or er
 void test('the routes refuse a caller without the token and any preview copy', async (t) => {
   const { access, db } = await setup(t)
   assert.equal(statSync(accessFile()).mode & 0o777, 0o600)
-  const call = (token: string) =>
+  const send = (token: string, version = pluginVersion) =>
     fetch(access.url + '/assistant/tasks/list', {
       method: 'POST',
       headers: {
         Origin: new URL(access.url).origin,
         'Content-Type': 'application/json',
         Authorization: 'Bearer ' + token,
+        ...(version && { 'X-Job-Applier-Plugin': version }),
       },
       body: '{}',
-    }).then((response) => response.status)
+    })
+  const call = async (token: string) => (await send(token)).status
   assert.equal(await call(access.token), 200)
   assert.equal(await call('wrong'), 401)
+  // A chat with another plugin version, or one too old to name its version, is told to update.
+  for (const [version, words] of [
+    ['0.4.0', /runs version 0\.4\.0 .*Update the plugin.* new chat/],
+    ['', /an older Job Applier plugin/],
+  ] as const) {
+    const old = await send(access.token, version)
+    assert.equal(old.status, 409)
+    assert.match(((await old.json()) as { message: string }).message, words)
+  }
   process.env.JOB_APPLIER_PREVIEW = '1'
   t.after(() => delete process.env.JOB_APPLIER_PREVIEW)
   assert.equal(await call(access.token), 401)
@@ -305,6 +317,7 @@ const post = (access: { url: string; token: string }, path: string, body: unknow
       Origin: new URL(access.url).origin,
       'Content-Type': 'application/json',
       Authorization: 'Bearer ' + access.token,
+      'X-Job-Applier-Plugin': pluginVersion,
     },
     body: JSON.stringify(body),
   })

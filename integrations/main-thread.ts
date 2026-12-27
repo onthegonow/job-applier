@@ -1,6 +1,7 @@
 // What a main thread without the Claude plugin is told about the app's tools. The steps and the
 // safety rules are the run-app skill's own text, so both assistants always follow the same ones.
 import { readFileSync, writeFileSync } from 'node:fs'
+import { pluginVersion } from '../packages/functions/src/providers/adapters/plugin-files.js'
 
 const skill = new URL('./claude-desktop/skills/run-app/SKILL.md', import.meta.url)
 const from = '1. Call `list_app_tools`'
@@ -37,8 +38,7 @@ description: Runs Job Applier from the main thread with the app's own tools, and
 
 ${mainThreadGuide()}`
 
-/** Of both plugins and their server. Raise it with every change to either, then run this file. */
-export const pluginVersion = '0.6.0'
+export { pluginVersion }
 const version = /(?<="?version"?: ['"])\d+\.\d+\.\d+/
 
 const at = (path: string) => new URL(path, import.meta.url)
@@ -49,6 +49,7 @@ export const generated = (): [file: URL, text: string][] => [
     './chatgpt-desktop/plugins/job-applier/plugin.json',
     './claude-desktop/.claude-plugin/plugin.json',
     './claude-desktop/scripts/tasks-server.mjs',
+    './claude-desktop/scripts/job-applier.mjs',
   ].map((path): [URL, string] => [
     at(path),
     readFileSync(at(path), 'utf8').replace(version, pluginVersion),

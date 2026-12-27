@@ -8,6 +8,21 @@ const claude = 'integrations/claude-desktop/'
 export const pluginName = 'job-applier'
 export const pluginId = `${pluginName}@${pluginName}`
 
+/**
+ * Of both plugins, their server and the script that calls the app. Raise it with every change to
+ * any of them, then run `integrations/main-thread.ts`.
+ */
+export const pluginVersion = '0.6.1'
+/** The header in which a plugin says which version is calling. */
+export const pluginHeader = 'x-job-applier-plugin'
+
+/**
+ * What a chat is told when its plugin is not the one this copy of the app installs: an older copy
+ * the assistant still holds, or a chat that began before the update. The same for both assistants.
+ */
+export const updateStep = (sent: string | null | undefined) =>
+  `This chat runs ${sent ? `version ${sent} of the Job Applier plugin` : 'an older Job Applier plugin'}, and the app needs version ${pluginVersion}. Tell the person to update the Job Applier plugin: press “Update the plugin” in Job Applier's setup, or update it in this assistant's own plugin settings. Then start a new chat.`
+
 export type PluginSource = {
   /** Where the plugin's own folder is among the files. */
   folder: string

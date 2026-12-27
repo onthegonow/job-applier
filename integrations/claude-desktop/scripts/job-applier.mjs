@@ -10,6 +10,8 @@ const local = join(
   'local',
 )
 export const localFile = (...parts) => join(local, ...parts)
+/** Sent with every call, so the app can say when this plugin needs an update. */
+const plugin = { version: '0.6.1' }
 
 /** Where the guard says which of the plugin's agents is about to claim a task. */
 export const guardFile = (taskId) =>
@@ -41,6 +43,7 @@ async function post(path, body, timeoutMs = 30_000, explain = false) {
       Origin: new URL(url).origin,
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
+      'X-Job-Applier-Plugin': plugin.version,
     },
     body: JSON.stringify(body),
     redirect: 'error',

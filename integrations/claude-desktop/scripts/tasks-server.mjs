@@ -261,7 +261,7 @@ async function answer({ method, params }) {
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'job-applier', version: '0.6.0' },
+      serverInfo: { name: 'job-applier', version: '0.6.1' },
     }
   if (method === 'ping') return {}
   if (method === 'tools/list') return { tools }
