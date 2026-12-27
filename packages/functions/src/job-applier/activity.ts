@@ -9,6 +9,15 @@ import { runPath } from './outline.js'
 import { readJson, jobApplierPaths } from './storage.js'
 import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
 
+const requests = 'jobApplierCodexRuns'
+/** Browser requests that stopped. Only IDs and the reason's code, never what was asked. */
+export const stoppedRequests = (db: Store) =>
+  db
+    .selectFrom(requests)
+    .select(['requestId', 'jobId', 'kind', 'reason', 'document'])
+    .where('state', '=', 'blocked')
+    .execute()
+
 // Return only display metadata. Workflow inputs include private application documents.
 export async function trackerActivity(
   db: Store,
@@ -39,7 +48,7 @@ export async function trackerActivity(
   }
   const [reviews, companies, generating] = await Promise.all([
     db
-      .selectFrom('jobApplierCodexRuns')
+      .selectFrom(requests)
       .select(['jobId', 'state', 'document', 'threadId', 'requestId'])
       .where('kind', '=', 'review')
       .where('state', 'in', ['queued', 'running', 'blocked'])

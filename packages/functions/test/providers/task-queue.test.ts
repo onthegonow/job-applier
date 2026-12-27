@@ -36,9 +36,10 @@ async function claimed(queue: ReturnType<typeof taskQueue>) {
   return claim
 }
 
-void test('of two workers racing for one task, one gets it', async (t) => {
+void test('the list has IDs and kinds only, and of two workers racing for one task, one gets it', async (t) => {
   const { queue } = await setup(t)
   await queue.offer(task)
+  assert.deepEqual(await queue.waiting(), [{ taskId: id, kind: 'text' }])
   const claims = await Promise.all([queue.claim(id, 'one'), queue.claim(id, 'two')])
   const [won, ...others] = claims.filter(Boolean)
   assert.equal(others.length, 0)
@@ -56,12 +57,6 @@ void test('a split prompt joins back exactly and no part is too long to travel',
       assert.equal(Buffer.from(part).toString(), part, 'a character was split')
     }
   }
-})
-
-void test('the waiting list has IDs and kinds only', async (t) => {
-  const { queue } = await setup(t)
-  await queue.offer(task)
-  assert.deepEqual(await queue.waiting(), [{ taskId: id, kind: 'text' }])
 })
 
 void test('an expired claim goes back, its token stops working, and three claims is the limit', async (t) => {
@@ -270,4 +265,66 @@ void test('missing tools are remembered from the last task that needed them', as
   const later = await queue.claim('later', 'worker')
   await queue.submit('later', later!.claimToken, '{"blocked":"tab"}')
   assert.deepEqual(await missing(), { browser: false, mail: true })
+})
+
+const read = { ...task, kind: 'browser.read' }
+const ids = async (queue: ReturnType<typeof taskQueue>) =>
+  (await queue.waiting()).map(({ taskId }) => taskId)
+
+void test('one browser task is out at a time, the person’s first and then the oldest', async (t) => {
+  const { queue, clock } = await setup(t)
+  for (const each of [task, { ...read, taskId: 'read' }, { ...act, taskId: 'fill' }, read]) {
+    await queue.offer({ ...each, taskId: each === task ? 'text' : each.taskId })
+    clock.now += 1
+  }
+  // Only the browser task whose turn it is can be seen or taken. Other work is not held back.
+  assert.deepEqual(await ids(queue), ['fill', 'text'])
+  assert.equal(await queue.claim('read', 'early'), null)
+  assert.ok(await queue.claim('text', 'worker'))
+  const [fill, ...others] = (
+    await Promise.all(['read', 'fill', id].map((taskId) => queue.claim(taskId, taskId)))
+  ).filter(Boolean)
+  assert.equal(others.length, 0)
+  // The ones behind it are announced when the seat is free, not before.
+  assert.equal(await queue.announce(false), 0)
+  assert.equal((await queue.submit('fill', fill!.claimToken, '{"ok":true}')).result, 'accepted')
+  assert.deepEqual(await ids(queue), ['read'])
+  assert.equal(await queue.announce(false), 1)
+  assert.equal(await queue.claim(id, 'early'), null)
+  const first = await queue.claim('read', 'worker')
+  assert.equal(await queue.release('read', first!.claimToken, 'needs_user'), true)
+  assert.ok(await queue.claim(id, 'worker'))
+})
+
+void test('a run that has the browser keeps its seat until it ends, except while its task waits here', async (t) => {
+  const { db, queue } = await setup(t)
+  const run = { workflow: 'synthetic', status: 'running', input: '{}' }
+  for (const workflowRunId of ['form', 'outreach', 'other'])
+    await db
+      .insertInto('workflowRuns')
+      .values({ ...run, workflowRunId })
+      .execute()
+  const end = (workflowRunId: string) =>
+    db
+      .updateTable('workflowRuns')
+      .set({ status: 'completed' })
+      .where('workflowRunId', '=', workflowRunId)
+      .execute()
+  // Its assistant works inside the run, so no task shows that the browser is in use.
+  assert.deepEqual([await queue.seat('form'), await queue.seat('form')], [true, true])
+  assert.equal(await queue.seat('outreach'), false)
+  await queue.offer({ ...read, runId: 'other' })
+  assert.deepEqual(await ids(queue), [])
+  assert.equal(await queue.claim(id, 'worker'), null)
+  await end('form')
+  assert.equal(await queue.seat('outreach'), true)
+  assert.equal(await queue.claim(id, 'worker'), null)
+  // Once its own task waits for a worker, the claim is what seats it.
+  await queue.offer({ ...act, taskId: 'send', runId: 'outreach' })
+  assert.deepEqual(await ids(queue), ['send'])
+  const send = await queue.claim('send', 'worker')
+  assert.equal((await queue.submit('send', send!.claimToken, '{"ok":true}')).result, 'accepted')
+  assert.equal(await queue.claim(id, 'worker'), null)
+  await end('outreach')
+  assert.ok(await queue.claim(id, 'worker'))
 })
