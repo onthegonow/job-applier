@@ -5,7 +5,8 @@
 // The webview points at the sidecar's own HTTP origin rather than at
 // `tauri://localhost`, so cookies are first-party and there is no CORS. The
 // sidecar is the application; this shell only supervises it: `server` runs it,
-// `window` shows it, `menu` is the menu-bar icon and `update` replaces the app.
+// `window` shows it, `menu` is the menu-bar icon, `notify` interrupts the person
+// and `update` replaces the app.
 
 // A sidecar shell is a desktop program by construction, and saying so here is
 // the difference between an answer and a linker error: `bun build --compile`
@@ -22,6 +23,7 @@ mod host;
 mod invite;
 mod location;
 mod menu;
+mod notify;
 mod pikku;
 mod prepare;
 mod server;
@@ -75,6 +77,7 @@ pub fn run() {
             menu::add(app)?;
             server::start(app.handle().clone());
             update::watch(app.handle().clone());
+            notify::watch(app.handle().clone());
             #[cfg(debug_assertions)]
             drive::listen(app.handle());
             Ok(())

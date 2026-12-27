@@ -4,5 +4,6 @@
 /// Every plugin in this app's `native.plugins`, initialised.
 pub fn plugins<R: tauri::Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     let builder = builder.plugin(tauri_plugin_shell::init());
+    let builder = builder.plugin(tauri_plugin_notification::init());
     builder
 }
