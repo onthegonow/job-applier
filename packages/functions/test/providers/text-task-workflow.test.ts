@@ -62,7 +62,9 @@ async function inProcess(t: TestContext) {
     rpcWithWire: (name: keyof typeof steps, data: never, wire: never) =>
       steps[name].func({ kysely: db, logger } as never, data, wire),
   }
-  t.mock.method(globalThis, 'setTimeout', (run: () => void) => setImmediate(run))
+  // A test may come here twice. A mock over a mock would outlive it, in every later file.
+  if (!('mock' in setTimeout))
+    t.mock.method(globalThis, 'setTimeout', (run: () => void) => setImmediate(run))
   // This service keeps runs in memory. A task looks for its run in the database.
   await db
     .insertInto('workflowRuns')
