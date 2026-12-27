@@ -1,3 +1,4 @@
+import { ConflictError } from '#pikku/error'
 import type { SingletonServices } from '../application-types.js'
 import type { z } from 'zod'
 import type { OutlineKey } from './outline.schemas.js'
@@ -8,6 +9,7 @@ import { readJobSearch } from './onboarding.js'
 import { editorRequirements } from './requirements.js'
 import { treeParent } from './resume-tree.js'
 import { resumePreferences } from './resume-reading.js'
+import { assertPosting } from './storage.js'
 import { permitsLetter } from './tracker.js'
 import { trackedJobs } from './tracked-jobs.js'
 
@@ -46,8 +48,9 @@ async function evidence(services: Services, input: Key) {
 type Found = Awaited<ReturnType<typeof evidence>>
 export type Evidence = Omit<Found, 'parent'> & Partial<Pick<Found, 'parent'>>
 export async function context(services: Services, input: Key) {
+  assertPosting(input.id)
   if (!(await permitsLetter(services.catalogSheets, input.id)))
-    throw Error('Capture the cover letter field first.')
+    throw new ConflictError('Capture the cover letter field first.')
   return planLetter(input, await evidence(services, input))
 }
 export async function resumeContext(services: Services, input: Key) {

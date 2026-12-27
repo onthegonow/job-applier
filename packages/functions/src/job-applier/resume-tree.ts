@@ -35,6 +35,7 @@ import {
   setEnterpriseParent,
   type Draft,
 } from './drafts.js'
+import { finishedLetterPdf, readDraft, syncLetterPdf } from './letters.js'
 import { resumeTreeGuide } from './onboarding-guide.js'
 import { resumePreferences } from './resume-reading.js'
 import { buildResume, resumeFileStem } from './resumes.js'
@@ -43,6 +44,7 @@ import {
   ResumeHandoff,
   type ForkResumeInput,
   type ForkResumeOutput,
+  type ExportLetterPdfOutput,
   type ExportResumePdfsOutput,
   type ImportResumesOutput,
   type MergePreview,
@@ -86,6 +88,7 @@ const slotNames = {
 /** The one main résumé of a person who has no other and named no market for it. */
 const onlyMain = 'Main résumé'
 const rootOf = () => jobApplierPaths().root
+const noSuchJob = () => new NotFoundError('No such job is tracked. Add it with addJob first.')
 /** Names are compared the way a person reads them. */
 const alike = (name: string) =>
   name
@@ -566,7 +569,7 @@ export const forkResume = (
   alone(async () => {
     const { kysely: db, content } = services
     const { jobId, paper, description, location, role } = input
-    if (jobId && !(await trackedJob(db, jobId))) throw new NotFoundError('No such job is tracked.')
+    if (jobId && !(await trackedJob(db, jobId))) throw noSuchJob()
     const rows = await sync(db)
     const parent = input.parent ? find(rows, input.parent) : mainFor(rows, jobId)
     const label = input.label ?? (jobId ? 'opportunity' : 'role')
@@ -778,6 +781,12 @@ export const mergeResumeUp = (
     return { into: await viewOf(services, target.id), merged: changes.length }
   })
 
+/** The résumé that a job's application uses, on this paper if there is one. */
+function usedFor(rows: Row[], jobId: string, region: string) {
+  const mine = rows.filter((row) => row.jobId === jobId && inJob(row))
+  return mine.find((each) => each.region === region.toLowerCase()) ?? mine[0]
+}
+
 /** Puts a PDF the app just made into the person's folder of that job's résumé, if it has one. */
 export async function exportPdf(
   db: Db,
@@ -787,8 +796,7 @@ export async function exportPdf(
   name: typeof resumePdf | typeof letterPdf,
 ) {
   if (previewMode()) return
-  const mine = (await current(db)).filter((row) => row.jobId === jobId && inJob(row))
-  const row = mine.find((each) => each.region === region.toLowerCase()) ?? mine[0]
+  const row = usedFor(await current(db), jobId, region)
   if (row && (name === letterPdf || row.region === region.toLowerCase()))
     writePrivate(join(row.exportFolder, name), readPrivate(pdf))
 }
@@ -901,6 +909,42 @@ export async function exportResumePdfs(
 ): Promise<z.infer<typeof ExportResumePdfsOutput>> {
   const rows = await current(services.kysely)
   return { pdfs: await exportRows(services, resume ? [find(rows, resume)] : rows, rows) }
+}
+
+/** Puts the PDF of a job's saved cover letter beside its résumé, and makes it first if needed. */
+export async function exportLetterPdf(
+  db: Db,
+  jobId: string,
+): Promise<z.infer<typeof ExportLetterPdfOutput>> {
+  if (!(await trackedJob(db, jobId))) throw noSuchJob()
+  const { current: letter, version } = readDraft(jobId, jobApplierPaths())
+  if (!letter?.text.trim())
+    throw new ConflictError(
+      'This job has no cover letter yet. Read readLetterOutline, then call startDocumentGeneration.',
+    )
+  const row = usedFor(await current(db), jobId, letter.region)
+  if (!row)
+    throw new ConflictError(
+      'This job has no résumé folder yet. Call forkResume with this jobId first.',
+    )
+  const path = join(row.exportFolder, letterPdf)
+  if (previewMode()) return { path, state: 'skipped', note: 'A preview copy exports nothing.' }
+  try {
+    // The person asked for it, so it does not wait for the letter step to be checked.
+    await syncLetterPdf(jobId, version, async () => true)
+    const made = finishedLetterPdf(jobId)
+    if (!made) return { path, state: 'skipped', note: 'The letter just changed. Call this again.' }
+    const pdf = readPrivate(made.pdf)
+    const note = hasPrompts({ letter: letter.text })
+      ? 'It has unresolved [[placeholders]], so it is not ready to send.'
+      : null
+    if (pathExists(path) && readPrivate(path).equals(pdf)) return { path, state: 'kept', note }
+    writePrivate(path, pdf)
+    return { path, state: 'written', note }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    return { path, state: 'skipped', note: `Its PDF could not be made: ${reason}` }
+  }
 }
 
 const maxBytes = 10 * 1024 * 1024

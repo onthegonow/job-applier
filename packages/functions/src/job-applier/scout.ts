@@ -24,6 +24,8 @@ import {
 export { capturedPostingSchema, postingReviewSchema, reviewMapSchema } from './scout.schemas.js'
 export type { CapturedPosting, PostingReview } from './scout.schemas.js'
 
+/** The source of a job that has no address. */
+export const addedByPerson = 'Added by you'
 const intakeTokenPattern = /^[\w-]{32}$/
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 
@@ -52,7 +54,15 @@ export interface ScoutJob {
   url: string
   review?: PostingReview
   score: number | null
+  /** The person described it, so no page was saved. A page saved later takes its place. */
+  told?: boolean
+  /** Where it is, in the person's words. A review says it better. */
+  location?: string
+  /** The person asked for a cover letter before any application form was read. */
+  coverLetter?: boolean
 }
+/** A posting from a page, or one the person described, whose address can be empty. */
+export type Posting = CapturedPosting & Pick<ScoutJob, 'told' | 'location' | 'coverLetter'>
 
 type JobCatalog = Record<string, ScoutJob>
 const allowedTags = new Set(
@@ -67,7 +77,7 @@ const htmlEntities: Record<string, string> = {
   '"': '&quot;',
   "'": '&#x27;',
 }
-const escape = (text: string) => text.replace(/[&<>"']/g, (char) => htmlEntities[char]!)
+export const escape = (text: string) => text.replace(/[&<>"']/g, (char) => htmlEntities[char]!)
 const visible = (text: string) => text.replace(/[\s\u200b\u00ad]+/g, '')
 const archiveCss = `body{font:17px/1.6 system-ui;color:#192c38;background:#f3f6f7;margin:0}
 main{max-width:820px;margin:auto;padding:3em 7%;background:white}
@@ -89,7 +99,12 @@ export function jobIdFor(url: string): string {
     /^\/jobs\/view\/(\d+)\/?$/.exec(address.pathname)
   if (own) return own[1]!
   address.hash = ''
-  const number = BigInt('0x' + digest(address.href).slice(0, 15)) % 10n ** 14n
+  return jobIdFrom(address.href)
+}
+
+/** The ID made from what identifies a posting that has no number of its own. */
+export function jobIdFrom(identity: string) {
+  const number = BigInt('0x' + digest(identity).slice(0, 15)) % 10n ** 14n
   return '9' + number.toString().padStart(14, '0')
 }
 
@@ -181,12 +196,14 @@ function archiveHtml(
   safeHtml: string,
 ) {
   const original = Buffer.from(item.html).toString('base64')
+  const link = item.url
+    ? `\n&ensp; <a href="${escape(item.url)}" rel="noreferrer">Original posting</a>`
+    : ''
   return page(
     `${company} — ${item.title}`,
-    `<header><small>${escape(new URL(item.url).hostname)} &nbsp; / &nbsp; ${id}</small>
+    `<header><small>${escape(item.url ? new URL(item.url).hostname : addedByPerson)} &nbsp; / &nbsp; ${id}</small>
 <h1>${escape(item.title)}</h1><h2>${escape(company)}</h2>
-<p>${details.map(escape).join('<br>')}</p><small>Saved ${escape(saved)}
-&ensp; <a href="${escape(item.url)}" rel="noreferrer">Original posting</a></small></header>
+<p>${details.map(escape).join('<br>')}</p><small>Saved ${escape(saved)}${link}</small></header>
 <article>${safeHtml}</article>
 <template id="original-description-base64">${original}</template>`,
   )
@@ -242,7 +259,18 @@ export function refreshOpportunities(
   batchId?: string,
   search: JobSearch | null = null,
 ): ScoutJob[] {
-  const batch = validateBatch(items)
+  return savePostings(validateBatch(items), reviews, paths, now, batchId, search)
+}
+
+/** Keeps checked postings by their job ID. Call it while holding the lock of the folder. */
+export function savePostings(
+  batch: Map<string, Posting>,
+  reviews: unknown = {},
+  paths = jobApplierPaths(),
+  now = new Date(),
+  batchId?: string,
+  search: JobSearch | null = null,
+): ScoutJob[] {
   const assessment = reviewMapSchema.parse(reviews)
   // Only a review is scored, so a new install can save postings before it has a profile.
   let profile: ScoringProfile | undefined
@@ -297,9 +325,15 @@ export function refreshOpportunities(
       row.versions.push({ path: relativePath, hash, saved })
       row.company = company
       row.title = item.title
-      row.url = item.url
+      row.url = item.url || row.url
       delete row.review
     }
+    if (item.told) {
+      row.told = true
+      row.url = item.url || row.url
+      if (item.location) row.location = item.location
+      if (item.coverLetter) row.coverLetter = true
+    } else delete row.told
     if (batchId) (row.archivedBatches ??= []).push(batchId)
     row.last = saved.slice(0, 10)
     if (assessment[id]) row.review = assessment[id]

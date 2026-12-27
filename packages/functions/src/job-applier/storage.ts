@@ -50,6 +50,12 @@ export type JobRecord = {
     location?: string
     companySources?: import('./scout.schemas.js').PostingReview['companySources']
   }
+  /** Where it is, as the person said it. */
+  location?: string
+  /** The person described it, and no page of it was saved. */
+  told?: boolean
+  /** The person asked for a cover letter before any application form was read. */
+  coverLetter?: boolean
   versions: { path: string; saved: string }[]
 }
 
@@ -206,6 +212,10 @@ export function archivePath(id: string, job: JobRecord, paths = jobApplierPaths(
   return real
 }
 
+/** Refuses a job whose posting is not saved, before anything is started for it. */
+export const assertPosting = (id: string, paths = jobApplierPaths()) =>
+  void archivePath(id, loadJob(id, paths), paths)
+
 const regions: Readonly<Record<string, Region>> = {
   Berlin: 'EU',
   Amsterdam: 'EU',
@@ -218,7 +228,7 @@ const regions: Readonly<Record<string, Region>> = {
 export function defaultRegion(job: JobRecord): Region | '' {
   const market = job.review?.market ?? ''
   if (Object.hasOwn(regions, market)) return regions[market]
-  const location = [market, job.review?.location].filter(Boolean).join(' ')
+  const location = [market, job.review?.location ?? job.location].filter(Boolean).join(' ')
   if (
     /\b(EU|European Union|Berlin|Paris|Amsterdam|Germany|France|Netherlands|Belgium|Luxembourg|Austria|Ireland|Italy|Spain|Portugal|Denmark|Sweden|Finland|Poland|Czechia|Greece|Romania|Hungary|Estonia|Latvia|Lithuania|Bulgaria|Croatia|Cyprus|Malta|Slovakia|Slovenia)\b/i.test(
       location,

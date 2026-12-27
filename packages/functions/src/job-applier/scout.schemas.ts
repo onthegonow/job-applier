@@ -12,6 +12,47 @@ export const capturedPostingSchema = z.object({
   body: z.string().min(300).max(512_000),
 })
 
+export const AddJobInput = z.object({
+  title: z.string().trim().min(1).max(400).describe('The job title, as the posting says it.'),
+  company: z.string().trim().min(1).max(200).describe('The employer.'),
+  location: z
+    .string()
+    .trim()
+    .max(200)
+    .optional()
+    .describe('Such as "Berlin, Germany" or "US remote". It decides which main résumé fits.'),
+  posting: z
+    .string()
+    .trim()
+    .min(40)
+    .max(60_000)
+    .describe(
+      'The posting’s text exactly as the person gave it, with its line breaks. Never add to it.',
+    ),
+  url: z
+    .url({ protocol: /^https$/ })
+    .max(2_000)
+    .optional()
+    .describe('The posting’s https address, only if the person gave one.'),
+  coverLetter: z
+    .literal(true)
+    .optional()
+    .describe(
+      'Only when the person asks for a cover letter for this job. It permits one until the application form is captured. From then on the form decides.',
+    ),
+})
+export const AddJobOutput = z.object({
+  /** Whether a requested cover letter is permitted. False too when nobody asked for one. */
+  coverLetter: z.boolean(),
+  jobId: z.string().regex(jobIdPattern),
+  /** False when this job was tracked already. */
+  created: z.boolean(),
+  /** `kept` when the same text, or the posting's own page, was there already. */
+  posting: z.enum(['saved', 'kept']),
+  /** Null when the location does not settle it. Then give `region` to startApplicationReview. */
+  region: z.enum(['US', 'EU']).nullable(),
+})
+
 export const postingReviewSchema = z.object({
   location: z.string().min(1),
   market: z.string().min(1),

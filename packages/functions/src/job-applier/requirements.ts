@@ -561,6 +561,12 @@ function ordered(view: CatalogView, paths: ReturnType<typeof jobApplierPaths>) {
   return view
 }
 
+const sentences = ({ text }: { text: string }) =>
+  Array.from(new Intl.Segmenter('en', { granularity: 'sentence' }).segment(text), (part) => ({
+    text: plain(part.segment),
+    group: 'core',
+  })).filter((part) => /\p{L}/u.test(part.text))
+
 export async function editorRequirements(
   sheets: GoogleSheetsGateway,
   jobId: string,
@@ -573,8 +579,12 @@ export async function editorRequirements(
     const $ = load(readPrivate(archivePath(jobId, job, paths)).toString('utf8'))
     const article = $('article').first()
     article.find('script,style,template,noscript').remove()
+    const lines = article.length ? collect(article.get(0)) : []
+    const listed = extract(lines)
+    // A few sentences from the person have no headings to go by, so each one counts.
+    const found = listed.length || !job.told ? listed : lines.flatMap(sentences).slice(0, 30)
     if (article.length)
-      view.requirements = extract(collect(article.get(0))).map(({ text, group }) => ({
+      view.requirements = found.map(({ text, group }) => ({
         text,
         quote: text,
         id: requirementId(text),

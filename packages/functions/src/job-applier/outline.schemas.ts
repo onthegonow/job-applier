@@ -22,6 +22,8 @@ export const OutlineView = OutlineKey.extend({
   custom: z.boolean(),
   sections: z.array(SectionPlan),
   revision: z.string(),
+  /** The saved letter this was read with. Together with `contextHash` it starts a generation. */
+  version: z.string(),
   contextHash: z.string(),
   runId: z.string().nullable(),
 })

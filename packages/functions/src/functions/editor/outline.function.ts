@@ -34,7 +34,7 @@ import { readDraft } from '../../job-applier/letters.js'
 export const readResumePlan = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Identify the active résumé revision and the résumé it is generated from: the job’s own fork and its parent, or else the main for this region. To start from another one, call forkResume for the job first.',
+    'Call this after forkResume and before startDocumentGeneration with `document: resume`, which takes the `version` and `contextHash` it returns. It names the job’s active résumé revision, generated from the parent of the job’s own fork, or else from the main for this region.',
   auth: false,
   readonly: true,
   input: OutlineKey,
@@ -45,7 +45,8 @@ export const readResumePlan = pikkuSessionlessFunc({
 })
 export const readLetterOutline = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Load the reusable outline, job-specific instructions and current evidence.',
+  description:
+    'Call this before startDocumentGeneration with `document: letter`, which takes the `version` and `contextHash` it returns. It loads the letter’s outline, job-specific instructions and current evidence, once the application form’s cover letter field was captured or addJob was given `coverLetter`.',
   auth: false,
   readonly: true,
   input: OutlineKey,
@@ -67,7 +68,8 @@ export const changeLetterOutline = pikkuSessionlessFunc({
 })
 export const startDocumentGeneration = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Start one reviewed proposal per job. Reuse an active run on duplicate clicks.',
+  description:
+    'Call this after readResumePlan or readLetterOutline: write a résumé or letter proposal, with `version` and `contextHash` from a fresh readResumePlan (résumé) or readLetterOutline (letter). Then getDocumentGeneration shows the proposal, and startApplicationReview comes when the documents are finished. A repeated call returns the active run.',
   tags: ['outbound'],
   auth: false,
   input: StartGeneration,

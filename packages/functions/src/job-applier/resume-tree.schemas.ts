@@ -187,6 +187,13 @@ export const ExportResumePdfsInput = z.object({
   resume: id.optional().describe('ID of the only résumé to export. Without it, all of them are.'),
 })
 export const ExportResumePdfsOutput = z.object({ pdfs: z.array(ResumePdf) })
+export const ExportLetterPdfInput = z.object({
+  jobId: jobId.describe('The job the cover letter is for.'),
+})
+export const ExportLetterPdfOutput = ResumePdf.pick({ path: true, note: true }).extend({
+  /** `kept` was up to date. `skipped` was not made, for the reason in `note`. */
+  state: ResumePdf.shape.state.exclude(['pending']),
+})
 export const ImportResumesOutput = z.object({
   added: z.array(z.string()),
   /** Already there, so its text was left alone. `differs` when the file has other text. */
