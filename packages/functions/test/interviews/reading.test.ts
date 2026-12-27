@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { claudeHasPlugin } from '../providers/assistant-server.test.js'
 import { importTranscript } from '../../src/interviews/interview-store.js'
 import { parseTranscriptText } from '../../src/interviews/transcript-text.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
@@ -129,7 +130,7 @@ void test('an app killed while saving finishes the reading once', async (t) => {
     else process.env.JOB_APPLIER_CLAUDE_APP = before
   })
   await host.start()
-  await taskQueue(host.db).seen('plugin')
+  claudeHasPlugin()
   chooseAssistant('claude')
   const { id } = await host.post('/interviews/import-text', pasted)
   const died = host.dieAt('saveInterviewReading', 'after')

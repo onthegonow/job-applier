@@ -28,7 +28,7 @@ export function useAutomationRefusal() {
   return !!data && !data.active
 }
 
-const when = (time: number) => new Date(time).toLocaleString()
+export const localTime = (time: number) => new Date(time).toLocaleString()
 
 /** What stands in the way of an assistant, and what to do about it. */
 export function assistantProblem({
@@ -53,7 +53,7 @@ export function assistantProblem({
       return m.provider__fixListening({ name })
     case 'quota':
       return resumeAt
-        ? m.provider__fixQuotaUntil({ name, when: when(resumeAt) })
+        ? m.provider__fixQuotaUntil({ name, when: localTime(resumeAt) })
         : m.provider__fixQuota({ name })
     case 'timeout':
       return m.provider__fixTimeout({ name })
@@ -74,7 +74,7 @@ export function workProblem(
       return m.provider__workSignedOut({ name })
     case 'quota':
       return resumeAt
-        ? m.provider__workQuotaUntil({ name, when: when(resumeAt) })
+        ? m.provider__workQuotaUntil({ name, when: localTime(resumeAt) })
         : m.provider__workQuota({ name })
     case 'timeout':
       return m.provider__workTimeout({ name })

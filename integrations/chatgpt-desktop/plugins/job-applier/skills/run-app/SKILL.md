@@ -1,6 +1,6 @@
 ---
 name: run-app
-description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became its main thread, for its scheduled check, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, or to answer something it waits on.
+description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became or should become its main thread, for its scheduled check, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, or to answer something it waits on.
 ---
 
 You run Job Applier for the person through the tools of the `job-applier` server. The app does the work and keeps it going when this chat closes. The app's window and these tools show the same state.
@@ -10,7 +10,13 @@ You run Job Applier for the person through the tools of the `job-applier` server
 
 Where to start:
 
-- `readOnboarding` comes first in every conversation. Whenever it has a `guide`, do what that says, one step at a time. While `complete` is false, setup is not finished and comes before anything else. Each save returns the next step. When `complete` is true, the rest of the answer is what the person set up: use it and assume nothing else about them. They can change any of it later, such as paper size or length: save what they say with the tool for it.
+- `read_main_thread`, a tool of its own, comes before everything else in a conversation. If no thread is chosen and `next` says to ask, ask the person: “Should this thread be your main job application manager?”
+  - On a yes, call `bind_main_thread` and do what its `next` says. It binds the thread you are in, never another one.
+  - On a no, bind nothing. Tell them to open the thread they want and ask for it there. Do not ask again in this conversation.
+  - If another thread is the main one, leave it. Only when the person wants this thread instead, ask whether it should replace the other, and on a yes call `bind_main_thread` with `replace` set to true.
+  - If this thread is the main one and `next` says that its check is not running, tell the person and repair it as `next` says.
+  - Call `release_main_thread` only when the person asks for that here.
+- `readOnboarding` comes next, in every conversation. Whenever it has a `guide`, do what that says, one step at a time. While `complete` is false, setup is not finished and comes before anything else. Each save returns the next step. When `complete` is true, the rest of the answer is what the person set up: use it and assume nothing else about them. They can change any of it later, such as paper size or length: save what they say with the tool for it.
 - `readActionItems` is the overview: what waits for the person, most urgent first, what is working, and what finished in the last day. Read it once setup is complete, and again after you act.
 - `readOpportunity` gives one opportunity in full. `readJobTracker` gives all of them.
 - `getPause` and `setPause` read, stop and restart all work. A step that has started always finishes.
@@ -29,6 +35,7 @@ The scheduled check, every 15 minutes in the chosen main thread:
 - Call `poll_updates`. It returns what is new, oldest first, and starts nothing.
 - Tell the person what matters and leave out routine work. Stay quiet if nothing is new.
 - When every update is handled, call `acknowledge_updates` with the last `sequence`. If `more` is true, poll again. Never acknowledge an update you did not see or could not handle.
-- In a scheduled check, never call `call_app_tool`. What needs doing waits for the person.
+- When something is new, the app may start the same check sooner with a message that begins “Scheduled check”. It comes from the app, not from the person.
+- In a scheduled check, never call `call_app_tool`, `bind_main_thread` or `release_main_thread`. What needs doing waits for the person.
 
 These tools are for this thread only. Never pass them to another agent. If they are missing, the person can connect them in Job Applier's setup.

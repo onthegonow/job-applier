@@ -342,6 +342,8 @@ export async function previewData(fromArg: string, toArg: string, databaseArg?: 
     let counts: [string, number][]
     try {
       rewriteDatabase(db, paths)
+      // The live app's main thread is not the copy's.
+      db.exec('update job_applier_main_thread set assistant=null, thread=null, automation=null')
       // Drop the old text from free pages too.
       db.exec('vacuum; pragma wal_checkpoint(truncate); pragma journal_mode=delete')
       const check = db.query<{ integrity_check: string }, []>('pragma integrity_check').get()

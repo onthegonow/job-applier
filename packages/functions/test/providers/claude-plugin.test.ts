@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { ourServer } from '../../src/providers/adapters/codex-servers.js'
-import { pluginContents } from '../../src/providers/adapters/codex-tools.js'
-import { pluginFiles as carried, pluginFolder } from '../../src/providers/adapters/plugin-files.js'
-import { mainThreadSkill, sharedRules } from '../../../../integrations/main-thread.js'
+import { claudePlugin } from '../../src/providers/adapters/claude-plugin.js'
+import { codexPlugin } from '../../src/providers/adapters/codex-plugin.js'
+import { carriedFiles, pluginSources } from '../../src/providers/adapters/plugin-files.js'
+import { pluginContents, type AssistantPlugin } from '../../src/providers/adapters/plugin-tools.js'
+import { generated, pluginVersion, sharedRules } from '../../../../integrations/main-thread.js'
 import {
   assistantServer,
+  bindTo,
   chatGptPlugin,
   mcpClient,
   plugin,
@@ -28,11 +31,7 @@ const hookOf = (event: string, folder = plugin): HookEntry =>
 
 async function setup(t: TestContext) {
   const server = await assistantServer()
-  mkdirSync(join(server.root, 'local/lead'), { recursive: true })
-  writeFileSync(
-    join(server.root, 'local/lead/binding.json'),
-    JSON.stringify({ thread, cursor: 'synthetic' }),
-  )
+  await bindTo(server.db, 'claude', { thread })
   const quick = join(server.root, 'quick.mjs')
   const paused = join(server.root, 'pauses.log')
   writeFileSync(paused, '')
@@ -51,15 +50,21 @@ async function setup(t: TestContext) {
     await server.close()
   })
   /** Runs the shipped hook command as the desktop app does. */
-  const hook = (event = 'Stop', input: Record<string, unknown> = {}, folder = plugin) => {
+  const hook = (
+    event = 'Stop',
+    input: Record<string, unknown> = {},
+    folder = plugin,
+    env: Record<string, string> = {},
+  ) => {
     const child = spawn('sh', ['-c', hookOf(event, folder).command], {
       env: {
         HOME: server.root,
         PATH: process.env.PATH,
         CLAUDE_PLUGIN_ROOT: folder,
-        CLAUDE_PLUGIN_OPTION_DATA_FOLDER: server.root,
+        JOB_APPLIER_ROOT: server.root,
         // The waiter's own pauses pass ten times faster. Its clock and requests do not.
         BUN_OPTIONS: '--preload ' + quick,
+        ...env,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -107,7 +112,7 @@ void test('the worker may use exactly the three task tools', () => {
   assert.doesNotMatch(front, /mcpServers|skills|memory|\*/)
 })
 
-void test('the MCP server offers five task tools and two for the main thread, without a search', async (t) => {
+void test('the MCP server offers five task tools, and for the main thread its choice and two more, without a search', async (t) => {
   const { root } = await setup(t)
   const client = mcpClient(root)
   t.after(client.close)
@@ -122,6 +127,9 @@ void test('the MCP server offers five task tools and two for the main thread, wi
       'task_step',
       'submit_result',
       'release_task',
+      'read_main_thread',
+      'bind_main_thread',
+      'release_main_thread',
       'list_app_tools',
       'call_app_tool',
     ],
@@ -132,13 +140,18 @@ void test('the MCP server offers five task tools and two for the main thread, wi
   assert.ok((await client.tool('read_file')).isError)
 })
 
-/** The ChatGPT plugin as the app installs it, and its server's command as that app starts it. */
-function installedPlugin(root: string) {
-  for (const [name, text] of Object.entries(pluginContents()!)) {
+/** Writes a plugin's files as the app installs them, and returns the plugin's own folder. */
+function installedFolder(root: string, from: AssistantPlugin) {
+  for (const [name, text] of Object.entries(pluginContents(from)!)) {
     mkdirSync(join(root, 'installed', name, '..'), { recursive: true })
     writeFileSync(join(root, 'installed', name), text)
   }
-  const folder = join(root, 'installed', pluginFolder)
+  return join(root, 'installed', from.source.folder)
+}
+
+/** The ChatGPT plugin, and its server's command as that app starts it. */
+function installedPlugin(root: string) {
+  const folder = installedFolder(root, codexPlugin())
   const { mcpServers } = JSON.parse(readFileSync(join(folder, 'mcp.json'), 'utf8'))
   const [[name, server]] = Object.entries(mcpServers) as [
     string,
@@ -162,7 +175,8 @@ void test('the ChatGPT plugin gives a main thread the app’s tools and its upda
   client.notify('notifications/initialized')
   const { result } = await client.request('tools/list')
   const tools = result?.tools as { name: string; annotations: Record<string, boolean> }[]
-  // Only these two may run with nobody there. The assistant asks the person before the last one.
+  // Only reading and the check may run with nobody there. The assistant asks the person first
+  // before the others.
   assert.deepEqual(
     tools.map(({ name, annotations }) => [
       name,
@@ -172,13 +186,15 @@ void test('the ChatGPT plugin gives a main thread the app’s tools and its upda
     [
       ['poll_updates', true, undefined],
       ['acknowledge_updates', false, false],
+      ['read_main_thread', true, undefined],
+      ['bind_main_thread', false, true],
+      ['release_main_thread', false, true],
       ['list_app_tools', true, undefined],
       ['call_app_tool', false, true],
     ],
   )
   for (const name of ['list_tasks', 'claim_task', 'task_step', 'submit_result', 'release_task'])
     assert.match((await client.tool(name)).text, /unknown/i)
-  assert.equal((await queue.lastSeen()).plugin, null, 'it is not taken for the plugin')
 
   await db
     .insertInto('jobApplierEvents')
@@ -199,24 +215,159 @@ void test('the ChatGPT plugin gives a main thread the app’s tools and its upda
   assert.deepEqual(JSON.parse((await client.tool('poll_updates', {}, as(thread))).text).events, [])
 })
 
-void test('the Mac app carries the whole ChatGPT plugin, and its server every file it imports', () => {
+/** One call of a main-thread tool, with what the assistant itself says of the turn. */
+async function threads(t: TestContext) {
+  const server = await setup(t)
+  await server.db.deleteFrom('jobApplierMainThread').execute()
+  const chatGpt = mcpClient(server.root, installedPlugin(server.root).server)
+  t.after(chatGpt.close)
+  await chatGpt.ready
+  const claude = async (session?: string) => {
+    const { tasks } = json('.mcp.json').mcpServers
+    const client = mcpClient(server.root, {
+      ...tasks,
+      env: { ...tasks.env, ...(session && { CLAUDE_CODE_SESSION_ID: session }) },
+    })
+    t.after(client.close)
+    await client.ready
+    return client.tool
+  }
+  const as =
+    (thread_id?: string, turn: object = {}) =>
+    (name: string, input = {}) =>
+      chatGpt.tool(name, input, { 'x-codex-turn-metadata': { thread_id, ...turn } })
+  const saved = async () =>
+    (await server.db.selectFrom('jobApplierMainThread').selectAll().executeTakeFirst()) ?? null
+  return { ...server, as, claude, saved, client: chatGpt }
+}
+const other = '22222222-3333-4444-8555-666666666666'
+const answer = ({ text, isError }: { text: string; isError: boolean }) => {
+  assert.equal(isError, false, text)
+  return JSON.parse(text)
+}
+
+void test('a ChatGPT thread becomes the main one on a yes, names its check and gives itself up', async (t) => {
+  const { as, saved } = await threads(t)
+  const here = as(thread)
+  const unbound = answer(await here('read_main_thread'))
+  assert.deepEqual([unbound.mainThread, unbound.isThisThread], [null, false])
+  assert.match(unbound.next, /Should this thread be your main job application manager\?/)
+  assert.match((await here('poll_updates')).text, /Should this thread be your main/)
+  assert.equal(await saved(), null, 'asking binds nothing')
+
+  const bound = answer(await here('bind_main_thread'))
+  assert.equal(bound.schedule.everyMinutes, 15)
+  const guide = readFileSync(join(plugin, '../../INBOX-WORKFLOW.md'), 'utf8')
+  assert.ok(guide.includes('> ' + bound.schedule.prompt + '\n'), 'both give the same prompt')
+  assert.equal(answer(await here('read_main_thread')).mainThread.state, 'no_heartbeat')
+  const named = answer(await here('bind_main_thread', { automation: 'job-applier-check' }))
+  assert.deepEqual([named.schedule, named.automation], [null, 'job-applier-check'])
+  assert.deepEqual(answer(await here('poll_updates')).events, [])
+  const now = answer(await here('read_main_thread'))
+  assert.deepEqual([now.isThisThread, now.mainThread.state], [true, 'checking'])
+  assert.equal(now.mainThread.assistant, 'codex')
+
+  // Another thread takes over only when the person agreed there.
+  const there = as(other)
+  assert.match((await there('bind_main_thread')).text, /whether this thread should replace it/)
+  assert.match((await there('release_main_thread')).text, /not the main thread/)
+  const { cursor, thread: kept } = (await saved())!
+  assert.equal(kept, thread)
+  const taken = answer(await there('bind_main_thread', { replace: true }))
+  assert.deepEqual(taken.replaced, { assistant: 'ChatGPT', automation: 'job-applier-check' })
+  const taken2 = (await saved())!
+  assert.deepEqual([taken2.thread, taken2.cursor], [other, cursor])
+  assert.match((await here('poll_updates')).text, /not the designated/)
+  answer(await there('release_main_thread'))
+  const left = (await saved())!
+  assert.deepEqual([left.thread, left.cursor], [null, cursor], 'the next one goes on from here')
+})
+
+void test('no one but a person’s own thread can become the main one', async (t) => {
+  const { as, claude, client, saved } = await threads(t)
+  const unknown = /did not say which thread/
+  const refused: [RegExp, () => Promise<{ text: string; isError: boolean }>][] = [
+    // The model cannot say which thread it is in.
+    [unknown, () => client.tool('bind_main_thread', { thread, caller: { thread } })],
+    [unknown, () => as(undefined)('bind_main_thread')],
+    [unknown, () => as('not-a-thread')('bind_main_thread')],
+    [unknown, async () => (await claude())('bind_main_thread')],
+    ...[
+      { subagent_kind: 'thread_spawn' },
+      { parent_thread_id: other },
+      { thread_source: 'guardian_review' },
+    ].map((turn) => [/Only the thread/, () => as(thread, turn)('bind_main_thread')] as const),
+    [
+      /scheduled check cannot/,
+      () => as(thread, { turn_trigger: 'automation_heartbeat_scheduled' })('bind_main_thread'),
+    ],
+    // The app's own message starts a turn too.
+    [/scheduled check cannot/, () => as(thread, { turn_trigger: 'queue' })('bind_main_thread')],
+    [
+      /Nobody may be here/,
+      () => as(thread, { turn_trigger: 'queue' })('call_app_tool', { name: 'setPause' }),
+    ],
+    [
+      /not the ID/,
+      async () => (await claude(thread))('bind_main_thread', { automation: 'job-applier-check' }),
+    ],
+  ].map(([why, call]) => [why, call] as never)
+  for (const [why, call] of refused) assert.match((await call()).text, why)
+  assert.equal(await saved(), null)
+})
+
+void test('Claude uses the same tools and needs no schedule', async (t) => {
+  const { as, claude, saved, queue } = await threads(t)
+  answer(await as(other)('bind_main_thread', { automation: 'job-applier-check' }))
+  const here = await claude(thread)
+  const bound = answer(await here('bind_main_thread', { replace: true }))
+  assert.deepEqual([bound.schedule, bound.automation], [null, null])
+  assert.match(bound.next, /scheduled task job-applier-check/)
+  const { thread: main, automation, wake } = (await saved())!
+  assert.deepEqual([main, automation, wake], [thread, null, 'plugin'])
+  assert.equal(answer(await here('read_main_thread')).mainThread.state, 'waiting')
+  await queue.listening()
+  assert.equal(answer(await here('read_main_thread')).mainThread.state, 'checking')
+})
+
+void test('the Mac app carries both whole plugins, and every file that their programs import', () => {
   const repo = join(plugin, '../..')
   const { resources } = JSON.parse(
     readFileSync(join(repo, 'apps/app/src-tauri/tauri.macos.conf.json'), 'utf8'),
   ).bundle
-  for (const [name, source] of Object.entries(carried))
-    assert.equal(resources['../../../' + source], 'assistant-plugin/' + name)
-  for (const file of pluginFiles(chatGptPlugin))
-    assert.ok(Object.values(carried).includes(relative(repo, file)), file)
-  for (const [name, source] of Object.entries(carried).filter(([name]) => name.endsWith('.mjs')))
-    for (const [, file] of readFileSync(join(repo, source), 'utf8').matchAll(/from '\.\/([^']+)'/g))
-      assert.ok(join(name, '..', file) in carried, file)
+  for (const file of carriedFiles) assert.equal(resources['../../../' + file], file)
+  for (const file of [...pluginFiles(), ...pluginFiles(chatGptPlugin)])
+    assert.ok(carriedFiles.includes(relative(repo, file)), file)
+  for (const { files } of Object.values(pluginSources))
+    for (const [name, source] of Object.entries(files).filter(([name]) => name.endsWith('.mjs')))
+      for (const [, file] of readFileSync(join(repo, source), 'utf8').matchAll(
+        /from '\.\/([^']+)'/g,
+      ))
+        assert.ok(join(name, '..', file) in files, file)
+})
+
+void test('Claude’s plugin runs on the app’s own program and data folder, with neither on the Mac', async (t) => {
+  const { root, hook, queue } = await setup(t)
+  const folder = installedFolder(root, claudePlugin())
+  await queue.offer(task('one'))
+  // No runtime can be found here, and the shell names another folder.
+  const { code, output } = await hook('SessionStart', { source: 'startup' }, folder, {
+    PATH: '/usr/bin:/bin',
+    JOB_APPLIER_ROOT: '/nowhere',
+  }).done
+  assert.deepEqual([code, output.slice(0, 27)], [2, 'Job Applier: 1 task is wait'])
 })
 
 void test('both plugins tell the main thread the same steps and safety rules', () => {
   const skill = read('skills/run-app/SKILL.md')
   const shipped = readFileSync(join(chatGptPlugin, 'skills/run-app/SKILL.md'), 'utf8')
-  assert.equal(shipped, mainThreadSkill(), 'Run bun integrations/main-thread.ts')
+  for (const [file, text] of generated())
+    assert.equal(readFileSync(file, 'utf8'), text, 'Run bun integrations/main-thread.ts')
+  for (const file of [
+    join(plugin, '.claude-plugin/plugin.json'),
+    join(chatGptPlugin, 'plugin.json'),
+  ])
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, pluginVersion)
   for (const rule of skill.split('\n').filter((line) => /^(-|\d\.) /.test(line)))
     assert.ok(shipped.includes(rule), rule)
   assert.throws(() => sharedRules(skill.replace('1. Call', 'Call')), /lost its steps/)
@@ -233,11 +384,12 @@ void test('both hooks run the waiter in the background with one timeout', () => 
 })
 
 void test('the hook ignores other sessions and subagents at once', async (t) => {
-  const { hook, queue, waits } = await setup(t)
+  const { root, hook, queue, waits } = await setup(t)
   await queue.offer(task('one'))
   for (const input of [{ session_id: 'another' }, { agent_id: 'worker' }])
     assert.deepEqual(await hook('Stop', input).done, { code: 0, output: '' })
-  assert.equal(waits(), 0)
+  assert.equal(waits(), 1, 'only the app knows which thread is the main one')
+  assert.ok(!existsSync(join(root, 'local/assistant')), 'and nothing is left behind')
 })
 
 void test(
@@ -253,7 +405,7 @@ void test(
       code: 2,
       output: 'Job Applier: 1 task is waiting. Use the run-tasks skill. This is not an error.\n',
     })
-    assert.ok((await queue.lastSeen()).thread)
+    assert.ok(await queue.threadSeen())
     // The same task does not wake the thread again when that turn ends.
     const next = hook()
     await listening(3)
@@ -283,8 +435,12 @@ void test(
   'a stopped server is waited for quietly, without a busy loop',
   { timeout: 30_000 },
   async (t) => {
-    const { hook, queue, stop, start, waits, pauses } = await setup(t)
+    const { root, hook, queue, stop, start, waits, pauses } = await setup(t)
     await stop()
+    // A thread that never waited does not start to while the app is closed.
+    assert.equal((await hook().done).code, 0)
+    mkdirSync(join(root, 'local/assistant'), { recursive: true })
+    writeFileSync(join(root, 'local/assistant/waiter-' + thread), 'an earlier turn')
     const waiter = hook()
     // It asked, found nobody and paused, twice, without giving up or hurrying.
     while (waiter.state.running && pauses() < 2) await sleep(10)
@@ -382,7 +538,14 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
   for (const [agent, tools] of Object.entries(open))
     for (const tool of tools) assert.equal(use(agent, tool), 'open', agent + ' ' + tool)
   const shut = {
-    worker: ['Bash', 'ToolSearch', ours + 'task_step', ours + 'call_app_tool', chrome + 'navigate'],
+    worker: [
+      'Bash',
+      'ToolSearch',
+      ours + 'bind_main_thread',
+      ours + 'call_app_tool',
+      ours + 'task_step',
+      chrome + 'navigate',
+    ],
     'browser-worker': [
       'Bash',
       'Read',
@@ -391,6 +554,7 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
       chrome + 'browser_batch',
       chrome + 'autofill_credential',
       ours + 'list_tasks',
+      ours + 'release_main_thread',
       ours + 'call_app_tool',
     ],
     'mail-reader': [

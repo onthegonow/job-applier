@@ -14,7 +14,7 @@ import { setUpAssistant } from '../../src/functions/providers/provider.function.
 import type { SetupInput, SetupView } from '../../src/functions/providers/provider.schemas.js'
 import { taskQueue, type TaskQueue } from '../../src/providers/task-queue.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
-import { contentIn, database } from './assistant-server.test.js'
+import { bindTo, claudeHasPlugin, contentIn, database } from './assistant-server.test.js'
 
 const quiet = () => {}
 const logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet }
@@ -28,6 +28,8 @@ export type Plan = {
   exit?: boolean
   /** The turn starts and never ends. */
   hang?: boolean
+  /** An older program, without a queue for its threads. */
+  noQueue?: boolean
 }
 
 // Speaks the app-server protocol from plan.json beside it, and logs each start and prompt.
@@ -39,6 +41,7 @@ fs.appendFileSync(here('started.log'), process.argv.slice(1).join(' ') + '\n')
 const plan = JSON.parse(fs.readFileSync(here('plan.json'), 'utf8'))
 if (plan.exit) process.exit(1)
 const thread = { id: '00000000-0000-4000-8000-0000000000aa' }
+const queued = () => fs.existsSync(here('queue.json')) ? JSON.parse(fs.readFileSync(here('queue.json'), 'utf8')) : []
 const emit = (message) => console.log(JSON.stringify(message))
 require('node:readline').createInterface({ input: process.stdin }).on('close', () => process.exit(0)).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
@@ -46,6 +49,12 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
   if (method === 'initialize') return emit({ id, result: { userAgent: 'codex/1.2.3' } })
   if (method === 'account/read') return emit({ id, result: { account: plan.account === undefined ? { type: 'chatgpt' } : plan.account, requiresOpenaiAuth: true } })
   if (method === 'account/rateLimits/read') return emit({ id, result: { rateLimits: { primary: { usedPercent: 100, resetsAt: plan.resetsAt } } } })
+  if (method === 'thread/queue/list') return emit({ id, result: { data: queued() } })
+  if (method === 'thread/queue/add') {
+    if (plan.noQueue) return emit({ id, error: { message: 'unknown method' } })
+    fs.writeFileSync(here('queue.json'), JSON.stringify([...queued(), params]))
+    return emit({ id, result: {} })
+  }
   // Installs as the real one does: a copy in its cache, and one entry each in its settings.
   if (/^(plugin|marketplace)\//.test(method)) {
     fs.appendFileSync(here('installs.log'), method + '\n')
@@ -81,12 +90,39 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
   emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: 'turn', status: plan.error ? 'failed' : 'completed', error: plan.error } } })
 })
 `
+// Changes the settings as the real one was seen to do, and logs each call.
+const pluginProgram = String.raw`#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+const [, , ...args] = process.argv
+if (args.shift() !== 'plugin') process.exit(1)
+fs.appendFileSync(path.join(__dirname, 'installs.log'), args.join(' ') + '\n')
+const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json')
+const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
+const plugins = (all.enabledPlugins ??= {})
+const markets = (all.extraKnownMarketplaces ??= {})
+const [what, name, source] = args
+if (what === 'uninstall' && name in plugins) delete plugins[name]
+else if (what === 'install' && markets[name.split('@')[1]]) plugins[name] = true
+else if (what === 'marketplace' && name === 'add') {
+  const { name } = JSON.parse(fs.readFileSync(path.join(source, '.claude-plugin/marketplace.json'), 'utf8'))
+  if (markets[name] && markets[name].source.path !== source) process.exit(1)
+  markets[name] = { source: { source: 'directory', path: source } }
+} else if (what === 'marketplace' && name === 'remove' && markets[source]) {
+  delete markets[source]
+  for (const key of Object.keys(plugins)) if (key.endsWith('@' + source)) delete plugins[key]
+} else process.exit(1)
+fs.mkdirSync(path.dirname(file), { recursive: true })
+fs.writeFileSync(file, JSON.stringify(all, null, 2))
+`
 const names = [
   'JOB_APPLIER_ROOT',
   'FRONTEND_URL',
   'JOB_APPLIER_CODEX_BIN',
   'JOB_APPLIER_CLAUDE_APP',
   'CODEX_HOME',
+  'JOB_APPLIER_CLAUDE_BIN',
+  'CLAUDE_CONFIG_DIR',
 ]
 
 export type Installed = { chatGpt?: boolean; claude?: boolean }
@@ -112,6 +148,8 @@ export function mac(t: TestContext, installed: Installed) {
   process.env.JOB_APPLIER_CODEX_BIN = chatGpt
   process.env.JOB_APPLIER_CLAUDE_APP = claude
   process.env.CODEX_HOME = join(root, 'assistant')
+  process.env.JOB_APPLIER_CLAUDE_BIN = join(root, 'claude')
+  process.env.CLAUDE_CONFIG_DIR = join(root, 'claude-settings')
   t.after(() => {
     for (const [name, value] of before)
       if (value === undefined) delete process.env[name]
@@ -123,6 +161,7 @@ export function mac(t: TestContext, installed: Installed) {
     if (one) writeFileSync(chatGpt, program, { mode: 0o755 })
     if (two === false) rmSync(claude, { recursive: true, force: true })
     if (two) mkdirSync(claude, { recursive: true })
+    if (two) writeFileSync(join(root, 'claude'), pluginProgram, { mode: 0o755 })
   }
   const lines = (name: string) =>
     existsSync(join(root, name)) ? readFileSync(join(root, name), 'utf8').trim().split('\n') : []
@@ -139,20 +178,24 @@ export function mac(t: TestContext, installed: Installed) {
     started: () => lines('started.log'),
     /** The assistant's own settings, in the temporary folder. */
     config: join(root, 'assistant/config.toml'),
-    /** What was asked of its plugin installer. */
+    /** And Claude's. */
+    claudeConfig: join(root, 'claude-settings/settings.json'),
+    /** What was asked of either plugin installer. */
     installs: () => lines('installs.log'),
+    /** The messages that wait in the assistant's threads. */
+    queued: () => {
+      const file = join(root, 'queue.json')
+      return (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []) as {
+        threadId: string
+        clientUserMessageId: string
+        input: { text: string }[]
+      }[]
+    },
     prompts: () => lines('prompts.log').map((line) => JSON.parse(line) as string),
     settings: () => (existsSync(settings) ? readFileSync(settings, 'utf8') : null),
     writeSettings(text: string) {
       mkdirSync(join(root, 'local'), { recursive: true })
       writeFileSync(settings, text)
-    },
-    bind(automation: string, thread: string = crypto.randomUUID()) {
-      mkdirSync(join(root, 'local/lead'), { recursive: true })
-      writeFileSync(
-        join(root, 'local/lead/binding.json'),
-        JSON.stringify({ thread, automation, cursor: 'synthetic' }),
-      )
     },
   }
 }
@@ -163,7 +206,7 @@ export function mac(t: TestContext, installed: Installed) {
  */
 export async function app(t: TestContext, { plugin = true } = {}) {
   const db = await database()
-  if (plugin) await taskQueue(db).seen('plugin')
+  if (plugin) claudeHasPlugin()
   t.after(() => db.destroy())
   const workflows = new InMemoryWorkflowService()
   // Waits keep their place in the workflow but not their length.
@@ -215,6 +258,8 @@ export async function app(t: TestContext, { plugin = true } = {}) {
     db,
     workflows,
     queue: taskQueue(db),
+    bind: (...choice: Parameters<typeof bindTo> extends [unknown, ...infer Rest] ? Rest : never) =>
+      bindTo(db, ...choice),
     start: startWorkflow,
     /** Calls one function as its route or schedule does. */
     run,

@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { runScheduledTask } from '#pikku/scheduler'
 import {
   HELD,
@@ -19,6 +20,7 @@ import {
   waitForAssistantTasks,
 } from '../../src/functions/assistant/tasks.function.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
+import { bindTo } from '../providers/assistant-server.test.js'
 import { setup } from './harness.test.js'
 
 const claim = 'claimAssistantTurn'
@@ -223,17 +225,19 @@ void test('an assistant finds nothing to claim while paused, and the task keeps 
   const taskId = '00000000-0000-4000-8000-000000000007'
   await taskQueue(services.kysely).offer({
     taskId,
-    provider: 'synthetic',
+    provider: 'claude',
     kind: 'text',
     prompt: 'Synthetic prompt',
     schema: {},
     deadlineMs: Date.now() + 60_000,
   })
+  const session = randomUUID()
+  await bindTo(services.kysely, 'claude', { thread: session })
   const ask = async () => {
     const wire = {} as never
     const from = services as never
     const list = await listAssistantTasks.func(from, {}, wire)
-    const wait = await waitForAssistantTasks.func(from, { repeat: false, waitMs: 0 }, wire)
+    const wait = await waitForAssistantTasks.func(from, { session, repeat: false, waitMs: 0 }, wire)
     const taken = await claimAssistantTask.func(from, { taskId, sessionId: 'one' }, wire)
     return {
       listed: list?.tasks.length,

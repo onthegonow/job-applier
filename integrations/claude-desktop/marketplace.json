@@ -1,0 +1,5 @@
+{
+  "name": "job-applier",
+  "owner": { "name": "Job Applier" },
+  "plugins": [{ "name": "job-applier", "source": "./job-applier" }]
+}

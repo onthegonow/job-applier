@@ -1,15 +1,7 @@
 {
   "name": "job-applier",
   "displayName": "Job Applier",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "description": "Lets Claude do the tasks that Job Applier on this Mac has waiting, and run the app from the main thread.",
-  "author": { "name": "Job Applier" },
-  "userConfig": {
-    "data_folder": {
-      "type": "directory",
-      "title": "Job Applier data folder",
-      "description": "Leave empty for the installed app. For a source checkout, choose the checkout folder.",
-      "default": ""
-    }
-  }
+  "author": { "name": "Job Applier" }
 }

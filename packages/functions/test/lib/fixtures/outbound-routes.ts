@@ -28,11 +28,13 @@ const { googleSheetsGateway } = await import(src + 'job-applier/google-sheets.js
 const { requirementExtractor } = await import(src + 'job-applier/requirements.js')
 const { fetchCompanyPage } = await import(src + 'job-applier/company-research.js')
 const { codexTurn } = await import(src + 'job-applier/codex-client.js')
+const { openCodex, archiveCodexThread } = await import(src + 'providers/adapters/codex-program.js')
 const { lead } = await import('../../../../../scripts/lead.js')
 const { writeJson } = storage
 
 const thread = '00000000-0000-4000-8000-000000000000'
-writeJson(join(root, 'local/lead/binding.json'), { thread, automation: 'test', cursor: 'test' })
+const access = { url: 'http://127.0.0.1:9/api', token: 'synthetic' }
+writeJson(join(root, 'local/assistant-access.json'), access)
 const sheets = googleSheetsGateway('synthetic-token', 'synthetic-spreadsheet')
 const named = await import('node:child_process')
 const socketError = (socket: EventEmitter) =>
@@ -55,16 +57,17 @@ const listener = serve({
   },
 })
 const routes: Record<string, () => unknown> = {
-  assistant: () => storage.openCodex(root),
+  assistant: () => openCodex(root),
   assistantTurn: () => codexTurn({ root, instruction: 'synthetic', data: {} }),
-  assistantArchive: () => storage.archiveCodexThread(root, thread),
+  assistantArchive: () => archiveCodexThread(root, thread),
+  assistantPlugin: () => storage.runProgram({ binary: 'x', args: [], cwd: root, env: {} }, 1000),
   browserFocus: () => storage.focusApplicationTab('https://example.com/form'),
   sheetsRead: () => sheets.read('A1:B2'),
   sheetsWrite: () => sheets.write([{ range: 'A1', values: [['x']] }]),
   requirementsModel: () =>
     requirementExtractor('https://example.com/v1', 'synthetic').extract('text', []),
   companyPage: () => fetchCompanyPage('https://example.com/'),
-  leadPoll: () => lead(['poll'], thread, join(root, 'local/lead')),
+  leadPoll: () => lead(['poll'], thread),
   spawn: () => named.spawn('/usr/bin/true'),
   exec: () => named.exec('true'),
   execFile: () => named.execFile('/usr/bin/true'),

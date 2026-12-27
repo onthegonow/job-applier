@@ -32,6 +32,7 @@ const schedules = [
   'recoverCompanyResearch',
   'resumeCatalogSync',
   'startSavedRequests',
+  'wakeWaitingThread',
 ]
 
 async function start(preview: string) {

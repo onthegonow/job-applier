@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { claudeHasPlugin } from './assistant-server.test.js'
 import { answerAsWorker, app, mac } from './setup-machine.test.js'
 
 const of = <T extends { id: string }>(assistants: T[], id: string) =>
@@ -20,8 +23,8 @@ void test('neither installed: says what to install and starts nothing', async (t
 })
 
 void test('only ChatGPT: it is checked, then picked, then the thread question', async (t) => {
-  const { started, settings, prompts, bind } = mac(t, { chatGpt: true })
-  const { setup, settled } = await app(t, { plugin: false })
+  const { started, settings, prompts } = mac(t, { chatGpt: true })
+  const { bind, setup, settled } = await app(t, { plugin: false })
   assert.deepEqual([(await setup()).next, started()], ['check', []])
   await setup({ check: 'codex' })
   await settled()
@@ -36,13 +39,13 @@ void test('only ChatGPT: it is checked, then picked, then the thread question', 
     started().every((line) => /codex app-server|codex archive/.test(line)),
     String(started()),
   )
-  bind('heartbeat-1')
+  await bind('codex')
   assert.equal((await setup()).next, 'done')
 })
 
 void test('only Claude: no other program ever starts, and it needs a thread first', async (t) => {
-  const { started, bind, settings } = mac(t, { claude: true })
-  const { setup, settled, queue } = await app(t, { plugin: false })
+  const { started, settings } = mac(t, { claude: true })
+  const { bind, setup, settled, queue } = await app(t, { plugin: false })
   let view = await setup()
   assert.deepEqual([view.next, of(view.assistants, 'claude').problem], ['fix', 'no_plugin'])
   await assert.rejects(setup({ check: 'codex' }), /not installed/)
@@ -54,15 +57,15 @@ void test('only Claude: no other program ever starts, and it needs a thread firs
   assert.equal(of((await setup()).assistants, 'claude').problem, 'preview')
   delete process.env.JOB_APPLIER_PREVIEW
 
-  await queue.seen('plugin')
+  claudeHasPlugin()
   view = await setup()
   assert.deepEqual([view.next, view.about], ['thread', 'claude'])
   // A thread of the other assistant does not count.
-  bind('heartbeat-1')
+  await bind('codex')
   assert.equal(of((await setup()).assistants, 'claude').problem, 'no_thread')
-  bind('desktop-plugin')
+  await bind('claude')
   assert.equal(of((await setup()).assistants, 'claude').problem, 'not_listening')
-  await queue.seen('thread')
+  await queue.listening()
   assert.equal((await setup()).next, 'check')
 
   await setup({ check: 'claude' })
@@ -83,8 +86,8 @@ void test('only Claude: no other program ever starts, and it needs a thread firs
 })
 
 void test('both: asks, whatever state they are in, and keeps the answer', async (t) => {
-  const { started, bind } = mac(t, { chatGpt: true, claude: true })
-  const { setup, settled } = await app(t, { plugin: false })
+  const { started } = mac(t, { chatGpt: true, claude: true })
+  const { bind, setup, settled } = await app(t, { plugin: false })
   assert.deepEqual([(await setup()).next, started()], ['choose', []])
   await setup({ check: 'all' })
   await settled()
@@ -95,7 +98,7 @@ void test('both: asks, whatever state they are in, and keeps the answer', async 
   view = await setup({ choose: 'claude' })
   assert.deepEqual([view.chosen, view.next], ['claude', 'fix'])
   assert.equal(started().length, count, 'choosing Claude starts nothing')
-  bind('heartbeat-1')
+  await bind('codex')
   view = await setup({ choose: 'codex' })
   assert.deepEqual([view.chosen, view.next], ['codex', 'done'])
 })
@@ -190,50 +193,185 @@ void test('setup names what the last browser and mail tasks lacked, and starts n
   assert.deepEqual(started(), [])
 })
 
-void test('the plugin is installed only when asked, once, again after an update, and removed', async (t) => {
-  const { config, installs, started } = mac(t, { chatGpt: true, claude: true })
-  const own = '# mine\nmodel = "synthetic"\n\n[mcp_servers.notes]\ncommand = "notes" # keep\n'
-  writeFileSync(config, own)
-  const { setup } = await app(t)
-  const tools = async (input = {}) => of((await setup(input)).assistants, 'codex').tools
-  assert.equal(await tools(), 'not_connected')
-  assert.equal(of((await setup()).assistants, 'claude').tools, null, 'its own plugin brings them')
-  assert.deepEqual([readFileSync(config, 'utf8'), started()], [own, []], 'reading changes nothing')
+const own = '# mine\nmodel = "synthetic"\n\n[mcp_servers.notes]\ncommand = "notes" # keep\n'
+/** The same steps for both. Only the settings, and what changes them, are each app's own. */
+for (const { id, before, fresh, bad } of [
+  {
+    id: 'codex' as const,
+    before: own,
+    fresh: ['marketplace/add', 'plugin/install'],
+    bad: 'not = = toml',
+  },
+  {
+    id: 'claude' as const,
+    before: JSON.stringify({ model: 'synthetic', enabledPlugins: { 'job-applier@mine': true } }),
+    fresh: [
+      'uninstall job-applier@mine',
+      'marketplace add STAGED',
+      'install job-applier@job-applier',
+    ],
+    bad: '{',
+  },
+])
+  void test(`${id}: the plugin is installed only when asked, once, again after an update, and removed`, async (t) => {
+    const { root, config, claudeConfig, installs, started } = mac(t, {
+      chatGpt: true,
+      claude: true,
+    })
+    const { setup } = await app(t, { plugin: false })
+    const file = id === 'codex' ? config : claudeConfig
+    mkdirSync(join(file, '..'), { recursive: true })
+    const tools = async (input = {}) => of((await setup(input)).assistants, id).tools
+    const read = () => readFileSync(file, 'utf8')
+    assert.equal(await tools(), 'not_connected')
+    writeFileSync(file, before)
+    // Another copy by the same name would do everything twice.
+    assert.equal(await tools(), id === 'claude' ? 'needs_ok' : 'not_connected')
+    assert.deepEqual([read(), started(), installs()], [before, [], []], 'reading changes nothing')
 
-  process.env.JOB_APPLIER_PREVIEW = '1'
-  t.after(() => delete process.env.JOB_APPLIER_PREVIEW)
-  await assert.rejects(setup({ connect: 'codex' }), /preview/i)
-  await assert.rejects(setup({ disconnect: 'codex' }), /preview/i)
-  delete process.env.JOB_APPLIER_PREVIEW
-  await assert.rejects(setup({ connect: 'claude' }), /plugin/)
-  assert.deepEqual(started(), [])
+    process.env.JOB_APPLIER_PREVIEW = '1'
+    t.after(() => delete process.env.JOB_APPLIER_PREVIEW)
+    await assert.rejects(setup({ connect: id }), /preview/i)
+    await assert.rejects(setup({ disconnect: id }), /preview/i)
+    delete process.env.JOB_APPLIER_PREVIEW
+    assert.deepEqual([started(), installs()], [[], []])
 
-  assert.equal(await tools({ connect: 'codex' }), 'connected')
-  assert.equal(await tools({ connect: 'codex' }), 'connected')
-  assert.deepEqual(installs(), ['marketplace/add', 'plugin/install'], 'the second time did nothing')
-  const connected = readFileSync(config, 'utf8')
-  assert.ok(connected.startsWith(own))
-  assert.doesNotMatch(connected, /mcp_servers\.job-applier/, 'the plugin is the only way in')
+    const staged = join(root, 'local/assistant-plugin', id)
+    for (let i = 0; i < 2; i++) assert.equal(await tools({ connect: id }), 'connected')
+    const steps = fresh.map((step) => step.replace('STAGED', staged))
+    assert.deepEqual(installs(), steps, 'the second time did nothing')
+    const connected = read()
+    assert.match(connected, /synthetic/)
 
-  // A newer app carries a newer plugin. The installed one stays until the person says so.
-  const installed = join(config, '../plugins/cache/job-applier/job-applier/0.1.0/plugin.json')
-  writeFileSync(installed, readFileSync(installed, 'utf8').replace('0.1.0', '0.0.9'))
-  assert.equal(await tools(), 'needs_ok')
-  assert.equal(await tools({ connect: 'codex' }), 'connected')
-  // The person turned it off, or it came from another copy of Job Applier.
-  writeFileSync(config, connected.replace('enabled = true', 'enabled = false'))
-  assert.equal(await tools(), 'needs_ok')
-  writeFileSync(
-    config,
-    connected
-      .replace(/source = .*/, 'source = "/another/copy"')
-      .replace('enabled = true', 'enabled = false'),
+    // A newer app carries a newer plugin. The installed one stays until the person says so.
+    const copies = join(config, '../plugins/cache/job-applier/job-applier')
+    const manifest =
+      id === 'codex'
+        ? join(copies, readdirSync(copies)[0], 'plugin.json')
+        : join(staged, 'job-applier/.claude-plugin/plugin.json')
+    const newer = readFileSync(manifest, 'utf8')
+    writeFileSync(manifest, newer.replace(/"version": ".*"/, '"version": "0.0.9"'))
+    assert.equal(await tools(), 'out_of_date')
+    assert.equal(await tools({ connect: id }), 'connected')
+    // The person turned it off, or it came from another copy of Job Applier.
+    writeFileSync(file, connected.replace(/(enabled = |@job-applier": )true/, '$1false'))
+    assert.equal(await tools(), 'needs_ok')
+    assert.equal(await tools({ connect: id }), 'connected')
+    writeFileSync(file, connected.replace(staged, '/another/copy'))
+    assert.equal(await tools(), 'needs_ok')
+    assert.equal(await tools({ connect: id }), 'connected')
+
+    for (let i = 0; i < 2; i++) assert.equal(await tools({ disconnect: id }), 'not_connected')
+    if (id === 'codex') assert.equal(read(), before)
+    writeFileSync(file, bad)
+    assert.equal(await tools(), 'needs_ok')
+    await assert.rejects(setup({ connect: id }), /did not accept/)
+    assert.equal(read(), bad, 'what cannot be read is not written over')
+  })
+
+void test('without the program that installs plugins, setup says what to open', async (t) => {
+  const { root } = mac(t, { claude: true })
+  const { setup } = await app(t, { plugin: false })
+  rmSync(join(root, 'claude'))
+  await assert.rejects(setup({ connect: 'claude' }), /choose Code once/)
+  assert.equal((await setup()).next, 'fix')
+})
+
+void test('settings show the main thread, how its check goes, and release it', async (t) => {
+  mac(t, { chatGpt: true, claude: true })
+  const { setup, queue, bind, db } = await app(t)
+  assert.equal((await setup()).mainThread, null)
+  const long = Date.now() - 60 * 60_000
+  const states = []
+  for (const more of [
+    {},
+    { boundMs: long },
+    { boundMs: long, polledMs: long },
+    { polledMs: Date.now() },
+    { automation: null },
+  ]) {
+    await bind('codex', more)
+    states.push((await setup()).mainThread?.state)
+  }
+  assert.deepEqual(states, ['waiting', 'stale', 'stale', 'checking', 'no_heartbeat'])
+
+  // Hours of silence from another Claude thread say nothing about the one chosen since.
+  await queue.listening()
+  await bind('claude', { boundMs: Date.now() + 1000 })
+  const { mainThread, assistants } = await setup()
+  assert.deepEqual([mainThread?.assistant, mainThread?.state], ['claude', 'waiting'])
+  assert.deepEqual(
+    [of(assistants, 'claude').thread, of(assistants, 'codex').thread],
+    ['chosen', 'open'],
   )
-  assert.equal(await tools({ connect: 'codex' }), 'connected')
 
-  assert.equal(await tools({ disconnect: 'codex' }), 'not_connected')
-  assert.equal(await tools({ disconnect: 'codex' }), 'not_connected')
-  assert.equal(readFileSync(config, 'utf8'), own)
-  writeFileSync(config, 'not = = toml')
-  assert.equal(await tools(), 'needs_ok')
+  const released = await setup({ releaseThread: true })
+  assert.equal(released.mainThread, null)
+  assert.equal(of(released.assistants, 'claude').thread, 'open')
+  const { cursor } = await db
+    .selectFrom('jobApplierMainThread')
+    .select('cursor')
+    .executeTakeFirstOrThrow()
+  assert.equal(cursor, 'synthetic', 'the next thread goes on where this one stopped')
+})
+
+void test('something new wakes the ChatGPT main thread once, and the check stays for the rest', async (t) => {
+  const { queued, started, plan } = mac(t, { chatGpt: true, claude: true })
+  const { run, settled, over, bind, db, setup } = await app(t)
+  const thread = randomUUID()
+  const long = Date.now() - 60 * 60_000
+  const news = (eventKey: string) =>
+    db
+      .insertInto('jobApplierEvents')
+      .values({ eventKey, kind: 'x', summary: 'private', occurredAt: 1 })
+      .execute()
+  const look = () => run('wakeWaitingThread', undefined)
+  const wakes = () => db.selectFrom('workflowRuns').select('workflowRunId').execute()
+  await news('one')
+  await bind('codex', { thread })
+  await look()
+  assert.equal((await wakes()).length, 0, 'its first check has not read the feed yet')
+  await bind('codex', { thread, polledMs: long })
+  await look()
+  while (!queued().length) await sleep(10)
+  const [{ threadId, input }] = queued()
+  assert.equal(threadId, thread)
+  assert.match(input[0].text, /poll_updates/)
+  assert.doesNotMatch(input[0].text, /private/)
+  await news('two')
+  await look()
+  assert.equal((await wakes()).length, 1, 'it has not answered the first message')
+  await db
+    .updateTable('jobApplierMainThread')
+    .set({ polledMs: Date.now() + 1000, wake: 'check' })
+    .execute()
+  const [{ workflowRunId }] = await wakes()
+  assert.equal((await over(workflowRunId)).status, 'completed')
+  assert.equal((await setup()).mainThread?.wake, 'message', 'it answered')
+
+  // What only completed can wait for its next check, and starts nothing.
+  const answered = { polledMs: long + 1, wokenMs: long, wokenSequence: 2 }
+  await bind('codex', { thread, ...answered })
+  await news('workflow:one:completed')
+  const starts = started().length
+  await look()
+  assert.deepEqual([started().length, (await wakes()).length], [starts, 1])
+
+  rmSync(join(process.env.JOB_APPLIER_ROOT!, 'queue.json'))
+  plan({ noQueue: true })
+  await bind('codex', { thread, ...answered, wokenSequence: 3 })
+  await news('three')
+  for (let i = 0; i < 2; i++) await look()
+  await settled()
+  assert.deepEqual([queued().length, (await wakes()).length], [0, 2])
+  assert.equal((await setup()).mainThread?.wake, 'check')
+  // A wake is no update, or each would cause the next.
+  await run('pollOutcomes', undefined)
+  const kinds = await db.selectFrom('jobApplierEvents').select('kind').execute()
+  assert.ok(kinds.every(({ kind }) => kind === 'x'))
+
+  await bind('claude', { thread, polledMs: null })
+  const before = started().length
+  await look()
+  assert.equal(started().length, before, 'its plugin listens for itself')
 })

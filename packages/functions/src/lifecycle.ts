@@ -9,6 +9,7 @@ import {
   virtualUserConfigs,
   virtualUserEnvironments,
 } from '#pikku/scenarios/pikku-virtual-users.gen.js'
+import { adoptBindingFile } from './job-applier/lead-feed.js'
 import { assertDurableStorage } from './lib/durable-storage.js'
 import { previewMode } from './lib/preview.js'
 import { shareAccess } from './providers/task-access.js'
@@ -20,6 +21,7 @@ export const lifecycle = pikkuServerLifecycle({
       (await variables.get('PIKKU_DATA_DIR')) || (await variables.get('PIKKU_DATABASE_FILE')),
     )
     await assertDurableStorage({ workflowService, kysely }, packaged)
+    if (!previewMode()) await adoptBindingFile(kysely)
   },
   afterStart: async ({ auth, scopeService, kysely, logger, variables, schedulerService }) => {
     if (previewMode()) {

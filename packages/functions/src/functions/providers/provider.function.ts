@@ -1,5 +1,6 @@
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { bindThread, releaseThread } from '../../job-applier/lead-feed.js'
 import { leadHost } from '../../job-applier/storage.js'
 import { nextRun } from '../../lib/start-once.js'
 import { refuseInPreview } from '../../lib/preview.js'
@@ -7,7 +8,7 @@ import { chosenProvider, providerFor } from '../../providers/registry.js'
 import { assistantById, installedAssistants, isInstalled } from '../../providers/detect.js'
 import { chooseAssistant, declineThread } from '../../providers/settings.js'
 import { checkRun, connectTools, readSetup } from '../../providers/setup.js'
-import { bindLead, postSetup, setUpFromTerminal } from '../../providers/terminal-setup.js'
+import { postSetup, setUpFromTerminal } from '../../providers/terminal-setup.js'
 import {
   AssistantLook,
   NoProviderInput,
@@ -49,7 +50,7 @@ export const setUpAssistant = pikkuSessionlessFunc({
   input: SetupInput,
   output: SetupView,
   func: async ({ kysely, workflowService }, input, { rpc }) => {
-    const { choose, check, withoutThread, connect, disconnect } = input
+    const { choose, check, withoutThread, releaseThread: release, connect, disconnect } = input
     if (Object.values(input).some(Boolean)) refuseInPreview()
     const services = { kysely, workflowService }
     for (const id of [connect, disconnect]) {
@@ -59,6 +60,7 @@ export const setUpAssistant = pikkuSessionlessFunc({
       await connectTools(services, id, id === connect)
     }
     if (choose) chooseAssistant(choose)
+    if (release) await releaseThread(kysely)
     if (withoutThread) declineThread(withoutThread)
     if (check) {
       const app = assistantById(check)
@@ -86,8 +88,15 @@ export const setUpInTerminal = pikkuSessionlessFunc({
   description: 'Return the next setup question from the running app, or answer it.',
   input: TerminalSetupInput,
   output: TerminalSetup,
-  func: async (_services, input) => {
+  func: async ({ kysely }, input) => {
     const { api, environment } = leadHost()
-    return setUpFromTerminal(input, { post: postSetup(api), bind: bindLead, environment })
+    return setUpFromTerminal(input, {
+      post: postSetup(api),
+      // The person just said yes to the question about this thread.
+      bind: async (choice) => {
+        await bindThread(kysely, { ...choice, replace: true })
+      },
+      environment,
+    })
   },
 })

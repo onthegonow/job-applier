@@ -3,7 +3,8 @@ import type { Kysely } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { ActionError, closeWorker, codexTurn } from '../../job-applier/codex-client.js'
-import { jobApplierPaths, openCodex } from '../../job-applier/storage.js'
+import { jobApplierPaths } from '../../job-applier/storage.js'
+import { openCodex } from './codex-program.js'
 import {
   Blocked,
   changesOutside,
@@ -20,7 +21,9 @@ import { taskQueue } from '../task-queue.js'
 import { chatGptApp } from './apps.js'
 import { browserTurn } from './codex-browser.js'
 import { withConnectors } from './codex-connectors.js'
-import { codexTools } from './codex-tools.js'
+import { wakeThread } from './codex-wake.js'
+import { codexPlugin } from './codex-plugin.js'
+import { pluginTools } from './plugin-tools.js'
 
 const { id } = chatGptApp
 
@@ -205,7 +208,8 @@ export function codexProvider({ kysely, turn = codexTurn, home }: Deps): Provide
     status,
     blocker: async () => (isInstalled(chatGptApp) ? null : 'not_installed'),
     connectors: withConnectors,
-    appTools: codexTools(home),
+    appTools: pluginTools(codexPlugin(home)),
+    wakeThread,
     ...stored,
 
     /** Runs the whole turn, so the first check finds the task finished. */

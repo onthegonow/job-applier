@@ -17,6 +17,8 @@ for (const [name, value] of Object.entries({ JOB_APPLIER_ROOT: 'root', PIKKU_DAT
 process.env.JOB_APPLIER_CODEX_BIN = join(folder, 'no-assistant')
 // Nor may anything read or change that assistant's own settings.
 process.env.CODEX_HOME = join(folder, 'assistant-settings')
+process.env.JOB_APPLIER_CLAUDE_BIN = join(folder, 'no-assistant')
+process.env.CLAUDE_CONFIG_DIR = join(folder, 'claude-settings')
 // Settings that would point a test at a live database or Sheet, or turn preview on.
 for (const name of [
   'JOB_APPLIER_API',

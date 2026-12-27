@@ -1,6 +1,6 @@
 // What the live check needs, under names that are not one vendor's.
 export { closeWorker } from '../../job-applier/codex-client.js'
-export { openCodex as openAppServer } from '../../job-applier/storage.js'
+export { openCodex as openAppServer } from './codex-program.js'
 export { serversOff, withoutOurTools } from './codex-servers.js'
 import { browserHalf } from './codex-browser.js'
 

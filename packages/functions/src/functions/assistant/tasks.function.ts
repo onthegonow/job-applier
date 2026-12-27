@@ -1,9 +1,11 @@
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { readBinding } from '../../job-applier/lead-feed.js'
 import { isPaused } from '../../job-applier/pause.js'
 import { kindsFor } from '../../providers/worker-kinds.js'
 import { Blocked } from '../../providers/contract.js'
 import { answerStep, StepHandlerName } from '../../providers/task-steps.js'
+import { whatWaits } from '../../providers/main-thread.js'
 import { taskQueue } from '../../providers/task-queue.js'
 import {
   ClaimTaskInput,
@@ -29,7 +31,6 @@ export const listAssistantTasks = pikkuSessionlessFunc({
   output: ListTasksOutput,
   func: async ({ kysely }) => {
     const queue = taskQueue(kysely)
-    await queue.seen('plugin')
     return { tasks: (await isPaused({ kysely })) ? [] : await queue.waiting() }
   },
 })
@@ -103,10 +104,11 @@ export const waitForAssistantTasks = pikkuSessionlessFunc({
   auth: false,
   input: WaitForTasksInput,
   output: WaitForTasksOutput,
-  func: async ({ kysely }, { repeat }) => {
+  func: async ({ kysely }, { session, repeat }) => {
+    const main = await readBinding(kysely)
+    if (main?.thread !== session) return { chosen: false, waiting: 0 }
     const queue = taskQueue(kysely)
-    await queue.seen('plugin')
-    await queue.seen('thread')
-    return { waiting: (await isPaused({ kysely })) ? 0 : await queue.announce(repeat) }
+    await queue.listening()
+    return { chosen: true, waiting: (await whatWaits(kysely, main, repeat)).tasks }
   },
 })

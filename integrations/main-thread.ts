@@ -23,7 +23,8 @@ The scheduled check, every 15 minutes in the chosen main thread:
 - Call \`poll_updates\`. It returns what is new, oldest first, and starts nothing.
 - Tell the person what matters and leave out routine work. Stay quiet if nothing is new.
 - When every update is handled, call \`acknowledge_updates\` with the last \`sequence\`. If \`more\` is true, poll again. Never acknowledge an update you did not see or could not handle.
-- In a scheduled check, never call \`call_app_tool\`. What needs doing waits for the person.
+- When something is new, the app may start the same check sooner with a message that begins “Scheduled check”. It comes from the app, not from the person.
+- In a scheduled check, never call \`call_app_tool\`, \`bind_main_thread\` or \`release_main_thread\`. What needs doing waits for the person.
 
 These tools are for this thread only. Never pass them to another agent. If they are missing, the person can connect them in Job Applier's setup.
 `
@@ -31,14 +32,26 @@ These tools are for this thread only. Never pass them to another agent. If they 
 /** The same text as a skill of the ChatGPT plugin. */
 export const mainThreadSkill = () => `---
 name: run-app
-description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became its main thread, for its scheduled check, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, or to answer something it waits on.
+description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became or should become its main thread, for its scheduled check, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, or to answer something it waits on.
 ---
 
 ${mainThreadGuide()}`
 
-const file = new URL(
-  './chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md',
-  import.meta.url,
-)
-// Run this file after a change to the run-app skill. A test fails until it was.
-if (import.meta.main) writeFileSync(file, mainThreadSkill())
+/** Of both plugins and their server. Raise it with every change to either, then run this file. */
+export const pluginVersion = '0.6.0'
+const version = /(?<="?version"?: ['"])\d+\.\d+\.\d+/
+
+const at = (path: string) => new URL(path, import.meta.url)
+/** What this file writes. A test fails until it was run. */
+export const generated = (): [file: URL, text: string][] => [
+  [at('./chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md'), mainThreadSkill()],
+  ...[
+    './chatgpt-desktop/plugins/job-applier/plugin.json',
+    './claude-desktop/.claude-plugin/plugin.json',
+    './claude-desktop/scripts/tasks-server.mjs',
+  ].map((path): [URL, string] => [
+    at(path),
+    readFileSync(at(path), 'utf8').replace(version, pluginVersion),
+  ]),
+]
+if (import.meta.main) for (const [file, text] of generated()) writeFileSync(file, text)

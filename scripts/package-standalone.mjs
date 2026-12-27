@@ -1,7 +1,7 @@
 import { $, Glob } from 'bun'
 import { dirname, join, relative, resolve } from 'node:path'
 import { mainThreadGuide } from '../integrations/main-thread.ts'
-import { pluginFiles } from '../packages/functions/src/providers/adapters/plugin-files.ts'
+import { carriedFiles } from '../packages/functions/src/providers/adapters/plugin-files.ts'
 
 const base = resolve('.deploy/standalone')
 const target = join(base, 'root-dist/pdf-renderer')
@@ -43,9 +43,8 @@ if (!(await Bun.file(join(base, 'root-dist/root')).exists()))
   throw new Error('Missing standalone executable')
 await $`bun build scripts/lead.ts --target=bun --outfile ${join(base, 'root-dist/lead.mjs')}`
 await $`cp INBOX-WORKFLOW.md ${join(base, 'root-dist/')}`
-// The plugin for a main thread. The executable finds it beside itself. See assistantTools().
-for (const [name, source] of Object.entries(pluginFiles))
-  await Bun.write(join(base, 'root-dist/assistant-plugin', name), Bun.file(source))
+// The assistants' plugins. The executable finds them beside itself. See assistantTools().
+for (const file of carriedFiles) await Bun.write(join(base, 'root-dist', file), Bun.file(file))
 await Bun.write(
   join(base, 'root-dist/AGENTS.md'),
   'On first launch run bun lead.mjs status with JOB_APPLIER_ROOT set. Ask which agent thread should be designated as the Job Applier Lead and follow INBOX-WORKFLOW.md. Use bun lead.mjs instead of bun run lead.\n\n# Run the app from the main thread\n\n' +

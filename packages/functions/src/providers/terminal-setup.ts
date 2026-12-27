@@ -7,18 +7,16 @@ import type {
   TerminalSetup,
   TerminalSetupInput,
 } from '../functions/providers/provider.schemas.js'
-import { pluginWake } from './task-access.js'
-
-export { bindLead } from '../job-applier/storage.js'
+import { isThread } from '../job-applier/lead-feed.js'
 
 // Setup for an agent that asks its user. It talks to the running app, which owns the data, and
-// binds the main thread with the same command a person would run.
+// binds the main thread as the lead command does.
 type View = z.infer<typeof AssistantView>
 type Setup = z.infer<typeof SetupView>
 
 type Deps = {
   post: (body: z.infer<typeof SetupInput>) => Promise<Setup>
-  bind: (thread: string, automation: string) => Promise<void>
+  bind: (choice: { assistant: string; thread: string; automation?: string }) => Promise<void>
   environment: Record<string, string | undefined>
 }
 
@@ -53,7 +51,7 @@ function fix(app: View, code: z.infer<typeof AssistantProblem>): string {
     case 'preview':
       return `This is a preview copy of Job Applier, which is cut off from ${name}. Open the installed app instead.`
     case 'no_plugin':
-      return `Install the Job Applier plugin in the ${name} app and restart the app, then check again.`
+      return `${name} works for Job Applier only with its plugin. Should Job Applier install it there?`
     case 'no_thread':
       return `Choose a main thread in the ${name} app first.`
     case 'not_listening':
@@ -78,7 +76,7 @@ const lacks = ({ name, missing, tools }: View) => [
   ...(missing.mail
     ? [`${name} could not read mail in its last mail task. Connect Gmail in the ${name} app.`]
     : []),
-  ...(tools === 'not_connected' || tools === 'needs_ok'
+  ...(tools && tools !== 'connected'
     ? [
         `${name} does not have this copy's plugin, which gives the main thread Job Applier's tools. Ask your user whether to install it in ${name}, and on a yes repeat this with the answer “${connect}”.`,
       ]
@@ -115,7 +113,10 @@ function question(setup: Setup): Pick<z.infer<typeof TerminalSetup>, 'question' 
         answers: names,
       }
     case 'fix':
-      return { question: fix(app!, app!.problem ?? 'check_failed'), answers: [check, ...names] }
+      return {
+        question: fix(app!, app!.problem ?? 'check_failed'),
+        answers: [app!.problem === 'no_plugin' ? connect : check, ...names],
+      }
     case 'thread':
       return {
         question: 'Should this thread be your main job application manager?',
@@ -129,21 +130,20 @@ function question(setup: Setup): Pick<z.infer<typeof TerminalSetup>, 'question' 
   }
 }
 
-const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
-
 /** What is still missing to bind this thread, or null once it is bound. */
-async function bindThread(
+async function bindAsked(
   app: View,
   { thread, automation }: z.infer<typeof TerminalSetupInput>,
   { bind, environment }: Deps,
 ): Promise<string | null> {
   // Only the yes is consent. The variable just says which thread was asked.
   const id = thread ?? environment[app.threadVariable]
-  if (!id || !uuid.test(id))
+  if (!isThread(id))
     return `This command cannot tell which ${app.name} thread it runs in. Repeat the answer with --thread and that thread's ID.`
-  if (app.wokenBy === 'heartbeat' && !automation?.trim())
+  const heartbeat = app.wokenBy === 'heartbeat' ? automation?.trim() : undefined
+  if (app.wokenBy === 'heartbeat' && !heartbeat)
     return `Create a 15-minute heartbeat for thread ${id} as INBOX-WORKFLOW.md describes, then repeat the answer with --automation and the heartbeat's ID.`
-  await bind(id, app.wokenBy === 'heartbeat' ? automation!.trim() : pluginWake)
+  await bind({ assistant: app.id, thread: id, automation: heartbeat })
   return null
 }
 
@@ -168,7 +168,7 @@ export async function setUpFromTerminal(
     else if (app && answer === check.toLowerCase()) setup = await deps.post({ check: app.id })
     else if (app && setup.next === 'thread' && /^(yes|no)$/.test(answer)) {
       if (answer === 'no') setup = await deps.post({ withoutThread: app.id })
-      else missing = await bindThread(app, input, deps)
+      else missing = await bindAsked(app, input, deps)
       if (answer === 'yes' && !missing) setup = await deps.post({})
     } else throw new Error('That does not answer the current question: ' + question(setup).question)
   }

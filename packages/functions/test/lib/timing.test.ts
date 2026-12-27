@@ -31,6 +31,7 @@ void test('each schedule runs as often as the app needs', () => {
     recoverCompanyResearch: '0 * * * *',
     resumeCatalogSync: '* * * * *',
     startSavedRequests: '* * * * *',
+    wakeWaitingThread: '* * * * *',
   })
 })
 
@@ -91,6 +92,7 @@ void test('each pause and wait lasts as long as it should', () => {
       '30s for 12h',
     'reviewApplicationInbox: tpl,Wait out the usage limit ,item,turn, ,item,again,': 'wait',
     'suggestRules: Wait for the rules': '30s for 12h',
+    'wakeMainThread: Wait for the thread to read it': '15s for 5min',
   })
   // A wait named after a variable lasts as `checkUsageLimit` says: until the assistant's reset
   // time and a minute, or this long when it gives none.

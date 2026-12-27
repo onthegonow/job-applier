@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline'
 import { z } from 'zod'
 import { idleWarningMs } from '../../job-applier/fill-progress.js'
-import { archiveCodexThread, openCodex } from '../../job-applier/storage.js'
+import { archiveCodexThread, openCodex } from './codex-program.js'
 import { failureOf, resetTime, type Failure } from './app-server-errors.js'
 import { serversOff, withoutOurTools } from './codex-servers.js'
 import { isolatedThread, reportsToolUse, signedOut } from './isolation.js'
