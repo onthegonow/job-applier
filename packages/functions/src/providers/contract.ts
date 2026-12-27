@@ -141,6 +141,12 @@ export const changesOutside = (capability: z.infer<typeof Capability>): boolean 
   capability === 'connector.calendar.write' ||
   capability === 'connector.sheets.write'
 
+/** How many browser tasks may be out at once, over every job and flow. */
+export const browserSeats = 1
+export const browserWork: readonly z.infer<typeof Capability>[] = ['browser.read', 'browser.act']
+/** Browser work a person waits on: a form to fill or an approved message. It goes before reading. */
+export const awaitedWork: z.infer<typeof Capability> = 'browser.act'
+
 /** A browser worker's own reason for stopping before the work was done. */
 export const Blocked = z.strictObject({
   blocked: z.enum(['browser', 'workspace', 'tab', 'review', 'fileAccess']),

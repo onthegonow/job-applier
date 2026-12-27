@@ -62,19 +62,24 @@ async function unfinished(ids: (string | null)[], runs?: Runs) {
   )
 }
 
-/** Take the one LinkedIn browser session for this run, unless an unfinished run has it. */
+/**
+ * Take the one LinkedIn browser session for this run, unless an unfinished run has it. Then
+ * take a browser seat, which LinkedIn shares with every job's form work.
+ */
 export async function reserveBrowser(db: Store, runId: string, runs?: Runs) {
   await importQueue(db)
   const holder = await browserRun(db)
-  if (holder === runId) return true
-  if (holder && (await unfinished([holder], runs)).has(holder)) return false
-  const { numUpdatedRows } = await db
-    .updateTable(stateTable)
-    .set({ browserRun: runId })
-    .where('id', '=', 1)
-    .where('browserRun', holder ? '=' : 'is', holder ?? null)
-    .executeTakeFirst()
-  return numUpdatedRows === 1n
+  if (holder !== runId) {
+    if (holder && (await unfinished([holder], runs)).has(holder)) return false
+    const { numUpdatedRows } = await db
+      .updateTable(stateTable)
+      .set({ browserRun: runId })
+      .where('id', '=', 1)
+      .where('browserRun', holder ? '=' : 'is', holder ?? null)
+      .executeTakeFirst()
+    if (numUpdatedRows !== 1n) return false
+  }
+  return taskQueue(db).seat(runId)
 }
 /** Leave approved messages that this run has not started to the next check. */
 const handBack = (db: Store, runId: string) =>
