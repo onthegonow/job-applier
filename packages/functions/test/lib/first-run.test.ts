@@ -146,7 +146,8 @@ void test('a first posting is saved before any setup, and its review uses the sa
 
 type State = z.infer<typeof Onboarding>
 
-void test('an assistant sets up a new person who is no product manager', async (t) => {
+// A whole setup, with both sides of the conversation, is in job-applier/onboarding-sim.test.ts.
+void test('setup refuses what is wrong, and every answer can be changed', async (t) => {
   const person = join(home, 'Person')
   const old = join(person, 'Documents/Work/Résumé 2024.pdf'.normalize('NFD'))
   const latest = join(person, 'Downloads/Sam_Example_CV.md')
@@ -181,13 +182,6 @@ void test('an assistant sets up a new person who is no product manager', async (
   assert.match(tracked.guide!, /findResumes[^]*more than one main/)
   await db.deleteFrom('jobApplierOnboarding').execute()
 
-  // Greeting, with the assistant named and not asked for, then the résumé.
-  let state = await tool('readOnboarding')
-  assert.deepEqual([state.next, state.complete, state.assistant], ['resume', false, claudeApp.name])
-  assert.match(
-    state.guide!,
-    /Greet the person[^]*do not ask again[^]*latest version you want to use/,
-  )
   assert.match((await call('finishOnboarding')).message!, /main résumé first/)
   // A PDF in the app's own naming is a résumé too.
   const exported = join(person, 'Documents/Sam-Example-US.pdf')
@@ -210,14 +204,10 @@ void test('an assistant sets up a new person who is no product manager', async (
   ] as const)
     assert.match((await call('saveMainResume', input)).message!, refusal)
   await tool('saveMainResume', { path: old })
-  state = await tool('saveMainResume', { path: latest.replace(person, '~') })
+  let state = await tool('saveMainResume', { path: latest.replace(person, '~') })
   assert.deepEqual([state.next, state.resume?.name], ['search', 'Sam_Example_CV.md'])
   const stored = await content.listFilesByPrefix('files', 'resumes/')
   assert.equal(stored.length, 1, 'the replaced copy is gone')
-  assert.deepEqual(
-    await content.readFileAsBuffer({ bucket: 'files', key: stored[0] }),
-    readFileSync(latest),
-  )
   assert.equal(readFileSync(old, 'utf8'), '%PDF-1.4 synthetic')
   assert.match((await tool<{ url: string }>('readMainResume')).url, /^http:.*resumes/)
 
@@ -231,11 +221,6 @@ void test('an assistant sets up a new person who is no product manager', async (
     keywords: ['Hospitals'],
     exclude: ['Executive Assistant'],
   })
-  assert.equal(state.next, 'finish')
-  assert.match(
-    state.guide!,
-    /Chief of Staff\. Locations: Pennsylvania\. Workplace: hybrid, remote\. Keywords: Hospitals\. Titles left out: Executive Assistant/,
-  )
   assert.deepEqual(state.search?.linkedin, [
     {
       keywords: '"Chief of Staff" NOT "Executive Assistant"',
@@ -245,9 +230,7 @@ void test('an assistant sets up a new person who is no product manager', async (
   ])
   assert.deepEqual(state.search?.markets, ['Pennsylvania', 'Remote', 'Other'])
 
-  // The ranking comes after the search and holds nothing up.
-  assert.equal(state.priorities?.saved, false)
-  assert.match(state.guide!, /saveSearchPriorities/)
+  // The ranking is asked for only after the search, and not again once it is saved.
   for (const no of [
     { ...state, priorities: { saved: true } },
     { ...state, search: null, priorities: { saved: false } },
@@ -275,7 +258,7 @@ void test('an assistant sets up a new person who is no product manager', async (
   )
 
   // Paper is suggested from the places and theirs to choose. Length is never asked about.
-  assert.match(state.guide!, /suggest a paper size[^]*US and Canada[^]*Do not ask about/)
+  assert.match(state.guide!, /US and Canada[^]*Do not ask about/)
   assert.deepEqual([state.resume?.paper, state.resume?.maxPages], [null, null])
   assert.match((await call('saveResumePreferences')).message!, /paper size or a length/)
   await tool('saveResumePreferences', { paper: 'letter' })
@@ -305,13 +288,7 @@ void test('an assistant sets up a new person who is no product manager', async (
   assert.equal((await tool('readOnboarding')).next, 'finish')
 
   state = await tool('finishOnboarding')
-  assert.deepEqual([state.complete, state.next], [true, 'done'])
   assert.match(state.guide!, /not been read[^]*readResumeAgain/)
-  const { completedMs } = await db
-    .selectFrom('jobApplierOnboarding')
-    .select('completedMs')
-    .executeTakeFirstOrThrow()
-  assert.ok(completedMs)
 })
 
 /** A Word file with one paragraph for each line, and one linked word. */
