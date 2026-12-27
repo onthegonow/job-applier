@@ -1,18 +1,20 @@
 import { problem } from '@/lib/preview'
 import { desktop } from '@/lib/desktop'
-import { useQueries, useQuery, useMutation } from '@tanstack/react-query'
+import { useQuery, useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
-  CheckCircle2,
   ChevronDown,
+  CircleAlert,
+  CircleDot,
+  CircleHelp,
   Clock3,
-  Inbox,
-  LoaderCircle,
   TriangleAlert,
   X,
 } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { useEffect, type ReactNode } from 'react'
+import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@project/blocks/ui/collapsible'
 import {
   Popover,
   PopoverClose,
@@ -21,24 +23,52 @@ import {
   PopoverTrigger,
 } from '@project/blocks/ui/popover'
 import { m, asI18n } from '@/i18n/messages'
-import { activityState, browserProgress, readyToSubmit } from '@/lib/activity'
+import {
+  activityState,
+  age,
+  browserProgress,
+  byOpportunity,
+  itemLink,
+  percentDone,
+  readyToSubmit,
+  recent,
+  updatePage,
+  workflowOutcome,
+} from '@/lib/activity'
 import type { Job, TrackerData } from '@/lib/tracker'
 import { CompanyLink } from './CompanySheet'
 import { StateMark } from './Logo'
 import { useAutomationRefusal } from '@/lib/provider'
 import { AssistantNotice } from './AssistantNotice'
 import { RequestNotice } from './editor/BrowserRequest'
-import { codexStatus, ThreadLink } from './editor/CodexStatus'
+import { ThreadLink } from './editor/CodexStatus'
 import { ReviewAndSubmit } from './editor/ReviewAndSubmit'
+import { WorkRow, type WorkState } from './WorkRow'
 
+// The tray's one feed: what waits for the person, what is working and what finished.
+const readActions = () => desktop.post('/editor/actions', {})
+type Feed = Awaited<ReturnType<typeof readActions>>
+type Action = Feed['items'][number]
+type Work = Feed['working'][number]
 type Entry = {
   id: string
-  job: Job
-  to: '/app/forms' | '/app/outreach' | '/app/resume' | '/app/letters'
-  state: 'running' | 'queued' | 'blocked' | 'stalled' | 'ready' | 'last'
+  job?: Job
+  /** The browser request this is, when it is one. */
+  request?: string
+  to: Work['route']
+  state: WorkState
   label: string
+  note?: string
+  percent?: number | null
   summary?: string
-  detail: ReactNode
+  detail?: ReactNode
+}
+/** One row of Needs you: an item from the server's list, or a browser action that stalled here. */
+type Need = {
+  key: string
+  jobId: string | null
+  action?: Action
+  entry?: Entry
 }
 
 const variants = {
@@ -46,167 +76,337 @@ const variants = {
   working: 'working',
   arrived: 'arrived',
   needs: 'attention',
+  unknown: 'outline',
 } as const
-const rank = { stalled: 0, blocked: 2, running: 1, queued: 3, ready: 4, last: 5 }
-const icons = {
-  stalled: TriangleAlert,
-  blocked: TriangleAlert,
-  running: LoaderCircle,
-  queued: Clock3,
-  ready: CheckCircle2,
-  last: Inbox,
+const rank = { stalled: 0, running: 1, blocked: 2, unknown: 2, queued: 3, waiting: 4, last: 5 }
+const pageNames = {
+  '/app': m.nav__tracker,
+  '/app/forms': m.nav__forms,
+  '/app/outreach': m.nav__outreach,
+  '/app/resume': m.nav__home,
+  '/app/letters': m.nav__letters,
+  '/app/workflows': m.nav__runs,
+}
+const time = (when: number) =>
+  new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+
+function stateText({ state, until }: Pick<Work, 'state' | 'until'>) {
+  if (state === 'unknown') return m.activity__unknown()
+  if (state === 'blocked') return m.activity__attention()
+  if (state === 'queued') return m.run__queued()
+  if (state === 'running') return m.run__running()
+  return until === null ? m.activity__waiting() : m.activity__until({ when: time(until) })
 }
 
-function useEntries(data?: TrackerData, current?: Job) {
-  const jobs = data?.jobs ?? []
-  const requests = jobs.flatMap((job) => job.requests.map((item) => ({ job, item })))
-  const statuses = useQueries({
-    queries: requests.map(({ job, item }) => codexStatus(job.id, item.token)),
-  })
+function workLabel({ kind, document }: Pick<Work, 'kind' | 'document'>) {
+  if (kind === 'review' || kind === 'generation' || kind === 'outreach')
+    return m[`activity__${kind}`]({
+      document: document === 'letter' ? m.nav__letters() : m.nav__home(),
+    })
+  return m[`activity__${kind}`]()
+}
+
+/** The feed's work as rows, then the open job's last update. Nothing here asks the server. */
+function entriesOf(working: Work[], jobs: Job[], current?: Job) {
   const entries: Entry[] = []
-  requests.forEach(({ job, item }, index) => {
-    const status = statuses[index]
-    const run = status.data
+  for (const work of working) {
+    const job = jobs.find((j) => j.id === work.jobId)
+    const entry = {
+      id: work.key,
+      job,
+      to: work.route,
+      label: workLabel(work),
+      percent: percentDone(work),
+    }
+    const item = job?.requests.find((r) => r.token === work.requestId)
+    if (work.kind !== 'capture' && work.kind !== 'fill' && work.kind !== 'lead') {
+      entries.push({
+        ...entry,
+        state: work.state,
+        note: work.step ?? stateText(work),
+        detail: work.threadId && <ThreadLink id={work.threadId} />,
+      })
+      continue
+    }
+    const run = work.request ?? undefined
     const progress = browserProgress(run)
     const field = progress.current
+    const summary = progress.stalled
+      ? m.activity__stalled({ seconds: run!.idleSeconds! })
+      : field && run?.state === 'running'
+        ? m[`codex__${field.state}`]({ number: field.number })
+        : undefined
     entries.push({
-      id: item.token,
-      job,
-      to: item.kind === 'lead' ? '/app/outreach' : '/app/forms',
-      label: m[`activity__${item.kind}`](),
-      state: progress.stalled
-        ? 'stalled'
-        : status.isError || run?.state === 'blocked'
-          ? 'blocked'
-          : run?.state === 'running'
-            ? 'running'
-            : 'queued',
-      summary: progress.stalled
-        ? m.activity__stalled({ seconds: run!.idleSeconds! })
-        : field && run?.state === 'running'
-          ? m[`codex__${field.state}`]({ number: field.number })
-          : undefined,
+      ...entry,
+      request: work.requestId ?? undefined,
+      state: progress.stalled ? 'stalled' : work.state,
+      summary,
+      note: summary ?? stateText(work),
       detail: (
         <>
           {!!progress.total && (
             <p className="text-xs text-muted-foreground">
-              {m.activity__fields({ done: progress.done, total: progress.total })}
+              {m.activity__fields({
+                done: progress.done,
+                total: progress.total,
+              })}
             </p>
           )}
-          <RequestNotice job={job} item={item} status={status} />
+          {/* A status that could not be read is not shown as any state of the request. */}
+          {job && item && run ? (
+            <RequestNotice job={job} item={item} status={{ data: run, isError: false }} />
+          ) : (
+            <p className="text-sm text-muted-foreground">{m.activity__unknownHint()}</p>
+          )}
         </>
       ),
     })
-  })
-  for (const activity of data?.activity ?? []) {
-    const job = jobs.find((j) => j.id === activity.jobId)
-    if (!job) continue
-    const letter = activity.document === 'letter'
-    const document = letter ? m.nav__letters() : m.nav__home()
-    const label =
-      activity.kind === 'company'
-        ? m.activity__company()
-        : m[`activity__${activity.kind}`]({ document })
+  }
+  // A complete form is in the Needs-you list, so it is not repeated as the last update.
+  if (
+    current &&
+    !readyToSubmit(current) &&
+    !current.requests.length &&
+    (current.lastAction || current.threadId)
+  )
     entries.push({
-      id: [job.id, activity.kind, activity.document].join(':'),
-      job,
-      label,
-      state: activity.state,
-      to: activity.kind === 'outreach' ? '/app/outreach' : letter ? '/app/letters' : '/app/resume',
+      id: 'last:' + current.id,
+      job: current,
+      label: m.activity__last(),
+      to: '/app/forms',
+      state: 'last',
       detail: (
-        <div className="text-sm text-muted-foreground">
-          {activity.step
-            ? asI18n(activity.step)
-            : activity.state === 'blocked'
-              ? m.activity__attention()
-              : activity.state === 'queued'
-                ? m.run__queued()
-                : m.run__running()}
-          {activity.threadId && <ThreadLink id={activity.threadId} />}
-        </div>
+        <>
+          {current.lastAction && (
+            <p className="text-sm text-muted-foreground">{asI18n(current.lastAction)}</p>
+          )}
+          {current.threadId && <ThreadLink id={current.threadId} />}
+        </>
       ),
     })
-  }
-  for (const job of jobs) {
-    if (job.letterPdf === 'pending' || job.letterPdf === 'failed') {
-      entries.push({
-        id: 'pdf:' + job.id,
-        job,
-        label: m.activity__pdf(),
-        state: job.letterPdf === 'failed' ? 'blocked' : 'running',
-        to: '/app/letters',
-        detail: m[`flow__pdf_${job.letterPdf}`](),
-      })
-    }
-    const ready = readyToSubmit(job)
-    if (
-      ready ||
-      (current?.id === job.id && !job.requests.length && (job.lastAction || job.threadId))
-    ) {
-      entries.push({
-        id: 'last:' + job.id,
-        job,
-        label: ready ? m.activity__ready() : m.activity__last(),
-        to: '/app/forms',
-        state: ready ? 'ready' : 'last',
-        detail: (
-          <>
-            {job.lastAction && (
-              <p className="text-sm text-muted-foreground">{asI18n(job.lastAction)}</p>
-            )}
-            <div className="flex flex-wrap items-center gap-1">
-              {ready && <ReviewAndSubmit job={job} />}
-              {job.threadId && <ThreadLink id={job.threadId} />}
-            </div>
-          </>
-        ),
-      })
-    }
-  }
-  const priority = (entry: Entry) =>
-    entry.state === 'ready' && entry.job.id === current?.id ? 1.5 : rank[entry.state]
-  entries.sort(
-    (a, b) =>
-      priority(a) - priority(b) ||
-      Number(b.job.id === current?.id) - Number(a.job.id === current?.id),
+  return entries.sort((a, b) => rank[a.state] - rank[b.state])
+}
+
+function NeedRow({ need, job }: { need: Need; job?: Job }) {
+  const { action, entry } = need
+  const kind = action?.kind
+  const text = !kind
+    ? m.action__stalled()
+    : kind === 'answers'
+      ? m.action__answers({ count: action.count ?? 0 })
+      : m[`action__${kind}`]()
+  const Icon =
+    !action || action.unknown
+      ? TriangleAlert
+      : action.deadline !== null
+        ? Clock3
+        : action.urgency === 'high'
+          ? CircleAlert
+          : CircleDot
+  const link = action
+    ? itemLink(action)
+    : { to: entry!.to, search: entry!.job ? { jobId: entry!.job.id } : {} }
+  const since = action && age(action.firstSeen)
+  return (
+    <li className="space-y-2 py-2">
+      <div className="flex items-start gap-2">
+        <Icon
+          aria-hidden
+          className={
+            !action || action.urgency === 'high'
+              ? 'mt-0.5 size-4 shrink-0 text-attention'
+              : 'mt-0.5 size-4 shrink-0 text-muted-foreground'
+          }
+        />
+        <p className="min-w-0 flex-1">{text}</p>
+        {action && (
+          <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+            {action.deadline !== null
+              ? m.action__due({ when: time(action.deadline) })
+              : m[`action__${since!.unit}`]({ count: since!.count })}
+          </span>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2 ps-6">
+        <PopoverClose asChild>
+          <Button size="sm" variant="outline" asChild>
+            {/* Every item names its own screen, job and item. The pages check what they accept. */}
+            <Link to={link.to} search={link.search as never}>
+              {kind ? m[`action__${kind}_open`]() : m.activity__show()}
+            </Link>
+          </Button>
+        </PopoverClose>
+        {kind === 'submit' && job && <ReviewAndSubmit job={job} />}
+      </div>
+      {entry && <div className="ps-6">{entry.detail}</div>}
+    </li>
   )
-  return entries
+}
+
+function EntryRow({ entry: { job, label, note, percent, to, detail, state } }: { entry: Entry }) {
+  return (
+    <WorkRow
+      state={state}
+      label={label}
+      note={note}
+      percent={percent}
+      where={
+        job && (
+          <>
+            <CompanyLink jobId={job.id} />
+            <PopoverClose asChild>
+              <Button size="inline" variant="link" asChild>
+                <Link to={to} search={{ jobId: job.id }}>
+                  {asI18n(job.title)}
+                </Link>
+              </Button>
+            </PopoverClose>
+          </>
+        )
+      }
+    >
+      {detail}
+    </WorkRow>
+  )
+}
+
+function Section({
+  title,
+  open,
+  children,
+}: {
+  title: string
+  open?: boolean
+  children: ReactNode
+}) {
+  return (
+    <Collapsible defaultOpen={open}>
+      <CollapsibleTrigger asChild>
+        <Button size="sm" variant="ghost" className="group w-full justify-between">
+          <span className="text-xs font-semibold tracking-wide uppercase">{asI18n(title)}</span>
+          <ChevronDown className="transition-transform group-data-[state=open]:rotate-180" />
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>{children}</CollapsibleContent>
+    </Collapsible>
+  )
 }
 
 export function ActivityTray({ data, current }: { data?: TrackerData; current?: Job }) {
-  const entries = useEntries(data, current)
   const refusal = useAutomationRefusal()
   const session = 'activity-tray'
-  const feed = useQuery({
-    queryKey: ['agentUpdates', session],
-    queryFn: () => desktop.post('/editor/events', { session }),
-    refetchInterval: (q) => (q.state.data?.busy ? 3000 : 15000),
+  // One read for everything the tray shows. It comes round faster while work is under way.
+  const actions = useQuery({
+    queryKey: ['actions'],
+    queryFn: readActions,
+    refetchInterval: ({ state }) =>
+      state.data?.working.some((work) => work.state === 'running' || work.state === 'queued')
+        ? 3000
+        : 10000,
   })
+  const { refetch } = actions
   const update = useMutation({
     mutationFn: (params: { check?: boolean; ack?: number }) =>
       desktop.post('/editor/events', { session, ...params }),
-    onSuccess: () => feed.refetch(),
+    onSuccess: () => refetch(),
   })
-  const events = feed.data?.events ?? []
-  const busy = feed.data?.busy || update.isPending
-  const offline = feed.isError || update.isError
-  const first = entries[0]
-  const actions = entries.filter((e) => e.state === 'ready').length
-  const count = events.length + (actions || entries.filter((e) => e.state !== 'last').length)
-  const failing = offline || !!feed.data?.error
-  const state = activityState(first?.state, events, failing)
-  const ready = first?.state === 'ready' && !failing
-  const warning = state === 'needs' && !ready
-  const stuck = first?.state === 'stalled' || first?.state === 'blocked'
+  const pause = useMutation({
+    mutationFn: (paused: boolean) => desktop.post('/editor/pause/set', { paused }),
+    onSuccess: () => refetch(),
+  })
+  // The list is computed from saved state, so it is read again whenever that state changes.
+  useEffect(() => {
+    void refetch()
+  }, [data, refetch])
+
+  const feed = actions.data
+  const jobs = data?.jobs ?? []
+  const entries = entriesOf(feed?.working ?? [], jobs, current)
+  const request = (action: Action) =>
+    action.focus?.startsWith('request:')
+      ? entries.find((entry) => entry.request === action.focus!.slice('request:'.length))
+      : undefined
+  const needs: Need[] = [
+    ...entries
+      .filter((entry) => entry.state === 'stalled')
+      .map((entry) => ({
+        key: 'stalled:' + entry.id,
+        jobId: entry.job?.id ?? null,
+        entry,
+      })),
+    ...(feed?.items ?? [])
+      .map((action) => ({
+        key: action.key,
+        jobId: action.jobId,
+        action,
+        entry: request(action),
+      }))
+      .filter(({ entry }) => entry?.state !== 'stalled'),
+  ]
+  const groups = byOpportunity(needs)
+  // What the list already asks for is not shown a second time as blocked work.
+  const listed = (entry: Entry) =>
+    needs.some(
+      (need) =>
+        need.entry === entry ||
+        (entry.state === 'blocked' &&
+          need.jobId === (entry.job?.id ?? null) &&
+          need.action?.route === entry.to),
+    )
+  const working = entries.filter((entry) => entry.state !== 'last' && !listed(entry))
+  const news = recent(feed?.done ?? [])
+  const last = entries.filter((entry) => entry.state === 'last')
+  const busy = update.isPending || !!feed?.working.some((work) => work.kind === 'mailCheck')
+  // A part that could not be read may still be working. Whether work is paused is its own line.
+  const unread = !!feed?.unknown.some((part) => part !== 'pause')
+  const state = activityState({
+    needs: needs.length,
+    working: working.length,
+    updates: news.length,
+    problem: actions.isError || unread,
+  })
+  const paused = feed?.paused
   const summary =
-    ((stuck || !warning) && first?.summary) ||
-    (warning
-      ? m.activity__attention()
-      : state === 'arrived'
-        ? m.activity__arrived()
-        : state === 'idle'
-          ? m.activity__title()
-          : first.label)
+    state === 'needs'
+      ? m.action__title()
+      : state === 'unknown'
+        ? m.activity__unknown()
+        : state === 'working'
+          ? (working[0].summary ?? working[0].label)
+          : state === 'arrived'
+            ? m.activity__arrived()
+            : m.activity__title()
+  const pauseControls = feed && (
+    <div className="space-y-2 py-2">
+      {paused?.person && <p role="status">{m.action__paused()}</p>}
+      {paused?.update && <p role="status">{m.action__pausedUpdate()}</p>}
+      {!paused && <p role="status">{m.action__pauseUnknown()}</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {/* When the state could not be read, both stay within reach. */}
+        {!paused?.person && (
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={pause.isPending}
+            onClick={() => pause.mutate(true)}
+          >
+            {m.action__pause()}
+          </Button>
+        )}
+        {(!paused || paused.person) && (
+          <Button
+            size="sm"
+            variant={paused ? 'default' : 'outline'}
+            disabled={pause.isPending}
+            onClick={() => pause.mutate(false)}
+          >
+            {m.action__resume()}
+          </Button>
+        )}
+      </div>
+      {pause.isError && <p role="alert">{problem(pause.error, m.flow__error())}</p>}
+    </div>
+  )
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -216,32 +416,141 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
           className="w-48 sm:w-52"
           title={m.activity__title()}
         >
-          <StateMark state={state} />
-          <span role={warning ? 'alert' : 'status'} className="min-w-0 flex-1 truncate text-start">
+          {state === 'unknown' ? <CircleHelp aria-hidden /> : <StateMark state={state} />}
+          <span
+            role={state === 'needs' ? 'alert' : 'status'}
+            className="min-w-0 flex-1 truncate text-start"
+          >
             {asI18n(summary)}
           </span>
-          {count > 0 && <span className="tabular-nums">{count}</span>}
+          {needs.length > 0 && <Badge variant="secondary">{needs.length}</Badge>}
           <ChevronDown />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" collisionPadding={12} aria-label={m.activity__title()}>
         <div className="flex items-center justify-between">
           <PopoverTitle>{m.activity__title()}</PopoverTitle>
-          {actions > 0 && (
-            <span className="ms-auto text-xs font-medium">
-              {actions === 1 ? m.activity__one() : m.activity__many({ count: actions })}
-            </span>
-          )}
           <PopoverClose asChild>
             <Button size="icon-sm" variant="ghost" aria-label={m.job__close()}>
               <X />
             </Button>
           </PopoverClose>
         </div>
-        <div className="max-h-80 divide-y overflow-auto text-sm">
-          <div className="space-y-2 py-2">
-            <div className="flex flex-wrap gap-1">
-              {feed.data?.configured && (
+        <div className="max-h-96 divide-y overflow-auto text-sm">
+          {paused?.person && pauseControls}
+          <section aria-labelledby="needs-you" className="py-2">
+            <h3 id="needs-you" className="text-xs font-semibold tracking-wide uppercase">
+              {needs.length ? m.action__count({ count: needs.length }) : m.action__title()}
+            </h3>
+            {(actions.isError || update.isError) && (
+              <p role="alert">{problem(update.error, m.inbox__offline())}</p>
+            )}
+            {unread && <p role="status">{m.activity__unread()}</p>}
+            {!needs.length && <p className="py-1 text-muted-foreground">{m.action__none()}</p>}
+            {groups.map(({ jobId, items }) => {
+              const job = jobs.find((j) => j.id === jobId)
+              return (
+                <div key={jobId ?? 'app'} className="pt-2">
+                  <p className="flex flex-wrap items-baseline gap-x-2 font-medium">
+                    {job ? (
+                      <>
+                        <CompanyLink jobId={job.id} />
+                        <span>{asI18n(job.title)}</span>
+                      </>
+                    ) : (
+                      m.action__app()
+                    )}
+                  </p>
+                  <ul>
+                    {items.map((need) => (
+                      <NeedRow key={need.key} need={need} job={job} />
+                    ))}
+                  </ul>
+                </div>
+              )
+            })}
+          </section>
+          {working.length > 0 && (
+            <Section open title={m.action__working({ count: working.length })}>
+              {working.length > 5 ? (
+                <ul>
+                  {byOpportunity(
+                    working.map((entry) => ({ jobId: entry.job?.id ?? null, entry })),
+                  ).map(({ jobId, items }) => {
+                    const labels = items.map(({ entry }) => entry.label).join(' · ')
+                    return (
+                      <li key={jobId ?? 'app'} className="truncate py-1">
+                        {jobId ? <CompanyLink jobId={jobId} /> : m.action__app()} {asI18n(labels)}
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <ul className="divide-y">
+                  {working.map((entry) => (
+                    <EntryRow key={entry.id} entry={entry} />
+                  ))}
+                </ul>
+              )}
+            </Section>
+          )}
+          {news.length + last.length > 0 && (
+            <Section title={m.action__done({ count: news.length + last.length })}>
+              {news.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={update.isPending}
+                  onClick={() => update.mutate({ ack: news[news.length - 1].sequence })}
+                >
+                  {m.inbox__clear()}
+                </Button>
+              )}
+              <ul className="divide-y">
+                {news.map((e) => {
+                  const job = jobs.find((j) => j.id === e.jobId)
+                  const page = updatePage(e.kind)
+                  const outcome = workflowOutcome(e.summary)
+                  return (
+                    <li key={e.sequence} className="space-y-1 py-2">
+                      <p>
+                        {outcome
+                          ? m[`done__${outcome}`]({ what: pageNames[page]() })
+                          : asI18n(e.summary)}
+                      </p>
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        {job && (
+                          <>
+                            <CompanyLink jobId={job.id} />
+                            <PopoverClose asChild>
+                              <Button size="inline" variant="link" asChild>
+                                <Link to={page} search={{ jobId: job.id }}>
+                                  {asI18n(job.title)}
+                                </Link>
+                              </Button>
+                            </PopoverClose>
+                          </>
+                        )}
+                        {e.url && (
+                          <Button size="inline" variant="link" asChild>
+                            <a href={e.url} target="_blank" rel="noreferrer">
+                              {e.kind === 'linkedinReply' ? m.flow__visit() : m.inbox__open()}
+                            </a>
+                          </Button>
+                        )}
+                      </div>
+                    </li>
+                  )
+                })}
+                {last.map((entry) => (
+                  <EntryRow key={entry.id} entry={entry} />
+                ))}
+              </ul>
+            </Section>
+          )}
+          {feed?.mail.configured && (
+            <div className="space-y-2 py-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant="outline"
@@ -250,110 +559,18 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
                 >
                   {busy ? m.inbox__busy() : m.inbox__check()}
                 </Button>
-              )}
-              {events.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={update.isPending}
-                  onClick={() => update.mutate({ ack: events[events.length - 1].sequence })}
-                >
-                  {m.inbox__clear()}
-                </Button>
-              )}
+                {!!feed.mail.lastCheck && (
+                  <span className="text-xs text-muted-foreground">
+                    {m.inbox__last({
+                      when: new Date(feed.mail.lastCheck).toLocaleString(),
+                    })}
+                  </span>
+                )}
+              </div>
+              <AssistantNotice feature="mail" />
             </div>
-            {feed.data?.configured && <AssistantNotice feature="mail" />}
-            {offline ? (
-              <p role="alert">{problem(update.error, m.inbox__offline())}</p>
-            ) : feed.data?.error ? (
-              <p role="alert">{m.inbox__error()}</p>
-            ) : (
-              !!feed.data?.lastCheck && (
-                <p className="text-xs text-muted-foreground">
-                  {m.inbox__last({ when: new Date(feed.data.lastCheck).toLocaleString() })}
-                </p>
-              )
-            )}
-          </div>
-          {events.map((e) => {
-            const job = data?.jobs.find((j) => j.id === e.jobId)
-            return (
-              <div key={e.sequence} className="space-y-1 py-2">
-                <p>{asI18n(e.summary)}</p>
-                <div className="flex flex-wrap items-baseline gap-2">
-                  {job ? (
-                    <>
-                      <CompanyLink jobId={job.id} />
-                      <PopoverClose asChild>
-                        <Button size="inline" variant="link" asChild>
-                          <Link
-                            to={
-                              [
-                                'message',
-                                'invitation',
-                                'accepted',
-                                'linkedinReply',
-                                'outreachFailure',
-                              ].includes(e.kind)
-                                ? '/app/outreach'
-                                : '/app/forms'
-                            }
-                            search={{ jobId: job.id }}
-                          >
-                            {asI18n(job.title)}
-                          </Link>
-                        </Button>
-                      </PopoverClose>
-                    </>
-                  ) : e.url ? (
-                    m.inbox__review()
-                  ) : null}
-                  {e.url && (
-                    <Button size="inline" variant="link" asChild>
-                      <a href={e.url} target="_blank" rel="noreferrer">
-                        {e.kind === 'linkedinReply' ? m.flow__visit() : m.inbox__open()}
-                      </a>
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )
-          })}
-          {!count && <p className="py-2 text-muted-foreground">{m.activity__idle()}</p>}
-          {entries.map(({ job, id, label, to, detail, state }) => {
-            const Icon = icons[state]
-            return (
-              <div key={id} className="space-y-2 py-3">
-                <div
-                  className={
-                    state === 'ready'
-                      ? 'flex items-center gap-2 rounded-md bg-attention px-2 py-1 font-medium text-white'
-                      : 'flex items-center gap-2 font-medium'
-                  }
-                >
-                  <Icon
-                    className={
-                      state === 'stalled' || state === 'blocked'
-                        ? 'size-4 text-attention'
-                        : 'size-4'
-                    }
-                  />
-                  {asI18n(label)}
-                </div>
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <CompanyLink jobId={job.id} />
-                  <PopoverClose asChild>
-                    <Button size="inline" variant="link" asChild>
-                      <Link to={to} search={{ jobId: job.id }}>
-                        {asI18n(job.title)}
-                      </Link>
-                    </Button>
-                  </PopoverClose>
-                </div>
-                {detail}
-              </div>
-            )
-          })}
+          )}
+          {!paused?.person && pauseControls}
         </div>
       </PopoverContent>
     </Popover>

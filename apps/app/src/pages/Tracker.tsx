@@ -12,6 +12,7 @@ import { Archive, ArchiveRestore, Share2, RefreshCw, Star } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
 import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
+import { Emails } from './Emails'
 import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
 import { Textarea } from '@project/blocks/ui/textarea'
@@ -416,14 +417,21 @@ export function Tracker() {
       <Tabs
         value={tab}
         onValueChange={(v) => {
-          void navigate({ to: '/app', search: v === 'boards' || v === 'stats' ? { tab: v } : {} })
+          void navigate({
+            to: '/app',
+            search: v === 'boards' || v === 'stats' || v === 'emails' ? { tab: v } : {},
+          })
         }}
       >
         <TabsList>
           <TabsTrigger value="jobs">{m.flow__jobs()}</TabsTrigger>
           <TabsTrigger value="boards">{m.flow__boards()}</TabsTrigger>
           <TabsTrigger value="stats">{m.stats__tab()}</TabsTrigger>
+          <TabsTrigger value="emails">{m.mail__tab()}</TabsTrigger>
         </TabsList>
+        <TabsContent value="emails" className="min-w-0">
+          <Emails jobs={data.jobs} />
+        </TabsContent>
         <TabsContent value="stats" className="min-w-0">
           <RoleStats jobs={data.jobs} />
         </TabsContent>

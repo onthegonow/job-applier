@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Job Applier for Mac</title>
+<meta name="claude:search" content="A one-page product website for Job Applier, a Mac app that ranks job postings, tailors a résumé and cover letter, and fills in application forms for a person to submit. Shows app screenshots with invented sample data, what data leaves the Mac, requirements and how to request an invite. Black, white and red, with two overlapping sheets as the hero.">
+<meta name="description" content="Job Applier ranks roles against your profile, tailors your résumé and cover letter, and fills in the form. You press Submit.">
+<link rel="canonical" href="https://benpollack.tech/artifacts/job-applier/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://benpollack.tech/artifacts/job-applier/">
+<meta property="og:title" content="Job Applier for Mac">
+<meta property="og:description" content="It tailors your application and fills in the form. You press Submit.">
+<meta property="og:image" content="https://benpollack.tech/artifacts/job-applier/og-image.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:Archivo;src:url(fonts/archivo.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{color-scheme:light;--ink:#0a0a0a;--paper:#fff;--red:#d93a17;--soft:#f1f1f1;--mute:#565656;--gut:max(16px,5vw)}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 18px/1.5 Archivo,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+h1,h2,h3{margin:0;font-weight:800;letter-spacing:-.035em;line-height:1.02;text-wrap:balance}
+h1{font-size:clamp(48px,7.2vw,104px)}
+h2{font-size:clamp(34px,4.6vw,64px)}
+h3{font-size:clamp(24px,2.3vw,32px);line-height:1.1;letter-spacing:-.025em}
+p{margin:0;max-width:34em;text-wrap:pretty}
+img{display:block;width:100%;height:auto}
+a{color:inherit;text-underline-offset:.2em}
+:focus-visible{outline:3px solid currentColor;outline-offset:3px}
+.ask .btn.on:focus-visible{outline-color:var(--ink)}
+.in{max-width:1240px;margin-inline:auto}
+section,header,footer{padding-inline:var(--gut)}
+section{padding-block:clamp(56px,7vw,100px)}
+.dark{background:var(--ink);color:var(--paper)}
+.btn{display:inline-flex;align-items:center;min-height:52px;padding:0 24px;font:700 18px/1 Archivo,sans-serif;text-decoration:none;border:2px solid currentColor;background:none;color:inherit;cursor:pointer}
+.btn.on{background:var(--red);border-color:var(--red);color:#fff}
+.btn.on:hover{background:#b92e10;border-color:#b92e10}
+.shot{border:2px solid var(--ink);background:#fff;overflow:hidden}
+.note{font-size:15px;color:var(--mute);margin-top:14px}
+
+/* top */
+header .in{display:flex;align-items:center;gap:28px;min-height:76px}
+header svg{height:28px;width:auto;display:block}
+nav{margin-inline-start:auto;display:flex;gap:28px;align-items:center;font-weight:600;font-size:16px}
+nav a{text-decoration:none;padding:12px 0}
+nav a:hover{text-decoration:underline}
+.hero{padding-block:clamp(28px,4vw,56px) clamp(64px,8vw,112px)}
+.hero .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(32px,5vw,80px);align-items:center}
+.hero p{font-size:clamp(19px,1.7vw,23px);line-height:1.42;margin:26px 0 32px;max-width:24em}
+.hero small{display:block;margin-top:16px;font-size:16px;color:#bdbdbd}
+
+/* The logo at full size: 16 units, sheets of 12, an overlap of 8. */
+.match{container-type:inline-size;width:100%;max-width:600px;margin-inline-start:auto}
+.match div.m{position:relative;aspect-ratio:1;font-size:2.95cqw;line-height:1.3}
+.sheet{position:absolute;width:75%;height:75%;background:#fff;color:var(--ink);padding:4.2cqw}
+.sheet.b{right:0;bottom:0;display:flex;flex-direction:column;justify-content:flex-end}
+.sheet b{display:block;font-size:4.6cqw;letter-spacing:-.03em;line-height:1.1;margin-bottom:1.2cqw;font-weight:800}
+.fit{position:absolute;left:25%;top:25%;width:50%;height:50%;background:var(--red);color:#fff;padding:4.2cqw;display:flex;flex-direction:column;justify-content:space-between}
+.fit ul{list-style:none;margin:0;padding:0;font-weight:800;font-size:5.4cqw;line-height:1.22;letter-spacing:-.03em}
+.fit span{font-weight:600;font-size:3.1cqw}
+@media (prefers-reduced-motion:no-preference){
+.sheet.a{animation:a .9s cubic-bezier(.2,.8,.2,1)}.sheet.b{animation:b .9s cubic-bezier(.2,.8,.2,1)}
+@keyframes a{from{transform:translate(-5%,-5%)}}@keyframes b{from{transform:translate(5%,5%)}}}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+
+.head{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:20px clamp(32px,5vw,80px);align-items:end;margin-bottom:clamp(32px,4vw,56px)}
+.rule{border-top:2px solid var(--ink);padding-top:clamp(36px,4vw,56px);margin-top:clamp(44px,4.6vw,68px)}
+.duo{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,8fr);gap:clamp(28px,4vw,64px);align-items:center}
+.duo h2{font-size:clamp(32px,3.6vw,50px);margin-bottom:18px}
+
+.stop{background:var(--red);color:#fff}
+.stop .in{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:clamp(32px,6vw,96px);align-items:center}
+.stop h2{font-size:clamp(44px,6.4vw,92px)}
+.stop p{font-size:clamp(19px,1.6vw,22px);font-weight:500;margin-top:26px}
+.stop .shot{max-width:460px;width:100%;justify-self:end}
+
+.after{align-items:end;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(40px,5vw,72px) clamp(24px,3vw,48px)}
+.after .shot{margin-top:24px}.after p{margin-top:10px}
+
+.data{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border:2px solid #fff}
+.data>div{padding:clamp(22px,3vw,40px)}
+.data>div+div{border-inline-start:2px solid #fff}
+dl{margin:22px 0 0}dt{font-weight:700;margin-top:16px}dd{margin:2px 0 0;color:#cfcfcf}
+.need{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:32px clamp(20px,3vw,48px);margin:0}
+.need dt{border-top:2px solid var(--ink);padding-top:16px;font-size:20px;margin:0;letter-spacing:-.015em}
+.need dd{color:var(--mute);margin-top:6px}
+.ask{border-top:2px solid var(--ink)}
+.ask .in{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:32px clamp(32px,5vw,80px);align-items:start}
+.ask p{margin-top:20px}
+form{display:grid}
+form label{font-weight:700;margin-bottom:6px}
+form input,form textarea{width:100%;font:400 18px/1.4 Archivo,sans-serif;color:var(--ink);background:#fff;border:2px solid var(--ink);border-radius:0;padding:12px 14px;margin-bottom:18px}
+form textarea{resize:vertical}
+form .btn{justify-self:start}form .btn:disabled{opacity:.6;cursor:default}
+.trap{position:absolute;left:-9999px}
+.ask #said{margin-top:14px;min-height:1.5em;font-weight:600}.ask #said.bad{color:#b92e10}
+footer{padding-block:32px}
+footer .in{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:center;font-size:16px}
+footer svg{height:22px;width:auto}footer span{margin-inline-end:auto}
+@media (max-width:1100px){.duo{grid-template-columns:minmax(0,1fr)}.duo h2{font-size:clamp(34px,4.6vw,64px)}}
+@media (max-width:860px){
+.hero .in,.head,.stop .in,.after,.ask .in,.data{grid-template-columns:minmax(0,1fr)}
+.data>div+div{border-inline-start:0;border-top:2px solid #fff}
+.need{grid-template-columns:repeat(2,minmax(0,1fr))}
+.match{margin-inline:auto}.stop .shot{justify-self:start}
+nav a:not(:last-child){display:none}
+}
+@media (max-width:560px){
+body{font-size:17px}
+.match div.m{font-size:12px}.sheet b,.fit span{font-size:4.8cqw}.fit ul{font-size:6.6cqw}
+nav a span{display:none}
+.hero .btn{width:100%;justify-content:center}
+}
+</style>
+</head>
+<body>
+<header class="dark"><div class="in"><a href="#top" aria-label="Job Applier, top of page"><svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 81.99 16"><path fill="#FFFFFF" d="M0 0H12V12H0ZM2 2V10H10V2ZM4 4H16V16H4ZM6 6V14H14V6Z"/><path fill="#D93A17" d="M4 4H12V12H4Z"/><path fill="#FFFFFF" d="M23.08 12.14Q22.11 12.14 21.42 11.85Q20.72 11.57 20.36 10.98Q20 10.39 20 9.47V9.21H21.99V9.47Q21.99 10.01 22.26 10.26Q22.52 10.51 23.03 10.51Q23.53 10.51 23.8 10.19Q24.06 9.88 24.06 9.22V3.99H26.15V9.24Q26.15 10.23 25.78 10.87Q25.42 11.52 24.73 11.83Q24.05 12.14 23.08 12.14ZM30.3 12.14Q29.27 12.14 28.54 11.79Q27.81 11.44 27.42 10.72Q27.03 10.01 27.03 8.92Q27.03 7.84 27.42 7.13Q27.81 6.41 28.54 6.06Q29.27 5.71 30.3 5.71Q31.34 5.71 32.06 6.06Q32.79 6.41 33.18 7.13Q33.57 7.84 33.57 8.92Q33.57 10.01 33.18 10.72Q32.79 11.44 32.06 11.79Q31.34 12.14 30.3 12.14ZM30.3 10.75Q30.78 10.75 31.07 10.57Q31.37 10.38 31.5 10.02Q31.64 9.67 31.64 9.14V8.71Q31.64 8.19 31.5 7.83Q31.37 7.46 31.07 7.28Q30.78 7.1 30.3 7.1Q29.83 7.1 29.53 7.28Q29.24 7.46 29.1 7.83Q28.97 8.19 28.97 8.71V9.14Q28.97 9.67 29.1 10.02Q29.24 10.38 29.53 10.57Q29.83 10.75 30.3 10.75ZM38.02 12.14Q37.42 12.14 36.92 11.9Q36.42 11.65 36.12 11.15H36.03L35.9 12H34.33V3.56H36.24V6.48H36.31Q36.5 6.24 36.76 6.06Q37.03 5.89 37.35 5.8Q37.68 5.71 38.05 5.71Q38.81 5.71 39.37 6.06Q39.93 6.41 40.23 7.12Q40.54 7.83 40.54 8.91Q40.54 10.02 40.23 10.73Q39.93 11.44 39.36 11.79Q38.8 12.14 38.02 12.14ZM37.42 10.65Q37.85 10.65 38.12 10.48Q38.38 10.31 38.5 9.97Q38.61 9.63 38.61 9.14V8.73Q38.61 8.23 38.5 7.9Q38.38 7.56 38.12 7.38Q37.85 7.21 37.42 7.21Q37.11 7.21 36.88 7.32Q36.65 7.44 36.51 7.65Q36.36 7.86 36.3 8.15Q36.23 8.44 36.23 8.79V9.07Q36.23 9.55 36.36 9.91Q36.48 10.26 36.74 10.45Q37 10.65 37.42 10.65ZM42.46 12 45.47 3.99H47.98L50.99 12H48.76L48.28 10.61H45.08L44.61 12ZM45.59 9.05H47.77L47.2 7.36Q47.15 7.23 47.08 7.04Q47.02 6.85 46.96 6.63Q46.89 6.41 46.83 6.19Q46.78 5.97 46.72 5.81H46.64Q46.59 6.03 46.5 6.31Q46.41 6.59 46.33 6.87Q46.24 7.15 46.17 7.36ZM51.39 14.17V5.85H52.96L53.12 6.71H53.2Q53.52 6.18 54 5.95Q54.48 5.71 55.08 5.71Q55.86 5.71 56.43 6.06Q56.99 6.41 57.29 7.13Q57.6 7.84 57.6 8.93Q57.6 10.02 57.29 10.73Q56.99 11.44 56.43 11.79Q55.87 12.14 55.11 12.14Q54.74 12.14 54.41 12.06Q54.09 11.98 53.83 11.8Q53.56 11.63 53.38 11.37H53.31V14.17ZM54.48 10.65Q54.92 10.65 55.18 10.47Q55.44 10.3 55.56 9.96Q55.67 9.62 55.67 9.13V8.72Q55.67 8.23 55.56 7.89Q55.44 7.55 55.18 7.38Q54.92 7.21 54.48 7.21Q54.06 7.21 53.8 7.4Q53.54 7.59 53.42 7.95Q53.29 8.3 53.29 8.78V9.06Q53.29 9.41 53.36 9.7Q53.42 9.99 53.57 10.2Q53.71 10.41 53.94 10.53Q54.17 10.65 54.48 10.65ZM58.37 14.17V5.85H59.93L60.09 6.71H60.17Q60.49 6.18 60.97 5.95Q61.46 5.71 62.05 5.71Q62.83 5.71 63.4 6.06Q63.97 6.41 64.27 7.13Q64.57 7.84 64.57 8.93Q64.57 10.02 64.27 10.73Q63.97 11.44 63.41 11.79Q62.85 12.14 62.09 12.14Q61.71 12.14 61.39 12.06Q61.06 11.98 60.8 11.8Q60.54 11.63 60.35 11.37H60.28V14.17ZM61.46 10.65Q61.89 10.65 62.15 10.47Q62.41 10.3 62.53 9.96Q62.65 9.62 62.65 9.13V8.72Q62.65 8.23 62.53 7.89Q62.41 7.55 62.15 7.38Q61.89 7.21 61.46 7.21Q61.04 7.21 60.78 7.4Q60.51 7.59 60.39 7.95Q60.27 8.3 60.27 8.78V9.06Q60.27 9.41 60.33 9.7Q60.4 9.99 60.54 10.2Q60.69 10.41 60.92 10.53Q61.14 10.65 61.46 10.65ZM65.33 12V3.56H67.24V12ZM68.28 5.03V3.56H70.19V5.03ZM68.28 12V5.85H70.19V12ZM74.24 12.14Q73.19 12.14 72.45 11.8Q71.72 11.45 71.33 10.74Q70.94 10.03 70.94 8.92Q70.94 7.84 71.32 7.13Q71.71 6.41 72.43 6.06Q73.15 5.71 74.17 5.71Q75.17 5.71 75.87 6.05Q76.56 6.39 76.92 7.09Q77.28 7.79 77.28 8.9V9.31H72.87Q72.87 9.8 73.01 10.13Q73.15 10.47 73.45 10.65Q73.74 10.82 74.23 10.82Q74.52 10.82 74.74 10.75Q74.96 10.68 75.11 10.55Q75.27 10.41 75.35 10.23Q75.43 10.04 75.43 9.81H77.28Q77.28 10.37 77.08 10.8Q76.87 11.24 76.48 11.54Q76.08 11.84 75.52 11.99Q74.95 12.14 74.24 12.14ZM72.89 8.24H75.34Q75.34 7.94 75.26 7.71Q75.18 7.49 75.04 7.34Q74.89 7.18 74.69 7.11Q74.48 7.03 74.22 7.03Q73.8 7.03 73.52 7.17Q73.24 7.31 73.08 7.58Q72.93 7.85 72.89 8.24ZM78.04 12V5.85H79.62L79.76 6.8H79.84Q79.98 6.48 80.18 6.23Q80.38 5.98 80.68 5.84Q80.98 5.7 81.34 5.7Q81.55 5.7 81.73 5.74Q81.9 5.78 81.98 5.83V7.5H81.38Q81.01 7.5 80.74 7.6Q80.47 7.7 80.29 7.9Q80.12 8.1 80.03 8.4Q79.95 8.69 79.95 9.07V12Z"/></svg></a>
+<nav aria-label="Page"><a href="#how">How it works</a><a href="#data">Your data</a><a href="#invite">Request<span> an</span> invite</a></nav></div></header>
+<main id="top">
+<section class="hero dark"><div class="in">
+<div><h1>Apply where you fit.</h1>
+<p>Job Applier ranks roles against your profile, tailors your résumé and cover letter, and fills in the form. You press Submit.</p>
+<a class="btn on" href="#invite">Request an invite</a>
+<small>For product roles in the US and EU. Mac only, by invite.</small></div>
+<div class="match" role="img" aria-label="A job posting and a résumé overlap. The overlap, in red, lists what they share: launches, A/B tests and SQL."><div class="m" aria-hidden="true">
+<div class="sheet a"><b>The posting</b>Senior Product Manager<br>Fernhollow Health, Berlin</div>
+<div class="sheet b"><b>Your résumé</b>Senior Product Manager<br>8 years in booking products</div>
+<div class="fit"><span>Where you fit</span><ul><li>Launches</li><li>A/B tests</li><li>SQL</li></ul></div>
+</div></div>
+</div></section>
+
+<section id="how"><div class="in">
+<div class="head"><h2>The best fit is at the top.</h2><p>Ask your AI assistant to search LinkedIn. It saves each posting and scores it for fit. Star the ones worth your time.</p></div>
+<div class="shot"><picture><source media="(max-width:560px)" srcset="img/tracker-phone.webp" width="768" height="756"><img src="img/tracker.webp" width="2200" height="1392" alt="The tracker: product roles sorted by score from 94 down, with progress, status and location for each."></picture></div>
+<p class="note">Real app, invented data. Robin Hale and every company shown are made up.</p>
+
+<div class="rule duo"><div><h2>Your résumé, edited for this job.</h2><p>Each suggestion says why. Accept it or reject it. The edits go in a copy for this job, so your main US and EU résumés stay as they were.</p></div>
+<div class="shot"><picture><source media="(max-width:560px)" srcset="img/resume-phone.webp" width="580" height="644"><img src="img/resume.webp" width="1800" height="1025" loading="lazy" alt="Suggested résumé edits, each with its reason and buttons to accept or reject."></picture></div></div>
+
+<div class="rule duo"><div><h2>The form, filled in with answers you approve.</h2><p>It reads the employer’s questions and suggests answers you have used before. You edit and approve them. Your assistant enters them in your browser.</p></div>
+<div class="shot"><picture><source media="(max-width:560px)" srcset="img/forms-phone.webp" width="840" height="1284"><img src="img/forms.webp" width="1560" height="1324" loading="lazy" alt="Questions from an employer’s form with editable answers, above the buttons Save answers and Save and fill out."></picture></div></div>
+
+<div class="rule"><div class="head"><h2>A cover letter that shows its evidence.</h2><p>Pick a requirement to see the sentence that answers it. If nothing does, it says Missing.</p></div>
+<div class="shot"><picture><source media="(max-width:560px)" srcset="img/letter-phone.webp" width="756" height="633"><img src="img/letter.webp" width="2200" height="1172" loading="lazy" alt="The A/B test requirement is marked Demonstrated, and the sentence in the letter that answers it is highlighted."></picture></div></div>
+</div></section>
+
+<section class="stop"><div class="in"><div><h2>It stops before Submit.</h2><p>Your assistant is told never to press it. You check the finished form in your browser, then send it yourself.</p></div>
+<div class="shot"><img src="img/tray.webp" width="804" height="822" loading="lazy" alt="A red Ready to submit button with a panel below it: Review and submit, then I submitted this application."></div></div></section>
+
+<section><div class="in"><div class="head"><h2>After you apply</h2><p>Connect Gmail and it looks for replies about every 8 hours, then updates each status.</p></div>
+<div class="after">
+<div><h3>Reach someone inside</h3><p>It finds people at the company and drafts a message to each. When you approve one, your assistant sends it. You have 15 seconds to cancel.</p>
+<div class="shot"><picture><source media="(max-width:560px)" srcset="img/outreach-phone.webp" width="820" height="880"><img src="img/outreach.webp" width="1152" height="900" loading="lazy" alt="A LinkedIn message to a product leader at the company, with their reply: Are you free on Thursday?"></picture></div></div>
+<div><h3>See what you left unanswered</h3><p>Add an interview transcript. It lists what they asked and what you said, with quotes, so you can prepare for the next round.</p>
+<div class="shot"><picture><source media="(max-width:560px)" srcset="img/interviews-phone.webp" width="848" height="980"><img src="img/interviews.webp" width="1152" height="900" loading="lazy" alt="An interview question marked Partly answered. The plan for the first 90 days was not answered; who to meet first was."></picture></div></div>
+</div>
+</div></section>
+
+<section class="dark" id="data"><div class="in"><div class="head"><h2>Your files stay on your Mac. Your assistant reads them.</h2><p>Job Applier has no account and no cloud copy of your job search. It works through the AI app you already use, so that company sees what it works on.</p></div>
+<div class="data"><div><h3>Stored on your Mac</h3><dl><dt>Your job search</dt><dd>Saved postings, résumés, letters, answers, transcripts and statuses</dd><dt>The app itself</dt><dd>It runs on your Mac and is not reachable from the internet</dd></dl></div>
+<div><h3>Sent elsewhere</h3><dl><dt>To ChatGPT or Claude</dt><dd>The postings, résumé, answers, messages and interview transcripts it works on, and job emails if you connect Gmail</dd><dt>To employers and LinkedIn</dt><dd>What you approve, submit or send</dd><dt>To Google Sheets</dt><dd>Only if you choose to share your tracker</dd><dt>To benpollack.tech</dt><dd>Update checks, with your app version and invite code</dd></dl></div></div></div></section>
+
+<section><div class="in"><h2 style="margin-bottom:clamp(32px,4vw,56px)">What you need</h2>
+<dl class="need"><div><dt>A recent Mac</dt><dd>Apple silicon, macOS 14 or later</dd></div><div><dt>ChatGPT or Claude</dt><dd>The desktop app, signed in to your own account. Claude also needs the Job Applier plugin and Claude in Chrome</dd></div><div><dt>LinkedIn</dt><dd>Signed in, in the browser your assistant uses</dd></div><div><dt>Time to set up</dt><dd>This is an early version. Your résumé template and Gmail are set up by hand</dd></div></dl></div></section>
+
+<section class="ask" id="invite"><div class="in"><div><h2>Request an invite</h2><p>Say which roles you want, where, and whether you use ChatGPT or Claude. Your email and message are saved and sent to Benjamin Pollack, who makes Job Applier.</p></div>
+<form id="ask" method="post" action="/api/contact">
+<label for="email">Your email</label><input id="email" name="email" type="email" autocomplete="email" maxlength="254" required>
+<label for="message">What you are looking for</label><textarea id="message" name="message" rows="4" maxlength="5000" required></textarea>
+<div class="trap" aria-hidden="true"><label>Leave this empty<input name="_honey" tabindex="-1" autocomplete="off"></label></div>
+<button class="btn on" type="submit">Request an invite</button>
+<p id="said" role="status"></p>
+</form></div></section>
+</main>
+<footer class="dark"><div class="in"><span><svg role="img" aria-label="Job Applier" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 81.99 16"><path fill="#FFFFFF" d="M0 0H12V12H0ZM2 2V10H10V2ZM4 4H16V16H4ZM6 6V14H14V6Z"/><path fill="#D93A17" d="M4 4H12V12H4Z"/><path fill="#FFFFFF" d="M23.08 12.14Q22.11 12.14 21.42 11.85Q20.72 11.57 20.36 10.98Q20 10.39 20 9.47V9.21H21.99V9.47Q21.99 10.01 22.26 10.26Q22.52 10.51 23.03 10.51Q23.53 10.51 23.8 10.19Q24.06 9.88 24.06 9.22V3.99H26.15V9.24Q26.15 10.23 25.78 10.87Q25.42 11.52 24.73 11.83Q24.05 12.14 23.08 12.14ZM30.3 12.14Q29.27 12.14 28.54 11.79Q27.81 11.44 27.42 10.72Q27.03 10.01 27.03 8.92Q27.03 7.84 27.42 7.13Q27.81 6.41 28.54 6.06Q29.27 5.71 30.3 5.71Q31.34 5.71 32.06 6.06Q32.79 6.41 33.18 7.13Q33.57 7.84 33.57 8.92Q33.57 10.01 33.18 10.72Q32.79 11.44 32.06 11.79Q31.34 12.14 30.3 12.14ZM30.3 10.75Q30.78 10.75 31.07 10.57Q31.37 10.38 31.5 10.02Q31.64 9.67 31.64 9.14V8.71Q31.64 8.19 31.5 7.83Q31.37 7.46 31.07 7.28Q30.78 7.1 30.3 7.1Q29.83 7.1 29.53 7.28Q29.24 7.46 29.1 7.83Q28.97 8.19 28.97 8.71V9.14Q28.97 9.67 29.1 10.02Q29.24 10.38 29.53 10.57Q29.83 10.75 30.3 10.75ZM38.02 12.14Q37.42 12.14 36.92 11.9Q36.42 11.65 36.12 11.15H36.03L35.9 12H34.33V3.56H36.24V6.48H36.31Q36.5 6.24 36.76 6.06Q37.03 5.89 37.35 5.8Q37.68 5.71 38.05 5.71Q38.81 5.71 39.37 6.06Q39.93 6.41 40.23 7.12Q40.54 7.83 40.54 8.91Q40.54 10.02 40.23 10.73Q39.93 11.44 39.36 11.79Q38.8 12.14 38.02 12.14ZM37.42 10.65Q37.85 10.65 38.12 10.48Q38.38 10.31 38.5 9.97Q38.61 9.63 38.61 9.14V8.73Q38.61 8.23 38.5 7.9Q38.38 7.56 38.12 7.38Q37.85 7.21 37.42 7.21Q37.11 7.21 36.88 7.32Q36.65 7.44 36.51 7.65Q36.36 7.86 36.3 8.15Q36.23 8.44 36.23 8.79V9.07Q36.23 9.55 36.36 9.91Q36.48 10.26 36.74 10.45Q37 10.65 37.42 10.65ZM42.46 12 45.47 3.99H47.98L50.99 12H48.76L48.28 10.61H45.08L44.61 12ZM45.59 9.05H47.77L47.2 7.36Q47.15 7.23 47.08 7.04Q47.02 6.85 46.96 6.63Q46.89 6.41 46.83 6.19Q46.78 5.97 46.72 5.81H46.64Q46.59 6.03 46.5 6.31Q46.41 6.59 46.33 6.87Q46.24 7.15 46.17 7.36ZM51.39 14.17V5.85H52.96L53.12 6.71H53.2Q53.52 6.18 54 5.95Q54.48 5.71 55.08 5.71Q55.86 5.71 56.43 6.06Q56.99 6.41 57.29 7.13Q57.6 7.84 57.6 8.93Q57.6 10.02 57.29 10.73Q56.99 11.44 56.43 11.79Q55.87 12.14 55.11 12.14Q54.74 12.14 54.41 12.06Q54.09 11.98 53.83 11.8Q53.56 11.63 53.38 11.37H53.31V14.17ZM54.48 10.65Q54.92 10.65 55.18 10.47Q55.44 10.3 55.56 9.96Q55.67 9.62 55.67 9.13V8.72Q55.67 8.23 55.56 7.89Q55.44 7.55 55.18 7.38Q54.92 7.21 54.48 7.21Q54.06 7.21 53.8 7.4Q53.54 7.59 53.42 7.95Q53.29 8.3 53.29 8.78V9.06Q53.29 9.41 53.36 9.7Q53.42 9.99 53.57 10.2Q53.71 10.41 53.94 10.53Q54.17 10.65 54.48 10.65ZM58.37 14.17V5.85H59.93L60.09 6.71H60.17Q60.49 6.18 60.97 5.95Q61.46 5.71 62.05 5.71Q62.83 5.71 63.4 6.06Q63.97 6.41 64.27 7.13Q64.57 7.84 64.57 8.93Q64.57 10.02 64.27 10.73Q63.97 11.44 63.41 11.79Q62.85 12.14 62.09 12.14Q61.71 12.14 61.39 12.06Q61.06 11.98 60.8 11.8Q60.54 11.63 60.35 11.37H60.28V14.17ZM61.46 10.65Q61.89 10.65 62.15 10.47Q62.41 10.3 62.53 9.96Q62.65 9.62 62.65 9.13V8.72Q62.65 8.23 62.53 7.89Q62.41 7.55 62.15 7.38Q61.89 7.21 61.46 7.21Q61.04 7.21 60.78 7.4Q60.51 7.59 60.39 7.95Q60.27 8.3 60.27 8.78V9.06Q60.27 9.41 60.33 9.7Q60.4 9.99 60.54 10.2Q60.69 10.41 60.92 10.53Q61.14 10.65 61.46 10.65ZM65.33 12V3.56H67.24V12ZM68.28 5.03V3.56H70.19V5.03ZM68.28 12V5.85H70.19V12ZM74.24 12.14Q73.19 12.14 72.45 11.8Q71.72 11.45 71.33 10.74Q70.94 10.03 70.94 8.92Q70.94 7.84 71.32 7.13Q71.71 6.41 72.43 6.06Q73.15 5.71 74.17 5.71Q75.17 5.71 75.87 6.05Q76.56 6.39 76.92 7.09Q77.28 7.79 77.28 8.9V9.31H72.87Q72.87 9.8 73.01 10.13Q73.15 10.47 73.45 10.65Q73.74 10.82 74.23 10.82Q74.52 10.82 74.74 10.75Q74.96 10.68 75.11 10.55Q75.27 10.41 75.35 10.23Q75.43 10.04 75.43 9.81H77.28Q77.28 10.37 77.08 10.8Q76.87 11.24 76.48 11.54Q76.08 11.84 75.52 11.99Q74.95 12.14 74.24 12.14ZM72.89 8.24H75.34Q75.34 7.94 75.26 7.71Q75.18 7.49 75.04 7.34Q74.89 7.18 74.69 7.11Q74.48 7.03 74.22 7.03Q73.8 7.03 73.52 7.17Q73.24 7.31 73.08 7.58Q72.93 7.85 72.89 8.24ZM78.04 12V5.85H79.62L79.76 6.8H79.84Q79.98 6.48 80.18 6.23Q80.38 5.98 80.68 5.84Q80.98 5.7 81.34 5.7Q81.55 5.7 81.73 5.74Q81.9 5.78 81.98 5.83V7.5H81.38Q81.01 7.5 80.74 7.6Q80.47 7.7 80.29 7.9Q80.12 8.1 80.03 8.4Q79.95 8.69 79.95 9.07V12Z"/></svg></span><a href="https://benpollack.tech">Made by Benjamin Pollack</a></div></footer>
+<script>
+{
+const form=document.getElementById('ask'),said=document.getElementById('said'),button=form.querySelector('button');
+let id,last;
+const say=(text,bad)=>{said.textContent=text;said.classList.toggle('bad',!!bad)};
+form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  if(button.disabled)return;
+  const data=Object.fromEntries(new FormData(form));
+  data.message='Job Applier invite request\n\n'+data.message;
+  // A retry of the same request keeps its ID, so it is never emailed twice.
+  const now=JSON.stringify(data);
+  if(now!==last){last=now;id=crypto.randomUUID()}
+  button.disabled=true;say('Sending…');
+  try{
+    const response=await fetch('/api/contact',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,id})});
+    if(response.status===429){say('Too many requests just now. Please try again in an hour.',true);return}
+    if(!response.ok||!(await response.json()).success)throw Error();
+    form.reset();last=null;say('Your request was sent.');
+  }catch{say('That did not send. Your message is still here, so please try again.',true)}
+  finally{button.disabled=false}
+});
+}
+</script>
+</body>
+</html>

@@ -113,7 +113,14 @@ export const TrackerChange = z.object({
   request: Kind.optional(),
   formId: FormId.optional(),
   answerIds: z.array(FormId).max(250).optional(),
-  finish: z.object({ token: z.string().uuid(), result: z.string().max(1000) }).optional(),
+  finish: z
+    .object({
+      token: z.string().uuid(),
+      result: z.string().max(1000),
+      /** The person checked the page: an interrupted fill did go in. */
+      checked: z.literal(true).optional(),
+    })
+    .optional(),
 })
 export const BrowserWorkInput = z.object({ jobId: JobId, token: z.string().uuid() })
 export const BrowserWork = z.object({

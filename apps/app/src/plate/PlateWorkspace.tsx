@@ -33,6 +33,8 @@ import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { HistoryButtons } from '@/components/editor/HistoryButtons'
 import { asI18n, m } from '@/i18n/messages'
+import { useSearch } from '@tanstack/react-router'
+import { focused, useLanding } from '@/lib/landing'
 import { usePaneOpen } from '@/lib/pane'
 import { markPrompts } from '@/lib/passages'
 import {
@@ -243,6 +245,14 @@ export function PlateWorkspace({
     if (id) opened.current.add(id)
     onSelect?.(changes.find((c) => c.id === id)?.requirementIds ?? [])
   }
+  // A link from the Needs-you list names one change by its number in this list.
+  const asked = focused(useSearch({ from: '/app' }).focus, 'change')
+  const wanted = asked ? changes[Number(asked) - 1]?.id : undefined
+  const landing = useLanding(asked, !!wanted, () => {
+    if (!wanted) return
+    toggleComments(true)
+    choose(wanted)
+  })
   useLayoutEffect(() => {
     markPrompts(document)
   }, [value, mode, print])
@@ -382,6 +392,11 @@ export function PlateWorkspace({
               </Card>
               {showComments && (
                 <Card variant="panel" className="min-h-0 min-w-0 overflow-auto">
+                  {landing.done && (
+                    <p role="status" className="text-sm text-muted-foreground">
+                      {m.out__alreadyDone()}
+                    </p>
+                  )}
                   <DiscussionList pending={changes.length} />
                   {changes.length ? (
                     <>
@@ -414,6 +429,7 @@ export function PlateWorkspace({
                   {changes.map(({ id, text, reason, requirementIds, placeholder, example }, i) => (
                     <div className="relative" key={id}>
                       <Button
+                        ref={id === wanted ? landing.ref : undefined}
                         variant="outline"
                         size="comment"
                         aria-pressed={id === selected}

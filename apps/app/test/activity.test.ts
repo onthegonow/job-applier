@@ -1,5 +1,17 @@
 import { test, expect } from 'bun:test'
-import { activityState, browserProgress, readyToSubmit } from '../src/lib/activity'
+import {
+  activityState,
+  age,
+  browserProgress,
+  byOpportunity,
+  itemLink,
+  percentDone,
+  readyToSubmit,
+  recent,
+  updatePage,
+  workflowOutcome,
+} from '../src/lib/activity'
+import { focused } from '../src/lib/landing'
 
 const ready = {
   requests: [],
@@ -41,10 +53,8 @@ test('keep live progress and warn at 30 seconds only on running actions', () => 
     total: 2,
   })
   expect(browserProgress({ ...run, idleSeconds: 29 }).stalled).toBe(false)
-  expect(browserProgress({ ...run, state: 'blocked' }).stalled).toBe(false)
   expect(browserProgress(undefined).stalled).toBe(false)
-})
-test('a blocked upload keeps the field status in the tray', () => {
+  // A blocked upload keeps its field status.
   expect(browserProgress({ ...run, state: 'blocked', reason: 'fileAccess' })).toEqual({
     current: upload,
     done: 1,
@@ -52,18 +62,70 @@ test('a blocked upload keeps the field status in the tray', () => {
     stalled: false,
   })
 })
-test('the tray needs you before it shows work, news or idle', () => {
-  const interview = { kind: 'interview', summary: 'Interview invitation', jobId: '1', url: null }
-  const unmatched = { ...interview, jobId: null, url: 'https://mail.google.com/mail/u/' }
-  const failed = { ...interview, kind: 'application', summary: 'application · failed' }
-  expect(activityState(undefined, [], false)).toBe('idle')
-  expect(activityState('last', [], false)).toBe('idle')
-  expect(activityState('last', [interview], false)).toBe('arrived')
-  expect(activityState('running', [interview], false)).toBe('working')
-  expect(activityState('queued', [], false)).toBe('working')
-  for (const state of ['ready', 'blocked', 'stalled'] as const)
-    expect(activityState(state, [], false)).toBe('needs')
-  expect(activityState('running', [], true)).toBe('needs')
-  for (const update of [unmatched, failed, { ...interview, kind: 'inboxFailure' }])
-    expect(activityState('running', [update], false)).toBe('needs')
+test('only the Needs-you list asks for the person, and a failed read is unknown, never idle', () => {
+  const tray = { needs: 0, working: 0, updates: 0, problem: false }
+  expect(activityState(tray)).toBe('idle')
+  expect(activityState({ ...tray, updates: 2 })).toBe('arrived')
+  expect(activityState({ ...tray, updates: 2, working: 1 })).toBe('working')
+  expect(activityState({ ...tray, working: 1, needs: 1 })).toBe('needs')
+  expect(activityState({ ...tray, problem: true })).toBe('unknown')
+  expect(activityState({ ...tray, working: 1, problem: true })).toBe('unknown')
+  // What the last good read asked for still stands.
+  expect(activityState({ ...tray, needs: 1, problem: true })).toBe('needs')
+})
+test('work shows a percent only once it has started and has parts to count', () => {
+  const progress = { done: 1, total: 3 }
+  expect(percentDone({ state: 'running', progress })).toBe(33)
+  expect(percentDone({ state: 'blocked', progress })).toBe(33)
+  expect(percentDone({ state: 'queued', progress })).toBeNull()
+  expect(percentDone({ state: 'unknown', progress })).toBeNull()
+  expect(percentDone({ state: 'running', progress: null })).toBeNull()
+  expect(percentDone({ state: 'running', progress: { done: 0, total: 0 } })).toBeNull()
+})
+test('items are grouped by opportunity in list order and link to the item itself', () => {
+  const item = (key: string, jobId: string | null, focus: string | null = null) => ({
+    key,
+    jobId,
+    focus,
+    route: '/app/outreach' as const,
+    tab: null,
+  })
+  const list = [item('a', '2', 'lead:in/x'), item('b', null), item('c', '1'), item('d', '2')]
+  expect(
+    byOpportunity(list).map(({ jobId, items }) => [jobId, items.map(({ key }) => key).join('')]),
+  ).toEqual([
+    ['2', 'ad'],
+    [null, 'b'],
+    ['1', 'c'],
+  ])
+  expect(itemLink(list[0])).toEqual({
+    to: '/app/outreach',
+    search: { jobId: '2', focus: 'lead:in/x' },
+  })
+  // The page reads its own kind of item back out of the link, and nothing else.
+  const { focus } = itemLink(list[0]).search
+  expect(['lead', 'field'].map((kind) => focused(focus, kind))).toEqual(['in/x', undefined])
+  expect([focused('lead:', 'lead'), focused(undefined, 'lead')]).toEqual([undefined, undefined])
+  expect(itemLink({ route: '/app', jobId: null, focus: 'mail:m1', tab: 'emails' })).toEqual({
+    to: '/app',
+    search: { focus: 'mail:m1', tab: 'emails' },
+  })
+})
+test('news opens the page it is about and reads as an outcome, for a day', () => {
+  expect(
+    ['linkedinReply', 'fill', 'generateReviewedDocument', 'refreshLetterPdf', 'offer'].map(
+      updatePage,
+    ),
+  ).toEqual(['/app/outreach', '/app/forms', '/app/resume', '/app/letters', '/app'])
+  expect(workflowOutcome('generateReviewedDocument · failed')).toBe('failed')
+  expect(workflowOutcome('Interview invitation')).toBeUndefined()
+  const hour = 3600_000
+  expect(recent([{ occurredAt: 0 }, { occurredAt: hour }], 24 * hour)).toEqual([
+    { occurredAt: hour },
+  ])
+  expect([age(0, 59_000), age(0, 2 * hour), age(0, 49 * hour)]).toEqual([
+    { unit: 'minutes', count: 0 },
+    { unit: 'hours', count: 2 },
+    { unit: 'days', count: 2 },
+  ])
 })

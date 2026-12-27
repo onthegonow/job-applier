@@ -1,9 +1,10 @@
 import { problem } from '@/lib/preview'
 import { Disclosure } from '@/components/Disclosure'
-import { Link } from '@tanstack/react-router'
+import { Link, useSearch } from '@tanstack/react-router'
 import { useNavItems } from '@/components/layout/nav'
 import { documentStep } from '@/lib/form-document'
 import { readPane, writePane, usePaneScroll } from '@/lib/pane'
+import { focused, useLanding } from '@/lib/landing'
 import { JobIdLink } from '@/components/ListingLink'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
@@ -349,6 +350,24 @@ function EmployerPages({ job }: { job: Job }) {
     setPicked(formId)
   }
   const current = list.find((page) => page.formId === picked) ?? list.at(-1)
+  // A link from the Needs-you list names one question. Open its page and land on it.
+  const fieldId = focused(useSearch({ from: '/app/forms' }).focus, 'field')
+  const asked = useQuery({
+    queryKey: ['submission', job.id],
+    queryFn: () => desktop.get('/forms/questions', { jobId: job.id }),
+    enabled: !!fieldId,
+    retry: false,
+  })
+  const wanted = asked.data?.records.find((row) => row.fieldId === fieldId)
+  const landing = useLanding(
+    fieldId,
+    asked.data &&
+      pages.data &&
+      !!wanted &&
+      wanted.answer?.state !== 'approved' &&
+      !isSubmitted(job),
+    () => wanted && pick(wanted.formId),
+  )
   function refresh() {
     void client.invalidateQueries({ queryKey: ['submission'] })
     void client.invalidateQueries({ queryKey: ['submission-form'] })
@@ -381,6 +400,11 @@ function EmployerPages({ job }: { job: Job }) {
         </Button>
       </div>
       <AssistantNotice feature="forms" />
+      {landing.done && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {m.out__alreadyDone()}
+        </p>
+      )}
       {!pending && !current && !pages.isPending && !refusal ? (
         <p className="rounded-lg border bg-background p-5 text-sm">{m.flow__captureHint()}</p>
       ) : null}
@@ -409,7 +433,16 @@ function EmployerPages({ job }: { job: Job }) {
       )}
       {current && (
         <>
-          <ApplicationPage key={current.formId} job={job} formId={current.formId} />
+          <ApplicationPage
+            key={current.formId}
+            job={job}
+            formId={current.formId}
+            land={
+              landing.ref && wanted?.formId === current.formId
+                ? { fieldId: wanted.fieldId, ref: landing.ref }
+                : undefined
+            }
+          />
           <Disclosure panel label={m.flow__advanced()}>
             <FormReview key={current.formId} jobId={job.id} formId={current.formId} />
           </Disclosure>
@@ -429,7 +462,16 @@ type Values = Record<string, Answer>
 function nonempty(answer: Answer | undefined) {
   return Array.isArray(answer) ? answer.length > 0 : !!answer?.trim()
 }
-function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
+function ApplicationPage({
+  job,
+  formId,
+  land,
+}: {
+  job: Job
+  formId: string
+  /** The question a Needs-you link asks for, and what brings it into view. */
+  land?: { fieldId: string; ref: (item: HTMLElement | null) => void }
+}) {
   const refusal = useAutomationRefusal()
   const client = useQueryClient()
   const change = useChange()
@@ -572,7 +614,8 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
   if (page.isError || answers.isError) return <p role="alert">{m.flow__error()}</p>
   if (!page.data || !answers.data) return m.job__loading()
   return (
-    <div ref={attachScroll} className="space-y-4">
+    // A link's question wins over the place this page was last scrolled to.
+    <div ref={land ? undefined : attachScroll} className="space-y-4">
       <div className="divide-y rounded-xl border bg-background px-5 shadow-sm">
         {fields.map((field, i) => {
           const verified = receipt?.fields.find((f) => f.fieldId === field.fieldId)
@@ -604,6 +647,7 @@ function ApplicationPage({ job, formId }: { job: Job; formId: string }) {
             <div
               className="grid items-start gap-3 py-5 md:grid-cols-2 md:gap-8"
               key={field.fieldId}
+              ref={field.fieldId === land?.fieldId ? land.ref : undefined}
             >
               <div className="space-y-1">
                 <Label id={id + '-prompt'} htmlFor={manualField(field) ? undefined : id}>

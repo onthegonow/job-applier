@@ -9,6 +9,7 @@ import { readTracker } from './tracker.js'
 import type { SearchResult } from './outreach-search.js'
 import { invitationLimit } from './outreach.schemas.js'
 import type {
+  OutreachCaps,
   OutreachCheckpoint,
   OutreachInput,
   OutreachLead,
@@ -66,6 +67,7 @@ const lead = (r: LeadRow): Lead => ({
   context: r.context ?? undefined,
   sentAt: r.sentAt ?? undefined,
   sentAtApproximate: r.sentAtApproximate === null ? undefined : !!r.sentAtApproximate,
+  claimedAt: r.claimedAt ?? undefined,
   thread: r.thread ?? undefined,
   invite: r.invite === null ? undefined : !!r.invite,
   verifiedRevision: r.verifiedRevision ?? undefined,
@@ -86,6 +88,7 @@ const columns = (l: Lead) => ({
   context: l.context ?? null,
   sentAt: l.sentAt ?? null,
   sentAtApproximate: flag(l.sentAtApproximate),
+  claimedAt: l.claimedAt ?? null,
   thread: l.thread ?? null,
   invite: flag(l.invite),
   verifiedRevision: l.verifiedRevision ?? null,
@@ -217,13 +220,14 @@ export async function loadLead(db: Store, jobId: string, id: string, revision?: 
     .executeTakeFirst()
   return row && { lead: lead(row), runId: row.runId ?? undefined }
 }
+type Approval = { approvedAt?: number; runId?: string | null }
 /** Save over exactly the version that was read. Anything newer wins. */
 export async function saveLead(
   db: Store,
   jobId: string,
   prior: Pick<Lead, 'id' | 'state' | 'revision'>,
   next: Lead,
-  approval: { approvedAt?: number; runId?: string } = {},
+  approval: Approval = {},
 ) {
   const { numUpdatedRows } = await db
     .updateTable(leadTable)
@@ -266,6 +270,24 @@ export function change(b: Board, input: LeadInput, applied: boolean, duplicate =
   const { id, revision, action, text } = input
   const l = b.leads.find((x) => x.id === id)
   if (!l || l.revision !== revision) throw Error('Refresh this lead')
+  if (action === 'wentOut' || action === 'didNot') {
+    // Only the person's answer ends an unknown outcome, and it does so once.
+    if (l.state !== 'uncertain') throw Error('Already processed')
+    if (action === 'wentOut') {
+      l.state = 'sent'
+      l.sentAt = l.claimedAt ?? Date.now()
+      l.sentAtApproximate = true
+      if (l.connection === 'none') l.connection = 'pending'
+    } else {
+      // A draft again: nothing goes out until the person approves it once more.
+      l.state = 'draft'
+      delete l.claimedAt
+      delete l.invite
+    }
+    delete l.verifiedRevision
+    l.revision = randomUUID()
+    return l
+  }
   if (isReserved(l) && l.state !== 'queued') throw Error('Already processed')
   if (action === 'approve') {
     if (
@@ -353,12 +375,7 @@ export async function beginSearch(db: Store, jobId: string, runId: string) {
     await saveBoard(tx, jobId, { ...b, search: 'find', searchRun: runId, error: undefined })
   })
 }
-async function changeLead(
-  db: Store,
-  input: LeadInput,
-  applied: boolean,
-  approval?: { approvedAt: number; runId: string },
-) {
+async function changeLead(db: Store, input: LeadInput, applied: boolean, approval?: Approval) {
   const { jobId, id, revision } = input
   const b = (await loadBoard(db, jobId)) ?? { leads: [] }
   const prior = b.leads.find((l) => l.id === id)
@@ -371,8 +388,45 @@ async function changeLead(
   const elsewhere = await contactedElsewhere(db, jobId, id ? [id] : [])
   const next = change(b, input, applied, elsewhere.size > 0)
   // An approval is first checked without a run, so a refused one starts nothing.
-  if (input.action === 'approve' && !approval) return
+  if (input.action === 'approve' && !approval) return next
   await saveLead(db, jobId, before!, next, approval)
+  return next
+}
+
+const dayStart = (now: number) => new Date(now).setHours(0, 0, 0, 0)
+export const sendKind = (l: { connection: string }) =>
+  l.connection === 'none' ? ('invitations' as const) : ('messages' as const)
+/**
+ * Today's sends against the person's limits, by the local day. A send that is under way or
+ * whose outcome is unknown counts, because it may have gone out.
+ */
+export async function sendsToday(db: Store, now = Date.now()) {
+  const [caps, rows] = await Promise.all([
+    db
+      .selectFrom(stateTable)
+      .select(['invitationCap', 'messageCap'])
+      .where('id', '=', 1)
+      .executeTakeFirst(),
+    db
+      .selectFrom(leadTable)
+      .select(['invite', 'connection'])
+      .where('state', 'in', ['sending', 'uncertain', 'sent', 'replied'])
+      .where((eb) => eb.fn.coalesce('claimedAt', 'sentAt'), '>=', dayStart(now))
+      .execute(),
+  ])
+  const invitations = rows.filter((r) => r.invite ?? r.connection !== 'connected').length
+  return {
+    invitations: { sent: invitations, cap: caps?.invitationCap ?? 20 },
+    messages: { sent: rows.length - invitations, cap: caps?.messageCap ?? 20 },
+  }
+}
+/** Change the daily limits. A raised limit is used by the next scheduled check. */
+export async function saveCaps(db: Store, caps: z.infer<typeof OutreachCaps>) {
+  await importQueue(db)
+  const values = { invitationCap: caps.invitations, messageCap: caps.messages }
+  if (caps.invitations !== undefined || caps.messages !== undefined)
+    await db.updateTable(stateTable).set(values).where('id', '=', 1).execute()
+  return sendsToday(db)
 }
 export type Start = (start: {
   input: z.infer<typeof OutreachTicket>
@@ -386,26 +440,33 @@ export async function outreach(s: Services, input: LeadInput, start: Start) {
   const db = s.kysely
   const { jobId, action } = input
   await importQueue(db)
-  if (action !== 'read') {
+  // An unknown outcome is settled whatever became of the application.
+  if (action === 'wentOut' || action === 'didNot')
+    await inTransaction(db, (tx) => changeLead(tx, input, false))
+  else if (action !== 'read') {
     const job = (await jobs(s)).find((j) => j.id === jobId)
     if (!job || !active(job)) throw Error('Inactive application')
     if (action === 'find') {
       const run = await start({ input: { mode: 'find', jobId }, key: 'outreach-find:' + jobId })
       if (run.started) await beginSearch(db, jobId, run.runId)
     } else if (action === 'approve') {
-      await changeLead(db, input, submitted(job))
-      const { runId } = await start({
-        input: { mode: 'send' },
-        key: 'outreach-send:' + input.revision,
-      })
+      const checked = await changeLead(db, input, submitted(job))
+      const today = (await sendsToday(db))[sendKind(checked!)]
+      // At today's limit no send starts. The approval waits for the scheduled check tomorrow.
+      const run =
+        today.sent < today.cap &&
+        (await start({ input: { mode: 'send' }, key: 'outreach-send:' + input.revision }))
       await inTransaction(db, (tx) =>
-        changeLead(tx, input, submitted(job), { approvedAt: Date.now(), runId }),
+        changeLead(tx, input, submitted(job), {
+          approvedAt: Date.now(),
+          runId: run ? run.runId : undefined,
+        }),
       )
     } else await inTransaction(db, (tx) => changeLead(tx, input, submitted(job)))
   }
   const b = await loadBoard(db, jobId)
   const leads = b?.leads ?? []
-  const [updates, elsewhere, waiting] = await Promise.all([
+  const [updates, elsewhere, waiting, today] = await Promise.all([
     leads.length
       ? db
           .selectFrom('jobApplierEvents')
@@ -421,8 +482,10 @@ export async function outreach(s: Services, input: LeadInput, start: Start) {
       leads.map((l) => l.id),
     ),
     lastApproval(db),
+    sendsToday(db),
   ])
   return {
+    today,
     leads: leads.map((l) => {
       const mail = updates.filter((e) => e.contact === l.id && l.sentAt && e.occurredAt >= l.sentAt)
       return {
@@ -486,6 +549,7 @@ export function routeOutreach(
   if (action === 'claim' && l.state === 'queued') {
     delete l.verifiedRevision
     l.state = 'sending'
+    l.claimedAt = Date.now()
     l.invite = invite
     return {
       text: l.text,

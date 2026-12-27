@@ -40,6 +40,7 @@ type State = {
   page: string
   problem: string | null
   latest: string | null
+  ready: boolean
   installed: string
   off: string | null
   message: { code: string } | null
@@ -257,7 +258,8 @@ describe.skipIf(!wanted)('an update', () => {
       reaches,
       said: () => said,
       ready: () => reaches('the app', (now) => now.page === 'ready'),
-      found: () => reaches('the update', (now) => now.page === 'ready' && now.latest !== null),
+      // Found, downloaded by itself and checked.
+      found: () => reaches('the update', (now) => now.page === 'ready' && now.ready),
       go: (send: string) => writeFileSync(join(data, 'go-' + send), ''),
       sent: () => lines('sent.txt'),
       begun: () => lines('begun.txt'),
@@ -323,8 +325,8 @@ describe.skipIf(!wanted)('an update', () => {
       app.tell('install')
       await app.reaches('the wait', (now) => now.phase === 'waiting')
       await Bun.sleep(3000)
-      // Nothing was downloaded, and the second message has not begun.
-      expect(asked.filter((path) => path.includes('/releases/'))).toEqual([])
+      // The install downloads nothing again, and the second message has not begun.
+      expect(asked.filter((path) => path.includes('/releases/'))).toHaveLength(1)
       app.go('a-1')
       await until(
         'the new version',
@@ -360,7 +362,7 @@ describe.skipIf(!wanted)('an update', () => {
       const app = open({ code, env: { PIKKU_DATABASE_FILE: damaged() } })
       const failed = await app.reaches(
         'the failure',
-        (now) => now.page === 'failed' && now.latest !== null,
+        (now) => now.page === 'failed' && now.ready,
       )
       expect(failed.message?.code).toBe('MIGRATION_FAILED')
       app.tell('install')
@@ -408,9 +410,9 @@ describe.skipIf(!wanted)('an update', () => {
       return new Response(body, { headers: { 'Content-Length': '1000000' } })
     }
     const app = open({ code })
-    await app.found()
-    app.tell('install')
+    await app.ready()
     await app.reaches('the problem', (now) => now.phase === 'idle' && now.problem === 'download')
+    app.tell('install')
     await sending(app, 'b')
     await carriesOn(app, 'b')
   }, 120_000)
@@ -420,10 +422,11 @@ describe.skipIf(!wanted)('an update', () => {
     async (wrong) => {
       const { code } = await offer(built[wrong])
       const app = open({ code })
-      await app.found()
+      await app.ready()
       const server = app.server()
-      app.tell('install')
       await app.reaches('the refusal', (now) => now.phase === 'idle' && now.problem === 'signature')
+      app.tell('install')
+      await Bun.sleep(1000)
       // The server never had to make way.
       expect(app.server()).toBe(server)
       await sending(app, 'c')
@@ -498,7 +501,7 @@ describe.skipIf(!wanted)('an update', () => {
     await app.reaches('the wait', (now) => now.phase === 'waiting')
     await Bun.sleep(3000)
     expect((await app.state()).phase).toBe('waiting')
-    expect(asked.filter((path) => path.includes('/releases/'))).toEqual([])
+    expect(asked.filter((path) => path.includes('/releases/'))).toHaveLength(1)
   }, 120_000)
 
   test('a server that does not stop is not forced, and the update is given up', async () => {
@@ -608,8 +611,7 @@ describe.skipIf(!wanted)('an update', () => {
       db.run('CREATE TABLE synthetic_person (name TEXT)')
       db.close()
       const app = open({ code, data })
-      await app.found()
-      app.tell('install')
+      await app.ready()
       await app.reaches('the reason', (now) => now.phase === 'idle' && now.problem === 'disk')
       expect((await post('/editor/updates')).installed).toBe(versions.old)
     }, 180_000)

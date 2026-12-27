@@ -11,7 +11,7 @@ Job Applier has tasks waiting. Hand each one to its own worker and do no task wo
    - `connector.gmail.read`: `job-applier:mail-reader`
    - `browser.read` and `browser.act`: `job-applier:browser-worker`
    - Any other kind: leave it and say that the plugin needs an update.
-3. Run up to five agents at a time, but never more than one `job-applier:browser-worker`. Wait until it has finished before you start the next one.
+3. Run up to five agents at a time, but never more than one `job-applier:browser-worker`. Job Applier lists one browser task at a time and refuses a claim for any other, so wait until that worker has finished, then list again for the next one.
 4. When they finish, list again and start workers for tasks still waiting. If a task you already handed out twice is still waiting, leave it and say so.
 5. End your turn with one short line: how many workers finished.
 

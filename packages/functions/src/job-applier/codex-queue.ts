@@ -14,6 +14,8 @@ import {
   type TurnRequest,
   type TurnTicket,
 } from './codex.schemas.js'
+/** The state of one browser request, under a name that fits either assistant. */
+export { Status as RequestStatus }
 export type Ticket = z.infer<typeof TurnRequest>
 export type OwnedTurn = z.infer<typeof TurnTicket>
 export type Run = z.infer<typeof SavedRun>
@@ -76,6 +78,22 @@ export async function stopRun(db: Store, requestId: string) {
     .where('requestId', '=', requestId)
     .where('state', 'in', ['running', 'blocked', 'queued'])
     .execute()
+}
+/**
+ * The person looked at the page and says an interrupted fill went in. Their word is the only
+ * thing that ends an unknown outcome as done. Nothing is entered again.
+ */
+export async function confirmRun(db: Store, requestId: string) {
+  const row = await db
+    .updateTable(table)
+    .set({ state: 'done', reason: 'checked', updatedAt: Date.now() })
+    .where('requestId', '=', requestId)
+    .where('kind', '=', 'fill')
+    .where('state', '=', 'blocked')
+    .where('reason', '=', 'interrupted')
+    .returning('requestId')
+    .executeTakeFirst()
+  return Boolean(row)
 }
 export async function replaceReviews(db: Store, run: Run) {
   await db
@@ -193,6 +211,9 @@ export async function claim(db: Store, runs: Runs, ticket: Ticket, runId: string
       .where('state', '=', 'running')
       .executeTakeFirst()
     if (busy) return { turn: 'wait' as const }
+    // All but a review use the browser, which every job and LinkedIn share.
+    if (row.kind !== 'review' && !(await taskQueue(tx).seat(runId)))
+      return { turn: 'wait' as const }
     const attempt = row.attempts + 1
     await tx
       .updateTable(table)
