@@ -62,7 +62,10 @@ async function inProcess(t: TestContext) {
     rpcWithWire: (name: keyof typeof steps, data: never, wire: never) =>
       steps[name].func({ kysely: db, logger } as never, data, wire),
   }
-  t.mock.method(globalThis, 'setTimeout', (run: () => void) => setImmediate(run))
+  // Once per test. Bun undoes two of these in the wrong order, and every later file in the
+  // process would then get timers that fire at once.
+  if (!('mock' in setTimeout))
+    t.mock.method(globalThis, 'setTimeout', (run: () => void) => setImmediate(run))
   // This service keeps runs in memory. A task looks for its run in the database.
   await db
     .insertInto('workflowRuns')
