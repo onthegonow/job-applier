@@ -261,6 +261,17 @@ pub fn show(app: &AppHandle) {
     }
 }
 
+/// Brings the window to the front at one of the server's own pages, such as the
+/// item a notification was about.
+pub fn open(app: &AppHandle, to: Url) {
+    show(app);
+    if let Now::Ready(server) = now(app) {
+        if route(&to, Some(&server)) == Route::Load {
+            go(app, to);
+        }
+    }
+}
+
 /// Shows the update screen without the server's pages, so a release whose pages are
 /// broken can still be replaced. Without a server the main window shows it already.
 pub fn updates(app: &AppHandle) {

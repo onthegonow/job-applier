@@ -12,6 +12,7 @@ import {
   setPersonPause,
   workInProgress,
 } from '../../src/job-applier/pause.js'
+import { claimNotices, menuState } from '../../src/job-applier/notify.js'
 import {
   claimAssistantTask,
   listAssistantTasks,
@@ -241,6 +242,33 @@ void test('an assistant finds nothing to claim while paused, and the task keeps 
   }
   await setPersonPause(services, true)
   assert.deepEqual(await ask(), { listed: 0, waiting: 0, claimed: false })
+  // The menu bar is told the same: paused, with one task waiting.
+  assert.deepEqual(await menuState(services.kysely), { working: 0, waiting: 1, paused: true })
   await setPersonPause(services, false)
   assert.deepEqual(await ask(), { listed: 1, waiting: 1, claimed: true })
+  assert.deepEqual(await menuState(services.kysely), { working: 0, waiting: 1, paused: false })
+})
+
+void test('an item is claimed for a notification once, shown or not', async (t) => {
+  const { services } = await setup(t, async () => ({}))
+  const db = services.kysely
+  assert.deepEqual(await claimNotices(db, [], true), { keys: [] })
+  assert.deepEqual(await claimNotices(db, ['submit:a', 'submit:a', 'mail:b'], true, 1000), {
+    keys: ['submit:a', 'mail:b'],
+  })
+  // The window was in front for `quiet:c`. It is settled too and never shown later.
+  assert.deepEqual(await claimNotices(db, ['mail:b', 'quiet:c'], false, 2000), {
+    keys: ['quiet:c'],
+  })
+  assert.deepEqual(await claimNotices(db, ['submit:a', 'mail:b', 'quiet:c'], true, 3000), {
+    keys: [],
+  })
+  assert.deepEqual(
+    await db.selectFrom('jobApplierNotifyReceipts').selectAll().orderBy('decidedMs').execute(),
+    [
+      { itemKey: 'submit:a', shown: 1, decidedMs: 1000 },
+      { itemKey: 'mail:b', shown: 1, decidedMs: 1000 },
+      { itemKey: 'quiet:c', shown: 0, decidedMs: 2000 },
+    ],
+  )
 })

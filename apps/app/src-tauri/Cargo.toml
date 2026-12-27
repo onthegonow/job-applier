@@ -29,6 +29,7 @@ reqwest = { version = "0.13", default-features = false, features = ["json", "rus
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # pikku:plugins:start
 tauri-plugin-shell = "2"
+tauri-plugin-notification = "2"
 # pikku:plugins:end
 
 # Focusing an already-open window is a desktop concept, and the plugin has no
