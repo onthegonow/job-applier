@@ -85,11 +85,21 @@ void test('each file that is added is noticed', () => {
   })
 })
 
-void test('a job that the catalog file lacks is answered as missing, not as a failure', async (t) => {
-  const { access, close } = await assistantServer()
+void test('a job without its posting or its saved page is answered as missing, not as a failure', async (t) => {
+  const { root, access, close } = await assistantServer()
   t.after(close)
+  const versions = [{ path: 'archive/44/0001-a.html', saved: '2026-01-01' }]
+  put(
+    join(root, 'outputs/opportunity-scout/jobs.json'),
+    JSON.stringify({ 44: { company: 'Example', title: 'Nurse', url: '', versions } }),
+  )
   const headers = { Origin: new URL(access.url).origin, 'Content-Type': 'application/json' }
-  for (const [path, init] of [
+  for (const [path, init, why = /posting was not found/] of [
+    [
+      '/editor/getJobArchive',
+      { method: 'POST', body: '{"id":"44"}' },
+      /saved posting is missing or damaged/,
+    ],
     ['/editor/getJobArchive', { method: 'POST', body: '{"id":"43"}' }],
     ['/job-applier/requirements/43', {}],
     [
@@ -99,7 +109,7 @@ void test('a job that the catalog file lacks is answered as missing, not as a fa
   ] as const) {
     const answer = await fetch(access.url + path, { ...init, headers })
     assert.equal(answer.status, 410, path)
-    assert.match(((await answer.json()) as { message: string }).message, /posting was not found/)
+    assert.match(((await answer.json()) as { message: string }).message, why)
   }
 })
 

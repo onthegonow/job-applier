@@ -1,5 +1,7 @@
 import { join } from 'node:path'
+import type { Kysely } from 'kysely'
 import type { z } from 'zod'
+import type { DB } from '#job-db/schema.gen.js'
 import {
   AssessmentView,
   Citations,
@@ -14,7 +16,6 @@ import {
   lockedApplication,
   readJson,
   writeJson,
-  loadCatalog,
   jobApplierPaths,
   loadJob,
   pathExists,
@@ -76,9 +77,10 @@ export async function changeCitation(
   })
 }
 
-export function pendingAssessments(paths = jobApplierPaths()) {
+export async function pendingAssessments(db: Kysely<DB>, paths = jobApplierPaths()) {
+  const jobs = await db.selectFrom('jobApplierJobs').select('jobId').execute()
   const requests: Key[] = []
-  for (const jobId of Object.keys(loadCatalog(paths))) {
+  for (const { jobId } of jobs) {
     if (!pathExists(applicationFolder(jobId, paths))) continue
     for (const document of ['us', 'eu', 'us-main', 'eu-main', 'eu-enterprise', 'letter'] as const) {
       const key = { jobId, document }

@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { load } from 'cheerio'
 import type { z } from 'zod'
 import { editorSnapshot, hasEditor, soleRegion } from '../job-applier/drafts.js'
-import { jobApplierPaths, loadCatalog } from '../job-applier/storage.js'
+import { jobApplierPaths } from '../job-applier/storage.js'
+import { trackedJobs } from '../job-applier/tracked-jobs.js'
 import { countOutcomes } from './evaluate.js'
 import { idsOf, lastDecisions, type Db, type ResumeId } from './learning-store.js'
 import { cleanRule, namesIn, properNames, ruleProblem, type RuleProblem } from './rule-check.js'
@@ -22,8 +23,10 @@ export const mainResumes = (paths: Paths) => {
 
 /** Everything a learned rule must not contain, from this computer's own records. */
 export async function knownNames(db: Db, resume: ResumeId | null, paths = jobApplierPaths()) {
-  const catalog = Object.values(loadCatalog(paths))
-  const companies = await db.selectFrom('jobApplierCompanies').select('name').execute()
+  const [jobs, companies] = await Promise.all([
+    trackedJobs(db).execute(),
+    db.selectFrom('jobApplierCompanies').select('name').execute(),
+  ])
   const headings = mainResumes(paths).flatMap((id) => {
     const { template, fields } = editorSnapshot(id, paths.root)
     const $ = load(template)
@@ -33,11 +36,8 @@ export async function knownNames(db: Db, resume: ResumeId | null, paths = jobApp
       .flatMap((node) => namesIn(fields[$(node).attr('data-field')!] ?? ''))
   })
   return {
-    employers: [
-      ...headings,
-      ...[...companies.map((c) => c.name), ...catalog.map((job) => job.company)].flatMap(namesIn),
-    ],
-    titles: catalog.map((job) => job.title),
+    employers: [...headings, ...companies.map((c) => c.name).flatMap(namesIn)],
+    titles: jobs.map((job) => job.title),
     names: mainResumes(paths).flatMap((id) =>
       properNames(Object.values(editorSnapshot(id, paths.root).fields)),
     ),
