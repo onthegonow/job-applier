@@ -88,6 +88,20 @@ export async function saveOutline(input: z.infer<typeof OutlineSave>, paths = jo
   })
 }
 
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/**
+ * The names in a requirement, such as a certificate or a language, that the résumé writes the same
+ * way. Common words are left out, also the one that begins a sentence with a capital.
+ */
+function namesIn(requirement: string, resume: string) {
+  const found = [...requirement.matchAll(/(?<![\p{L}\p{N}])\p{Lu}[\p{L}\p{N}+#]+/gu)]
+  return [...new Set(found.map(([name]) => name))]
+    .filter((name) => /^[\p{Lu}\p{N}+#]{2,}$/u.test(name) || !wordIn(name.toLowerCase(), resume))
+    .filter((name) => wordIn(name, resume))
+}
+const wordIn = (word: string, text: string) =>
+  new RegExp(`(?<![\\p{L}\\p{N}])${escaped(word)}(?![\\p{L}\\p{N}])`, 'u').test(text)
+
 export async function planLetter(
   input: z.infer<typeof OutlineKey>,
   { companyInfo, requirements, sourceHash, notes, answers, parent }: Evidence,
@@ -109,10 +123,11 @@ export async function planLetter(
     { jobId: id, document: region === 'EU' ? 'eu' : 'us' },
     paths,
   )
-  const lines = resume
+  const every = resume
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l.length > 18)
+    .filter(Boolean)
+  const lines = every.filter((l) => l.length > 18)
   const years = resume.match(/\b(\d{1,2})\+?\s+years?\b/i)?.[1] ?? ''
   const sections = config.sections.map((section) => {
     const indexes = { opening: [0], primary: [0], secondary: [1], distinct: [2, 3], closing: [] }[
@@ -148,6 +163,12 @@ export async function planLetter(
         }))
         .sort((a, b) => b.score - a.score)
       if (ranked[0]?.score >= 2) evidence.add(ranked[0].line)
+      // One name proves what takes two common words. It often stands on a short line of its own.
+      const names = namesIn(r.text, resume)
+      const [named] = every
+        .map((line) => ({ line, score: names.filter((name) => wordIn(name, line)).length }))
+        .sort((a, b) => b.score - a.score)
+      if (named?.score) evidence.add(named.line)
     }
     if (section.key === 'closing' && companyInfo) evidence.add(companyInfo)
     return { ...section, criteria: targets.map((r) => r.text), evidence: [...evidence].slice(0, 3) }

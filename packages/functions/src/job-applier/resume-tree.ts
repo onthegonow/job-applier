@@ -6,6 +6,7 @@ import { load } from 'cheerio'
 import type { Insertable, Kysely, Selectable, Transaction } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
+import type { SingletonServices } from '#pikku/function'
 import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
 import { previewMode } from '../lib/preview.js'
 import { appName } from '../providers/adapters/plugin-files.js'
@@ -35,8 +36,14 @@ import {
   setEnterpriseParent,
   type Draft,
 } from './drafts.js'
+import {
+  documentProposal,
+  documentProposals,
+  mostUrgent,
+  nextForProposal,
+} from './document-proposals.js'
 import { finishedLetterPdf, readDraft, syncLetterPdf } from './letters.js'
-import { resumeTreeGuide } from './onboarding-guide.js'
+import { onlyMain, resumeTreeGuide } from './onboarding-guide.js'
 import { resumePreferences } from './resume-reading.js'
 import { buildResume, resumeFileStem } from './resumes.js'
 import {
@@ -74,6 +81,7 @@ import { trackedJob, trackedJobs } from './tracked-jobs.js'
 type Db = Kysely<DB>
 type Content = ContentService
 type Services = { kysely: Db; content: Content }
+type Workflows = Partial<Pick<SingletonServices, 'workflowService'>>
 type Row = Selectable<DB['jobApplierResumes']>
 type NewRow = Insertable<DB['jobApplierResumes']>
 type Paper = 'us' | 'eu'
@@ -85,8 +93,6 @@ const slotNames = {
   eu: 'EU main',
   'eu-enterprise': 'EU - Enterprise Life Sciences',
 } as const
-/** The one main résumé of a person who has no other and named no market for it. */
-const onlyMain = 'Main résumé'
 const rootOf = () => jobApplierPaths().root
 const noSuchJob = () => new NotFoundError('No such job is tracked. Add it with addJob first.')
 /** Names are compared the way a person reads them. */
@@ -130,29 +136,64 @@ const jobName = async (
   return [parent.location || parent.region.toUpperCase(), title || 'Job ' + jobId].join(' – ')
 }
 
+/** A main résumé that the app made in one paper size, and that they neither renamed nor placed. */
+const untouched = ({ id, name, label, location }: Row) =>
+  label === 'main' &&
+  (['us', 'eu'] as const).some(
+    (slot) => id === slot && name === slotNames[slot] && location === slot.toUpperCase(),
+  )
+const slotName = (row: Row) => slotNames[row.id === 'eu' ? 'eu' : 'us']
+const withText = (row: Row) => !!row.fileKey || !!slotOf(row)
+
 /**
- * The rows with the plain name for a main résumé made from the person's file, while it is the only
- * one and they have neither renamed nor placed it. The saved name returns with a second one.
+ * The one main résumé made from the person's file, while they have no other. Until they choose a
+ * paper size it is made in both, which is still one résumé as long as both say the same.
  */
-function plainly(rows: Row[]) {
-  const sole = soleRegion(rootOf())
-  const mains = rows.filter((row) => row.label === 'main' && (!!row.fileKey || !!slotOf(row)))
-  const [main] = mains
-  return sole &&
-    mains.length === 1 &&
-    main.id === sole &&
-    main.name === slotNames[sole] &&
-    main.location === sole.toUpperCase()
-    ? rows.map((row) => (row === main ? { ...row, name: onlyMain } : row))
-    : rows
+function onlyOne(rows: Row[], paper: string | null) {
+  const root = rootOf()
+  const mains = rows.filter((row) => row.label === 'main' && withText(row))
+  if (!mains.length || !mains.every(untouched)) return undefined
+  const main = mains.find((row) => row.isDefault) ?? mains[0]
+  if (mains.length === 1) return main.id === soleRegion(root) ? main : undefined
+  const texts = mains.map(({ region }) =>
+    hasMadeEditor(region, root) ? fingerprint(editorSnapshot(region, root).fields) : null,
+  )
+  return !paper && texts[0] && texts[0] === texts[1] ? main : undefined
 }
+
+/**
+ * The rows with the plain name for the only main résumé. The saved name returns with a second one.
+ */
+function plainly(rows: Row[], paper: string | null) {
+  const only = onlyOne(rows, paper)
+  return only ? rows.map((row) => (row === only ? { ...row, name: onlyMain } : row)) : rows
+}
+
+/**
+ * The rows a person sees. The other paper size of their only main résumé is not one more résumé,
+ * and neither is a size they no longer use. What was forked from it hangs on the one that is shown.
+ */
+function shown(rows: Row[], paper: string | null) {
+  const only = onlyOne(rows, paper)
+  const main = only ?? rows.find((row) => row.label === 'main' && withText(row))
+  if (!main) return rows
+  const hidden = new Set(
+    rows
+      .filter((row) => row !== main && untouched(row) && (only || !withText(row)))
+      .map(({ id }) => id),
+  )
+  return plainly(rows, paper)
+    .filter(({ id }) => !hidden.has(id))
+    .map((row) => (row.parentId && hidden.has(row.parentId) ? { ...row, parentId: main.id } : row))
+}
+const paperOf = async (db: Db) => (await resumePreferences(db)).paper
 
 /**
  * What to call each résumé. Names that several share get the job's title, or else the kind of role
  * or label, then the job's ID, and at last its own ID. The saved names stay as they are.
  */
 async function displayNames(db: Db, saved: Row[]) {
-  const rows = plainly(saved)
+  const rows = plainly(saved, await paperOf(db))
   const jobs = await trackedJobs(db).execute()
   const titles = new Map(jobs.map(({ jobId, title }) => [jobId, title]))
   const options = rows.map(({ id, name, jobId, role, label }) => {
@@ -170,18 +211,14 @@ async function displayNames(db: Db, saved: Row[]) {
   )
 }
 
-/**
- * What the tree calls the main résumé that was made from the saved file. Until the person chose a
- * paper size it is made in both, which is still one résumé.
- */
+/** What the tree calls the main résumé that was made from the saved file. */
 export async function savedMainName(db: Db, paper: string | null) {
   const rows = await allRows(db)
   const names = await displayNames(db, rows)
   const used = (['us', 'eu'] as const).filter((slot) => slotInUse(rootOf(), slot))
-  const untouched = rows
-    .filter((row) => row.label === 'main')
-    .every((row) => row.id in slotNames && row.name === slotNames[row.id as Paper])
-  if (used.length > 1 && !paper && untouched) return onlyMain
+  // Before the first look at the tree there are no rows for the two sizes.
+  if (onlyOne(rows, paper) || (used.length > 1 && !paper && !rows.some((r) => r.label === 'main')))
+    return onlyMain
   return used
     .map((slot) => names.get(slot) ?? (used.length > 1 ? slotNames[slot] : onlyMain))
     .join(' and ')
@@ -274,6 +311,28 @@ async function addRow(tx: Transaction<DB>, row: Added, kind: Kind | null, at = D
 const add = (db: Db, row: Added, kind: Kind) =>
   db.transaction().execute((tx) => addRow(tx, row, kind))
 
+/**
+ * The main résumés whose folder for PDFs still has a name that no longer fits. A folder that holds
+ * a PDF keeps its name, so that no file of the person is moved or left behind.
+ */
+async function misplaced(db: Db | Transaction<DB>, rows: Row[]) {
+  const [root, { paper }] = await Promise.all([exportRoot(db), resumePreferences(db as Db)])
+  const only = onlyOne(rows, paper)
+  return (
+    rows
+      .filter(untouched)
+      .map((row) => ({ row, name: row === only ? onlyMain : slotName(row) }))
+      .filter(
+        ({ row, name }) =>
+          [onlyMain, slotName(row)].some(
+            (each) => each !== name && row.exportFolder === join(root, 'Mains', each),
+          ) && !exported(row.exportFolder),
+      )
+      // A size that is no longer the only one gives its folder back first.
+      .sort((a, b) => Number(a.name === onlyMain) - Number(b.name === onlyMain))
+  )
+}
+
 /** Adds the résumés that the editor or a workflow made since the last look. */
 async function sync(db: Db): Promise<Row[]> {
   const root = rootOf()
@@ -290,15 +349,11 @@ async function sync(db: Db): Promise<Row[]> {
       const region = slot === 'us' ? slot : 'eu'
       const parent =
         slot === 'eu-enterprise' ? (await allRows(tx)).find((row) => row.id === 'eu') : undefined
-      const only = slot === soleRegion(root) && !before.some((row) => row.label === 'main')
       await addRow(
         tx,
         {
           id: slot,
           name: slotNames[slot],
-          ...(only && {
-            exportFolder: await placeFor(tx, before, { id: slot, name: onlyMain, label: 'main' }),
-          }),
           label: slot === 'eu-enterprise' ? 'role' : 'main',
           parentId: parent?.id,
           location: region.toUpperCase(),
@@ -327,16 +382,27 @@ async function sync(db: Db): Promise<Row[]> {
         forkedMs ?? undefined,
       )
     }
-    const rows = await allRows(tx)
+    let rows = await allRows(tx)
     const first = rows.find((row) => row.id === 'us' && row.label === 'main')
     const start = first ?? rows.find((row) => row.label === 'main')
-    if (!start || rows.some((row) => row.isDefault)) return rows
-    await tx
-      .updateTable('jobApplierResumes')
-      .set({ isDefault: 1 })
-      .where('id', '=', start.id)
-      .execute()
-    return allRows(tx)
+    if (start && !rows.some((row) => row.isDefault)) {
+      await tx
+        .updateTable('jobApplierResumes')
+        .set({ isDefault: 1 })
+        .where('id', '=', start.id)
+        .execute()
+      rows = await allRows(tx)
+    }
+    for (const { row, name } of await misplaced(tx, rows)) {
+      const exportFolder = await placeFor(tx, rows, { ...row, name })
+      await tx
+        .updateTable('jobApplierResumes')
+        .set({ exportFolder })
+        .where('id', '=', row.id)
+        .execute()
+      rows = await allRows(tx)
+    }
+    return rows
   })
 }
 
@@ -348,7 +414,8 @@ async function current(db: Db): Promise<Row[]> {
   const complete =
     slots.every((slot) => !slotInUse(root, slot) || known.has(slotFolder(root, slot))) &&
     jobCopies(root).every(({ folder }) => known.has(folder)) &&
-    (rows.some((row) => row.isDefault) || !rows.some((row) => row.label === 'main'))
+    (rows.some((row) => row.isDefault) || !rows.some((row) => row.label === 'main')) &&
+    !(await misplaced(db, rows)).length
   return complete ? rows : alone(() => sync(db))
 }
 
@@ -411,21 +478,24 @@ async function view(
   }
 }
 const viewOf = async ({ kysely, content }: Services, id: string) => {
-  const rows = plainly(await allRows(kysely))
-  return view(content, find(rows, id), await displayNames(kysely, rows))
+  const all = await allRows(kysely)
+  const seen = shown(all, await paperOf(kysely))
+  const rows = seen.some((row) => row.id === id) ? seen : all
+  return view(content, find(rows, id), await displayNames(kysely, all))
 }
 
 export async function listResumes({
   kysely: db,
   content,
 }: Services): Promise<z.infer<typeof ResumeTree>> {
-  const rows = plainly(await current(db))
+  const all = await current(db)
+  const rows = shown(all, await paperOf(db))
   const below = (parent: string | null): Row[] =>
     rows
       .filter((row) => row.parentId === parent)
       .sort((a, b) => b.isDefault - a.isDefault)
       .flatMap((row) => [row, ...below(row.id)])
-  const names = await displayNames(db, rows)
+  const names = await displayNames(db, all)
   const resumes = await Promise.all(below(null).map((row) => view(content, row, names)))
   // The text is edited elsewhere, so the saved flag follows it.
   for (const placeholder of [0, 1]) {
@@ -571,7 +641,10 @@ export const forkResume = (
     const { jobId, paper, description, location, role } = input
     if (jobId && !(await trackedJob(db, jobId))) throw noSuchJob()
     const rows = await sync(db)
-    const parent = input.parent ? find(rows, input.parent) : mainFor(rows, jobId)
+    const named = input.parent ? find(rows, input.parent) : undefined
+    // The only main résumé stands for both paper sizes, so the job's place picks between them.
+    const only = jobId && named && onlyOne(rows, await paperOf(db)) === named
+    const parent = named && !only ? named : mainFor(rows, jobId)
     const label = input.label ?? (jobId ? 'opportunity' : 'role')
     if (label === 'main')
       throw new BadRequestError('Fork it first, then call setMainResume with the fork.')
@@ -885,18 +958,37 @@ async function exportOne(
   }
 }
 
-async function exportRows({ kysely: db, content }: Services, rows: Row[], all: Row[]) {
+/** Says that the PDF has the text from before a proposal that is written or being written. */
+async function proposalNote(services: { kysely: Db } & Workflows, row: Row) {
+  if (!row.jobId || !inJob(row)) return null
+  const region = row.region === 'eu' ? 'EU' : 'US'
+  const proposal = await documentProposal(services, { id: row.jobId, document: 'resume', region })
+  return proposal?.state === 'waiting' || proposal?.state === 'generating'
+    ? 'This PDF has the text without its proposal. ' + nextForProposal(proposal)
+    : null
+}
+
+async function exportRows(
+  { kysely: db, content, workflowService }: Services & Workflows,
+  rows: Row[],
+  all: Row[],
+) {
   const [names, { maxPages }] = await Promise.all([displayNames(db, all), resumePreferences(db)])
   const pdfs: Exported[] = []
   const until = Date.now() + exportMs
   for (let i = 0; i < rows.length; i += printers) {
     const late = i > 0 && Date.now() > until
-    const made = rows.slice(i, i + printers).map(async (row) => ({
-      id: row.id,
-      name: names.get(row.id) ?? row.name,
-      path: join(row.exportFolder, resumePdf),
-      ...(await exportOne(content, row, late, maxPages)),
-    }))
+    const made = rows.slice(i, i + printers).map(async (row) => {
+      const { state, note } = await exportOne(content, row, late, maxPages)
+      const waits = await proposalNote({ kysely: db, workflowService }, row)
+      return {
+        id: row.id,
+        name: names.get(row.id) ?? row.name,
+        path: join(row.exportFolder, resumePdf),
+        state,
+        note: [note, waits].filter(Boolean).join(' ') || null,
+      }
+    })
     pdfs.push(...(await Promise.all(made)))
   }
   return pdfs
@@ -904,23 +996,27 @@ async function exportRows({ kysely: db, content }: Services, rows: Row[], all: R
 
 /** Brings the PDF of one résumé, or of all of them, up to date with its text. */
 export async function exportResumePdfs(
-  services: Services,
+  services: Services & Workflows,
   resume?: string,
 ): Promise<z.infer<typeof ExportResumePdfsOutput>> {
-  const rows = await current(services.kysely)
-  return { pdfs: await exportRows(services, resume ? [find(rows, resume)] : rows, rows) }
+  const all = await current(services.kysely)
+  const rows = resume ? [find(all, resume)] : shown(all, await paperOf(services.kysely))
+  return { pdfs: await exportRows(services, rows, all) }
 }
 
 /** Puts the PDF of a job's saved cover letter beside its résumé, and makes it first if needed. */
 export async function exportLetterPdf(
-  db: Db,
+  { kysely: db, workflowService }: { kysely: Db } & Workflows,
   jobId: string,
 ): Promise<z.infer<typeof ExportLetterPdfOutput>> {
   if (!(await trackedJob(db, jobId))) throw noSuchJob()
   const { current: letter, version } = readDraft(jobId, jobApplierPaths())
   if (!letter?.text.trim())
     throw new ConflictError(
-      'This job has no cover letter yet. Read readLetterOutline, then call startDocumentGeneration.',
+      nextForProposal(
+        mostUrgent(await documentProposals({ kysely: db, workflowService }, jobId, 'letter')),
+      ) ??
+        'This job has no cover letter yet. Read readLetterOutline, then call startDocumentGeneration.',
     )
   const row = usedFor(await current(db), jobId, letter.region)
   if (!row)

@@ -414,15 +414,22 @@ void test('two jobs in a résumé are asked for, reviewed and edited as two entr
   // One résumé has a plain name, also while it is there in both paper sizes.
   const named = async () => ((await run('readOnboarding', {})) as State).resume?.name
   const mains = async () =>
-    ((await run('listResumes', {})) as z.infer<typeof ResumeTree>).resumes
-      .filter(({ editable }) => editable)
-      .map((each) => [each.name, each.displayName, basename(each.exportFolder)])
+    ((await run('listResumes', {})) as z.infer<typeof ResumeTree>).resumes.map((each) => [
+      each.name,
+      each.displayName,
+      basename(each.exportFolder),
+    ])
   assert.equal(await named(), 'Main résumé')
+  const one = [['Main résumé', 'Main résumé', 'Main résumé']]
+  assert.deepEqual(await mains(), one, 'before a paper size is chosen')
   await run('saveResumePreferences', { paper: 'a4' })
-  assert.deepEqual(await mains(), [['Main résumé', 'Main résumé', 'Main résumé']])
+  assert.deepEqual(await mains(), one)
   assert.equal(await named(), 'Main résumé')
   await run('saveResumePreferences', { paper: 'both' })
-  assert.deepEqual((await mains()).map(([name]) => name).sort(), ['EU main', 'US main'])
+  assert.deepEqual((await mains()).sort(), [
+    ['EU main', 'EU main', 'EU main'],
+    ['US main', 'US main', 'US main'],
+  ])
   assert.equal(await named(), 'US main and EU main')
 
   await run('saveJobSearch', { roles: ['Ward Lead'] })
@@ -748,14 +755,24 @@ void test('the first résumé suggests a job search, and only the person’s yes
     ['"Registered Nurse" NOT "Nurse Recruiter"', '"School Nurse" NOT "Nurse Recruiter"'],
   )
 
-  // Ideas that came after a search are offered until an answer is saved, also when it is a no.
+  assert.deepEqual([saved.suggested.state, saved.suggested.ideas], ['settled', ideas])
+
+  // Ideas that came after a search are offered until they are answered. A no needs no new search.
   await db.updateTable('jobApplierJobSearch').set({ savedMs: 1 }).execute()
-  assert.match((await read()).guide!, /came after the job search[^]*after a no, exactly as it is/)
-  const { roles, locations, workplaces, keywords, exclude, queries } = saved.search!
-  const same = { roles, locations, workplaces, keywords, exclude, queries }
-  const declined = (await run('saveJobSearch', same)) as State
+  assert.match(
+    (await read()).guide!,
+    /came after the job search[^]*After a no, call suggestJobSearch/,
+  )
+  const declined = (await run('suggestJobSearch', { decline: true })) as State
   assert.doesNotMatch(declined.guide!, /came after the job search/)
-  assert.deepEqual(declined.search?.roles, roles)
+  assert.deepEqual([declined.suggested.state, declined.suggested.ideas], ['settled', ideas])
+  assert.deepEqual(declined.search, { ...saved.search, savedAt: 1 })
+  // The same before any search is saved: the guide goes on to the person's own words.
+  await db.deleteFrom('jobApplierJobSearch').execute()
+  const own = await read()
+  assert.equal(own.next, 'search')
+  assert.match(own.guide!, /do not offer them again[^]*in their own words/)
+  await run('saveJobSearch', { roles: saved.search!.roles })
 
   // A failure says why and leaves the saved search alone. Ideas of a replaced résumé are gone.
   await run('saveMainResume', { text: 'Electrician Example\nJourneyman electrician' })

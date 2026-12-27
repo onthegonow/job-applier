@@ -107,9 +107,39 @@ export const DraftRequest = Assistant.extend({ data: DocumentContext })
 export const DraftAnswer = z.object({ data: DocumentContext, task: AssistantTask })
 export const ReviewRequest = Assistant.extend({ data: Written })
 export const ReviewAnswer = z.object({ data: Written, task: AssistantTask })
-export const ReviewedDocument = z.object({ data: Written, result: Proposal })
+export const ReviewedDocument = z.object({
+  data: Written,
+  result: Proposal,
+  /** The person saw exactly this letter and said yes. */
+  approved: z.boolean().optional(),
+})
+export const DecideProposal = z.object({
+  jobId: JobKey.shape.id.describe('The job the document is for.'),
+  document: DocumentKey.shape.document,
+  runId: z
+    .string()
+    .min(1)
+    .max(128)
+    .describe('The generation whose proposal the person saw, as getDocumentGeneration was asked.'),
+  approve: z.boolean().describe('Their answer to the whole proposal.'),
+  omitPlaceholders: z
+    .boolean()
+    .optional()
+    .describe(
+      'For a résumé, only when the person does not want to give the details that `placeholder` asks for: the text is accepted without the [[prompts]].',
+    ),
+})
+export const DecidedProposal = z.object({
+  /** `already` when nothing was waiting any more, so nothing changed. */
+  state: z.enum(['accepted', 'declined', 'already']),
+  /** The lines of the résumé that changed now. */
+  changes: z.array(z.object({ before: z.string(), after: z.string() })),
+  /** What comes next. */
+  note: z.string(),
+})
 export const GenerationStatus = z.object({
   status: z.string(),
+  /** What it is doing, or the step at which it stopped. */
   step: z.string(),
   /** Why the assistant did not finish, as one of its error codes. */
   problem: ErrorCode.optional(),

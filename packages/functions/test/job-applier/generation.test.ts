@@ -134,8 +134,8 @@ const before = {
     'c92e50cd772beb723662e1d142fe96265ecfbfa6ad6f33d5841a9985cf958648',
   ],
   letter: [
-    '09d13a58234681bfde7c7e651b425f483e341871e28a418a5862da7ef2cc9b16',
-    '33bea49df50222765ab2371edd9f1e1c8973e1201ac97f0ea5011976dcaf0489',
+    '9f7e30d1cc56e9cc8379d0639e04d607940af02153d12ed7eeb1875c7fed2b24',
+    'e9597d999cee1f446d77a89027d61b790fcab16154295f81b7dfa5d926d50d1a',
   ],
 }
 void test('without rules each prompt is the old one, and rules add one block to a résumé', async () => {

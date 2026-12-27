@@ -11,6 +11,8 @@ import {
   GenerationStatus,
   GenerationRun,
   Proposal,
+  DecideProposal,
+  DecidedProposal,
 } from '../../job-applier/outline.schemas.js'
 
 import { WorkflowRunOutput } from '../workflow/workflow.schemas.js'
@@ -31,10 +33,18 @@ import { taskQueue } from '../../providers/task-queue.js'
 
 import { context, resumeContext } from '../../job-applier/document-context.js'
 import { readDraft } from '../../job-applier/letters.js'
+import {
+  declineLetter,
+  documentProposals,
+  nextForProposal,
+} from '../../job-applier/document-proposals.js'
+import { hasPrompts, resume } from '../../job-applier/drafts.js'
+import { acceptedText } from '../../learning/learning-store.js'
+import { generationSentence, stepTitle } from '../../lib/step-name.js'
 export const readResumePlan = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Call this after forkResume and before startDocumentGeneration with `document: resume`, which takes the `version` and `contextHash` it returns. It names the job’s active résumé revision, generated from the parent of the job’s own fork, or else from the main for this region.',
+    'Call this after forkResume and before startDocumentGeneration with `document: resume`, which takes the `version` and `contextHash` it returns. It names the job’s active résumé revision, generated from the parent of the job’s own fork, or else from the main for this region. `runId` is the last generation: getDocumentGeneration shows its proposal, and decideDocumentProposal takes the person’s answer.',
   auth: false,
   readonly: true,
   input: OutlineKey,
@@ -46,7 +56,7 @@ export const readResumePlan = pikkuSessionlessFunc({
 export const readLetterOutline = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Call this before startDocumentGeneration with `document: letter`, which takes the `version` and `contextHash` it returns. It loads the letter’s outline, job-specific instructions and current evidence, once the application form’s cover letter field was captured or addJob was given `coverLetter`.',
+    'Call this before startDocumentGeneration with `document: letter`, which takes the `version` and `contextHash` it returns. It loads the letter’s outline, job-specific instructions and current evidence, once the application form’s cover letter field was captured or addJob was given `coverLetter`. Do the résumé first, up to the person’s answer, because the letter is written from it. `runId` is the last generation, as in readResumePlan.',
   auth: false,
   readonly: true,
   input: OutlineKey,
@@ -69,7 +79,7 @@ export const changeLetterOutline = pikkuSessionlessFunc({
 export const startDocumentGeneration = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Call this after readResumePlan or readLetterOutline: write a résumé or letter proposal, with `version` and `contextHash` from a fresh readResumePlan (résumé) or readLetterOutline (letter). Then getDocumentGeneration shows the proposal, and startApplicationReview comes when the documents are finished. A repeated call returns the active run.',
+    'Call this after readResumePlan or readLetterOutline: write a résumé or letter proposal, with `version` and `contextHash` from a fresh readResumePlan (résumé) or readLetterOutline (letter). The order for each document is: generate it here, show the person the proposal from getDocumentGeneration, call decideDocumentProposal with their answer, then export it with exportResumePdfs or exportLetterPdf. Finish the résumé before the letter, which is written from it. startApplicationReview comes last. A repeated call returns the active run.',
   tags: ['outbound'],
   auth: false,
   input: StartGeneration,
@@ -118,7 +128,8 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
 })
 export const getDocumentGeneration = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Show the current review stage and the saved proposal for this application.',
+  description:
+    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person each change with its `original`, `text` and `reason`, and what `placeholder` asks for. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter with `appliedVersion` is saved already, and still theirs to read. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
   auth: false,
   readonly: true,
   input: GenerationRun,
@@ -131,19 +142,131 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
     if (!status) throw new NotFoundError('No workflow status.')
     const result = Proposal.safeParse(status.output)
     const task = await taskQueue(kysely).ofRun(runId)
+    const step =
+      status.steps.find((s) => s.status === 'running')?.name ?? status.steps.at(-1)?.name ?? ''
+    const state = result.success
+      ? ('ready' as const)
+      : status.completedAt || ['failed', 'cancelled'].includes(status.status)
+        ? ('failed' as const)
+        : ('running' as const)
     const failed = !result.success && task?.state === 'failed'
     return {
-      status: result.success
-        ? 'ready'
-        : status.completedAt || ['failed', 'cancelled'].includes(status.status)
-          ? 'failed'
-          : 'running',
+      status: state,
       step:
-        status.steps.find((s) => s.status === 'running')?.name ?? status.steps.at(-1)?.name ?? '',
+        state === 'ready'
+          ? 'The proposal is ready.'
+          : state === 'running'
+            ? generationSentence(step)
+            : stepTitle(step),
       assistant: assistantById(task?.provider ?? null)?.name,
       problem: failed ? ErrorCode.safeParse(task.errorCode).data : undefined,
       resumeAt: failed ? (task.resumeMs ?? undefined) : undefined,
       proposal: result.success && result.data.id === id ? result.data : undefined,
+    }
+  },
+})
+
+export const decideDocumentProposal = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Record the person’s answer to a résumé or cover letter proposal, all of it at once, as the editor does. Call it only after they have seen the whole proposal from getDocumentGeneration and said yes or no in this conversation. Never decide it for them. After a yes, the résumé suggestions or the letter are in the job’s own copy: go on with exportResumePdfs or exportLetterPdf. After a no, the saved text stays, and you can generate again with what they want changed. If they want only some résumé changes, point them to the Résumé page. A repeated call changes nothing and says so.',
+  auth: false,
+  input: DecideProposal,
+  output: DecidedProposal,
+  func: async ({ kysely, workflowService }, input, { rpc }) => {
+    const { jobId, document, runId, approve, omitPlaceholders } = input
+    await assertOpen(kysely, jobId)
+    const find = async () => {
+      const all = await documentProposals({ kysely, workflowService }, jobId, document)
+      return all.find((each) => each.runId === runId)
+    }
+    const already = {
+      state: 'already' as const,
+      changes: [],
+      note:
+        document === 'letter' && !approve
+          ? 'This proposal is not waiting, so nothing changed. If its text is the saved letter, generate a new one with `replace` or let the person edit it on the Letters page.'
+          : 'This proposal was answered before, or its text is in use already. Nothing changed.',
+    }
+    const found = await find()
+    if (!found)
+      throw new NotFoundError(
+        'This is not the job’s last generation. readResumePlan and readLetterOutline give its `runId`.',
+      )
+    if (found.state === 'settled') return already
+    if (found.state !== 'waiting') {
+      if (!approve && found.state !== 'generating') return already
+      throw new ConflictError(nextForProposal(found)!)
+    }
+    const { proposal, data, open, region } = found
+
+    if (document === 'letter') {
+      if (!approve) {
+        await declineLetter(kysely, jobId, runId)
+        return {
+          state: 'declined' as const,
+          changes: [],
+          note: 'The letter was not saved. Ask what they want changed before you generate another.',
+        }
+      }
+      const { appliedVersion } = await rpc.invoke('adoptReviewedDocument', {
+        data: { ...data, text: proposal.text, changes: [] },
+        result: proposal,
+        approved: true,
+      })
+      if (!appliedVersion)
+        throw new ConflictError('The letter was changed meanwhile, so it was left as it is.')
+      return {
+        state: 'accepted' as const,
+        changes: [],
+        note: 'The letter is saved. Call exportLetterPdf for its PDF.',
+      }
+    }
+
+    const side = region === 'EU' ? ('eu' as const) : ('us' as const)
+    const { fields, version } = await resume(side, undefined, undefined, jobId)
+    const changes = open.map((change) => {
+      const before = fields[change.field]
+      const placeholder = omitPlaceholders ? null : (change.placeholder ?? null)
+      const after = approve ? acceptedText({ proposedText: change.text, placeholder }) : before
+      return { field: change.field, before, after }
+    })
+    try {
+      // What the editor's own buttons call, so the text, its history and the record are the same.
+      const saved = await rpc.invoke('saveResume', {
+        region: side,
+        jobId,
+        expectedVersion: version,
+        changes: Object.fromEntries(
+          changes.map(({ field, before, after }) => [field, [before, after]]),
+        ),
+        decisions: open.map(({ field }) => ({
+          field,
+          run: runId,
+          reopen: false,
+          action: approve ? ('accept' as const) : ('reject' as const),
+          batch: open.length,
+        })),
+      })
+      if (!approve)
+        return {
+          state: 'declined' as const,
+          changes: [],
+          note: 'The résumé keeps its text. Ask what they want changed before you generate again.',
+        }
+      return {
+        state: 'accepted' as const,
+        changes: changes
+          .filter(({ before, after }) => before !== after)
+          .map(({ before, after }) => ({ before, after })),
+        note: hasPrompts(saved.fields)
+          ? 'The changes are saved. The text has open [[placeholders]], so it cannot be sent yet: the person fills them in on the Résumé page.'
+          : 'The changes are saved. Call exportResumePdfs for the PDF.',
+      }
+    } catch (error) {
+      // Of two calls at one moment, the second finds the text changed by the first.
+      if ((await find())?.state === 'settled') return already
+      throw error
     }
   },
 })

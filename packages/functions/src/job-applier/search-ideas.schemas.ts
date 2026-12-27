@@ -16,11 +16,13 @@ export type SearchIdeas = z.infer<typeof SearchIdeas>
 
 export const SearchSuggestion = z.object({
   state: z.enum([
-    /** Nobody asked for ideas from a saved résumé, or the person has saved a search since. */
+    /** Nobody asked for ideas from a saved résumé. */
     'none',
     'reading',
     /** They wait for the person. Nothing is searched for before a job search is saved. */
     'ready',
+    /** The person said no to them or has saved a search since. They are kept for when they ask. */
+    'settled',
     /** The file has no text in it, as in a scan. */
     'no_text',
     'failed',
@@ -29,6 +31,8 @@ export const SearchSuggestion = z.object({
   problem: z.string().nullable(),
   ideas: SearchIdeas.nullable(),
 })
+/** What is saved: the ideas, and whether the person said no to them. */
+export const SavedIdeas = SearchIdeas.extend({ declined: z.boolean().optional() })
 export type SearchSuggestion = z.infer<typeof SearchSuggestion>
 
 // The steps carry the résumé's storage key and never its words.

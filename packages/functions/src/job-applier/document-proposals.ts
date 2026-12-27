@@ -1,0 +1,181 @@
+import type { z } from 'zod'
+import { ConflictError, NotFoundError } from '#pikku/error'
+import type { SingletonServices } from '#pikku/function'
+import { hasEnded } from '../lib/start-once.js'
+import { resume } from './drafts.js'
+import { letterSource, readDraft } from './letters.js'
+import { runPath } from './outline.js'
+import { DocumentContext, Proposal, type DocumentKey } from './outline.schemas.js'
+import { jobApplierPaths, readJson } from './storage.js'
+import { JobState } from './tracker.schemas.js'
+
+type Services = Pick<SingletonServices, 'kysely'> &
+  Partial<Pick<SingletonServices, 'workflowService'>>
+type Key = z.infer<typeof DocumentKey>
+type Written = z.infer<typeof Proposal>
+
+/**
+ * Where the last generation of a document stands. Pikku's run holds the proposal, and the saved
+ * document says what became of it. Only a no to a letter leaves no other trace.
+ */
+export type ProposalState = Key & { runId: string } & (
+    | { state: 'generating' | 'failed' }
+    /** `rejected`: its reviewer did not pass it. `outdated`: what it was written from changed. */
+    | { state: 'rejected' | 'outdated' | 'settled'; proposal: Written }
+    | {
+        state: 'waiting'
+        proposal: Written
+        /** What the writer was given, for a letter's record. */
+        data: z.infer<typeof DocumentContext>
+        /** The changes nobody has decided on, for a résumé. */
+        open: Written['changes']
+      }
+  )
+
+function letterState(proposal: Written, paths = jobApplierPaths()) {
+  const { current, version } = readDraft(proposal.id, paths)
+  if (proposal.appliedVersion || current?.text === proposal.text) return 'settled'
+  // An empty letter that was only opened holds nothing to lose.
+  if (current?.text.trim() && version !== proposal.version) return 'outdated'
+  try {
+    return letterSource(proposal.id, proposal.region, paths) === proposal.source
+      ? 'waiting'
+      : 'outdated'
+  } catch {
+    // Without its posting or résumé it cannot be checked, and so not be saved either.
+    return 'outdated'
+  }
+}
+
+/** The changes that the editor still shows as suggestions. */
+async function openChanges({ id, region, changes }: Written, runId: string, root: string) {
+  const { fields, resolved } = await resume(region === 'EU' ? 'eu' : 'us', undefined, root, id)
+  return changes.filter(
+    ({ field, text, placeholder }) =>
+      Object.hasOwn(fields, field) &&
+      resolved[field] !== runId &&
+      (fields[field] !== text || !!placeholder),
+  )
+}
+
+const jobState = async (db: SingletonServices['kysely'], jobId: string) => {
+  const row = await db
+    .selectFrom('jobApplierApplications')
+    .select('dataJson')
+    .where('jobId', '=', jobId)
+    .executeTakeFirst()
+  return row ? JobState.parse(JSON.parse(row.dataJson)) : undefined
+}
+
+/** Records the person's no to a letter that was not saved. A newer generation is a new question. */
+export const declineLetter = (db: SingletonServices['kysely'], jobId: string, runId: string) =>
+  db.transaction().execute(async (tx) => {
+    const { dataJson } = await tx
+      .selectFrom('jobApplierApplications')
+      .select('dataJson')
+      .where('jobId', '=', jobId)
+      .executeTakeFirstOrThrow(() => new NotFoundError('No such job is tracked.'))
+    const state = JobState.parse(JSON.parse(dataJson))
+    await tx
+      .updateTable('jobApplierApplications')
+      .set((eb) => ({
+        dataJson: JSON.stringify({ ...state, declinedLetter: runId }),
+        version: eb('version', '+', 1),
+      }))
+      .where('jobId', '=', jobId)
+      .execute()
+  })
+
+export async function documentProposal(
+  { kysely, workflowService }: Services,
+  key: Key,
+  paths = jobApplierPaths(),
+): Promise<ProposalState | null> {
+  const { id, document, region } = key
+  const runId = readJson<string | null>(runPath(key, paths), null)
+  const run = runId && (await workflowService?.getRun(runId))
+  if (!run) return null
+  const at = { id, document, region, runId: run.id }
+  if (!hasEnded(run.status)) return { ...at, state: 'generating' }
+  const proposal = Proposal.safeParse(run.output).data
+  const data = DocumentContext.safeParse(run.input).data
+  if (!proposal || !data) return { ...at, state: 'failed' }
+  if (!proposal.eligible) return { ...at, state: 'rejected', proposal }
+  if (document === 'resume') {
+    const open = await openChanges(proposal, run.id, paths.root)
+    return open.length
+      ? { ...at, state: 'waiting', proposal, data, open }
+      : { ...at, state: 'settled', proposal }
+  }
+  const declined = (await jobState(kysely, id))?.declinedLetter === run.id
+  const state = declined ? 'settled' : letterState(proposal, paths)
+  return state === 'waiting'
+    ? { ...at, state, proposal, data, open: [] }
+    : { ...at, state, proposal }
+}
+
+/** The generations of one of a job's documents, on either side of the editor. */
+export async function documentProposals(
+  services: Services,
+  id: string,
+  document: Key['document'],
+  paths = jobApplierPaths(),
+) {
+  const each = await Promise.all(
+    (['EU', 'US'] as const).map((region) =>
+      documentProposal(services, { id, document, region }, paths),
+    ),
+  )
+  return each.filter((state) => state !== null)
+}
+
+const names = { resume: 'tailored résumé', letter: 'cover letter' } as const
+const input = ({ id, document, region, runId }: Key & { runId: string }) =>
+  JSON.stringify({ id, document, region, runId })
+
+/** What comes next for a document that is not in use yet, for the assistant. Null when nothing does. */
+export function nextForProposal(each: ProposalState | undefined): string | null {
+  if (!each) return null
+  const name = names[each.document]
+  switch (each.state) {
+    case 'generating':
+      return `The ${name} for this job is still being written. Look with getDocumentGeneration (${input(each)}) until it is ready, and show it to the person.`
+    case 'waiting':
+      return `A ${name} for this job is written and waits for the person’s yes. Show it to them with getDocumentGeneration (${input(each)}), then call decideDocumentProposal with their answer.`
+    case 'rejected':
+      return `The last ${name} for this job did not pass its own review, so it is not used. Tell the person why, and call startDocumentGeneration for a new one.${each.proposal.validation.concerns.map((concern) => ' ' + concern).join('')}`
+    case 'outdated':
+      return `The last ${name} for this job was written before its résumé, posting or text changed, so it is not used. Call startDocumentGeneration for a new one.`
+    case 'failed':
+      return `The last ${name} for this job could not be written. getDocumentGeneration (${input(each)}) says why.`
+    case 'settled':
+      return null
+  }
+}
+
+/** The one that matters most when a job has generations for both sides. */
+export const mostUrgent = (all: ProposalState[]) =>
+  (['generating', 'waiting', 'rejected', 'outdated', 'failed'] as const)
+    .map((state) => all.find((each) => each.state === state))
+    .find(Boolean)
+
+/**
+ * Refuses while a document of this job is being written or waits for the person. A step they marked
+ * as complete waits for nobody, as in the list of what needs them.
+ */
+export async function assertDocumentsSettled(
+  { kysely, workflowService }: Pick<SingletonServices, 'kysely' | 'workflowService'>,
+  jobId: string,
+) {
+  const completed = (await jobState(kysely, jobId))?.completed ?? []
+  for (const document of ['resume', 'letter'] as const) {
+    const open = (await documentProposals({ kysely, workflowService }, jobId, document)).filter(
+      ({ state }) =>
+        state === 'generating' || (state === 'waiting' && !completed.includes(document)),
+    )
+    if (open.length)
+      throw new ConflictError(
+        nextForProposal(mostUrgent(open)) + ' Prepare the application after that.',
+      )
+  }
+}

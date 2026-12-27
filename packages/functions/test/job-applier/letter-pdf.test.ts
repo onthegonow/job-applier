@@ -3,7 +3,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
-import { replaceMain } from '../../src/job-applier/drafts.js'
+import { replaceMain, resume as editorResume } from '../../src/job-applier/drafts.js'
 import { captureSubmissionForm } from '../../src/job-applier/forms.js'
 import { letterPdfStates } from '../../src/job-applier/letter-pdf.js'
 import { letterPdfStatus, letters } from '../../src/job-applier/letters.js'
@@ -13,6 +13,8 @@ import { archiveOpportunity } from '../../src/job-applier/scout.js'
 import { digest, writeJson, writePrivate } from '../../src/job-applier/storage.js'
 import { importJobs, readTracker } from '../../src/job-applier/tracker.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
+import { documentAnswers } from '../lib/fixtures/areas/documents.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
 
@@ -217,11 +219,21 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   const app = await localApp(t)
   const { root, paths, db, runs } = app
   // One assistant is installed, and it leaves its tasks waiting.
-  const env = { JOB_APPLIER_CLAUDE_APP: root }
+  const claude = join(root, 'claude-settings')
+  const env = { JOB_APPLIER_CLAUDE_APP: root, CLAUDE_CONFIG_DIR: claude }
   setMachineForTests({ env, home: join(root, 'home'), exists: (path) => path === root })
   t.after(() => setMachineForTests(null))
   // Prints what it is given.
   setEnv(t, { JOB_APPLIER_RENDER_BUN: process.execPath })
+  writeJson(join(claude, 'settings.json'), { enabledPlugins: { 'job-applier@job-applier': true } })
+  const now = Date.now()
+  await db
+    .insertInto('jobApplierMainThread')
+    .values({
+      ...{ id: 1, cursor: 'synthetic', assistant: 'claude', thread: 'synthetic' },
+      ...{ wake: 'plugin', boundMs: now, polledMs: now },
+    })
+    .execute()
   writePrivate(
     join(root, 'packages/functions/src/job-applier/pdf-renderer.ts'),
     `const { html, draft } = await Bun.stdin.json()
@@ -230,7 +242,14 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   const main = {
     ...{ name: 'Sam Example', headline: 'Baker', summary: ['Bakes bread for hospitals.'] },
     contacts: [{ kind: 'email' as const, text: 'sam@example.org' }],
-    sections: [{ heading: 'Skills', text: [], bullets: ['Runs a bakery'], entries: [] }],
+    sections: [
+      {
+        heading: 'Skills',
+        text: [],
+        bullets: ['Runs a bakery', 'HACCP', 'Speaks Spanish'],
+        entries: [],
+      },
+    ],
   }
   for (const region of ['us', 'eu'] as const)
     await replaceMain(region, resumeBase(main, region), root)
@@ -259,7 +278,8 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
 
   const told = {
     ...{ title: 'Head Baker', company: 'Zorblatt & Co', location: 'Berlin, Germany' },
-    posting: 'We need a head baker for our <new> shop. You lead a team of five.\n- Early shifts',
+    posting:
+      'We need a head baker for our <new> shop. You lead a team of five.\n- Early shifts\n- Spanish and a HACCP certificate',
   }
   const { jobId, ...added } = await tool('addJob', told)
   assert.deepEqual(added, { created: true, posting: 'saved', region: 'EU', coverLetter: false })
@@ -289,7 +309,59 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   const key = { id: jobId, region: 'EU' }
   const { version: revision, contextHash } = await tool('readResumePlan', key)
   const start = { ...key, version: revision, contextHash, document: 'resume', replace: true }
-  assert.ok((await tool('startDocumentGeneration', start)).runId)
+  const tailoring = await tool('startDocumentGeneration', start)
+  // Nothing is prepared, exported as finished or decided while a document is being written.
+  const review = { jobId, source: 'manual' }
+  await refused('startApplicationReview', review, /résumé .* still being written.*getDocumentGen/)
+  const progress = (document: string, runId: string) =>
+    tool('getDocumentGeneration', { ...key, document, runId })
+  // Writes and then reviews, as a worker of the assistant would.
+  const queue = taskQueue(db)
+  const write = async (answer: object) => {
+    for (const reviews of [false, true]) {
+      const task = await until('a task', async () => (await queue.waiting())[0])
+      const { prompt, claimToken } = (await queue.claim(task.taskId, 'worker'))!
+      const { requirements } = JSON.parse(prompt.split('\n').at(-1)!)
+      const findings = requirements.map((_: unknown, i: number) => ({
+        ...{ number: i + 1, status: 'missing', reason: 'Not said', quotes: [] },
+      }))
+      const { critique, validation } = documentAnswers.review
+      const judged = { critique, validation: { ...validation, findings } }
+      const reply = JSON.stringify({ ...answer, ...(reviews && judged) })
+      await queue.submit(task.taskId, claimToken, reply)
+    }
+  }
+  const reach = (document: string, runId: string) =>
+    until('the proposal', async () => {
+      const { step, proposal } = await progress(document, runId)
+      if (!proposal) assert.match(step, /^The assistant is [a-z ]+\.$/)
+      return proposal
+    })
+  const waiting = async () =>
+    (await tool('readActionItems', {})).items
+      .map(({ kind }: { kind: string }) => kind)
+      .filter((kind: string) => /^(resume|letter)Draft$/.test(kind))
+  const decide = (document: string, runId: string, approve = true) =>
+    tool('decideDocumentProposal', { jobId, document, runId, approve })
+
+  const { fields: before } = await editorResume('eu', undefined, root, jobId)
+  const field = Object.keys(before).find((id) => before[id] === 'Bakes bread for hospitals.')!
+  const bread = 'Leads a team that bakes bread for hospitals.'
+  await write({ changes: [{ field, text: bread, reason: 'Shows the lead.', requirementIds: [] }] })
+  await reach('resume', tailoring.runId)
+  assert.deepEqual(await waiting(), ['resumeDraft'])
+  await refused('startApplicationReview', review, /waits for the person.*decideDocumentProposal/)
+  const pdfs = async () => (await tool('exportResumePdfs', { resume: resume.id })).pdfs[0]
+  assert.match((await pdfs()).note, /without its proposal.*decideDocumentProposal/)
+  const accepted = await decide('resume', tailoring.runId)
+  assert.deepEqual(
+    [accepted.state, accepted.changes],
+    ['accepted', [{ before: 'Bakes bread for hospitals.', after: bread }]],
+  )
+  assert.equal((await decide('resume', tailoring.runId)).state, 'already')
+  assert.equal((await pdfs()).note, null)
+  assert.match(readFileSync(resume.pdf.path, 'utf8'), new RegExp(bread))
+  assert.deepEqual(await waiting(), [])
 
   // A letter needs the form's field, or the person's own request. A form that is read then decides.
   await refused('readLetterOutline', key, /cover letter field/)
@@ -298,23 +370,42 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   const outline = await tool('readLetterOutline', key)
   // Each sentence counts, as a few sentences have no list of requirements.
   assert.equal(outline.sections[1].criteria[0], 'We need a head baker for our <new> shop.')
-  const ask = { ...key, version: outline.version, contextHash: outline.contextHash }
-  assert.ok(
-    (await tool('startDocumentGeneration', { ...ask, document: 'letter', replace: false })).runId,
-  )
+  // A certificate or a language is proved by its name, however short its line is.
+  const proof = outline.sections.flatMap((each: { evidence: string[] }) => each.evidence)
+  assert.ok(proof.includes('HACCP') || proof.includes('Speaks Spanish'), JSON.stringify(outline))
   await refused('exportLetterPdf', { jobId }, /no cover letter yet/)
-  const { version } = await letters('open', jobId, { region: 'EU' }, paths)
-  await letters('save', jobId, { version, text: 'Dear team, I bake.' }, paths)
+  const letter = async (text: string) => {
+    const { version, contextHash } = await tool('readLetterOutline', key)
+    const ask = { ...key, version, contextHash, document: 'letter', replace: true }
+    const { runId } = await tool('startDocumentGeneration', ask)
+    await refused('exportLetterPdf', { jobId }, /letter .* still being written/)
+    // Something else opens the empty letter meanwhile, so the new one is not saved by itself.
+    const empty = await letters('open', jobId, { region: 'EU' }, paths)
+    await letters('save', jobId, { version: empty.version, text: empty.text + ' ' }, paths)
+    await write({ text })
+    assert.equal((await reach('letter', runId)).appliedVersion, undefined)
+    return runId
+  }
+  const first = await letter('Dear team,\n\nI bake, and I would like to bake for you.')
+  assert.deepEqual(await waiting(), ['letterDraft'])
+  assert.equal((await decide('letter', first, false)).state, 'declined')
+  assert.deepEqual(await waiting(), [])
+  const text = 'Dear team,\n\nI lead a team that bakes bread for hospitals.'
+  const second = await letter(text)
+  await refused('exportLetterPdf', { jobId }, /waits for the person.*decideDocumentProposal/)
+  await refused('startApplicationReview', review, /cover letter .* waits for the person/)
+  assert.equal((await decide('letter', second)).state, 'accepted')
+  assert.equal((await decide('letter', second)).state, 'already')
   const pdf = await tool('exportLetterPdf', { jobId })
   assert.deepEqual(pdf, {
     path: join(resume.exportFolder, 'Cover letter.pdf'),
     state: 'written',
     note: null,
   })
-  assert.equal(readFileSync(pdf.path, 'utf8'), '%PDF-Dear team, I bake.')
+  assert.equal(readFileSync(pdf.path, 'utf8'), '%PDF-' + text)
   assert.equal((await tool('exportLetterPdf', { jobId })).state, 'kept')
 
-  const { runId } = await tool('startApplicationReview', { jobId, source: 'manual' })
+  const { runId } = await tool('startApplicationReview', review)
   const run = await until('the review', async () => {
     const now = await tool('getJobApplierRun', { runId })
     assert.notEqual(now.status, 'failed', JSON.stringify(now))
@@ -336,8 +427,8 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   const link = 'https://jobs.example.org/baker'
   assert.equal((await tool('addJob', { ...told, url: link })).jobId, jobId)
   assert.equal((await row()).url, link)
-  const text = 'Work on bread. '.repeat(25)
-  const page = { url: link + '/2', title: 'Cook', header: 'Example\nCook', html: text, body: text }
+  const work = 'Work on bread. '.repeat(25)
+  const page = { url: link + '/2', title: 'Cook', header: 'Example\nCook', html: work, body: work }
   const saved = await archiveOpportunity(page, paths)
   const cook = { title: 'Cook', company: 'Example', posting: 'x'.repeat(50), url: page.url }
   const kept = await tool('addJob', cook)

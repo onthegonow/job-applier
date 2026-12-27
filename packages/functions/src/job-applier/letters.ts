@@ -194,6 +194,10 @@ function sources(id: string, job: JobRecord, region: Region, paths: JobApplierPa
   return letterInputs(id, job, region, paths).draft
 }
 
+/** Names the posting, résumé and facts a letter for this job would be written from now. */
+export const letterSource = (id: string, region: Region, paths: JobApplierPaths) =>
+  sources(id, loadJob(id, paths), region, paths).source
+
 function info(
   id: string,
   job: JobRecord,

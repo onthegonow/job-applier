@@ -75,6 +75,14 @@ export type JobSearchView = z.infer<typeof JobSearchView>
 
 export const MainResume = z.object({ name: z.string(), savedAt: z.number() })
 export const OnboardingInput = z.object({})
+export const SuggestSearchInput = z.object({
+  decline: z
+    .boolean()
+    .optional()
+    .describe(
+      'True only to record that the person said no to the ideas there are. Nothing is read anew.',
+    ),
+})
 export const ChooseAssistantInput = z.object({
   assistant: z
     .enum(assistantApps.map(({ name }) => name))
@@ -106,8 +114,8 @@ export const Onboarding = NextStep.extend({
   }).nullable(),
   search: JobSearchView.nullable(),
   /**
-   * What the main résumé suggests to search for. Only the person makes it the job search. Once a
-   * search is saved, only ideas that came later are here.
+   * What the main résumé suggests to search for. Only the person makes it the job search. After
+   * their answer the state is `settled`, and the ideas stay readable.
    */
   suggested: SearchSuggestion,
   /** Whether the person ranked what matters most in a job or skipped it. Setup needs neither. */

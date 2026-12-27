@@ -116,11 +116,11 @@ export async function readOnboarding(
   const browser = { ...choice, browser: installedBrowser()?.name ?? null }
   const signedIn = choice.use === 'person' || choice.linkedin === 'signed_in'
   const assistant = activeAssistant()?.name ?? null
-  // Saving a search or ending setup settles the ideas there were. Only newer ones are offered.
+  // Saving a search or ending setup settles the ideas there were, like the person's no.
   const settled = !!saved && readyMs <= Math.max(saved.savedMs, finished?.completedMs ?? 0)
   const suggested =
     suggestion.state === 'ready' && settled
-      ? { state: 'none' as const, problem: null, ideas: null }
+      ? { ...suggestion, state: 'settled' as const }
       : suggestion
   // Every step needs a résumé, also in a copy that already tracked jobs before there was a setup.
   const complete = !!finished && (!!resume || inTree)
