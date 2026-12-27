@@ -8,13 +8,13 @@ type State = Omit<z.infer<typeof Onboarding>, 'guide' | 'resumes' | 'complete'>
  * conversation, and with the tree itself.
  */
 export const resumeTreeGuide = [
-  'The person’s résumés are a tree of forks. Read it with listResumes before you choose, fork or change one. Follow the person’s lead on its shape: they may fork, name, label and move résumés as they like (forkResume, updateResume). When they have not said how they want it, propose this:',
-  '1. Main: one main résumé to start with. Ask which one it is when that is unclear, and whether they need more than one and why. A second main fits when something differs for every application in a market, such as contact details, paper size, language or the right to work. Use setMainResume for that and for the default main.',
+  'The person’s résumés are a tree of forks. Read it with listResumes before you choose, fork or change one. Follow the person’s lead on its shape: they may fork, name, label and move résumés as they like (forkResume, updateResume). This happens in conversation, since the app’s window has little for it: after they save changes in the editor, they can ask you to fork that résumé or merge it. When they have not said how they want it, propose this:',
+  '1. Main: one main résumé to start with. Ask which one it is when that is unclear, and whether they need more than one and why. A second main fits when something differs for every application in a market, such as contact details, paper size, language or the right to work. Use setMainResume for that. No main is the default for every job: pick the one that fits the job’s location, and give it to forkResume as `parent`.',
   '2. Role fork: a reusable version for one kind of role. Propose it when the same change keeps being wanted across several applications.',
-  '3. Opportunity fork: one for every application you tailor, made with forkResume from the role fork that fits, or else from the main for the job’s place. Say which one you start from. Never edit a main or a role fork for one job.',
+  '3. Opportunity fork: one for every application you tailor, made with forkResume from the role fork that fits, or else from the main that fits the job’s location. Say which one you start from. Never edit a main or a role fork for one job.',
   '4. Merge up: only when the person says that some wording in a fork belongs in its parent. Always ask first: call previewResumeMerge, show each line before and after, leave out what fits only that job, and call mergeResumeUp once after their yes. Then ask separately whether the same text should go into the other mains too.',
   'A fork whose application was submitted is a record. Later edits go in a new fork. A fork with unresolved [[placeholders]] can be neither submitted nor merged: ask for what is missing.',
-  'The app keeps the text. The person’s own folder gets only the PDFs, “Résumé.pdf” and “Cover letter.pdf”, whenever the app makes them for an application. Form answers stay in the app. If the person asks for them as a file, make one for them.',
+  'Editable drafts stay inside the app. The person’s own folder gets only the PDFs, “Résumé.pdf” with an opportunity’s “Cover letter.pdf” beside it, whenever the app makes them for an application. exportResumePdfs brings the résumé PDFs up to date. Form answers stay in the app’s database: write them to a file only if the person asks. Never move or delete the person’s original résumé files.',
 ].join('\n')
 
 /** What becomes of the saved résumé, from its file to the person's yes. */
