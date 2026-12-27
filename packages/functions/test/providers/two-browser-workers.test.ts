@@ -1,14 +1,13 @@
 // The test to pass before `browserSeatCount` is raised: two workers fill in two jobs' forms at the
-// same time, in two tabs of one headless browser, on made-up pages.
+// same time, each in its own tab. The app never touches the browser, it only hears a tab's address
+// from the worker, so a tab here is its address and what was typed in it.
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { chromium } from 'playwright-core'
 import { lookup } from '../../src/job-applier/codex-queue.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
-import { chromiumArgs, chromiumOverride } from '../../src/job-applier/storage.js'
 import { setBrowserSeatsForTests } from '../../src/providers/contract.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
@@ -45,19 +44,6 @@ void test('two browser workers keep to their own tabs, and a lost one frees its 
   const queue = taskQueue(db)
   await until('two tasks at once', async () => (await queue.waiting()).length === 2)
 
-  // The same browser the résumé printer finds, headless and with an empty profile.
-  const chrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-  const browser = await chromium.launch({
-    executablePath:
-      chromiumOverride() ??
-      (!existsSync(chromium.executablePath()) && existsSync(chrome) ? chrome : undefined),
-    args: chromiumArgs(),
-  })
-  t.after(() => browser.close())
-  const context = await browser.newContext()
-  await context.route('**', (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<label>Years <input></label>' }),
-  )
   /** A worker as the plugin starts one: a claim, a tab, and calls that carry the claim. */
   const worker = async ({ requestId: taskId }: { requestId: string }, { url }: { url: string }) => {
     const claim = () =>
@@ -67,15 +53,13 @@ void test('two browser workers keep to their own tabs, and a lost one frees its 
         worker: 'job-applier:browser-worker',
       })
     const { claimToken } = (await claim()).claim!
-    const tab = await context.newPage()
-    await tab.goto(url)
+    const tab = { url, typed: '' }
     const step = (name: string, input: Record<string, unknown>) =>
       app.rpc().invoke('answerAssistantTaskStep', { taskId, claimToken, name, input })
     const answer = '{"review":true,"valid":true,"nextAction":"submit"}'
     return {
       tab,
       step,
-      value: () => tab.locator('input').inputValue(),
       submit: () => queue.submit(taskId, claimToken, answer),
     }
   }
@@ -92,20 +76,17 @@ void test('two browser workers keep to their own tabs, and a lost one frees its 
   assert.equal(await queue.claim(third, 'early'), null, 'both seats are taken')
 
   // In the other one's tab a worker is told to stop, and gets no answer to type.
-  assert.deepEqual(await lost.step('approved_form_answers', { url: other.tab.url() }), {
+  assert.deepEqual(await lost.step('approved_form_answers', { url: other.tab.url }), {
     live: true,
     answer: { stop: true, blocked: 'tab' },
   })
   // Both have a field to fill in before either types.
   const given = await Promise.all(
-    [lost, other].map(({ step, tab }) => step('approved_form_answers', { url: tab.url() })),
+    [lost, other].map(({ step, tab }) => step('approved_form_answers', { url: tab.url })),
   )
-  await Promise.all(
-    [lost, other].map(({ tab }, i) =>
-      tab.locator('input').fill((given[i].answer as { action: { answer: string } }).action.answer),
-    ),
-  )
-  assert.deepEqual([await lost.value(), await other.value()], ['7', '9'])
+  for (const [i, { tab }] of [lost, other].entries())
+    tab.typed = (given[i].answer as { action: { answer: string } }).action.answer
+  assert.deepEqual([lost.tab.typed, other.tab.typed], ['7', '9'])
 
   // One worker is gone. Its time runs out, its seat is free, and the other goes on.
   await db
@@ -124,9 +105,4 @@ void test('two browser workers keep to their own tabs, and a lost one frees its 
   )
   assert.deepEqual([(await state(0)).state, (await state(0)).reason], ['blocked', 'interrupted'])
   assert.equal((await state(1)).state, 'done')
-  assert.deepEqual([await lost.value(), await other.value()], ['7', '9'])
-  assert.deepEqual(
-    [lost.tab.url(), other.tab.url()],
-    forms.map(({ url }) => url),
-  )
 })
