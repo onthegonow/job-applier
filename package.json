@@ -28,6 +28,7 @@
     "dev": "bun scripts/lead.ts status && bunx --bun pikku dev",
     "dev:live": "bun --no-env-file scripts/dev-data.ts live",
     "dev:copy": "bun --no-env-file scripts/dev-data.ts copy",
+    "dev:deploy": "bun --no-env-file scripts/dev-data.ts deploy",
     "tsc": "bun run --filter '*' tsc",
     "test": "bunx --bun pikku scenario run ci --spawn --flows sessionHealthScenario",
     "test:unit": "bun --no-env-file test --parallel --timeout 30000 --preload ./packages/functions/test/lib/fixtures/unit-setup.ts --path-ignore-patterns 'scripts/mac-{app,pdf}.test.ts' ./packages/functions/test ./scripts ./apps/app/test",

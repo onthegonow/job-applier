@@ -1,6 +1,6 @@
 // The hot-reloading app on real data: `bun run dev:live` on the installed app's own data,
 // `bun run dev:copy` on a private preview copy, and `bun run dev:copy --onboarding` on the empty
-// folder of a new person. See "Run locally" in the README.
+// folder of a new person. `bun run dev:deploy` moves a running dev:live to the newest main. See "Run locally" in the README.
 //
 // Vite serves the pages and reloads them itself. A saved backend file restarts the API server,
 // after Pikku has generated again if the edit changed more than the inside of a function.
@@ -45,6 +45,8 @@ const installed = join(homedir(), 'Library/Application Support/Job Applier/Data'
 const migrations = join(checkout, 'db/sqlite')
 /** The exit code of `config.ts` when another server holds the data folder. */
 const inUse = 75
+/** The exit code of a live server that wants to be started again on newer code. */
+const again = 76
 /** `bun run dev` and the older tracker use these. */
 const reserved = new Set([3000, 7104])
 
@@ -75,12 +77,13 @@ async function prepare(data: string, backup: boolean) {
   const db = (await loadSqliteRuntime()).open(join(data, 'pikku.db'))
   const copy = (name: string) => {
     const file = join(data, 'backups', name + '.db')
-    if (!backup || existsSync(file)) return
+    if (!backup || existsSync(file)) return file
     mkdirSync(join(data, 'backups'), { recursive: true })
     rmSync(file + '.part', { force: true })
     db.exec(`vacuum into '${(file + '.part').replaceAll("'", "''")}'`)
     renameSync(file + '.part', file)
     console.log('Safety copy: ' + file)
+    return file
   }
   try {
     const day = 'dev-' + new Date().toLocaleDateString('sv')
@@ -89,9 +92,15 @@ async function prepare(data: string, backup: boolean) {
     await executor.ensureTrackingTable()
     const [next] = pendingMigrations(migrations, await executor.getApplied())
     if (!next) return
-    copy(`${day}-before-${basename(next, '.sql')}`)
+    const before = `${day}-before-${basename(next, '.sql')}`
+    // After a failed attempt the data may have changed since, so that copy is not enough.
+    const retried = existsSync(join(data, 'backups', before + '.db'))
+    const saved = copy(retried ? `${before}-${Date.now()}` : before)
     // Never `allowDestructive`: Pikku then refuses a migration that drops data.
-    const { applied } = await migrate(executor, migrations)
+    const { applied } = await migrate(executor, migrations).catch((error: Error) => {
+      const kept = backup ? ` The data from before it is in ${saved}` : ''
+      throw new Error(`Migration failed: ${error.message.replace(/\s+/g, ' ')}${kept}`)
+    })
     console.log('Migrations applied: ' + applied.join(', '))
   } finally {
     db.close()
@@ -239,6 +248,141 @@ async function onboardingSettings(fresh: boolean): Promise<Settings> {
   return { data, env: onboardingEnv(data), live: false, onboarding: true }
 }
 
+/** What dev:deploy asks of the running dev:live, and what that answers. Both are in `scratch`. */
+const deployFile = 'dev-deploy.json'
+const answerFile = 'dev-deployed.json'
+type Deploy = { id: string; restart: boolean }
+type Answer = { id: string | null; ok: boolean; notes: string[] }
+
+function readFile<T>(folder: string, name: string): T | undefined {
+  try {
+    return JSON.parse(readFileSync(join(folder, name), 'utf8')) as T
+  } catch {
+    return undefined
+  }
+}
+/** Swapped into place, so the other command never reads half a file. */
+function putFile(folder: string, name: string, value: Deploy | Answer) {
+  writeFileSync(join(folder, name + '.part'), JSON.stringify(value))
+  renameSync(join(folder, name + '.part'), join(folder, name))
+}
+
+/** The changes that a running dev:live does not pick up by itself. */
+export const needsRestart = (files: string[]) =>
+  files.some((file) =>
+    /^(db\/sqlite\/|scripts\/(dev|preview)-data\.ts$|pikku\.config\.json$|bun\.lock$|(.+\/)?package\.json$)/.test(
+      file,
+    ),
+  )
+
+/** Why a checkout must stay where it is, or null. */
+export function blocked(state: { branch: string; changes: string; ahead: number }) {
+  if (state.branch)
+    return `it is on the branch ${state.branch}. Only a separate checkout without a branch is moved: git worktree add --detach <path> origin/main`
+  if (state.changes) return 'it has local changes:\n' + state.changes
+  if (state.ahead) return `it has ${state.ahead} commits that are not on main.`
+  return null
+}
+
+async function deploy(target: string) {
+  if (!existsSync(join(target, '.git'))) throw new Error('No checkout at ' + target)
+  const command = (cwd: string, program: string, ...args: string[]) => {
+    const { status, stdout, stderr, error } = spawnSync(program, args, { cwd, encoding: 'utf8' })
+    if (status !== 0)
+      throw new Error(
+        `Failed: ${basename(program)} ${args.join(' ')}\n${error?.message ?? stderr + stdout}`,
+      )
+    return stdout.trimEnd()
+  }
+  const git = (...args: string[]) => command(target, 'git', ...args)
+
+  git('fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main')
+  const reason = blocked({
+    branch: git('branch', '--show-current'),
+    changes: git('status', '--porcelain'),
+    ahead: Number(git('rev-list', '--count', 'origin/main..HEAD')),
+  })
+  if (reason) throw new Error(`Not deployed. ${target} was left alone: ${reason}`)
+  const [from, to] = [git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main')] as const
+  if (from === to) return console.log(`Already at ${to.slice(0, 7)}. Nothing to deploy.`)
+  const files = git('diff', '--name-only', '--no-renames', from, to).split('\n')
+
+  // Taking the lock says that no dev server runs there, and keeps one from starting meanwhile.
+  const there = join(target, '.pikku-runtime')
+  mkdirSync(there, { recursive: true })
+  const running = await lockDataFolder(there).then(
+    () => false,
+    () => true,
+  )
+  git('checkout', '--quiet', '--detach', to)
+  try {
+    if (files.includes('bun.lock')) {
+      command(target, process.execPath, 'install', '--frozen-lockfile')
+      console.log('Dependencies installed.')
+    }
+    command(join(target, 'apps/app'), process.execPath, 'run', 'i18n:compile')
+  } catch (error) {
+    // Back, so that running this again does all of it again.
+    git('checkout', '--quiet', '--detach', from)
+    throw error
+  }
+  console.log(`${target}: ${from.slice(0, 7)} → ${to.slice(0, 7)}`)
+  if (!running) return console.log('dev:live is not running there. It uses this when you start it.')
+  if (!readFile<Answer>(there, answerFile))
+    throw new Error(
+      'The dev server that runs there does not listen for deploys: it is an older one, dev:copy, or still starting. Run dev:live there again, once.',
+    )
+
+  const request: Deploy = { id: randomBytes(8).toString('hex'), restart: needsRestart(files) }
+  const answer = await new Promise<Answer>((done, failed) => {
+    const watcher = watch(there, () => {
+      const found = readFile<Answer>(there, answerFile)
+      if (found?.id !== request.id) return
+      watcher.close()
+      done(found)
+    })
+    AbortSignal.timeout(300_000).addEventListener('abort', () =>
+      failed(new Error('dev:live did not answer within 5 minutes. Look at its output.')),
+    )
+    putFile(there, deployFile, request)
+  })
+  for (const note of answer.notes) console.log(note)
+  if (!answer.ok)
+    throw new Error(
+      request.restart
+        ? 'The code is in place, but dev:live did not start on it. Its output says why. Fix that, then run dev:live there again.'
+        : 'The code is in place, but the API server did not restart with it. Its output says why.',
+    )
+  console.log(request.restart ? 'dev:live restarted.' : 'dev:live reloaded the change.')
+}
+
+/** Runs the live server, and runs it again on its newest code when a deploy asks for that. */
+async function keepLive(args: string[]) {
+  let child: ChildProcess | undefined
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
+    process.on(signal, () => child?.kill(signal))
+  let code: number | null = again
+  while (code === again) {
+    child = spawn(
+      process.execPath,
+      ['--no-env-file', fileURLToPath(import.meta.url), 'serve-live', ...args],
+      { stdio: 'inherit' },
+    )
+    code = await new Promise((done) => child!.once('close', done))
+  }
+  process.exit(code ?? 1)
+}
+
+/** Before anything is read or copied: one dev server for each checkout. */
+async function claimCheckout() {
+  mkdirSync(scratch, { recursive: true })
+  await lockDataFolder(scratch).catch(() => {
+    throw new Error(
+      'Not started: this checkout already runs a dev server. Use one worktree for each.',
+    )
+  })
+}
+
 async function serve({ data, env, live, onboarding }: Settings) {
   // Generation must not see the data settings: a preview refuses the programs it starts.
   const clean = Object.fromEntries(
@@ -252,6 +396,14 @@ async function serve({ data, env, live, onboarding }: Settings) {
   const children = new Set<ChildProcess>()
   const address = join(scratch, live ? 'dev-live.url' : 'dev-copy.url')
   let stopping = false
+  // A deploy that this start or this reload has still to answer.
+  let deployed: string | null = null
+  let notes: string[] = []
+  const answer = (ok: boolean) => {
+    if (live) putFile(scratch, answerFile, { id: deployed, ok, notes })
+    deployed = null
+    notes = []
+  }
 
   const run = (
     name: string,
@@ -310,6 +462,7 @@ async function serve({ data, env, live, onboarding }: Settings) {
     if (message) console.error(message)
     rmSync(address, { force: true })
     if (onboarding) rmSync(onboardingFile, { force: true })
+    if (deployed && code !== again) answer(false)
     const others = [...children].filter((child) => child !== server?.child)
     for (const child of others) child.kill('SIGTERM')
     if (server) await end(server)
@@ -320,8 +473,11 @@ async function serve({ data, env, live, onboarding }: Settings) {
 
   const ready = async () => {
     const args = ['prepare', data, ...(live ? ['--backup'] : [])]
-    const code = await run('data', [process.execPath, fileURLToPath(import.meta.url), ...args])
-      .ended
+    const command = [process.execPath, fileURLToPath(import.meta.url), ...args]
+    const line = (text: string) => {
+      if (/^(Safety copy|Migrations applied|Migration failed): /.test(text)) notes.push(text)
+    }
+    const code = await run('data', command, { line }).ended
     if (code === inUse)
       await stop(
         inUse,
@@ -329,18 +485,16 @@ async function serve({ data, env, live, onboarding }: Settings) {
       )
     return code === 0
   }
-  mkdirSync(scratch, { recursive: true })
-  await lockDataFolder(scratch).catch(() => {
-    throw new Error(
-      'Not started: this checkout already runs a dev server. Use one worktree for each.',
-    )
-  })
+  if (live) {
+    deployed = readFile<Deploy>(scratch, deployFile)?.id ?? null
+    rmSync(join(scratch, deployFile), { force: true })
+  }
   // First of all, so a refusal is immediate and nothing is generated for it.
   if (!(await ready())) return stop(1, 'Not started: the data could not be prepared.')
 
-  const app = await freePort(live ? 7204 : 0)
-  const api = await freePort(live ? 7205 : 0, [app])
-  const url = `http://127.0.0.1:${app}`
+  let app = 0
+  let api = 0
+  let url = ''
   const runtime = live ? join(scratch, 'live') : data
   mkdirSync(runtime, { recursive: true })
   if (live) {
@@ -357,7 +511,10 @@ async function serve({ data, env, live, onboarding }: Settings) {
   const finish = (...args: string[]) => run('pikku', pikku(...args), { quiet: true }).ended
 
   const atStart = readdirSync(migrations).join()
+  // Whether the running server has the newest code.
+  let current = false
   const restart = async () => {
+    current = false
     // A migration still being written must not reach live data because a file was saved.
     if (live && readdirSync(migrations).join() !== atStart)
       return console.log(
@@ -369,21 +526,27 @@ async function serve({ data, env, live, onboarding }: Settings) {
       const code = await finish('meta', 'functions', 'list', `--state-output=${state}`)
       return code === 0 ? contract(state) : undefined
     }
-    let current = built === undefined ? undefined : await read()
+    let shape = built === undefined ? undefined : await read()
     if (stopping || changed) return
-    if (current === undefined || current !== built) {
+    if (shape === undefined || shape !== built) {
       console.log('Generating…')
       built = undefined
-      current = (await finish('all')) === 0 ? await read() : undefined
+      shape = (await finish('all')) === 0 ? await read() : undefined
       if (stopping || changed) return
-      if (!current) return console.error('Not restarted. Fix the error above and save again.')
-      built = current
+      if (!shape) return console.error('Not restarted. Fix the error above and save again.')
+      built = shape
     }
 
     const old = server
     server = undefined
     if (old) await end(old)
     if (stopping || !(await ready())) return
+    if (!vite) {
+      // Only now: generating takes long enough for another program to take a port.
+      app = await freePort(live ? 7204 : 0)
+      api = await freePort(live ? 7205 : 0, [app])
+      url = `http://127.0.0.1:${app}`
+    }
     let listening = () => {}
     const up = new Promise<'up'>((done) => (listening = () => done('up')))
     const next = run(
@@ -407,11 +570,17 @@ async function serve({ data, env, live, onboarding }: Settings) {
     void next.ended.then((code) => {
       if (server !== next || stopping) return
       server = undefined
+      current = false
       if (code === inUse) return stop(inUse, 'Stopped: another Job Applier took this data.')
       console.error('The API server stopped. Fix the error above and save again.')
     })
     if ((await Promise.race([up, next.ended])) !== 'up' || stopping) return
-    if (vite) return console.log('The API server restarted with your change.')
+    if (vite) {
+      current = true
+      return console.log('The API server restarted with your change.')
+    }
+    let shown = () => {}
+    const pages = new Promise<void>((done) => (shown = done))
     vite = run('app', [join(checkout, 'node_modules/.bin/vite'), 'dev', '--port', String(app)], {
       cwd: join(checkout, 'apps/app'),
       env: { VITE_API_PROXY: `http://127.0.0.1:${api}` },
@@ -420,24 +589,29 @@ async function serve({ data, env, live, onboarding }: Settings) {
         writeFileSync(address, url + '/app\n')
         const what = live ? 'your live data' : onboarding ? 'an onboarding test' : 'a preview copy'
         console.log(`\nJob Applier on ${what}: ${url}/app\n`)
+        shown()
         if (!onboarding) return
         const notes = JSON.stringify(onboardingNotes(data, url + '/app'), null, 2)
         writeFileSync(onboardingFile, notes + '\n')
         console.log(notes + '\n')
       },
     })
-    void vite.ended.then(() => stop(1, 'Stopped: the page server ended.'))
+    const closed = vite.ended.then(() => stop(1, 'Stopped: the page server ended.'))
+    await Promise.race([pages, closed])
+    current = !stopping && server === next
   }
 
-  let busy = false
-  const update = async () => {
-    if (busy) return
-    busy = true
-    while (changed && !stopping) {
-      changed = false
-      await restart()
+  let pass: Promise<void> | undefined
+  /** Restarts until nothing is newer. A second call waits for the same work. */
+  const update = () => {
+    const work = async () => {
+      while (changed && !stopping) {
+        changed = false
+        await restart()
+      }
     }
-    busy = false
+    pass ??= work().finally(() => (pass = undefined))
+    return pass
   }
   let settled: ReturnType<typeof setTimeout> | undefined
   // Emails are built, and the database types made, only when Pikku generates.
@@ -455,6 +629,27 @@ async function serve({ data, env, live, onboarding }: Settings) {
       settled = setTimeout(() => void update().catch((error: Error) => stop(1, error.message)), 200)
     })
   await update()
+  if (!live || stopping) return
+  // The server is up, or its output says what to fix. From here a deploy can be asked for.
+  const take = () => {
+    const request = readFile<Deploy>(scratch, deployFile)
+    if (!request || stopping) return
+    if (request.restart) return void stop(again, 'Restarting for a deploy.')
+    rmSync(join(scratch, deployFile), { force: true })
+    void update().then(
+      () => {
+        deployed = request.id
+        answer(current)
+      },
+      (error: Error) => stop(1, error.message),
+    )
+  }
+  watch(scratch, (_event, file) => {
+    if (file === deployFile) take()
+  })
+  answer(current)
+  // One that was asked for during the start.
+  take()
 }
 
 async function main() {
@@ -467,6 +662,7 @@ async function main() {
       backup: { type: 'boolean', default: false },
       onboarding: { type: 'boolean', default: false },
       done: { type: 'boolean', default: false },
+      checkout: { type: 'string', default: join(checkout, '../ja-live') },
     },
   })
   const [mode, folder] = positionals
@@ -475,7 +671,10 @@ async function main() {
       throw new Error(
         'The onboarding test starts from an empty folder of its own, never from live or copied data. Use: bun run dev:copy --onboarding [--fresh | --done]',
       )
-    if (!values.done) return serve(await onboardingSettings(values.fresh))
+    if (!values.done) {
+      await claimCheckout()
+      return serve(await onboardingSettings(values.fresh))
+    }
     const removed = await endOnboarding(onboardingFolder(resolve(checkout)))
     rmSync(onboardingFile, { force: true })
     return console.log(
@@ -483,10 +682,19 @@ async function main() {
     )
   }
   if (mode === 'prepare' && folder) return prepare(folder, values.backup)
-  if (mode === 'live') return serve(liveSettings(values.data ?? installed))
-  if (mode === 'copy') return serve(await copySettings(values.from, values.fresh))
+  if (mode === 'deploy') return deploy(resolve(values.checkout))
+  if (mode === 'live') return keepLive(values.data ? ['--data', values.data] : [])
+  if (mode === 'serve-live') {
+    const settings = liveSettings(values.data ?? installed)
+    await claimCheckout()
+    return serve(settings)
+  }
+  if (mode === 'copy') {
+    await claimCheckout()
+    return serve(await copySettings(values.from, values.fresh))
+  }
   throw new Error(
-    'Use: bun run dev:live [--data <folder>] or bun run dev:copy [--fresh] [--from <folder>] or bun run dev:copy --onboarding [--fresh | --done]',
+    'Use: bun run dev:live [--data <folder>] or bun run dev:copy [--fresh] [--from <folder>] or bun run dev:copy --onboarding [--fresh | --done] or bun run dev:deploy [--checkout <path>]',
   )
 }
 if (import.meta.main)
