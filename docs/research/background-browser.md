@@ -230,6 +230,7 @@ Small pieces, each mergeable alone. Old paths stay until the last piece.
 7. **Move form fill** (row 5), then the take-over click and notices (rows 11, 13).
 8. **Move approved sends** (row 10) last, with the checkpoint unchanged.
 9. **Move job search** into a workflow task (rows 1, 2).
+   - Before or with this piece: let postings be saved from any source (see "Decided by the owner"), starting with the posting ID and the capture check.
 10. **Remove the old paths.** Chrome tools from the Claude worker and its guard, `cua_repl` and the pinned-tab rules from the Codex turn, `fileAccess`. Lower the baselines the removal allows.
 
 ## 10. What this study did not settle
@@ -256,7 +257,15 @@ Small pieces, each mergeable alone. Old paths stay until the last piece.
 
 - **Reading tasks may navigate freely**, across any job board or site they need, with no list of allowed sites. Tasks that act (form fill, approved sends) stay bound to the approved page, because "nothing is sent or submitted without the person's yes" is a product rule, not a security setting.
 - What this relies on: the assistants' own resistance to instructions hidden in pages. The site checks that the desktop apps apply to their own browsers do not cover this one, because the browser is Job Applier's and the assistant only sees tool calls. Anthropic describes its checks for its built-in browser and Claude in Chrome [doc S1, S6]; OpenAI says its browser site policies "do not apply" outside its own browser path [doc S12]. That they do not extend to a browser the app drives is inference.
-- Still needed for other job boards: saving postings is LinkedIn-only today [code `SKILL.md`, `job-applier/scout.ts`], and each board's own rules on automated reading have not been checked.
+- **Postings may come from any source the agent finds**: any job board, an employer's own careers page, or anywhere else. The background browser needs nothing extra for this. The app does, because a posting is tied to LinkedIn in these places today:
+  - A captured posting's address must match LinkedIn's job URL, and its ID is the number in that address [code `packages/functions/src/job-applier/scout.schemas.ts`, `job-applier/scout.ts`].
+  - A capture is refused unless its text starts with LinkedIn's "About the job" heading [code `job-applier/scout.ts`].
+  - Stored job IDs must be numeric, "Use the numeric LinkedIn job ID" [code `job-applier/storage.ts`].
+  - A job with no address is given a LinkedIn one built from its ID, and a listing download builds its address the same way [code `job-applier/tracker.ts`, `job-applier/download.ts`].
+  - The saved page is headed "LinkedIn Jobs", and the download prompt and the search skill name LinkedIn only [code `job-applier/scout.ts`, `job-applier/download.ts`, `SKILL.md`].
+  - The tracker table is described as "One editable record per LinkedIn job" [code `db/sqlite/0013-job-applier-tracker.sql`].
+- What that change needs [inference]: an ID made from the source and the posting's own address rather than a LinkedIn number, with existing LinkedIn IDs kept as they are; a capture check that asks for a title, an employer and a complete description instead of LinkedIn's heading; the source shown beside each posting; and a rule for the same job found on two sites, so it is not listed twice. Outreach stays LinkedIn-only, since it is LinkedIn messaging.
+- Not checked: each other site's own rules on automated reading.
 
 ## Sources
 
