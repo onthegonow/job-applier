@@ -1,5 +1,6 @@
 import { unbound } from '../packages/functions/src/job-applier/lead-feed.js'
 import { leadHost } from '../packages/functions/src/job-applier/storage.js'
+import { pluginVersion } from '../packages/functions/src/providers/adapters/plugin-files.js'
 import { assistantApps } from '../packages/functions/src/providers/adapters/apps.js'
 import { sharedAccess } from '../packages/functions/src/providers/task-access.js'
 import { postSetup, setUpFromTerminal } from '../packages/functions/src/providers/terminal-setup.js'
@@ -15,7 +16,8 @@ function post(base: string, path: string, body: unknown, request = fetch, token?
     headers: {
       Origin: new URL(base).origin,
       'Content-Type': 'application/json',
-      ...(token && { Authorization: `Bearer ${token}` }),
+      // This command is part of the app's own copy, so it calls as the plugin that copy installs.
+      ...(token && { Authorization: `Bearer ${token}`, 'X-Job-Applier-Plugin': pluginVersion }),
     },
     redirect: 'error',
     signal: AbortSignal.timeout(10000),
