@@ -5,6 +5,7 @@
     "": {
       "name": "@project/root",
       "dependencies": {
+        "@pikku/addon-email-send": "0.1.10",
         "@pikku/bun-server": "^0.12.20",
         "@pikku/core": "0.12.175",
         "@pikku/fetch": "0.12.16",
@@ -601,6 +602,8 @@
     "@oxlint/binding-win32-x64-msvc": ["@oxlint/binding-win32-x64-msvc@1.92.0", "", { "os": "win32", "cpu": "x64" }, "sha512-0AyhqX0ciFuEnHIL+B4PIMMX3s/IpGHNEbbUqwsNhSrzWUSlEOPw/q7qFnRsEJfiKedcqVfUE/aXYuSMtpiFyw=="],
 
     "@pikku/addon-admin": ["@pikku/addon-admin@0.12.27", "", { "peerDependencies": { "@pikku/better-auth": "^0.12.72", "@pikku/core": "^0.12.174", "zod": "^4" }, "optionalPeers": ["@pikku/better-auth"] }, "sha512-Zt9k567gFH3CW7+LyDNzn0B0J+GYYFpfMVcwqWPnaXHvYbuN43XZ7K/2rzzsbop3qUV724/GRqaC7zQgefY9jg=="],
+
+    "@pikku/addon-email-send": ["@pikku/addon-email-send@0.1.10", "", { "dependencies": { "nodemailer": "^10" }, "peerDependencies": { "@pikku/core": "^0.12.171", "zod": "^4" } }, "sha512-igpv6lFINgi8Mnk3oqRXPzqw94x0MSsGvA2M0PKdZcM7/thKoHi7UrHQWpLe+LgfDI7dmDi4lUX/xmPehA+TUQ=="],
 
     "@pikku/ai-vercel": ["@pikku/ai-vercel@0.12.18", "", { "peerDependencies": { "@pikku/core": "^0.12.171", "ai": "^7.0.0" } }, "sha512-8dndzon1ZJ7XGgQ9NoEdWeyG+p1eayZW4Ep+OFGjG3UBGjzhuN0SiaG5z3YzfwEGOce7LdRDKhAZGNjkX0j39g=="],
 
@@ -1433,6 +1436,8 @@
     "node-addon-api": ["node-addon-api@8.9.2", "", {}, "sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg=="],
 
     "node-releases": ["node-releases@2.0.63", "", {}, "sha512-6li2QanLsAXpIH2R6j77MzRyvOyrvdTqlKtO4CgBdHGNvN99ZZfyxszHc5o5+IZBWD5u6Hzwg83JoGXmqZNG9Q=="],
+
+    "nodemailer": ["nodemailer@10.6.11", "", {}, "sha512-Y5u2wkYQx/PmCG7UdN35eBSbp6SZV4fk59TRmgSWtqDFgoSZyOJI1tbCeCmyTUQGq/tmlS4Wl2an/reKg/g71Q=="],
 
     "npm-run-path": ["npm-run-path@4.0.1", "", { "dependencies": { "path-key": "^3.0.0" } }, "sha512-S48WzZW777zhNIrn7gxOlISNAqi9ZC/uQFnRdbeIHhZhCA6UqpkOT8T1G7BvfdgP4Er8gF4sUbaS0i7QvIfCWw=="],
 

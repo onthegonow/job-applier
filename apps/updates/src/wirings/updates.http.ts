@@ -6,6 +6,7 @@ import {
   requestReleaseUpload,
   saveRelease,
 } from '../functions/owner.function.js'
+import { listBugReports, receiveBugReport } from '../functions/bug-report.function.js'
 import { checkUpdate, download, health } from '../functions/public.function.js'
 import { ownerToken } from '../updates.security.js'
 
@@ -20,6 +21,9 @@ wireHTTP({
 })
 // The page a person downloads the app from.
 wireHTTP({ method: 'get', route: '/download', func: download, auth: false })
+
+// A report the person sent from the app. Anyone may send one, so it is limited.
+wireHTTP({ method: 'post', route: '/v1/bug-reports', func: receiveBugReport, auth: false })
 
 // What the release scripts on the owner's Mac ask, with the owner token.
 const owner = [ownerToken]
@@ -51,5 +55,11 @@ wireHTTP({
   method: 'post',
   route: '/v1/owner/releases/:version/upload',
   func: requestReleaseUpload,
+  middleware: owner,
+})
+wireHTTP({
+  method: 'get',
+  route: '/v1/owner/bug-reports',
+  func: listBugReports,
   middleware: owner,
 })

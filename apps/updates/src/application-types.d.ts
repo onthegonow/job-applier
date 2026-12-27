@@ -27,6 +27,8 @@ export interface SingletonServices extends CoreSingletonServices<Config> {
   secrets: TypedSecretService
   kysely: Kysely<DB>
   content: ContentService<ContentBucket>
+  /** Whether the server has a mail account to send bug reports with. */
+  ownerMail: { ready: boolean }
 }
 
 export interface Services extends CoreServices<SingletonServices> {}

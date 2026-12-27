@@ -17,7 +17,7 @@ const pikku = (...words: string[]) =>
 
 rmSync(join(app, '.deploy'), { recursive: true, force: true })
 pikku('all')
-pikku('deploy', 'plan', '-p', 'standalone')
+pikku('deploy', 'plan', '-p', 'standalone', '--platform-services', './src/platform-services.ts')
 pikku('deploy', 'apply', '-p', 'standalone', '--runtime', 'bun', '--from-plan')
 // A library built for this computer would not load on the server.
 if (!host && existsSync(join(built, 'sqlite-extensions')))
