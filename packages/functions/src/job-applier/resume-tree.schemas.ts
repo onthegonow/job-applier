@@ -55,7 +55,9 @@ export const SetMainResumeInput = z.object({
   isDefault: z
     .boolean()
     .optional()
-    .describe('True to start from it whenever the job’s place does not point to another main.'),
+    .describe(
+      'True only if the person wants forkResume to fall back on it when no `parent` is given and the job’s location does not settle it.',
+    ),
   name: name.optional().describe('A new name, such as "EU main".'),
 })
 export const UpdateResumeInput = SetMainResumeInput.extend({
@@ -76,7 +78,7 @@ export const ForkResumeInput = z.object({
   parent: id
     .optional()
     .describe(
-      'ID of the résumé to start from, any one of them. Without it, the main that fits the job’s place is used, or the default main.',
+      'ID of the résumé to start from, any one of them. Pick it yourself: the role fork that fits, or else the main that fits the job’s location. Without it, the app picks a main itself, by the job’s location when it can.',
     ),
   label: label
     .optional()
