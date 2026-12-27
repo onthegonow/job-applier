@@ -33,6 +33,7 @@ jobs:
           bunx --bun pikku bootstrap
           bunx --bun pikku db codegen
           bunx --bun pikku all
+          bun run build
 
       - name: Lint, format and types
         run: |
