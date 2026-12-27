@@ -1,4 +1,4 @@
-import { test, type TestContext } from 'node:test'
+import { test, type Mock, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -21,7 +21,7 @@ const questions = 'Application Submission Questions'
 
 type Mode = 'normal' | 'silent' | 'broken' | 'held' | 'refused'
 /** A Google Sheet in memory, so it outlives a crashed app. `mode` is how Google behaves. */
-function googleSheet(t: TestContext, rows: string[][]) {
+function googleSheet(rows: string[][]) {
   let sheet: Record<string, string[][]> = {}
   const calls: string[] = []
   const answer = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
@@ -36,7 +36,9 @@ function googleSheet(t: TestContext, rows: string[][]) {
     release,
   }
   google.set(rows)
-  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+  // localApp has replaced fetch. A second mock over it would outlive the test, in every later file.
+  const { mock } = globalThis.fetch as unknown as Mock<typeof fetch>
+  mock.mockImplementation((async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input)
     assert.equal(url.host, 'sheets.googleapis.com')
     const path = decodeURIComponent(url.pathname)
@@ -55,7 +57,7 @@ function googleSheet(t: TestContext, rows: string[][]) {
     // Google has the rows, but the app never hears back.
     if (google.mode === 'silent') await new Promise(() => {})
     return answer({}, google.mode === 'broken' ? 500 : 200)
-  })
+  }) as typeof fetch)
   return google
 }
 
@@ -63,7 +65,7 @@ async function setup(t: TestContext, env = { JOB_APPLIER_GOOGLE_ACCESS_TOKEN: 's
   const app = await localApp(t, { synthetic: true, env })
   const { root, db } = app
   writeFileSync(join(root, 'local/sheet.json'), '{"spreadsheet":"synthetic-sheet"}')
-  const sheet = googleSheet(t, [row('synthetic-requirement', 'Sheet')])
+  const sheet = googleSheet([row('synthetic-requirement', 'Sheet')])
   const runs = (workflow = 'syncApplicationCatalogs') =>
     db
       .selectFrom('workflowRuns')

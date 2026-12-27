@@ -54,7 +54,8 @@ const tools: Record<string, string | null> = {
 /** Why the main agent has no tool for a function a page calls: by wiring file, or by name. */
 const withoutTool: Record<string, string> = {
   'assistant.http.ts': 'Workers and the waiter carry tasks. The main thread only hands them out.',
-  'operator.http.ts': 'These two routes are how the tools are listed and called.',
+  'operator.http.ts':
+    'These routes are how a main thread lists and calls the tools and reads its updates.',
   'provider.http.ts': 'Choosing and setting up the assistant is the person’s, in Settings.',
   'setup.http.ts': 'A new install is set up in the window.',
   'preview.http.ts': 'Only the window shows that it is a preview copy.',

@@ -46,5 +46,5 @@ void test('a browser turn keeps its tools and may use them', async (t) => {
   assert.equal(params.environments, undefined)
   assert.equal(params.baseInstructions, undefined)
   assert.equal(params.dynamicTools.length, 2)
-  assert.equal(params.config.mcp_servers, undefined)
+  assert.equal(params.config.mcp_servers['job-applier'].enabled, false)
 })

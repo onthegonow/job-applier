@@ -14,7 +14,7 @@ export function setMachineForTests(fake: Machine | null): void {
 }
 
 /** The home folder of the person who runs the app. */
-export const homeFolder = () => (replacement ?? machine()).home
+export const homeFolder = () => thisMac().home
 
 /**
  * Where an assistant's program is, or null. It looks at fixed places only, because a Mac app
@@ -31,6 +31,9 @@ export function programOf(app: AssistantApp): string | null {
   }
   return app.paths.map((path) => path.replace(/^~/, home)).find((path) => exists(path)) ?? null
 }
+
+/** What settings of this Mac's assistants depend on, as a test may have replaced it. */
+export const thisMac = () => replacement ?? machine()
 
 export const isInstalled = (app: AssistantApp) => programOf(app) !== null
 

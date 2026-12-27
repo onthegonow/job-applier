@@ -8,13 +8,15 @@ import {
   readJson,
   writeJson,
 } from '../job-applier/storage.js'
+import { previewMode } from '../lib/preview.js'
+import { installedAssistants } from './detect.js'
 
 type Access = { url: string; token: string }
 
 export const accessFile = () => join(jobApplierPaths().local, 'assistant-access.json')
 
 /**
- * Where the desktop plugin finds this server, and the token it must present. The file is
+ * Where an assistant's tools find this server, and the token they must present. The file is
  * readable by this user only. The token stays the same when the address changes.
  *
  * An ordinary file on purpose: a separate program reads it, and Pikku's content service
@@ -27,6 +29,14 @@ export function assistantAccess(): Access {
   const access = { url, token: current?.token ?? randomBytes(32).toString('base64url') }
   saveLocal(accessFile(), access)
   return access
+}
+
+/**
+ * Lets every installed assistant find this server. Called when the server starts, because its port
+ * is new each time, and when setup is read, because an assistant may have been installed since.
+ */
+export function shareAccess(): void {
+  if (!previewMode() && installedAssistants().length) assistantAccess()
 }
 
 /** Saves one of the app's small local files whole, readable by this user only. */

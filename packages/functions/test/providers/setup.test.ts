@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { answerAsWorker, app, mac } from './setup-machine.test.js'
 
@@ -186,4 +188,52 @@ void test('setup names what the last browser and mail tasks lacked, and starts n
   await answerAsWorker(queue, { blocked: 'browser' })
   assert.deepEqual(await missing(), { browser: true, mail: false })
   assert.deepEqual(started(), [])
+})
+
+void test('the plugin is installed only when asked, once, again after an update, and removed', async (t) => {
+  const { config, installs, started } = mac(t, { chatGpt: true, claude: true })
+  const own = '# mine\nmodel = "synthetic"\n\n[mcp_servers.notes]\ncommand = "notes" # keep\n'
+  writeFileSync(config, own)
+  const { setup } = await app(t)
+  const tools = async (input = {}) => of((await setup(input)).assistants, 'codex').tools
+  assert.equal(await tools(), 'not_connected')
+  assert.equal(of((await setup()).assistants, 'claude').tools, null, 'its own plugin brings them')
+  assert.deepEqual([readFileSync(config, 'utf8'), started()], [own, []], 'reading changes nothing')
+
+  process.env.JOB_APPLIER_PREVIEW = '1'
+  t.after(() => delete process.env.JOB_APPLIER_PREVIEW)
+  await assert.rejects(setup({ connect: 'codex' }), /preview/i)
+  await assert.rejects(setup({ disconnect: 'codex' }), /preview/i)
+  delete process.env.JOB_APPLIER_PREVIEW
+  await assert.rejects(setup({ connect: 'claude' }), /plugin/)
+  assert.deepEqual(started(), [])
+
+  assert.equal(await tools({ connect: 'codex' }), 'connected')
+  assert.equal(await tools({ connect: 'codex' }), 'connected')
+  assert.deepEqual(installs(), ['marketplace/add', 'plugin/install'], 'the second time did nothing')
+  const connected = readFileSync(config, 'utf8')
+  assert.ok(connected.startsWith(own))
+  assert.doesNotMatch(connected, /mcp_servers\.job-applier/, 'the plugin is the only way in')
+
+  // A newer app carries a newer plugin. The installed one stays until the person says so.
+  const installed = join(config, '../plugins/cache/job-applier/job-applier/0.1.0/plugin.json')
+  writeFileSync(installed, readFileSync(installed, 'utf8').replace('0.1.0', '0.0.9'))
+  assert.equal(await tools(), 'needs_ok')
+  assert.equal(await tools({ connect: 'codex' }), 'connected')
+  // The person turned it off, or it came from another copy of Job Applier.
+  writeFileSync(config, connected.replace('enabled = true', 'enabled = false'))
+  assert.equal(await tools(), 'needs_ok')
+  writeFileSync(
+    config,
+    connected
+      .replace(/source = .*/, 'source = "/another/copy"')
+      .replace('enabled = true', 'enabled = false'),
+  )
+  assert.equal(await tools({ connect: 'codex' }), 'connected')
+
+  assert.equal(await tools({ disconnect: 'codex' }), 'not_connected')
+  assert.equal(await tools({ disconnect: 'codex' }), 'not_connected')
+  assert.equal(readFileSync(config, 'utf8'), own)
+  writeFileSync(config, 'not = = toml')
+  assert.equal(await tools(), 'needs_ok')
 })

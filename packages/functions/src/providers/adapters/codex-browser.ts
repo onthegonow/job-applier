@@ -72,9 +72,13 @@ const mayAsk =
 
 export const browserHalf = (
   root: string,
-  { sends, ...half }: Omit<BrowserHalf, 'options' | 'permits' | 'issue'> & { sends: boolean },
+  {
+    sends,
+    ...half
+  }: Omit<BrowserHalf, 'options' | 'servers' | 'permits' | 'issue'> & { sends: boolean },
 ): BrowserHalf => ({
   ...half,
+  servers: ['cua_repl'],
   permits: browserPermission,
   issue: browserIssue,
   options: {

@@ -51,6 +51,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   return emit(behaviour.rateLimits?{id,result:{rateLimits:behaviour.rateLimits}}:{id,error:{message:'none'}})
  if(method==='thread/start')
   return emit({id,result:{thread,isolatedDynamicTools:params.isolatedDynamicTools===true&&behaviour.confirmsIsolation!==false}})
+ if(method==='mcpServerStatus/list'&&params.serverName!=='codex_apps')return emit({id,result:{data:[]}})
  if(method==='mcpServerStatus/list')
   return emit({id,result:{data:[{name:params.serverName,tools:Object.fromEntries(Object.keys(behaviour.tools).map(k=>[k,{}]))}]}})
  if(method==='mcpServer/tool/call')return emit({id,result:{structuredContent:behaviour.tools[params.tool]}})

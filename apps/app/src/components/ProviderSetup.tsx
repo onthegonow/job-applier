@@ -48,7 +48,13 @@ function wasDismissed() {
   }
 }
 
-type Change = { choose?: string; check?: string; withoutThread?: string }
+type Change = {
+  choose?: string
+  check?: string
+  withoutThread?: string
+  connect?: string
+  disconnect?: string
+}
 
 function useSetup(open: boolean) {
   const client = useQueryClient()
@@ -197,6 +203,41 @@ function MainThread({
   )
 }
 
+/** The plugin that gives the main thread the app's tools. It is installed only by this button. */
+function MainThreadTools({
+  assistant: { id, name, tools },
+  change,
+}: {
+  assistant: Assistant
+  change: ReturnType<typeof useSetup>['change']
+}) {
+  if (!tools) return null
+  const connected = tools === 'connected'
+  return (
+    <section className="space-y-2">
+      <h3 className="font-semibold">{m.provider__toolsTitle({ name })}</h3>
+      <p role="status">
+        {connected
+          ? m.provider__toolsConnected({ name })
+          : tools === 'needs_ok'
+            ? m.provider__toolsChanged({ name })
+            : m.provider__toolsHelp({ name })}
+      </p>
+      {/* One button that changes its label. It is never disabled, which would drop focus from it. */}
+      <Button
+        size="sm"
+        variant={connected ? 'ghost' : 'default'}
+        aria-disabled={change.isPending}
+        onClick={() => {
+          if (!change.isPending) change.mutate(connected ? { disconnect: id } : { connect: id })
+        }}
+      >
+        {connected ? m.provider__toolsDisconnect() : m.provider__toolsConnect({ name })}
+      </Button>
+    </section>
+  )
+}
+
 const mailKey = ['mail-settings']
 
 /** Which mailbox email checks read. Until one is named, no email is checked. */
@@ -297,6 +338,7 @@ function SetupSteps({
         <AssistantCard key={assistant.id} assistant={assistant} setup={setup} change={change} />
       ))}
       {about && usesThread(about) && <MainThread assistant={about} change={change} />}
+      {about?.installed && <MainThreadTools assistant={about} change={change} />}
     </>
   )
 }

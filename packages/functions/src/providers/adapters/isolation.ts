@@ -1,3 +1,5 @@
+import { ourServer } from './codex-servers.js'
+
 /**
  * Thread options for a turn that may read untrusted text. The host must confirm
  * `isolatedDynamicTools`, or no turn may start: without it the person's own MCP
@@ -12,7 +14,7 @@ export function isolatedThread(cwd: string, instructions: string) {
     developerInstructions: instructions,
     config: {
       'features.apps': false,
-      mcp_servers: {},
+      mcp_servers: { [ourServer]: { command: '/usr/bin/false', enabled: false } },
       'features.shell_tool': false,
       'features.multi_agent': false,
       web_search: 'disabled',

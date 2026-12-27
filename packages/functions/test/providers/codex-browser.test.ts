@@ -14,8 +14,19 @@ const original = process.env.JOB_APPLIER_CODEX_BIN
 const threadId = '11111111-2222-4333-8444-555555555555'
 type Ask = { method: string; params: Record<string, unknown> }
 
-/** Stands in for the program: it asks the app each question in turn, then answers the task. */
-function browserStandIn(t: TestContext, asks: Ask[], answer = '{"ok":true}') {
+type Server = { command?: string; enabled?: boolean }
+type Mac = { servers?: Record<string, Server>; merges?: boolean }
+/**
+ * Stands in for the program: it asks the app each question in turn, then answers the task. The
+ * person's MCP `servers` are in its settings, and a thread's settings are merged into them as the
+ * real one does, unless `merges` is false.
+ */
+function browserStandIn(
+  t: TestContext,
+  asks: Ask[],
+  answer = '{"ok":true}',
+  { servers = {}, merges = true }: Mac = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'job-applier-browser-'))
   const log = join(root, 'log')
   writeFileSync(
@@ -24,6 +35,7 @@ function browserStandIn(t: TestContext, asks: Ask[], answer = '{"ok":true}') {
 const fs=require('node:fs')
 if(process.argv[2]==='archive')process.exit(0)
 const asks=${JSON.stringify(asks)}
+let servers=${JSON.stringify(servers)}
 const thread={id:'${threadId}'},turn={id:'turn',status:'completed'}
 const emit=m=>console.log(JSON.stringify(m))
 const next=()=>{
@@ -35,9 +47,17 @@ const next=()=>{
 }
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
  fs.appendFileSync(${JSON.stringify(log)},line+'\\n')
- const {id,method}=JSON.parse(line)
+ const {id,method,params}=JSON.parse(line)
  if(id==='ask')return next()
  if(!id)return
+ if(method==='config/read')return emit({id,result:{config:{mcp_servers:servers}}})
+ if(method.startsWith('thread/')&&params.config&&${merges})
+  for(const [name,given] of Object.entries(params.config.mcp_servers))servers[name]={...servers[name],...given}
+ if(method==='mcpServerStatus/list'){
+  const data=Object.entries(servers).filter(([name])=>name===params.serverName).map(([name,{enabled}])=>
+   ({name,runtimeStatus:enabled===false?'disabled':'connected',tools:enabled===false?{}:{call_app_tool:{}}}))
+  return emit({id,result:{data}})
+ }
  emit({id,result:{thread,turn}})
  if(method==='turn/start')next()
 })
@@ -159,6 +179,31 @@ void test('a job’s thread is resumed, and its first turn already has the form�
   )
 })
 
+void test('a browser turn, new or resumed, runs without the app’s tools or it does not run', async (t) => {
+  const { provider } = await setup(t)
+  const servers = { 'job-applier': { command: 'x' }, notes: { command: 'x' }, cua_repl: {} }
+  const thread = { title: 'Synthetic', opened: async () => {}, verify: async () => {} }
+  for (const id of [undefined, threadId]) {
+    const sent = browserStandIn(t, [], undefined, { servers })
+    const task = request({ thread: { ...thread, id } })
+    await provider.start(task)
+    assert.deepEqual(await provider.check(task.taskId), { state: 'ready' })
+    const { params } = sent().find(({ method }) => /^thread\/(start|resume)$/.test(method))
+    assert.deepEqual(params.config.mcp_servers, {
+      'job-applier': { command: '/usr/bin/false', enabled: false },
+      notes: { enabled: false },
+    })
+  }
+  // A program that does not honour the setting says so, and the model is never asked.
+  const sent = browserStandIn(t, [], undefined, { servers, merges: false })
+  const task = request()
+  await provider.start(task)
+  const state = await provider.check(task.taskId)
+  assert.ok(state.state === 'failed')
+  assert.deepEqual([state.error.code, state.error.effects], ['unavailable', 'none'])
+  assert.ok(!sent().some(({ method }) => method === 'turn/start'))
+})
+
 void test('a worker’s own reason, and one that a step gives, are answers', async (t) => {
   const { provider } = await setup(t)
   const task = request()
@@ -235,6 +280,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  const {id,method,params}=JSON.parse(line)
  if(!id)return
  if(method==='turn/start')process.exit(1)
+ if(method==='mcpServerStatus/list'&&params.serverName!=='codex_apps')return emit({id,result:{data:[]}})
  if(method==='mcpServerStatus/list')return emit({id,result:{data:[{name:params.serverName,tools:{'synthetic.read':{}}}]}})
  if(method==='mcpServer/tool/call')return emit({id,result:params.tool==='synthetic.read'?{structuredContent:params.arguments}:{isError:true}})
  emit({id,result:{thread:{id:'thread'}}})

@@ -46,7 +46,31 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
   if (method === 'initialize') return emit({ id, result: { userAgent: 'codex/1.2.3' } })
   if (method === 'account/read') return emit({ id, result: { account: plan.account === undefined ? { type: 'chatgpt' } : plan.account, requiresOpenaiAuth: true } })
   if (method === 'account/rateLimits/read') return emit({ id, result: { rateLimits: { primary: { usedPercent: 100, resetsAt: plan.resetsAt } } } })
-  emit({ id, result: { thread, turn: { id: 'turn' }, isolatedDynamicTools: true } })
+  // Installs as the real one does: a copy in its cache, and one entry each in its settings.
+  if (/^(plugin|marketplace)\//.test(method)) {
+    fs.appendFileSync(here('installs.log'), method + '\n')
+    const home = process.env.CODEX_HOME
+    const file = path.join(home, 'config.toml')
+    const copy = path.join(home, 'plugins/cache/job-applier/job-applier')
+    const table = method.startsWith('plugin') ? '\n[plugins."job-applier@job-applier"]\n' : '\n[marketplaces.job-applier]\n'
+    const settings = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    const at = settings.indexOf(table)
+    if (/(add|install)$/.test(method) ? method === 'marketplace/add' && at >= 0 && !settings.includes(params.source) : at < 0)
+      return emit({ id, error: { message: 'refused' } })
+    const next = at < 0 ? -1 : settings.indexOf('\n[', at + 2)
+    const rest = at < 0 ? settings : settings.slice(0, at) + (next < 0 ? '' : settings.slice(next))
+    fs.rmSync(method.startsWith('plugin') ? copy : here('none'), { recursive: true, force: true })
+    if (method === 'plugin/install') {
+      const root = path.join(path.dirname(params.marketplacePath), '../..')
+      const [plugin] = JSON.parse(fs.readFileSync(params.marketplacePath, 'utf8')).plugins
+      const from = path.join(root, plugin.source.path)
+      const { version } = JSON.parse(fs.readFileSync(path.join(from, 'plugin.json'), 'utf8'))
+      fs.cpSync(from, path.join(copy, version), { recursive: true })
+    }
+    fs.writeFileSync(file, rest + (method === 'plugin/install' ? table + 'enabled = true\n'
+      : method === 'marketplace/add' ? table + 'source_type = "local"\nsource = ' + JSON.stringify(params.source) + '\n' : ''))
+  }
+  emit({ id, result: { thread, turn: { id: 'turn' }, isolatedDynamicTools: true, data: [] } })
   if (method !== 'turn/start') return
   fs.appendFileSync(here('prompts.log'), JSON.stringify(params.input[0].text) + '\n')
   if (plan.hang) return
@@ -62,6 +86,7 @@ const names = [
   'FRONTEND_URL',
   'JOB_APPLIER_CODEX_BIN',
   'JOB_APPLIER_CLAUDE_APP',
+  'CODEX_HOME',
 ]
 
 export type Installed = { chatGpt?: boolean; claude?: boolean }
@@ -86,6 +111,7 @@ export function mac(t: TestContext, installed: Installed) {
   // Both are named, so a test never sees the assistants of the Mac it runs on.
   process.env.JOB_APPLIER_CODEX_BIN = chatGpt
   process.env.JOB_APPLIER_CLAUDE_APP = claude
+  process.env.CODEX_HOME = join(root, 'assistant')
   t.after(() => {
     for (const [name, value] of before)
       if (value === undefined) delete process.env[name]
@@ -102,6 +128,7 @@ export function mac(t: TestContext, installed: Installed) {
     existsSync(join(root, name)) ? readFileSync(join(root, name), 'utf8').trim().split('\n') : []
   const settings = join(root, 'local/settings.json')
   install(installed)
+  mkdirSync(join(root, 'assistant'))
   const plan = (value: Plan) => writeFileSync(join(root, 'plan.json'), JSON.stringify(value))
   plan({})
   return {
@@ -110,6 +137,10 @@ export function mac(t: TestContext, installed: Installed) {
     install,
     /** Every program started, by its path. */
     started: () => lines('started.log'),
+    /** The assistant's own settings, in the temporary folder. */
+    config: join(root, 'assistant/config.toml'),
+    /** What was asked of its plugin installer. */
+    installs: () => lines('installs.log'),
     prompts: () => lines('prompts.log').map((line) => JSON.parse(line) as string),
     settings: () => (existsSync(settings) ? readFileSync(settings, 'utf8') : null),
     writeSettings(text: string) {

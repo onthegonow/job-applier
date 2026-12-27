@@ -4,6 +4,8 @@ import { pikkuSessionlessFunc } from '#pikku/function'
 import { getMCPToolsMeta } from '#pikku/mcp'
 import { getSchema } from '@pikku/core/schema'
 import { JobId } from '../applications/application-cli.schemas.js'
+import { FeedView } from '../../job-applier/inbox.schemas.js'
+import { checkFeed } from '../../job-applier/lead-feed.js'
 import { ActionItem, WorkItem } from '../../job-applier/action-items.schemas.js'
 import { TrackerActivity, TrackerRow } from '../../job-applier/tracker.schemas.js'
 
@@ -31,6 +33,15 @@ export const OperatorCall = z.object({
   input: z.record(z.string(), z.unknown()).optional(),
 })
 export const OperatorAnswer = z.object({ result: z.unknown() })
+
+/** The thread as the assistant itself reports it, never as the model writes it. */
+const MainThread = z.string().max(100).optional()
+export const PollInput = z.object({ thread: MainThread })
+export const AcknowledgeInput = z.object({
+  thread: MainThread,
+  sequence: z.number().int().positive(),
+})
+export const Acknowledged = z.object({ acknowledged: z.number(), more: z.boolean() })
 
 export const readOpportunity = pikkuSessionlessFunc({
   mcp: true,
@@ -132,4 +143,25 @@ export const callOperatorTool = pikkuSessionlessFunc({
       throw new NotFoundError('No such tool.')
     return { result: await tools[name as keyof typeof tools]() }
   },
+})
+
+export const pollMainThread = pikkuSessionlessFunc({
+  description:
+    'Give the chosen main thread its next updates. It starts, sends and settles nothing.',
+  auth: false,
+  input: PollInput,
+  output: FeedView,
+  func: async (_services, { thread }, { rpc }) =>
+    FeedView.parse(await checkFeed({ thread }, (input) => rpc.invoke('readAgentUpdates', input))),
+})
+
+export const acknowledgeMainThread = pikkuSessionlessFunc({
+  description: 'Record that the chosen main thread handled the last updates it was given.',
+  auth: false,
+  input: AcknowledgeInput,
+  output: Acknowledged,
+  func: async (_services, { thread, sequence: ack }, { rpc }) =>
+    Acknowledged.parse(
+      await checkFeed({ thread, ack }, (input) => rpc.invoke('readAgentUpdates', input)),
+    ),
 })

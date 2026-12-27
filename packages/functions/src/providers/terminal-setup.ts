@@ -69,13 +69,19 @@ function fix(app: View, code: z.infer<typeof AssistantProblem>): string {
   }
 }
 
-/** What the assistant lacked in its last task of that kind. Writing works without it. */
-const lacks = ({ name, missing }: View) => [
+const connect = 'Connect tools'
+/** What the assistant is without. Writing works all the same. */
+const lacks = ({ name, missing, tools }: View) => [
   ...(missing.browser
     ? [`${name} could not use the browser in its last browser task. Connect its browser extension.`]
     : []),
   ...(missing.mail
     ? [`${name} could not read mail in its last mail task. Connect Gmail in the ${name} app.`]
+    : []),
+  ...(tools === 'not_connected' || tools === 'needs_ok'
+    ? [
+        `${name} does not have this copy's plugin, which gives the main thread Job Applier's tools. Ask your user whether to install it in ${name}, and on a yes repeat this with the answer “${connect}”.`,
+      ]
     : []),
 ]
 
@@ -153,7 +159,12 @@ export async function setUpFromTerminal(
     const named = setup.assistants.find(
       ({ id, name }) => answer === id || answer === name.toLowerCase(),
     )
-    if (named) setup = await deps.post({ choose: named.id })
+    const lacking = setup.assistants.find(
+      ({ installed, tools }) => installed && tools && tools !== 'connected',
+    )
+    if (lacking && answer === connect.toLowerCase())
+      setup = await deps.post({ connect: lacking.id })
+    else if (named) setup = await deps.post({ choose: named.id })
     else if (app && answer === check.toLowerCase()) setup = await deps.post({ check: app.id })
     else if (app && setup.next === 'thread' && /^(yes|no)$/.test(answer)) {
       if (answer === 'no') setup = await deps.post({ withoutThread: app.id })

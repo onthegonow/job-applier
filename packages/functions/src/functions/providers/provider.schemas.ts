@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { Blocker, ErrorCode } from '../../providers/contract.js'
+import { Blocker, Connection, ErrorCode } from '../../providers/contract.js'
 
 export const ProviderKey = z.object({ provider: z.string().max(50) })
 export const NoProviderInput = z.object({})
@@ -25,6 +25,8 @@ export const AssistantView = z.object({
   missing: z.object({ browser: z.boolean(), mail: z.boolean() }),
   wokenBy: z.enum(['heartbeat', 'plugin']),
   threadVariable: z.string(),
+  /** Whether its main thread has the app's tools. Null where a plugin brings them. */
+  tools: Connection.nullable(),
   thread: z.enum(['chosen', 'declined', 'open']),
 })
 
@@ -47,6 +49,10 @@ export const SetupInput = z.object({
   check: z.string().max(50).optional(),
   /** Do without a main thread for this assistant. */
   withoutThread: z.string().max(50).optional(),
+  /** The person agreed to give this assistant's main thread the app's tools. */
+  connect: z.string().max(50).optional(),
+  /** Takes them away again. */
+  disconnect: z.string().max(50).optional(),
 })
 
 export const AssistantLook = z.object({ problem: Blocker.nullable() })

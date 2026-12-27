@@ -31,7 +31,7 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
  if(!id)return
  if(method==='thread/resume'&&archived)return emit({id,error:{message:'session '+thread.id+' is archived.'}})
  if(method==='thread/unarchive')archived=false
- emit({id,result:{thread,turn}})
+ emit({id,result:{thread,turn,data:[]}})
  if(method==='turn/start'){
  emit({method:'item/completed',params:{threadId:thread.id,turnId:turn.id,item:{type:'agentMessage',text:'{"ok":true}'}}})
  emit({method:'turn/completed',params:{threadId:thread.id,turn}})

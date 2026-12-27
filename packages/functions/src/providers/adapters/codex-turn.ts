@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { idleWarningMs } from '../../job-applier/fill-progress.js'
 import { archiveCodexThread, openCodex } from '../../job-applier/storage.js'
 import { failureOf, resetTime, type Failure } from './app-server-errors.js'
+import { serversOff, withoutOurTools } from './codex-servers.js'
 import { isolatedThread, reportsToolUse, signedOut } from './isolation.js'
 
 /** The message is a safe reason. The other fields come from structured app-server fields. */
@@ -36,7 +37,9 @@ export type Session = {
 
 /** What only a browser turn has. */
 export type BrowserHalf = {
-  options: Record<string, unknown>
+  options: Record<string, unknown> & { config: Record<string, unknown> }
+  /** The person's MCP servers this work needs. Every other one is off for the turn. */
+  servers: readonly string[]
   tools: readonly { name: string; description: string; inputSchema: object }[]
   call: (name: string, input: unknown) => Promise<unknown>
   /** Throws when the work is no longer wanted. Without it no browser access is granted. */
@@ -160,7 +163,15 @@ export async function runTurn(input: Session): Promise<unknown> {
     // A signed-out host still starts threads, so ask before doing any work.
     const account = await request('account/read', { refreshToken: false }).catch(() => undefined)
     if (signedOut(account)) throw new ActionError('connection', { code: 'signed_out' })
-    const options = isolated ? isolatedThread(input.root, isolated.instructions) : browser?.options
+    const options = isolated
+      ? isolatedThread(input.root, isolated.instructions)
+      : browser && {
+          ...browser.options,
+          config: {
+            ...browser.options.config,
+            mcp_servers: await serversOff(request, browser.servers),
+          },
+        }
     const result = input.threadId
       ? await request('thread/resume', { ...options, threadId: input.threadId, excludeTurns: true })
       : await request('thread/start', {
@@ -173,6 +184,9 @@ export async function runTurn(input: Session): Promise<unknown> {
     if (input.threadId && input.threadId !== threadId) throw new ActionError('connection')
     ownedThread = isolated ? undefined : threadId
     if (isolated && result.isolatedDynamicTools !== true) throw new ActionError('unavailable')
+    // Asked for each turn: what a page says must never reach the app's own tools.
+    if (!isolated && !(await withoutOurTools(request, threadId)))
+      throw new ActionError('unavailable')
     turnThread = threadId
     await input.ready(threadId)
     input.asked?.()

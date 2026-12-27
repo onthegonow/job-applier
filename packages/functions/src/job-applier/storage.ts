@@ -15,6 +15,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -346,6 +347,32 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
   })
 }
 
+/**
+ * This app's own program, and the files it carries for an assistant: beside it in a packaged copy,
+ * or at the paths in `files` in a source checkout. No files in a copy that was built without them.
+ */
+export function assistantTools(files: Record<string, string>, checkout: URL) {
+  const program = process.execPath
+  const read = (path: (name: string) => string) => {
+    const names = Object.keys(files)
+    return names.every((name) => existsSync(path(name)))
+      ? Object.fromEntries(names.map((name) => [name, readFileSync(path(name), 'utf8')]))
+      : null
+  }
+  const beside = (folder: string) =>
+    read((name) => join(dirname(program), folder, 'assistant-plugin', name))
+  return {
+    program,
+    files:
+      beside('../Resources') ??
+      beside('.') ??
+      read((name) => join(fileURLToPath(checkout), files[name])),
+  }
+}
+
+/** What a folder holds. One that is not there holds nothing. */
+export const listFolder = (path: string) => (existsSync(path) ? readdirSync(path) : [])
+
 /** Runs the PDF script with `osascript`, which ships with macOS. */
 export function runMacPdf(input: string, program = '/usr/bin/osascript') {
   const { HOME, TMPDIR, USER, LANG } = process.env
@@ -371,16 +398,19 @@ export function runMacPdf(input: string, program = '/usr/bin/osascript') {
 }
 
 // Only the desktop app's own program. A missing one fails to start and is reported as absent.
-function codexCommand(root: string) {
+function codexCommand(root: string, home?: string) {
   refuseInPreview()
   const { override, paths } = chatGptApp
   const binary = process.env[override] || (programOf(chatGptApp) ?? paths[0])
   const { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } = process.env
-  return { binary, options: { cwd: root, env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } } }
+  return {
+    binary,
+    options: { cwd: root, env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME: home ?? CODEX_HOME } },
+  }
 }
 
-export function openCodex(root: string) {
-  const { binary, options } = codexCommand(root)
+export function openCodex(root: string, home?: string) {
+  const { binary, options } = codexCommand(root, home)
   return spawn(binary, ['app-server', '--listen', 'stdio://'], {
     ...options,
     stdio: ['pipe', 'pipe', 'pipe'],

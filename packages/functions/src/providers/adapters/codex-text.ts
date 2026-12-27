@@ -20,6 +20,7 @@ import { taskQueue } from '../task-queue.js'
 import { chatGptApp } from './apps.js'
 import { browserTurn } from './codex-browser.js'
 import { withConnectors } from './codex-connectors.js'
+import { codexTools } from './codex-tools.js'
 
 const { id } = chatGptApp
 
@@ -192,9 +193,11 @@ async function status(signal: AbortSignal): Promise<ProviderStatus> {
 type Deps = {
   kysely: Kysely<DB>
   turn?: typeof codexTurn
+  /** The settings folder. Left out, it is the person's own. */
+  home?: string
 }
 
-export function codexProvider({ kysely, turn = codexTurn }: Deps): Provider {
+export function codexProvider({ kysely, turn = codexTurn, home }: Deps): Provider {
   const queue = taskQueue(kysely)
   const stored = storedTask(queue, id, messages)
   return {
@@ -202,6 +205,7 @@ export function codexProvider({ kysely, turn = codexTurn }: Deps): Provider {
     status,
     blocker: async () => (isInstalled(chatGptApp) ? null : 'not_installed'),
     connectors: withConnectors,
+    appTools: codexTools(home),
     ...stored,
 
     /** Runs the whole turn, so the first check finds the task finished. */
