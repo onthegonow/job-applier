@@ -94,22 +94,24 @@ The release candidate says **Job Applier RC** in its window title and **RC** bes
 
 ### Cut a release candidate
 
-GitHub builds it from `main`, and this Mac signs it. It needs the certificate and the notary sign-in, not the updater key:
+One command builds the newest `main`, signs it and puts it in Applications. It needs the certificate and the notary sign-in, not the updater key:
 
 ```bash
-gh workflow run build-mac.yml --ref main -f rc=true
-gh run list --workflow build-mac.yml --limit 1   # the run's number
-gh run watch 123456789
-bun run release:mac 123456789 --rc
+bun run rc:refresh
 ```
 
-The last command prints the path of a notarized DMG in `.deploy/mac`. Nothing goes to the update server. Open the DMG and drag **Job Applier RC** to Applications, over the one before. The version in `package.json` need not change; the file name ends in the commit.
+Run it from a checkout that is on the newest `origin/main`; it refuses any other commit. GitHub compiles the app, so expect to wait. Then the command signs and notarizes it, quits Job Applier RC, replaces it, opens it again in the background and waits until it answers. It never touches Job Applier itself, and nothing goes to the update server. If the installed copy already comes from that commit, it says so and stops. The commit is in the app, in `Contents/Resources/build-commit`.
 
-Without `--rc` that command refuses such a run, so a release candidate cannot become a release by mistake. The one switch is `JOB_APPLIER_CHANNEL=rc`, which the workflow sets. It adds `tauri.rc.conf.json` to the build. To build here instead, use `JOB_APPLIER_CHANNEL=rc bun run package:dmg`, then `JOB_APPLIER_CHANNEL=rc bun run notarize:mac`.
+- `--empty` also removes the release candidate's data, so it starts as for a new person. If the installed copy is already current, it only does that.
+- `--no-install` stops at the notarized DMG in `.deploy/mac`. The file name ends in the commit.
+
+If signing fails, there is no need to build again. The error gives the command that repeats it, `bun run release:mac <run> --rc`. Open the DMG it makes and drag **Job Applier RC** to Applications.
+
+Without `--rc`, `release:mac` refuses such a run, so a release candidate cannot become a release by mistake. The one switch is `JOB_APPLIER_CHANNEL=rc`, which the workflow sets. It adds `tauri.rc.conf.json` to the build. To build here instead, use `JOB_APPLIER_CHANNEL=rc bun run package:dmg`, then `JOB_APPLIER_CHANNEL=rc bun run notarize:mac`.
 
 ### Empty the release candidate's data
 
-Quit Job Applier RC first. This touches only its own folder:
+`bun run rc:refresh --empty` does this. By hand, quit Job Applier RC first. This touches only its own folder:
 
 ```bash
 rm -r "$HOME/Library/Application Support/Job Applier RC/Data"

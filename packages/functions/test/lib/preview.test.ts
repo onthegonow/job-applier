@@ -273,6 +273,7 @@ const known = {
   'scripts/release/bucket.ts': 'release commands, run by hand',
   'scripts/release/build.ts': 'release commands, run by hand',
   'scripts/release-mac.ts': 'release commands, run by hand',
+  'scripts/rc-refresh.ts': 'release commands, run by hand',
   'scripts/release-promote.ts': 'release commands, run by hand',
   'scripts/update-e2e/build.ts': 'test only',
   'scripts/update-trial.ts': 'test only',

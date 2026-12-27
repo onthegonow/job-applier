@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { previewMarker } from '../../packages/functions/src/lib/preview.ts'
-import type { ChannelName } from './channel.ts'
+import { channels, type ChannelName } from './channel.ts'
 
 /** Written by `.github/workflows/build-mac.yml` beside the app it built. */
 export type Manifest = {
@@ -37,6 +37,12 @@ export function run(program: string, args: string[], env?: Record<string, string
 
 export const sha256 = (file: string) =>
   createHash('sha256').update(readFileSync(file)).digest('hex')
+
+/** Inside a release candidate: the file that names the commit it was built from. */
+export const commitFile = 'Contents/Resources/build-commit'
+/** Where a finished release candidate is kept, from the root of the checkout. */
+export const candidateImage = (version: string, commit: string) =>
+  `.deploy/mac/${channels.rc.file}-${version}-${commit.slice(0, 7)}.dmg`
 
 /** Throws unless the folder holds the app that this run built from its commit. */
 export function checkBuild(found: Run, folder: string, channel: ChannelName = 'release') {

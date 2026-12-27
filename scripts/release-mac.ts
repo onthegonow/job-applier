@@ -7,13 +7,29 @@
 // a lost or stolen updater key: copies people have now cannot install such a release.
 // `--rc` signs and notarizes a release candidate and leaves its disk image in .deploy/mac. It never
 // speaks to the update server and needs no updater key.
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { leaks } from './check-mac-privacy.mjs'
 import { chooseBucket } from './release/bucket.ts'
 import { channels } from './release/channel.ts'
-import { checkBuild, run, sha256, sourceOf, type Run } from './release/build.ts'
+import {
+  candidateImage,
+  checkBuild,
+  commitFile,
+  run,
+  sha256,
+  sourceOf,
+  type Run,
+} from './release/build.ts'
 import { checkNext, commitInUse, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
 import { sign, signApp } from './sign-mac.mjs'
@@ -102,6 +118,8 @@ try {
   const app = join(unpacked, channel.name + '.app')
   const personal = leaks(app)
   if (personal.length) throw new Error(`Personal details in the app:\n${personal.join('\n')}`)
+  // Under the signature, so `rc:refresh` can tell which commit is installed.
+  if (candidate) writeFileSync(join(app, commitFile), manifest.commit + '\n')
   await signApp(app, { adHoc, entitlements: join(root, 'release/server.entitlements') })
 
   say('Waiting for Apple. This can take a few minutes')
@@ -152,9 +170,8 @@ try {
     )
     say(`${version} is out: installed copies update to it by themselves.`)
   } else {
-    const folder = join(root, '.deploy/mac')
-    const kept = join(folder, `${channel.file}-${version}-${manifest.commit.slice(0, 7)}.dmg`)
-    mkdirSync(folder, { recursive: true })
+    const kept = join(root, candidateImage(version, manifest.commit))
+    mkdirSync(dirname(kept), { recursive: true })
     copyFileSync(image, kept)
     say(`The release candidate is ready. Nothing was uploaded.\n${kept}`)
   }
