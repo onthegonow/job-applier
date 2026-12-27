@@ -13,6 +13,7 @@
 //   --head <ref>   with --list: judge that commit instead of the working folder
 //   --strict       fail when the change needs the full suite, which only GitHub runs
 //   --all          run the whole unit suite (for CI, never locally)
+//   --budget <f>   only judge the test times that Bun wrote to this file (for CI, see test-budget.ts)
 import { spawnSync } from 'node:child_process'
 import {
   closeSync,
@@ -27,6 +28,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { withinBudget } from './test-budget.ts'
 
 /** The files of a checkout, by path from its root. `before` is a file as it was at the base. */
 export type Repo = {
@@ -638,4 +640,9 @@ function main(argv: string[]) {
   return failed || (short && flags.has('--strict')) ? 1 : 0
 }
 
-if (import.meta.main) process.exit(main(process.argv.slice(2)))
+if (import.meta.main) {
+  const args = process.argv.slice(2)
+  if (args[0] === '--budget')
+    process.exit(withinBudget(JSON.parse(readFileSync(args[1], 'utf8')).files) ? 0 : 1)
+  process.exit(main(args))
+}
