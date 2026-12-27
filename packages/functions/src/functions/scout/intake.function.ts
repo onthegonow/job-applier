@@ -28,7 +28,8 @@ const headers = {
 
 export const createScoutIntake = pikkuSessionlessFunc({
   auth: false,
-  description: 'Creates a five minute capture link for importing expanded LinkedIn postings.',
+  description:
+    'Creates a five minute capture link for importing expanded job postings from any site.',
   input: newScoutIntakeInput,
   output: newScoutIntakeOutput,
   func: async () => newIntake('local-operator'),

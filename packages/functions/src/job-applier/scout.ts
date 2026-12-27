@@ -17,7 +17,6 @@ import {
   capturedPostingSchema,
   postingReviewSchema,
   reviewMapSchema,
-  linkedInJobUrl,
   jobIdPattern,
   type CapturedPosting,
   type PostingReview,
@@ -78,17 +77,26 @@ header{border-bottom:2px solid #198882;padding-bottom:1em}
 article{overflow-wrap:anywhere}hr{border:0;border-bottom:1px solid #dae3e5}
 @media print{body,main{background:white;padding:0}}`
 
+/**
+ * The ID of the posting at an address. A LinkedIn posting keeps LinkedIn's own number. Any other
+ * gets a number made from its address, so it is the same every time and the address leads back
+ * to the original. It has 15 digits, which a spreadsheet keeps exactly.
+ */
+export function jobIdFor(url: string): string {
+  const address = new URL(url)
+  const own =
+    /(^|\.)linkedin\.com$/i.test(address.hostname) &&
+    /^\/jobs\/view\/(\d+)\/?$/.exec(address.pathname)
+  if (own) return own[1]!
+  address.hash = ''
+  const number = BigInt('0x' + digest(address.href).slice(0, 15)) % 10n ** 14n
+  return '9' + number.toString().padStart(14, '0')
+}
+
 export function postingId(input: unknown): string {
   const item = capturedPostingSchema.parse(input)
   if (!item.header.includes(item.title)) throw new Error('Check selected job and URL.')
-  if (
-    !item.body.startsWith('About the job') ||
-    /… more\s*$/.test(item.body) ||
-    !item.html.includes('About the job')
-  ) {
-    throw new Error('Expand the full job description before archiving.')
-  }
-  return linkedInJobUrl.exec(item.url)![1]!
+  return jobIdFor(item.url)
 }
 
 function postingHeader(item: CapturedPosting) {
@@ -175,7 +183,7 @@ function archiveHtml(
   const original = Buffer.from(item.html).toString('base64')
   return page(
     `${company} — ${item.title}`,
-    `<header><small>LinkedIn Jobs &nbsp; / &nbsp; ${id}</small>
+    `<header><small>${escape(new URL(item.url).hostname)} &nbsp; / &nbsp; ${id}</small>
 <h1>${escape(item.title)}</h1><h2>${escape(company)}</h2>
 <p>${details.map(escape).join('<br>')}</p><small>Saved ${escape(saved)}
 &ensp; <a href="${escape(item.url)}" rel="noreferrer">Original posting</a></small></header>
@@ -209,7 +217,7 @@ function validateBatch(input: unknown) {
   const byId = new Map<string, CapturedPosting>()
   for (const item of items) {
     const id = postingId(item)
-    if (byId.has(id)) throw new Error('Duplicate LinkedIn job ID in capture batch.')
+    if (byId.has(id)) throw new Error('The same posting is in this capture batch twice.')
     byId.set(id, item)
   }
   return byId

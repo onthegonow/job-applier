@@ -8,6 +8,7 @@ import {
   archiveIntake,
   archiveOpportunity,
   getIntake,
+  jobIdFor,
   listScoutJobs,
   newIntake,
   rankOpportunity,
@@ -79,11 +80,28 @@ void test('sanitizes the archive and keeps a byte-exact inert copy', () => {
   assert.equal(readFileSync(path, 'utf8'), html)
 })
 
+void test('saves a posting from any site under an ID made from its address', () => {
+  const url = 'https://jobs.example.com/openings/product-lead?gh_jid=77'
+  const text = 'Lead the product team. '.repeat(20)
+  const item = { ...sample(), url, body: text, html: '<section><p>' + text + '</p></section>' }
+  const [job] = refreshOpportunities([item], {}, paths)
+  assert.match(job!.id, /^9\d{14}$/)
+  assert.equal(job!.id, jobIdFor(url + '#apply'))
+  assert.notEqual(job!.id, jobIdFor('https://jobs.example.com/openings/product-lead?gh_jid=78'))
+  assert.equal(job!.url, url)
+  const html = readFileSync(join(paths.opportunities, job!.versions[0]!.path), 'utf8')
+  assert.ok(html.includes('jobs.example.com &nbsp; / &nbsp; ' + job!.id))
+  // LinkedIn's own number stays the ID, however the address is written.
+  assert.equal(jobIdFor('https://linkedin.com/jobs/view/42/?trk=x'), '42')
+  assert.throws(() =>
+    refreshOpportunities([{ ...item, url: 'http://jobs.example.com/a' }], {}, paths),
+  )
+})
+
 void test('refuses incomplete captures and mismatched review evidence before writing', () => {
   for (const bad of [
     { ...sample(), body: 'About the job' },
     { ...sample(), html: '<h2>About the job</h2>' },
-    { ...sample(), url: 'https://example.org/123' },
     { ...sample(), body: sample().body + '… more' },
   ])
     assert.throws(() => refreshOpportunities([bad], {}, paths))

@@ -1,11 +1,11 @@
 import { CompanySources } from './company.schemas.js'
 import { z } from 'zod'
 
-export const linkedInJobUrl = /^https:\/\/www\.linkedin\.com\/jobs\/view\/([0-9]+)\/?$/
 export const jobIdPattern = /^[0-9]+$/
 
 export const capturedPostingSchema = z.object({
-  url: z.string().regex(linkedInJobUrl),
+  /** Where the posting is, on any site. */
+  url: z.url({ protocol: /^https$/ }).max(2_000),
   title: z.string().trim().min(1).max(400),
   header: z.string().min(1).max(1_200),
   html: z.string().min(1).max(512_000),
