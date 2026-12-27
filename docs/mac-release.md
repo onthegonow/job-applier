@@ -172,6 +172,15 @@ Every answer to the main thread from the release candidate says so, and `read_ma
 
 Both apps must be built with the same plugin version, because each refuses any other. After a change to the plugin, cut a new release candidate.
 
+### After a change to the plugin's version
+
+A Claude chat on this Mac can load the plugin from two places, and both have to match the apps:
+
+1. The local copy, which the app installs. Open dev's setup screen and connect Claude and ChatGPT again.
+2. The copy saved to the owner's claude.ai account (My Uploads). New Claude desktop chats load this one. Save the staged folder `~/Library/Application Support/Job Applier/Data/local/assistant-plugin/claude/job-applier` to the account again, from a Claude chat. The Claude app then takes 10 to 25 minutes to pick it up. Until it has, a new chat loads the old version and both apps refuse it.
+
+Then refresh the release candidate, and start new chats: a chat keeps the plugin it started with.
+
 ## Release through the update server
 
 GitHub compiles the app without signing it. This Mac signs it, because the keys are here. Versions only move forward: a bad release is fixed by the next one.
