@@ -12,7 +12,7 @@ import { textProviders } from './adapters/index.js'
 import { assistantApps, type AssistantApp } from './adapters/apps.js'
 import { Blocker } from './contract.js'
 import { isInstalled } from './detect.js'
-import { mainThreadOf } from './main-thread.js'
+import { mainThreadOf, onOldPlugin } from './main-thread.js'
 import { activeAssistant, chooseAssistant, readSettings } from './settings.js'
 import { shareAccess } from './task-access.js'
 import { taskQueue } from './task-queue.js'
@@ -143,7 +143,11 @@ export async function readSetup(services: Services): Promise<Setup> {
     assistants,
     chosen,
     mainThread: binding
-      ? mainThreadOf(binding, await taskQueue(services.kysely).threadSeen())
+      ? mainThreadOf(
+          binding,
+          await taskQueue(services.kysely).threadSeen(),
+          await onOldPlugin(services.kysely, binding),
+        )
       : null,
     active: activeAssistant()?.id ?? null,
     unreadable: settings === null,

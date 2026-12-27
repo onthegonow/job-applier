@@ -20,6 +20,7 @@ import { backgroundRules } from '../../job-applier/browser-steps.js'
 import { claudeApp } from './apps.js'
 import { claudePlugin } from './claude-plugin.js'
 import { pluginTools } from './plugin-tools.js'
+import { onOldPlugin } from '../main-thread.js'
 
 const { id } = claudeApp
 
@@ -30,6 +31,8 @@ const problems: Partial<Record<z.infer<typeof Blocker>, string>> = {
   no_plugin:
     'Claude does not have the Job Applier plugin. Connect Claude in Settings, then open a new thread.',
   no_thread: 'Choose the main Claude thread for Job Applier.',
+  old_plugin:
+    'The main Claude thread runs an older Job Applier plugin. Update the plugin, then start a new chat and make it the main thread.',
   not_listening:
     'The main Claude thread is busy or not listening. Send it a message to start it again.',
 }
@@ -128,7 +131,9 @@ export function claudeDesktopProvider({
     // A preview copy refuses the plugin's calls.
     if (previewCopy()) return 'preview'
     if (appTools.state() === 'not_connected') return 'no_plugin'
-    if ((await readBinding(kysely))?.assistant !== id) return 'no_thread'
+    const main = await readBinding(kysely)
+    if (main?.assistant !== id) return 'no_thread'
+    if (await onOldPlugin(kysely, main)) return 'old_plugin'
     const thread = await queue.threadSeen()
     const silent = thread === null || Date.now() - thread > listeningMs
     // A thread that was woken stops waiting until its workers are done.

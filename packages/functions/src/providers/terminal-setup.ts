@@ -54,6 +54,8 @@ function fix(app: View, code: z.infer<typeof AssistantProblem>): string {
       return `${name} works for Job Applier only with its plugin. Should Job Applier install it there?`
     case 'no_thread':
       return `Choose a main thread in the ${name} app first.`
+    case 'old_plugin':
+      return `The main ${name} thread runs an older Job Applier plugin. Update the plugin in ${name}, then start a new chat there and make it the main thread.`
     case 'not_listening':
       return `The main ${name} thread is busy or not listening. Send it any message, then check again.`
     case 'quota':

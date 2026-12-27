@@ -84,6 +84,20 @@ void test('each file that is added is noticed', () => {
   })
 })
 
+void test('a job that the catalog file lacks is answered as missing, not as a failure', async (t) => {
+  const { access, close } = await assistantServer()
+  t.after(close)
+  const headers = { Origin: new URL(access.url).origin, 'Content-Type': 'application/json' }
+  for (const [path, init] of [
+    ['/editor/getJobArchive', { method: 'POST', body: '{"id":"43"}' }],
+    ['/job-applier/requirements/43', {}],
+  ] as const) {
+    const answer = await fetch(access.url + path, { ...init, headers })
+    assert.equal(answer.status, 410, path)
+    assert.match(((await answer.json()) as { message: string }).message, /details are missing/)
+  }
+})
+
 void test('a first posting is saved before any setup, and its review uses the saved search', () => {
   const paths = jobApplierPaths(join(home, 'First Posting'))
   const text = 'Work on software. '.repeat(25)

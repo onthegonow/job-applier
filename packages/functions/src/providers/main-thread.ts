@@ -25,19 +25,35 @@ export async function whatWaits(kysely: Kysely<DB>, main: Binding, repeat = fals
 }
 
 /**
+ * Whether the last thing heard from the main thread was a call refused for its old plugin. Choosing
+ * a thread again, or any call that is let through, ends it.
+ */
+export async function onOldPlugin(kysely: Kysely<DB>, { assistant, boundMs, polledMs }: Binding) {
+  const queue = taskQueue(kysely)
+  const refused = await queue.oldSeen(assistant)
+  if (!refused) return false
+  return refused > Math.max(boundMs ?? 0, polledMs ?? 0, (await queue.threadSeen()) ?? 0)
+}
+
+/**
  * The main thread as people see it. `listened` is when the plugin's waiter last called in, which is
- * how a thread without a schedule shows that it is there.
+ * how a thread without a schedule shows that it is there. `old` is what `onOldPlugin` says.
  */
 export function mainThreadOf(
   binding: Binding,
   listened: number | null = null,
+  old = false,
 ): z.infer<typeof MainThreadView> {
   const { id, name, wokenBy } = assistantApps.find(({ id }) => id === binding.assistant)!
   const boundAt = binding.boundMs
   const about = { assistant: id, name, wokenBy, wake: binding.wake!, boundAt }
   if (wokenBy === 'heartbeat')
-    return { ...about, lastCheck: binding.polledMs, state: checkState(binding) }
+    return {
+      ...about,
+      lastCheck: binding.polledMs,
+      state: old ? 'old_plugin' : checkState(binding),
+    }
   // A call from before this thread was chosen came from another one.
   const lastCheck = listened && listened >= (boundAt ?? 0) ? listened : null
-  return { ...about, lastCheck, state: lastCheck ? 'checking' : 'waiting' }
+  return { ...about, lastCheck, state: old ? 'old_plugin' : lastCheck ? 'checking' : 'waiting' }
 }

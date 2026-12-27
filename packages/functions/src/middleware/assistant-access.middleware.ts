@@ -1,21 +1,38 @@
+import { z } from 'zod'
 import { addError, PikkuError, UnauthorizedError } from '#pikku/error'
 import { pikkuMiddleware } from '#pikku/middleware'
 import { pluginHeader, pluginVersion, updateStep } from '../providers/adapters/plugin-files.js'
 import { allowsAssistant } from '../providers/task-access.js'
+import { taskQueue } from '../providers/task-queue.js'
+import { readBinding } from '../job-applier/lead-feed.js'
 
 /** Its own status, so the plugin can pass on these words and no other refusal's. */
 export class OldPluginError extends PikkuError {}
 addError(OldPluginError, { status: 426, message: 'Update the Job Applier plugin.' })
 
+/** Where the plugins of both assistants, old ones too, say which thread calls. */
+const Calling = z.object({
+  session: z.string().optional(),
+  thread: z.string().optional(),
+  caller: z.object({ thread: z.string().optional() }).optional(),
+})
+
 export const assistantOnly = pikkuMiddleware({
   name: 'assistantOnly',
   description:
     "Requires this installation's assistant token and the plugin version this copy installs. Refuses everything in a preview copy.",
-  func: async (_services, { http }, next) => {
+  func: async ({ kysely }, { http }, next) => {
     if (!allowsAssistant(http?.request?.header('authorization')))
       throw new UnauthorizedError('Use the Job Applier plugin.')
     const sent = http?.request?.header(pluginHeader)
-    if (sent !== pluginVersion) throw new OldPluginError(updateStep(sent))
+    if (sent !== pluginVersion) {
+      // Kept for the main thread only, so that Settings can say why nothing is heard from it.
+      const { data } = Calling.safeParse(await http?.request?.data().catch(() => null))
+      const thread = data?.session ?? data?.thread ?? data?.caller?.thread
+      const main = thread ? await readBinding(kysely) : null
+      if (main && main.thread === thread) await taskQueue(kysely).refusedOld(main.assistant)
+      throw new OldPluginError(updateStep(sent))
+    }
     await next()
   },
 })

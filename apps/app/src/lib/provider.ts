@@ -49,6 +49,8 @@ export function assistantProblem({
       return m.provider__fixPlugin({ name })
     case 'no_thread':
       return m.provider__fixThread({ name })
+    case 'old_plugin':
+      return m.provider__fixOldPlugin({ name })
     case 'not_listening':
       return m.provider__fixListening({ name })
     case 'quota':

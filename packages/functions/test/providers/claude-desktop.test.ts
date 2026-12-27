@@ -7,6 +7,8 @@ import { z } from 'zod'
 import { claudeDesktopProvider } from '../../src/providers/adapters/claude-desktop.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
 import { pluginVersion } from '../../src/providers/adapters/plugin-files.js'
+import { readBinding } from '../../src/job-applier/lead-feed.js'
+import { onOldPlugin } from '../../src/providers/main-thread.js'
 import { accessFile } from '../../src/providers/task-access.js'
 import {
   assistantServer,
@@ -234,6 +236,39 @@ void test('the routes refuse a caller without the token and any preview copy', a
   assert.equal(await call(access.token), 401)
   const result = await complete(claudeDesktopProvider({ kysely: db }), request())
   assert.equal(!result.ok && result.error.code, 'unavailable')
+})
+
+void test('a main thread on an old plugin is named as such until it is heard again', async (t) => {
+  const { access, db, provider, queue } = await setup(t)
+  const thread = '00000000-0000-4000-8000-000000000001'
+  const refuse = async (path: string, body: unknown) => {
+    const headers = {
+      Origin: new URL(access.url).origin,
+      'Content-Type': 'application/json',
+      Authorization: 'Bearer ' + access.token,
+      'X-Job-Applier-Plugin': '0.4.0',
+    }
+    const init = { method: 'POST', headers, body: JSON.stringify(body) }
+    assert.equal((await fetch(`${access.url}/assistant/${path}`, init)).status, 426)
+  }
+  const old = async () => onOldPlugin(db, (await readBinding(db))!)
+  const calls = [
+    ['claude', 'tasks/wait', { session: thread }],
+    ['codex', 'updates/poll', { thread }],
+  ] as const
+  for (const [assistant, path, body] of calls) {
+    await bindTo(db, assistant, { thread })
+    // Another chat on an old plugin says nothing about the main one.
+    await refuse(path, { session: 'other', thread: 'other' })
+    assert.equal(await old(), false)
+    await refuse(path, body)
+    assert.equal(await old(), true)
+    if (assistant === 'claude') assert.equal(await provider.blocker!(), 'old_plugin')
+    await sleep(2)
+    if (assistant === 'claude') await queue.listening()
+    else await bindTo(db, assistant, { thread, polledMs: Date.now() })
+    assert.equal(await old(), false)
+  }
 })
 
 void test('an old plugin is told how to update by every tool of both assistants', async (t) => {

@@ -177,6 +177,8 @@ const threadProblem = ({ state, name }: NonNullable<Setup['mainThread']>) => {
       return m.provider__threadStale({ name })
     case 'no_heartbeat':
       return m.provider__threadNoSchedule()
+    case 'old_plugin':
+      return m.provider__fixOldPlugin({ name })
     case 'checking':
       return null
   }
@@ -389,7 +391,11 @@ function MailSetting() {
 
 /** The thread matters once the assistant works, or when it is what keeps it from working. */
 const usesThread = ({ state, problem, thread }: Assistant) =>
-  state === 'ready' || problem === 'no_thread' || problem === 'not_listening' || thread === 'chosen'
+  state === 'ready' ||
+  problem === 'no_thread' ||
+  problem === 'old_plugin' ||
+  problem === 'not_listening' ||
+  thread === 'chosen'
 
 function SetupSteps({
   setup,
@@ -426,7 +432,9 @@ function SetupSteps({
         <AssistantCard key={assistant.id} assistant={assistant} setup={setup} change={change} />
       ))}
       {installed
-        .filter((each) => each === about || each.problem === 'no_plugin')
+        .filter(
+          (each) => each === about || ['no_plugin', 'old_plugin'].includes(each.problem ?? ''),
+        )
         .map((each) => (
           <MainThreadTools key={each.id} assistant={each} change={change} />
         ))}

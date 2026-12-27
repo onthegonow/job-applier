@@ -7,6 +7,8 @@ import { AppUpdates } from './AppUpdates'
 import { BugReport } from './BugReport'
 import { AssistantBanner } from './AssistantNotice'
 import { Logo } from './Logo'
+import { useArchive } from './editor/Requirements'
+import { postingMissing } from '@/lib/preview'
 import { ProviderSetup } from './ProviderSetup'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
@@ -28,6 +30,11 @@ export function AppShell() {
   const interviews = path === '/app/interviews'
   const workflow = !home && !interviews && path !== '/app/workflows' && path !== '/app/rules'
   const current = job?.downloaded ? job : undefined
+  // These pages are all about the posting, so without it none of them can show anything.
+  // One that was read stays open, with any edits in it.
+  const documents = ['/app/resume', '/app/letters', '/app/forms'].includes(path)
+  const submitted = !!current && isSubmitted(current)
+  const posting = useArchive(documents && current && !submitted ? current.id : '')
   return (
     <PendingEdits>
       <CompanyProvider>
@@ -142,10 +149,15 @@ export function AppShell() {
               <Button asChild variant="link">
                 <Link to="/app">{m.nav__tracker()}</Link>
               </Button>
-            ) : current &&
-              isSubmitted(current) &&
-              ['/app/resume', '/app/letters', '/app/forms'].includes(path) ? (
+            ) : current && submitted && documents ? (
               <SubmittedView job={current} path={path} />
+            ) : !posting.data && postingMissing(posting.error) ? (
+              <section role="alert" className="mx-auto my-6 max-w-2xl space-y-3 text-sm">
+                <p>{m.job__postingMissing()}</p>
+                <Button size="sm" variant="outline" onClick={() => void posting.refetch()}>
+                  {m.job__retry()}
+                </Button>
+              </section>
             ) : (
               <DocumentBusy.Provider value={setDocumentBusy}>
                 <Outlet />

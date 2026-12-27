@@ -11,7 +11,7 @@ import {
   type Binding,
 } from '../../job-applier/lead-feed.js'
 import { assistantById } from '../../providers/detect.js'
-import { mainThreadOf } from '../../providers/main-thread.js'
+import { mainThreadOf, onOldPlugin } from '../../providers/main-thread.js'
 import { readSettings } from '../../providers/settings.js'
 import { taskQueue } from '../../providers/task-queue.js'
 import { MainThreadView } from './provider.schemas.js'
@@ -91,8 +91,10 @@ export const readMainThread = pikkuSessionlessFunc({
       return { mainThread: null, isThisThread: false, next: declined ? leaveIt : askThem }
     }
     const seen = await taskQueue(kysely).threadSeen()
-    const mainThread = mainThreadOf(binding, seen)
     const isThisThread = caller.thread === binding.thread
+    // This call was let through, so the calling thread has the right plugin.
+    const old = !isThisThread && (await onOldPlugin(kysely, binding))
+    const mainThread = mainThreadOf(binding, seen, old)
     const repair = isThisThread && ['no_heartbeat', 'stale'].includes(mainThread.state)
     return {
       mainThread,

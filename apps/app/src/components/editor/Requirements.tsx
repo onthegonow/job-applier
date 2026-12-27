@@ -1,4 +1,4 @@
-import { problem } from '@/lib/preview'
+import { postingMissing, problem } from '@/lib/preview'
 import { ReviewLinks } from './ResumeChanges'
 import { useCodexStatus } from './CodexStatus'
 import { workProblem } from '@/lib/provider'
@@ -40,12 +40,15 @@ export type Finding = Requirement & {
   citations?: Evidence
   refs: { quote: string; start: number; end: number }[]
 }
-export function useRequirements(jobId: string) {
-  const archive = useQuery({
+export const useArchive = (jobId: string) =>
+  useQuery({
     queryKey: ['archive', jobId],
     enabled: !!jobId,
+    retry: (failures, error) => !postingMissing(error) && failures < 3,
     queryFn: () => desktop.post('/editor/getJobArchive', { id: jobId }),
   })
+export function useRequirements(jobId: string) {
+  const archive = useArchive(jobId)
   const sheet = useQuery({
     queryKey: ['requirements', jobId],
     enabled: !!jobId,

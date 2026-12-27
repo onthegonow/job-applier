@@ -41,7 +41,7 @@ export const MainThreadView = z.object({
   boundAt: z.number().nullable(),
   /** When it last asked for updates, or last listened for work. */
   lastCheck: z.number().nullable(),
-  state: z.enum(['checking', 'waiting', 'stale', 'no_heartbeat']),
+  state: z.enum(['checking', 'waiting', 'stale', 'no_heartbeat', 'old_plugin']),
 })
 
 export const SetupView = z.object({

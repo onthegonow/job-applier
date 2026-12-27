@@ -36,6 +36,7 @@ export const Blocker = z.enum([
   'signed_out',
   'no_plugin',
   'no_thread',
+  'old_plugin',
   'not_listening',
 ])
 

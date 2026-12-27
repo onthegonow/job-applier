@@ -173,6 +173,24 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
   ) =>
     update(taskId, claimHash, { ...noText, state: 'failed', errorCode, errorMessage, toolMissing })
 
+  /** Records that this caller called in just now. */
+  async function saw(caller: string) {
+    const seenMs = now()
+    await db
+      .insertInto('jobApplierAssistantSeen')
+      .values({ caller, seenMs })
+      .onConflict((c) => c.column('caller').doUpdateSet({ seenMs }))
+      .execute()
+  }
+  async function lastSeen(caller: string) {
+    const row = await db
+      .selectFrom('jobApplierAssistantSeen')
+      .select('seenMs')
+      .where('caller', '=', caller)
+      .executeTakeFirst()
+    return row?.seenMs ?? null
+  }
+
   /** Ends work that may have changed something outside before its claim was lost. */
   const lose = (taskId: string, claimHash: string, toolMissing = 0) =>
     update(taskId, claimHash, {
@@ -642,23 +660,12 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     },
 
     /** The main thread asked for work just now, so it listens. */
-    async listening() {
-      const seenMs = now()
-      await db
-        .insertInto('jobApplierAssistantSeen')
-        .values({ caller: 'thread', seenMs })
-        .onConflict((c) => c.column('caller').doUpdateSet({ seenMs }))
-        .execute()
-    },
+    listening: () => saw('thread'),
+    threadSeen: () => lastSeen('thread'),
 
-    async threadSeen() {
-      const row = await db
-        .selectFrom('jobApplierAssistantSeen')
-        .select('seenMs')
-        .where('caller', '=', 'thread')
-        .executeTakeFirst()
-      return row?.seenMs ?? null
-    },
+    /** The main thread of this assistant was refused just now, because its plugin is too old. */
+    refusedOld: (assistant: string) => saw('old-plugin:' + assistant),
+    oldSeen: (assistant: string) => lastSeen('old-plugin:' + assistant),
 
     /** True while a worker has one of this provider's tasks. */
     async working(provider: string) {
