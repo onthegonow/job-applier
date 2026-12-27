@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
-import { fetch as route } from '@pikku/core/http'
+import { fetch as route } from '#pikku/http'
 import { rpcService } from '@pikku/core/rpc'
 import { runScheduledTask } from '#pikku/scheduler'
 import { InMemoryQueueService } from '@pikku/core/services/in-memory-queue'
