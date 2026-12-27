@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import type { SingletonServices } from '#pikku/function'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
 import type { QuestionTableRow } from '../functions/forms/forms.schemas.js'
+import { fixWords } from '../providers/fix-words.js'
 import type { SetupView } from '../functions/providers/provider.schemas.js'
 import { repliesForPerson } from '../interviews/interview-reply.js'
 import { interviewReplyApproval } from '../interviews/interview-reply.schemas.js'
@@ -358,7 +359,12 @@ export function listItems(s: Sources): Draft[] {
     // or without a known end.
     const waits = next === 'fix' && assistant?.problem === 'quota'
     if (kind && !waits)
-      out.push(item(kind, null, about ?? '', (next === 'fix' && assistant?.problem) || '', all))
+      out.push(
+        item(kind, null, about ?? '', (next === 'fix' && assistant?.problem) || '', {
+          ...all,
+          reason: (next === 'fix' && assistant && fixWords(assistant)) || undefined,
+        }),
+      )
     if (assistant?.missing.browser) out.push(item('browserTools', null, assistant.id, '', all))
     if (assistant?.missing.mail && s.inbox)
       out.push(item('mailTools', null, assistant.id, '', { focus: 'assistant' }))

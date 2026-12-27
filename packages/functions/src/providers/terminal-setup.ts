@@ -1,3 +1,4 @@
+import { fixWords } from './fix-words.js'
 import type { z } from 'zod'
 import type {
   AssistantProblem,
@@ -55,7 +56,7 @@ function fix(app: View, code: z.infer<typeof AssistantProblem>): string {
     case 'no_thread':
       return `Choose a main thread in the ${name} app first.`
     case 'old_plugin':
-      return `The main ${name} thread runs an older Job Applier plugin. Update the plugin in ${name}, then start a new chat there and make it the main thread.`
+      return fixWords({ name, problem: code, resumeAt })!
     case 'not_listening':
       return `The main ${name} thread is busy or not listening. Send it any message, then check again.`
     case 'quota':

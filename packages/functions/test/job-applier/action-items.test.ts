@@ -51,6 +51,7 @@ const field = {
 } as const
 const assistant = {
   id: 'claude',
+  name: 'Claude',
   problem: 'signed_out',
   resumeAt: null,
   missing: { browser: true, mail: true },
@@ -211,6 +212,12 @@ void test('each source opens an item with a stable key and a link to the item it
   // A finished page waits for the person to click Next. A submitted job (4) no longer does.
   assert.deepEqual(link('nextPage'), ['/app/forms', '5', null, null])
   assert.equal(items.get('answers')!.count, 1)
+  // The main thread reads what is wrong and what to do, in the words Settings has for it.
+  assert.match(items.get('assistantFix')!.reason!, /^Claude is signed out\. Open the app, sign in/)
+  const old = { ...assistant, name: 'ChatGPT', problem: 'old_plugin' as const }
+  const setup = { next: 'fix' as const, about: old.id, assistants: [old] }
+  const { reason } = byKind({ ...everything(), setup }).get('assistantFix')!
+  assert.match(reason!, /ChatGPT thread runs an older .* Update the plugin .* start a new chat/)
   assert.ok(!JSON.stringify([...items.values()]).includes('PRIVATE'))
 
   // The same saved state gives the same keys. A new revision is a new item.

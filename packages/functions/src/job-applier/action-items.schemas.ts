@@ -65,6 +65,8 @@ export const ActionItem = z.object({
   /** The message key for the sentence. The button's key adds `_open`. */
   message: z.templateLiteral(['action__', ActionKind]),
   count: z.number().int().optional(),
+  /** For an assistant that needs fixing: what is wrong and what to do, in Settings’ own words. */
+  reason: z.string().optional(),
   /** Epoch milliseconds. */
   firstSeen: z.number().int(),
 })

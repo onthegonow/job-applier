@@ -31,38 +31,8 @@ export function useAutomationRefusal() {
 export const localTime = (time: number) => new Date(time).toLocaleString()
 
 /** What stands in the way of an assistant, and what to do about it. */
-export function assistantProblem({
-  name,
-  problem,
-  resumeAt,
-}: Pick<Assistant, 'name' | 'problem' | 'resumeAt'>) {
-  switch (problem) {
-    case 'not_installed':
-      return m.provider__fixInstall({ name })
-    case 'cannot_open':
-      return m.provider__fixOpen({ name })
-    case 'signed_out':
-      return m.provider__fixSignIn({ name })
-    case 'preview':
-      return m.provider__fixPreview({ name })
-    case 'no_plugin':
-      return m.provider__fixPlugin({ name })
-    case 'no_thread':
-      return m.provider__fixThread({ name })
-    case 'old_plugin':
-      return m.provider__fixOldPlugin({ name })
-    case 'not_listening':
-      return m.provider__fixListening({ name })
-    case 'quota':
-      return resumeAt
-        ? m.provider__fixQuotaUntil({ name, when: localTime(resumeAt) })
-        : m.provider__fixQuota({ name })
-    case 'timeout':
-      return m.provider__fixTimeout({ name })
-    default:
-      return m.provider__fixAnswer({ name })
-  }
-}
+export const assistantProblem = ({ name, fix, resumeAt }: Assistant) =>
+  fix && m[fix]({ name, when: localTime(resumeAt ?? 0) })
 
 /** Why writing or a review stopped, when the assistant is the reason. */
 export function workProblem(

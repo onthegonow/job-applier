@@ -12,12 +12,30 @@ export const AssistantProblem = z.enum([
   'check_failed',
 ])
 
+/** The message keys that say how to fix an assistant. */
+export const AssistantFix = z.enum([
+  'provider__fixInstall',
+  'provider__fixOpen',
+  'provider__fixSignIn',
+  'provider__fixPreview',
+  'provider__fixPlugin',
+  'provider__fixThread',
+  'provider__fixOldPlugin',
+  'provider__fixListening',
+  'provider__fixQuota',
+  'provider__fixQuotaUntil',
+  'provider__fixTimeout',
+  'provider__fixAnswer',
+])
+
 export const AssistantView = z.object({
   id: z.string(),
   name: z.string(),
   installed: z.boolean(),
   state: z.enum(['ready', 'checking', 'unchecked', 'problem']),
   problem: AssistantProblem.nullable(),
+  /** What to tell the person about the problem. */
+  fix: AssistantFix.nullable(),
   /** Epoch milliseconds, when a usage limit's reset time is known. */
   resumeAt: z.number().nullable(),
   download: z.string(),

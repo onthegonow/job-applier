@@ -5,7 +5,7 @@ import { addHTTPMiddleware, pikkuMiddleware } from '#pikku/middleware'
 export class MissingPostingError extends PikkuError {}
 addError(MissingPostingError, {
   status: 410,
-  message: 'This job’s posting details are missing. Ask your assistant to fetch the posting again.',
+  message: 'This job’s posting details are missing. Ask your assistant to save the posting again.',
 })
 
 /** What `loadJob` throws when the tracker has a job and the catalog file does not. */

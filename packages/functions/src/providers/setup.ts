@@ -12,6 +12,7 @@ import { textProviders } from './adapters/index.js'
 import { assistantApps, type AssistantApp } from './adapters/apps.js'
 import { Blocker } from './contract.js'
 import { isInstalled } from './detect.js'
+import { fixOf } from './fix-words.js'
 import { mainThreadOf, onOldPlugin } from './main-thread.js'
 import { activeAssistant, chooseAssistant, readSettings } from './settings.js'
 import { shareAccess } from './task-access.js'
@@ -88,6 +89,8 @@ async function look(
 ): Promise<View> {
   const installed = isInstalled(app)
   const { id, name, download, wokenBy, threadVariable } = app
+  // An assistant that is not installed is never asked anything.
+  const trouble = installed ? await readiness(services, app) : problem('not_installed')
   return {
     id,
     name,
@@ -96,8 +99,8 @@ async function look(
     wokenBy,
     threadVariable,
     installed,
-    // An assistant that is not installed is never asked anything.
-    ...(installed ? await readiness(services, app) : problem('not_installed')),
+    ...trouble,
+    fix: fixOf(trouble),
     tools: installed ? (providerOf(services, id)?.appTools?.state() ?? null) : null,
     thread: binding?.assistant === id ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
   }
