@@ -31,14 +31,22 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 class QuickQueue extends InMemoryQueueService {
   stopped = false
+  names = new Set<string>()
   override async add(...[name, data, options]: Parameters<InMemoryQueueService['add']>) {
     // Work that asked to wait still lets other work go first.
     const quick = { delay: 0, backoff: { type: 'fixed', delay: 0 } as const }
-    setTimeout(
-      () => void (this.stopped || super.add(name, data, { ...options, ...quick })),
-      options?.delay ? 10 : 1,
-    )
+    this.names.add(name)
+    const hand = () => void (this.stopped || super.add(name, data, { ...options, ...quick }))
+    if (options?.delay) setTimeout(hand, 10)
+    else setImmediate(hand)
     return 'queued'
+  }
+  /** Jobs handed out and not ended: still at work, or about to be tried (again). */
+  async unfinished() {
+    const all = await Promise.all([...this.names].map((name) => this.inspect(name)))
+    const sum = (count: (queue: (typeof all)[number]['counts']) => number) =>
+      all.reduce((total, { counts }) => total + count(counts), 0)
+    return { working: sum((c) => c.active), next: sum((c) => c.waiting + c.delayed) }
   }
 }
 type Pause = NonNullable<Parameters<typeof parseDurationString>[0]>
@@ -49,6 +57,7 @@ const launchChecks = ['recoverCompanyResearch', 'recoverLetterPdfs']
 
 class QuickScheduler extends InMemorySchedulerService {
   launch = new Map<string, Promise<unknown>>()
+  launching = 0
   /** Pauses this long, in milliseconds, last until `hurry`, for a test about a waiting run. */
   held?: number
   waiting: (() => Promise<unknown>)[] = []
@@ -60,7 +69,9 @@ class QuickScheduler extends InMemorySchedulerService {
       const services = getSingletonServices()
       const rpc = rpcService.getContextRPCService(services as never, {})
       const failed = (error: unknown) => services.logger.error(String(error))
-      this.launch.set(rest[0], rpc.rpcWithWire(rest[0], rest[1], {}).catch(failed))
+      this.launching++
+      const ended = () => void this.launching--
+      this.launch.set(rest[0], rpc.rpcWithWire(rest[0], rest[1], {}).catch(failed).finally(ended))
       return 'launch'
     }
     if (milliseconds(delay) !== this.held) return super.scheduleRPC(1, ...rest)
@@ -100,7 +111,7 @@ export async function localApp(
   mkdirSync(join(root, 'local'))
   if (synthetic) {
     syntheticFiles(root)
-    await quietDatabase(file, root)
+    await quietDatabase(file)
   } else await migratedFile(file)
   const binary = join(root, 'stand-in-assistant')
   if (assistant)
@@ -167,8 +178,14 @@ export async function localApp(
     for (const { taskId } of await dying.schedulerService.getAllTasks())
       await dying.schedulerService.unschedule(taskId)
     await dying.kysely.destroy()
-    // Jobs already handed out fail here, on the closed database.
-    await pause(10)
+    // Jobs already handed out fail here, on the closed database, with every retry they have left.
+    // One that hangs never ends, so what is still at work is given 10 ms.
+    const { queueService, schedulerService } = dying
+    for (const end = performance.now() + 10; ;) {
+      await pause(0)
+      const { working, next } = await queueService.unfinished()
+      if (!next && (!(working || schedulerService.launching) || performance.now() > end)) break
+    }
   }
   /** The lines a stand-in has written to a file in the data folder. */
   const log = (name: string) => {

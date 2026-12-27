@@ -201,14 +201,18 @@ export async function syntheticDatabase(file: string, root: string, folder = mig
   return db
 }
 
-/** The same people, jobs and Sheet rows, with none of the unfinished work. */
-export async function quietDatabase(file: string, root: string) {
-  const db = await syntheticDatabase(file, root)
-  db.exec(`delete from job_applier_codex_runs; delete from workflow_step; delete from workflow_runs;
-    delete from job_applier_submissions; delete from job_applier_inbox;
-    delete from job_applier_catalog_sync; update job_applier_companies set research_due=null`)
-  db.close()
-}
+/** The same people, jobs and Sheet rows, with none of the unfinished work. Nothing left in it names
+ * its folder or the time, so it is built once and then only copied. */
+export const quietDatabase = (file: string) =>
+  keptDatabase(file, [readFileSync(import.meta.filename)], async (first) => {
+    const db = await syntheticDatabase(first, dirname(first))
+    db.exec(`delete from job_applier_codex_runs; delete from workflow_step; delete from workflow_runs;
+      delete from job_applier_submissions; delete from job_applier_inbox;
+      delete from job_applier_catalog_sync; update job_applier_companies set research_due=null`)
+    // Only the main file is kept, so nothing may stay behind in the log beside it.
+    db.exec('pragma wal_checkpoint(truncate)')
+    db.close()
+  })
 
 export function rowCounts(db: Pick<SyncSqliteDatabase, 'prepare'>) {
   const tables = db

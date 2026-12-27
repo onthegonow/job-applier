@@ -17,7 +17,7 @@ export async function liveApp(t: TestContext, assistant: string) {
   const file = join(root, 'data/pikku.db')
   const binary = join(root, 'stand-in-assistant')
   syntheticFiles(root)
-  await quietDatabase(file, root)
+  await quietDatabase(file)
   writeFileSync(binary, '#!' + process.execPath + ' --no-env-file\n' + assistant, { mode: 0o700 })
   const db = openDatabase(file)
   // The server writes to the same file.
