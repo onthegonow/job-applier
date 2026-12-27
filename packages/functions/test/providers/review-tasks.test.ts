@@ -66,29 +66,25 @@ void test('findings that quote nothing real are repaired once, then refused', as
   assert.deepEqual([(await state()).state, (await state()).reason], ['blocked', 'invalid_output'])
 })
 
-const later = Math.floor(Date.now() / 1000) + 3600
-for (const [reason, info] of [
-  ['signed_out', 'unauthorized'],
-  ['quota', 'usageLimitExceeded'],
-])
-  void test(`${reason} leaves the review blocked with its reason, and it can be asked again`, async (t) => {
-    const { plan, request, settled, state, now, started } = await reviewing(t, {
-      chatGpt: true,
-      claude: true,
-    })
-    chooseAssistant('codex')
-    plan({ error: { message: 'x', codexErrorInfo: info }, resetsAt: later })
-    await request()
-    await settled()
-    const view = await state()
-    assert.deepEqual([view.state, view.reason, view.assistant], ['blocked', reason, 'ChatGPT'])
-    assert.equal(view.resumeAt, reason === 'quota' ? later * 1000 : undefined)
-    assert.ok(started().every((line) => line.includes('codex')))
-    plan({ answer })
-    await request()
-    await settled()
-    assert.equal(now().pending, false)
+// A usage limit is waited out instead: document-tasks.test.ts covers that wait.
+void test('signed_out leaves the review blocked with its reason, and it can be asked again', async (t) => {
+  const { plan, request, settled, state, now, started } = await reviewing(t, {
+    chatGpt: true,
+    claude: true,
   })
+  chooseAssistant('codex')
+  plan({ error: { message: 'x', codexErrorInfo: 'unauthorized' } })
+  await request()
+  await settled()
+  const view = await state()
+  assert.deepEqual([view.state, view.reason, view.assistant], ['blocked', 'signed_out', 'ChatGPT'])
+  assert.equal(view.resumeAt, undefined)
+  assert.ok(started().every((line) => line.includes('codex')))
+  plan({ answer })
+  await request()
+  await settled()
+  assert.equal(now().pending, false)
+})
 
 void test('a review saved before it was queued is recovered once', async (t) => {
   const { plan, run, start, settled, rows, now, prompts } = await reviewing(t, { chatGpt: true })

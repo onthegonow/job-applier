@@ -37,6 +37,7 @@ async function setup(t: TestContext) {
         return { turn: 'mine', attempt: 1 }
       }
       if (name === 'settleAssistantTurn') state = 'blocked'
+      if (name === 'checkUsageLimit') return { limited: false, wait: '0s', rounds: [] }
       if (name !== 'startAssistantTurn') return { state, done: true }
       steps.turns++
       return steps.run()

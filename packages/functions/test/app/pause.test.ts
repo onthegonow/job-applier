@@ -29,7 +29,8 @@ const every = [
   choose,
   turn,
   'checkAssistantTurn',
-  'saveAssistantTurn',
+  'checkUsageLimit',
+  'settleAssistantTurn',
   'publishCodexOutcome',
 ]
 
