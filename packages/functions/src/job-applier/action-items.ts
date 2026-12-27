@@ -5,6 +5,7 @@ import type { QuestionTableRow } from '../functions/forms/forms.schemas.js'
 import type { SetupView } from '../functions/providers/provider.schemas.js'
 import { repliesForPerson } from '../interviews/interview-reply.js'
 import { interviewReplyApproval } from '../interviews/interview-reply.schemas.js'
+import { jobsWithReading } from '../interviews/prep.js'
 import { readSetup } from '../providers/setup.js'
 import type { ActionItem, ActionList, FeedPart, WorkItem } from './action-items.schemas.js'
 import { requestStatus, stoppedRequests, trackerActivity } from './activity.js'
@@ -49,6 +50,8 @@ export type Sources = {
   gates: { runId: string; step: string; jobId: string | null }[]
   /** Prepared interview replies: one that waits for a yes or no, or a send nobody could confirm. */
   replies: { id: string; jobId: string; runId: string | null; state: 'review' | 'uncertain' }[]
+  /** The opportunities that have an earlier round's questions and requirements saved. */
+  readings: string[]
   setup: Pick<z.infer<typeof SetupView>, 'next' | 'about' | 'assistants'> | null
   inbox: { mailbox: string; failed: boolean } | null
 }
@@ -199,6 +202,14 @@ export function listItems(s: Sources): Draft[] {
         item('letterPdf', job.id, '', '', {
           blocks: 'job',
           route: '/app/letters',
+        }),
+      )
+    // It stays until the status moves on: nothing saved says the person has read the sheet.
+    if (job.status === 'Interview Scheduled' && s.readings.includes(job.id))
+      out.push(
+        item('interviewPrep', job.id, '', '', {
+          route: '/app/interviews',
+          focus: 'prep:' + job.id,
         }),
       )
     if (submitted(job) || job.requests.length) continue
@@ -502,6 +513,7 @@ async function sources(services: Services): Promise<Sources> {
       : [],
     gates: await openGates(runs),
     replies: await repliesForPerson(db, services.workflowService),
+    readings: await jobsWithReading(db),
     setup: await readSetup(services),
     inbox: mailbox ? { mailbox, failed: !!inbox?.lastError } : null,
   }

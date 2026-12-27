@@ -30,10 +30,10 @@ export function AppShell() {
   return (
     <PendingEdits>
       <CompanyProvider>
-        <div className="flex h-dvh flex-col bg-muted/40">
+        <div className="flex h-dvh flex-col bg-muted/40 print:block print:h-auto">
           <PreviewBanner />
           <AssistantBanner />
-          <header className="relative shrink-0 border-b bg-background">
+          <header className="relative shrink-0 border-b bg-background print:hidden">
             <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
               <Logo className="h-5 2xl:hidden" />
               <Logo wordmark className="hidden h-7 2xl:block" />
@@ -130,7 +130,7 @@ export function AppShell() {
           </header>
           <main
             key={workflow ? path + id : path}
-            className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6"
+            className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6 print:overflow-visible"
           >
             {query.isError && workflow ? (
               <Button onClick={() => void query.refetch()}>{m.job__retry()}</Button>

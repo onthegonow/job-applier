@@ -129,6 +129,7 @@ const everything = (): Sources => ({
     { id: 'reply-2', jobId: '2', runId: 'run-3', state: 'review' },
     { id: 'reply-3', jobId: '3', runId: 'run-4', state: 'uncertain' },
   ],
+  readings: [],
   setup: { next: 'fix', about: 'claude', assistants: [assistant] },
   inbox: { mailbox: 'test@example.org', failed: true },
 })
@@ -222,6 +223,29 @@ void test('each source opens an item with a stable key and a link to the item it
     ],
   }
   assert.deepEqual(listItems(settled), [])
+})
+
+void test('a scheduled interview with an earlier round’s reading opens the prep, and only then', () => {
+  const prep = (status: string, readings: string[], rest = {}) =>
+    listItems({
+      ...everything(),
+      jobs: [job('7', { status, ...rest })],
+      readings,
+    }).filter((each) => each.kind === 'interviewPrep')
+  const [open, ...others] = prep('Interview Scheduled', ['7'])
+  assert.deepEqual(others, [])
+  const { key, urgency, route, jobId, focus, message, blocks, unknown } = open
+  assert.deepEqual(
+    [urgency, route, jobId, focus, message, blocks, unknown],
+    ['medium', '/app/interviews', '7', 'prep:7', 'action__interviewPrep', null, false],
+  )
+  assert.equal(prep('Interview Scheduled', ['7'])[0].key, key)
+  // No reading, another opportunity's reading, another status, or off the tracker: nothing.
+  assert.deepEqual(prep('Interview Scheduled', []), [])
+  assert.deepEqual(prep('Interview Scheduled', ['8']), [])
+  assert.deepEqual(prep('Interview Complete', ['7']), [])
+  assert.deepEqual(prep('Interview Requested', ['7']), [])
+  assert.deepEqual(prep('Interview Scheduled', ['7'], { hiddenFromTracker: true }), [])
 })
 
 void test('a run that Pause holds at a gate is not an item, and no input is copied', async () => {

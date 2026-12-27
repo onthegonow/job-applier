@@ -18,6 +18,7 @@ import {
   removeInterview,
   transcriptUpload,
 } from '../../interviews/interview-store.js'
+import { PrepInput, PrepSheet, readPrep } from '../../interviews/prep.js'
 import { listInterviews, readingRun, readInterview } from '../../interviews/interview-view.js'
 import { transcriptOf } from '../../interviews/read-transcript.js'
 import { clearTask } from '../../providers/registry.js'
@@ -39,6 +40,17 @@ export const getInterview = pikkuSessionlessFunc({
   output: InterviewDetail,
   func: async ({ kysely, workflowService }, { interviewId }) =>
     readInterview({ kysely, workflowService }, interviewId),
+})
+
+export const readInterviewPrep = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Read the prep sheet for one opportunity’s next interview, from its earlier rounds: questions to practise, what the company needs, and answers to use again.',
+  auth: false,
+  readonly: true,
+  input: PrepInput,
+  output: PrepSheet,
+  func: async ({ kysely }, { jobId }) => readPrep({ kysely }, jobId),
 })
 
 export const requestTranscriptUpload = pikkuSessionlessFunc({

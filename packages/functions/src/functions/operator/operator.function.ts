@@ -117,6 +117,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
       saveInterviewReplyDraft: () => rpc.invoke('saveInterviewReplyDraft', data),
       decideInterviewReply: () => rpc.invoke('decideInterviewReply', data),
       settleInterviewReplySend: () => rpc.invoke('settleInterviewReplySend', data),
+      readInterviewPrep: () => rpc.invoke('readInterviewPrep', data),
     }
     if (!Object.hasOwn(tools, name) || !Object.hasOwn(getMCPToolsMeta(), name))
       throw new NotFoundError('No such tool.')
