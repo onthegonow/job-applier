@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { NotFoundError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { getMCPToolsMeta } from '#pikku/mcp'
-import manifest from '../../../.pikku/mcp/mcp.gen.json' with { type: 'json' }
+import { getSchema } from '@pikku/core/schema'
 import { JobId } from '../applications/application-cli.schemas.js'
 import { ActionItem, WorkItem } from '../../job-applier/action-items.schemas.js'
 import { TrackerActivity, TrackerRow } from '../../job-applier/tracker.schemas.js'
@@ -63,11 +63,13 @@ export const listOperatorTools = pikkuSessionlessFunc({
   readonly: true,
   input: OperatorToolsInput,
   output: OperatorTools,
+  // Read from what Pikku holds at run time. The generated manifest file is not there on a clean
+  // checkout, so nothing here may import it.
   func: async () => ({
-    tools: manifest.tools.map(({ name, description, parameters }) => ({
+    tools: Object.entries(getMCPToolsMeta()).map(([name, { description, inputSchema }]) => ({
       name,
       description,
-      inputSchema: parameters,
+      inputSchema: (inputSchema && getSchema(inputSchema)) || { type: 'object' },
     })),
   }),
 })
@@ -76,7 +78,7 @@ export const listOperatorTools = pikkuSessionlessFunc({
  * Why the tools are reached here and not at Pikku's own `/mcp` mount: that mount needs a transport
  * package this app does not ship, it would sit outside `localOperator`, and its runner replaces a
  * refusal's own words with the error class's general ones. So a tool is declared natively with
- * `mcp: true`, listed from the manifest codegen writes, and called through `rpc.invoke`, which
+ * `mcp: true`, listed from Pikku's own tool metadata, and called through `rpc.invoke`, which
  * checks the input and refuses exactly as the page's route does. Pikku's build wants each name
  * written out, so a new tool is added here as well: the parity test fails until it is.
  */
