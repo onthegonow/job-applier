@@ -4,22 +4,24 @@ import { JobId } from '../functions/applications/application-cli.schemas.js'
 import type { QuestionTableRow } from '../functions/forms/forms.schemas.js'
 import type { SetupView } from '../functions/providers/provider.schemas.js'
 import { readSetup } from '../providers/setup.js'
-import type { ActionItem } from './action-items.schemas.js'
-import { stoppedRequests } from './activity.js'
+import type { ActionItem, ActionList, FeedPart, WorkItem } from './action-items.schemas.js'
+import { stoppedRequests, trackerActivity } from './activity.js'
 import { Subject } from './assessment.schemas.js'
 import { assessment } from './assessment.js'
 import { listSubmissionQuestionTable } from './forms.js'
-import { settings } from './inbox.js'
+import { status } from './codex-queue.js'
+import { feed, settings } from './inbox.js'
 import { letterPdfStates } from './letter-pdf.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
-import { HELD } from './pause.js'
+import { HELD, pauseState } from './pause.js'
 import { digest, jobApplierPaths } from './storage.js'
 import { readTracker } from './tracker.js'
-import type { TrackerRow } from './tracker.schemas.js'
+import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
 
 type Item = z.infer<typeof ActionItem>
 /** An item before its first-seen time is known. */
 export type Draft = Omit<Item, 'firstSeen'>
+type Work = z.infer<typeof WorkItem>
 type Runs = Pick<NonNullable<SingletonServices['workflowRunService']>, 'listRuns' | 'getRunSteps'>
 type Services = Pick<
   SingletonServices,
@@ -48,7 +50,18 @@ export type Sources = {
   inbox: { mailbox: string; failed: boolean } | null
 }
 
+/** What the Working section is computed from. A request whose status is null could not be read. */
+export type Workload = Pick<Sources, 'jobs' | 'setup'> & {
+  requests: Map<string, Work['request']>
+  activity: z.infer<typeof TrackerActivity>[]
+  /** The mail check's run, from Pikku. */
+  mailCheck: Pick<Work, 'state' | 'step'> | null
+}
+
 const table = 'jobApplierActionTimes'
+const day = 24 * 3600_000
+/** The tray's own place in the news. It moves when the person dismisses updates. */
+const tray = 'activity-tray'
 const page = 100
 const gate = '__workflow_approval:'
 const readyToSubmit = /^ready to submit\s*[-–—]\s*form complete\.?$/i
@@ -287,32 +300,143 @@ export const inOrder = (items: Item[]) =>
  */
 export async function stamp(db: Store, open: Draft[], now = Date.now()): Promise<Item[]> {
   const keys = open.map(({ key }) => key)
-  if (open.length)
-    await db
-      .insertInto(table)
-      .values(
-        open.map(({ key, kind, jobId }) => ({
-          itemKey: key,
-          kind,
-          jobId,
-          firstSeenMs: now,
-        })),
-      )
-      .onConflict((c) => c.column('itemKey').where('actedMs', 'is', null).doNothing())
+  // `now` is when this reader began. Two readers at one moment can hold different lists, so each
+  // changes only what is older than itself: it never closes a row that opened after it began,
+  // and never opens again an item that closed after it began. All in one transaction.
+  const rows = await db.transaction().execute(async (tx) => {
+    const closedSince = keys.length
+      ? await tx
+          .selectFrom(table)
+          .select('itemKey')
+          .where('itemKey', 'in', keys)
+          .where('actedMs', '>', now)
+          .execute()
+      : []
+    const late = new Set(closedSince.map((row) => row.itemKey))
+    const fresh = open.filter(({ key }) => !late.has(key))
+    if (fresh.length)
+      await tx
+        .insertInto(table)
+        .values(
+          fresh.map(({ key, kind, jobId }) => ({
+            itemKey: key,
+            kind,
+            jobId,
+            firstSeenMs: now,
+          })),
+        )
+        .onConflict((c) => c.column('itemKey').where('actedMs', 'is', null).doNothing())
+        .execute()
+    await tx
+      .updateTable(table)
+      .set({ actedMs: now })
+      .where('actedMs', 'is', null)
+      .where('firstSeenMs', '<=', now)
+      .$if(keys.length > 0, (query) => query.where('itemKey', 'not in', keys))
       .execute()
-  await db
-    .updateTable(table)
-    .set({ actedMs: now })
-    .where('actedMs', 'is', null)
-    .$if(keys.length > 0, (query) => query.where('itemKey', 'not in', keys))
-    .execute()
-  const rows = await db
-    .selectFrom(table)
-    .select(['itemKey', 'firstSeenMs'])
-    .where('actedMs', 'is', null)
-    .execute()
+    return tx
+      .selectFrom(table)
+      .select(['itemKey', 'firstSeenMs'])
+      .where('actedMs', 'is', null)
+      .execute()
+  })
   const seen = new Map(rows.map((row) => [row.itemKey, row.firstSeenMs]))
   return inOrder(open.map((each) => ({ ...each, firstSeen: seen.get(each.key) ?? now })))
+}
+
+/** Queued, running and waiting work, from saved state and Pikku's runs. Blocked work is kept. */
+export function workItems(w: Workload): Work[] {
+  const out: Work[] = []
+  const work = (
+    kind: Work['kind'],
+    jobId: string | null,
+    subject: string,
+    state: Work['state'],
+    rest: Partial<Work> = {},
+  ): Work => ({
+    key: [kind, jobId ?? '', subject].join(':'),
+    kind,
+    jobId,
+    state,
+    route: '/app',
+    document: null,
+    step: null,
+    progress: null,
+    until: null,
+    threadId: null,
+    requestId: null,
+    request: null,
+    ...rest,
+  })
+  const jobs = w.jobs.filter((job) => !job.hiddenFromTracker)
+  for (const job of jobs) {
+    for (const { token, kind } of job.requests) {
+      const request = w.requests.get(token) ?? null
+      // A finished request leaves the job on the tracker's next save.
+      if (request?.state === 'done' || request?.state === 'cancelled') continue
+      const fields = request?.progress?.fields ?? []
+      const started = request?.state === 'running' || request?.state === 'blocked'
+      out.push(
+        work(kind, job.id, token, request?.state ?? 'unknown', {
+          route: kind === 'lead' ? '/app/outreach' : '/app/forms',
+          progress:
+            started && fields.length
+              ? {
+                  done: fields.filter((f) => f.state === 'filled' || f.state === 'existing').length,
+                  total: fields.length,
+                }
+              : null,
+          threadId: request?.threadId ?? null,
+          requestId: token,
+          request,
+        }),
+      )
+    }
+    if (job.letterPdf === 'pending')
+      out.push(work('pdf', job.id, '', 'running', { route: '/app/letters' }))
+  }
+  for (const each of w.activity) {
+    if (!jobs.some((job) => job.id === each.jobId)) continue
+    out.push(
+      work(each.kind, each.jobId, each.document ?? '', each.state, {
+        route:
+          each.kind === 'outreach'
+            ? '/app/outreach'
+            : each.document === 'letter'
+              ? '/app/letters'
+              : '/app/resume',
+        document: each.document ?? null,
+        // An outreach step names people. Only Pikku's step names are passed on.
+        step: each.kind === 'generation' ? (each.step ?? null) : null,
+        threadId: each.threadId ?? null,
+        requestId: each.requestId ?? null,
+      }),
+    )
+  }
+  if (w.mailCheck) out.push(work('mailCheck', null, '', w.mailCheck.state, w.mailCheck))
+  // A usage limit with a known end is a wait. Without one it is a Needs-you item.
+  for (const { id, problem, resumeAt } of w.setup?.assistants ?? [])
+    if (id === w.setup?.about && problem === 'quota' && resumeAt !== null)
+      out.push(work('usageLimit', null, id, 'waiting', { until: resumeAt }))
+  return out
+}
+
+/** The mail check's run and the step it is on. Pikku's run is the only record of its progress. */
+async function mailCheckRun(runs: Runs): Promise<Workload['mailCheck']> {
+  for (const state of ['running', 'suspended'] as const) {
+    const [run] = await runs.listRuns({
+      workflowName: 'reviewApplicationInbox',
+      status: state,
+      limit: 1,
+    })
+    if (!run) continue
+    const steps = await runs.getRunSteps(run.id)
+    return {
+      state: state === 'running' ? 'running' : 'waiting',
+      step: steps.find((s) => s.status === 'running')?.stepName ?? steps.at(-1)?.stepName ?? null,
+    }
+  }
+  return null
 }
 
 async function sources(services: Services): Promise<Sources> {
@@ -359,9 +483,48 @@ async function sources(services: Services): Promise<Sources> {
   }
 }
 
-/** The Needs-you list. It is computed on every read; only its times are stored. */
-export async function actionItems(services: Services, now = Date.now()) {
+/**
+ * The tray's one feed. The Needs-you list is computed on every read and only its times are
+ * stored. Working and Done are read beside it; a part that cannot be read is named as unknown.
+ */
+export async function actionItems(
+  services: Services,
+  now = Date.now(),
+): Promise<z.infer<typeof ActionList>> {
+  const { kysely: db, workflowRunService: runs, logger } = services
+  const saved = await sources(services)
+  const unknown: z.infer<typeof FeedPart>[] = []
+  const read = async <T>(part: z.infer<typeof FeedPart>, from: () => Promise<T>, otherwise: T) => {
+    try {
+      return await from()
+    } catch (error) {
+      logger.warn(`The activity feed could not read ${part}.`, error)
+      unknown.push(part)
+      return otherwise
+    }
+  }
+  const jobs = saved.jobs.filter((job) => !job.hiddenFromTracker)
+  const requests: Workload['requests'] = new Map()
+  for (const job of jobs)
+    for (const { token } of job.requests)
+      requests.set(
+        token,
+        await read('requests', () => status(db, { jobId: job.id, requestId: token }), null),
+      )
+  const config = settings()
+  const news = await read('updates', () => feed(db, { session: tray }, config), null)
   return {
-    items: await stamp(services.kysely, listItems(await sources(services)), now),
+    items: await stamp(db, listItems(saved), now),
+    working: workItems({
+      jobs,
+      setup: saved.setup,
+      requests,
+      activity: await read('activity', () => trackerActivity(db, jobs, runs), []),
+      mailCheck: await read('mail', async () => (runs ? mailCheckRun(runs) : null), null),
+    }),
+    done: news?.events.filter((event) => now - event.occurredAt < day) ?? [],
+    mail: { configured: !!config.mailbox, lastCheck: news?.lastCheck ?? 0 },
+    paused: await read('pause', () => pauseState({ kysely: db }), null),
+    unknown: [...new Set(unknown)],
   }
 }

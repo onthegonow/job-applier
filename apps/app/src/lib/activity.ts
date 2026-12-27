@@ -24,16 +24,30 @@ export function browserProgress(run: Status['data']) {
 
 export type ActivityState = 'idle' | 'working' | 'arrived' | 'needs'
 
-/** The tray's one state. Only the Needs-you list and a broken feed ask for the person. */
+/**
+ * The tray's one state. Only the Needs-you list asks for the person. A feed that could not be
+ * read says nothing about work, so it is unknown and never idle.
+ */
 export function activityState(tray: {
   needs: number
   working: number
   updates: number
   problem: boolean
-}): ActivityState {
-  if (tray.problem || tray.needs) return 'needs'
+}): ActivityState | 'unknown' {
+  if (tray.needs) return 'needs'
+  if (tray.problem) return 'unknown'
   if (tray.working) return 'working'
   return tray.updates ? 'arrived' : 'idle'
+}
+
+/** Percent done. None until the work has started and has parts to count. */
+export function percentDone(work: {
+  state: string
+  progress: { done: number; total: number } | null
+}) {
+  const started = work.state === 'running' || work.state === 'blocked'
+  if (!started || !work.progress?.total) return null
+  return Math.floor((100 * work.progress.done) / work.progress.total)
 }
 
 type Target = {

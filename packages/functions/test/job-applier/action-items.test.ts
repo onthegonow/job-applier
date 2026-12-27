@@ -5,7 +5,9 @@ import {
   listItems,
   openGates,
   stamp,
+  workItems,
   type Sources,
+  type Workload,
 } from '../../src/job-applier/action-items.js'
 import { HELD } from '../../src/job-applier/pause.js'
 import { appDatabase, lead } from '../lib/fixtures/synthetic.js'
@@ -158,9 +160,12 @@ void test('each source opens an item with a stable key and a link to the item it
   assert.deepEqual(link('fillInterrupted'), ['/app/forms', '1', 'request:fill-1', null])
   assert.deepEqual(link('reviewBlocked'), ['/app/letters', '2', null, null])
   assert.deepEqual(link('mail'), ['/app', null, 'mail:m1', 'emails'])
+  // A prepared packet waits at Pikku's approval gate, and opens on its own run.
   assert.deepEqual(link('approval'), ['/app/workflows', '2', 'run:run-1', null])
+  assert.equal(items.get('approval')!.blocks, 'job')
+  // A finished page waits for the person to click Next. A submitted job (4) no longer does.
+  assert.deepEqual(link('nextPage'), ['/app/forms', '5', null, null])
   assert.equal(items.get('answers')!.count, 1)
-  assert.equal(items.get('nextPage')!.jobId, '5')
   assert.ok(!JSON.stringify([...items.values()]).includes('PRIVATE'))
 
   // The same saved state gives the same keys. A new revision is a new item.
@@ -270,6 +275,80 @@ void test('first-seen and acted times are kept once, and the list comes back in 
     saved.filter((row) => row.itemKey === mail.key),
     [{ itemKey: mail.key, firstSeenMs: 2000, actedMs: null }],
   )
+  // Two readers at one moment: the one that began earlier holds an older list. It neither
+  // closes what opened after it began, nor opens again what closed after it began.
+  await stamp(db, [mail, draft], 3500)
+  await stamp(db, [mail], 5500)
+  assert.deepEqual(await times(), saved)
   await stamp(db, [], 7000)
   assert.ok((await times()).every((row) => row.actedMs !== null))
+})
+
+void test('working lists each piece of work with its step, and an unread one as unknown', () => {
+  const status = (state: string, fields: string[] = []) =>
+    ({
+      state,
+      threadId: null,
+      reason: null,
+      progress: {
+        activityAt: 1,
+        fields: fields.map((each, i) => ({ number: i + 1, state: each, attempts: 1 })),
+      },
+    }) as NonNullable<ReturnType<Workload['requests']['get']>>
+  const jobs = [
+    job('1', {
+      requests: [
+        request('started', 'fill'),
+        request('waiting', 'fill'),
+        request('unread', 'capture'),
+        request('over', 'capture'),
+      ],
+      letterPdf: 'pending',
+    }),
+    job('6', { requests: [request('hidden', 'fill')], hiddenFromTracker: true }),
+  ]
+  const list = workItems({
+    jobs,
+    requests: new Map([
+      ['started', status('running', ['filled', 'existing', 'filling', 'waiting'])],
+      // Fields are known from the capture, but nothing has begun: no progress to show.
+      ['waiting', status('queued', ['waiting', 'waiting'])],
+      ['unread', null],
+      ['over', status('done')],
+    ]),
+    activity: [
+      { jobId: '1', kind: 'generation', state: 'running', document: 'letter', step: 'Review' },
+      { jobId: '1', kind: 'outreach', state: 'queued', step: 'PRIVATE name · queued' },
+      { jobId: '9', kind: 'company', state: 'queued' },
+    ],
+    mailCheck: { state: 'running', step: 'Ask about mail' },
+    setup: {
+      next: 'fix',
+      about: 'claude',
+      assistants: [{ ...assistant, problem: 'quota', resumeAt: 99 }],
+    },
+  })
+  assert.deepEqual(
+    list.map(({ kind, jobId, state, step, progress, until, route }) => [
+      kind,
+      jobId,
+      state,
+      step,
+      progress,
+      until,
+      route,
+    ]),
+    [
+      ['fill', '1', 'running', null, { done: 2, total: 4 }, null, '/app/forms'],
+      ['fill', '1', 'queued', null, null, null, '/app/forms'],
+      ['capture', '1', 'unknown', null, null, null, '/app/forms'],
+      ['pdf', '1', 'running', null, null, null, '/app/letters'],
+      ['generation', '1', 'running', 'Review', null, null, '/app/letters'],
+      ['outreach', '1', 'queued', null, null, null, '/app/outreach'],
+      ['mailCheck', null, 'running', 'Ask about mail', null, null, '/app'],
+      ['usageLimit', null, 'waiting', null, null, 99, '/app'],
+    ],
+  )
+  assert.equal(new Set(list.map(({ key }) => key)).size, list.length)
+  assert.ok(!JSON.stringify(list).includes('PRIVATE'))
 })
