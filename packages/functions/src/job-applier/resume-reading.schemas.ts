@@ -4,14 +4,16 @@ import { z } from 'zod'
 const line = z.string().max(4000)
 const lines = z.array(line).max(80)
 
-export const ResumeEntry = z.object({
-  title: line,
-  organization: line,
-  place: line,
-  dates: line,
-  text: lines,
-  bullets: lines,
-})
+export const ResumeEntry = z
+  .object({
+    title: line,
+    organization: line.describe('The employer or school of this one entry.'),
+    place: line,
+    dates: line.describe('The dates of this one entry.'),
+    text: lines,
+    bullets: lines.describe('One item for each bullet. Never another job.'),
+  })
+  .describe('One job, study or project. Two jobs are always two entries.')
 /** A résumé of any profession. An empty string means the person's file does not say. */
 export const ResumeDocument = z.object({
   name: line.regex(/\S/),

@@ -5,6 +5,7 @@ import { test, type TestContext } from 'node:test'
 import type { z } from 'zod'
 import { resume } from '../../src/job-applier/drafts.js'
 import type {
+  ExportResumePdfsOutput,
   ForkResumeOutput,
   ImportResumesOutput,
   MergePreview,
@@ -23,6 +24,7 @@ import { assistantServer } from '../providers/assistant-server.test.js'
 type Node = z.infer<typeof ResumeNode>
 type Preview = z.infer<typeof MergePreview>
 type Fork = z.infer<typeof ForkResumeOutput>
+type Pdfs = z.infer<typeof ExportResumePdfsOutput>
 
 const put = (path: string, data: unknown) => {
   mkdirSync(dirname(path), { recursive: true })
@@ -38,6 +40,19 @@ async function setup(t: TestContext) {
   const { root, access, db, content } = server
   const home = join(root, 'home')
   setMachineForTests({ env: {}, home, exists: () => false })
+  // Prints the page's own markup, and refuses a page that asks for it.
+  const { JOB_APPLIER_RENDER_BUN: bun } = process.env
+  process.env.JOB_APPLIER_RENDER_BUN = process.execPath
+  t.after(() => {
+    if (bun === undefined) delete process.env.JOB_APPLIER_RENDER_BUN
+    else process.env.JOB_APPLIER_RENDER_BUN = bun
+  })
+  put(
+    join(root, 'packages/functions/src/job-applier/pdf-renderer.ts'),
+    `const { html } = await Bun.stdin.json()
+if (html.includes('Too long')) throw Error('Tailored résumé exceeds one page.')
+process.stdout.write('%PDF-' + html)`,
+  )
   t.after(() => setMachineForTests(null))
   put(join(root, 'outputs/opportunity-scout/jobs.json'), {
     41: { company: 'Acme', title: 'Baker', review: { location: 'Berlin, Germany' }, versions: [] },
@@ -74,7 +89,7 @@ async function setup(t: TestContext) {
     fields: Record<string, string>,
     more = {},
   ) => {
-    const folder = join(made, name.replace(/\W+/g, '-'))
+    const folder = join(made, name.replace(/\W+/g, '-') + (job_id ?? ''))
     return {
       ...{ name, parent, job_id, headline: 'Synthetic', description: '', pdf_snapshot: null },
       draft: put(join(folder, 'draft.json'), fields),
@@ -97,18 +112,18 @@ async function setup(t: TestContext) {
   }
   const path = put(join(made, 'handoff.json'), handoff)
   const load = () => tool<z.infer<typeof ImportResumesOutput>>('importResumes', { path })
-  return { root, home, db, content, tool, refused, tree, by, load, handoff, pdf, text }
+  return { root, home, db, content, tool, refused, tree, by, load, handoff, pdf, text, entry }
 }
 
 void test('a handoff is imported once, and the editor opens what it can', async (t) => {
   const { root, home, tool, refused, tree, by, load, handoff, pdf, text } = await setup(t)
-  assert.deepEqual((await load()).added.sort(), [
-    'Acme',
-    'EU main',
-    'EU – Pastry',
-    'Old one',
-    'US main',
-  ])
+  const names = ['Acme', 'EU main', 'EU – Pastry', 'Old one', 'US main']
+  const imported = await load()
+  assert.deepEqual(imported.added.sort(), names)
+  assert.deepEqual(
+    imported.pdfs.map((each) => [each.name, each.state]).sort(),
+    names.map((name) => [name, 'written']),
+  )
   const [us, eu, role, job, old] = await Promise.all(
     ['US main', 'EU main', 'EU – Pastry', 'Acme', 'Old one'].map(by),
   )
@@ -131,16 +146,22 @@ void test('a handoff is imported once, and the editor opens what it can', async 
   assert.equal(eu.exportFolder, join(base, 'Mains/EU main'))
   assert.equal(role.exportFolder, join(base, 'Roles/EU – Pastry'))
   assert.equal(job.exportFolder, join(base, 'Opportunities/Acme – Baker (41)'))
-  assert.deepEqual(
-    [eu, us, old].map((each) => each.pdf.exists),
-    [true, false, true],
-  )
-  assert.equal(existsSync(role.exportFolder), false)
+  assert.ok([us, eu, role, job, old].every((each) => each.pdf.exists))
+  // Each is printed from its text. A listed PDF is used only when there is no text.
+  assert.match(readFileSync(eu.pdf.path, 'utf8'), /Sam Example.*Bakes<.*Cooks</s)
+  assert.match(readFileSync(role.pdf.path, 'utf8'), /Bakes cakes/)
+  assert.match(readFileSync(job.pdf.path, 'utf8'), /Cooks for Acme/)
+  assert.equal(readFileSync(old.pdf.path, 'utf8'), readFileSync(pdf, 'utf8'))
 
   // Again: nothing is added, a changed text stays, and the originals are as they were.
   await resume('eu', { t2: ['Bakes', 'Bakes daily'] }, root)
   const again = await load()
   assert.deepEqual(again.added, [])
+  assert.deepEqual(
+    again.pdfs.filter((each) => each.state !== 'kept').map((each) => [each.name, each.state]),
+    [['EU main', 'written']],
+  )
+  assert.match(readFileSync(eu.pdf.path, 'utf8'), /Bakes daily/)
   assert.deepEqual(
     again.kept.filter((each) => each.differs).map((each) => each.name),
     ['EU main'],
@@ -153,6 +174,50 @@ void test('a handoff is imported once, and the editor opens what it can', async 
   await refused('importResumes', { path: bad }, /not listed/)
   // With a résumé in the tree, setup does not ask for one.
   assert.equal((await tool<{ next: string }>('readOnboarding')).next, 'assistant')
+})
+
+void test('PDFs are repaired from the text, and names that repeat are told apart', async (t) => {
+  const { root, tool, tree, by, load, handoff, text, entry } = await setup(t)
+  // Two of one name for two jobs, two for one job, and one that does not fit its page.
+  handoff.editable.push(
+    entry('Twin', 'EU main', '41', text),
+    entry('Twin', 'EU main', '42', { ...text, t3: 'For [[whom]]' }),
+    entry('Long', 'EU main', null, { ...text, t2: 'Too long' }),
+  )
+  put(join(root, 'elsewhere/handoff.json'), handoff)
+  const { added, pdfs } = await load()
+  assert.equal(added.length, 8)
+  const noted = pdfs.filter((each) => each.note)
+  assert.deepEqual(
+    noted.map((each) => [each.name, each.state]),
+    [
+      ['Twin – Cook', 'written'],
+      ['Long', 'skipped'],
+      // It has only its PDF.
+      ['Old one', 'written'],
+    ],
+  )
+  assert.match(noted[0].note ?? '', /placeholders/)
+  assert.match(noted[1].note ?? '', /exceeds one page/)
+  assert.deepEqual(
+    (await tree()).filter((each) => each.name === 'Twin').map((each) => each.displayName),
+    ['Twin – Baker', 'Twin – Cook'],
+  )
+
+  const [eu, us, old] = await Promise.all(['EU main', 'US main', 'Old one'].map(by))
+  const states = async (input: object) =>
+    (await tool<Pdfs>('exportResumePdfs', input)).pdfs.map((each) => [each.name, each.state])
+  put(eu.pdf.path, '%PDF- of other text')
+  rmSync(us.pdf.path)
+  rmSync(old.pdf.path)
+  assert.deepEqual(await states({ resume: eu.id }), [['EU main', 'written']])
+  assert.match(readFileSync(eu.pdf.path, 'utf8'), /Sam Example/)
+  assert.equal(existsSync(us.pdf.path), false)
+  assert.deepEqual((await states({})).filter(([, state]) => state !== 'kept').sort(), [
+    ['Long', 'skipped'],
+    ['Old one', 'skipped'],
+    ['US main', 'written'],
+  ])
 })
 
 void test('forks follow the person, and wording goes up only as it was shown', async (t) => {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { ContentService } from '@pikku/core/services'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { load } from 'cheerio'
 import type { Insertable, Kysely, Selectable, Transaction } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
@@ -18,6 +19,7 @@ import {
   jobFolder,
   madeByApp,
   onPaper,
+  renderDraft,
   replaceMain,
   resume as editResume,
   slotFolder,
@@ -29,17 +31,20 @@ import {
   type Draft,
 } from './drafts.js'
 import { resumeTreeGuide } from './onboarding-guide.js'
+import { buildResume, resumeFileStem } from './resumes.js'
 import {
   HandoffDraft,
   ResumeHandoff,
   type ForkResumeInput,
   type ForkResumeOutput,
+  type ExportResumePdfsOutput,
   type ImportResumesOutput,
   type MergePreview,
   type MergeResult,
   type MergeResumeInput,
   type PreviewMergeInput,
   type ResumeNode,
+  type ResumePdf,
   type ResumeTree,
   type UpdateResumeInput,
 } from './resume-tree.schemas.js'
@@ -106,6 +111,27 @@ const jobTitle = (jobId: string) => {
 }
 const jobName = (jobId: string, parent: Pick<Row, 'location' | 'region'>) =>
   [parent.location || parent.region.toUpperCase(), jobTitle(jobId) || 'Job ' + jobId].join(' – ')
+
+/**
+ * What to call each résumé. Names that several share get the job's title, or else the kind of role
+ * or label, then the job's ID, and at last its own ID. The saved names stay as they are.
+ */
+function displayNames(rows: Row[]) {
+  const jobs = loadCatalog()
+  const options = rows.map(({ id, name, jobId, role, label }) => {
+    const more = `${name} – ${(jobId && jobs[jobId]?.title) || role || label}`
+    return [name, more, ...(jobId ? [`${more} (${jobId})`] : []), `${more} (${id})`]
+  })
+  const uses = new Map<string, number>()
+  for (const names of options)
+    for (const each of new Set(names.map(alike))) uses.set(each, (uses.get(each) ?? 0) + 1)
+  return new Map(
+    rows.map(({ id, name }, i) => [
+      id,
+      options[i].find((each) => uses.get(alike(each)) === 1) ?? name,
+    ]),
+  )
+}
 
 export const resumePdf = 'Résumé.pdf'
 export const letterPdf = 'Cover letter.pdf'
@@ -290,7 +316,11 @@ async function store(content: Content, { template, raw }: Omit<Draft, 'fields'>)
   return key
 }
 
-async function view(content: Content, row: Row): Promise<z.infer<typeof ResumeNode>> {
+async function view(
+  content: Content,
+  row: Row,
+  names: Map<string, string>,
+): Promise<z.infer<typeof ResumeNode>> {
   const draft = await draftOf(content, row)
   const file = (name: string) => {
     const path = join(row.exportFolder, name)
@@ -299,6 +329,7 @@ async function view(content: Content, row: Row): Promise<z.infer<typeof ResumeNo
   return {
     id: row.id,
     name: row.name,
+    displayName: names.get(row.id) ?? row.name,
     label: row.label,
     parent: row.parentId,
     jobId: row.jobId,
@@ -318,8 +349,10 @@ async function view(content: Content, row: Row): Promise<z.infer<typeof ResumeNo
     updatedAt: row.updatedMs,
   }
 }
-const viewOf = async ({ kysely, content }: Services, id: string) =>
-  view(content, find(await allRows(kysely), id))
+const viewOf = async ({ kysely, content }: Services, id: string) => {
+  const rows = await allRows(kysely)
+  return view(content, find(rows, id), displayNames(rows))
+}
 
 export async function listResumes({
   kysely: db,
@@ -331,7 +364,8 @@ export async function listResumes({
       .filter((row) => row.parentId === parent)
       .sort((a, b) => b.isDefault - a.isDefault)
       .flatMap((row) => [row, ...below(row.id)])
-  const resumes = await Promise.all(below(null).map((row) => view(content, row)))
+  const names = displayNames(rows)
+  const resumes = await Promise.all(below(null).map((row) => view(content, row, names)))
   // The text is edited elsewhere, so the saved flag follows it.
   for (const placeholder of [0, 1]) {
     const stale = resumes
@@ -486,7 +520,7 @@ export const forkResume = (
     const there = rows.find(
       (row) => row.parentId === parent.id && same(row.name, name) && row.jobId === (jobId ?? null),
     )
-    if (there) return { resume: await view(content, there), created: false }
+    if (there) return { resume: await viewOf(services, there.id), created: false }
     const draft = await draftOf(content, parent)
     if (!draft) throw new ConflictError('The résumé to fork from has no text here.')
     const region: Paper = paper ? (paper === 'a4' ? 'eu' : 'us') : parent.region
@@ -595,7 +629,8 @@ async function planMerge(
   if (only?.some((field) => !all.some((change) => change.field === field)))
     throw new BadRequestError('`only` names a line that does not change. Preview again.')
   const changes = only ? all.filter(({ field }) => only.includes(field)) : all
-  const names = ({ id, name }: Row) => ({ id, name })
+  const shown = displayNames(rows)
+  const names = ({ id, name }: Row) => ({ id, name: shown.get(id) ?? name })
   const plan: z.infer<typeof MergePreview> = {
     resume: names(fork),
     into: names(target),
@@ -700,6 +735,83 @@ export async function exportPdf(
     writePrivate(join(row.exportFolder, name), readPrivate(pdf))
 }
 
+type Exported = z.infer<typeof ResumePdf>
+// Whoever calls a tool waits ten seconds for it, so what is left then is made by the next call.
+const exportMs = 5_000
+const printers = 4
+
+/**
+ * Prints a résumé's text as it is now and puts that into the person's folder. What was printed is
+ * kept in the app's own folder by its text, so a repeated export prints only what changed.
+ */
+async function exportOne(
+  content: Content,
+  row: Row,
+  late: boolean,
+): Promise<Pick<Exported, 'state' | 'note'>> {
+  const path = join(row.exportFolder, resumePdf)
+  if (previewMode()) return { state: 'skipped', note: 'A preview copy exports nothing.' }
+  try {
+    const draft = await draftOf(content, row)
+    if (!draft || !Object.values(draft.fields).some((text) => text.trim()))
+      return pathExists(path)
+        ? { state: 'kept', note: 'The app has no text of it, only this PDF.' }
+        : { state: 'skipped', note: 'The app has no text of it to make a PDF from.' }
+    const html = renderDraft(draft.template, draft.fields)
+    const region = row.region === 'eu' ? 'EU' : 'US'
+    const page = {
+      region,
+      release: { region, html_sha256: '', sha256: '' },
+      html,
+      changes: {},
+      original: '',
+      edited: { name: load(html)('h1').first().text() },
+    } satisfies Parameters<typeof buildResume>[0]
+    const folder = join(jobApplierPaths().applier, 'resume-tree', row.id, digest(html).slice(0, 12))
+    const printed = join(folder, resumeFileStem(page) + '.pdf')
+    const note = hasPrompts(draft.fields)
+      ? 'It has unresolved [[placeholders]], so it is not ready to send.'
+      : null
+    if (!pathExists(printed)) {
+      if (late) return { state: 'pending', note: 'Not made yet. Call exportResumePdfs to go on.' }
+      await buildResume(page, folder)
+    }
+    const pdf = readPrivate(printed)
+    if (pathExists(path) && readPrivate(path).equals(pdf)) return { state: 'kept', note }
+    writePrivate(path, pdf)
+    return { state: 'written', note }
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    return { state: 'skipped', note: `Its PDF could not be made: ${reason}` }
+  }
+}
+
+async function exportRows(content: Content, rows: Row[], all: Row[]) {
+  const names = displayNames(all)
+  const pdfs: Exported[] = []
+  const until = Date.now() + exportMs
+  for (let i = 0; i < rows.length; i += printers) {
+    const late = i > 0 && Date.now() > until
+    const made = rows.slice(i, i + printers).map(async (row) => ({
+      id: row.id,
+      name: names.get(row.id) ?? row.name,
+      path: join(row.exportFolder, resumePdf),
+      ...(await exportOne(content, row, late)),
+    }))
+    pdfs.push(...(await Promise.all(made)))
+  }
+  return pdfs
+}
+
+/** Brings the PDF of one résumé, or of all of them, up to date with its text. */
+export async function exportResumePdfs(
+  { kysely, content }: Services,
+  resume?: string,
+): Promise<z.infer<typeof ExportResumePdfsOutput>> {
+  const rows = await current(kysely)
+  return { pdfs: await exportRows(content, resume ? [find(rows, resume)] : rows, rows) }
+}
+
 const maxBytes = 10 * 1024 * 1024
 async function readListed(path: string, type: RegExp) {
   const file = type.test(path) ? await readPersonalFile(path, homeFolder(), maxBytes) : null
@@ -725,10 +837,9 @@ async function readHandoff(path: string, rows: Row[]) {
   const listed = parsed(ResumeHandoff, await readListed(path, /\.json$/i), path)
   const entries = await Promise.all(
     listed.editable.map(async (entry) => {
-      const [draft, page, pdf] = await Promise.all([
+      const [draft, page] = await Promise.all([
         readListed(entry.draft, /\.json$/i),
         readListed(entry.template, /\.html$/i),
-        entry.pdf_snapshot ? readPdf(entry.pdf_snapshot) : null,
       ])
       const fields = parsed(HandoffDraft, draft, entry.draft)
       const template = page.toString('utf8')
@@ -739,7 +850,7 @@ async function readHandoff(path: string, rows: Row[]) {
         throw new BadRequestError(`This template holds more than a page: ${entry.template}`)
       const label = entry.job_id ? 'opportunity' : entry.parent ? 'role' : 'main'
       const text = { template, fields, raw: JSON.stringify(fields, null, 2) }
-      return { ...entry, label, text, pdf }
+      return { ...entry, label, text }
     }),
   )
   const sorted: typeof entries = []
@@ -764,23 +875,41 @@ async function readHandoff(path: string, rows: Row[]) {
  * Loads résumés made elsewhere into the app. One that is there already, by name and job, keeps its
  * text, so this can be repeated.
  */
-export const importResumes = (
+export async function importResumes(
   services: Services,
   path: string,
-): Promise<z.infer<typeof ImportResumesOutput>> =>
+): Promise<z.infer<typeof ImportResumesOutput>> {
+  const { listed, copied, ...report } = await loadHandoff(services, path)
+  const all = await allRows(services.kysely)
+  const rows = all.filter((row) => listed.has(row.id))
+  // Printing takes a while, so nobody waits for the tree meanwhile.
+  const pdfs = await exportRows(services.content, rows, all)
+  return {
+    ...report,
+    pdfs: pdfs.map((pdf) => (copied.has(pdf.id) ? { ...pdf, state: 'written' } : pdf)),
+  }
+}
+
+const loadHandoff = (services: Services, path: string) =>
   alone(async () => {
     const { kysely: db, content } = services
     const root = rootOf()
     let rows = await sync(db)
     const { entries, snapshots } = await readHandoff(path, rows)
-    const report: z.infer<typeof ImportResumesOutput> = { added: [], kept: [] }
-    const keepPdf = (row: Row, pdf: Buffer | null) => {
+    const report: Omit<z.infer<typeof ImportResumesOutput>, 'pdfs'> = { added: [], kept: [] }
+    const listed = new Set<string>()
+    const copied = new Set<string>()
+    // Only for one without text. Any other PDF is printed from the text, which may differ from it.
+    const keepPdf = async (row: Row, pdf: Buffer) => {
+      listed.add(row.id)
       const file = join(row.exportFolder, resumePdf)
-      if (pdf && !previewMode() && !pathExists(file)) writePrivate(file, pdf)
+      if (previewMode() || pathExists(file) || (await draftOf(content, row))) return
+      writePrivate(file, pdf)
+      copied.add(row.id)
     }
     // The main résumé the app made from the person's own file keeps its place in the editor.
     const ownMain = (['us', 'eu'] as const).some((region) => hasMadeEditor(region, root))
-    for (const { name, label, text, pdf, job_id: jobId, ...entry } of entries) {
+    for (const { name, label, text, job_id: jobId, ...entry } of entries) {
       const parent = entry.parent
         ? (rows.find((row) => same(row.name, entry.parent!) && !row.jobId) ??
           rows.find((row) => same(row.name, entry.parent!)))
@@ -791,16 +920,17 @@ export const importResumes = (
         (/@page\s*\{[^}]*\ba4\b/i.test(text.template) ? 'eu' : 'us')
       const there =
         rows.find((row) => same(row.name, name) && row.jobId === jobId) ??
-        // One that the app named itself.
+        // One that the app named itself, and not another one of this file for the same job.
         (jobId
-          ? rows.find((row) => row.folder === jobFolder(region, jobId) && row.name !== name)
+          ? rows.find(
+              (row) =>
+                row.folder === jobFolder(region, jobId) &&
+                !entries.some((each) => each.job_id === jobId && same(each.name, row.name)),
+            )
           : undefined)
       if (there) {
-        const sorted = (fields = {}) => fingerprint(fields)
-        report.kept.push({
-          name,
-          differs: sorted((await draftOf(content, there))?.fields) !== sorted(text.fields),
-        })
+        const saved = (await draftOf(content, there))?.fields ?? {}
+        report.kept.push({ name, differs: fingerprint(saved) !== fingerprint(text.fields) })
         await db
           .updateTable('jobApplierResumes')
           .set({
@@ -810,7 +940,7 @@ export const importResumes = (
           })
           .where('id', '=', there.id)
           .execute()
-        keepPdf(there, pdf)
+        listed.add(there.id)
         continue
       }
       const wanted =
@@ -847,14 +977,14 @@ export const importResumes = (
       )
       report.added.push(name)
       rows = await allRows(db)
-      keepPdf(find(rows, id), pdf)
+      listed.add(id)
     }
     rows = await sync(db)
     for (const { job_id: jobId, name, pdf, file } of snapshots) {
       const there = rows.find((row) => row.jobId === jobId && same(row.name, name))
       if (there) {
         report.kept.push({ name, differs: false })
-        keepPdf(there, file)
+        await keepPdf(there, file)
         continue
       }
       // The app's own PDFs end in the region they were made for.
@@ -865,7 +995,7 @@ export const importResumes = (
       await add(db, { ...row, location: region.toUpperCase() }, 'import')
       report.added.push(name)
       rows = await allRows(db)
-      keepPdf(find(rows, id), file)
+      await keepPdf(find(rows, id), file)
     }
-    return report
+    return { ...report, listed, copied }
   })

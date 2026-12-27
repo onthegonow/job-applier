@@ -119,6 +119,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
       previewResumeMerge: () => rpc.invoke('previewResumeMerge', data),
       mergeResumeUp: () => rpc.invoke('mergeResumeUp', data),
       importResumes: () => rpc.invoke('importResumes', data),
+      exportResumePdfs: () => rpc.invoke('exportResumePdfs', data),
       suggestJobSearch: () => rpc.invoke('suggestJobSearch', data),
       saveJobSearch: () => rpc.invoke('saveJobSearch', data),
       readSearchPriorities: () => rpc.invoke('readSearchPriorities', data),
