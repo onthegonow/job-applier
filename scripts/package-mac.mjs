@@ -1,9 +1,12 @@
 // Builds Job Applier.app, unsigned. `bun run package:dmg` signs it and makes the DMG. Pikku's order: compile the server, which
 // installs it as the app's sidecar, then build the Tauri shell around it.
+// With JOB_APPLIER_CHANNEL=rc it builds the release candidate. See release/channel.ts.
 import { $ } from 'bun'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { buildSqlite } from './mac-sqlite.mjs'
+import { channel } from './release/channel.ts'
+import { builtApp } from './sign-mac.mjs'
 
 if (process.platform !== 'darwin') throw new Error('The Mac app can only be built on macOS.')
 // The commands below inherit this.
@@ -22,5 +25,5 @@ await $`bunx --bun pikku deploy plan -p standalone`
 await $`bun scripts/hide-build-paths.mjs`
 if (process.argv.includes('--signed')) await $`bun scripts/sign-mac.mjs libraries`
 await $`bunx --bun pikku deploy apply -p standalone --runtime bun --from-plan`
-await $`bunx tauri build --bundles app`.cwd('apps/app')
-console.log(resolve('apps/app/src-tauri/target/release/bundle/macos/Job Applier.app'))
+await $`bunx tauri build --bundles app ${channel.config}`.cwd('apps/app')
+console.log(builtApp)

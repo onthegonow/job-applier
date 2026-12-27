@@ -86,6 +86,36 @@ One Mac runs two copies of Job Applier at once, with one plugin for both:
 |---|---|---|
 | Start it with | `bun run dev:live` | The app, `Job Applier RC` |
 | Data | `~/Library/Application Support/Job Applier/Data`, the real data | `~/Library/Application Support/Job Applier RC/Data`, empty at first |
+| Address | `127.0.0.1:7204`, and 7205 for its API | `127.0.0.1:7304`, or a free port when that is taken |
+| Server log | In the terminal | `server-rc.log` in its data folder |
+| Identifier | | `tech.benpollack.jobapplier.rc` |
+
+The release candidate says **Job Applier RC** in its window title and **RC** beside its menu-bar icon. It refuses to start on any folder but its own, whatever its settings or a link say. It has no update address or key, so it never updates itself.
+
+### Cut a release candidate
+
+GitHub builds it from `main`, and this Mac signs it. It needs the certificate and the notary sign-in, not the updater key:
+
+```bash
+gh workflow run build-mac.yml --ref main -f rc=true
+gh run list --workflow build-mac.yml --limit 1   # the run's number
+gh run watch 123456789
+bun run release:mac 123456789 --rc
+```
+
+The last command prints the path of a notarized DMG in `.deploy/mac`. Nothing goes to the update server. Open the DMG and drag **Job Applier RC** to Applications, over the one before. The version in `package.json` need not change; the file name ends in the commit.
+
+Without `--rc` that command refuses such a run, so a release candidate cannot become a release by mistake. The one switch is `JOB_APPLIER_CHANNEL=rc`, which the workflow sets. It adds `tauri.rc.conf.json` to the build. To build here instead, use `JOB_APPLIER_CHANNEL=rc bun run package:dmg`, then `JOB_APPLIER_CHANNEL=rc bun run notarize:mac`.
+
+### Empty the release candidate's data
+
+Quit Job Applier RC first. This touches only its own folder:
+
+```bash
+rm -r "$HOME/Library/Application Support/Job Applier RC/Data"
+```
+
+It starts empty the next time. If the plugin was last installed from the release candidate's own setup screen, install it again from dev, because the assistant runs it from the folder you just removed.
 
 ### Which app a chat uses
 

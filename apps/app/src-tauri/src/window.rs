@@ -198,7 +198,7 @@ pub fn show(app: &AppHandle) {
     };
     let downloads = app.path().download_dir().ok();
     let mut builder = WebviewWindowBuilder::new(app, "main", url)
-        .title("Job Applier")
+        .title(&app.package_info().name)
         .inner_size(1200.0, 800.0)
         .initialization_script(LINKS)
         .on_navigation({
@@ -284,7 +284,7 @@ pub fn updates(app: &AppHandle) {
         return;
     }
     let built = WebviewWindowBuilder::new(app, "updates", WebviewUrl::App("index.html".into()))
-        .title("Job Applier")
+        .title(&app.package_info().name)
         .inner_size(640.0, 480.0)
         .on_navigation(|url| match route(url, None) {
             Route::Load => true,

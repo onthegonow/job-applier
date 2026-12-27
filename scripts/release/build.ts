@@ -4,9 +4,17 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { previewMarker } from '../../packages/functions/src/lib/preview.ts'
+import type { ChannelName } from './channel.ts'
 
 /** Written by `.github/workflows/build-mac.yml` beside the app it built. */
-export type Manifest = { commit: string; version: string; file: string; sha256: string }
+export type Manifest = {
+  commit: string
+  version: string
+  file: string
+  sha256: string
+  /** Only a release candidate says so. */
+  channel?: string
+}
 export type Run = { headSha: string; conclusion: string; workflowName: string }
 
 export const workflow = 'Build Mac app'
@@ -31,12 +39,14 @@ export const sha256 = (file: string) =>
   createHash('sha256').update(readFileSync(file)).digest('hex')
 
 /** Throws unless the folder holds the app that this run built from its commit. */
-export function checkBuild(found: Run, folder: string) {
+export function checkBuild(found: Run, folder: string, channel: ChannelName = 'release') {
   if (found.workflowName !== workflow || found.conclusion !== 'success')
     throw new Error(`That is not a successful run of “${workflow}”.`)
   const manifest = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8')) as Manifest
   if (manifest.commit !== found.headSha)
     throw new Error('The downloaded app was built from another commit than the run says.')
+  if ((manifest.channel ?? 'release') !== channel)
+    throw new Error(`That run built the ${manifest.channel ?? 'release'} and not the ${channel}.`)
   if (!/^[\w.-]+$/.test(manifest.file)) throw new Error('The manifest names a strange file.')
   if (sha256(join(folder, manifest.file)) !== manifest.sha256)
     throw new Error('The downloaded app does not match its checksum.')

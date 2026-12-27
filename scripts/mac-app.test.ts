@@ -11,11 +11,15 @@ import app from '../package.json' with { type: 'json' }
 import release from '../release/settings.json' with { type: 'json' }
 import conf from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
 import { leaks } from './check-mac-privacy.mjs'
+import { channel } from './release/channel.ts'
 import { checkServer, checkSignature, programs } from './sign-mac.mjs'
 
 const bundle = resolve(
   process.env.JOB_APPLIER_APP ??
-    join(import.meta.dir, '../apps/app/src-tauri/target/release/bundle/macos/Job Applier.app'),
+    join(
+      import.meta.dir,
+      `../apps/app/src-tauri/target/release/bundle/macos/${channel.name}.app`,
+    ),
 )
 const wanted =
   process.platform === 'darwin' && (Boolean(process.env.JOB_APPLIER_APP) || existsSync(bundle))
@@ -100,8 +104,8 @@ function serve(data: string, port: number) {
 
 describe.skipIf(!wanted)('the Mac app bundle', () => {
   test('has the expected identifier, name and version', () => {
-    expect(plist('CFBundleIdentifier')).toBe('tech.benpollack.job-applier')
-    expect(plist('CFBundleName')).toBe('Job Applier')
+    expect(plist('CFBundleIdentifier')).toBe(channel.identifier)
+    expect(plist('CFBundleName')).toBe(channel.name)
     expect(plist('CFBundleShortVersionString')).toBe(app.version)
   })
 
@@ -194,7 +198,7 @@ describe.skipIf(!wanted)('the Mac app bundle', () => {
       const data = folder()
       const port = freePort()
       writeFileSync(join(data, 'pikku.db'), '')
-      const support = join(home, 'Library/Application Support/Job Applier')
+      const support = join(home, 'Library/Application Support', channel.name)
       mkdirSync(support, { recursive: true })
       writeFileSync(
         join(support, 'launch.json'),
