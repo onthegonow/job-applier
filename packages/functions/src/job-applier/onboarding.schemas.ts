@@ -1,7 +1,9 @@
 import { z } from 'zod'
+import { assistantApps } from '../providers/adapters/apps.js'
 import { BrowserSetup } from './browser-setup.schemas.js'
 import { ReadingState, ResumePreferences } from './resume-reading.schemas.js'
 import { SearchSuggestion, Workplace } from './search-ideas.schemas.js'
+import { SearchPriorities } from './search-priorities.schemas.js'
 
 const term = z.string().max(100)
 
@@ -73,25 +75,49 @@ export type JobSearchView = z.infer<typeof JobSearchView>
 
 export const MainResume = z.object({ name: z.string(), savedAt: z.number() })
 export const OnboardingInput = z.object({})
-export const Onboarding = z.object({
+export const ChooseAssistantInput = z.object({
+  assistant: z
+    .enum(assistantApps.map(({ name }) => name))
+    .describe('The one the person named. It must be installed on this Mac.'),
+})
+/** Every save during setup returns this, so nothing has to be read again. */
+export const NextStep = z.object({
   complete: z.boolean(),
   /** The first step that is not done. */
   next: z.enum(['assistant', 'resume', 'search', 'browser', 'reading', 'finish', 'done']),
   /** For the main agent: what to say and do now. Null when nothing is left to do. */
   guide: z.string().nullable(),
-  /** For the main agent, at any time: how the person's résumés are kept and what to ask. */
-  resumes: z.string(),
+})
+export const Onboarding = NextStep.extend({
+  /**
+   * How the person's résumés are kept and what to ask, on the steps that need it. Otherwise null:
+   * listResumes gives it too.
+   */
+  resumes: z.string().nullable(),
   /** The assistant that Job Applier uses. */
   assistant: z.string().nullable(),
-  resume: MainResume.extend({ reading: ReadingState, ...ResumePreferences.shape }).nullable(),
+  resume: MainResume.extend({
+    /** As listResumes names it. Until it is there, this is the file's name. */
+    name: z.string(),
+    /** The name of the file it was saved from. */
+    file: z.string(),
+    reading: ReadingState,
+    ...ResumePreferences.shape,
+  }).nullable(),
   search: JobSearchView.nullable(),
-  /** What the main résumé suggests to search for. Only the person makes it the job search. */
+  /**
+   * What the main résumé suggests to search for. Only the person makes it the job search. Once a
+   * search is saved, only ideas that came later are here.
+   */
   suggested: SearchSuggestion,
   /** Whether the person ranked what matters most in a job or skipped it. Setup needs neither. */
   priorities: z.object({ saved: z.boolean(), skipped: z.boolean() }).nullable(),
   /** Which browser does the browser work, and whether Job Applier's own is signed in. */
   browser: BrowserSetup.omit({ signingIn: true }),
 })
+
+export const SearchPrioritiesSaved = SearchPriorities.extend(NextStep.shape)
+export const BrowserSetupStep = BrowserSetup.extend(NextStep.shape)
 
 export const ResumeCandidates = z.object({
   /** Newest first. */

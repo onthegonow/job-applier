@@ -142,6 +142,16 @@ async function displayNames(db: Db, rows: Row[]) {
   )
 }
 
+/** What the tree calls the main résumé that was made from the saved file. */
+export async function savedMainName(db: Db) {
+  const rows = await allRows(db)
+  const names = await displayNames(db, rows)
+  return (['us', 'eu'] as const)
+    .filter((slot) => slotInUse(rootOf(), slot))
+    .map((slot) => names.get(slot) ?? slotNames[slot])
+    .join(' and ')
+}
+
 export const resumePdf = 'Résumé.pdf'
 export const letterPdf = 'Cover letter.pdf'
 const exported = (folder: string) =>

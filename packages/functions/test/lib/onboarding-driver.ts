@@ -17,7 +17,6 @@ import type {
   BindMainThreadOutput,
   ReadMainThreadOutput,
 } from '../../src/functions/providers/main-thread.function.js'
-import type { SetupView } from '../../src/functions/providers/provider.schemas.js'
 import type {
   ClaimTaskOutput,
   ListTasksOutput,
@@ -96,7 +95,7 @@ type Options = {
   persona: Persona
   /** The assistant whose thread becomes the main one. */
   assistant: string
-  /** The one the person picks in Settings, if the app asks. Left out, it is the same one. */
+  /** The one the person picks, if the app asks. Left out, it is the same one. */
   picks?: string
   /** The person's home folder, when the app looks there. Without it they paste their résumé. */
   home?: string
@@ -196,13 +195,12 @@ export async function setUpPerson({
     {
       name: 'assistant',
       line: /No assistant is chosen/,
-      asks: /Settings/,
+      asks: /which one Job Applier should use/,
+      tools: ['chooseAssistant'],
       act: async () => {
-        ask('assistant', 'Please open Settings in the Job Applier window and choose an assistant.')
-        const { chosen } = await request<z.infer<typeof SetupView>>('/assistant/setup', {
-          choose: picks,
-        })
-        say('Note', `The person chose ${chosen} in the window.`)
+        const { name } = assistantApps.find(({ id }) => id === picks)!
+        ask('assistant', 'Which assistant should Job Applier use? I suggest this one.')
+        await tool('chooseAssistant', { assistant: name })
       },
     },
     {
@@ -405,7 +403,12 @@ export async function setUpPerson({
       asks: /is enough/,
       act: async () => void ask('moreResumes', 'Is one main résumé enough, or do you need more?'),
     },
-    { name: 'firstSearch', line: /first search/, asks: /first search/ },
+    {
+      name: 'firstSearch',
+      line: /first search/,
+      asks: /first search/,
+      tools: ['readActionItems'],
+    },
   ]
   const topicOf = (line: string) => topics.find((each) => each.line.test(line))
 
@@ -537,7 +540,7 @@ export async function setUpPerson({
   same('setup', [state.complete, state.next], [true, 'done'])
   same(
     'the main résumé',
-    [state.resume?.name, state.resume?.reading, state.resume?.paper],
+    [state.resume?.file, state.resume?.reading, state.resume?.paper],
     [home ? basename(persona.resume) : 'Résumé.md', 'ready', expected.paper],
   )
   const { roles, locations, workplaces, keywords, exclude, queries } = state.search!

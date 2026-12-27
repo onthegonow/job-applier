@@ -53,7 +53,7 @@ function ResumeForm({ resume }: { resume: Onboarding['resume'] }) {
       {resume && (
         <p className="wrap-anywhere">
           {m.setup__resumeSaved({
-            name: resume.name,
+            name: resume.file,
             date: new Date(resume.savedAt).toLocaleDateString(),
           })}
         </p>

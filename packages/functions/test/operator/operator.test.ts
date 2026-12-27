@@ -18,6 +18,7 @@ const generated = (file: string) =>
  */
 const tools: Record<string, string | null> = {
   readOnboarding: '/onboarding/read',
+  chooseAssistant: null,
   findResumes: null,
   saveMainResume: '/onboarding/resume/save',
   readMainResume: '/onboarding/resume/open',

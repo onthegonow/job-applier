@@ -41,17 +41,18 @@ export async function saveIdeas(db: Db, fileKey: string, ideas: SearchIdeas) {
   })
 }
 
-/** What the résumé saved now suggests. The run knows the progress, and the row the result. */
+/**
+ * What the résumé saved now suggests, and when that was ready. The run knows the progress, and the
+ * row the result.
+ */
 export async function searchSuggestion({
   kysely,
   workflowService,
-}: Runs): Promise<SearchSuggestion> {
-  const at = (state: SearchSuggestion['state'], rest: Partial<SearchSuggestion> = {}) => ({
-    state,
-    problem: null,
-    ideas: null,
-    ...rest,
-  })
+}: Runs): Promise<SearchSuggestion & { readyMs: number }> {
+  const at = (
+    state: SearchSuggestion['state'],
+    rest: Partial<SearchSuggestion & { readyMs: number }> = {},
+  ) => ({ state, problem: null, ideas: null, readyMs: 0, ...rest })
   const fileKey = await mainResumeKey(kysely)
   if (!fileKey) return at('none')
   const next =
@@ -64,7 +65,11 @@ export async function searchSuggestion({
     .select('dataJson')
     .where('fileKey', '=', fileKey)
     .executeTakeFirst()
-  if (row) return at('ready', { ideas: SearchIdeas.parse(JSON.parse(row.dataJson)) })
+  if (row)
+    return at('ready', {
+      ideas: SearchIdeas.parse(JSON.parse(row.dataJson)),
+      readyMs: run?.updatedAt.getTime() ?? 0,
+    })
   if (!run) return at('none')
   if (run.status === 'completed') return at('no_text')
   return at('failed', { problem: run.error?.message ?? null })

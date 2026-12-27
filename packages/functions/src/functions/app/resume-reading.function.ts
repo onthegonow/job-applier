@@ -1,7 +1,8 @@
 import { ConflictError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { hasOwnTemplates } from '../../job-applier/drafts.js'
-import { OnboardingInput } from '../../job-applier/onboarding.schemas.js'
+import { readOnboarding } from '../../job-applier/onboarding.js'
+import { Onboarding, OnboardingInput } from '../../job-applier/onboarding.schemas.js'
 import { readingPrompt } from '../../job-applier/resume-base.js'
 import {
   applyReading,
@@ -133,9 +134,11 @@ export const approveMainResume = pikkuSessionlessFunc({
     'Give the person’s yes to the reading of their main résumé. Name the revision they saw. It then becomes the résumé that the editor, tailored résumés and cover letters start from. Only the person decides: never answer for them.',
   auth: false,
   input: ReadingRevision,
+  output: Onboarding,
   func: async ({ kysely, workflowService }, { revision }) => {
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
     await approveReading({ kysely, workflowService }, revision)
+    return readOnboarding(kysely, jobApplierPaths(), workflowService)
   },
 })
 
@@ -146,6 +149,7 @@ export const readResumeAgain = pikkuSessionlessFunc({
   tags: ['outbound'],
   auth: false,
   input: ReadAgainInput,
+  output: Onboarding,
   func: async ({ kysely, workflowService }, { note }, { rpc }) => {
     const { state, revision } = await mainResumeReading({ kysely, workflowService })
     if (state === 'none') throw new ConflictError('There is no saved résumé to read.')
@@ -153,5 +157,6 @@ export const readResumeAgain = pikkuSessionlessFunc({
     const kept = state === 'failed' ? (await readingAt(kysely, revision))?.note : ''
     if (state !== 'reading') await queueReading(kysely, note?.trim() || kept)
     await rpc.invoke('startMainResumeReading', {})
+    return readOnboarding(kysely, jobApplierPaths(), workflowService)
   },
 })

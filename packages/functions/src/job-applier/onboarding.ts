@@ -16,6 +16,7 @@ import { onboardingGuide, resumeTreeGuide } from './onboarding-guide.js'
 import {
   JobSearch,
   type MainResumeLink,
+  type NextStep,
   type Onboarding,
   type ResumeCandidates,
   type SaveJobSearchInput,
@@ -23,6 +24,7 @@ import {
 } from './onboarding.schemas.js'
 import type { ReadingState } from './resume-reading.schemas.js'
 import { mainResumeReading, queueReading, resumePreferences } from './resume-reading.js'
+import { savedMainName } from './resume-tree.js'
 import { readScoringProfile } from './scout.js'
 import { searchSuggestion } from './search-ideas.js'
 import { readSearchPrioritiesState } from './search-priorities.js'
@@ -88,7 +90,7 @@ export async function readOnboarding(
     finished,
     reading,
     preferences,
-    suggested,
+    { readyMs, ...suggestion },
     choice,
     priorities,
   ] = await Promise.all([
@@ -106,6 +108,12 @@ export async function readOnboarding(
   const browser = { ...choice, browser: installedBrowser()?.name ?? null }
   const signedIn = choice.use === 'person' || choice.linkedin === 'signed_in'
   const assistant = activeAssistant()?.name ?? null
+  // Saving a search or ending setup settles the ideas there were. Only newer ones are offered.
+  const settled = !!saved && readyMs <= Math.max(saved.savedMs, finished?.completedMs ?? 0)
+  const suggested =
+    suggestion.state === 'ready' && settled
+      ? { state: 'none' as const, problem: null, ideas: null }
+      : suggestion
   // Every step needs a résumé, also in a copy that already tracked jobs before there was a setup.
   const complete = !!finished && (!!resume || inTree)
   const state = {
@@ -124,7 +132,13 @@ export async function readOnboarding(
                 ? ('reading' as const)
                 : ('finish' as const),
     resume: resume
-      ? { name: resume.name, savedAt: resume.savedMs, reading: reading.state, ...preferences }
+      ? {
+          name: (reading.state === 'ready' && (await savedMainName(db))) || resume.name,
+          file: resume.name,
+          savedAt: resume.savedMs,
+          reading: reading.state,
+          ...preferences,
+        }
       : null,
     search:
       search && saved
@@ -139,7 +153,21 @@ export async function readOnboarding(
     priorities: priorities && { saved: priorities.saved, skipped: priorities.skipped },
     browser,
   }
-  return { ...state, complete, guide: onboardingGuide(state), resumes: resumeTreeGuide }
+  return {
+    ...state,
+    complete,
+    guide: onboardingGuide(state),
+    // listResumes gives it at any other time.
+    resumes: state.next === 'resume' || state.next === 'finish' ? resumeTreeGuide : null,
+  }
+}
+
+/** What every save during setup returns beside its own result. */
+export async function nextStep(
+  ...from: Parameters<typeof readOnboarding>
+): Promise<z.infer<typeof NextStep>> {
+  const { complete, next, guide } = await readOnboarding(...from)
+  return { complete, next, guide }
 }
 
 const resumeName = /r[eé]sum[eé]|(?<!\p{L})cv(?!\p{L})|curriculum/iu

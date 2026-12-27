@@ -6,6 +6,8 @@ import {
   saveJobScores as keepScores,
   scoringWork,
 } from '../../job-applier/job-scores.js'
+import { nextStep } from '../../job-applier/onboarding.js'
+import { SearchPrioritiesSaved } from '../../job-applier/onboarding.schemas.js'
 import { mainResumeText } from '../../job-applier/resume-reading.js'
 import { mainResumeKey } from '../../job-applier/search-ideas.js'
 import {
@@ -23,6 +25,7 @@ import {
   StartJobScoresInput,
   StartJobScoringInput,
 } from '../../job-applier/search-priorities.schemas.js'
+import { jobApplierPaths } from '../../job-applier/storage.js'
 import { previewMode } from '../../lib/preview.js'
 import { nextRun } from '../../lib/start-once.js'
 import { collectTask, startTask } from '../../providers/registry.js'
@@ -46,16 +49,20 @@ export const saveSearchPriorities = pikkuSessionlessFunc({
     'Save what matters most to the person in a job. Do it in conversation, once their job search is saved. 1. Ask them in plain words to put these five in order, most important first: location, role, how well their experience fits, salary, industry. Say that ties are fine and that any of them may not matter at all. In the same exchange, ask only for what is missing to judge the ones they care about, such as the lowest salary and its currency, or industries they prefer or avoid. 2. Tell them the weights in one line, and what you noted, before you save. For five factors in order they are 33, 27, 20, 13 and 7 percent. In general, of n factors that count, the first gets n points, the next n - 1 and the last 1. Tied factors share the average, one that does not matter gets 0, and the points are brought to 100. 3. Call this only after their yes, with their ranking. Never rank for them or fill in an order they did not give. Tell them that they can change it at any time by saying so. New jobs are then scored with these weights, and jobs already scored get their new total at once. If they do not want to rank anything, call this with only `skip: true`, so that no later conversation asks again.',
   auth: false,
   input: SaveSearchPrioritiesInput,
-  output: SearchPriorities,
-  func: async ({ kysely, logger }, input, { rpc }) => {
+  output: SearchPrioritiesSaved,
+  func: async ({ kysely, workflowService, logger }, input, { rpc }) => {
+    const saved = async () => ({
+      ...(await read(kysely)),
+      ...(await nextStep(kysely, jobApplierPaths(), workflowService)),
+    })
     await save(kysely, input)
-    if (input.skip) return read(kysely)
+    if (input.skip) return saved()
     try {
       await rpc.invoke('startJobScoring', { again: true })
     } catch (error) {
       logger.warn('The priorities are saved. Jobs will be scored on the next check.', error)
     }
-    return read(kysely)
+    return saved()
   },
 })
 

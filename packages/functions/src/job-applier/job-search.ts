@@ -5,7 +5,11 @@ const linkedInSearch = 'https://www.linkedin.com/jobs/search/'
 // LinkedIn's own numbers for its workplace filter.
 const workplaceCodes = { onsite: '1', remote: '2', hybrid: '3' }
 
-/** The LinkedIn searches for what the person looks for, one for each keyword and place. */
+/**
+ * The LinkedIn searches for what the person looks for, one for each keyword and place. A place
+ * leaves out the remote jobs that are listed elsewhere, so who wants remote work also gets a
+ * remote search of each whole country, or of anywhere when a place does not tell its country.
+ */
 export function linkedInSearches({
   roles,
   locations,
@@ -13,7 +17,17 @@ export function linkedInSearches({
   exclude,
   queries,
 }: JobSearch): JobSearchView['linkedin'] {
-  const places = locations.length ? locations : [null]
+  const local = (locations.length ? locations : [null]).map((location) => ({
+    location,
+    workplaces,
+  }))
+  const everywhere = workplaces.includes('remote')
+    ? [...new Set(locations.map(countryOf))]
+        .filter(
+          (country) => !locations.some((each) => isCountry(each) && countryOf(each) === country),
+        )
+        .map((location) => ({ location, workplaces: ['remote' as const] }))
+    : []
   // Quoted, LinkedIn looks for the words of a title together.
   const quoted = (title: string) => `"${title.replaceAll('"', '')}"`
   const without = exclude.map((title) => ' NOT ' + quoted(title)).join('')
@@ -21,7 +35,7 @@ export function linkedInSearches({
   return words.flatMap((keywords) => {
     if (keywords.startsWith('https://www.linkedin.com/jobs/'))
       return [{ keywords, location: null, url: keywords }]
-    return places.map((location) => {
+    return [...local, ...everywhere].map(({ location, workplaces }) => {
       const query = new URLSearchParams({ keywords })
       if (location) query.set('location', location)
       if (workplaces.length)
@@ -58,10 +72,34 @@ export const matchesRole = (title: string, roles: string[], exclude: string[] = 
   !hasTerm(title, exclude)
 
 const states =
-  'Alabama AL,Alaska AK,Arizona AZ,Arkansas AR,California CA,Colorado CO,Connecticut CT,Delaware DE,Florida FL,Georgia GA,Hawaii HI,Idaho ID,Illinois IL,Indiana IN,Iowa IA,Kansas KS,Kentucky KY,Louisiana LA,Maine ME,Maryland MD,Massachusetts MA,Michigan MI,Minnesota MN,Mississippi MS,Missouri MO,Montana MT,Nebraska NE,Nevada NV,New Hampshire NH,New Jersey NJ,New Mexico NM,New York NY,North Carolina NC,North Dakota ND,Ohio OH,Oklahoma OK,Oregon OR,Pennsylvania PA,Rhode Island RI,South Carolina SC,South Dakota SD,Tennessee TN,Texas TX,Utah UT,Vermont VT,Virginia VA,Washington WA,West Virginia WV,Wisconsin WI,Wyoming WY'
+  'Alabama AL,Alaska AK,Arizona AZ,Arkansas AR,California CA,Colorado CO,Connecticut CT,Delaware DE,District of Columbia DC,Florida FL,Georgia GA,Hawaii HI,Idaho ID,Illinois IL,Indiana IN,Iowa IA,Kansas KS,Kentucky KY,Louisiana LA,Maine ME,Maryland MD,Massachusetts MA,Michigan MI,Minnesota MN,Mississippi MS,Missouri MO,Montana MT,Nebraska NE,Nevada NV,New Hampshire NH,New Jersey NJ,New Mexico NM,New York NY,North Carolina NC,North Dakota ND,Ohio OH,Oklahoma OK,Oregon OR,Pennsylvania PA,Rhode Island RI,South Carolina SC,South Dakota SD,Tennessee TN,Texas TX,Utah UT,Vermont VT,Virginia VA,Washington WA,West Virginia WV,Wisconsin WI,Wyoming WY'
 const stateCodes = new Map(
   states.split(',').map((state) => [state.slice(0, -3).toLowerCase(), state.slice(-2)]),
 )
+
+let countries: Map<string, string> | undefined
+/** English names and two-letter codes of countries, by their lower-case spelling. */
+function countryNames() {
+  if (countries) return countries
+  const names = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' })
+  const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
+  countries = new Map([['usa', 'United States']])
+  for (const code of letters.flatMap((first) => letters.map((second) => first + second))) {
+    const name = code === 'ZZ' ? undefined : names.of(code)
+    if (name) countries.set(code.toLowerCase(), name).set(name.toLowerCase(), name)
+  }
+  return countries
+}
+
+/** The country of a place such as "Columbus, Ohio" or "Berlin, Germany", or null if unclear. */
+function countryOf(place: string): string | null {
+  const last = plain(place.split(',').at(-1)!)
+  return isState(last) ? 'United States' : (countryNames().get(last) ?? null)
+}
+const plain = (place: string) => place.replaceAll('.', '').trim().toLowerCase()
+const isState = (place: string) =>
+  stateCodes.has(place) || [...stateCodes.values()].includes(place.toUpperCase())
+const isCountry = (place: string) => !isState(plain(place)) && countryNames().has(plain(place))
 
 /** Whether a posting's location is in a place. LinkedIn writes "Philadelphia, PA". */
 export function isIn(location: string, place: string) {

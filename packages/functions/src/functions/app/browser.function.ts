@@ -4,20 +4,22 @@ import { browseForMain, mainTools } from '../../job-applier/browser-steps.js'
 import {
   BrowseInput,
   BrowseOutput,
-  BrowserSetup,
   BrowserSetupInput,
 } from '../../job-applier/browser-setup.schemas.js'
+import { nextStep } from '../../job-applier/onboarding.js'
+import { BrowserSetupStep } from '../../job-applier/onboarding.schemas.js'
+import { jobApplierPaths } from '../../job-applier/storage.js'
 import { refuseInPreview } from '../../lib/preview.js'
 import { shareBrowserChoice } from '../../providers/task-access.js'
 
 export const setUpBrowser = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read or change which browser does LinkedIn work and form filling. With `use: background` Job Applier runs its own browser out of sight, where the person signs in to LinkedIn once: `signIn` opens that window, and only the person types there. `linkedin` says whether it is signed in. Change it only when the person says so.',
+    'Read or change which browser does LinkedIn work and form filling. With `use: background` Job Applier runs its own browser out of sight, where the person signs in to LinkedIn once: `signIn` opens that window, and only the person types there. `linkedin` says whether it is signed in. During setup, `guide` says what comes next. Change it only when the person says so.',
   auth: false,
   input: BrowserSetupInput,
-  output: BrowserSetup,
-  func: async ({ backgroundBrowser: browser }, { use, signIn, check }) => {
+  output: BrowserSetupStep,
+  func: async ({ kysely, workflowService, backgroundBrowser: browser }, { use, signIn, check }) => {
     if (use || signIn || check) refuseInPreview()
     const { browser: installed } = await browser.state()
     if ((use === 'background' || signIn || check) && !installed)
@@ -34,7 +36,10 @@ export const setUpBrowser = pikkuSessionlessFunc({
     } catch (error) {
       throw new ConflictError('The background browser did not answer. Try again.', { cause: error })
     }
-    return browser.state()
+    return {
+      ...(await browser.state()),
+      ...(await nextStep(kysely, jobApplierPaths(), workflowService)),
+    }
   },
 })
 
