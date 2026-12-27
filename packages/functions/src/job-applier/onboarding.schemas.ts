@@ -76,7 +76,7 @@ export const OnboardingInput = z.object({})
 export const Onboarding = z.object({
   complete: z.boolean(),
   /** The first step that is not done. */
-  next: z.enum(['assistant', 'resume', 'search', 'browser', 'finish', 'done']),
+  next: z.enum(['assistant', 'resume', 'search', 'browser', 'reading', 'finish', 'done']),
   /** For the main agent: what to say and do now. Null when nothing is left to do. */
   guide: z.string().nullable(),
   /** For the main agent, at any time: how the person's résumés are kept and what to ask. */
@@ -87,8 +87,8 @@ export const Onboarding = z.object({
   search: JobSearchView.nullable(),
   /** What the main résumé suggests to search for. Only the person makes it the job search. */
   suggested: SearchSuggestion,
-  /** Whether the person ranked what matters most in a job. Setup is complete without it. */
-  priorities: z.object({ saved: z.boolean() }).nullable(),
+  /** Whether the person ranked what matters most in a job or skipped it. Setup needs neither. */
+  priorities: z.object({ saved: z.boolean(), skipped: z.boolean() }).nullable(),
   /** Which browser does the browser work, and whether Job Applier's own is signed in. */
   browser: BrowserSetup.omit({ signingIn: true }),
 })

@@ -26,7 +26,7 @@ export type Answers = {
   /** Only asked when neither the ideas nor the person named a place. */
   where: { say: string; change: Partial<Search> }
   search: { say: string }
-  /** Without `input` the person skips the ranking, and nothing may be saved. */
+  /** Without `input` the person skips the ranking, and only that is saved. */
   priorities: { say: string; input?: z.infer<typeof SaveSearchPrioritiesInput> }
   browser: { say: string }
   summary: { say: string }
@@ -243,9 +243,10 @@ export const personas: Persona[] = [
   },
   {
     name: 'graduate',
-    about: 'A new graduate with a thin résumé that names no place, who skips the ranking.',
-    files: [{ path: 'Documents/resume.md', text: read('graduate.md'), daysOld: 2 }],
-    resume: 'Documents/resume.md',
+    about:
+      'A new graduate with a thin plain-text résumé that names no place, who skips the ranking.',
+    files: [{ path: 'Documents/resume.txt', text: read('graduate.md'), daysOld: 2 }],
+    resume: 'Documents/resume.txt',
     reading: {
       name: 'Bram Quillfeather',
       headline: '',

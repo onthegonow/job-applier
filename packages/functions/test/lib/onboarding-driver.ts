@@ -221,17 +221,21 @@ export async function setUpPerson({
       asks: /rank what matters most/,
       tools: ['saveSearchPriorities', 'readSearchPriorities'],
       act: async () => {
-        const { input } = ask(
+        const { input = { skip: true as const } } = ask(
           'priorities',
           'What matters most in a job: location, role, experience fit, salary or industry? Ties, “doesn’t matter” and “skip” are fine.',
         )!
-        if (!input) return say('Note', 'Skipped, so nothing is saved.')
         const { weights } = await tool<z.infer<typeof SearchPriorities>>(
           'saveSearchPriorities',
           input,
           (saved) => saved.weights,
         )
-        say('Assistant', `Saved as ${brief(weights)}. You can change this at any time.`)
+        say(
+          'Assistant',
+          weights
+            ? `Saved as ${brief(weights)}. You can change this at any time.`
+            : 'Skipped. You can still rank them whenever you like.',
+        )
       },
     },
     { name: 'scan', line: /probably a scan/, asks: /./, act: async () => stopFor('scan') },
@@ -281,15 +285,11 @@ export async function setUpPerson({
           `I read your résumé, ${review!.resume.name}. Nothing is missing. Is it right?`,
         )
         await tool('approveMainResume', { revision })
-        // The yes is taken at once and used a moment later. Until then the guide asks again.
-        await until('The approved résumé', async () => {
-          const now = await tool<z.infer<typeof MainResumeReading>>(
-            'getResumeReading',
-            {},
-            ({ state }) => ({ state }),
-          )
-          return now.state !== 'review'
-        })
+        // An assistant that reads on right away must not be told to ask again.
+        const { resume, guide } = await read()
+        same('the approved résumé', resume?.reading, 'ready')
+        if (guide?.includes('approveMainResume'))
+          throw new Deviation('The guide asks again for a résumé that is already approved.')
       },
     },
     {
@@ -340,10 +340,16 @@ export async function setUpPerson({
       },
     },
     {
+      name: 'before the end',
+      line: /^Everything else is saved/,
+      asks: /before any search is offered/,
+    },
+    {
       name: 'finish',
       line: /finishOnboarding/,
       tools: ['saveMainResume', 'saveJobSearch', 'saveResumePreferences', 'finishOnboarding'],
       act: async (state) => {
+        same('the résumé at the end of setup', state.resume?.reading, 'ready')
         ask('finish', 'Is there anything to change, or shall I finish the setup?')
         await tool('finishOnboarding')
         if (guideHas(state, 'firstSearch'))
@@ -520,6 +526,9 @@ export async function setUpPerson({
     })
   }
 
+  // A new conversation has settled nothing itself, and is asked for nothing.
+  same('the guide in a new conversation', (await read()).guide, null)
+
   // What the person should have now.
   const main = await request<z.infer<typeof ReadMainThreadOutput>>('/assistant/thread/read', {
     caller,
@@ -540,12 +549,12 @@ export async function setUpPerson({
   const priorities = await tool<z.infer<typeof SearchPriorities>>(
     'readSearchPriorities',
     {},
-    ({ saved, weights }) => ({ saved, weights }),
+    ({ saved, skipped, weights }) => ({ saved, skipped, weights }),
   )
   same(
     'the ranking',
-    [priorities.saved, priorities.weights],
-    [!!expected.weights, expected.weights],
+    [priorities.saved, priorities.skipped, priorities.weights],
+    [!!expected.weights, !expected.weights, expected.weights],
   )
   const { resumes } = await tool<z.infer<typeof ResumeTree>>('listResumes', {}, (tree) =>
     tree.resumes.map(({ name, label, region }) => ({ name, label, region })),

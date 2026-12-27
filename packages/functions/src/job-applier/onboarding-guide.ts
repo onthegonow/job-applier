@@ -18,13 +18,13 @@ export const resumeTreeGuide = [
 ].join('\n')
 
 /** What becomes of the saved résumé, from its file to the person's yes. */
-function readingGuide(resume: State['resume']): string {
+function readingGuide({ next, resume }: Pick<State, 'next' | 'resume'>): string {
   const again = 'call readResumeAgain'
   switch (resume?.reading) {
     case 'unread':
       return `The main résumé has not been read into the editor yet. To start, ${again}.`
     case 'reading':
-      return 'Job Applier is now reading the main résumé into its editable form, which takes a few minutes. Tell the person once that you will show it to them for a check, and carry on. Read this again later.'
+      return `Job Applier is now reading the main résumé into its editable form, which takes a few minutes. Tell the person once that you will show it to them for a check${next === 'reading' ? ' and that setup ends after it. Nothing else is left before that, so read this again shortly.' : ', and carry on. Read this again later.'}`
     case 'review':
       return `The main résumé has been read and waits for the person’s check. Call getResumeReading. Show them the reading, and above all what is in unmatched and leftOut, or point them to the Résumé page in the Job Applier window. Ask whether it is right. After their yes, call approveMainResume with its revision. If something is wrong, ${again} with what they said. Never approve it for them.`
     case 'no_text':
@@ -73,9 +73,16 @@ export function prioritiesGuide({
   search,
   priorities,
 }: Pick<State, 'next' | 'search' | 'priorities'>): string | null {
-  if (!search || !priorities || priorities.saved || next === 'assistant' || next === 'resume')
+  if (
+    !search ||
+    !priorities ||
+    priorities.saved ||
+    priorities.skipped ||
+    next === 'assistant' ||
+    next === 'resume'
+  )
     return null
-  return 'Before anything else below, ask the person once, in plain text, to rank what matters most when jobs are sorted: location, role, experience fit, salary and industry. Ties and “doesn’t matter” are fine, and so is “skip”. Propose the resulting weights back in one line, and after their yes save them with saveSearchPriorities. Say that they can change this at any time (readSearchPriorities shows it). Never invent a ranking for them. If they skip it, save nothing, carry on, and do not ask again in this conversation.'
+  return 'Before anything else below, ask the person once, in plain text, to rank what matters most when jobs are sorted: location, role, experience fit, salary and industry. Ties and “doesn’t matter” are fine, and so is “skip”. Propose the resulting weights back in one line, and after their yes save them with saveSearchPriorities. Say that they can change this at any time (readSearchPriorities shows it). Never invent a ranking for them. If they skip it, call saveSearchPriorities with only `skip: true` and carry on. They are not asked again, and can still rank them whenever they say so.'
 }
 
 const list = (items: string[]) => items.join(', ')
@@ -85,11 +92,11 @@ const list = (items: string[]) => items.join(', ')
  * the state, so every assistant gets the same words and they always fit the app's version.
  */
 export function onboardingGuide(state: State): string | null {
-  return (
-    [prioritiesGuide(state), setupGuide(state), readingGuide(state.resume)]
-      .filter(Boolean)
-      .join('\n') || null
-  )
+  const reading = readingGuide(state)
+  // At the end, a résumé that could not be read is settled before setup is finished.
+  const steps =
+    state.next === 'finish' ? [reading, setupGuide(state)] : [setupGuide(state), reading]
+  return [prioritiesGuide(state), ...steps].filter(Boolean).join('\n') || null
 }
 
 function setupGuide({ next, assistant, resume, search, suggested, browser }: State): string | null {
@@ -129,6 +136,8 @@ function setupGuide({ next, assistant, resume, search, suggested, browser }: Sta
             'Ask whether to use it. After a yes, call setUpBrowser with `use: background` and `signIn`. After a no, call it with `use: person`: their own browser is used, as their assistant drives it.',
             always,
           ].join('\n')
+    case 'reading':
+      return 'Everything else is saved. The person’s yes to the reading of their main résumé comes next, before setup is finished and before any search is offered.'
     case 'finish':
       return [
         `Sum up what is saved and ask whether it is right. Main résumé: ${resume?.name ?? 'the one in listResumes'}. Role types: ${list(search?.roles ?? [])}. Locations: ${list(search?.locations ?? []) || 'anywhere'}. Workplace: ${list(search?.workplaces ?? []) || 'any'}.${search?.keywords.length ? ` Keywords: ${list(search.keywords)}.` : ''}${search?.exclude.length ? ` Titles left out: ${list(search.exclude)}.` : ''}${search?.queries.length ? ` Their own searches: ${search.queries.length}.` : ''}`,

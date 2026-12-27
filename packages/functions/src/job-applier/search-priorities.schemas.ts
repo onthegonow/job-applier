@@ -39,12 +39,22 @@ export const SaveSearchPrioritiesInput = z
     preferences: Preferences.optional().describe(
       'What the person said about a factor, in short words, such as salary "At least 90,000 USD a year" or industry "Prefers health care, avoids gambling". It replaces all saved preferences, so repeat what stays. Leave it out to keep them.',
     ),
+    skip: z
+      .literal(true)
+      .optional()
+      .describe(
+        'Alone, when the person does not want to rank them. They are not asked again. A ranking that is already saved stays.',
+      ),
   })
-  .describe('Give either `ranking` or `weights`. A ranking names each of the five factors once.')
+  .describe(
+    'Give either `ranking` or `weights`, or only `skip`. A ranking names each of the five factors once.',
+  )
 
 export const SearchPrioritiesInput = z.object({})
 export const SearchPriorities = z.object({
   saved: z.boolean(),
+  /** They were asked and did not want to rank. They can still do it at any time. */
+  skipped: z.boolean(),
   /** Null until the person ranked the factors. Then nothing is weighted. */
   weights: Weights.nullable(),
   /** Null when the person gave weights themselves. */
