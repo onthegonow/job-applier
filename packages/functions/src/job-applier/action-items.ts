@@ -72,6 +72,8 @@ export type Sources = {
   inbox: { mailbox: string; failed: boolean } | null
   /** Job Applier's own browser is in use and LinkedIn signed it out. */
   signedOut?: boolean
+  /** What a person who finished setup has not done yet. */
+  firstSteps?: { search: boolean; mail: boolean }
 }
 
 /** What the Working section is computed from. A request whose status is null could not be read. */
@@ -342,6 +344,23 @@ export function listItems(s: Sources): Draft[] {
       }),
     )
 
+  if (s.firstSteps?.search)
+    out.push(
+      item('firstSearch', null, 'setup', '', {
+        reason:
+          'Setup is done and no job is in the tracker yet. Offer to run the first job search now.',
+      }),
+    )
+  if (s.firstSteps?.mail)
+    out.push(
+      item('connectMail', null, 'setup', '', {
+        urgency: 'low',
+        focus: 'assistant',
+        reason:
+          'No mail is connected. If the person wants replies to their applications tracked, they enter the mail address in Settings in the Job Applier window. It is optional.',
+      }),
+    )
+
   if (s.setup) {
     const { next, about } = s.setup
     const assistant = s.setup.assistants.find(({ id }) => id === about)
@@ -590,7 +609,10 @@ export async function writtenDrafts(
   return drafts
 }
 
-async function sources(services: Services): Promise<Sources> {
+/** Connecting mail is optional, so it is offered only for a while after setup. */
+const offerMail = 7 * day
+
+async function sources(services: Services, now: number): Promise<Sources> {
   const { kysely: db, catalogSheets, workflowRunService: runs, logger } = services
   const paths = jobApplierPaths()
   const tracker = await readTracker(db, catalogSheets, paths)
@@ -598,6 +620,10 @@ async function sources(services: Services): Promise<Sources> {
   const { mailbox } = settings()
   const browser = await browserChoice(db)
   const stopped = await stoppedRequests(db)
+  const finished = await db
+    .selectFrom('jobApplierOnboarding')
+    .select('completedMs')
+    .executeTakeFirst()
   const reading = await mainResumeReading({
     kysely: db,
     workflowService: services.workflowService,
@@ -661,6 +687,10 @@ async function sources(services: Services): Promise<Sources> {
     setup: await readSetup(services),
     inbox: mailbox ? { mailbox, failed: !!inbox?.lastError } : null,
     signedOut: browser.use === 'background' && browser.linkedin === 'signed_out',
+    firstSteps: finished && {
+      search: !tracker.jobs.length,
+      mail: !mailbox && now - finished.completedMs < offerMail,
+    },
   }
 }
 
@@ -673,7 +703,7 @@ export async function actionItems(
   now = Date.now(),
 ): Promise<z.infer<typeof ActionList>> {
   const { kysely: db, workflowRunService: runs, logger } = services
-  const saved = await sources(services)
+  const saved = await sources(services, now)
   const unknown: z.infer<typeof FeedPart>[] = []
   const read = async <T>(part: z.infer<typeof FeedPart>, from: () => Promise<T>, otherwise: T) => {
     try {

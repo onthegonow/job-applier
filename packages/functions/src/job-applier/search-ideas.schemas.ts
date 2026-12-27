@@ -16,7 +16,7 @@ export type SearchIdeas = z.infer<typeof SearchIdeas>
 
 export const SearchSuggestion = z.object({
   state: z.enum([
-    /** No résumé is saved, or nobody asked for ideas from it. */
+    /** Nobody asked for ideas from a saved résumé, or the person has saved a search since. */
     'none',
     'reading',
     /** They wait for the person. Nothing is searched for before a job search is saved. */

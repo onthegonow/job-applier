@@ -13,6 +13,7 @@ import {
   usualFolders,
 } from '../../job-applier/onboarding.js'
 import {
+  ChooseAssistantInput,
   MainResumeLink,
   Onboarding,
   OnboardingInput,
@@ -29,6 +30,7 @@ import {
 import { ResumePreferencesInput } from '../../job-applier/resume-reading.schemas.js'
 import { ideasWork, mainResumeKey } from '../../job-applier/search-ideas.js'
 import { nextRun } from '../../lib/start-once.js'
+import { assistantApps } from '../../providers/adapters/apps.js'
 
 const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[0]) =>
   readSetup(kysely, jobApplierPaths(), workflowService)
@@ -36,12 +38,26 @@ const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[
 export const readOnboarding = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `guide` is not null, do what it says. `resumes` says how their résumés are kept as a tree of forks, and holds at any time. Afterwards use this résumé and search, and never assume a profession or a place. `suggested` holds ideas from the résumé that the person has not confirmed: never search for them.',
+    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `guide` is not null, do what it says. `resumes` says how their résumés are kept as a tree of forks, on the steps that need it. listResumes gives it at any time. Afterwards use this résumé and search, and never assume a profession or a place. `suggested` holds ideas from the résumé that the person has not confirmed: never search for them.',
   auth: false,
   readonly: true,
   input: OnboardingInput,
   output: Onboarding,
   func: async ({ kysely, workflowService }) => read({ kysely, workflowService }),
+})
+
+export const chooseAssistant = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Save which assistant does Job Applier’s own work, as its button in Settings does. Ask the person first, and suggest the one this conversation runs in. It can be changed at any time.',
+  auth: false,
+  input: ChooseAssistantInput,
+  output: Onboarding,
+  func: async ({ kysely, workflowService }, { assistant }, { rpc }) => {
+    const { id } = assistantApps.find(({ name }) => name === assistant)!
+    await rpc.invoke('setUpAssistant', { choose: id })
+    return read({ kysely, workflowService })
+  },
 })
 
 export const findResumes = pikkuSessionlessFunc({

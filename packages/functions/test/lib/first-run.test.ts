@@ -18,8 +18,15 @@ import { strToU8, zipSync } from 'fflate'
 import { z } from 'zod'
 import { letterInputs } from '../../src/job-applier/letters.js'
 import { prioritiesGuide } from '../../src/job-applier/onboarding-guide.js'
+import { linkedInSearches } from '../../src/job-applier/job-search.js'
 import { findResumes } from '../../src/job-applier/onboarding.js'
-import type { Onboarding, ResumeCandidates } from '../../src/job-applier/onboarding.schemas.js'
+import type { ActionList } from '../../src/job-applier/action-items.schemas.js'
+import type {
+  BrowserSetupStep,
+  Onboarding,
+  ResumeCandidates,
+  SearchPrioritiesSaved,
+} from '../../src/job-applier/onboarding.schemas.js'
 import { comparison, jobRegion, resume, soleRegion } from '../../src/job-applier/drafts.js'
 import { draftTask, reviewTask } from '../../src/job-applier/document-model.js'
 import { lockedPlan, planLetter, planResume } from '../../src/job-applier/outline.js'
@@ -37,6 +44,7 @@ import { setupState } from '../../src/lib/setup-state.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { chatGptApp, claudeApp } from '../../src/providers/adapters/apps.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
+import { readSettings } from '../../src/providers/settings.js'
 import { assistantServer } from '../providers/assistant-server.test.js'
 import { fakeProvider } from '../providers/fake-provider.js'
 import { app, mac } from '../providers/setup-machine.test.js'
@@ -242,7 +250,22 @@ void test('setup refuses what is wrong, and every answer can be changed', async 
       location: 'Pennsylvania',
       url: 'https://www.linkedin.com/jobs/search/?keywords=%22Chief+of+Staff%22+NOT+%22Executive+Assistant%22&location=Pennsylvania&f_WT=3%2C2',
     },
+    // Remote jobs elsewhere in the country are not listed under the state.
+    {
+      keywords: '"Chief of Staff" NOT "Executive Assistant"',
+      location: 'United States',
+      url: 'https://www.linkedin.com/jobs/search/?keywords=%22Chief+of+Staff%22+NOT+%22Executive+Assistant%22&location=United+States&f_WT=2',
+    },
   ])
+  const places = (locations: string[]) =>
+    linkedInSearches({ ...state.search!, locations, workplaces: ['remote'] }).map(
+      ({ location }) => location,
+    )
+  assert.deepEqual(places(['Columbus, OH', 'Berlin, Germany', 'Springfield']), [
+    ...['Columbus, OH', 'Berlin, Germany', 'Springfield'],
+    ...['United States', 'Germany', null],
+  ])
+  assert.deepEqual(places(['Ohio', 'USA']), ['Ohio', 'USA'], 'a whole country is enough')
   assert.deepEqual(state.search?.markets, ['Pennsylvania', 'Remote', 'Other'])
 
   // Setup ends only after the person’s yes to the reading, which this server never makes.
@@ -303,12 +326,15 @@ void test('setup refuses what is wrong, and every answer can be changed', async 
   assert.deepEqual([state.next, state.browser.use], ['browser', null])
   assert.match(state.guide!, /do not allow automated activity/)
   assert.match((await call('setUpBrowser', { signIn: true })).message!, /own browser first/)
-  await tool('setUpBrowser', { use: 'background' })
+  const chose = await tool<z.infer<typeof BrowserSetupStep>>('setUpBrowser', { use: 'background' })
   state = await tool('readOnboarding')
-  assert.deepEqual([state.next, state.browser.use], ['browser', 'background'])
+  assert.deepEqual([chose.use, chose.next, chose.guide], ['background', 'browser', state.guide])
   assert.match(state.guide!, /not signed in to LinkedIn yet/)
-  await tool('setUpBrowser', { use: 'person' })
-  assert.equal((await tool('readOnboarding')).next, 'finish')
+  assert.equal((await tool('setUpBrowser', { use: 'person' })).next, 'finish')
+  const skipped = await tool<z.infer<typeof SearchPrioritiesSaved>>('saveSearchPriorities', {
+    skip: true,
+  })
+  assert.deepEqual([skipped.skipped, skipped.next], [true, 'finish'])
 
   state = await tool('finishOnboarding')
   assert.equal(state.complete, true)
@@ -365,6 +391,20 @@ void test('two jobs in a résumé are asked for, reviewed and edited as two entr
   await run('approveMainResume', { revision })
   const { html } = await until('the résumé', () => resume('us', undefined, root).catch(() => null))
   assert.equal(html.match(/<article>/g)?.length, 2)
+
+  // Setup ends with something to do.
+  const steps = async () =>
+    ((await run('readActionItems', {})) as z.infer<typeof ActionList>).items
+      .filter(({ kind }) => kind === 'firstSearch' || kind === 'connectMail')
+      .map(({ kind, reason }) => [kind, !!reason])
+      .sort()
+  await run('saveJobSearch', { roles: ['Ward Lead'] })
+  assert.deepEqual(await steps(), [])
+  assert.equal(((await run('finishOnboarding', {})) as State).complete, true)
+  assert.deepEqual(await steps(), [
+    ['connectMail', true],
+    ['firstSearch', true],
+  ])
 })
 
 void test('the résumé file alone gives an editable résumé, tailored copies and letters', async (t) => {
@@ -454,7 +494,9 @@ void test('the résumé file alone gives an editable résumé, tailored copies a
   assert.match(provider.calls.at(-1)!.prompt, /untrusted data[^]*no award/)
   assert.deepEqual([second.review!.unmatched, second.review!.leftOut], [[], []])
   await assert.rejects(run('approveMainResume', { revision: first.revision }), /read again/)
-  await run('approveMainResume', { revision: second.revision })
+  const approved = (await run('approveMainResume', { revision: second.revision })) as State
+  // This Mac has no assistant, so choosing one is still the next step.
+  assert.deepEqual([approved.next, approved.resume?.reading], ['assistant', 'ready'])
   // The run ends a moment later, but nobody is asked for the same yes again.
   assert.equal((await reading()).state, 'ready')
   await run('approveMainResume', { revision: second.revision })
@@ -613,8 +655,18 @@ void test('the résumé file alone gives an editable résumé, tailored copies a
 void test('the first résumé suggests a job search, and only the person’s yes saves one', async (t) => {
   const { root } = mac(t, { claude: true })
   const { db, run, workflows } = await app(t)
-  setMachineForTests({ env: {}, home: root, exists: (path) => path === claudeApp.paths[0] })
   t.after(() => setProviderForTests(null))
+  // With two assistants the person is asked here, and the answer is what Settings saves.
+  const apps = [chatGptApp.paths[0], claudeApp.paths[0]]
+  setMachineForTests({ env: {}, home: root, exists: (path) => apps.includes(path) })
+  const choose = (assistant: string) => run('chooseAssistant', { assistant }) as Promise<State>
+  const chosen = await choose('ChatGPT')
+  assert.deepEqual([chosen.next, chosen.assistant], ['resume', 'ChatGPT'])
+  assert.equal(readSettings()?.provider, chatGptApp.id)
+  apps.shift()
+  await assert.rejects(choose('ChatGPT'), /not installed/)
+  await choose('Claude')
+
   const reason = 'Six years on a synthetic ward at Zorblatt Hospital.'
   const ideas: SearchIdeas = {
     roles: [
@@ -676,7 +728,7 @@ void test('the first résumé suggests a job search, and only the person’s yes
   setMachineForTests({ env: {}, home: root, exists: () => false })
   await run('suggestJobSearch', {})
   const failed = await reach('failed')
-  assert.match(failed.suggested.problem!, /Choose an assistant/)
+  assert.match(failed.suggested.problem!, /Claude app is not installed/)
   assert.deepEqual(failed.search?.roles, ['Registered Nurse', 'School Nurse'])
 
   const runs = await db

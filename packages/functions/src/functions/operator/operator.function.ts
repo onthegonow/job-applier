@@ -104,6 +104,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
     const data = input as never
     const tools = {
       readOnboarding: () => rpc.invoke('readOnboarding', data),
+      chooseAssistant: () => rpc.invoke('chooseAssistant', data),
       findResumes: () => rpc.invoke('findResumes', data),
       saveMainResume: () => rpc.invoke('saveMainResume', data),
       readMainResume: () => rpc.invoke('readMainResume', data),
