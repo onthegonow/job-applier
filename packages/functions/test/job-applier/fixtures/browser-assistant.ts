@@ -28,8 +28,11 @@ export function browserAssistant(work: (request: Request) => Promise<unknown>, l
       const parsed = parseAnswer(answer, task.request.schema)
       task.answer = answer
       task.state = parsed.ok ? { state: 'ready' } : failed('invalid_output')
-    } catch {
-      if (task.state.state === 'running') task.state = lost(task.request)
+    } catch (error) {
+      if (task.state.state !== 'running') return
+      // Work may throw the failure the assistant reports, such as a usage limit.
+      const reported = error as Partial<TaskError>
+      task.state = reported.code ? failed(reported.code, reported.effects) : lost(task.request)
     }
   }
   const provider: Provider = {

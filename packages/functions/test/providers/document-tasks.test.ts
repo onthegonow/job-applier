@@ -6,6 +6,7 @@ import { runPath } from '../../src/job-applier/outline.js'
 import { writeJson, writePrivate } from '../../src/job-applier/storage.js'
 import { runRules } from '../../src/learning/rules.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
+import { limitWait, usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
 import { answerAsWorker, app, mac, type Installed } from './setup-machine.test.js'
 
 const text = 'In 12 years in product, I built a team and signed five customers.'
@@ -145,27 +146,55 @@ void test('a wrong answer is repaired once, then named', async (t) => {
   assert.match(prompts()[1], /previous answer was rejected/)
 })
 
-const later = Math.floor(Date.now() / 1000) + 3600
-for (const [problem, error] of [
-  ['signed_out', { message: 'x', codexErrorInfo: 'unauthorized' }],
-  ['quota', { message: 'x', codexErrorInfo: 'usageLimitExceeded' }],
-] as const)
-  void test(`${problem} ends the run once, with its reason`, async (t) => {
-    const { plan, prompts, generate, finished, progress, started } = await writing(t, {
-      chatGpt: true,
-      claude: true,
-    })
-    chooseAssistant('codex')
-    plan({ error, resetsAt: later })
-    const runId = await generate()
-    assert.equal((await finished(runId)).status, 'failed')
-    assert.equal(prompts().length, 1)
-    const view = (await progress(runId)) as Record<string, unknown>
-    assert.equal(view.problem, problem)
-    assert.equal(view.assistant, 'ChatGPT')
-    assert.equal(view.resumeAt, problem === 'quota' ? later * 1000 : undefined)
-    assert.ok(started().every((line) => line.includes('codex')))
+void test('signed_out ends the run once, with its reason', async (t) => {
+  const { plan, prompts, generate, finished, progress, started } = await writing(t, {
+    chatGpt: true,
+    claude: true,
   })
+  chooseAssistant('codex')
+  plan({ error: { message: 'x', codexErrorInfo: 'unauthorized' } })
+  const runId = await generate()
+  assert.equal((await finished(runId)).status, 'failed')
+  assert.equal(prompts().length, 1)
+  const view = (await progress(runId)) as Record<string, unknown>
+  assert.deepEqual([view.problem, view.assistant], ['signed_out', 'ChatGPT'])
+  assert.ok(started().every((line) => line.includes('codex')))
+})
+
+void test('a usage limit is waited out until its reset, then the run finishes by itself', async (t) => {
+  const { plan, prompts, generate, finished, workflows } = await writing(t, { chatGpt: true })
+  const later = Math.floor(Date.now() / 1000) + 3600
+  plan({ error: { message: 'x', codexErrorInfo: 'usageLimitExceeded' }, resetsAt: later })
+  const runId = await generate()
+  // The first turn has read its plan by now. The limit is over for the turns after it.
+  while (!prompts().length) await new Promise((r) => setTimeout(r, 5))
+  plan({ answer: [draft, draft, review] })
+  const { status, tasks } = await finished(runId)
+  assert.equal(status, 'completed')
+  assert.equal(prompts().length, 3)
+  assert.deepEqual(
+    tasks.map((task) => [task.state, task.errorCode, task.resumeMs]),
+    [
+      ['failed', 'quota', later * 1000],
+      ['answered', null, null],
+      ['answered', null, null],
+    ],
+  )
+  const steps = (await workflows.getRunHistory(runId)).map((step) => step.stepName)
+  assert.deepEqual(
+    steps.filter((name) => name.startsWith('Wait out')),
+    ['Wait out the usage limit on the draft 1'],
+  )
+
+  // The wait is the reset time and a minute, or the back-off when the assistant gives no time.
+  const stopped = (error: object) =>
+    limitWait({ state: 'failed', error: { code: 'quota', message: '', ...error } as never }, 4000)
+  assert.equal(stopped({ effects: 'none', resumeAt: 10_000 }).wait, '66s')
+  assert.equal(stopped({ effects: 'none' }).wait, usageLimitBackoffMs / 1000 + 's')
+  assert.deepEqual(stopped({ effects: 'none' }).rounds, [1, 2, 3, 4, 5])
+  // Work that may have changed something outside is never asked again.
+  assert.deepEqual(stopped({ effects: 'possible' }), { limited: false, wait: '0s', rounds: [] })
+})
 
 void test('nothing starts while the choice is open or its app is gone', async (t) => {
   const { generate, finished, started, install, run } = await writing(t, {

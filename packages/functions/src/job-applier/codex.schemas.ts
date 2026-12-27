@@ -10,7 +10,11 @@ export const TurnClaim = z.object({
   attempt: z.number().int().optional(),
 })
 // Pikku stores step results: IDs and numbers only, never answers, quotes or drafts.
-export const AssignedTurn = TurnTicket.extend({ provider: z.string() })
+export const AssignedTurn = TurnTicket.extend({
+  provider: z.string(),
+  /** Form entry. It is asked once, so no wait for a usage limit asks it again. */
+  once: z.boolean().optional(),
+})
 export const StartedTurn = AssignedTurn.extend({ version: z.number().int().optional() })
 export const TurnProgress = z.object({ done: z.boolean() })
 export const TurnFailure = TurnTicket.extend({ message: z.string() })

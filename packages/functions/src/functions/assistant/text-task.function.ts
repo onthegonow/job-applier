@@ -2,12 +2,14 @@ import { z } from 'zod'
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { checkTask, clearTask, collectTask, startTask } from '../../providers/registry.js'
+import { limitWait } from '../../providers/usage-limit.js'
 import {
   StartedTextTask,
   TextCheckInput,
   TextCheckResult,
   TextCheckRun,
   TextTaskProgress,
+  UsageLimit,
 } from './text-task.schemas.js'
 
 // Every text task has the workflow in `text-task.workflow.ts`. A feature writes its own start
@@ -26,6 +28,17 @@ export const checkTextTask = pikkuSessionlessFunc({
       code: task.state === 'failed' ? task.error.code : null,
     }
   },
+})
+
+// A workflow asks this after each wait for an answer. On a limit it sleeps for `wait` and
+// repeats its start step under a new step name, which is a new stable key.
+export const checkUsageLimit = pikkuSessionlessFunc({
+  description:
+    'Say whether a usage limit stopped a task, and how long to wait before asking again.',
+  auth: false,
+  input: StartedTextTask,
+  output: UsageLimit,
+  func: async ({ kysely }, started) => limitWait(await checkTask(kysely, started)),
 })
 
 export const clearTextTask = pikkuSessionlessFunc({

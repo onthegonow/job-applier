@@ -10,6 +10,13 @@ export const TextTaskProgress = z.object({
   code: ErrorCode.nullable(),
 })
 
+/** `wait` is a Pikku duration, such as `3660s`. `rounds` numbers the times to ask again. */
+export const UsageLimit = z.object({
+  limited: z.boolean(),
+  wait: z.string(),
+  rounds: z.array(z.number()),
+})
+
 export const TextCheckInput = z.object({
   /** A provider ID. Without one, the provider in use is checked. */
   provider: z.string().max(50).optional(),
