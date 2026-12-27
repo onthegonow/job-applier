@@ -79,6 +79,8 @@ export const Onboarding = z.object({
   next: z.enum(['assistant', 'resume', 'search', 'browser', 'finish', 'done']),
   /** For the main agent: what to say and do now. Null when nothing is left to do. */
   guide: z.string().nullable(),
+  /** For the main agent, at any time: how the person's résumés are kept and what to ask. */
+  resumes: z.string(),
   /** The assistant that Job Applier uses. */
   assistant: z.string().nullable(),
   resume: MainResume.extend({ reading: ReadingState, ...ResumePreferences.shape }).nullable(),
@@ -94,6 +96,8 @@ export const ResumeCandidates = z.object({
   files: z.array(z.object({ path: z.string(), name: z.string(), modifiedAt: z.string() })),
   /** Folders that this Mac did not let the app look in. */
   unreadable: z.array(z.string()),
+  /** The same in words for the person, or null. The files that were found are still listed. */
+  note: z.string().nullable(),
 })
 
 const fileName = z.string().min(1).max(255)
