@@ -14,6 +14,8 @@ const PdfFile = z.object({ path: z.string(), exists: z.boolean() })
 export const ResumeNode = z.object({
   id,
   name: z.string(),
+  /** What to call it: its name, with the job or role added when others have the same name. */
+  displayName: z.string(),
   /** `main`, `role`, `opportunity`, or another word of the person's. */
   label: z.string(),
   /** The ID of the résumé it was forked from. */
@@ -169,8 +171,24 @@ export const HandoffDraft = z.record(field, z.string().max(4000))
 export const ImportResumesInput = z.object({
   path: z.string().max(1024).describe('The full path of the handoff file, which ends in .json.'),
 })
+export const ResumePdf = z.object({
+  id,
+  /** Its displayName. */
+  name: z.string(),
+  /** Where its PDF is, or would be. */
+  path: z.string(),
+  /** `kept` was up to date. `skipped` has none, for the reason in `note`. `pending` is for the next call. */
+  state: z.enum(['written', 'kept', 'skipped', 'pending']),
+  note: z.string().nullable(),
+})
+export const ExportResumePdfsInput = z.object({
+  resume: id.optional().describe('ID of the only résumé to export. Without it, all of them are.'),
+})
+export const ExportResumePdfsOutput = z.object({ pdfs: z.array(ResumePdf) })
 export const ImportResumesOutput = z.object({
   added: z.array(z.string()),
   /** Already there, so its text was left alone. `differs` when the file has other text. */
   kept: z.array(z.object({ name: z.string(), differs: z.boolean() })),
+  /** The PDF of each résumé in the file. */
+  pdfs: z.array(ResumePdf),
 })

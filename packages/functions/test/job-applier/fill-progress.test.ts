@@ -1,3 +1,4 @@
+import { applicationState } from '../lib/fixtures/areas/applications.js'
 import { browserIssue, steeringReplies } from '../../src/job-applier/codex-client.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -14,13 +15,13 @@ import { planFields } from '../../src/job-applier/fill-fields.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
 import { JobState } from '../../src/job-applier/tracker.schemas.js'
 const fixture = JSON.parse(
-  readFileSync(new URL('./fixtures/rematiq-page-one.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('./fixtures/screening-page-one.json', import.meta.url), 'utf8'),
 )
 const { fields } = CaptureInput.parse({ jobId: '42', capture: fixture }).capture
 const all = fields.slice(1).map((_, i) => i + 2)
 const required = fields.flatMap((f, i) => (f.required ? [i + 1] : []))
 
-void test('Rematiq page one includes all 14 controls, two attachments, location lookup and distinct yes/no groups', async () => {
+void test('A screening page includes all 14 controls, two attachments, location lookup and distinct yes/no groups', async () => {
   assert.equal(fields.length, 14)
   assert.deepEqual(
     fields.map((f) => f.kind),
@@ -49,18 +50,7 @@ void test('Rematiq page one includes all 14 controls, two attachments, location 
       .filter((f) => f.kind !== 'file' && f.label !== 'Privacy Policy')
       .map((f) => ({ fieldId: f.fieldId, kind: f.kind, answer: 'example' })),
   } as Parameters<typeof planFields>[1]
-  const job = JobState.parse({
-    completed: ['resume', 'letter'],
-    status: 'New',
-    applied: '',
-    selected: true,
-    notes: '',
-    lead: '',
-    profile: '',
-    message: '',
-    requests: [],
-    lastAction: '',
-  })
+  const job = JobState.parse(applicationState({ completed: ['resume', 'letter'], selected: true }))
   const plan = planFields(page, work, job, jobApplierPaths())
   assert.deepEqual([...plan.keys()], all)
   assert.equal(((await plan.get(14)!()) as { answer: string }).answer, 'Yes')

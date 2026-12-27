@@ -11,21 +11,12 @@ import { sql } from 'kysely'
 import { lookup } from '../../src/job-applier/codex-queue.js'
 import { QuestionHeaders } from '../../src/job-applier/forms.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
+import { account, lead } from '../lib/fixtures/areas/outreach.js'
 import { liveApp } from '../lib/fixtures/live-app.js'
 import { until } from '../lib/fixtures/until.js'
 import { approvedFill, page } from './fixtures/approved-fill.js'
 
-const account = 'https://www.linkedin.com/in/synthetic-me/'
-const alex = {
-  id: 'https://www.linkedin.com/in/alex/',
-  name: 'alex',
-  role: 'Recruiter',
-  mutuals: null,
-  connection: 'connected',
-  text: 'Hello alex',
-  state: 'queued',
-  revision: '00000000-0000-4000-8000-000000000031',
-}
+const alex = lead('alex', 'queued')
 const header = 'Requirement ID,Requirement,Category,Job IDs,Source quotes,Source URLs,Last seen'
 
 // Presses Send or enters a field, logs it, and then says nothing more.

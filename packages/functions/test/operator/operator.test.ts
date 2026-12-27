@@ -33,6 +33,7 @@ const tools: Record<string, string | null> = {
   previewResumeMerge: null,
   mergeResumeUp: null,
   importResumes: null,
+  exportResumePdfs: null,
   suggestJobSearch: '/onboarding/search/suggest',
   saveJobSearch: '/onboarding/search/save',
   readSearchPriorities: null,

@@ -96,7 +96,7 @@
       "options": []
     },
     {
-      "label": "Are you comfortable working from our Berlin-Mitte office typically four days per week?",
+      "label": "Are you comfortable working from our office most days of the week?",
       "kind": "radio",
       "required": true,
       "context": "",
