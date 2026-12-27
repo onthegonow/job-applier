@@ -3,7 +3,7 @@
 //   bun run plugin:target status
 //   bun run plugin:target rc --session <id>   one chat only, before or while it works
 //   bun run plugin:target <dev|rc>            every chat with no choice of its own
-import { appOf, chooseApp, choices } from '../integrations/claude-desktop/scripts/job-applier.mjs'
+import { appOf, chooseApp, choices } from './claude-desktop/scripts/job-applier.mjs'
 
 const usage = 'Use: bun run plugin:target <dev|rc> [--session <id>] or bun run plugin:target status'
 

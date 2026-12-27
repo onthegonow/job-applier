@@ -230,9 +230,9 @@
     {
       "files": [
         "scripts/check-text-isolation.ts",
-        "scripts/{dev-data,plugin-target,release-*,update-trial,verify}.ts",
+        "scripts/{dev-data,release-*,update-trial,verify}.ts",
         "scripts/{check-mac-privacy,notarize-mac,package-dmg,package-mac,sign-mac}.mjs",
-        "integrations/{check-claude-desktop,main-thread}.ts",
+        "integrations/{check-claude-desktop,main-thread,plugin-target}.ts",
         "integrations/claude-desktop/scripts/*.mjs",
         "scripts/{release,update-e2e}/*.ts",
         "apps/updates/deploy/*.ts"
