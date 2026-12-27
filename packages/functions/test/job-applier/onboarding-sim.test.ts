@@ -131,8 +131,8 @@ for (const persona of personas)
           .$if(atLaunch.length > 0, (q) => q.where('workflowRunId', 'not in', atLaunch))
           .execute()
       let runs = await readRuns()
-      for (let i = 0; i < 100 && runs.some(({ status }) => status !== 'completed'); i++) {
-        await new Promise((resolve) => setTimeout(resolve, 50))
+      for (let i = 0; i < 1000 && runs.some(({ status }) => status !== 'completed'); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
         runs = await readRuns()
       }
       assert.deepEqual(runs.map(({ workflow, status }) => `${workflow} ${status}`).sort(), [
