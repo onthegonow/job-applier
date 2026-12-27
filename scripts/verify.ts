@@ -283,7 +283,10 @@ export function affectedTests(repo: Repo, changed: string[]) {
         })
       }
       for (const next of imported(file))
-        if (!depth.has(next)) depth.set(next, far + 1) && queue.push(next)
+        if (!depth.has(next)) {
+          depth.set(next, far + 1)
+          queue.push(next)
+        }
     }
     reached.set(test, causes)
   }
