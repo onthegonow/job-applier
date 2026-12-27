@@ -1,0 +1,89 @@
+import { z } from 'zod'
+
+export const factors = ['location', 'role', 'experienceFit', 'salary', 'industry'] as const
+export const Factor = z.enum(factors)
+export type Factor = z.infer<typeof Factor>
+
+const byFactor = <T extends z.ZodType>(value: T) =>
+  z.object({ location: value, role: value, experienceFit: value, salary: value, industry: value })
+
+/** Whole numbers that add up to 100. */
+export const Weights = byFactor(z.number().min(0).max(100))
+export type Weights = z.infer<typeof Weights>
+
+export const Ranking = z.object({
+  /** Most important first. Factors in one group are tied. */
+  order: z.array(z.array(Factor).min(1)).min(1).max(5),
+  doesNotMatter: z.array(Factor).max(4),
+})
+export type Ranking = z.infer<typeof Ranking>
+
+export const Preferences = byFactor(z.string().max(500)).partial()
+export type Preferences = z.infer<typeof Preferences>
+
+export const SaveSearchPrioritiesInput = z
+  .object({
+    ranking: Ranking.shape.order
+      .optional()
+      .describe(
+        'The person’s order, most important first. Each item is a list, with more than one factor in it when they are tied: [["role"],["location","salary"],["experienceFit"],["industry"]].',
+      ),
+    doesNotMatter: Ranking.shape.doesNotMatter
+      .optional()
+      .describe('With a ranking: the factors that do not matter to the person. They weigh 0.'),
+    weights: byFactor(z.number().min(0).max(1000))
+      .optional()
+      .describe(
+        'Instead of a ranking, only when the person gave numbers themselves. Any scale: they are brought to a sum of 100.',
+      ),
+    preferences: Preferences.optional().describe(
+      'What the person said about a factor, in short words, such as salary "At least 90,000 USD a year" or industry "Prefers health care, avoids gambling". It replaces all saved preferences, so repeat what stays. Leave it out to keep them.',
+    ),
+  })
+  .describe('Give either `ranking` or `weights`. A ranking names each of the five factors once.')
+
+export const SearchPrioritiesInput = z.object({})
+export const SearchPriorities = z.object({
+  saved: z.boolean(),
+  /** Null until the person ranked the factors. Then nothing is weighted. */
+  weights: Weights.nullable(),
+  /** Null when the person gave weights themselves. */
+  ranking: Ranking.nullable(),
+  preferences: Preferences,
+  savedAt: z.number().nullable(),
+  updatedAt: z.number().nullable(),
+  /** How many jobs have a score by factor, and how many wait for one. */
+  jobs: z.object({ scored: z.number(), waiting: z.number() }),
+})
+
+const FactorScore = z.object({
+  /** 0 to 100. Null when it is unknown: it then counts for nothing. */
+  score: z.number().int().min(0).max(100).nullable(),
+  reason: z.string().max(400),
+})
+export const FactorScores = byFactor(FactorScore)
+export type FactorScores = z.infer<typeof FactorScores>
+
+export const Triage = z.object({
+  /** The factors by their weights, 0 to 100. Null when no factor that counts is known. */
+  total: z.number().nullable(),
+  factors: FactorScores,
+  /** The factors that the total leaves out because nothing is known about them. */
+  unknown: z.array(Factor),
+})
+
+export const JobScoresAnswer = z.object({
+  jobs: z.array(FactorScores.extend({ jobId: z.string() })).max(20),
+})
+
+export const StartJobScoringInput = z.object({
+  /** Also ask again for jobs whose run failed. */
+  again: z.boolean().optional(),
+})
+export const JobScoringStarted = z.object({ started: z.number() })
+export const JobBatchInput = z.object({ batch: z.string() })
+export const StartJobScoresInput = JobBatchInput.extend({ provider: z.string() })
+export const SaveJobScoresInput = JobBatchInput.extend({
+  task: z.object({ taskId: z.string(), provider: z.string() }),
+})
+export const JobScoresSaved = z.object({ saved: z.number(), missing: z.number() })
