@@ -15,7 +15,9 @@ const mac = { skip: process.platform !== 'darwin', timeout: 45_000 }
 
 void test('macOS refuses a résumé that does not fit one page', mac, async () => {
   await assert.rejects(printMacResume(page('<p>Line</p>'.repeat(80))), /exceeds one page/)
-  await assert.rejects(printMacResume(page(`<p>${'x'.repeat(400)}</p>`)), /overflows/)
+  // The long line is named, not the section around it.
+  const long = `<section><p data-field="t1">Short</p><p data-field="t2">${'x'.repeat(400)}</p></section>`
+  await assert.rejects(printMacResume(page(long)), /overflows at “x{60}…”/)
   await assert.rejects(printMacResume('<p>No layout</p>'), /Invalid résumé layout/)
 })
 

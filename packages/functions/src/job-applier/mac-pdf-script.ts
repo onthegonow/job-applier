@@ -11,16 +11,24 @@ export const resumeMisfit = `(() => {
   const box = sheet.getBoundingClientRect()
   const top = header.getBoundingClientRect()
   const flows = sheet.matches('[data-flow]')
-  const found = [...sheet.querySelectorAll('li,.heading,.details,.links,article,header,section,p')].find(
-    (el) => el.scrollWidth > el.clientWidth + 1,
-  ) ?? [...sheet.querySelectorAll('[data-field]')].find((el) => {
+  const fields = [...sheet.querySelectorAll('[data-field]')]
+  // The blocks around a long line grow with it and move their other text, so name the widest text
+  // of the innermost block.
+  const wide = [...sheet.querySelectorAll('li,.heading,.details,.links,article,header,section,p')]
+    .filter((el) => el.scrollWidth > el.clientWidth + 1)
+    .find((el, i, all) => !el.contains(all[i + 1] ?? null))
+  const width = (el) => el.getBoundingClientRect().width
+  const line = wide && fields.filter((el) => wide.contains(el)).sort((a, b) => width(b) - width(a))[0]
+  const found = line ?? wide ?? fields.find((el) => {
     if (!el.textContent.trim()) return false
     const lines = [...el.getClientRects()]
     const end = header.contains(el) ? top.bottom : flows ? Infinity : box.bottom
     return !lines.length || lines.some((line) =>
       line.left < box.left - 1 || line.right > box.right + 1 || line.top < box.top - 1 || line.bottom > end + 1)
   }) ?? (header.scrollHeight > header.clientHeight + 1 ? header : null)
-  return found && (found.textContent.replace(/\\s+/g, ' ').trim().slice(0, 60) || 'résumé')
+  if (!found) return null
+  const text = found.textContent.replace(/\\s+/g, ' ').trim()
+  return text.length > 60 ? text.slice(0, 60).trimEnd() + '…' : text || 'résumé'
 })()`
 
 /** The @page size and margins in CSS pixels. WebKit parses them but does not apply them here. */
