@@ -1,32 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { prepLists, readPrep, jobsWithReading } from '../../src/interviews/prep.js'
+import { interviewItem } from '../lib/fixtures/areas/interviews.js'
 import { appDatabase } from '../lib/fixtures/synthetic.js'
 
-type State = 'answered' | 'partial' | 'unanswered' | 'not_captured'
-const item = (id: string, type: 'question' | 'requirement', ...states: State[]) => ({
-  id,
-  type,
-  text: 'Synthetic ' + id,
-  quotes: [{ segmentId: 1, text: 'They said ' + id }],
-  parts: states.map((state, i) => ({ text: id + ' part ' + (i + 1), state })),
-  answer: states.some((state) => state === 'answered' || state === 'partial')
-    ? { summary: 'Said about ' + id, quotes: [{ segmentId: 2, text: 'I said ' + id }] }
-    : null,
-  speakerInferred: false,
-})
 const first = [
-  item('q-full', 'question', 'answered', 'answered'),
-  item('q-part', 'question', 'answered', 'unanswered'),
-  item('r-done', 'requirement', 'answered'),
-  item('q-none', 'question', 'unanswered'),
-  item('r-part', 'requirement', 'answered', 'unanswered'),
+  interviewItem('q-full', 'question', 'answered', 'answered'),
+  interviewItem('q-part', 'question', 'answered', 'unanswered'),
+  interviewItem('r-done', 'requirement', 'answered'),
+  interviewItem('q-none', 'question', 'unanswered'),
+  interviewItem('r-part', 'requirement', 'answered', 'unanswered'),
 ]
 const second = [
-  item('q-lost', 'question', 'not_captured'),
-  item('r-open', 'requirement', 'unanswered'),
-  item('q-none-2', 'question', 'unanswered'),
-  item('q-full-2', 'question', 'answered'),
+  interviewItem('q-lost', 'question', 'not_captured'),
+  interviewItem('r-open', 'requirement', 'unanswered'),
+  interviewItem('q-none-2', 'question', 'unanswered'),
+  interviewItem('q-full-2', 'question', 'answered'),
 ]
 const round = (interviewId: string, name: string, items: typeof first | null) => ({
   interviewId,
@@ -144,7 +133,7 @@ void test('an opportunity’s sheet is read from its finished readings, oldest r
   await save('late', second)
   await save('early', first)
   // An unfinished reading's leftovers are not on the sheet.
-  await save('unread', [item('q-stale', 'question', 'unanswered')])
+  await save('unread', [interviewItem('q-stale', 'question', 'unanswered')])
 
   const sheet = await readPrep({ kysely: db }, '1')
   assert.deepEqual(

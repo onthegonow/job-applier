@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -38,6 +38,44 @@ void test('hand-rolled timers, leases and file writes do not spread', () => {
     .filter(([file, lines]) => lines > (baseline[file] ?? 0))
     .map(([file, lines]) => `${file}: ${lines}, allowed ${baseline[file] ?? 0}`)
   assert.deepEqual(grown, [], 'Use a Pikku workflow or the content service. See AGENTS.md')
+})
+
+// Test data is made up. An address of a real person, employer or posting never gets into git: only
+// reserved names may appear, and on the two sites the app works with, only made-up pages.
+const inventedHost =
+  /(?:^|\.)(?:example|test|invalid|localhost)$|(?:^|\.)example\.(?:com|org|net)$|^127\.0\.0\.1$/
+const service = ['sheets.googleapis.com', 'updates.benpollack.tech']
+const inventedPage =
+  /^\/(?:in\/(?:synthetic[\w-]*|example|alex|sam-example|other|third|mutual|operator|p?\$\{\w+\})?|messaging\/thread\/1|jobs\/search|jobs\/view\/(?:\d{1,3}|123456|90000000\d\d|\$\{[\w.]+\})?|feed|login|test-sign-(?:in|out))?\/?(?:[?#].*)?$/
+/** The addresses in a text that nobody made up. */
+function realAddresses(text: string) {
+  const mail = [...text.matchAll(/[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})\b/gi)].filter(
+    ([, host]) => !inventedHost.test(host),
+  )
+  const links = [...text.matchAll(/\bhttps?:\/\/([\w.-]+\.[\w-]+)([^\s'"`)<>\\,]*)/g)].filter(
+    ([, host, rest]) =>
+      !inventedHost.test(host) &&
+      !service.includes(host) &&
+      !(/^(?:www\.)?linkedin\.com$/.test(host) && inventedPage.test(rest)),
+  )
+  return [...mail, ...links].map(([found]) => found)
+}
+
+void test('test data names no real address', () => {
+  const folder = 'packages/functions/test'
+  const list = ['ls-files', '-z', '-co', '--exclude-standard', folder]
+  const files = execFileSync('git', list, { cwd: root, encoding: 'utf8' }).split('\0')
+  const found = files
+    .filter((file) => file && existsSync(join(root, file)))
+    // Only the places: a failure must not print the address into a log.
+    .flatMap((file) => {
+      const { length } = realAddresses(readFileSync(join(root, file), 'utf8'))
+      return length ? [`${file}: ${length}`] : []
+    })
+  assert.deepEqual(found, [], 'Use invented names and .example addresses in tests')
+  const real = ['a@mail.' + 'com', 'https://jobs.' + 'io/1', 'https://linkedin.' + 'com/in/x-1/']
+  assert.deepEqual(realAddresses(real.join(' ')), real)
+  assert.deepEqual(realAddresses('a@b.example https://www.linkedin.com/in/alex/'), [])
 })
 
 // A folder git ignores is generated, so a clean checkout does not have it until the build fills
