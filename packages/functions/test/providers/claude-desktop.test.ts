@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -14,6 +14,7 @@ import {
   claudeHasPlugin,
   claimNext,
   mcpClient,
+  plugin,
 } from './assistant-server.test.js'
 import { outreachSteps } from '../../src/job-applier/outreach-steps.js'
 import { bindSteps, type StepHandler } from '../../src/providers/task-steps.js'
@@ -225,7 +226,7 @@ void test('the routes refuse a caller without the token and any preview copy', a
     ['', /an older Job Applier plugin/],
   ] as const) {
     const old = await send(access.token, version)
-    assert.equal(old.status, 409)
+    assert.equal(old.status, 426)
     assert.match(((await old.json()) as { message: string }).message, words)
   }
   process.env.JOB_APPLIER_PREVIEW = '1'
@@ -233,6 +234,40 @@ void test('the routes refuse a caller without the token and any preview copy', a
   assert.equal(await call(access.token), 401)
   const result = await complete(claudeDesktopProvider({ kysely: db }), request())
   assert.equal(!result.ok && result.error.code, 'unavailable')
+})
+
+void test('an old plugin is told how to update by every tool of both assistants', async (t) => {
+  const { root, requests } = await setup(t)
+  // Both plugins ship these scripts. ChatGPT's server is started with --main-thread.
+  for (const args of [[], ['--main-thread']]) {
+    const to = join(root, 'old' + args.length)
+    cpSync(join(plugin, 'scripts'), to, { recursive: true })
+    const file = join(to, 'job-applier.mjs')
+    const text = readFileSync(file, 'utf8')
+    assert.ok(text.includes(`version: '${pluginVersion}'`))
+    writeFileSync(file, text.replace(`version: '${pluginVersion}'`, "version: '0.4.0'"))
+    const server = [join(to, 'tasks-server.mjs'), ...args]
+    const client = mcpClient(root, { command: process.execPath, args: server })
+    t.after(() => client.close())
+    const { result } = await client.request('tools/list')
+    const { tools } = result as { tools: { name: string }[] }
+    assert.equal(tools.length, args.length ? 7 : 10)
+    for (const { name } of tools) {
+      const before = requests.length
+      const answer = await client.tool(name, {
+        taskId: 'x',
+        claimToken: 'x',
+        name: 'x',
+        input: {},
+        answer: '{}',
+        reason: 'interrupted',
+        sequence: 1,
+      })
+      assert.ok(answer.isError, name)
+      assert.match(answer.text, /runs version 0\.4\.0 .*Update the plugin.* new chat/, name)
+      assert.equal(requests.length, before + 1, name + ' asks once')
+    }
+  }
 })
 
 void test('each start looks for the plugin, and names it when it is missing', async (t) => {

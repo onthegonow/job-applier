@@ -1,14 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   inOrder,
   listItems,
   openGates,
   stamp,
   workItems,
+  writtenDrafts,
   type Sources,
   type Workload,
 } from '../../src/job-applier/action-items.js'
+import { applicationFolder, jobApplierPaths } from '../../src/job-applier/storage.js'
 import { HELD } from '../../src/job-applier/pause.js'
 import { interviewReplyApproval } from '../../src/interviews/interview-reply.schemas.js'
 import { resumeApproval } from '../../src/job-applier/resume-reading.schemas.js'
@@ -22,6 +27,7 @@ const job = (id: string, rest: Partial<Job> = {}) =>
     applied: '',
     requests: [],
     lastAction: '',
+    completed: [],
     ...rest,
   }) as Job
 const request = (token: string, kind: 'fill' | 'capture') => ({
@@ -119,7 +125,9 @@ const everything = (): Sources => ({
       document: 'letter',
     },
   ],
-  mail: [{ messageId: 'm1', movesForward: 'yes' }],
+  mail: [{ messageId: 'm1', movesForward: 'yes', kind: 'other' }],
+  offers: [],
+  drafts: [],
   gates: [
     { runId: 'run-1', step: '__workflow_approval:PRIVATE reason', jobId: '2' },
     { runId: 'run-2', step: '__workflow_approval:' + interviewReplyApproval, jobId: '2' },
@@ -253,6 +261,112 @@ void test('a scheduled interview with an earlier round’s reading opens the pre
   assert.deepEqual(prep('Interview Complete', ['7']), [])
   assert.deepEqual(prep('Interview Requested', ['7']), [])
   assert.deepEqual(prep('Interview Scheduled', ['7'], { hiddenFromTracker: true }), [])
+})
+
+void test('an offer opens once for its email, before and after it is filed, until the status moves on', () => {
+  const offers = (s: Partial<Sources>) =>
+    listItems({ ...everything(), jobs: [job('7', { status: 'Offer' })], mail: [], ...s }).filter(
+      (each) => each.kind === 'offer',
+    )
+  const [unfiled] = offers({ mail: [{ messageId: 'm7', movesForward: 'yes', kind: 'offer' }] })
+  assert.deepEqual([unfiled.tab, unfiled.focus, unfiled.jobId], ['emails', 'mail:m7', null])
+  const filed = [
+    { messageId: 'm7', jobId: '7' },
+    { messageId: 'm8', jobId: '7' },
+  ]
+  const [open, ...more] = offers({ offers: filed })
+  assert.deepEqual(more, [], 'a second email about it is no second offer')
+  assert.equal(open.key, unfiled.key, 'so the Mac is notified once')
+  assert.deepEqual([open.route, open.jobId, open.urgency], ['/app', '7', 'high'])
+  assert.deepEqual(offers({ offers: filed, jobs: [job('7', { status: 'Negotiating' })] }), [])
+})
+
+void test('a written résumé or letter waits until its step is done, and a new draft is a new item', () => {
+  const drafts = (rest: Partial<Job> = {}, s: Partial<Sources> = {}, revision = 'one') =>
+    listItems({
+      ...everything(),
+      jobs: [job('7', rest)],
+      drafts: [
+        { jobId: '7', document: 'resume', revision },
+        { jobId: '7', document: 'letter', revision },
+      ],
+      ...s,
+    }).filter((each) => /^(resume|letter)Draft$/.test(each.kind))
+  const first = drafts()
+  assert.deepEqual(
+    first.map(({ kind, route, jobId }) => [kind, route, jobId]),
+    [
+      ['resumeDraft', '/app/resume', '7'],
+      ['letterDraft', '/app/letters', '7'],
+    ],
+  )
+  assert.deepEqual(drafts(), first)
+  assert.ok(drafts({}, {}, 'two').every(({ key }, i) => key !== first[i].key))
+  assert.deepEqual(
+    drafts({ completed: ['resume'] }).map(({ kind }) => kind),
+    ['letterDraft'],
+  )
+  assert.deepEqual(drafts({ applied: '2026-12-01', status: 'Applied' }), [])
+  // A prepared application asks for both at its own gate.
+  const gates = [{ runId: 'run-1', step: '__workflow_approval:Review', jobId: '7' }]
+  assert.deepEqual(drafts({}, { gates }), [])
+})
+
+void test('undecided suggestions and an untouched letter are found in saved state', async (t) => {
+  const kysely = await appDatabase(t)
+  const root = mkdtempSync(join(tmpdir(), 'job-applier-drafts-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const paths = jobApplierPaths(root)
+  const run = { resume: 'us', titleGroup: 'x', recovered: 0, createdMs: 1 } as const
+  await kysely
+    .insertInto('jobApplierLearningRuns')
+    .values([
+      { ...run, runId: 'open', jobId: '7' },
+      { ...run, runId: 'old', jobId: '8', recovered: 1 },
+    ])
+    .execute()
+  await kysely
+    .insertInto('jobApplierLearningSuggestions')
+    .values(
+      ['open', 'old'].map((runId) => ({
+        suggestionId: 's-' + runId,
+        runId,
+        field: 'summary',
+        section: 'summary' as const,
+        requirementIdsJson: '[]',
+        proposedText: 'PRIVATE',
+        reason: '',
+      })),
+    )
+    .execute()
+  const letter = (rest: object) => {
+    const folder = applicationFolder('7', paths)
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'cover-letter.json'), JSON.stringify({ text: 'PRIVATE', ...rest }))
+  }
+  const found = async () => {
+    const logger = { warn() {} } as never
+    const drafts = await writtenDrafts({ kysely, logger }, [{ id: '7', downloaded: true }], paths)
+    assert.ok(!JSON.stringify(drafts).includes('PRIVATE'))
+    return drafts.map(({ jobId, document }) => [jobId, document])
+  }
+  letter({})
+  assert.deepEqual(await found(), [
+    ['7', 'resume'],
+    ['7', 'letter'],
+  ])
+  const decide = (kind: 'accept' | 'undo' | 'reject') =>
+    kysely
+      .insertInto('jobApplierLearningEvents')
+      .values({ kind, suggestionId: 's-open', runId: 'open', jobId: '7', resume: 'us', atMs: 2 })
+      .execute()
+  letter({ edited: true })
+  await decide('accept')
+  assert.deepEqual(await found(), [])
+  await decide('undo')
+  assert.deepEqual(await found(), [['7', 'resume']])
+  await decide('reject')
+  assert.deepEqual(await found(), [])
 })
 
 void test('a run that Pause holds at a gate is not an item, and no input is copied', async () => {

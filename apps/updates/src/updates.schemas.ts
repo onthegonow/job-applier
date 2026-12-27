@@ -41,3 +41,15 @@ export const ReleaseOutput = z.object({
 
 export const UploadInput = z.object({ version, file: z.enum(['archive', 'image']) })
 export const UploadOutput = z.object({ uploadUrl: z.string(), uploadMethod: z.string() })
+
+/** A report exactly as the person saw it in the app, under an ID the app keeps. */
+export const BugReportInput = z.object({ id: z.uuid(), body: z.string().min(1).max(20_000) })
+export const BugReportReceived = z.object({ received: z.literal(true) })
+export const BugReportKey = BugReportInput.pick({ id: true })
+export const UnmailedReports = z.object({ reports: z.array(BugReportKey) })
+export const MailedBugReport = z.object({ mailed: z.boolean() })
+export const BugReportList = z.object({
+  reports: z.array(
+    z.object({ id: z.string(), body: z.string(), receivedMs: z.number(), mail: z.string() }),
+  ),
+})

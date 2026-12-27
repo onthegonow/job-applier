@@ -10,7 +10,7 @@ import {
   readMainThread,
   releaseMainThread,
 } from '../functions/providers/main-thread.function.js'
-import { assistantOnly } from '../middleware/assistant-access.middleware.js'
+import { assistantOnly, currentPlugin } from '../middleware/assistant-access.middleware.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
 // The main agent's tools, for either assistant. A tool is a function marked `mcp: true`.
@@ -19,14 +19,14 @@ wireHTTP({
   route: '/assistant/tools/list',
   auth: false,
   func: listOperatorTools,
-  middleware: [localOperator],
+  middleware: [localOperator, currentPlugin],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/tools/call',
   auth: false,
   func: callOperatorTool,
-  middleware: [localOperator],
+  middleware: [localOperator, currentPlugin],
 })
 // The main thread's scheduled check. Reading is apart from everything that acts, so it may run
 // with nobody there.

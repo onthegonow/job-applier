@@ -14,6 +14,7 @@ import { assessment } from './assessment.js'
 import { listSubmissionQuestionTable } from './forms.js'
 import { feed, settings } from './inbox.js'
 import { letterPdfStates } from './letter-pdf.js'
+import { readDraft } from './letters.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
 import { HELD, pauseState } from './pause.js'
 import { digest, jobApplierPaths } from './storage.js'
@@ -48,7 +49,11 @@ export type Sources = {
     reason: string | null
     document: string | null
   }[]
-  mail: { messageId: string; movesForward: string }[]
+  mail: { messageId: string; movesForward: string; kind: string }[]
+  /** Emails with an offer that are filed to a job. */
+  offers: { messageId: string; jobId: string }[]
+  /** Written documents the person has not decided on. A new draft has a new revision. */
+  drafts: { jobId: string; document: 'resume' | 'letter'; revision: string }[]
   gates: { runId: string; step: string; jobId: string | null }[]
   /** Prepared interview replies: one that waits for a yes or no, or a send nobody could confirm. */
   replies: { id: string; jobId: string; runId: string | null; state: 'review' | 'uncertain' }[]
@@ -225,6 +230,16 @@ export function listItems(s: Sources): Draft[] {
           focus: 'prep:' + job.id,
         }),
       )
+    // A prepared application holds both documents, and its gate already asks for the review.
+    if (!submitted(job) && !s.gates.some((g) => g.jobId === job.id))
+      for (const { document, revision } of s.drafts.filter((d) => d.jobId === job.id)) {
+        if (job.completed.includes(document)) continue
+        out.push(
+          document === 'letter'
+            ? item('letterDraft', job.id, '', revision, { route: '/app/letters' })
+            : item('resumeDraft', job.id, '', revision, { route: '/app/resume' }),
+        )
+      }
     if (submitted(job) || job.requests.length) continue
     const form = { blocks: 'job', route: '/app/forms' } as const
     const last = job.lastAction.trim()
@@ -289,14 +304,24 @@ export function listItems(s: Sources): Draft[] {
     }
   }
 
-  for (const { messageId, movesForward } of s.mail)
+  for (const { messageId, movesForward, kind } of s.mail) {
+    const offer = kind === 'offer'
     out.push(
-      item('mail', null, messageId, '', {
-        urgency: movesForward === 'yes' ? 'high' : 'medium',
+      item(offer ? 'offer' : 'mail', null, messageId, '', {
+        urgency: offer || movesForward === 'yes' ? 'high' : 'medium',
         tab: 'emails',
         focus: 'mail:' + messageId,
       }),
     )
+  }
+  // It stays until the person moves the status on. Its key names only the email, so filing one
+  // that was already listed above is no news, and later emails about the same offer add nothing.
+  const offered = new Set<string>()
+  for (const { messageId, jobId } of s.offers) {
+    if (jobs.get(jobId)?.status !== 'Offer' || offered.has(jobId)) continue
+    offered.add(jobId)
+    out.push({ ...item('offer', null, messageId, '', { urgency: 'high' }), jobId })
+  }
   // Its retry is the tray's own Check email button, so it names no place to land.
   if (s.inbox?.failed) out.push(item('mailCheck', null, s.inbox.mailbox, ''))
 
@@ -486,6 +511,63 @@ async function mailCheckRun(runs: Runs): Promise<Workload['mailCheck']> {
   return null
 }
 
+/** The résumé suggestions and letters that were written and that the person has not settled. */
+export async function writtenDrafts(
+  { kysely, logger }: Pick<Services, 'kysely' | 'logger'>,
+  jobs: Pick<Sources['jobs'][number], 'id' | 'downloaded'>[],
+  paths = jobApplierPaths(),
+): Promise<Sources['drafts']> {
+  const open = await kysely
+    .selectFrom('jobApplierLearningSuggestions as s')
+    .innerJoin('jobApplierLearningRuns as r', 'r.runId', 's.runId')
+    .select(['r.jobId', 'r.runId'])
+    .distinct()
+    // Rebuilt from old runs, so nobody waits for an answer to them.
+    .where('r.recovered', '=', 0)
+    // A suggestion whose last word is an undo is open again. An edit of the text settles nothing.
+    .where((e) =>
+      e.not(
+        e.exists(
+          e
+            .selectFrom('jobApplierLearningEvents as v')
+            .select('v.eventId')
+            .whereRef('v.suggestionId', '=', 's.suggestionId')
+            .where('v.kind', 'in', ['accept', 'reject', 'unknown', 'superseded'])
+            .where((w) =>
+              w.not(
+                w.exists(
+                  w
+                    .selectFrom('jobApplierLearningEvents as later')
+                    .select('later.eventId')
+                    .whereRef('later.suggestionId', '=', 'v.suggestionId')
+                    .whereRef('later.eventId', '>', 'v.eventId')
+                    .where('later.kind', '=', 'undo'),
+                ),
+              ),
+            ),
+        ),
+      ),
+    )
+    .execute()
+  const drafts: Sources['drafts'] = open.map(({ jobId, runId }) => ({
+    jobId,
+    document: 'resume',
+    revision: runId,
+  }))
+  for (const { id, downloaded } of jobs) {
+    if (!downloaded) continue
+    try {
+      const { current, version } = readDraft(id, paths)
+      // Once the person has changed the letter, it is theirs and waits for nobody.
+      if (current?.text.trim() && !current.edited)
+        drafts.push({ jobId: id, document: 'letter', revision: version })
+    } catch (error) {
+      logger.warn('A cover letter could not be read for the Needs-you list.', error as Error)
+    }
+  }
+  return drafts
+}
+
 async function sources(services: Services): Promise<Sources> {
   const { kysely: db, catalogSheets, workflowRunService: runs, logger } = services
   const paths = jobApplierPaths()
@@ -522,12 +604,30 @@ async function sources(services: Services): Promise<Sources> {
     mail: mailbox
       ? await db
           .selectFrom('jobApplierMail')
-          .select(['messageId', 'movesForward'])
+          .select(['messageId', 'movesForward', 'kind'])
           .where('mailbox', '=', mailbox)
           .where('state', '=', 'review')
           .orderBy('sentAt')
           .execute()
       : [],
+    offers: mailbox
+      ? (
+          await db
+            .selectFrom('jobApplierMail')
+            .select(['messageId', 'jobId'])
+            .where('mailbox', '=', mailbox)
+            .where('state', '=', 'filed')
+            .where('kind', '=', 'offer')
+            .where('direction', '=', 'received')
+            .orderBy('sentAt')
+            .execute()
+        ).flatMap(({ messageId, jobId }) => (jobId ? [{ messageId, jobId }] : []))
+      : [],
+    drafts: await writtenDrafts(
+      { kysely: db, logger },
+      jobs.filter((job) => active(job) && !submitted(job) && !job.completed.includes('letter')),
+      paths,
+    ),
     gates: await openGates(runs),
     replies: await repliesForPerson(db, services.workflowService),
     resume:

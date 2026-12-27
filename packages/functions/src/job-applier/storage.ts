@@ -11,11 +11,14 @@ import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import {
+  closeSync,
   existsSync,
+  fstatSync,
   mkdirSync,
   openSync,
-  readdirSync,
   readFileSync,
+  readSync,
+  readdirSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -482,5 +485,33 @@ export async function macAppVersion(app: string): Promise<string | null> {
     return stdout.trim() || null
   } catch {
     return null
+  }
+}
+
+const logBytes = 200_000
+/** The end of the log the Mac app keeps beside the data. A server started by hand has none. */
+export function serverLog(folder = process.env.PIKKU_DATA_DIR) {
+  if (!folder) return ''
+  try {
+    const file = openSync(join(folder, 'server.log'), 'r')
+    try {
+      const { size } = fstatSync(file)
+      const tail = Buffer.alloc(Math.min(size, logBytes))
+      readSync(file, tail, 0, tail.length, size - tail.length)
+      return tail.toString('utf8')
+    } finally {
+      closeSync(file)
+    }
+  } catch {
+    return ''
+  }
+}
+
+export function macVersion() {
+  try {
+    const plist = readFileSync('/System/Library/CoreServices/SystemVersion.plist', 'utf8')
+    return /<key>ProductVersion<\/key>\s*<string>([\d.]+)<\/string>/.exec(plist)?.[1] ?? 'unknown'
+  } catch {
+    return 'unknown'
   }
 }

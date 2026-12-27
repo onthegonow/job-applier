@@ -12,6 +12,7 @@ on:
     paths:
       - apps/updates/**
       - release/layout.ts
+      - release/settings.json
       - release/version.ts
       - scripts/release/bucket.ts
       - .github/workflows/update-server.yml

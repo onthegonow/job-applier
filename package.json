@@ -37,6 +37,7 @@
     "format:check": "oxfmt --check apps packages"
   },
   "dependencies": {
+    "@pikku/addon-email-send": "0.1.10",
     "@pikku/bun-server": "^0.12.20",
     "@pikku/core": "0.12.175",
     "@pikku/fetch": "0.12.16",

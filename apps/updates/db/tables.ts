@@ -36,4 +36,16 @@ export const tables = defineTables({
       movedAt: { type: 'timestamp', required: true },
     },
   },
+  // A report a person sent from the app, kept whether or not it could be mailed.
+  bugReport: {
+    columns: {
+      // Made by the app, so a report that arrives twice is kept once.
+      id: { type: 'string(36)', primaryKey: true },
+      body: { type: 'text', required: true },
+      receivedMs: { type: 'integer', required: true },
+      // waiting, sending, sent, or uncertain when nobody can tell whether it went out.
+      mail: { type: 'string(16)', required: true },
+      mailMs: { type: 'integer' },
+    },
+  },
 })

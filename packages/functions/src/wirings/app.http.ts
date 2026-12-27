@@ -1,5 +1,5 @@
 import { wireHTTP } from '#pikku/http'
-import { draftBugReport, markBugReported } from '../functions/app/bug-report.function.js'
+import { draftBugReport, sendBugReport } from '../functions/app/bug-report.function.js'
 import { getPause, setPause } from '../functions/app/pause.function.js'
 import {
   finishUpdate,
@@ -60,8 +60,8 @@ wireHTTP({
 })
 wireHTTP({
   method: 'post',
-  route: '/editor/bug-report/sent',
-  func: markBugReported,
+  route: '/editor/bug-report/send',
+  func: sendBugReport,
   auth: false,
   middleware: [localOperator],
 })

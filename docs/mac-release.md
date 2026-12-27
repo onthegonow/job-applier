@@ -153,7 +153,10 @@ Installed copies only ever ask the address they were built with. To use another,
 
 #### 4. Make the bug-report address work
 
-Reports go to the address in `release/settings.json`. Send yourself a message there before you share the download page.
+The app sends reports to the update server, which keeps them and mails them to the address in `release/settings.json`. Two things are the owner's, before you share the download page:
+
+1. The address must receive mail. On 27 December 2026 `benpollack.tech` had no MX record, so mail to it is not delivered. Turn on mail forwarding for it at Porkbun, then send yourself a message there.
+2. The server needs a mail account to send with: one line in its `updates.env`. See [Bug reports](update-server.md#bug-reports).
 
 #### 5. Put the build workflow on `main`
 

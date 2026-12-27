@@ -11,11 +11,39 @@ The rules it keeps are in [the decision](../knowledge/decisions/updates.md): upd
 | Anyone | `GET /health` | `{"ok":true}` when the server runs and reads its database |
 | The app | `GET /v1/updates/{target}/{arch}/{current_version}` | 204, or the newest version with a signed download link |
 | A person's browser | `GET /download` | Sends them to the disk image of the newest version |
+| The app, when a person sends a bug report | `POST /v1/bug-reports` | Keeps the report, then mails it to the owner |
+| The owner, with the owner token | `GET /v1/owner/bug-reports` | The newest 100 reports, and whether each was mailed |
 | The release scripts, with the owner token | `/v1/owner/…` | Store a version's two files, offer it on a channel |
 
 Release files are kept by Pikku's `content` service on the server's disk. Anyone can download the version offered to Early, which is what the app and the download page give out. A download link is signed, works for one file, and expires: after 7 days for an update and after 5 minutes for a disk image.
 
-The server holds no names and does not know who asks.
+For updates, the server holds no names and does not know who asks. A bug report holds what the person wrote and, if they chose it, the details the app showed them. One address may send 10 an hour, counted in memory and never stored, and the server takes 200 a day.
+
+## Bug reports
+
+Each report is kept in the table `bug_report` before anything is mailed. The app gives every report an ID, so one that arrives twice is kept and mailed once. The workflow `mailBugReports` mails right after a report arrives and again every hour, to the `supportEmail` in `release/settings.json`.
+
+| `mail` | Meaning |
+| --- | --- |
+| `waiting` | Not mailed yet. The next run tries it |
+| `sending` | Being mailed now |
+| `sent` | The mail server took it |
+| `uncertain` | The connection broke after the message was handed over. It is never sent again, so read it with the command below |
+
+To read the reports, mailed or not:
+
+```bash
+curl -s https://updates.benpollack.tech/v1/owner/bug-reports \
+  -H "Authorization: Bearer $(security find-generic-password -s job-applier-updates-owner -w)"
+```
+
+**Mail needs one line that only the owner can add.** Without it reports are kept as `waiting`, and everything else works. Add it to `/srv/job-applier-updates/updates.env`, with the settings of a mail account that may send as the support address, then run `systemctl restart job-applier-updates`. Reports that were waiting go out within the hour.
+
+```bash
+EMAIL_SEND_CREDENTIALS='{"host":"smtp.example.com","port":587,"user":"…","password":"…"}'
+```
+
+Use `"port":465,"secure":true` if the provider asks for it. Keep the single quotes. The support address must also be able to receive mail; see step 4 in [Mac release](mac-release.md).
 
 ## The two secrets
 
@@ -51,7 +79,7 @@ Everything on the server comes from `apps/updates/deploy`:
 
 | File | What it is |
 | --- | --- |
-| `build.ts` | Builds the server as one Linux program, with its migrations |
+| `build.ts` | Builds the server as one Linux program, with its migrations and the services in `src/platform-services.ts` |
 | `deploy.sh` | Builds, then hands the build to the server. GitHub runs it; so can the owner |
 | `install-server.sh` | Sends the four files below to the server and runs `setup.sh` as root |
 | `server/setup.sh` | Adds the user, the folder, the service and the nginx site. Safe to run again |

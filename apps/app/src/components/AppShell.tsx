@@ -4,6 +4,7 @@ import { PreviewBanner } from './PreviewBanner'
 import { useState } from 'react'
 import { ActivityTray } from './ActivityTray'
 import { AppUpdates } from './AppUpdates'
+import { BugReport } from './BugReport'
 import { AssistantBanner } from './AssistantNotice'
 import { Logo } from './Logo'
 import { ProviderSetup } from './ProviderSetup'
@@ -108,6 +109,7 @@ export function AppShell() {
                     {m.flow__done({ done: current.done, total: current.total })}
                   </span>
                 )}
+                <BugReport />
                 <AppUpdates />
                 <ProviderSetup />
                 {path === '/app/workflows' ? (
