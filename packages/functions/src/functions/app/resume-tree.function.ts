@@ -113,7 +113,7 @@ export const updateResume = pikkuSessionlessFunc({
 export const setResumeFolder = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Choose where folders for exported résumé and cover letter PDFs are made from now on. Without it, that is Documents/Job Applier/Résumés. Folders that are there stay: move one with updateResume.',
+    'Choose where folders for exported résumé and cover letter PDFs are made from now on. Without it, that is Documents/Job Applier/Résumés, or Documents/Job Applier RC/Résumés in the release candidate. Folders that are there stay: move one with updateResume.',
   auth: false,
   input: ResumeFolderInput,
   output: ResumeFolder,
