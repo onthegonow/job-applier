@@ -81,12 +81,15 @@ export async function mainResumeReading(
   return at('review', { runId: run.id, review: SavedReading.parse(JSON.parse(row.dataJson)) })
 }
 
-/** Ends the run of a revision that nobody will review any more. */
-export async function endReview({ kysely, workflowService }: Runs, revision: number) {
+/** Answers the run of a revision, if it still waits for one, so that it can end. */
+async function answerGate({ kysely, workflowService }: Runs, revision: number, approve: boolean) {
   const run = revision ? await runOf({ kysely, workflowService }, revision) : null
   if (run && workflowService && (await waitsAtGate(workflowService, run.id)))
-    await workflowService.approveStep(run.id, resumeApproval, { approve: false })
+    await workflowService.approveStep(run.id, resumeApproval, { approve })
 }
+
+/** Ends the run of a revision that nobody will review any more. */
+export const endReview = (services: Runs, revision: number) => answerGate(services, revision, false)
 
 export const currentRevision = async (db: Db) => (await rowOf(db))?.revision ?? 0
 
@@ -118,15 +121,21 @@ export async function saveReading(
   return { review: numUpdatedRows > 0n }
 }
 
-/** The person's yes to exactly the revision they saw. */
+/**
+ * The person's yes to exactly the revision they saw. Pikku only records an answer and lets the run
+ * go on later, and until then its gate looks open. So the reading is put in use here first, and
+ * whoever reads the state after this sees `ready`. The run's own step then finds it done.
+ */
 export async function approveReading(services: Runs, revision: number) {
-  const { state, runId, revision: current } = await mainResumeReading(services)
+  const { state, revision: current } = await mainResumeReading(services)
   if (current !== revision)
     throw new ConflictError('The résumé was read again. Look at it before you approve it.')
-  if (state === 'ready') return
-  if (state !== 'review' || !runId)
+  if (state !== 'review' && state !== 'ready')
     throw new ConflictError('The résumé is not ready for your answer yet.')
-  await services.workflowService!.approveStep(runId, resumeApproval, { approve: true })
+  if (!(await applyReading(services.kysely, revision)))
+    throw new ConflictError('The résumé was replaced. Look at the new reading first.')
+  // Also when it was ready, in case the app stopped between these two.
+  await answerGate(services, revision, true)
 }
 
 const sizes = { letter: ['us'], a4: ['eu'], both: ['us', 'eu'] } as const

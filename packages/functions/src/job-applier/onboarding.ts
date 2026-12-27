@@ -21,6 +21,7 @@ import {
   type SaveJobSearchInput,
   type SaveMainResumeInput,
 } from './onboarding.schemas.js'
+import type { ReadingState } from './resume-reading.schemas.js'
 import { mainResumeReading, queueReading, resumePreferences } from './resume-reading.js'
 import { readScoringProfile } from './scout.js'
 import { searchSuggestion } from './search-ideas.js'
@@ -70,6 +71,10 @@ const hasMainResume = async (db: Db, { root }: JobApplierPaths) =>
     .where((eb) => eb.or([eb('folder', 'is not', null), eb('fileKey', 'is not', null)]))
     .executeTakeFirst())
 
+/** A reading that failed or found no text cannot be approved, and must not lock anybody out. */
+const unapproved = (reading?: z.infer<typeof ReadingState>) =>
+  reading === 'unread' || reading === 'reading' || reading === 'review'
+
 export async function readOnboarding(
   db: Db,
   paths = jobApplierPaths(),
@@ -115,7 +120,9 @@ export async function readOnboarding(
             ? ('search' as const)
             : browser.browser && !signedIn
               ? ('browser' as const)
-              : ('finish' as const),
+              : unapproved(reading.state)
+                ? ('reading' as const)
+                : ('finish' as const),
     resume: resume
       ? { name: resume.name, savedAt: resume.savedMs, reading: reading.state, ...preferences }
       : null,
@@ -129,7 +136,7 @@ export async function readOnboarding(
           }
         : null,
     suggested,
-    priorities: priorities && { saved: priorities.saved },
+    priorities: priorities && { saved: priorities.saved, skipped: priorities.skipped },
     browser,
   }
   return { ...state, complete, guide: onboardingGuide(state), resumes: resumeTreeGuide }
@@ -153,7 +160,7 @@ export async function findResumes(
     // macOS can store é as two characters.
     (file) => {
       const name = file.normalize('NFC')
-      return /\.(?:pdf|docx|md)$/i.test(name) && (resumeName.test(name) || exportName.test(name))
+      return extension.test(name) && (resumeName.test(name) || exportName.test(name))
     },
     paths.root,
   )
@@ -310,12 +317,17 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
     .execute()
 }
 
-export async function finishOnboarding(db: Db) {
-  const { resume, search, complete } = await readOnboarding(db)
+export async function finishOnboarding(
+  db: Db,
+  workflowService?: SingletonServices['workflowService'],
+) {
+  const { resume, search, complete } = await readOnboarding(db, jobApplierPaths(), workflowService)
   if (complete) return
   if (!resume && !(await hasMainResume(db, jobApplierPaths())))
     throw new ConflictError('Save the main résumé first.')
   if (!search) throw new ConflictError('Save the job search first.')
+  if (unapproved(resume?.reading))
+    throw new ConflictError('The main résumé must be read and approved first.')
   await db
     .insertInto('jobApplierOnboarding')
     .values({ id: 1, completedMs: Date.now() })

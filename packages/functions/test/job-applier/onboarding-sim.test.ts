@@ -13,7 +13,9 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { z } from 'zod'
 import { fetch as route } from '#pikku/http'
+import type { SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
 import { chatGptApp, claudeApp } from '../../src/providers/adapters/apps.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
@@ -91,6 +93,8 @@ async function newMac(t: TestContext, persona: Persona, assistant: string) {
   return { ...app, home, content, post }
 }
 
+const evenly = { location: 20, role: 20, experienceFit: 20, salary: 20, industry: 20 }
+
 for (const persona of personas)
   for (const assistant of assistantIds)
     void test(`${persona.name} sets up with ${assistant}`, async (t) => {
@@ -116,9 +120,7 @@ for (const persona of personas)
         await content.readFileAsBuffer({ bucket: 'files', key: fileKey }),
         readFileSync(join(home, persona.resume)),
       )
-      const ranked = await db.selectFrom('jobApplierSearchPriorities').select('id').execute()
-      assert.equal(ranked.length, persona.expected.weights ? 1 : 0)
-      assert.equal(called.includes('saveSearchPriorities'), !!persona.expected.weights)
+      assert.equal(called.filter((name) => name === 'saveSearchPriorities').length, 1)
 
       // Nothing left this Mac: two readings of the résumé, and no other work of any kind.
       const runs = await db
@@ -142,6 +144,20 @@ for (const persona of personas)
         browser.map(({ inUse, linkedin }) => [inUse, linkedin]),
         [[0, null]],
       )
+
+      // Who skipped the ranking can still ask for it, and a later skip takes no ranking away.
+      if (!persona.expected.weights)
+        for (const input of [{ weights: evenly }, { skip: true }]) {
+          const { status, body } = await post('/assistant/tools/call', {
+            name: 'saveSearchPriorities',
+            input,
+          })
+          const { result } = body as { result: z.infer<typeof SearchPriorities> }
+          assert.deepEqual(
+            [status, result.saved, result.skipped, result.weights],
+            [200, true, false, evenly],
+          )
+        }
 
       await assert.rejects(requireEmpty(post), /already complete/)
     })

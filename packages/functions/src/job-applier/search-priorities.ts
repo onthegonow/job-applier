@@ -67,31 +67,46 @@ export function triage(scores: FactorScores, weights: Weights): z.infer<typeof T
   }
 }
 
-const rowOf = (db: Db) => db.selectFrom('jobApplierSearchPriorities').selectAll().executeTakeFirst()
+/** The row, and its weights. A person who skipped the ranking has a row whose weights are null. */
+async function saved(db: Db) {
+  const row = await db.selectFrom('jobApplierSearchPriorities').selectAll().executeTakeFirst()
+  const weights = row ? Weights.nullable().parse(JSON.parse(row.weightsJson)) : null
+  return { row, weights, state: { saved: !!weights, skipped: !!row && !weights } }
+}
 
-/** For setup: whether the person ranked what matters to them, and the weights it gave. */
+/** For setup: whether the person ranked what matters to them or skipped it, and the weights. */
 export async function readSearchPrioritiesState(
   db: Db,
-): Promise<{ saved: boolean; weights: Weights | null }> {
-  const row = await rowOf(db)
-  return { saved: !!row, weights: row ? Weights.parse(JSON.parse(row.weightsJson)) : null }
+): Promise<{ saved: boolean; skipped: boolean; weights: Weights | null }> {
+  const { state, weights } = await saved(db)
+  return { ...state, weights }
 }
 
 export async function readSearchPriorities(db: Db): Promise<z.infer<typeof SearchPriorities>> {
-  const [row, scores] = await Promise.all([
-    rowOf(db),
+  const [{ row, weights, state }, scores] = await Promise.all([
+    saved(db),
     db.selectFrom('jobApplierJobScores').select(['inputHash', 'scoredHash']).execute(),
   ])
   const waiting = scores.filter((score) => score.scoredHash !== score.inputHash).length
   return {
-    saved: !!row,
-    weights: row ? Weights.parse(JSON.parse(row.weightsJson)) : null,
+    ...state,
+    weights,
     ranking: row?.rankingJson ? Ranking.parse(JSON.parse(row.rankingJson)) : null,
     preferences: row ? Preferences.parse(JSON.parse(row.preferencesJson)) : {},
-    savedAt: row?.savedMs ?? null,
-    updatedAt: row?.updatedMs ?? null,
+    savedAt: (weights && row?.savedMs) ?? null,
+    updatedAt: (weights && row?.updatedMs) ?? null,
     jobs: { scored: scores.length - waiting, waiting },
   }
+}
+
+/** Keeps that the person was asked and skipped the ranking. One that is saved stays. */
+async function skipSearchPriorities(db: Db) {
+  const now = Date.now()
+  await db
+    .insertInto('jobApplierSearchPriorities')
+    .values({ id: 1, weightsJson: 'null', preferencesJson: '{}', savedMs: now, updatedMs: now })
+    .onConflict((c) => c.column('id').doNothing())
+    .execute()
 }
 
 /** Saves the weights and works out every total again from the scores that are already there. */
@@ -99,7 +114,12 @@ export async function saveSearchPriorities(
   db: Db,
   input: z.infer<typeof SaveSearchPrioritiesInput>,
 ) {
-  const { ranking: order, doesNotMatter = [], weights: given, preferences } = input
+  const { ranking: order, doesNotMatter = [], weights: given, preferences, skip } = input
+  if (skip) {
+    if (order || given || preferences || doesNotMatter.length)
+      throw new BadRequestError('Give `skip` alone, or leave it out.')
+    return skipSearchPriorities(db)
+  }
   if (!order === !given) throw new BadRequestError('Give either a ranking or weights.')
   if (given && doesNotMatter.length)
     throw new BadRequestError('With weights, give a factor that does not matter a weight of 0.')
@@ -113,6 +133,8 @@ export async function saveSearchPriorities(
   }
   const said = preferences && { preferencesJson: JSON.stringify(preferences) }
   await db.transaction().execute(async (tx) => {
+    // A skip before this is no earlier ranking.
+    await tx.deleteFrom('jobApplierSearchPriorities').where('weightsJson', '=', 'null').execute()
     await tx
       .insertInto('jobApplierSearchPriorities')
       .values({ id: 1, preferencesJson: '{}', savedMs: now, ...row, ...said })

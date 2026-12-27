@@ -32,6 +32,7 @@ import { assembleResume, resumeFileStem } from '../../src/job-applier/resumes.js
 import { postingSnapshot } from '../../src/job-applier/requirements.js'
 import { refreshOpportunities } from '../../src/job-applier/scout.js'
 import { digest, jobApplierPaths, loadJob } from '../../src/job-applier/storage.js'
+import { hasEnded } from '../../src/lib/start-once.js'
 import { setupState } from '../../src/lib/setup-state.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { chatGptApp, claudeApp } from '../../src/providers/adapters/apps.js'
@@ -234,10 +235,18 @@ void test('setup refuses what is wrong, and every answer can be changed', async 
   ])
   assert.deepEqual(state.search?.markets, ['Pennsylvania', 'Remote', 'Other'])
 
+  // Setup ends only after the person’s yes to the reading, which this server never makes.
+  assert.equal(state.next, 'reading')
+  assert.match(state.guide!, /not been read[^]*readResumeAgain/)
+  assert.doesNotMatch(state.guide!, /finishOnboarding|first search now/)
+  assert.match((await call('finishOnboarding')).message!, /read and approved first/)
+  await db.updateTable('jobApplierResumeReading').set({ approvedMs: 1 }).execute()
+
   // The ranking is asked for only after the search, and not again once it is saved.
   for (const no of [
-    { ...state, priorities: { saved: true } },
-    { ...state, search: null, priorities: { saved: false } },
+    { ...state, priorities: { saved: true, skipped: false } },
+    { ...state, priorities: { saved: false, skipped: true } },
+    { ...state, search: null, priorities: { saved: false, skipped: false } },
   ])
     assert.equal(prioritiesGuide(no), null)
 
@@ -292,7 +301,7 @@ void test('setup refuses what is wrong, and every answer can be changed', async 
   assert.equal((await tool('readOnboarding')).next, 'finish')
 
   state = await tool('finishOnboarding')
-  assert.match(state.guide!, /not been read[^]*readResumeAgain/)
+  assert.equal(state.complete, true)
 })
 
 /** A Word file with one paragraph for each line, and one linked word. */
@@ -436,14 +445,19 @@ void test('the résumé file alone gives an editable résumé, tailored copies a
   assert.deepEqual([second.review!.unmatched, second.review!.leftOut], [[], []])
   await assert.rejects(run('approveMainResume', { revision: first.revision }), /read again/)
   await run('approveMainResume', { revision: second.revision })
-  await reach('ready')
+  // The run ends a moment later, but nobody is asked for the same yes again.
+  assert.equal((await reading()).state, 'ready')
+  await run('approveMainResume', { revision: second.revision })
   assert.equal(await guide().then((text) => /résumé has been read/.test(text!)), false)
 
   // One run for each reading, ended, and no word of the résumé in any of them.
   const runs = await db.selectFrom('workflowRuns').select('workflowRunId').execute()
   assert.equal(runs.length, 4)
+  const states = await until('the end of the runs', async () => {
+    const all = await Promise.all(runs.map(({ workflowRunId: id }) => workflows.getRun(id)))
+    return all.every((run) => hasEnded(run!.status)) && all
+  })
   const steps = await Promise.all(runs.map(({ workflowRunId: id }) => workflows.getRunSteps(id)))
-  const states = await Promise.all(runs.map(({ workflowRunId: id }) => workflows.getRun(id)))
   assert.deepEqual(states.map((each) => each!.output?.outcome ?? each!.status).sort(), [
     'declined',
     'failed',
@@ -638,7 +652,7 @@ void test('the first résumé suggests a job search, and only the person’s yes
     roles: ['Registered Nurse', 'School Nurse'],
     exclude: ['Nurse Recruiter'],
   })) as State
-  assert.equal(saved.next, 'finish')
+  assert.notEqual(saved.next, 'search')
   assert.deepEqual(saved.search?.markets, ['Remote', 'Other'], 'anywhere is theirs to choose')
   assert.deepEqual(
     saved.search?.linkedin.map(({ keywords }) => keywords),
