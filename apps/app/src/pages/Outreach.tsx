@@ -2,7 +2,8 @@ import { problem } from '@/lib/preview'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { useJob, isSubmitted, type Job } from '@/lib/tracker'
-import { useEffect, useState } from 'react'
+import { useSearch } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
 import {
   ImageOff,
   ArrowUpRight,
@@ -98,7 +99,7 @@ function Board({ job }: { job: Job }) {
   const [edit, setEdit] = useState<string>()
   const [seconds, tick] = useState(0)
   const mutation = useMutation({
-    mutationFn: (action: 'edit' | 'find' | 'cancel' | 'approve' | 'photo') =>
+    mutationFn: (action: 'edit' | 'find' | 'cancel' | 'approve' | 'photo' | 'wentOut' | 'didNot') =>
       desktop.post('/editor/outreach', {
         jobId,
         action,
@@ -136,7 +137,37 @@ function Board({ job }: { job: Job }) {
     return () => clearInterval(timer)
   }, [deadline])
 
-  const count = leads.filter((l) => l.state === 'queued').length
+  // A link from the Needs-you list names one lead. Land on it once the leads are read.
+  const { focus } = useSearch({ from: '/app/outreach' })
+  const target = focus?.slice('lead:'.length)
+  const row = useRef<HTMLButtonElement>(null)
+  const [landed, land] = useState<{ id: string; done: boolean }>()
+  const found = leads.findIndex((l) => l.id === target)
+  const state = leads[found]?.state
+  if (target && query.data && landed?.id !== target) {
+    const open =
+      state === 'blocked' ||
+      state === 'uncertain' ||
+      state === 'replied' ||
+      (state === 'draft' && isSubmitted(job))
+    land({ id: target, done: !open })
+    if (found >= 0) pick(found)
+  }
+  const arrived = landed?.id
+  useEffect(() => {
+    if (!arrived) return
+    row.current?.scrollIntoView({ block: 'center' })
+    row.current?.focus()
+  }, [arrived])
+
+  const today = query.data?.today
+  const atLimit = (l: { connection: string }) => {
+    const kind = today?.[l.connection === 'none' ? 'invitations' : 'messages']
+    return !!kind && kind.sent >= kind.cap
+  }
+  const waiting = leads.filter((l) => l.state === 'queued')
+  const count = waiting.length
+  const held = count > 0 && waiting.every(atLimit)
   const queued = lead?.state === 'queued'
   const sent = lead?.state === 'sent' || lead?.state === 'replied'
   const invite = sent
@@ -145,7 +176,8 @@ function Board({ job }: { job: Job }) {
   const text = edit ?? lead?.text ?? ''
   const limit = invite ? (query.data?.invitationLimit ?? 300) : 6000
   const overLimit = text.length > limit
-  const locked = lead?.state === 'sending' || lead?.state === 'uncertain'
+  const unknown = lead?.state === 'uncertain'
+  const locked = lead?.state === 'sending' || unknown
   const stats = [
     m.out__leads({ count: leads.length }),
     m.out__connectedCount({ count: leads.filter((l) => l.connection === 'connected').length }),
@@ -158,6 +190,11 @@ function Board({ job }: { job: Job }) {
     <main className="mx-auto max-w-6xl space-y-5 px-5 py-7">
       <h1 className="text-xl font-semibold">{m.out__title()}</h1>
       <AssistantNotice feature="outreach" />
+      {landed?.done && landed.id === target && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {m.out__alreadyDone()}
+        </p>
+      )}
       {(query.isError || isError) && (
         <p role="alert">
           {problem(mutation.error, m.flow__error())}
@@ -174,6 +211,16 @@ function Board({ job }: { job: Job }) {
             </div>
           )
         })}
+        {today && (
+          <p className="ms-auto text-sm text-muted-foreground">
+            {m.out__today({
+              invitations: today.invitations.sent,
+              invitationCap: today.invitations.cap,
+              messages: today.messages.sent,
+              messageCap: today.messages.cap,
+            })}
+          </p>
+        )}
       </Card>
       <div className="grid items-start gap-5 md:grid-cols-5">
         <section className="space-y-2 md:col-span-2">
@@ -207,6 +254,7 @@ function Board({ job }: { job: Job }) {
           {leads.map((l, i) => (
             <Card variant="panel" className="relative" key={l.id}>
               <Button
+                ref={l.id === target ? row : undefined}
                 variant="ghost"
                 size="comment"
                 className="absolute inset-0 h-full"
@@ -270,9 +318,11 @@ function Board({ job }: { job: Job }) {
               >
                 <Clock3 className="size-4" />
                 {count
-                  ? seconds
-                    ? m.out__queue({ count, seconds })
-                    : m.out__dispatch()
+                  ? held
+                    ? m.out__capped()
+                    : seconds
+                      ? m.out__queue({ count, seconds })
+                      : m.out__dispatch()
                   : m.out__idle()}
               </span>
             </header>
@@ -356,7 +406,24 @@ function Board({ job }: { job: Job }) {
                       {m.out__length({ count: text.length, limit })}
                       {overLimit && m.out__trim({ count: text.length - limit })}
                     </p>
-                    {queued ? (
+                    {unknown ? (
+                      <span className="flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={() => mutate('wentOut')}
+                        >
+                          {m.out__wentOut()}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          disabled={isPending}
+                          onClick={() => mutate('didNot')}
+                        >
+                          {m.out__didNot()}
+                        </Button>
+                      </span>
+                    ) : queued ? (
                       <Button
                         variant="outline"
                         disabled={isPending}
@@ -395,11 +462,15 @@ function Board({ job }: { job: Job }) {
                           ? m.out__submitted()
                           : lead.connection === 'pending'
                             ? m.out__wait()
-                            : queued
-                              ? m.out__queued()
-                              : locked || lead.state === 'blocked'
-                                ? m[`out__${lead.state}`]()
-                                : m.out__batch()}
+                            : unknown
+                              ? m.out__uncertainHelp()
+                              : atLimit(lead) && (queued || lead.state === 'draft')
+                                ? m.out__capped()
+                                : queued
+                                  ? m.out__queued()
+                                  : locked || lead.state === 'blocked'
+                                    ? m[`out__${lead.state}`]()
+                                    : m.out__batch()}
                   </p>
                 </>
               )}

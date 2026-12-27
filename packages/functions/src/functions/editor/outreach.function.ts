@@ -5,7 +5,9 @@ import { refuseInPreview } from '../../lib/preview.js'
 import { automationRefusal, requireAutomation } from '../../providers/settings.js'
 import { nextRun } from '../../lib/start-once.js'
 import {
+  OutreachCaps,
   OutreachInput,
+  OutreachToday,
   OutreachView,
   OutreachTicket,
   OutreachResult,
@@ -24,7 +26,7 @@ import {
   OutreachDue,
   OutreachFailure,
 } from '../../job-applier/outreach.schemas.js'
-import { outreach } from '../../job-applier/outreach.js'
+import { outreach, saveCaps } from '../../job-applier/outreach.js'
 import {
   approvalsSettled,
   checkRecipients,
@@ -74,6 +76,13 @@ export const manageOutreach = pikkuSessionlessFunc({
       return { runId: next.runId, started: !!next.start }
     })
   },
+})
+export const outreachLimits = pikkuSessionlessFunc({
+  description: "Read today's LinkedIn sends against the daily limits, or change the limits.",
+  auth: false,
+  input: OutreachCaps,
+  output: OutreachToday,
+  func: async ({ kysely }, caps) => saveCaps(kysely, caps),
 })
 export const checkOutreachApprovals = pikkuSessionlessFunc({
   description: 'Check that nobody has approved another message in the last 15 seconds.',
