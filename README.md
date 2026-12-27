@@ -16,10 +16,12 @@ After `bun install --frozen-lockfile`, two commands run the app with hot reload 
 
 ```sh
 bun run dev:copy   # a private preview copy: sending, form filling and syncing are off
+bun run dev:copy --onboarding   # a new person's empty app, for testing setup with a throwaway chat
 bun run dev:live   # the installed app's own data: everything is on
 ```
 
 - `dev:copy` picks free ports. It makes its copy once, with `preview:data`, from the installed app's data and keeps it in `~/Library/Caches/job-applier-dev/<worktree>`. Add `--fresh` to copy again, or `--from <folder>` to copy another data folder or checkout.
+- `dev:copy --onboarding` copies nothing. It starts setup from the beginning in an empty folder of its own, and prints the command that starts a Claude chat whose plugin talks to that folder's app only. It is not a preview, because a preview refuses the plugin: whatever you connect or approve in that chat is real. The installed app, its main thread and the installed plugin stay as they are. The details are also in `.pikku-runtime/dev-onboarding.json` while it runs. Afterwards end the chat, stop the server and run `bun run dev:copy --onboarding --done`, which removes the folder and the chat's place as main thread.
 - `dev:live` opens the data in `~/Library/Application Support/Job Applier/Data`, on port 7204 when it is free. Quit the installed app first: only one server can hold the data, and the second one refuses to start. Before the first start of each day, and before a migration, it saves a copy of `pikku.db` in the data folder's `backups`. Pending migrations are then applied, which leaves the installed app older than its data until you update it. `--data <folder>` uses another folder of the same shape.
 
 | You change | What happens |

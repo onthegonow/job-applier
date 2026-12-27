@@ -90,7 +90,7 @@ export async function saveOutline(input: z.infer<typeof OutlineSave>, paths = jo
 
 export async function planLetter(
   input: z.infer<typeof OutlineKey>,
-  { companyInfo, requirements, sourceHash, notes, answers }: Evidence,
+  { companyInfo, requirements, sourceHash, notes, answers, parent }: Evidence,
   paths = jobApplierPaths(),
 ) {
   const { id, region } = input
@@ -102,6 +102,7 @@ export async function planLetter(
     region,
     paths,
     !!(existing?.edited || existing?.text.trim()),
+    parent,
   )
   const config = settings(id, paths)
   const { review, citations } = readReview(
@@ -199,6 +200,7 @@ export async function planResume(
     sourceHash,
     notes,
     answers,
+    parent,
     maxPages,
   }: Evidence & { maxPages?: number | null },
   paths = jobApplierPaths(),
@@ -207,7 +209,7 @@ export async function planResume(
   const job = loadJob(id, paths)
   const keyRegion = region === 'EU' ? 'eu' : 'us'
   const current = editorSnapshot(keyRegion, paths.root, id)
-  const { raw, template, fields } = parentSnapshot(keyRegion, paths.root, id)
+  const { raw, template, fields } = parent ?? parentSnapshot(keyRegion, paths.root, id)
   const $ = load(withBullets(template, fields))
   const headlineField = $('.page .headline [data-field]').first().attr('data-field')
   const editable = $('.page .headline [data-field],.page > p [data-field],article li [data-field]')
@@ -251,7 +253,8 @@ export async function planResume(
   const view = {
     id,
     region,
-    branched: current.branched,
+    // A copy that still says what its parent says holds nothing to lose.
+    branched: current.branched && (current.raw !== raw || current.template !== template),
     version,
     contextHash,
     runId: readJson<string | null>(runPath(key, paths), null),
