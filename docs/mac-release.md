@@ -130,7 +130,7 @@ Every chat uses dev until something says otherwise, so the owner's chats need no
 
 The plugin looks in this order at each call: `JOB_APPLIER_ROOT`, the chat's own choice, the choice for every chat, then dev. The choices are small files beside the real `Data` folder, `plugin-targets/<id>.json` and `plugin-target.json`. The newest 200 chats are kept. A choice that cannot be read stops the call, so it never ends at the real data by mistake.
 
-Every answer from the release candidate says so. Each app has its own main thread, and work in one app never wakes a chat that uses the other. A fork or a cleared chat has a new ID, so it starts on dev again: choose the app again there.
+Every answer to the main thread from the release candidate says so, and `read_main_thread` names the app as `target` and `appName`. Workers' answers say nothing of it. Each app has its own main thread, and work in one app never wakes a chat that uses the other. A fork or a cleared chat has a new ID, so it starts on dev again: choose the app again there.
 
 Both apps must be built with the same plugin version, because each refuses any other. After a change to the plugin, cut a new release candidate.
 
