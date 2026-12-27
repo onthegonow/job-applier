@@ -1,5 +1,5 @@
 {
-  "apps/app/messages/en.json": 36,
+  "apps/app/messages/en.json": 31,
   "apps/app/src/components/ActivityTray.tsx": 2,
   "apps/app/src/components/editor/BrowserRequest.tsx": 2,
   "apps/app/src/components/editor/CodexStatus.tsx": 24,
