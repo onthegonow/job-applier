@@ -52,7 +52,7 @@ export function FieldStatus({
   )
 }
 
-export function CodexNotice({ status }: { status: Status }) {
+export function CodexNotice({ status }: { status: Pick<Status, 'data' | 'isError'> }) {
   const run = status.data
   const blocked = run?.state === 'blocked'
   const progress = run?.progress

@@ -1,5 +1,8 @@
 import { z } from 'zod'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
+import { PauseOutput } from '../functions/app/app.schemas.js'
+import { CodexStatus } from './codex.schemas.js'
+import { FeedView } from './inbox.schemas.js'
 
 export const ActionKind = z.enum([
   'sendUncertain',
@@ -56,5 +59,56 @@ export const ActionItem = z.object({
   /** Epoch milliseconds. */
   firstSeen: z.number().int(),
 })
+export const WorkKind = z.enum([
+  'capture',
+  'fill',
+  'lead',
+  'review',
+  'generation',
+  'company',
+  'outreach',
+  'pdf',
+  'mailCheck',
+  'usageLimit',
+])
+/** One piece of work that is queued, running or waiting. It holds IDs and code names only. */
+export const WorkItem = z.object({
+  key: z.string(),
+  kind: WorkKind,
+  jobId: JobId.nullable(),
+  /** `unknown` means its state could not be read. It never means that nothing is running. */
+  state: z.enum(['queued', 'running', 'waiting', 'blocked', 'unknown']),
+  route: ActionRoute,
+  document: z.string().nullable(),
+  /** Pikku's name for the workflow step that is running now. */
+  step: z.string().nullable(),
+  /** Parts done and in all. Null until the work has started and has parts to count. */
+  progress: z.object({ done: z.number().int(), total: z.number().int() }).nullable(),
+  /** Epoch milliseconds, when the work waits for a known time such as a usage limit's end. */
+  until: z.number().nullable(),
+  threadId: z.string().nullable(),
+  /** A browser request's ID and its own status, as the request's screen reads it. */
+  requestId: z.string().nullable(),
+  request: CodexStatus.nullable(),
+})
+/** The parts of the feed that can fail alone. */
+export const FeedPart = z.enum(['requests', 'activity', 'mail', 'updates', 'pause'])
 export const ActionsInput = z.object({})
-export const ActionList = z.object({ items: z.array(ActionItem) })
+/** The tray's one feed: what waits for the person, what is working, and what finished. */
+export const ActionList = z.object({
+  items: z.array(ActionItem),
+  working: z.array(WorkItem),
+  /** News and finished work from the last 24 hours that the tray has not dismissed. */
+  done: FeedView.shape.events,
+  mail: FeedView.pick({ configured: true, lastCheck: true }),
+  /** Null when it could not be read. */
+  paused: PauseOutput.nullable(),
+  /** Parts that could not be read this time. Their state is unknown, not idle. */
+  unknown: z.array(FeedPart),
+})
+/** Nothing given reads the setting. An empty mailbox turns email checks off. */
+export const MailSettingsInput = z.object({
+  mailbox: z.union([z.string().trim().email().max(254), z.literal('')]).optional(),
+  enabled: z.boolean().optional(),
+})
+export const MailSettings = z.object({ mailbox: z.string().nullable(), enabled: z.boolean() })

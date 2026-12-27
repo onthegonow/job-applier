@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearch } from '@tanstack/react-router'
 import {
   ArrowUpRight,
   Check,
@@ -10,6 +11,9 @@ import {
 import { useEffect, useId, useRef, useState } from 'react'
 import { Button } from '@project/blocks/ui/button'
 import { Card, CardTitle } from '@project/blocks/ui/card'
+import { Checkbox } from '@project/blocks/ui/checkbox'
+import { Input } from '@project/blocks/ui/input'
+import { Label } from '@project/blocks/ui/label'
 import {
   Sheet,
   SheetClose,
@@ -21,6 +25,7 @@ import {
 } from '@project/blocks/ui/sheet'
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
+import { useLanding } from '@/lib/landing'
 import { problem } from '@/lib/preview'
 import {
   assistantKey,
@@ -186,6 +191,67 @@ function MainThread({
   )
 }
 
+const mailKey = ['mail-settings']
+
+/** Which mailbox email checks read. Until one is named, no email is checked. */
+function MailSetting() {
+  const client = useQueryClient()
+  const field = useId()
+  const saved = useQuery({
+    queryKey: mailKey,
+    queryFn: () => desktop.post('/editor/mail/settings', {}),
+  })
+  const [draft, edit] = useState<string>()
+  const save = useMutation({
+    mutationFn: (change: { mailbox?: string; enabled?: boolean }) =>
+      desktop.post('/editor/mail/settings', change),
+    onSuccess: (data) => {
+      client.setQueryData(mailKey, data)
+      edit(undefined)
+      // The tray shows the email check only once a mailbox is set.
+      void client.invalidateQueries({ queryKey: ['actions'] })
+    },
+  })
+  if (!saved.data) return saved.isError ? <p role="alert">{m.flow__error()}</p> : null
+  return (
+    <section className="space-y-2">
+      <h3 className="font-semibold">{m.provider__mailTitle()}</h3>
+      <p>{m.provider__mailHelp()}</p>
+      <form
+        className="flex flex-wrap items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          save.mutate({ mailbox: (draft ?? '').trim() })
+        }}
+      >
+        <div className="min-w-0 flex-1 space-y-1">
+          <Label htmlFor={field}>{m.provider__mailbox()}</Label>
+          <Input
+            id={field}
+            type="email"
+            autoComplete="email"
+            value={draft ?? saved.data.mailbox ?? ''}
+            onChange={(event) => edit(event.target.value)}
+          />
+        </div>
+        <Button type="submit" size="sm" disabled={save.isPending || draft === undefined}>
+          {m.provider__mailSave()}
+        </Button>
+      </form>
+      <Label>
+        <Checkbox
+          checked={saved.data.enabled}
+          disabled={save.isPending || !saved.data.mailbox}
+          onCheckedChange={(on) => save.mutate({ enabled: on === true })}
+        />
+        {m.provider__mailAuto()}
+      </Label>
+      {save.isSuccess && <p role="status">{m.provider__mailSaved()}</p>}
+      {save.isError && <p role="alert">{problem(save.error, m.flow__error())}</p>}
+    </section>
+  )
+}
+
 /** The thread matters once the assistant works, or when it is what keeps it from working. */
 const usesThread = ({ state, problem, thread }: Assistant) =>
   state === 'ready' || problem === 'no_thread' || problem === 'not_listening' || thread === 'chosen'
@@ -240,6 +306,9 @@ export function ProviderSetup() {
   // First launch: nothing was chosen, so ask. A preview copy never does.
   const asks = preview.data?.preview === false && data?.chosen === null && !wasDismissed()
   if (opened === undefined && asks) open(true)
+  // A Needs-you item about the assistant lands here.
+  const search: { focus?: string } = useSearch({ strict: false })
+  useLanding(search.focus === 'assistant' ? 'assistant' : undefined, true, () => open(true))
   const attention = !!data?.chosen && (data.next === 'fix' || data.next === 'install')
   const setOpen = (next: boolean) => {
     open(next)
@@ -280,6 +349,7 @@ export function ProviderSetup() {
             <p role="status">{m.provider__loading()}</p>
           )}
           {change.isError && <p role="alert">{problem(change.error, m.provider__failed())}</p>}
+          {preview.data?.preview === false && <MailSetting />}
           <SheetClose asChild>
             <Button size="sm" variant={data?.next === 'done' ? 'default' : 'outline'}>
               {data?.next === 'done' ? m.provider__finish() : m.provider__later()}

@@ -82,7 +82,7 @@ function Recovery() {
         {message && (
           <div className="flex flex-wrap gap-2">
             <Button
-              disabled={update.phase !== 'idle' && update.phase !== 'checking'}
+              disabled={!['idle', 'checking', 'downloading'].includes(update.phase)}
               onClick={() => ask(['server_retry'])}
             >
               {m.recovery__retry()}

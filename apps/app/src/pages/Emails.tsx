@@ -5,6 +5,7 @@ import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
+import { focused, reveal } from '@/lib/landing'
 import { problem } from '@/lib/preview'
 import { jobName, type Job } from '@/lib/tracker'
 
@@ -22,11 +23,6 @@ const kinds: Record<Mail['kind'], () => ReturnType<typeof m.mail__kindOther>> = 
   accepted: m.mail__kindAccepted,
   message: m.mail__kindMessage,
   other: m.mail__kindOther,
-}
-/** Brings a row into view and puts the keyboard on its first control. */
-const reveal = (control: HTMLElement | null) => {
-  control?.scrollIntoView({ block: 'center' })
-  control?.focus()
 }
 
 export function Emails({ jobs }: { jobs: Job[] }) {
@@ -54,7 +50,7 @@ export function Emails({ jobs }: { jobs: Job[] }) {
   if (isError) return <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
   if (!data) return m.job__loading()
   const { mail } = data
-  const asked = focus?.startsWith('mail:') ? focus.slice(5) : undefined
+  const asked = focused(focus, 'mail')
   const target = asked ?? next
   const named = new Map(jobs.map((job) => [job.id, jobName(job)]))
   const choices = [...named].sort(([, a], [, b]) => a.localeCompare(b))

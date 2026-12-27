@@ -33,7 +33,8 @@ export function RequestNotice({
 }: {
   job: Job
   item: RequestItem
-  status: Status
+  /** Only the status itself is read, so the activity feed can supply it too. */
+  status: Pick<Status, 'data' | 'isError'>
 }) {
   const change = useChange()
   const refusal = useAutomationRefusal()

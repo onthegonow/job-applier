@@ -46,7 +46,8 @@ export function AppUpdates() {
   const [hidden, until] = later.split(':')
   const installed = update?.installed ?? heard.data?.installed
   const latest = update ? update.latest : heard.data?.latest
-  const available = update ? latest !== null : heard.data?.available
+  // In the app the notice waits until the download is ready to install.
+  const available = update ? update.ready : heard.data?.available
   useEffect(() => {
     if (!until) return
     const delay = Math.min(day, Math.max(0, Number(until) - Date.now()))

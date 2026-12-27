@@ -5,11 +5,13 @@ import {
   browserProgress,
   byOpportunity,
   itemLink,
+  percentDone,
   readyToSubmit,
   recent,
   updatePage,
   workflowOutcome,
 } from '../src/lib/activity'
+import { focused } from '../src/lib/landing'
 
 const ready = {
   requests: [],
@@ -60,13 +62,25 @@ test('keep live progress and warn at 30 seconds only on running actions', () => 
     stalled: false,
   })
 })
-test('only the Needs-you list and a broken feed ask for the person', () => {
+test('only the Needs-you list asks for the person, and a failed read is unknown, never idle', () => {
   const tray = { needs: 0, working: 0, updates: 0, problem: false }
   expect(activityState(tray)).toBe('idle')
   expect(activityState({ ...tray, updates: 2 })).toBe('arrived')
   expect(activityState({ ...tray, updates: 2, working: 1 })).toBe('working')
   expect(activityState({ ...tray, working: 1, needs: 1 })).toBe('needs')
-  expect(activityState({ ...tray, working: 1, problem: true })).toBe('needs')
+  expect(activityState({ ...tray, problem: true })).toBe('unknown')
+  expect(activityState({ ...tray, working: 1, problem: true })).toBe('unknown')
+  // What the last good read asked for still stands.
+  expect(activityState({ ...tray, needs: 1, problem: true })).toBe('needs')
+})
+test('work shows a percent only once it has started and has parts to count', () => {
+  const progress = { done: 1, total: 3 }
+  expect(percentDone({ state: 'running', progress })).toBe(33)
+  expect(percentDone({ state: 'blocked', progress })).toBe(33)
+  expect(percentDone({ state: 'queued', progress })).toBeNull()
+  expect(percentDone({ state: 'unknown', progress })).toBeNull()
+  expect(percentDone({ state: 'running', progress: null })).toBeNull()
+  expect(percentDone({ state: 'running', progress: { done: 0, total: 0 } })).toBeNull()
 })
 test('items are grouped by opportunity in list order and link to the item itself', () => {
   const item = (key: string, jobId: string | null, focus: string | null = null) => ({
@@ -88,6 +102,10 @@ test('items are grouped by opportunity in list order and link to the item itself
     to: '/app/outreach',
     search: { jobId: '2', focus: 'lead:in/x' },
   })
+  // The page reads its own kind of item back out of the link, and nothing else.
+  const { focus } = itemLink(list[0]).search
+  expect(['lead', 'field'].map((kind) => focused(focus, kind))).toEqual(['in/x', undefined])
+  expect([focused('lead:', 'lead'), focused(undefined, 'lead')]).toEqual([undefined, undefined])
   expect(itemLink({ route: '/app', jobId: null, focus: 'mail:m1', tab: 'emails' })).toEqual({
     to: '/app',
     search: { focus: 'mail:m1', tab: 'emails' },

@@ -44,7 +44,10 @@ function progress(update: AppUpdate) {
     case 'installing':
       return m.update__installing()
     case 'idle':
-      if (update.latest) return m.update__new({ version: update.latest })
+      if (update.latest)
+        return update.ready
+          ? m.update__ready({ version: update.latest })
+          : m.update__new({ version: update.latest })
       return update.checkedMs === null || update.problem ? null : m.update__current()
   }
 }
@@ -59,7 +62,7 @@ export function UpdatePanel({
   ask: Ask
   unsaved?: boolean
 }) {
-  const { problem, latest, notes } = update
+  const { problem, latest, notes, ready } = update
   const idle = update.phase === 'idle'
   const invite = problem?.startsWith('invite-') ?? false
   if (update.off)
@@ -84,11 +87,11 @@ export function UpdatePanel({
           <p className="whitespace-pre-line">{asI18n(notes)}</p>
         </div>
       )}
-      {idle && latest && unsaved && <p>{m.update__save_first()}</p>}
+      {idle && ready && unsaved && <p>{m.update__save_first()}</p>}
       <div className="flex flex-wrap gap-2">
-        {latest && (
+        {ready && (
           <Button size="sm" disabled={!idle || unsaved} onClick={() => ask(['update_install'])}>
-            {m.update__install()}
+            {m.update__quit_install()}
           </Button>
         )}
         <Button variant="outline" size="sm" disabled={!idle} onClick={() => ask(['update_check'])}>
