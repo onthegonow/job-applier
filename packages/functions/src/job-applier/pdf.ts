@@ -13,7 +13,7 @@ export type PrintableLetter = {
   company: string
   date: string
   text: string
-  contact: { name: string; email: string; website: string }
+  contact: { name: string; email: string; website: string; phone?: string }
 }
 
 // Bun runs a compiled server from /$bunfs. It has no node_modules beside it for PDF.js, its canvas or Playwright.
@@ -29,6 +29,15 @@ async function openPdf(pdf: Buffer) {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
   return getDocument({ data: new Uint8Array(pdf), useSystemFonts: true })
 }
+
+/** As the region writes a date: December 27, 2026 or 27 December 2026. */
+export const letterDate = (date: Date, region: Region) =>
+  new Intl.DateTimeFormat(region === 'US' ? 'en-US' : 'en-GB', {
+    day: region === 'US' ? 'numeric' : '2-digit',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(date)
 
 export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
   const paragraphs = draft.text
@@ -63,17 +72,17 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
   const sans = font('Arial', 'Helvetica')
   const bold = font('Arial Bold', 'Helvetica-Bold')
   const label = `${draft.title}  ·  ${draft.company}`
-  const dateLabel = new Intl.DateTimeFormat('en-GB', {
-    day: '2-digit',
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'UTC',
-  }).format(date)
+  const dateLabel = letterDate(date, draft.region)
+  const { email, phone, website } = draft.contact
+  const contacts = [
+    { text: email, link: 'mailto:' + email },
+    ...(phone ? [{ text: phone, link: 'tel:' + phone.replace(/[^\d+]/g, '') }] : []),
+    ...(website ? [{ text: website, link: 'https://' + website }] : []),
+  ]
 
   doc.font(sans).fontSize(10)
   const dateWidth = doc.widthOfString(dateLabel)
-  const contactWidth =
-    Math.max(...[draft.contact.email, draft.contact.website].map((s) => doc.widthOfString(s))) + 4
+  const contactWidth = Math.max(...contacts.map(({ text }) => doc.widthOfString(text))) + 4
   let nameSize = 25
   doc.font(serif).fontSize(nameSize)
   while (nameSize > 15 && doc.widthOfString(draft.contact.name) > content - contactWidth - 16) {
@@ -125,19 +134,16 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
     .fillColor(ink)
     .text(draft.contact.name, margin, 48, { lineBreak: false })
   doc.font(sans).fontSize(10).fillColor(muted)
-  doc.text(draft.contact.email, width - margin - contactWidth, 48, {
-    width: contactWidth,
-    align: 'right',
-    lineBreak: false,
-    link: 'mailto:' + draft.contact.email,
-  })
-  if (draft.contact.website)
-    doc.text(draft.contact.website, width - margin - contactWidth, 63, {
+  // Three lines stand closer together, so that they end above the rule.
+  const [first, step] = contacts.length > 2 ? [44, 14] : [48, 15]
+  contacts.forEach(({ text, link }, index) =>
+    doc.text(text, width - margin - contactWidth, first + index * step, {
       width: contactWidth,
       align: 'right',
       lineBreak: false,
-      link: 'https://' + draft.contact.website,
-    })
+      link,
+    }),
+  )
   doc
     .strokeColor(copper)
     .lineWidth(1.3)

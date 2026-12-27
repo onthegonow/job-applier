@@ -100,7 +100,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [proposalRegion, changeRegion] = useState<Region>()
   const existing = !!(draft?.edited || draft?.text.trim())
   const outline = useLetterOutline(id, proposalRegion ?? draft?.region, draft?.version, existing)
-  const { locked: generating, applying, result: completed } = outline.generation
+  const { locked: generating, applying, waiting, result: completed } = outline.generation
   const scroll = usePaneScroll(paneKey + ':' + mode)
   const showingPreview = !marking && !inspecting && mode === 'preview'
   const image = useQuery({
@@ -435,6 +435,17 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                   </div>
                 )}
               </CoveragePanel>
+              {waiting && mode !== 'outline' && (
+                <div
+                  role="status"
+                  className="order-last flex basis-full items-center gap-2 text-sm"
+                >
+                  {m.outline__waiting()}
+                  <Button size="sm" onClick={showOutline}>
+                    {m.action__letterDraft_open()}
+                  </Button>
+                </div>
+              )}
               {draft.stale && (
                 <p className="order-last basis-full" role="status">
                   {m.job__stale()}
@@ -572,7 +583,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                             <div className="border-b pb-3">
                               <h3 className="text-xl font-semibold">{draft.contact.name}</h3>
                               <div className="text-sm text-muted-foreground">
-                                {[draft.contact.email, draft.contact.website]
+                                {[draft.contact.email, draft.contact.phone, draft.contact.website]
                                   .filter(Boolean)
                                   .join(' · ')}
                               </div>

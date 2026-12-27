@@ -1,7 +1,8 @@
 import { NotFoundError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { preparedPacket } from '../../job-applier/application-review.js'
 import { readPreparedResume } from '../../job-applier/applications.js'
-import { ResumeCheckpoint, WorkflowRunInput } from './workflow.schemas.js'
+import { WorkflowRunInput } from './workflow.schemas.js'
 
 export const viewPreparedResume = pikkuSessionlessFunc({
   description: 'Open the exact prepared résumé linked to a local application workflow.',
@@ -13,17 +14,10 @@ export const viewPreparedResume = pikkuSessionlessFunc({
     const run = await workflowService.getRun(runId)
     if (run?.workflow !== 'reviewApplication') throw new NotFoundError('Application run not found.')
     const history = await workflowService.getRunHistory(runId)
-    const checkpoint = ResumeCheckpoint.safeParse(
-      history.find(
-        (step) => step.stepName === 'Prepare local application' && step.status === 'succeeded',
-      )?.result,
-    )
-    if (!checkpoint.success) throw new NotFoundError('The run has no completed résumé preparation.')
+    const packet = preparedPacket(history)
+    if (!packet) throw new NotFoundError('The run has no completed résumé preparation.')
     try {
-      const { pdf, filename } = await readPreparedResume(
-        checkpoint.data.jobId,
-        checkpoint.data.resumeSha256,
-      )
+      const { pdf, filename } = await readPreparedResume(packet.jobId, packet.resumeSha256)
       return new Response(new Uint8Array(pdf), {
         headers: {
           'Content-Type': 'application/pdf',

@@ -67,6 +67,15 @@ export async function permitsLetter(store: GoogleSheetsGateway, id: string) {
   const fields = await listSubmissionQuestionTable(store, id)
   return coverFor(fields, loadCatalog()[id]) === 'allowed'
 }
+/** Whether the application is not whole without a letter: the person asked for one, or its form does. */
+export async function needsLetter(store: GoogleSheetsGateway, id: string) {
+  const fields = await listSubmissionQuestionTable(store, id)
+  const job = loadCatalog()[id]
+  return (
+    coverFor(fields, job) === 'allowed' &&
+    (!!job?.coverLetter || fields.some((field) => field.required && isCoverLetterField(field)))
+  )
+}
 /** Until a form is read, the person's own request for a letter counts. Then the form decides. */
 function coverFor(fields: Parameters<typeof coverStatus>[0], job?: JobRecord) {
   const cover = coverStatus(fields)

@@ -35,6 +35,7 @@ import { context, resumeContext } from '../../job-applier/document-context.js'
 import { readDraft } from '../../job-applier/letters.js'
 import {
   declineLetter,
+  documentProposal,
   documentProposals,
   nextForProposal,
 } from '../../job-applier/document-proposals.js'
@@ -129,7 +130,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
 export const getDocumentGeneration = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person each change with its `original`, `text` and `reason`, and what `placeholder` asks for. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter with `appliedVersion` is saved already, and still theirs to read. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
+    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person each change with its `original`, `text` and `reason`, and what `placeholder` asks for. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter is `waiting` until they answered, and has `appliedVersion` once it is the saved one. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
   auth: false,
   readonly: true,
   input: GenerationRun,
@@ -150,6 +151,9 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
         ? ('failed' as const)
         : ('running' as const)
     const failed = !result.success && task?.state === 'failed'
+    const proposal = result.success && result.data.id === id ? result.data : undefined
+    const letter = proposal?.document === 'letter' && proposal
+    const saved = letter && readDraft(id, jobApplierPaths())
     return {
       status: state,
       step:
@@ -161,7 +165,13 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
       assistant: assistantById(task?.provider ?? null)?.name,
       problem: failed ? ErrorCode.safeParse(task.errorCode).data : undefined,
       resumeAt: failed ? (task.resumeMs ?? undefined) : undefined,
-      proposal: result.success && result.data.id === id ? result.data : undefined,
+      proposal:
+        saved && saved.current?.text === letter.text
+          ? { ...letter, appliedVersion: saved.version }
+          : proposal,
+      ...(letter && {
+        waiting: (await documentProposal({ kysely, workflowService }, data))?.state === 'waiting',
+      }),
     }
   },
 })
@@ -212,7 +222,6 @@ export const decideDocumentProposal = pikkuSessionlessFunc({
       const { appliedVersion } = await rpc.invoke('adoptReviewedDocument', {
         data: { ...data, text: proposal.text, changes: [] },
         result: proposal,
-        approved: true,
       })
       if (!appliedVersion)
         throw new ConflictError('The letter was changed meanwhile, so it was left as it is.')

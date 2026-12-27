@@ -7,6 +7,7 @@ import { letterSource, readDraft } from './letters.js'
 import { runPath } from './outline.js'
 import { DocumentContext, Proposal, type DocumentKey } from './outline.schemas.js'
 import { jobApplierPaths, readJson } from './storage.js'
+import { needsLetter } from './tracker.js'
 import { JobState } from './tracker.schemas.js'
 
 type Services = Pick<SingletonServices, 'kysely'> &
@@ -160,22 +161,38 @@ export const mostUrgent = (all: ProposalState[]) =>
     .find(Boolean)
 
 /**
- * Refuses while a document of this job is being written or waits for the person. A step they marked
- * as complete waits for nobody, as in the list of what needs them.
+ * Refuses while a document of this job is being written or waits for the person, or while a letter
+ * that was asked for is missing. A step they marked as complete waits for nobody, as in the list of
+ * what needs them, and their no to the last letter counts as an answer.
  */
 export async function assertDocumentsSettled(
-  { kysely, workflowService }: Pick<SingletonServices, 'kysely' | 'workflowService'>,
+  {
+    kysely,
+    catalogSheets,
+    workflowService,
+  }: Pick<SingletonServices, 'kysely' | 'catalogSheets' | 'workflowService'>,
   jobId: string,
 ) {
   const completed = (await jobState(kysely, jobId))?.completed ?? []
   for (const document of ['resume', 'letter'] as const) {
-    const open = (await documentProposals({ kysely, workflowService }, jobId, document)).filter(
+    const all = await documentProposals({ kysely, workflowService }, jobId, document)
+    const open = all.filter(
       ({ state }) =>
         state === 'generating' || (state === 'waiting' && !completed.includes(document)),
     )
     if (open.length)
       throw new ConflictError(
         nextForProposal(mostUrgent(open)) + ' Prepare the application after that.',
+      )
+    if (document === 'resume' || completed.includes(document)) continue
+    const written = readDraft(jobId, jobApplierPaths()).current?.text.trim()
+    // Settled without a saved text means that the person said no to it.
+    if (written || all.some(({ state }) => state === 'settled')) continue
+    if (await needsLetter(catalogSheets, jobId))
+      throw new ConflictError(
+        (nextForProposal(mostUrgent(all)) ??
+          'This application needs a cover letter and none is written yet. Read readLetterOutline, then call startDocumentGeneration with `document: letter`.') +
+          ' Prepare the application after that, or once the person has marked the letter step as complete.',
       )
   }
 }

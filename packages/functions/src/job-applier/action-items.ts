@@ -3,7 +3,6 @@ import type { SingletonServices } from '#pikku/function'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
 import type { QuestionTableRow } from '../functions/forms/forms.schemas.js'
 import { appName } from '../providers/adapters/plugin-files.js'
-import { ResumeCheckpoint } from '../functions/workflow/workflow.schemas.js'
 import { fixWords } from '../providers/fix-words.js'
 import type { SetupView } from '../functions/providers/provider.schemas.js'
 import { stepTitle } from '../lib/step-name.js'
@@ -20,7 +19,6 @@ import { listSubmissionQuestionTable } from './forms.js'
 import { feed, settings } from './inbox.js'
 import { letterPdfStates } from './letter-pdf.js'
 import { documentProposals } from './document-proposals.js'
-import { readDraft } from './letters.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
 import { HELD, pauseState } from './pause.js'
 import { digest, jobApplierPaths } from './storage.js'
@@ -60,8 +58,7 @@ export type Sources = {
   offers: { messageId: string; jobId: string }[]
   /** Written documents the person has not decided on. A new draft has a new revision. */
   drafts: { jobId: string; document: 'resume' | 'letter'; revision: string }[]
-  /** `letter` is the revision that a prepared application holds, when it holds one. */
-  gates: { runId: string; step: string; jobId: string | null; letter?: string }[]
+  gates: { runId: string; step: string; jobId: string | null }[]
   /** Prepared interview replies: one that waits for a yes or no, or a send nobody could confirm. */
   replies: {
     id: string
@@ -144,15 +141,7 @@ export async function openGates(runs?: Runs): Promise<Sources['gates']> {
       // Only the job's ID is read from the input. The rest may be private.
       const input: Record<string, unknown> = run.input ?? {}
       const jobId = JobId.safeParse(input.jobId ?? input.id)
-      const letter = steps
-        .map((step) => ResumeCheckpoint.safeParse(step.result).data?.letterVersion)
-        .find(Boolean)
-      gates.push({
-        runId: run.id,
-        step: open.stepName,
-        jobId: jobId.data ?? null,
-        ...(letter && { letter }),
-      })
+      gates.push({ runId: run.id, step: open.stepName, jobId: jobId.data ?? null })
     }
     if (suspended.length < page) break
   }
@@ -253,12 +242,6 @@ export function listItems(s: Sources): Draft[] {
     if (!submitted(job))
       for (const { document, revision } of s.drafts.filter((d) => d.jobId === job.id)) {
         if (job.completed.includes(document)) continue
-        // The gate of an application that holds exactly this letter already asks for its review.
-        if (
-          document === 'letter' &&
-          s.gates.some((g) => g.jobId === job.id && g.letter === revision)
-        )
-          continue
         out.push(
           document === 'letter'
             ? item('letterDraft', job.id, '', revision, { route: '/app/letters' })
@@ -404,18 +387,21 @@ export function listItems(s: Sources): Draft[] {
   return [...new Map(out.map((each) => [each.key, each])).values()]
 }
 
-const rank = (i: Item) =>
-  i.unknown ? 0 : i.deadline !== null ? 1 : i.blocks === 'job' ? 2 : i.blocks === 'all' ? 3 : 4
+const rank = (i: Item) => (i.unknown ? 0 : i.deadline !== null ? 1 : 2)
+const urgency = (i: Item) => ['high', 'medium', 'low'].indexOf(i.urgency)
+const blocking = (i: Item) => (i.blocks === 'job' ? 0 : i.blocks === 'all' ? 1 : 2)
 
 /**
- * Unknown outcomes, then deadlines soonest first, then what blocks a job, then what blocks all
- * work, then the rest. Oldest first within each.
+ * Unknown outcomes, then deadlines soonest first, then by urgency. Within one urgency, what blocks
+ * a job, then what blocks all work, then the rest. Oldest first within each.
  */
 export const inOrder = (items: Item[]) =>
   [...items].sort(
     (a, b) =>
       rank(a) - rank(b) ||
       (a.deadline ?? 0) - (b.deadline ?? 0) ||
+      urgency(a) - urgency(b) ||
+      blocking(a) - blocking(b) ||
       a.firstSeen - b.firstSeen ||
       (a.key < b.key ? -1 : 1),
   )
@@ -612,19 +598,10 @@ export async function writtenDrafts(
   for (const { id, downloaded } of jobs) {
     if (!downloaded) continue
     try {
-      const { current, version } = readDraft(id, paths)
-      // Once the person has changed the letter, it is theirs and waits for nobody.
-      if (current?.text.trim() && !current.edited)
-        drafts.push({ jobId: id, document: 'letter', revision: version })
-      else
-        for (const each of await documentProposals(
-          { kysely, workflowService },
-          id,
-          'letter',
-          paths,
-        ))
-          if (each.state === 'waiting')
-            drafts.push({ jobId: id, document: 'letter', revision: each.runId })
+      // A saved letter is theirs. Only a proposal waits, also beside a saved one that it would replace.
+      for (const each of await documentProposals({ kysely, workflowService }, id, 'letter', paths))
+        if (each.state === 'waiting')
+          drafts.push({ jobId: id, document: 'letter', revision: each.runId })
     } catch (error) {
       logger.warn('A cover letter could not be read for the Needs-you list.', error as Error)
     }

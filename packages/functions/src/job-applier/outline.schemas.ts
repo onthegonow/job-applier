@@ -99,6 +99,7 @@ export const Proposal = GenerationKey.extend({
   critique: Critique,
   validation: Verification,
   eligible: z.boolean(),
+  /** The saved letter's version, when it has exactly this text. */
   appliedVersion: z.string().optional(),
 })
 const Assistant = z.object({ provider: z.string() })
@@ -110,8 +111,6 @@ export const ReviewAnswer = z.object({ data: Written, task: AssistantTask })
 export const ReviewedDocument = z.object({
   data: Written,
   result: Proposal,
-  /** The person saw exactly this letter and said yes. */
-  approved: z.boolean().optional(),
 })
 export const DecideProposal = z.object({
   jobId: JobKey.shape.id.describe('The job the document is for.'),
@@ -148,5 +147,7 @@ export const GenerationStatus = z.object({
   /** The name of the assistant that has this run. */
   assistant: z.string().optional(),
   proposal: Proposal.optional(),
+  /** Whether a letter waits for the person's yes. */
+  waiting: z.boolean().optional(),
 })
 export const GenerationRun = DocumentKey.extend({ runId: z.string().min(1).max(128) })

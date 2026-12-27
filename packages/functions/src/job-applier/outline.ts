@@ -214,6 +214,12 @@ export function lockedPlan(
   return DocumentContext.parse({ ...input, ...plan.facts })
 }
 
+/** Whether a job's own copy differs from its parent. One that says the same holds nothing to lose. */
+export const tailored = (
+  copy: Pick<ReturnType<typeof editorSnapshot>, 'branched' | 'raw' | 'template'>,
+  parent: Pick<ReturnType<typeof parentSnapshot>, 'raw' | 'template'>,
+) => copy.branched && (copy.raw !== parent.raw || copy.template !== parent.template)
+
 export async function planResume(
   input: z.infer<typeof OutlineKey>,
   {
@@ -275,8 +281,7 @@ export async function planResume(
   const view = {
     id,
     region,
-    // A copy that still says what its parent says holds nothing to lose.
-    branched: current.branched && (current.raw !== raw || current.template !== template),
+    branched: tailored(current, { raw, template }),
     version,
     contextHash,
     runId: readJson<string | null>(runPath(key, paths), null),

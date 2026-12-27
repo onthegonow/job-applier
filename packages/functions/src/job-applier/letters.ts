@@ -53,7 +53,7 @@ export type LetterDraft = {
   region: Region
   source: string
   checked: string
-  contact: { name: string; email: string; website: string }
+  contact: { name: string; email: string; website: string; phone?: string }
   company: string
   title: string
   saved: string
@@ -145,6 +145,7 @@ export function letterInputs(
         ? 'The verified résumé lacks contact information.'
         : 'Add your name and email address to the main résumé first.',
     )
+  const phone = text(cv, 'header a[href^="tel:"]:first')
   const version = latestVersion(job)
   const saved = readJson<Brief>(join(applicationFolder(id, paths), 'letter-brief.json'), {})
   const brief = saved.archive === version.path ? saved : {}
@@ -161,7 +162,7 @@ export function letterInputs(
     region,
     source: fingerprint(inputs, true),
     checked: profile?.checked ?? '',
-    contact: { name, email, website },
+    contact: { name, email, website, ...(phone && { phone }) },
     company: job.company,
     title: job.title,
     saved: version.saved.slice(0, 10),

@@ -70,9 +70,10 @@ export const saveDocumentReview = pikkuSessionlessFunc({
   auth: false,
   input: ReviewAnswer,
   output: Proposal,
-  func: async ({ kysely, logger }, { data, task }, { rpc, workflowStep }) => {
+  func: async ({ kysely, logger }, { data, task }, { workflowStep }) => {
+    // The run's output is the proposal. Only the person's yes puts it in use.
     const result = acceptReview(data, await collectTask(kysely, task, reviewTask(data).schema))
     await recordSuggestions({ kysely, logger }, data, result, workflowStep?.runId)
-    return rpc.invoke('adoptReviewedDocument', { data, result })
+    return result
   },
 })
