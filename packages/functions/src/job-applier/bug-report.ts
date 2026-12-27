@@ -1,10 +1,9 @@
-import { closeSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs'
 import { constants } from 'node:os'
-import { join } from 'node:path'
 import * as pikkuErrors from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
 import settings from '../../../../release/settings.json' with { type: 'json' }
 import { readSetup } from '../providers/setup.js'
+import { macVersion, serverLog } from './storage.js'
 import { installedVersion } from './updates.js'
 
 // The details are built from this list and from names and codes written in source code. Error
@@ -55,7 +54,6 @@ const sqliteCode = /^SQLITE_(?:BUSY|CONSTRAINT|CORRUPT|FULL|IOERR|LOCKED|NOTADB|
 /** A line of a stack inside the app's own compiled server, such as `at open (/$bunfs/root/x:5:10)`. */
 const ownFrame =
   /^\s+at (?:async )?(?:([\w$.<>]{1,60}) )?\(?\/\$bunfs\/root\/[\w.-]+:(\d+):(\d+)\)?$/
-const logBytes = 200_000
 const logLines = 30
 
 /** What the log says went wrong, with every other word of it left out. */
@@ -75,34 +73,6 @@ export function logTail(log: string) {
     found.push([level, ...new Set(words)].join(' '))
   }
   return found.slice(-logLines)
-}
-
-/** The Mac app keeps its server's output beside the data. A server started by hand has none. */
-function readLog() {
-  const folder = process.env.PIKKU_DATA_DIR
-  if (!folder) return []
-  try {
-    const file = openSync(join(folder, 'server.log'), 'r')
-    try {
-      const { size } = fstatSync(file)
-      const tail = Buffer.alloc(Math.min(size, logBytes))
-      readSync(file, tail, 0, tail.length, size - tail.length)
-      return logTail(tail.toString('utf8'))
-    } finally {
-      closeSync(file)
-    }
-  } catch {
-    return []
-  }
-}
-
-function macVersion() {
-  try {
-    const plist = readFileSync('/System/Library/CoreServices/SystemVersion.plist', 'utf8')
-    return /<key>ProductVersion<\/key>\s*<string>([\d.]+)<\/string>/.exec(plist)?.[1] ?? 'unknown'
-  } catch {
-    return 'unknown'
-  }
 }
 
 /** The chosen assistant and how it stands, in the app's own words for it. */
@@ -131,7 +101,7 @@ export async function bugReport(
     const { workflow, step, code } = await faultOf(runs, run)
     failures.push(`  ${new Date(run.updatedAt).toISOString()} ${workflow} / ${step} / ${code}`)
   }
-  const log = readLog()
+  const log = logTail(serverLog())
   return {
     details: [
       `Job Applier: ${installedVersion}`,
