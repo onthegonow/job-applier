@@ -43,7 +43,12 @@ export type Step = {
 
 const backend = 'packages/functions/src/'
 const preload = 'packages/functions/test/lib/fixtures/unit-setup.ts'
-export const guards = ['scripts/pikku-native.test.ts', 'scripts/provider-boundary.test.ts']
+export const guards = [
+  'scripts/pikku-native.test.ts',
+  'scripts/provider-boundary.test.ts',
+  // Reads every source file, so a new file can fail it without importing or naming anything.
+  'packages/functions/test/lib/preview.test.ts',
+]
 // The folders and exclusions of `test:unit` in package.json. verify.test.ts keeps the two in step.
 export const testRoots = ['packages/functions/test', 'scripts', 'apps/app/test']
 const notUnit = /^scripts\/mac-(app|pdf)\.test\.ts$/

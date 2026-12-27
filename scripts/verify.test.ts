@@ -83,7 +83,7 @@ void test('steps run only for what a change can break', () => {
   const docs = plan(['docs/notes.md', 'README.md'], guards)
   assert.deepEqual(
     docs.filter((step) => !step.skip).map((step) => [step.name, step.heavy]),
-    [['tests (2 files)', false]],
+    [['tests (3 files)', false]],
   )
   assert.ok(docs.every((step) => step.skip !== ''))
   assert.deepEqual(running('packages/functions/src/lib/queue.ts'), [
@@ -94,7 +94,7 @@ void test('steps run only for what a change can break', () => {
     'lint',
     'apps/app lint',
     'format',
-    'tests (2 files)',
+    'tests (3 files)',
   ])
   assert.deepEqual(running('db/sqlite/0001-first.sql').slice(0, 2), [
     'pikku db codegen',
@@ -103,7 +103,7 @@ void test('steps run only for what a change can break', () => {
   assert.deepEqual(running('release/version.ts'), [
     'apps/updates types',
     'apps/updates tests',
-    'tests (2 files)',
+    'tests (3 files)',
   ])
   const rust = (...changed: string[]) =>
     plan(changed, guards).find((step) => step.name === 'cargo test')!
@@ -113,7 +113,7 @@ void test('steps run only for what a change can break', () => {
     [],
   )
   // The same flags, folders and paths as the unit command CI runs.
-  const unit: string = JSON.parse(readFileSync('package.json', 'utf8')).scripts['test:unit']
+  const unit: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts['test:unit']
   const tests = plan([], guards).at(-1)!.run.join(' ')
   assert.match(tests, /^bun --no-env-file test --timeout 60000 --preload (\S+) \.\/scripts\//)
   assert.ok(unit.includes(/--preload (\S+)/.exec(tests)![1]))
