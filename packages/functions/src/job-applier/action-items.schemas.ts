@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
 import { PauseOutput } from '../functions/app/app.schemas.js'
-import { CodexStatus } from './codex.schemas.js'
+import { RequestStatus } from './activity.js'
 import { FeedView } from './inbox.schemas.js'
 
 export const ActionKind = z.enum([
@@ -89,7 +89,7 @@ export const WorkItem = z.object({
   threadId: z.string().nullable(),
   /** A browser request's ID and its own status, as the request's screen reads it. */
   requestId: z.string().nullable(),
-  request: CodexStatus.nullable(),
+  request: RequestStatus.nullable(),
 })
 /** The parts of the feed that can fail alone. */
 export const FeedPart = z.enum(['requests', 'activity', 'mail', 'updates', 'pause'])

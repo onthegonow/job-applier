@@ -14,6 +14,8 @@ import {
   type TurnRequest,
   type TurnTicket,
 } from './codex.schemas.js'
+/** The state of one browser request, under a name that fits either assistant. */
+export { Status as RequestStatus }
 export type Ticket = z.infer<typeof TurnRequest>
 export type OwnedTurn = z.infer<typeof TurnTicket>
 export type Run = z.infer<typeof SavedRun>

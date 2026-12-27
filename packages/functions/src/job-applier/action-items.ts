@@ -5,11 +5,10 @@ import type { QuestionTableRow } from '../functions/forms/forms.schemas.js'
 import type { SetupView } from '../functions/providers/provider.schemas.js'
 import { readSetup } from '../providers/setup.js'
 import type { ActionItem, ActionList, FeedPart, WorkItem } from './action-items.schemas.js'
-import { stoppedRequests, trackerActivity } from './activity.js'
+import { requestStatus, stoppedRequests, trackerActivity } from './activity.js'
 import { Subject } from './assessment.schemas.js'
 import { assessment } from './assessment.js'
 import { listSubmissionQuestionTable } from './forms.js'
-import { status } from './codex-queue.js'
 import { feed, settings } from './inbox.js'
 import { letterPdfStates } from './letter-pdf.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
@@ -510,7 +509,7 @@ export async function actionItems(
     for (const { token } of job.requests)
       requests.set(
         token,
-        await read('requests', () => status(db, { jobId: job.id, requestId: token }), null),
+        await read('requests', () => requestStatus(db, { jobId: job.id, requestId: token }), null),
       )
   const config = settings()
   const news = await read('updates', () => feed(db, { session: tray }, config), null)
