@@ -1,6 +1,6 @@
 // The release candidate without its window, for `rc:refresh --fast`: the server program that the app
 // would carry, built here and started on the same data and port. See docs/mac-release.md.
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync, type SpawnOptions, type SpawnSyncOptions } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import {
   constants,
@@ -119,7 +119,10 @@ export function startServer(place: Place) {
   const { TMPDIR = '/tmp', USER = '', LOGNAME = USER } = process.env
   const env = {
     PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-    ...{ HOME: place.home, TMPDIR, USER, LOGNAME },
+    HOME: place.home,
+    TMPDIR,
+    USER,
+    LOGNAME,
     ...secrets(data),
     HOST: '127.0.0.1',
     PORT: String(place.port),
@@ -133,14 +136,10 @@ export function startServer(place: Place) {
   const log = join(data, logName)
   const output = openSync(log, 'w', 0o600)
   try {
-    const stdio = ['ignore', output, output] as const
-    const migrated = spawnSync(program(place), ['db', 'migrate'], {
-      ...{ cwd: data, env, stdio: [...stdio] },
-    })
+    const options: SpawnOptions = { cwd: data, env, stdio: ['ignore', output, output] }
+    const migrated = spawnSync(program(place), ['db', 'migrate'], options as SpawnSyncOptions)
     if (migrated.status !== 0) throw new Error(`The database could not be prepared. See ${log}.`)
-    const child = spawn(program(place), [], {
-      ...{ cwd: data, env, stdio: [...stdio], detached: true },
-    })
+    const child = spawn(program(place), [], { ...options, detached: true })
     let ended = false
     child.once('error', () => (ended = true))
     child.once('exit', () => (ended = true))

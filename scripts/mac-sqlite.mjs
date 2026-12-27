@@ -3,7 +3,6 @@
 // only supports the macOS version that Mac runs. The source comes from a locked
 // development dependency; none of that package's own code is run or shipped.
 import { $ } from 'bun'
-import { statSync } from 'node:fs'
 import { resolve } from 'node:path'
 import conf from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
 
@@ -29,9 +28,9 @@ const options = [
 
 /** With `reuse`, one made earlier is kept until its source or this file changes. */
 export async function buildSqlite({ reuse = false } = {}) {
-  const made = statSync(library, { throwIfNoEntry: false })?.mtimeMs ?? 0
+  const made = (await Bun.file(library).exists()) ? Bun.file(library).lastModified : 0
   const inputs = ['bun.lock', 'scripts/mac-sqlite.mjs', 'apps/app/src-tauri/tauri.macos.conf.json']
-  if (reuse && inputs.every((file) => statSync(file).mtimeMs < made)) return library
+  if (reuse && inputs.every((file) => Bun.file(file).lastModified < made)) return library
   await $`mkdir -p ${folder}`
   await $`xcrun clang -dynamiclib -O2 -arch arm64 -mmacosx-version-min=${conf.bundle.macOS.minimumSystemVersion} ${options} -install_name @rpath/libsqlite3.dylib -o ${library} ${source}/sqlite3.c`
   return library
