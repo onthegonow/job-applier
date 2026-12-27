@@ -473,6 +473,10 @@ void test('two chats of either assistant use different apps at the same time', a
   }
   const [real, candidate] = [session(thread), session('candidate')]
   await candidate.tool('use_app', { target: 'rc' })
+  const { text } = await candidate.tool('read_main_thread')
+  assert.match(text, /"target":"rc","appName":"Job Applier RC"/)
+  const step = await candidate.request('tools/call', { name: 'task_step' })
+  assert.doesNotMatch(JSON.stringify(step), /candidate/, 'a worker is told nothing of the app')
   assert.deepEqual(await Promise.all([from(real), from(candidate)]), [
     ['dev', false],
     ['rc', true],

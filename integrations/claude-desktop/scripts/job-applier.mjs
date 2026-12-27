@@ -92,17 +92,23 @@ export const inChat = (ids, work) => chat.run(ids, work)
 /** The app of the chat that is asking now. */
 export const currentApp = () => appOf(chat.getStore() ?? [process.env.CLAUDE_CODE_SESSION_ID])
 
-/** What an answer has to say when it is not about the person's usual app. */
+/** The app as data: the target of `use_app`, or null for a folder that is neither, and its name. */
+export const named = ({ target }) => ({
+  target,
+  appName: target ? apps[target] : 'A separate copy of Job Applier',
+})
+
+/** What an answer says when it is not about the person's usual app: a fact, never an instruction. */
 export function notice({ target, root }) {
   if (target === 'dev') return null
   return target === 'rc'
-    ? 'This is from the Job Applier release candidate (Job Applier RC), a separate test app with its own data. It is not the person’s real Job Applier. Say “release candidate” when you report it.'
+    ? 'This result is from Job Applier RC, the release candidate copy of Job Applier with its own data, not from the person’s usual Job Applier.'
     : `This is from a separate copy of Job Applier with its data in ${root}, not the person’s usual one.`
 }
 
 export const localFile = (...parts) => join(currentApp().root, 'local', ...parts)
 /** Sent with every call, so the app can say when this plugin needs an update. */
-const plugin = { version: '0.6.6' }
+const plugin = { version: '0.6.7' }
 
 /** The status of the refusal that says how to update this plugin. */
 const UPDATE_PLUGIN = 426

@@ -14,6 +14,7 @@ import {
   guardFile,
   inChat,
   mainThread,
+  named,
   notice,
   updates,
 } from './job-applier.mjs'
@@ -86,7 +87,7 @@ const notes = { annotations: { readOnlyHint: false, destructiveHint: false, open
 const threadTools = [
   tool(
     'read_main_thread',
-    'For a thread the person talks to. Says which thread is the main one, whether it is this one, how its check goes, and what to do next.',
+    'For a thread the person talks to. Says which thread is the main one, whether it is this one, how its check goes, what to do next, and as `target` and `appName` which Job Applier this chat uses.',
     {},
     reads,
   ),
@@ -253,7 +254,10 @@ const run = {
       )
     return (await appTool('call', { name, input })).result ?? null
   },
-  read_main_thread: (_input, caller) => mainThread('read', { caller }),
+  read_main_thread: async (_input, caller) => ({
+    ...(await mainThread('read', { caller })),
+    ...named(currentApp()),
+  }),
   bind_main_thread: ({ automation, replace }, caller) =>
     mainThread('bind', { caller, automation, replace }),
   release_main_thread: (_input, caller) => mainThread('release', { caller }),
@@ -268,11 +272,14 @@ const run = {
       })
     chooseApp(target, thread ?? '')
     const app = appOf([thread])
-    return { target: app.target, note: notice(app) ?? 'This chat uses the person’s usual Job Applier.' }
+    return { ...named(app), note: notice(app) ?? 'This chat uses the person’s usual Job Applier.' }
   },
   poll_updates: (_input, { thread }) => updates('poll', { thread }),
   acknowledge_updates: ({ sequence }, { thread }) => updates('acknowledge', { thread, sequence }),
 }
+
+// A worker is given a task and never chooses the app, so its answers hold nothing but the task.
+const forWorkers = ['claim_task', 'task_step', 'submit_result', 'release_task']
 
 function callTool({ name, arguments: input = {}, _meta }) {
   const { parent, ...caller } = callerOf(_meta)
@@ -288,7 +295,7 @@ async function answerTool(name, input, caller) {
   })
   if (!tools.some((offered) => offered.name === name)) return reply('Unknown tool.', true)
   try {
-    if (name !== 'use_app') about = notice(currentApp())
+    if (name !== 'use_app' && !forWorkers.includes(name)) about = notice(currentApp())
     return reply(JSON.stringify(await run[name](input, caller)))
   } catch (error) {
     if (error.message === 'unclaimable')
@@ -310,7 +317,7 @@ async function answer({ method, params }) {
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'job-applier', version: '0.6.6' },
+      serverInfo: { name: 'job-applier', version: '0.6.7' },
     }
   if (method === 'ping') return {}
   if (method === 'tools/list') return { tools }
