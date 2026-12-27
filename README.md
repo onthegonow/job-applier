@@ -103,12 +103,10 @@ To prepare a release, update the version in the root `package.json` and commit i
 
 ## Verify
 
+`bun run verify` is the check before a push. It compares your work with `origin/main`, then generates, builds, type-checks, lints, checks formatting and runs only the tests the change affects. GitHub runs the whole suite.
+
 ```sh
-bun run build
-bun run tsc
-bun run lint
-bun run format:check
-bun test
+bun run verify
 bun run test
 bunx --bun pikku i18n list
 bunx --bun pikku validate

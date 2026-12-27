@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { generatedImports } from './verify.ts'
 
 // Pikku owns waiting, retries, recovery and app files (see AGENTS.md). The baseline
 // lists hand-rolled code that was already here. It may only shrink.
@@ -36,4 +37,35 @@ void test('hand-rolled timers, leases and file writes do not spread', () => {
     .filter(([file, lines]) => lines > (baseline[file] ?? 0))
     .map(([file, lines]) => `${file}: ${lines}, allowed ${baseline[file] ?? 0}`)
   assert.deepEqual(grown, [], 'Use a Pikku workflow or the content service. See AGENTS.md')
+})
+
+// A folder git ignores is generated, so a clean checkout does not have it until the build fills
+// it in. Reach it by its alias (`#pikku/...`), never by a relative path. This list may only shrink.
+const translations = ['apps/app/src/i18n/messages.ts imports ../paraglide/']
+
+void test('source never imports a generated folder by a relative path', () => {
+  const files = execFileSync('git', ['ls-files', '-z', '--', source, 'apps/app/src', 'scripts'], {
+    cwd: root,
+    encoding: 'utf8',
+  })
+  const ignored = (folders: string[]) =>
+    spawnSync('git', ['check-ignore', '-z', '--stdin'], {
+      cwd: root,
+      encoding: 'utf8',
+      input: folders.join('\0'),
+    })
+      .stdout.split('\0')
+      .filter(Boolean)
+  const found = generatedImports(
+    {
+      files: files.split('\0').filter(Boolean),
+      read: (file) => readFileSync(join(root, file), 'utf8'),
+    },
+    ignored,
+  )
+  assert.deepEqual(
+    found.filter((line) => !translations.some((known) => line.startsWith(known))),
+    [],
+    'Import generated code by its alias, or read it from Pikku at run time',
+  )
 })

@@ -39,7 +39,13 @@ Test only the files that cover your change. Never test untouched code or the ré
 
 ## Checks before you stop
 
-Run `pikku all`, `bun run lint`, `(cd apps/app && bun run tsc && bun run lint)`, `pikku i18n list` and `pikku validate`. Fix failures and missing translations. Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verify changed interactions, keyboard access and focus in the app.
+Run these and fix failures and missing translations:
+
+- `bun run verify`: generates, builds, type-checks, lints, checks formatting and runs only the tests your change affects. `--list` shows its choices. Never run it inside the `heavy` lock.
+- `pikku i18n list`
+- `pikku validate`
+
+Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verify changed interactions, keyboard access and focus in the app.
 
 ## Development
 
