@@ -9,6 +9,8 @@ import { MailItem } from '../../src/mail/mail.schemas.js'
 import { importJobs, updateTracker } from '../../src/job-applier/tracker.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { jobApplierPaths, writeJson } from '../../src/job-applier/storage.js'
+import { addApplication, applicationState } from '../lib/fixtures/areas/applications.js'
+import { mailItem } from '../lib/fixtures/areas/mail.js'
 import {
   appDatabase,
   applyMigrations,
@@ -24,24 +26,9 @@ const base = Date.UTC(2020, 0, 1)
 
 const setup = appDatabase
 type Db = Awaited<ReturnType<typeof setup>>
-const required = {
-  completed: [],
-  status: 'Applied',
-  applied: '2019-12-01',
-  selected: false,
-  notes: '',
-  lead: '',
-  profile: '',
-  message: '',
-  requests: [],
-  lastAction: '',
-}
-async function job(db: Db, jobId: string, state: Record<string, unknown> = {}) {
-  await db
-    .insertInto('jobApplierApplications')
-    .values({ jobId, version: 1, dataJson: JSON.stringify({ ...required, ...state }) })
-    .execute()
-}
+const applied = applicationState({ status: 'Applied', applied: '2019-12-01' })
+const job = (db: Db, jobId: string, state: Record<string, unknown> = {}) =>
+  addApplication(db, jobId, { ...applied, ...state })
 async function read(db: Db, jobId: string) {
   const row = await db
     .selectFrom('jobApplierApplications')
@@ -51,20 +38,10 @@ async function read(db: Db, jobId: string) {
   return { ...JSON.parse(row.dataJson), version: row.version }
 }
 let serial = 0
-const mail = (change: Partial<MailItem> = {}): MailItem => {
+const mail = (change: Partial<MailItem> = {}) => {
   serial++
-  return MailItem.parse({
-    messageId: 'm' + serial,
-    threadId: 't' + serial,
-    direction: 'received',
-    sentAt: base + serial,
-    sender: 'Recruiter <recruiter@example.org>',
-    subject: 'Synthetic subject',
-    kind: 'interview_requested',
-    summary: 'Synthetic summary',
-    jobId: '1',
-    candidates: [],
-    state: 'filed',
+  return mailItem('m' + serial, {
+    ...{ threadId: 't' + serial, sentAt: base + serial, jobId: '1', state: 'filed' },
     movesForward: 'yes',
     ...change,
   })
@@ -112,7 +89,7 @@ void test('only the kind of a filed, received message changes a status', async (
     mail({ kind: 'message', movesForward: 'yes' }),
     mail({ kind: 'receipt' }),
   ])
-  assert.deepEqual(await read(db, '1'), { ...required, version: 1 })
+  assert.deepEqual(await read(db, '1'), { ...applied, version: 1 })
   await saveMail(db, mailbox, [mail({ kind: 'rejection', movesForward: 'yes' })])
   assert.equal((await read(db, '1')).status, 'Rejected')
 })
@@ -351,7 +328,7 @@ void test('the migration keeps existing rows and lets later mail move them', asy
   const migrated = await read(db, '1')
   assert.ok(migrated.statusSetAt >= before - 1000 && migrated.statusSetAt <= Date.now())
   assert.deepEqual(migrated, {
-    ...required,
+    ...applied,
     status: 'Interviewing',
     statusSetAt: migrated.statusSetAt,
     baseline: { status: 'Interviewing', at: migrated.statusSetAt },

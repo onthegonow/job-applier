@@ -16,6 +16,7 @@ import { saveMail } from '../../src/mail/mail-store.js'
 import { MailItem } from '../../src/mail/mail.schemas.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { interviewReplyGate } from '../../src/wirings/interview-reply.workflow.js'
+import { addApplication } from '../lib/fixtures/areas/applications.js'
 import { appDatabase } from '../lib/fixtures/synthetic.js'
 import { fakeProvider, type FakeReply } from '../providers/fake-provider.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
@@ -54,25 +55,7 @@ async function prepared(t: TestContext, script: FakeReply[]) {
   }
   t.mock.method(globalThis, 'setTimeout', (run: () => void) => setImmediate(run))
 
-  await db
-    .insertInto('jobApplierApplications')
-    .values({
-      jobId: '1',
-      version: 1,
-      dataJson: JSON.stringify({
-        completed: [],
-        status: 'Applied',
-        applied: '2019-12-01',
-        selected: false,
-        notes: '',
-        lead: '',
-        profile: '',
-        message: '',
-        requests: [],
-        lastAction: '',
-      }),
-    })
-    .execute()
+  await addApplication(db, '1', { status: 'Applied', applied: '2019-12-01' })
   await saveMail(db, mailbox, [
     MailItem.parse({
       messageId: 'm-1',

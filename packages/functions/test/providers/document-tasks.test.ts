@@ -7,24 +7,10 @@ import { writeJson, writePrivate } from '../../src/job-applier/storage.js'
 import { runRules } from '../../src/learning/rules.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { limitWait, usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
+import { documentAnswers, reviewedText } from '../lib/fixtures/areas/documents.js'
 import { answerAsWorker, app, mac, type Installed } from './setup-machine.test.js'
 
-const text = 'In 12 years in product, I built a team and signed five customers.'
-const dimensions = 'opening proof stiffness flow specificity coverage accuracy economy'.split(' ')
-const change = (words: string) => ({
-  changes: [{ field: 'summary', text: words, reason: 'Show sales.', requirementIds: ['one'] }],
-})
-const draft = change('Synthetic first pass with room for improvement.')
-const review = {
-  ...change(text),
-  critique: Object.fromEntries(dimensions.map((name) => [name, 'Reviewed'])),
-  validation: {
-    openingSupported: true,
-    factsSupported: true,
-    concerns: [],
-    findings: [{ number: 1, status: 'covered', reason: 'Proof', quotes: [text] }],
-  },
-}
+const { draft, rejected, review } = documentAnswers
 const input = DocumentContext.parse({
   id: '42',
   region: 'EU',
@@ -80,7 +66,7 @@ void test('ChatGPT writes, then reviews in a thread of its own', async (t) => {
   plan({ answer: [draft, review] })
   const { status, output, tasks } = await finished(await generate())
   assert.equal(status, 'completed')
-  assert.equal(Proposal.parse(output).changes[0].text, text)
+  assert.equal(Proposal.parse(output).changes[0].text, reviewedText)
   assert.equal(prompts().length, 2)
   assert.match(prompts()[1], /sole independent adversarial reviewer/)
   assert.match(prompts()[1], /room for improvement/)
@@ -138,9 +124,7 @@ void test('a new choice during a run changes only the next run', async (t) => {
 
 void test('a wrong answer is repaired once, then named', async (t) => {
   const { plan, prompts, generate, finished } = await writing(t, { chatGpt: true })
-  // An unknown requirement passes the shape and fails only the document's own check.
-  const wrong = { changes: [{ ...draft.changes[0], requirementIds: ['invented'] }] }
-  plan({ answer: [wrong, draft, review] })
+  plan({ answer: [rejected, draft, review] })
   assert.equal((await finished(await generate())).status, 'completed')
   assert.equal(prompts().length, 3)
   assert.match(prompts()[1], /previous answer was rejected/)
@@ -225,7 +209,7 @@ void test('choosing Claude moves writing and reviewing there', { timeout: 90_000
   assert.match(second.prompt, /sole independent adversarial reviewer/)
   const { status, output, tasks } = await finished(runId)
   assert.equal(status, 'completed')
-  assert.equal(Proposal.parse(output).changes[0].text, text)
+  assert.equal(Proposal.parse(output).changes[0].text, reviewedText)
   assert.ok(tasks.every((task) => task.provider === 'claude' && task.prompt === null))
   assert.deepEqual(started(), [])
 })

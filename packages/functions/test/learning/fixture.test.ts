@@ -11,20 +11,12 @@ import { jobApplierPaths, writeJson, writePrivate } from '../../src/job-applier/
 import { recordEdit, recordSuggestions } from '../../src/learning/learning-store.js'
 import type { DecisionDetails } from '../../src/learning/learning.schemas.js'
 import { saveJobSearch } from '../../src/job-applier/onboarding.js'
+import { resumeFields, resumeTemplate } from '../lib/fixtures/areas/documents.js'
 import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 
-export const template =
-  '<main class="page"><header><span data-field="t1"></span><div class="headline"><span data-field="t2"></span></div></header>' +
-  '<p><span data-field="t3"></span></p>' +
-  '<article><h3><span data-field="t4"></span></h3><ul><li><span data-field="t5"></span></li><li><span data-field="t6"></span></li></ul></article></main>'
-export const fields = {
-  t1: 'Synthetic Person',
-  t2: 'Builder of tools',
-  t3: 'Makes useful things for small teams.',
-  t4: 'Zorblatt GmbH',
-  t5: 'Ran the workshop programme.',
-  t6: 'Wrote the handbook.',
-}
+export { resumeFields as fields, resumeTemplate as template }
+const fields = resumeFields
+const template = resumeTemplate
 export const titles: Record<string, string> = {
   1: 'Registered Nurse',
   2: 'School Nurse',

@@ -14,6 +14,7 @@ import {
   transcriptUpload,
 } from '../../src/interviews/interview-store.js'
 import { parseTranscriptText } from '../../src/interviews/transcript-text.js'
+import { addApplication } from '../lib/fixtures/areas/applications.js'
 import { freshDatabase } from '../lib/fixtures/synthetic.js'
 
 const clean = readFileSync(new URL('./fixtures/clean.txt', import.meta.url), 'utf8')
@@ -46,26 +47,7 @@ async function setup(t: { after: (fn: () => unknown) => void }) {
 type Setup = Awaited<ReturnType<typeof setup>>
 
 const application = (db: Setup['db'], status: string, statusSetAt?: number) =>
-  db
-    .insertInto('jobApplierApplications')
-    .values({
-      jobId: '42',
-      version: 1,
-      dataJson: JSON.stringify({
-        completed: [],
-        status,
-        statusSetAt,
-        applied: '',
-        selected: false,
-        notes: 'kept',
-        lead: '',
-        profile: '',
-        message: '',
-        requests: [],
-        lastAction: '',
-      }),
-    })
-    .execute()
+  addApplication(db, '42', { status, statusSetAt, notes: 'kept' })
 const state = async (db: Setup['db']) => {
   const row = await db.selectFrom('jobApplierApplications').selectAll().executeTakeFirstOrThrow()
   return { ...JSON.parse(row.dataJson), version: row.version }
