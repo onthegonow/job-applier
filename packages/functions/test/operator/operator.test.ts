@@ -39,6 +39,7 @@ const tools: Record<string, string | null> = {
   saveInterviewReplyDraft: '/interviews/reply-draft',
   decideInterviewReply: '/interviews/reply-decision',
   settleInterviewReplySend: '/interviews/reply-outcome',
+  readInterviewPrep: '/interviews/prep',
 }
 
 /** Why the main agent has no tool for a function a page calls: by wiring file, or by name. */

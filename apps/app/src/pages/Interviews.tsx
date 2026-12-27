@@ -34,6 +34,7 @@ import {
 } from '@project/blocks/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@project/blocks/ui/tabs'
 import { Textarea } from '@project/blocks/ui/textarea'
+import { InterviewPrep } from '@/components/InterviewPrep'
 import { InterviewReplies } from '@/components/InterviewReplies'
 import { InterviewTable } from '@/components/InterviewTable'
 import { asI18n, m } from '@/i18n/messages'
@@ -71,7 +72,7 @@ export function Interviews() {
   }
   return (
     <div className="mx-auto max-w-screen-xl space-y-4 py-5">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 print:hidden">
         <h1 className="me-auto text-2xl font-semibold tracking-tight">{m.nav__interviews()}</h1>
         {current && (
           <NativeSelect
@@ -101,26 +102,30 @@ export function Interviews() {
           }}
         />
       </div>
-      <InterviewReplies />
-      {repeated && (
-        <p role="status" className="text-sm">
-          {m.interview__duplicate()}
-        </p>
-      )}
-      {current ? (
-        <Detail
-          key={current.id}
-          interview={current}
-          onDeleted={() => {
-            setRepeated(false)
-            void open()
-            // The dialog gives focus back to its own button, which is gone, so this comes after it.
-            setTimeout(() => add.current?.focus())
-          }}
-        />
-      ) : (
-        <p className="py-6 text-sm">{m.interview__empty()}</p>
-      )}
+      <InterviewPrep />
+      {/* Printing gives the prep sheet alone. */}
+      <div className="space-y-4 print:hidden">
+        <InterviewReplies />
+        {repeated && (
+          <p role="status" className="text-sm">
+            {m.interview__duplicate()}
+          </p>
+        )}
+        {current ? (
+          <Detail
+            key={current.id}
+            interview={current}
+            onDeleted={() => {
+              setRepeated(false)
+              void open()
+              // The dialog gives focus back to its own button, which is gone, so this comes after it.
+              setTimeout(() => add.current?.focus())
+            }}
+          />
+        ) : (
+          <p className="py-6 text-sm">{m.interview__empty()}</p>
+        )}
+      </div>
     </div>
   )
 }

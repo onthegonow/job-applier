@@ -6,6 +6,7 @@ import {
   getInterviews,
   importPastedTranscript,
   importUploadedTranscript,
+  readInterviewPrep,
   requestTranscriptUpload,
 } from '../functions/interviews/interview.function.js'
 import { startInterviewReading } from '../functions/interviews/reading.function.js'
@@ -36,6 +37,13 @@ wireHTTP({
   route: '/interviews/read',
   auth: false,
   func: getInterview,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/interviews/prep',
+  auth: false,
+  func: readInterviewPrep,
   middleware: [localOperator],
 })
 wireHTTP({
