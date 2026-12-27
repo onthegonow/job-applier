@@ -85,7 +85,7 @@ jobs:
             --arg sha256 "$(shasum -a 256 "$RUNNER_TEMP/out/$file" | cut -d' ' -f1)" \
             --arg channel "${JOB_APPLIER_CHANNEL:-}" \
             '{commit: $commit, version: $version, file: $file, sha256: $sha256}
-              + if $channel == "" then {} else {channel: $channel} end' \
+              + (if $channel == "" then {} else {channel: $channel} end)' \
             > "$RUNNER_TEMP/out/manifest.json"
           cat "$RUNNER_TEMP/out/manifest.json" >> "$GITHUB_STEP_SUMMARY"
 
