@@ -91,7 +91,7 @@ Set both folder keys or neither. With them set, the database (`pikku.db` in the 
 
 ## Releases and updates
 
-The Mac app updates itself. It asks an invite-only server on launch, every six hours and when you choose **Check now**, and installs only after you choose **Install and restart**. It then lets running steps finish, checks the update's signature, swaps the whole app and starts again. Before a new version changes the database, it saves a copy in `backups` in the data folder and keeps the last two. Versions only move forward. **Remind me tomorrow** hides that version for 24 hours. A browser tab shows that a version is available, but only the app can install it. A preview copy and a development run never check. When the server cannot start, the window still offers **Try again**, **Check now** and **Report a bug**.
+The Mac app updates itself. It asks an invite-only server on launch, every six hours and when you choose **Check now**, downloads a new version in the background and checks its signature. Nothing installs or restarts until you choose **Quit and install**. It then lets running steps finish, checks the signature again, swaps the whole app and starts again. Before a new version changes the database, it saves a copy in `backups` in the data folder and keeps the last two. Versions only move forward. **Remind me tomorrow** hides that version for 24 hours. A browser tab shows that a version is available, but only the app can install it. A preview copy and a development run never check. When the server cannot start, the window still offers **Try again**, **Check now** and **Report a bug**.
 
 [Releasing the Mac app](docs/mac-release.md) has the owner's steps. `bun run test:update` updates a separate test app and breaks each step on the way.
 
