@@ -182,6 +182,8 @@ const threadProblem = ({ state, name }: NonNullable<Setup['mainThread']>) => {
   }
 }
 
+const timeOf = (at?: number | null) => (at ? localTime(at) : null)
+
 const threadWake = (wake: NonNullable<Setup['mainThread']>['wake']) =>
   wake === 'plugin'
     ? m.provider__threadWakePlugin()
@@ -205,6 +207,8 @@ function MainThread({
   const choosing = assistant?.installed && usesThread(assistant) ? assistant : undefined
   if (!mainThread && !choosing && !former) return null
   const trouble = mainThread && threadProblem(mainThread)
+  const bound = timeOf(mainThread?.boundAt)
+  const lastCheck = timeOf(mainThread?.lastCheck)
   // Its tools come with a plugin that is not there yet.
   const unconnected = choosing?.tools === 'not_connected'
   return (
@@ -219,17 +223,9 @@ function MainThread({
               <p>{m.provider__threadChosen({ name: mainThread.name })}</p>
               <dl className="grid grid-cols-2 gap-x-4 gap-y-1">
                 <dt className="text-muted-foreground">{m.provider__threadBound()}</dt>
-                <dd>
-                  {mainThread.boundAt
-                    ? asI18n(localTime(mainThread.boundAt))
-                    : m.provider__threadBoundUnknown()}
-                </dd>
+                <dd>{bound ? asI18n(bound) : m.provider__threadBoundUnknown()}</dd>
                 <dt className="text-muted-foreground">{m.provider__threadLastCheck()}</dt>
-                <dd>
-                  {mainThread.lastCheck
-                    ? asI18n(localTime(mainThread.lastCheck))
-                    : m.provider__threadNever()}
-                </dd>
+                <dd>{lastCheck ? asI18n(lastCheck) : m.provider__threadNever()}</dd>
                 <dt className="text-muted-foreground">{m.provider__threadWake()}</dt>
                 <dd>{threadWake(mainThread.wake)}</dd>
               </dl>
