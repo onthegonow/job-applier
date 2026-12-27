@@ -1,4 +1,4 @@
-import { resolve } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import {
   applicationFolder,
   defaultRegion,
@@ -7,6 +7,8 @@ import {
   readPrivate,
   jobApplierPaths,
   digest,
+  listFolder,
+  realPath,
   writePrivate,
   readJson,
   lockedApplication,
@@ -49,14 +51,15 @@ function mainFolder(root: string, region: Region) {
 function branchFolder(root: string, region: Region, jobId: string) {
   return resolve(applicationFolder(jobId, jobApplierPaths(root)), 'resumes', region)
 }
+/** A résumé's text in the editor's form. `raw` is what its version is taken from. */
+export type Draft = { template: string; raw: string; fields: Fields }
+const parentFile = (root: string, region: Region, jobId: string) =>
+  resolve(branchFolder(root, region, jobId), 'parent.json')
 export function parentRegion(region: Region, root: string, jobId: string) {
-  if (
-    region === 'eu' &&
-    readJson<string | null>(resolve(branchFolder(root, region, jobId), 'parent.json'), null) ===
-      'eu-enterprise'
-  )
-    return 'eu-enterprise'
-  return region
+  return region === 'eu' &&
+    readJson<string | null>(parentFile(root, region, jobId), null) === 'eu-enterprise'
+    ? 'eu-enterprise'
+    : region
 }
 export function enterpriseAvailable(root: string, jobId?: string) {
   return (
@@ -64,7 +67,7 @@ export function enterpriseAvailable(root: string, jobId?: string) {
     pathExists(resolve(mainFolder(root, 'eu-enterprise'), 'draft.json'))
   )
 }
-export function parentSnapshot(region: Region, root: string, jobId: string) {
+export function parentSnapshot(region: Region, root: string, jobId: string): Draft {
   return editorSnapshot(parentRegion(region, root, jobId), root)
 }
 export function branches(root: string, jobId?: string) {
@@ -72,7 +75,7 @@ export function branches(root: string, jobId?: string) {
   loadJob(jobId, jobApplierPaths(root))
   return regions.filter((region) => hasCopy(root, region, jobId))
 }
-const hasCopy = (root: string, region: Region, jobId: string) =>
+export const hasCopy = (root: string, region: Region, jobId: string) =>
   pathExists(resolve(branchFolder(root, region, jobId), 'draft.json'))
 
 /** The résumé a job uses by default. With one paper size, only an earlier copy goes before it. */
@@ -155,7 +158,7 @@ export const flowingPage = '<main class="page" data-flow>'
 export const madeByApp = (template: string) => template.includes(flowingPage)
 export const paperOf = (region: Paper) => (region === 'eu' ? 'A4' : 'Letter')
 /** The same template for the other paper size. Only for one that the app made. */
-const onPaper = (template: string, region: Paper) =>
+export const onPaper = (template: string, region: Paper) =>
   template.replace(/@page\{size:(?:A4|Letter)/, '@page{size:' + paperOf(region))
 /** Whether this region's main résumé came from the file the person saved. */
 export const hasMadeEditor = (region: Region, root: string) =>
@@ -172,11 +175,11 @@ export const canWriteLetters = ({ root, local }: JobApplierPaths) =>
 
 /** Puts an approved résumé in place of the last one, which stays in its history. */
 export async function replaceMain(
-  region: 'us' | 'eu',
+  region: Region,
   next: { template: string; fields: Fields },
   root: string,
 ) {
-  const folder = region === 'us' ? resolve(base(root), 'us-main') : base(root)
+  const folder = region === 'us' ? resolve(base(root), 'us-main') : ownFolder(root, region)
   const files = [
     ['template.html', next.template],
     ['draft.json', JSON.stringify(next.fields, null, 2)],
@@ -213,6 +216,70 @@ export async function keepSizes(wanted: readonly Paper[], paths = jobApplierPath
     })
   }
 }
+/** The résumés the editor opens without a job. */
+export const slots = ['us', 'eu', 'eu-enterprise'] as const
+export type Slot = (typeof slots)[number]
+export const slotInUse = (root: string, slot: Slot) =>
+  pathExists(ownTemplate(root, slot)) &&
+  ['draft.json', 'start.json'].some((name) => pathExists(resolve(ownFolder(root, slot), name)))
+/** Where a résumé of the editor is kept, from the app's own folder. */
+const fromRoot = (root: string, folder: string) => relative(realPath(root), realPath(folder))
+export const slotFolder = (root: string, slot: Slot) => fromRoot(root, ownFolder(root, slot))
+/** The place of a job's own copy, which its application uses. */
+export const jobFolder = (region: Paper, jobId: string) =>
+  join('local/applications', jobId, 'resumes', region)
+
+/** Gives a job its own copy. The draft goes last, because it makes the copy count. */
+export function forkForJob(
+  root: string,
+  region: Paper,
+  jobId: string,
+  { template, raw }: Draft,
+  enterprise: boolean,
+) {
+  const folder = branchFolder(root, region, jobId)
+  setEnterpriseParent(root, region, jobId, enterprise)
+  writePrivate(resolve(folder, 'template.html'), template)
+  writePrivate(resolve(folder, 'draft.json'), raw)
+}
+/** The editor shows the enterprise résumé beside a copy that was forked from it. */
+export function setEnterpriseParent(root: string, region: Paper, jobId: string, yes: boolean) {
+  const path = parentFile(root, region, jobId)
+  if (yes || pathExists(path)) writePrivate(path, JSON.stringify(yes ? 'eu-enterprise' : null))
+}
+/** Takes a job's copy out of use. It stays beside its old place. */
+export const retireJobCopy = (root: string, region: Paper, jobId: string) => {
+  const folder = branchFolder(root, region, jobId)
+  movePrivate(folder, folder + '-before-' + Date.now())
+}
+
+/** Every job with a copy of its own, and when that was first edited, if its history says so. */
+export function jobCopies(root: string) {
+  return listFolder(resolve(jobApplierPaths(root).local, 'applications'))
+    .filter((jobId) => /^\d{1,32}$/.test(jobId))
+    .flatMap((jobId) =>
+      regions
+        .filter((region) => hasCopy(root, region, jobId))
+        .map((region) => {
+          const folder = branchFolder(root, region, jobId)
+          const times = listFolder(resolve(folder, 'history'))
+            .map((name) => parseInt(name))
+            .filter((at) => at > 0)
+          const from = slotFor(root, parentRegion(region, root, jobId))
+          return {
+            jobId,
+            region,
+            folder: fromRoot(root, folder),
+            parent: slotInUse(root, from) ? slotFolder(root, from) : null,
+            forkedMs: times.length ? Math.min(...times) : null,
+          }
+        }),
+    )
+}
+/** One main résumé in one paper size stands in for the other. */
+const slotFor = (root: string, region: Region): Slot =>
+  region === 'eu-enterprise' || slotInUse(root, region) ? region : (soleRegion(root) ?? region)
+
 // A fractional suffix orders inserted siblings without renumbering existing evidence.
 const inserted = /^(t\d+)b\d{0,79}[1-9]$/
 const bulletSlot = (id: string) => '<li><span data-field="' + id + '"></span></li>'
@@ -258,8 +325,10 @@ export function ensureResumeReady(root: string, jobId: string, region: string) {
   assertResolvedPrompts(fields)
 }
 
+export const hasPrompts = (fields: Fields) =>
+  Object.values(fields).some((text) => /\[\[|\]\]/.test(text))
 export function assertResolvedPrompts(fields: Fields) {
-  if (Object.values(fields).some((text) => /\[\[|\]\]/.test(text)))
+  if (hasPrompts(fields))
     throw Error('Fill in or remove all [[placeholders]] in the résumé before continuing.')
 }
 

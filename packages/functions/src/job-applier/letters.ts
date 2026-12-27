@@ -3,6 +3,7 @@ import {
   hasMadeEditor,
   jobRegion,
   parentSnapshot,
+  type Draft,
   renderDraft,
   soleRegion,
 } from './drafts.js'
@@ -93,6 +94,7 @@ export function letterInputs(
   region: Region,
   paths: JobApplierPaths,
   useMain = false,
+  parent?: Draft | null,
 ) {
   const key = region === 'EU' ? 'eu' : 'us'
   const profileFile = join(paths.local, 'letter-profile.json')
@@ -127,7 +129,8 @@ export function letterInputs(
     if (!linkedin || !release.html.includes(linkedin))
       throw new Error('LinkedIn profile and résumé do not match.')
   }
-  const main = useMain && hasEditor(key, paths.root) ? parentSnapshot(key, paths.root, id) : null
+  const main =
+    useMain && hasEditor(key, paths.root) ? (parent ?? parentSnapshot(key, paths.root, id)) : null
   const cv = load(main ? renderDraft(main.template, main.fields) : release.html)
   const name = text(cv, 'h1')
   const email = cv('a[href^="mailto:"]').first().attr('href')?.slice(7)
@@ -473,6 +476,12 @@ export function letterPdfStatus(id: string, paths = jobApplierPaths()) {
   const draft = readDraft(id, paths)
   if (!draft.current?.text.trim()) return 'empty'
   return currentPdf(id, draft, paths) ? 'ready' : 'pending'
+}
+
+/** The PDF of the saved letter, once it is made. */
+export function finishedLetterPdf(id: string, paths = jobApplierPaths()) {
+  const { pdf, region } = currentPdf(id, readDraft(id, paths), paths) ?? {}
+  return pdf && region ? { pdf, region } : null
 }
 
 export function missingLetterPdf(id: string, paths = jobApplierPaths()) {

@@ -6,6 +6,7 @@ import { readJobSearch } from '../../job-applier/onboarding.js'
 import { archiveIntake } from '../../job-applier/scout.js'
 import { planTrackerSync } from '../../job-applier/sheets-plan.js'
 import { verifyLetterRevision } from '../../job-applier/letters.js'
+import { exportPdf, resumePdf } from '../../job-applier/resume-tree.js'
 import { prepareApplication, reviewApplicationPacket } from '../../job-applier/applications.js'
 import {
   ArchiveBatchOutput,
@@ -42,9 +43,13 @@ export const prepareApplicationPacket = pikkuSessionlessFunc({
     'Prepare a local application packet from the selected archived posting and regional materials.',
   input: StartApplicationInput,
   output: ResumeCheckpoint,
-  func: async ({ catalogSheets, kysely }, { jobId, region }) => {
+  func: async ({ catalogSheets, kysely, logger }, { jobId, region }) => {
     const packet = await editApplication(kysely, jobId, async () =>
       prepareApplication(jobId, region, undefined, await permitsLetter(catalogSheets, jobId)),
+    )
+    // The person's folder can be closed to the app. The packet is ready either way.
+    await exportPdf(kysely, jobId, packet.region, packet.pdf, resumePdf).catch((error: unknown) =>
+      logger.warn('The résumé PDF was not put in the person’s folder.', error),
     )
     return { jobId, resumeSha256: packet.resumeSha256, letterVersion: packet.letterVersion }
   },

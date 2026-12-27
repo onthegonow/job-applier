@@ -14,7 +14,7 @@ const generated = (file: string) =>
 
 /**
  * The page route of each tool. `readOpportunity` joins two others, the page has a file picker, and
- * it reads scores with the whole interview. A page never browses.
+ * it reads scores with the whole interview. A page never browses, and forks and merges are talked over.
  */
 const tools: Record<string, string | null> = {
   readOnboarding: '/onboarding/read',
@@ -25,6 +25,14 @@ const tools: Record<string, string | null> = {
   approveMainResume: '/onboarding/resume/approve',
   readResumeAgain: '/onboarding/resume/again',
   saveResumePreferences: '/onboarding/resume/preferences',
+  listResumes: null,
+  setMainResume: null,
+  forkResume: null,
+  updateResume: null,
+  setResumeFolder: null,
+  previewResumeMerge: null,
+  mergeResumeUp: null,
+  importResumes: null,
   suggestJobSearch: '/onboarding/search/suggest',
   saveJobSearch: '/onboarding/search/save',
   finishOnboarding: '/onboarding/finish',

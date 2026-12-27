@@ -17,6 +17,7 @@ import { codexTurn } from '../../src/job-applier/codex-client.js'
 import { strToU8, zipSync } from 'fflate'
 import type { z } from 'zod'
 import { letterInputs } from '../../src/job-applier/letters.js'
+import { prioritiesGuide } from '../../src/job-applier/onboarding-guide.js'
 import { findResumes } from '../../src/job-applier/onboarding.js'
 import type { Onboarding, ResumeCandidates } from '../../src/job-applier/onboarding.schemas.js'
 import { comparison, jobRegion, resume, soleRegion } from '../../src/job-applier/drafts.js'
@@ -173,6 +174,13 @@ void test('an assistant sets up a new person who is no product manager', async (
     return result as T
   }
 
+  // A copy that tracked jobs before there was a setup still needs a résumé.
+  await db.insertInto('jobApplierOnboarding').values({ id: 1, completedMs: 1 }).execute()
+  const tracked = await tool('readOnboarding')
+  assert.deepEqual([tracked.next, tracked.complete], ['resume', false])
+  assert.match(tracked.guide!, /findResumes[^]*more than one main/)
+  await db.deleteFrom('jobApplierOnboarding').execute()
+
   // Greeting, with the assistant named and not asked for, then the résumé.
   let state = await tool('readOnboarding')
   assert.deepEqual([state.next, state.complete, state.assistant], ['resume', false, claudeApp.name])
@@ -181,8 +189,16 @@ void test('an assistant sets up a new person who is no product manager', async (
     /Greet the person[^]*do not ask again[^]*latest version you want to use/,
   )
   assert.match((await call('finishOnboarding')).message!, /main résumé first/)
-  const { files, unreadable } = await tool<z.infer<typeof ResumeCandidates>>('findResumes')
-  assert.deepEqual([files.map(({ path }) => path), unreadable], [[latest, old], []])
+  // A PDF in the app's own naming is a résumé too.
+  const exported = join(person, 'Documents/Sam-Example-US.pdf')
+  put(exported, '%PDF-')
+  utimesSync(exported, 1_600_000_000, 1_600_000_000)
+  const found = await tool<z.infer<typeof ResumeCandidates>>('findResumes')
+  assert.deepEqual(
+    found.files.map(({ path }) => path),
+    [latest, old, exported],
+  )
+  assert.equal(found.note, null)
 
   // "No, not that one" and "yes, this one".
   for (const [input, refusal] of [
@@ -228,6 +244,15 @@ void test('an assistant sets up a new person who is no product manager', async (
     },
   ])
   assert.deepEqual(state.search?.markets, ['Pennsylvania', 'Remote', 'Other'])
+
+  // The ranking comes after the search, is asked for once it can be saved, and holds nothing up.
+  assert.equal(state.priorities, null)
+  assert.match(prioritiesGuide({ ...state, priorities: { saved: false } })!, /saveSearchPriorities/)
+  for (const no of [
+    { ...state, priorities: { saved: true } },
+    { ...state, search: null, priorities: { saved: false } },
+  ])
+    assert.equal(prioritiesGuide(no), null)
 
   // Their own words, kept as given.
   const own = [
@@ -627,6 +652,7 @@ void test('a folder macOS keeps closed is named, and an absent one is not', asyn
   assert.deepEqual(await findResumes([closed, join(home, 'Absent')]), {
     files: [],
     unreadable: [closed],
+    note: 'macOS has not given Job Applier access to Closed, so files there are not listed.',
   })
 })
 

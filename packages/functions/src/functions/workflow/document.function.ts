@@ -13,11 +13,15 @@ export const adoptReviewedDocument = pikkuSessionlessFunc({
   auth: false,
   input: ReviewedDocument,
   output: Proposal,
-  func: async ({ catalogSheets, kysely, logger, workflowService }, { data, result }, { rpc }) => {
+  func: async (
+    { catalogSheets, kysely, content, logger, workflowService },
+    { data, result },
+    { rpc },
+  ) => {
     // The durable workflow output is the proposal. Only an explicit user decision
     // can write résumé text. Pending suggestions are never evidence.
     if (data.document === 'resume' || !result.eligible) return result
-    const services = { catalogSheets, kysely }
+    const services = { catalogSheets, kysely, content }
     const plan = await context(services, data)
     if (
       plan.view.contextHash !== data.contextHash ||
