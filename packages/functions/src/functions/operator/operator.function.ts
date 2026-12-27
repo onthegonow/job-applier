@@ -68,7 +68,7 @@ export const listOperatorTools = pikkuSessionlessFunc({
   func: async () => ({
     tools: Object.entries(getMCPToolsMeta()).map(([name, { description, inputSchema }]) => ({
       name,
-      description,
+      description: description ?? '',
       inputSchema: (inputSchema && getSchema(inputSchema)) || { type: 'object' },
     })),
   }),
