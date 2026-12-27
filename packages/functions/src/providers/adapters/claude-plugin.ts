@@ -25,17 +25,36 @@ const inside = 'claude.app/Contents/MacOS/claude'
  * opened, and that place is not documented, so a separately installed one will do too: both write
  * the settings that the app reads. It is only ever run as `plugin`, which starts no session.
  */
+/**
+ * Where the Claude app keeps the program it downloads, newest version first. It has kept it both
+ * straight in the version's folder and in a folder of its own inside that one.
+ */
+export function downloadedPrograms(support: string, list = listFolder) {
+  const all = join(support, 'claude-code')
+  // The folder also holds plain files, which cannot be listed.
+  const builds = (version: string) => {
+    try {
+      return list(join(all, version))
+    } catch {
+      return []
+    }
+  }
+  return list(all)
+    .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))
+    .flatMap((version) => [
+      join(all, version, inside),
+      ...builds(version).map((build) => join(all, version, build, inside)),
+    ])
+}
+
 function pluginProgram() {
   const { env, home, exists } = thisMac()
   const named = env[override]
   if (named) return exists(named) ? named : null
   const support = join(home, 'Library/Application Support/Claude')
-  const versions = listFolder(join(support, 'claude-code')).sort((a, b) =>
-    b.localeCompare(a, 'en', { numeric: true }),
-  )
   return (
     [
-      ...versions.map((version) => join(support, 'claude-code', version, inside)),
+      ...downloadedPrograms(support),
       ...['a', 'b'].map((slot) => join(support, 'claude-code-fixed', slot, inside)),
       join(home, '.local/bin/claude'),
       '/opt/homebrew/bin/claude',

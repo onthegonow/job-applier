@@ -7,7 +7,7 @@ import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { ourServer } from '../../src/providers/adapters/codex-servers.js'
-import { claudePlugin } from '../../src/providers/adapters/claude-plugin.js'
+import { claudePlugin, downloadedPrograms } from '../../src/providers/adapters/claude-plugin.js'
 import { codexPlugin } from '../../src/providers/adapters/codex-plugin.js'
 import { carriedFiles, pluginSources } from '../../src/providers/adapters/plugin-files.js'
 import { pluginContents, type AssistantPlugin } from '../../src/providers/adapters/plugin-tools.js'
@@ -669,4 +669,21 @@ void test('a step whose answer is lost is not asked again', { timeout: 30_000 },
   assert.ok(reply.isError)
   assert.match(reply.text, /lost/)
   assert.equal(asked, 1)
+})
+
+await test('the Claude app’s own program is found in either folder layout, newest first', () => {
+  const folders: Record<string, string[]> = {
+    '/s/claude-code': ['2.1.9', '2.1.358', 'predownload-version'],
+    '/s/claude-code/2.1.358': ['2e91923ba1d1'],
+    '/s/claude-code/2.1.9': ['claude.app'],
+  }
+  const list = (path: string) => {
+    if (path.endsWith('predownload-version')) throw new Error('ENOTDIR')
+    return folders[path] ?? []
+  }
+  const end = 'claude.app/Contents/MacOS/claude'
+  const found = downloadedPrograms('/s', list)
+  const newer = found.indexOf(`/s/claude-code/2.1.358/2e91923ba1d1/${end}`)
+  const older = found.indexOf(`/s/claude-code/2.1.9/${end}`)
+  assert.ok(newer >= 0 && older > newer, found.join(' '))
 })
