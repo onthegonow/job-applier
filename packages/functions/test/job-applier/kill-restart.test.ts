@@ -65,6 +65,8 @@ lines.on('line', (line) => {
   const { id, method, params, result } = JSON.parse(line)
   if (!method) return waiting.get(id)?.(result)
   if (id === undefined) return
+  // The app starts no turn until the assistant says the app's own tools are off in it.
+  if (method === 'mcpServerStatus/list') return emit({ id, result: { data: [] } })
   emit({ id, result: { thread, turn } })
   if (method !== 'turn/start') return
   log('turns.log', 'turn')
