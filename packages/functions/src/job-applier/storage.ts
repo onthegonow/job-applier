@@ -345,7 +345,7 @@ export async function focusApplicationTab(target: string) {
     if (url.protocol !== 'https:' || url.username || url.password) return false
     const { stdout } = await promisify(execFile)(
       '/usr/bin/osascript',
-      ['-l', 'JavaScript', '-e', focusScript, target],
+      ['-l', 'JavaScript', '-e', focusScript, target, trackerWindow()],
       { timeout: 30000, maxBuffer: 1024 },
     )
     return stdout.trim() === 'true'
@@ -354,11 +354,18 @@ export async function focusApplicationTab(target: string) {
   }
 }
 
-export function localIntakeUrl(path: string) {
+function localOrigin() {
   const origin = new URL(process.env.FRONTEND_URL || 'http://127.0.0.1:7104')
   if (origin.protocol !== 'http:' || !['localhost', '127.0.0.1'].includes(origin.hostname))
-    throw new Error('Listing downloads require the local desktop app.')
-  return origin.origin + (process.env.PIKKU_DATABASE_FILE ? path.slice(4) : path)
+    throw new Error('Job Applier must run at a local address.')
+  return origin.origin
+}
+
+/** The pinned tab that marks the browser window kept for application forms. */
+export const trackerWindow = () => localOrigin() + '/app#job-applier-window'
+
+export function localIntakeUrl(path: string) {
+  return localOrigin() + (process.env.PIKKU_DATABASE_FILE ? path.slice(4) : path)
 }
 
 // A cancelled or timed-out turn may already have killed the stdio connection.

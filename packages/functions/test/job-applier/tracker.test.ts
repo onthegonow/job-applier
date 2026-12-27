@@ -522,7 +522,6 @@ void test('Codex capture persists all fields and enables optional letter, then a
   const threadId = crypto.randomUUID()
   const capture: Parameters<typeof executeCodex>[4] = async (turn) => {
     await turn.thread!.verify()
-    assert.match(turn.prompt, /job-applier-window/)
     await turn.thread!.opened(threadId)
     return {
       company: 'Example',
@@ -663,7 +662,6 @@ void test('a fill verifies the URL and reports continuation without advancing or
     )
     const result = await executeCodex(db, store, queued.action!, paths, async (turn) => {
       await turn.thread!.verify()
-      assert.match(turn.prompt, /job-applier-window/)
       assert.match(turn.prompt, /Never advance or submit/)
       assert.deepEqual(
         await field(turn, 'approved_form_answers', { url: 'https://example.org/other' }),

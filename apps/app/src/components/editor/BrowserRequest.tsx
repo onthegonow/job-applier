@@ -37,10 +37,34 @@ export function RequestNotice({
 }) {
   const change = useChange()
   const refusal = useAutomationRefusal()
+  const [checking, check] = useState(false)
+  // A fill that stopped part-way may have entered something. Only the person can say.
+  const unknown = item.kind === 'fill' && status.data?.reason === 'interrupted'
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <CodexNotice status={status} />
-      {status.data?.state === 'blocked' && (
+      {status.data?.state === 'blocked' && unknown && !checking && (
+        <Button size="sm" variant="outline" onClick={() => check(true)}>
+          {m.forms__checkedPage()}
+        </Button>
+      )}
+      {status.data?.state === 'blocked' && unknown && checking && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={change.isPending}
+          onClick={() =>
+            change.mutate({
+              jobId: job.id,
+              version: job.version,
+              finish: { token: item.token, result: m.forms__checkedResult(), checked: true },
+            })
+          }
+        >
+          {m.forms__wentIn()}
+        </Button>
+      )}
+      {status.data?.state === 'blocked' && (!unknown || checking) && (
         <Button
           size="sm"
           variant="outline"
@@ -55,7 +79,7 @@ export function RequestNotice({
             })
           }
         >
-          {m.job__retry()}
+          {unknown ? m.forms__notIn() : m.job__retry()}
         </Button>
       )}
       <Button

@@ -77,6 +77,22 @@ export async function stopRun(db: Store, requestId: string) {
     .where('state', 'in', ['running', 'blocked', 'queued'])
     .execute()
 }
+/**
+ * The person looked at the page and says an interrupted fill went in. Their word is the only
+ * thing that ends an unknown outcome as done. Nothing is entered again.
+ */
+export async function confirmRun(db: Store, requestId: string) {
+  const row = await db
+    .updateTable(table)
+    .set({ state: 'done', reason: 'checked', updatedAt: Date.now() })
+    .where('requestId', '=', requestId)
+    .where('kind', '=', 'fill')
+    .where('state', '=', 'blocked')
+    .where('reason', '=', 'interrupted')
+    .returning('requestId')
+    .executeTakeFirst()
+  return Boolean(row)
+}
 export async function replaceReviews(db: Store, run: Run) {
   await db
     .updateTable(table)

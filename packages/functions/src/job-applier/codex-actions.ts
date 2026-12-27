@@ -49,12 +49,6 @@ type Started = z.infer<typeof StartedTurn>
 const block = (why: string): never => {
   throw new ActionError(why)
 }
-const applicationWindow = [
-  'For application capture and fill, the user requests one dedicated browser window for all jobs. Other browsers can help find listings only.',
-  'Find the unique browser window with the pinned Job Applier tracker at http://127.0.0.1:7104/app#job-applier-window. Never read or edit the tracker through the browser.',
-  'If absent, the user authorizes creating one new normal browser window for applications with that tracker tab pinned. Reuse an existing exact application tab there. Open new application tabs in that window only. Do not disturb other windows or duplicate an application with answers. If the window cannot be identified safely, return {"blocked":"workspace"}. Keep application tabs open for user review.',
-].join(' ')
-
 const instructions = {
   download: downloadInstruction,
   capture:
@@ -368,10 +362,7 @@ export function startTurn(
           ...(kind === 'review' ? text : browser),
           taskId: requestId,
           runId,
-          prompt: [
-            ...(fill || kind === 'capture' ? [applicationWindow] : []),
-            ...prompt(kind, asked.data),
-          ].join('\n'),
+          prompt: prompt(kind, asked.data).join('\n'),
           schema,
           effort: 'medium',
           tools: [],

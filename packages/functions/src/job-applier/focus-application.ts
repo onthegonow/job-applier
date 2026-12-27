@@ -1,9 +1,9 @@
 // Only the user-initiated local button invokes this. No navigation, page scripting or keystrokes.
-// Pass the stored URL separately as data. No titles or other browser URLs leave the helper.
+// Pass the stored URL and the pinned tracker's URL separately as data. No titles or other browser URLs leave the helper.
 export const focusScript = `
 function run(args) {
   const target = args[0]
-  const marker = 'http://127.0.0.1:7104/app#job-applier-window'
+  const marker = args[1]
   const matches = []
   const framework = 'AppKit'
   ObjC.import(framework)
