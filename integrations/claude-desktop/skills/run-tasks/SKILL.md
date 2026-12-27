@@ -9,6 +9,8 @@ Job Applier has tasks waiting. Hand each one to its own worker and do no task wo
 2. Start one agent for each task ID, chosen by its kind. The whole prompt is `Task ID: <the ID>`. Add nothing else.
    - `text`: `job-applier:worker`
    - `connector.gmail.read`: `job-applier:mail-reader`
+   - `connector.calendar.read`: `job-applier:scheduler`
+   - `connector.gmail.send`: `job-applier:mail-sender`. Start it once for a task and never a second time, even if the task still shows as waiting.
    - `browser.read` and `browser.act`: `job-applier:browser-worker`
    - Any other kind: leave it and say that the plugin needs an update.
 3. Run up to five agents at a time, but never more than one `job-applier:browser-worker`. Job Applier lists one browser task at a time and refuses a claim for any other, so wait until that worker has finished, then list again for the next one.

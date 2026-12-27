@@ -216,7 +216,7 @@ void test(
 
 void test('the plugin carries tasks and says nothing about any kind of work', () => {
   const work =
-    /e-?mail|inbox|r[eé]sum[eé]|\bcv\b|cover letter|\bmatch(?!es `answerSchema`)|interview|recruit|outreach|posting|compan(y|ies)|calendar/i
+    /e-?mail|inbox|r[eé]sum[eé]|\bcv\b|cover letter|\bmatch(?!es `answerSchema`)|interview|recruit|outreach|posting|compan(y|ies)|(?<!list_|connector\.)calendar/i
   for (const file of pluginFiles()) assert.doesNotMatch(readFileSync(file, 'utf8'), work, file)
 })
 
@@ -267,6 +267,13 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
       gmail + 'get_message',
       'ToolSearch',
     ],
+    scheduler: [
+      ours + 'claim_task',
+      gmail + 'get_thread',
+      gmail + 'list_events',
+      gmail + 'suggest_time',
+    ],
+    'mail-sender': [ours + 'submit_result', gmail + 'get_thread', gmail + 'reply', 'ToolSearch'],
   }
   for (const [agent, tools] of Object.entries(open))
     for (const tool of tools) assert.equal(use(agent, tool), 'open', agent + ' ' + tool)
@@ -295,6 +302,24 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
       ours + 'list_app_tools',
       chrome + 'navigate',
       'mcp__plugin_other_server__get_message',
+    ],
+    scheduler: [
+      'Bash',
+      ...['reply', 'create_event', 'update_event', 'delete_event', 'respond_to_event'].map(
+        (name) => gmail + name,
+      ),
+    ],
+    'mail-sender': [
+      'Bash',
+      ...[
+        'send_message',
+        'forward',
+        'create_draft',
+        'search_threads',
+        'trash_thread',
+        'reply_all',
+      ].map((name) => gmail + name),
+      chrome + 'navigate',
     ],
     'some-later-agent': [ours + 'claim_task'],
   }

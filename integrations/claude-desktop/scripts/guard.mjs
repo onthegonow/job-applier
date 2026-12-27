@@ -28,9 +28,23 @@ const allowed = {
   'job-applier:mail-reader': (tool) =>
     [...answering, 'ToolSearch'].includes(tool) ||
     /^mcp__(?!plugin_)[\w-]+?__(search_threads|get_thread|get_message)$/.test(tool),
+  // Reads the schedule and messages. It can change neither.
+  'job-applier:scheduler': (tool) =>
+    [...answering, 'ToolSearch'].includes(tool) ||
+    /^mcp__(?!plugin_)[\w-]+?__(search_threads|get_thread|get_message|list_calendars|list_events|get_event|suggest_time)$/.test(
+      tool,
+    ),
+  // Sends one reply in a thread that exists. It cannot start a thread, forward or draft.
+  'job-applier:mail-sender': (tool) =>
+    [...answering, 'ToolSearch'].includes(tool) ||
+    /^mcp__(?!plugin_)[\w-]+?__(get_thread|reply)$/.test(tool),
 }
 
-const { agent_type: agent, tool_name: tool, tool_input: given } = JSON.parse(readFileSync(0, 'utf8'))
+const {
+  agent_type: agent,
+  tool_name: tool,
+  tool_input: given,
+} = JSON.parse(readFileSync(0, 'utf8'))
 if (typeof agent !== 'string' || typeof tool !== 'string') throw new Error('Unreadable call')
 // Another agent whose call only mentions one of ours.
 if (agent.startsWith('job-applier:')) {
