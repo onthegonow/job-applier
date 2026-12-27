@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { codexTurn } from '../../src/job-applier/codex-client.js'
 import { strToU8, zipSync } from 'fflate'
-import type { z } from 'zod'
+import { z } from 'zod'
 import { letterInputs } from '../../src/job-applier/letters.js'
 import { prioritiesGuide } from '../../src/job-applier/onboarding-guide.js'
 import { findResumes } from '../../src/job-applier/onboarding.js'
@@ -328,6 +328,48 @@ const word = (lines: string[], link: string) =>
       `<Relationships><Relationship Id="1" Target="${link}" TargetMode="External"/></Relationships>`,
     ),
   })
+
+void test('two jobs in a résumé are asked for, reviewed and edited as two entries', async (t) => {
+  const { root } = mac(t, { claude: true })
+  const { run } = await app(t)
+  const job = (title: string, organization: string, dates: string, bullet: string) => ({
+    ...{ title, organization, dates, place: '', text: [], bullets: [bullet] },
+  })
+  const entries = [
+    job('Ward Lead', 'Zorblatt Hospital', '2019–2024', 'Ran two wards.'),
+    job('Night Nurse', 'Quimby Clinic', '2015–2019', 'Trained new staff.'),
+  ]
+  const provider = fakeProvider([
+    {
+      answer: JSON.stringify({
+        ...{ name: 'Sam Example', headline: '', contacts: [], summary: [] },
+        sections: [{ heading: 'Experience', text: [], bullets: [], entries }],
+      }),
+    },
+  ])
+  setProviderForTests(provider)
+  t.after(() => setProviderForTests(null))
+  const file = join(root, 'Sam CV.md')
+  // Nothing but a line break is between the jobs.
+  const lines = entries.flatMap((e) => [
+    `${e.title}, ${e.organization}, ${e.dates}`,
+    '- ' + e.bullets[0],
+  ])
+  writeFileSync(file, ['Sam Example', 'Experience', ...lines].join('\n'))
+  await run('saveMainResume', { path: file })
+  const { revision, review } = await until('the review', async () => {
+    const now = (await run('getResumeReading', {})) as z.infer<typeof MainResumeReading>
+    return now.state === 'review' && now
+  })
+  const { prompt, schema } = provider.calls[0]
+  assert.match(prompt, /Every job is an entry of its own, never a bullet/)
+  assert.match(JSON.stringify(z.toJSONSchema(schema)), /Two jobs are always two entries/)
+  assert.deepEqual(review!.resume.sections[0].entries, entries)
+  assert.deepEqual([review!.unmatched, review!.leftOut], [[], []])
+  await run('approveMainResume', { revision })
+  const { html } = await until('the résumé', () => resume('us', undefined, root).catch(() => null))
+  assert.equal(html.match(/<article>/g)?.length, 2)
+})
 
 void test('the résumé file alone gives an editable résumé, tailored copies and letters', async (t) => {
   const { root } = mac(t, { claude: true })
