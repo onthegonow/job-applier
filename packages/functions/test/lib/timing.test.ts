@@ -29,6 +29,7 @@ void test('each schedule runs as often as the app needs', () => {
     pollInbox: '*/5 * * * *',
     pollOutcomes: '*/5 * * * *',
     recoverCompanyResearch: '0 * * * *',
+    resendBugReports: '20 * * * *',
     resumeCatalogSync: '* * * * *',
     startSavedRequests: '* * * * *',
     wakeWaitingThread: '* * * * *',
@@ -86,6 +87,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'readInterviewTranscript: tpl,Wait out the usage limit ,item,again,': 'wait',
     'refreshLetterPdf: Let consecutive autosaves settle': '1s',
     'researchCompany: Give the website an hour to recover': '1h',
+    'resendBugReport: Send it until it arrives': '15min for 1d',
     'reviewApplication: Review the prepared application': '7d',
     'reviewApplicationInbox: tpl,Wait for the decisions ,item,turn,': '30s for 12h',
     'reviewApplicationInbox: tpl,Wait for the decisions again ,item,turn, ,item,again,':
