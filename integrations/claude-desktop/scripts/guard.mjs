@@ -2,7 +2,7 @@
 // messages written by strangers. It only ever denies: permission prompts stay the person's.
 // Any failure exits 1, which guard.sh turns into a block.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { guardFile, localFile } from './job-applier.mjs'
+import { guardFile, inChat, localFile } from './job-applier.mjs'
 
 const own = (...names) => names.map((name) => 'mcp__plugin_job-applier_tasks__' + name)
 const answering = own('claim_task', 'submit_result', 'release_task')
@@ -49,10 +49,13 @@ const {
   agent_type: agent,
   tool_name: tool,
   tool_input: given,
+  session_id: session,
 } = JSON.parse(readFileSync(0, 'utf8'))
 if (typeof agent !== 'string' || typeof tool !== 'string') throw new Error('Unreadable call')
 // Another agent whose call only mentions one of ours.
-if (agent.startsWith('job-applier:')) {
+if (agent.startsWith('job-applier:')) inChat([session], check)
+
+function check() {
   if (!Object.hasOwn(allowed, agent) || !allowed[agent](tool)) {
     const hookSpecificOutput = {
       hookEventName: 'PreToolUse',

@@ -1,11 +1,22 @@
 // The MCP server of both assistants: tools that pass one request each to Job Applier. Five carry
 // tasks to workers. Two give the main thread the app's own tools, which the app lists and describes,
-// and three choose that thread. With --main-thread there are no worker tools, and two more for a scheduled check: the assistant
+// three choose that thread and one chooses which app this chat uses. With --main-thread there are no worker tools, and two more for a scheduled check: the assistant
 // that needs those starts no workers itself.
 import { randomUUID } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { appTool, call, guardFile, mainThread, updates } from './job-applier.mjs'
+import {
+  appOf,
+  appTool,
+  call,
+  chooseApp,
+  currentApp,
+  guardFile,
+  inChat,
+  mainThread,
+  notice,
+  updates,
+} from './job-applier.mjs'
 
 const mainThreadOnly = process.argv.includes('--main-thread')
 const sessionId = randomUUID()
@@ -102,6 +113,18 @@ const threadTools = [
     {},
     changes,
   ),
+  tool(
+    'use_app',
+    'Chooses which Job Applier on this Mac this chat uses, and changes no other chat. Every chat starts with the person’s usual app and real data. Call it only when the person or your task says to use the release candidate, or to go back.',
+    {
+      target: {
+        type: 'string',
+        enum: ['dev', 'rc'],
+        description: '"rc" is the release candidate, with its own test data. "dev" is the usual app.',
+      },
+    },
+    notes,
+  ),
 ]
 const appTools = [
   tool(
@@ -183,6 +206,7 @@ function callerOf(_meta) {
   return {
     assistant: 'codex',
     thread: turn.thread_id,
+    parent: turn.parent_thread_id,
     helper: Boolean(
       turn.subagent_kind ||
       turn.parent_thread_id ||
@@ -233,15 +257,39 @@ const run = {
   bind_main_thread: ({ automation, replace }, caller) =>
     mainThread('bind', { caller, automation, replace }),
   release_main_thread: (_input, caller) => mainThread('release', { caller }),
+  use_app({ target }, { thread, helper, scheduled }) {
+    if (helper || scheduled)
+      throw new Error('Only the person’s own chat can choose its app, and not in a scheduled check.', {
+        cause: 'tool',
+      })
+    if (process.env.JOB_APPLIER_ROOT)
+      throw new Error('This plugin was installed for one data folder, so the chat cannot change it.', {
+        cause: 'tool',
+      })
+    chooseApp(target, thread ?? '')
+    const app = appOf([thread])
+    return { target: app.target, note: notice(app) ?? 'This chat uses the person’s usual Job Applier.' }
+  },
   poll_updates: (_input, { thread }) => updates('poll', { thread }),
   acknowledge_updates: ({ sequence }, { thread }) => updates('acknowledge', { thread, sequence }),
 }
 
-async function callTool({ name, arguments: input = {}, _meta }) {
-  const reply = (value, isError = false) => ({ content: [{ type: 'text', text: value }], isError })
+function callTool({ name, arguments: input = {}, _meta }) {
+  const { parent, ...caller } = callerOf(_meta)
+  // A helper's thread has no choice of its own, so it uses the app of the chat that started it.
+  return inChat([caller.thread, parent], () => answerTool(name, input, caller))
+}
+
+async function answerTool(name, input, caller) {
+  let about = null
+  const reply = (value, isError = false) => ({
+    content: [value, about].filter(Boolean).map((text) => ({ type: 'text', text })),
+    isError,
+  })
   if (!tools.some((offered) => offered.name === name)) return reply('Unknown tool.', true)
   try {
-    return reply(JSON.stringify(await run[name](input, callerOf(_meta))))
+    if (name !== 'use_app') about = notice(currentApp())
+    return reply(JSON.stringify(await run[name](input, caller)))
   } catch (error) {
     if (error.message === 'unclaimable')
       return reply('This task is not waiting any more, or is not for this kind of worker.', true)
@@ -262,7 +310,7 @@ async function answer({ method, params }) {
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'job-applier', version: '0.6.5' },
+      serverInfo: { name: 'job-applier', version: '0.6.6' },
     }
   if (method === 'ping') return {}
   if (method === 'tools/list') return { tools }

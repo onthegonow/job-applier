@@ -48,7 +48,7 @@ export function codexPlugin(home?: string): AssistantPlugin {
       const config = JSON.parse(files[name])
       const server = config.mcpServers[ourServer]
       server.args[0] = program
-      server.env.JOB_APPLIER_ROOT = root
+      if (root) server.env.JOB_APPLIER_ROOT = root
       return { ...files, [name]: JSON.stringify(config, null, 2) }
     },
     installed(staged) {

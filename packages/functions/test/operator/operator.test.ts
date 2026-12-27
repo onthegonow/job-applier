@@ -35,6 +35,8 @@ const tools: Record<string, string | null> = {
   importResumes: null,
   suggestJobSearch: '/onboarding/search/suggest',
   saveJobSearch: '/onboarding/search/save',
+  readSearchPriorities: null,
+  saveSearchPriorities: null,
   finishOnboarding: '/onboarding/finish',
   setUpBrowser: '/browser/setup',
   browseInBackground: null,

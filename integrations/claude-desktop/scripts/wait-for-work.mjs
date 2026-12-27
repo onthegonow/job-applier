@@ -2,16 +2,14 @@
 // holds each request, so an idle thread costs no model use. Any other end is a quiet 0.
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { call, localFile } from './job-applier.mjs'
+import { apps, call, currentApp, inChat, localFile } from './job-applier.mjs'
 
 const started = Date.now()
 const holdMs = 8000 // The packaged server drops a request that is silent for 10 seconds.
 const marginMs = 60_000
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function wait() {
-  const input = JSON.parse(readFileSync(0, 'utf8'))
-  const { hook_event_name: event, session_id: session, agent_id: agent } = input
+async function wait({ hook_event_name: event, session_id: session, agent_id: agent }) {
   if (agent || !session) return 0
 
   // hooks.json is the only place that sets the timeout.
@@ -48,8 +46,9 @@ async function wait() {
       mine = true
       if (waiting) {
         const tasks = waiting === 1 ? '1 task is' : `${waiting} tasks are`
+        const { target } = currentApp()
         console.error(
-          `Job Applier: ${tasks} waiting. Use the run-tasks skill. This is not an error.`,
+          `${target === 'rc' ? apps.rc + ' (release candidate)' : apps.dev}: ${tasks} waiting. Use the run-tasks skill. This is not an error.`,
         )
         return 2
       }
@@ -66,4 +65,10 @@ async function wait() {
   return 0
 }
 
-process.exit(await wait().catch(() => 0))
+async function start() {
+  const input = JSON.parse(readFileSync(0, 'utf8'))
+  // The same app as this chat's tools, so work in another app never wakes it.
+  return inChat([input.session_id], () => wait(input))
+}
+
+process.exit(await start().catch(() => 0))
