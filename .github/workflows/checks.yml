@@ -7,9 +7,13 @@ on:
 
 jobs:
   checks:
-    uses: pikkujs/pikku/.github/workflows/pikku-checks.yml@main
+    # The last version whose commands the pinned @pikku/cli has. The next one runs `pikku lint`, which 0.12.233 lacks.
+    # Move this together with @pikku/cli. ci.yml lints.
+    uses: pikkujs/pikku/.github/workflows/pikku-checks.yml@7d89452e05a486bd1709f64ab2384a1144d73f25
     with:
       # The template ships no migrations, so they are generated here. A project that has them skips this, so CI never
       # covers for a migration that was not committed. `db generate` needs the full `pikku all` first: after
       # `bootstrap` alone it leaves out the tables the scaffolded wirings need.
       pre-step: '[ -d db/sqlite ] || { bunx --bun pikku bootstrap && bunx --bun pikku all && bunx --bun pikku db generate; }'
+      # The scenario starts the app's own server, which refuses to start without this secret. A new one serves each run.
+      test-command: 'PIKKU_CONTENT_SIGNING_KEY="$(openssl rand -base64 32)" bun run --bun test'

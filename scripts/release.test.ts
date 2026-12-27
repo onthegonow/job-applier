@@ -2,14 +2,7 @@
 // for this run. The server itself is tested in apps/updates/test/updates.test.ts.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
-import {
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-  chmodSync,
-} from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import app from '../package.json' with { type: 'json' }
@@ -104,7 +97,6 @@ describe('a release', () => {
     publish(bucket, next, files)
     expect(bucket.read('channels/early.json')).toBe('{"version":"1.0.2"}')
   })
-
 })
 
 describe('a new updater key', () => {

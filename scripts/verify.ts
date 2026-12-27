@@ -85,9 +85,18 @@ const fit = (pattern: string, name: string) => {
     : undefined
 }
 const fill = (target: string, part: string) => target.replace('*', () => part)
-const parse = (text: string | undefined): Record<string, any> => {
+type Target = string | { default?: unknown; import?: unknown } | null
+/** What this script reads from a package.json or tsconfig.json. */
+type Settings = {
+  name?: string
+  main?: string
+  exports?: string | Record<string, Target>
+  imports?: Record<string, Target>
+  compilerOptions?: { paths?: Record<string, string[]> }
+}
+const parse = (text: string | undefined): Settings => {
   try {
-    return text ? Bun.JSONC.parse(text) : {}
+    return text ? (Bun.JSONC.parse(text) as Settings) : {}
   } catch {
     return {}
   }
@@ -104,7 +113,7 @@ export function resolver(repo: Repo, also: string[] = []) {
     for (const stem of new Set([whole, bare, `${whole}/index`]))
       for (const ending of endings) if (known.has(stem + ending)) return stem + ending
   }
-  const packages = new Map<string, { dir: string; exports: unknown; main?: string }>()
+  const packages = new Map<string, { dir: string; exports: Settings['exports']; main?: string }>()
   for (const file of repo.files) {
     if (!/(^|\/)package\.json$/.test(file) || file.includes('node_modules/')) continue
     const { name, exports, main } = parse(repo.read(file))
@@ -116,10 +125,10 @@ export function resolver(repo: Repo, also: string[] = []) {
     if (seen) return seen
     const here: [string, string[]][] = []
     const paths = parse(repo.read(posix.join(dir, 'tsconfig.json'))).compilerOptions?.paths ?? {}
-    for (const [pattern, targets] of Object.entries<string[]>(paths))
+    for (const [pattern, targets] of Object.entries(paths))
       here.push([pattern, targets.map((target) => posix.join(dir, target))])
     const own = parse(repo.read(posix.join(dir, 'package.json'))).imports ?? {}
-    for (const [pattern, target] of Object.entries<any>(own)) {
+    for (const [pattern, target] of Object.entries(own)) {
       const path = typeof target === 'string' ? target : (target?.default ?? target?.import)
       if (typeof path === 'string') here.push([pattern, [posix.join(dir, path)]])
     }
@@ -140,8 +149,8 @@ export function resolver(repo: Repo, also: string[] = []) {
     for (const [pkg, { dir, exports, main }] of packages) {
       if (name !== pkg && !name.startsWith(`${pkg}/`)) continue
       const inside = `.${name.slice(pkg.length)}`
-      const table = typeof exports === 'string' ? { '.': exports } : ((exports ?? {}) as object)
-      for (const [pattern, target] of Object.entries<any>(table)) {
+      const table = typeof exports === 'string' ? { '.': exports } : (exports ?? {})
+      for (const [pattern, target] of Object.entries(table)) {
         const part = fit(pattern, inside)
         const path = typeof target === 'string' ? target : (target?.default ?? target?.import)
         if (part !== undefined && typeof path === 'string')
@@ -274,7 +283,10 @@ export function affectedTests(repo: Repo, changed: string[]) {
         })
       }
       for (const next of imported(file))
-        if (!depth.has(next)) depth.set(next, far + 1) && queue.push(next)
+        if (!depth.has(next)) {
+          depth.set(next, far + 1)
+          queue.push(next)
+        }
     }
     reached.set(test, causes)
   }

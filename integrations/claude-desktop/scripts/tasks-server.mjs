@@ -208,23 +208,25 @@ async function answer({ method, params }) {
 const send = (message) =>
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
 
+const receive = async (line) => {
+  let message
+  try {
+    message = JSON.parse(line)
+  } catch {
+    return send({ id: null, error: { code: -32700, message: 'Parse error' } })
+  }
+  // Job Applier shows that the plugin has connected.
+  if (message.method === 'notifications/initialized' && !mainThreadOnly)
+    await call('list', {}).catch(() => {})
+  if (message.id === undefined) return
+  const result = await answer(message)
+  send(
+    result
+      ? { id: message.id, result }
+      : { id: message.id, error: { code: -32601, message: 'Method not found' } },
+  )
+}
+
 createInterface({ input: process.stdin })
-  .on('line', async (line) => {
-    let message
-    try {
-      message = JSON.parse(line)
-    } catch {
-      return send({ id: null, error: { code: -32700, message: 'Parse error' } })
-    }
-    // Job Applier shows that the plugin has connected.
-    if (message.method === 'notifications/initialized' && !mainThreadOnly)
-      await call('list', {}).catch(() => {})
-    if (message.id === undefined) return
-    const result = await answer(message)
-    send(
-      result
-        ? { id: message.id, result }
-        : { id: message.id, error: { code: -32601, message: 'Method not found' } },
-    )
-  })
+  .on('line', (line) => void receive(line))
   .on('close', () => process.exit(0))

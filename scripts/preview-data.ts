@@ -131,6 +131,7 @@ async function cloneBetweenWrites(source: string, clone: string) {
       if (restingState(source) === before) return
       rmSync(clone, { force: true })
     }
+    // pikku-allow-timer: Wait for a gap between two writes of the live app. The loop has a deadline.
     await new Promise((resolve) => setTimeout(resolve, 5 + Math.random() * 20))
   } while (Date.now() < until)
   fail(
