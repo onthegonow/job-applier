@@ -4,6 +4,7 @@ import { previewMode } from '../lib/preview.js'
 import { ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
 import { readJobSearch } from './onboarding.js'
+import { readTriage } from './job-scores.js'
 import { jobIdFor, readScoringProfile } from './scout.js'
 import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
@@ -183,7 +184,7 @@ export async function readTracker(
   store: GoogleSheetsGateway,
   paths = jobApplierPaths(),
 ) {
-  const [sheets, records, threads] = await Promise.all([
+  const [sheets, records, threads, triage] = await Promise.all([
     db.selectFrom('jobApplierWorkbook').selectAll().where('name', '!=', 'Job Boards').execute(),
     db
       .selectFrom('jobApplierJobs as j')
@@ -198,6 +199,7 @@ export async function readTracker(
       .where((eb) => eb.or([eb('threadId', 'is not', null), eb('kind', '=', 'download')]))
       .orderBy('updatedAt', 'asc')
       .execute(),
+    readTriage(db),
   ])
   const grids = sheets.map((s) => JSON.parse(s.gridJson) as Grid)
   const questions = await listSubmissionQuestionTable(
@@ -238,9 +240,11 @@ export async function readTracker(
     } = record
     const state = JobState.parse(JSON.parse(record.dataJson))
     const details: Record<string, string> = JSON.parse(record.detailsJson)
+    // By the person's own weights once they gave some, so the list sorts by what matters to them.
+    const weighted = triage.get(id)
+    const known = weighted?.total ?? reviewedScore
     const score =
-      reviewedScore ??
-      (profile && preliminaryScore({ title, company, location, details }, profile, search))
+      known ?? (profile && preliminaryScore({ title, company, location, details }, profile, search))
     const cells = [
       title,
       company,
@@ -298,7 +302,8 @@ export async function readTracker(
       companyId,
       title,
       score,
-      preliminary: reviewedScore === null && score !== null,
+      preliminary: known === null && score !== null,
+      triage: weighted,
       location,
       url,
       source,

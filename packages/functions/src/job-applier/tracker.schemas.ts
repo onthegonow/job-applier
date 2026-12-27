@@ -1,5 +1,6 @@
 import { Criterion } from './assessment.schemas.js'
 import { CompanyId } from './company.schemas.js'
+import { Triage } from './search-priorities.schemas.js'
 import { z } from 'zod'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
 import { FormId, EditableAnswer } from '../functions/forms/forms.schemas.js'
@@ -63,6 +64,8 @@ export const TrackerRow = JobState.extend({
   downloadState: z.enum(['queued', 'running', 'blocked']).optional(),
   score: z.number().nullable(),
   preliminary: z.boolean().optional(),
+  /** How the job scored on each factor that the person ranked, and why. */
+  triage: Triage.optional(),
   cells: z.array(z.string()),
   cover: z.enum(['unknown', 'allowed', 'unavailable']),
   pages: z.number(),

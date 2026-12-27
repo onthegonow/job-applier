@@ -40,7 +40,7 @@ export const researchCompany = pikkuWorkflowFunc({
   },
 })
 export const reconcileApplications = pikkuWorkflowFunc({
-  description: 'Index jobs and applications and start unfinished company research.',
+  description: 'Index jobs and applications, start unfinished company research and score new jobs.',
   auth: false,
   input: IndexInput,
   output: ReconcileResult,
@@ -59,6 +59,13 @@ export const reconcileApplications = pikkuWorkflowFunc({
           retryDelay: '2s',
         }),
       ),
+    )
+    // Last, so that it sees every job linked above.
+    await workflow.do(
+      'Start scoring new jobs',
+      'startJobScoring',
+      {},
+      { retries: 2, retryDelay: '2s' },
     )
     return { processed: result.pending.length }
   },

@@ -1,0 +1,166 @@
+// What the person ranked becomes weights, and the weights score new jobs. All data is synthetic.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { claudeApp } from '../../src/providers/adapters/apps.js'
+import { setMachineForTests } from '../../src/providers/detect.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
+import { saveJobSearch } from '../../src/job-applier/onboarding.js'
+import { rankingWeights, triage } from '../../src/job-applier/search-priorities.js'
+import type { Factor, SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
+import type { TrackerData } from '../../src/job-applier/tracker.schemas.js'
+import type { z } from 'zod'
+import { until } from '../lib/fixtures/until.js'
+import { fakeProvider } from '../providers/fake-provider.js'
+import { app, mac } from '../providers/setup-machine.test.js'
+
+const order: Factor[][] = [['role'], ['salary'], ['experienceFit'], ['location'], ['industry']]
+const scores = (role: number | null, salary: number | null, rest: number | null = 50) => {
+  const of = (score: number | null) => ({ score, reason: 'Synthetic reason.' })
+  return {
+    location: of(rest),
+    role: of(role),
+    experienceFit: of(rest),
+    salary: of(salary),
+    industry: of(rest),
+  }
+}
+
+void test('a ranking gives weights that add up to 100', () => {
+  assert.deepEqual(rankingWeights({ order, doesNotMatter: [] }), {
+    role: 33,
+    salary: 27,
+    experienceFit: 20,
+    location: 13,
+    industry: 7,
+  })
+  // Second and third are tied: 5, 3.5, 3.5, 2 and 1 of 15 points.
+  assert.deepEqual(
+    rankingWeights({
+      order: [['role'], ['location', 'salary'], ['experienceFit'], ['industry']],
+      doesNotMatter: [],
+    }),
+    { role: 34, location: 23, salary: 23, experienceFit: 13, industry: 7 },
+  )
+  assert.deepEqual(
+    rankingWeights({
+      order: [['salary'], ['role', 'location']],
+      doesNotMatter: ['industry', 'experienceFit'],
+    }),
+    { salary: 50, role: 25, location: 25, experienceFit: 0, industry: 0 },
+  )
+  for (const wrong of [order.slice(1), [...order, ['role' as const]]])
+    assert.throws(() => rankingWeights({ order: wrong, doesNotMatter: [] }), /each factor once/)
+})
+
+void test('an unknown factor leaves its weight to the others', () => {
+  const weights = rankingWeights({ order, doesNotMatter: [] })
+  // (33 × 100 + 40 × 50) / 73
+  const known = triage(scores(100, null), weights)
+  assert.deepEqual([known.total, known.unknown], [72.6, ['salary']])
+  assert.equal(triage(scores(null, null, null), weights).total, null)
+  const onlySalary = { location: 0, role: 0, experienceFit: 0, salary: 100, industry: 0 }
+  assert.equal(triage(scores(100, null), onlySalary).total, null)
+})
+
+void test('new jobs are scored once, and new weights only change the totals', async (t) => {
+  const { root } = mac(t, { claude: true })
+  const { db, run, workflows } = await app(t)
+  setMachineForTests({ env: {}, home: root, exists: (path) => path === claudeApp.paths[0] })
+  t.after(() => setMachineForTests(null))
+  t.after(() => setProviderForTests(null))
+  const answer = (...jobs: object[]) => ({ answer: JSON.stringify({ jobs }) })
+  const first = { jobId: '101', ...scores(100, 0) }
+  const provider = fakeProvider([
+    answer(first, { jobId: '102', ...scores(0, null) }, { jobId: '999', ...scores(1, 1) }),
+    answer(first),
+    answer({ jobId: '102', ...scores(20, null) }),
+  ])
+  setProviderForTests(provider)
+
+  await db
+    .insertInto('jobApplierCompanies')
+    .values({ companyId: 'c', name: 'Zorblatt Clinic' })
+    .execute()
+  const state = {
+    completed: [],
+    status: 'New',
+    applied: '',
+    selected: false,
+    notes: '',
+    lead: '',
+    profile: '',
+    message: '',
+    requests: [],
+    lastAction: '',
+  }
+  const add = async (jobId: string, title: string, changed = {}) => {
+    const listingUrl = `https://www.linkedin.com/jobs/view/${jobId}/`
+    await db
+      .insertInto('jobApplierJobs')
+      .values({ jobId, companyId: 'c', title, listingUrl, source: 'LinkedIn', location: 'Ohio' })
+      .execute()
+    const dataJson = JSON.stringify({ ...state, ...changed })
+    await db.insertInto('jobApplierApplications').values({ jobId, version: 1, dataJson }).execute()
+  }
+  await saveJobSearch(db, { roles: ['Registered Nurse'], locations: ['Ohio'] })
+  await add('101', 'Registered Nurse')
+  await add('102', 'Welder')
+  await add('103', 'School Nurse', { status: 'Applied', applied: '2026-01-02' })
+  const jobs = async () => {
+    const { jobs: rows } = (await run('readJobTracker', {})) as z.infer<typeof TrackerData>
+    return Object.fromEntries(rows.map((row) => [row.id, row]))
+  }
+  const save = (input: object) =>
+    run('saveSearchPriorities', input) as Promise<z.infer<typeof SearchPriorities>>
+  const scored = (count: number) =>
+    until('the scores', async () => {
+      const { jobs: now } = (await run('readSearchPriorities', {})) as z.infer<
+        typeof SearchPriorities
+      >
+      return now.scored === count && !now.waiting
+    })
+
+  // Without priorities nothing is asked, and the list keeps the scores it had.
+  assert.deepEqual(await run('startJobScoring', {}), { started: 0 })
+  const before = await jobs()
+  assert.deepEqual([before['101'].preliminary, before['101'].triage], [true, undefined])
+
+  const preferences = { salary: 'At least 70,000 USD a year' }
+  const saved = await save({ ranking: order, preferences })
+  assert.equal(saved.weights?.role, 33)
+  await scored(2)
+  assert.match(provider.calls[0].prompt, /untrusted data[^]*70,000 USD[^]*Zorblatt/)
+  assert.doesNotMatch(provider.calls[0].prompt, /School Nurse/)
+  const after = await jobs()
+  // (33 × 100 + 27 × 0 + 40 × 50) / 100, and without the salary (40 × 50) / 73.
+  assert.deepEqual([after['101'].score, after['102'].score], [53, 27.4])
+  assert.deepEqual(after['102'].triage?.unknown, ['salary'])
+  assert.deepEqual(
+    [after['101'].preliminary, after['103'].triage, after['103'].score],
+    [false, undefined, before['103'].score],
+  )
+
+  // The same jobs again, and other weights: no question is asked.
+  assert.deepEqual(await run('startJobScoring', { again: true }), { started: 0 })
+  const only = { role: 0, salary: 1, experienceFit: 0, location: 0, industry: 1 }
+  const changed = await save({ weights: only })
+  assert.deepEqual([changed.weights?.salary, changed.weights?.industry], [50, 50])
+  assert.deepEqual([changed.ranking, changed.preferences], [null, preferences])
+  const now = await jobs()
+  assert.deepEqual([now['101'].score, now['102'].score], [25, 50])
+  assert.equal(provider.calls.length, 1)
+
+  // Another wish is another question. A job the assistant left out waits until it is asked again.
+  await save({ weights: only, preferences: { industry: 'Health care' } })
+  await until('the failed run', async () => {
+    const runs = await db.selectFrom('workflowRuns').select('workflowRunId').execute()
+    const all = await Promise.all(runs.map((row) => workflows.getRun(row.workflowRunId)))
+    return all.some((each) => each?.status === 'failed')
+  })
+  assert.deepEqual(await run('startJobScoring', {}), { started: 0 })
+  assert.equal((await jobs())['102'].score, 50, 'the last score stays until there is a new one')
+  await run('startJobScoring', { again: true })
+  await scored(2)
+  assert.equal(provider.calls.length, 3)
+  assert.doesNotMatch(provider.calls[2].prompt, /"jobId":"101"/)
+})
