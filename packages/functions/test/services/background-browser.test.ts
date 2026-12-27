@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -15,14 +15,22 @@ import { browseForMain, inChosenBrowser } from '../../src/job-applier/browser-st
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { installedBrowser } from '../../src/providers/detect.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
+import { setEnv } from '../lib/fixtures/set-env.js'
+import { standInChrome, type StandInPage } from '../lib/fixtures/stand-in-chrome.js'
 import { freshDatabase, scratchFile } from '../lib/fixtures/synthetic.js'
 
-// This file tests with the browser on this Mac, headless and in an empty folder.
-delete process.env.JOB_APPLIER_BROWSER_BIN
-// Every name leads to this server, so the browser cannot reach a real site.
+// Each case runs on a stand-in. With JOB_APPLIER_REAL_BROWSER set (`bun run test:browser`, and in
+// the Mac build on GitHub) all of them, and the form, run on the browser of this Mac too, headless
+// and in an empty folder. Every name leads to this server, so the browser cannot reach a real site.
 const key = scratchFile('.key')
 const cert = scratchFile('.pem')
-const skip = installedBrowser() ? false : 'No supported browser is installed.'
+const skip = process.env.JOB_APPLIER_REAL_BROWSER
+  ? thisMacHasOne()
+  : 'Starts a real browser: bun run test:browser'
+function thisMacHasOne() {
+  delete process.env.JOB_APPLIER_BROWSER_BIN
+  return installedBrowser() ? false : 'No supported browser is installed.'
+}
 const sent: string[] = []
 const html = (body: string, headers = {}) => ({
   status: 200,
@@ -57,8 +65,32 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
       <button>Send message</button><main tabindex=0>The description</main>`),
   '/sent': () => (sent.push('form'), html('Sent')),
 }
+/** The same pages, as far as the stand-in needs them. */
+const canned: Record<string, StandInPage> = {
+  '/': { text: 'Local fixture' },
+  '/login': {},
+  '/test-sign-in': { signs: 'in' },
+  '/test-sign-out': { signs: 'out' },
+  '/feed/': { otherwise: '/login' },
+  '/form': {},
+  '/listing': {
+    controls: [
+      { name: 'Company page', href: '/', newTab: true },
+      { name: 'Open a window', opens: '/form' },
+      { name: 'Follow' },
+      { name: 'Send message' },
+      { name: 'The description' },
+    ],
+  },
+}
 
-async function setup() {
+async function standIn(t: TestContext) {
+  setEnv(t, { JOB_APPLIER_BROWSER_BIN: standInChrome(canned) })
+  const db = await freshDatabase()
+  return { db, make: () => new BackgroundBrowser(db), stop: () => {} }
+}
+
+async function realBrowser() {
   execFileSync(
     'openssl',
     [
@@ -112,8 +144,12 @@ const run = (db: Kysely<DB>, id: string, status: string) =>
     } as never)
     .execute()
 
-void test('the background browser works on local pages', { skip }, async (t) => {
-  const { db, make, stop } = await setup()
+void test('the background browser keeps its rules', (t) => rules(t, standIn))
+void test('a real background browser works on local pages', { skip }, (t) => rules(t, realBrowser))
+
+async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser) {
+  const real = setup === realBrowser
+  const { db, make, stop } = await setup(t)
   let browser = make()
   t.after(async () => {
     await browser.stop()
@@ -141,33 +177,37 @@ void test('the background browser works on local pages', { skip }, async (t) => 
     await browser.close('setup')
   })
 
-  await t.test('a form takes one value for each field and one file, and stays open', async () => {
-    const leave = anywhere('form', true)
-    const url = 'https://jobs.example.org/form'
-    const { text } = await browser.open(leave, url)
-    const name = refOf(text, 'First name')
-    assert.equal((await browser.set(leave, name, 'Zoé')).field?.value, 'Zoé')
-    assert.equal((await browser.set(leave, name, 'Other')).refused, 'filled')
-    const letter = 'One\n\nTwo'
-    const written = await browser.set(leave, refOf(text, 'Letter'), letter)
-    assert.equal(written.field?.value, letter)
-    assert.equal((await browser.set(leave, refOf(text, 'Country'), 'Germany')).field?.value, 'de')
-    assert.equal((await browser.set(leave, refOf(text, 'I agree'), 'on')).field?.checked, true)
-    const file = scratchFile('.pdf')
-    writeFileSync(file, 'x')
-    const upload = refOf(text, 'Résumé')
-    assert.equal((await browser.attach(leave, upload, file, 'one')).field?.files?.length, 1)
-    assert.equal((await browser.attach(leave, upload, file, 'one')).refused, 'filled')
-    // A page's message box is answered, so it cannot hold the page.
-    const more = refOf(text, 'More')
-    const after = await browser.click(leave, more, (await browser.describe(leave, more))!)
-    assert.equal(after.title, 'pressed')
-    // Another task finds the same page, with what was typed.
-    await browser.close('form')
-    const again = await browser.open(anywhere('later', true), url)
-    assert.match(again.text, /First name" \(filled/)
-    assert.deepEqual(sent, [])
-  })
+  await t.test(
+    'a form takes one value for each field and one file, and stays open',
+    { skip: !real },
+    async () => {
+      const leave = anywhere('form', true)
+      const url = 'https://jobs.example.org/form'
+      const { text } = await browser.open(leave, url)
+      const name = refOf(text, 'First name')
+      assert.equal((await browser.set(leave, name, 'Zoé')).field?.value, 'Zoé')
+      assert.equal((await browser.set(leave, name, 'Other')).refused, 'filled')
+      const letter = 'One\n\nTwo'
+      const written = await browser.set(leave, refOf(text, 'Letter'), letter)
+      assert.equal(written.field?.value, letter)
+      assert.equal((await browser.set(leave, refOf(text, 'Country'), 'Germany')).field?.value, 'de')
+      assert.equal((await browser.set(leave, refOf(text, 'I agree'), 'on')).field?.checked, true)
+      const file = scratchFile('.pdf')
+      writeFileSync(file, 'x')
+      const upload = refOf(text, 'Résumé')
+      assert.equal((await browser.attach(leave, upload, file, 'one')).field?.files?.length, 1)
+      assert.equal((await browser.attach(leave, upload, file, 'one')).refused, 'filled')
+      // A page's message box is answered, so it cannot hold the page.
+      const more = refOf(text, 'More')
+      const after = await browser.click(leave, more, (await browser.describe(leave, more))!)
+      assert.equal(after.title, 'pressed')
+      // Another task finds the same page, with what was typed.
+      await browser.close('form')
+      const again = await browser.open(anywhere('later', true), url)
+      assert.match(again.text, /First name" \(filled/)
+      assert.deepEqual(sent, [])
+    },
+  )
 
   await t.test('a page cannot open a window of its own', async () => {
     const leave = anywhere('windows')
@@ -224,7 +264,7 @@ void test('the background browser works on local pages', { skip }, async (t) => 
     const ref = refOf(String(page.text), 'The description')
     assert.match(String((await call('browser_field', { ref })).value), /The description/)
   })
-})
+}
 
 void test('the choice decides which browser gets a task', async (t) => {
   const db = await freshDatabase()

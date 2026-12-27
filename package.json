@@ -2,7 +2,6 @@
   "name": "@project/root",
   "version": "0.2.1",
   "private": true,
-  "type": "module",
   "workspaces": [
     "apps/*",
     "packages/*",
@@ -10,6 +9,7 @@
     "!apps/_app_template_",
     "!apps/updates"
   ],
+  "type": "module",
   "scripts": {
     "job-applier": "bun packages/functions/.pikku/cli/job-applier.gen.ts",
     "package:standalone": "bun scripts/package-standalone.mjs",
@@ -31,6 +31,7 @@
     "tsc": "bun run --filter '*' tsc",
     "test": "bunx --bun pikku scenario run ci --spawn --flows sessionHealthScenario",
     "test:unit": "bun --no-env-file test --parallel --timeout 30000 --preload ./packages/functions/test/lib/fixtures/unit-setup.ts --path-ignore-patterns 'scripts/mac-{app,pdf}.test.ts' ./packages/functions/test ./scripts ./apps/app/test",
+    "test:browser": "JOB_APPLIER_REAL_BROWSER=1 bun --no-env-file test --timeout 60000 --preload ./packages/functions/test/lib/fixtures/unit-setup.ts ./packages/functions/test/services/background-browser.test.ts",
     "verify": "bun --no-env-file scripts/verify.ts",
     "lint": "oxlint apps packages && bun test apps/app/test/controls.test.mjs",
     "format": "oxfmt apps packages",
@@ -57,15 +58,15 @@
     "oxlint-tsgolint": "^7.0.2006",
     "typescript": "^7.0.2"
   },
-  "packageManager": "bun@1.5.0",
   "overrides": {
-    "vite": "^8.4.4",
-    "ws": "^8.23.3",
     "css-what": "^8.1.0",
     "domutils": "^4.1.2",
     "mysql2": "^3.27.0",
-    "parse5": "^8.1.1"
+    "parse5": "^8.1.1",
+    "vite": "^8.4.4",
+    "ws": "^8.23.3"
   },
+  "packageManager": "bun@1.5.0",
   "patchedDependencies": {
     "unicode-properties@2.0.2": "patches/unicode-properties@2.0.2.patch",
     "domutils@4.1.2": "patches/domutils@4.1.2.patch"
