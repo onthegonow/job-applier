@@ -663,6 +663,10 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     listening: () => saw('thread'),
     threadSeen: () => lastSeen('thread'),
 
+    /** A call of this assistant's main thread was answered just now, so it and its plugin work. */
+    called: (assistant: string) => saw('called:' + assistant),
+    calledAt: (assistant: string) => lastSeen('called:' + assistant),
+
     /** The main thread of this assistant was refused just now, because its plugin is too old. */
     refusedOld: (assistant: string) => saw('old-plugin:' + assistant),
     oldSeen: (assistant: string) => lastSeen('old-plugin:' + assistant),

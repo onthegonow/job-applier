@@ -56,9 +56,8 @@ function fix(app: View, code: z.infer<typeof AssistantProblem>): string {
     case 'no_thread':
       return `Choose a main thread in the ${name} app first.`
     case 'old_plugin':
-      return fixWords({ name, problem: code, resumeAt })!
     case 'not_listening':
-      return `The main ${name} thread is busy or not listening. Send it any message, then check again.`
+      return fixWords({ name, problem: code, resumeAt })!
     case 'quota':
       return resumeAt
         ? `${name} has reached its usage limit until ${new Date(resumeAt).toLocaleString()}.`
@@ -71,6 +70,9 @@ function fix(app: View, code: z.infer<typeof AssistantProblem>): string {
 }
 
 const connect = 'Connect tools'
+/** Whether the main thread cannot get at the app's tools through the plugin that is there. */
+const lacksPlugin = ({ tools }: Pick<View, 'tools'>) =>
+  !!tools && !['connected', 'shared'].includes(tools)
 /** What the assistant is without. Writing works all the same. */
 const lacks = ({ name, missing, tools }: View) => [
   ...(missing.browser
@@ -79,7 +81,7 @@ const lacks = ({ name, missing, tools }: View) => [
   ...(missing.mail
     ? [`${name} could not read mail in its last mail task. Connect Gmail in the ${name} app.`]
     : []),
-  ...(tools && tools !== 'connected'
+  ...(lacksPlugin({ tools })
     ? [
         `${name} does not have this copy's plugin, which gives the main thread Job Applier's tools. Ask your user whether to install it in ${name}, and on a yes repeat this with the answer “${connect}”.`,
       ]
@@ -162,9 +164,7 @@ export async function setUpFromTerminal(
     const named = setup.assistants.find(
       ({ id, name }) => answer === id || answer === name.toLowerCase(),
     )
-    const lacking = setup.assistants.find(
-      ({ installed, tools }) => installed && tools && tools !== 'connected',
-    )
+    const lacking = setup.assistants.find((each) => each.installed && lacksPlugin(each))
     if (lacking && answer === connect.toLowerCase())
       setup = await deps.post({ connect: lacking.id })
     else if (named) setup = await deps.post({ choose: named.id })

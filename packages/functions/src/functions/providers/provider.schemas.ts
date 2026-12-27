@@ -57,7 +57,7 @@ export const MainThreadView = z.object({
   wake: z.enum(['plugin', 'message', 'check']),
   /** Epoch milliseconds. Null for a thread chosen before this was kept. */
   boundAt: z.number().nullable(),
-  /** When it last asked for updates, or last listened for work. */
+  /** When it last asked for updates, or last called the app or listened for work. */
   lastCheck: z.number().nullable(),
   state: z.enum(['checking', 'waiting', 'stale', 'no_heartbeat', 'old_plugin']),
 })

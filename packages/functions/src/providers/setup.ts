@@ -6,6 +6,7 @@ import {
   type AssistantView,
   type SetupView,
 } from '../functions/providers/provider.schemas.js'
+import { HELD } from '../job-applier/pause.js'
 import { readBinding, type Binding } from '../job-applier/lead-feed.js'
 import { nextRun } from '../lib/start-once.js'
 import { textProviders } from './adapters/index.js'
@@ -13,7 +14,7 @@ import { assistantApps, type AssistantApp } from './adapters/apps.js'
 import { Blocker } from './contract.js'
 import { isInstalled } from './detect.js'
 import { fixOf } from './fix-words.js'
-import { mainThreadOf, onOldPlugin } from './main-thread.js'
+import { heardFrom, mainThreadOf, onOldPlugin } from './main-thread.js'
 import { activeAssistant, chooseAssistant, readSettings } from './settings.js'
 import { shareAccess } from './task-access.js'
 import { taskQueue } from './task-queue.js'
@@ -21,6 +22,7 @@ import { taskQueue } from './task-queue.js'
 type Services = Pick<SingletonServices, 'kysely' | 'workflowService'>
 type View = z.infer<typeof AssistantView>
 type Setup = z.infer<typeof SetupView>
+type Heard = Awaited<ReturnType<typeof heardFrom>>
 type Trouble = Pick<View, 'state' | 'problem' | 'resumeAt'>
 
 /** One check per assistant at a time. Its run is the only record of how it went. */
@@ -42,33 +44,54 @@ async function lastCheck({ kysely, workflowService }: Services, id: string) {
   return start ? null : ((await workflowService?.getRun(runId)) ?? null)
 }
 
-/** How ready an installed assistant is, from what can be seen and its last check. */
-async function readiness(services: Services, app: AssistantApp): Promise<Trouble> {
+/** What only silence can cause. A thread that is heard from later shows that it is over. */
+const reachable: readonly string[] = Blocker.exclude(['cannot_open', 'signed_out']).options
+
+/**
+ * How ready an installed assistant is, only from what the app has seen: what is missing, what its
+ * main thread did since it was chosen, and its last check. Without any of it, it is not checked.
+ */
+async function readiness(
+  services: Services,
+  app: AssistantApp,
+  binding: Binding | null,
+  heard: Heard | null,
+): Promise<Trouble> {
   const queue = taskQueue(services.kysely)
-  const provider = providerOf(services, app.id)
-  const blocker = (await provider?.blocker?.()) ?? null
+  const blocker = (await providerOf(services, app.id)?.blocker?.()) ?? null
+  if (blocker && blocker !== 'not_listening') return problem(blocker)
   const run = await lastCheck(services, app.id)
-  if (run && !['completed', 'failed', 'cancelled'].includes(run.status))
-    return { state: 'checking', problem: null, resumeAt: null }
-  if (run?.status === 'completed') {
-    if (blocker) return problem(blocker)
+  const over = !run || ['completed', 'failed', 'cancelled'].includes(run.status)
+  // A check that Pause holds is not going on.
+  const held = run?.status === 'suspended' && run.error?.code === HELD
+  if (blocker) {
+    if (!over && !held) return { ...unchecked, state: 'checking' }
+    // Silence says something about a thread that was heard before, or that a check looked for.
+    const looked =
+      run?.status === 'failed' &&
+      run.error?.message === blocker &&
+      run.updatedAt.getTime() >= (binding?.boundMs ?? 0)
+    return heard?.last || looked ? problem(blocker) : unchecked
+  }
+  const ready = async (): Promise<Trouble> => {
     const { errorCode = null, resumeMs = null } = (await queue.standing(app.id)) ?? {}
     const { data } = AssistantProblem.safeParse(errorCode)
     return data ? problem(data, resumeMs) : { ...unchecked, state: 'ready' }
   }
-  if (blocker) return problem(blocker)
-  if (run?.status !== 'failed') return unchecked
+  const otherwise = (trouble: Trouble) => (heard?.works ? ready() : trouble)
+  if (!over) return otherwise(held ? unchecked : { ...unchecked, state: 'checking' })
+  if (run?.status === 'completed') return ready()
+  if (run?.status !== 'failed') return otherwise(unchecked)
   const { data: seen } = AssistantProblem.safeParse(run.error?.message)
-  if (seen) {
-    // What was missing then is there now, so the check is worth repeating.
-    const visible = Blocker.safeParse(seen).success && !['cannot_open', 'signed_out'].includes(seen)
-    return visible ? unchecked : problem(seen)
-  }
-  const failure = await queue.ofRun(run.id)
-  return problem(
-    AssistantProblem.safeParse(failure?.errorCode).data ?? 'check_failed',
-    failure?.resumeMs,
-  )
+  // What was missing then is there now, so the check is worth repeating.
+  if (seen && reachable.includes(seen)) return otherwise(unchecked)
+  const failure = seen ? undefined : await queue.ofRun(run.id)
+  // The check gave up on a task that nobody answered.
+  const unanswered = failure?.state === 'cancelled' ? 'timeout' : 'check_failed'
+  const code = seen ?? AssistantProblem.safeParse(failure?.errorCode).data ?? unanswered
+  const answeredSince = (heard?.called ?? 0) > run.updatedAt.getTime()
+  const trouble = problem(code, failure?.resumeMs)
+  return code === 'timeout' && answeredSince ? otherwise(trouble) : trouble
 }
 
 const providerOf = (services: Services, id: string) =>
@@ -86,11 +109,16 @@ async function look(
   app: AssistantApp,
   declined: string[],
   binding: Binding | null,
+  heardNow: Heard | null,
 ): Promise<View> {
   const installed = isInstalled(app)
   const { id, name, download, wokenBy, threadVariable } = app
+  const heard = binding?.assistant === id ? heardNow : null
+  const tools = installed ? (providerOf(services, id)?.appTools?.state() ?? null) : null
   // An assistant that is not installed is never asked anything.
-  const trouble = installed ? await readiness(services, app) : problem('not_installed')
+  const trouble = installed
+    ? await readiness(services, app, binding, heard)
+    : problem('not_installed')
   return {
     id,
     name,
@@ -101,7 +129,8 @@ async function look(
     installed,
     ...trouble,
     fix: fixOf(trouble),
-    tools: installed ? (providerOf(services, id)?.appTools?.state() ?? null) : null,
+    // The plugin finds each copy of the app itself, so one that another copy installed can work.
+    tools: tools === 'other_copy' && heard?.works ? 'shared' : tools,
     thread: binding?.assistant === id ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
   }
 }
@@ -132,8 +161,9 @@ export async function readSetup(services: Services): Promise<Setup> {
   shareAccess()
   const settings = readSettings()
   const binding = await readBinding(services.kysely)
+  const heard = binding && (await heardFrom(services.kysely, binding))
   const assistants = await Promise.all(
-    assistantApps.map((app) => look(services, app, settings?.withoutThread ?? [], binding)),
+    assistantApps.map((app) => look(services, app, settings?.withoutThread ?? [], binding, heard)),
   )
   let chosen = settings?.provider ?? null
   const installed = assistants.filter((each) => each.installed)
@@ -146,11 +176,7 @@ export async function readSetup(services: Services): Promise<Setup> {
     assistants,
     chosen,
     mainThread: binding
-      ? mainThreadOf(
-          binding,
-          await taskQueue(services.kysely).threadSeen(),
-          await onOldPlugin(services.kysely, binding),
-        )
+      ? mainThreadOf(binding, heard?.last, await onOldPlugin(services.kysely, binding))
       : null,
     active: activeAssistant()?.id ?? null,
     unreadable: settings === null,

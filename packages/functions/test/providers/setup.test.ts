@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { claudeHasPlugin } from './assistant-server.test.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
 import { answerAsWorker, app, mac } from './setup-machine.test.js'
 
 const of = <T extends { id: string }>(assistants: T[], id: string) =>
@@ -64,6 +65,9 @@ void test('only Claude: no other program ever starts, and it needs a thread firs
   await bind('codex')
   assert.equal(of((await setup()).assistants, 'claude').problem, 'no_thread')
   await bind('claude')
+  assert.equal(of((await setup()).assistants, 'claude').state, 'unchecked', 'nothing is known yet')
+  await setup({ check: 'claude' })
+  await settled()
   assert.equal(of((await setup()).assistants, 'claude').problem, 'not_listening')
   await queue.listening()
   assert.equal((await setup()).next, 'check')
@@ -217,7 +221,7 @@ for (const { id, before, fresh, bad } of [
       chatGpt: true,
       claude: true,
     })
-    const { setup } = await app(t, { plugin: false })
+    const { setup, bind, queue } = await app(t, { plugin: false })
     const file = id === 'codex' ? config : claudeConfig
     mkdirSync(join(file, '..'), { recursive: true })
     const tools = async (input = {}) => of((await setup(input)).assistants, id).tools
@@ -225,7 +229,7 @@ for (const { id, before, fresh, bad } of [
     assert.equal(await tools(), 'not_connected')
     writeFileSync(file, before)
     // Another copy by the same name would do everything twice.
-    assert.equal(await tools(), id === 'claude' ? 'needs_ok' : 'not_connected')
+    assert.equal(await tools(), id === 'claude' ? 'other_copy' : 'not_connected')
     assert.deepEqual([read(), started(), installs()], [before, [], []], 'reading changes nothing')
 
     process.env.JOB_APPLIER_PREVIEW = '1'
@@ -242,28 +246,37 @@ for (const { id, before, fresh, bad } of [
     const connected = read()
     assert.match(connected, /synthetic/)
 
+    // An older version that stays beside the one in use says nothing about it.
+    if (id === 'codex') mkdirSync(join(config, '../plugins/cache/job-applier/job-applier/0.0.1'))
+    else writeFileSync(file, connected.replace('": true', '": true, "job-applier@old": false'))
+    assert.equal(await tools(), 'connected')
+    writeFileSync(file, connected)
+
     // A newer app carries a newer plugin. The installed one stays until the person says so.
     const copies = join(config, '../plugins/cache/job-applier/job-applier')
     const manifest =
       id === 'codex'
-        ? join(copies, readdirSync(copies)[0], 'plugin.json')
+        ? join(copies, readdirSync(copies).sort().at(-1)!, 'plugin.json')
         : join(staged, 'job-applier/.claude-plugin/plugin.json')
     const newer = readFileSync(manifest, 'utf8')
     writeFileSync(manifest, newer.replace(/"version": ".*"/, '"version": "0.0.9"'))
     assert.equal(await tools(), 'out_of_date')
     assert.equal(await tools({ connect: id }), 'connected')
-    // The person turned it off, or it came from another copy of Job Applier.
     writeFileSync(file, connected.replace(/(enabled = |@job-applier": )true/, '$1false'))
-    assert.equal(await tools(), 'needs_ok')
+    assert.equal(await tools(), 'turned_off')
     assert.equal(await tools({ connect: id }), 'connected')
     writeFileSync(file, connected.replace(staged, '/another/copy'))
-    assert.equal(await tools(), 'needs_ok')
+    assert.equal(await tools(), 'other_copy')
+    // The plugin finds each copy of the app itself, so the main thread can use this one with it.
+    await bind(id)
+    await queue.called(id)
+    assert.equal(await tools(), 'shared')
     assert.equal(await tools({ connect: id }), 'connected')
 
     for (let i = 0; i < 2; i++) assert.equal(await tools({ disconnect: id }), 'not_connected')
     if (id === 'codex') assert.equal(read(), before)
     writeFileSync(file, bad)
-    assert.equal(await tools(), 'needs_ok')
+    assert.equal(await tools(), 'unknown')
     await assert.rejects(setup({ connect: id }), /did not accept/)
     assert.equal(read(), bad, 'what cannot be read is not written over')
   })
@@ -275,6 +288,41 @@ void test('without the program that installs plugins, setup says what to open', 
   await assert.rejects(setup({ connect: 'claude' }), /choose Code once/)
   assert.equal((await setup()).next, 'fix')
 })
+
+for (const id of ['claude', 'codex'] as const)
+  void test(`${id}: a main thread that used the app is ready, and its silence is told only when it is one`, async (t) => {
+    mac(t, { chatGpt: true, claude: true }).plan({ hang: true })
+    const { setup, bind, db, queue } = await app(t)
+    const state = async (input = {}) => {
+      const { state, problem } = of((await setup(input)).assistants, id)
+      return problem ?? state
+    }
+    const at = (ms: number) => taskQueue(db, () => Date.now() - ms)
+    const minute = 60_000
+    await at(minute).called(id)
+    await bind(id, { boundMs: Date.now() })
+    assert.equal(await state(), 'unchecked', 'an earlier thread made that call')
+    await bind(id, { boundMs: Date.now() - 600 * minute })
+    // In one long turn nothing listens, and a check waits for that turn to end.
+    await at(10 * minute).called(id)
+    assert.equal(await state(), 'ready')
+    assert.equal(await state({ check: id }), 'ready')
+    await at(60 * minute).called(id)
+    assert.equal(await state(), 'checking')
+    if (id === 'codex') return
+    // Nobody answered that check. A waiter that listens does not change that, and a call does.
+    await queue.listening()
+    let asked
+    while (!(asked = (await queue.waiting())[0])) await sleep(5)
+    await queue.clear(asked.taskId)
+    while ((await state()) !== 'timeout') await sleep(10)
+    await queue.called(id)
+    assert.equal(await state(), 'ready')
+    // Its waiter came after its last call and is gone.
+    await at(10 * minute).called(id)
+    await at(5 * minute).listening()
+    assert.equal(await state(), 'not_listening')
+  })
 
 void test('settings show the main thread, how its check goes, and release it', async (t) => {
   mac(t, { chatGpt: true, claude: true })

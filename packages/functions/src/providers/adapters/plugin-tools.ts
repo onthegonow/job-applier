@@ -27,6 +27,7 @@ export function unusualFolder(root: string, home = homeFolder()): string | null 
     : root
 }
 
+type Unusable = 'turned_off' | 'other_copy' | 'unknown'
 /** What is different about each assistant's plugin. The rest is `pluginTools`. */
 export type AssistantPlugin = {
   app: AssistantApp
@@ -35,10 +36,10 @@ export type AssistantPlugin = {
   fit: (files: Files, copy: ThisCopy) => Files
   /**
    * What the assistant's own settings say, without starting it: null when they name no such plugin.
-   * `folder` is where it runs the plugin from, or null when that one is off or not from `staged`.
+   * A folder is where it runs the plugin from. Otherwise it is why that is not the one in `staged`.
    * It throws when the settings cannot be read.
    */
-  installed: (staged: string) => { folder: string | null } | null
+  installed: (staged: string) => { folder: string } | Unusable | null
   /** Has the assistant's own program install what is in `staged`, in place of any other copy. */
   install: (staged: string) => Promise<void>
   remove: () => Promise<void>
@@ -77,11 +78,11 @@ export function pluginTools(plugin: AssistantPlugin): AppTools {
     try {
       const found = plugin.installed(staged())
       if (!found) return 'not_connected' as const
-      if (!found.folder) return 'needs_ok' as const
+      if (typeof found === 'string') return found
       return isCurrent(found.folder) ? ('connected' as const) : ('out_of_date' as const)
     } catch {
       // Settings that cannot be read are the person's to repair, and are never written over.
-      return 'needs_ok' as const
+      return 'unknown' as const
     }
   }
   const change = (work: () => Promise<void>) =>

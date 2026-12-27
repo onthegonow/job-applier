@@ -56,9 +56,14 @@ export function codexPlugin(home?: string): AssistantPlugin {
       const entry = plugins?.[pluginId]
       if (!entry) return null
       const copies = join(folder(), 'plugins/cache', pluginName, pluginName)
-      const versions = listFolder(copies)
-      const ours = entry.enabled !== false && marketplaces?.[pluginName]?.source === staged
-      return { folder: ours ? join(copies, versions.length === 1 ? versions[0] : '') : null }
+      if (entry.enabled === false) return 'turned_off'
+      const source = marketplaces?.[pluginName]?.source
+      if (source !== staged) return source ? 'other_copy' : 'unknown'
+      // An older version can stay beside the one in use, which is the newest.
+      const newest = listFolder(copies)
+        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+        .at(-1)
+      return { folder: join(copies, newest ?? '') }
     },
     async install(staged) {
       const known = settingsIn(folder()).marketplaces?.[pluginName]

@@ -20,7 +20,7 @@ import { backgroundRules } from '../../job-applier/browser-steps.js'
 import { claudeApp } from './apps.js'
 import { claudePlugin } from './claude-plugin.js'
 import { pluginTools } from './plugin-tools.js'
-import { onOldPlugin } from '../main-thread.js'
+import { heardFrom, onOldPlugin } from '../main-thread.js'
 
 const { id } = claudeApp
 
@@ -33,8 +33,7 @@ const problems: Partial<Record<z.infer<typeof Blocker>, string>> = {
   no_thread: 'Choose the main Claude thread for Job Applier.',
   old_plugin:
     'The main Claude thread runs an older Job Applier plugin. Update the plugin, then start a new chat and make it the main thread.',
-  not_listening:
-    'The main Claude thread is busy or not listening. Send it a message to start it again.',
+  not_listening: 'Job Applier has not heard from the main Claude thread lately. Send it a message.',
 }
 
 const messages: Record<TaskError['code'], string> = {
@@ -48,9 +47,6 @@ const messages: Record<TaskError['code'], string> = {
   unavailable: 'Claude cannot do this task yet.',
   cancelled: 'The task was cancelled.',
 }
-
-// The waiter calls in every few seconds, so a longer silence means it is not running.
-const listeningMs = 90_000
 
 // Everything these two tell the worker is about its tools. The safety rules are in the prompts.
 const mailRules = [
@@ -134,10 +130,9 @@ export function claudeDesktopProvider({
     const main = await readBinding(kysely)
     if (main?.assistant !== id) return 'no_thread'
     if (await onOldPlugin(kysely, main)) return 'old_plugin'
-    const thread = await queue.threadSeen()
-    const silent = thread === null || Date.now() - thread > listeningMs
+    const { present } = await heardFrom(kysely, main)
     // A thread that was woken stops waiting until its workers are done.
-    return silent && !(await queue.working(id)) ? 'not_listening' : null
+    return present || (await queue.working(id)) ? null : 'not_listening'
   }
 
   return {
@@ -151,6 +146,7 @@ export function claudeDesktopProvider({
       const installed = pathExists(app)
       const signedIn = await queue.signInConfirmed(id)
       const missing = await blocker()
+      const main = await readBinding(kysely)
       return {
         installed,
         // Job Applier never starts the app, so this only says that it can be opened.
@@ -160,7 +156,7 @@ export function claudeDesktopProvider({
         capabilities: installed ? workerKinds : [],
         collector: {
           signIn: signedIn ? 'confirmed' : 'not confirmed',
-          threadSeenAt: await queue.threadSeen(),
+          threadSeenAt: main?.assistant === id ? (await heardFrom(kysely, main)).last : null,
           problem: missing && (problems[missing] ?? null),
         },
       }
