@@ -189,7 +189,8 @@ void test('each source opens an item with a stable key and a link to the item it
       {
         ...assistant,
         problem: 'quota',
-        resumeAt: 1,
+        // No known end, as with Claude: it still waits by itself.
+        resumeAt: null,
         missing: { browser: false, mail: false },
       },
     ],

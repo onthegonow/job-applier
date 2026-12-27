@@ -267,8 +267,9 @@ export function listItems(s: Sources): Draft[] {
         thread: 'assistantThread',
       } as const
     )[next as string]
-    // A usage limit with a known end is work that waits, not a thing to do.
-    const waits = next === 'fix' && assistant?.problem === 'quota' && assistant.resumeAt !== null
+    // A usage limit is work that waits, not a thing to do: the run asks again by itself, with
+    // or without a known end.
+    const waits = next === 'fix' && assistant?.problem === 'quota'
     if (kind && !waits)
       out.push(item(kind, null, about ?? '', (next === 'fix' && assistant?.problem) || '', all))
     if (assistant?.missing.browser) out.push(item('browserTools', null, assistant.id, '', all))
@@ -416,7 +417,7 @@ export function workItems(w: Workload): Work[] {
   if (w.mailCheck) out.push(work('mailCheck', null, '', w.mailCheck.state, w.mailCheck))
   // A usage limit with a known end is a wait. Without one it is a Needs-you item.
   for (const { id, problem, resumeAt } of w.setup?.assistants ?? [])
-    if (id === w.setup?.about && problem === 'quota' && resumeAt !== null)
+    if (id === w.setup?.about && problem === 'quota')
       out.push(work('usageLimit', null, id, 'waiting', { until: resumeAt }))
   return out
 }
