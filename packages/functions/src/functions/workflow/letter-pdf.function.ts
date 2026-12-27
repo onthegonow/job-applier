@@ -2,7 +2,8 @@ import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { LetterPdfTicket, LetterPdfResult } from '../../job-applier/letter.schemas.js'
 import { completedLetters, missingLetterPdfs } from '../../job-applier/letter-pdf.js'
 import { nextRun } from '../../lib/start-once.js'
-import { syncLetterPdf } from '../../job-applier/letters.js'
+import { exportPdf, letterPdf } from '../../job-applier/resume-tree.js'
+import { finishedLetterPdf, syncLetterPdf } from '../../job-applier/letters.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 
 export const renderCompletedLetter = pikkuSessionlessFunc({
@@ -10,10 +11,17 @@ export const renderCompletedLetter = pikkuSessionlessFunc({
   auth: false,
   input: LetterPdfTicket,
   output: LetterPdfResult,
-  func: async ({ kysely, catalogSheets }, { id, version }) => {
+  func: async ({ kysely, catalogSheets, logger }, { id, version }) => {
     const enabled = async () =>
       (await completedLetters(kysely, id)).length > 0 && (await permitsLetter(catalogSheets, id))
-    return { state: await syncLetterPdf(id, version, enabled) }
+    const state = await syncLetterPdf(id, version, enabled)
+    const made = state === 'ready' ? finishedLetterPdf(id) : null
+    if (made)
+      // The person's folder can be closed to the app. The app's own PDF is there either way.
+      await exportPdf(kysely, id, made.region, made.pdf, letterPdf).catch((error: unknown) =>
+        logger.warn('The cover letter PDF was not put in the person’s folder.', error),
+      )
+    return { state }
   },
 })
 

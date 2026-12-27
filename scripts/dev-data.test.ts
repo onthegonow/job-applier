@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,8 +10,12 @@ import {
   applyMigrations,
   migrations,
   migrationsBefore,
+  freshDatabase,
 } from '../packages/functions/test/lib/fixtures/synthetic.js'
-import { freePort, written } from './dev-data.js'
+import { readOnboarding } from '../packages/functions/src/job-applier/onboarding.js'
+import { jobApplierPaths } from '../packages/functions/src/job-applier/storage.js'
+import { setMachineForTests } from '../packages/functions/src/providers/detect.js'
+import { endOnboarding, freePort, startOnboarding, written } from './dev-data.js'
 
 const script = join(import.meta.dirname, 'dev-data.ts')
 const lock = join(import.meta.dirname, '../packages/functions/src/lib/data-lock.ts')
@@ -67,4 +71,46 @@ void test('live data is refused while a server holds it, then copied and migrate
   mkdirSync(empty)
   assert.match(dev('live', '--data', empty).stderr, /Open the installed Job Applier once/)
   assert.deepEqual(readdirSync(empty), [])
+})
+
+void test('an onboarding test is a new person, never on other data, and leaves nothing', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'job applier onboarding '))
+  const root = process.env.JOB_APPLIER_ROOT
+  t.after(() => {
+    setMachineForTests(null)
+    if (root === undefined) delete process.env.JOB_APPLIER_ROOT
+    else process.env.JOB_APPLIER_ROOT = root
+    rmSync(home, { recursive: true, force: true })
+  })
+  for (const args of [
+    ['live', '--onboarding'],
+    ['live', '--onboarding', '--done'],
+    ['copy', '--done'],
+    ['copy', '--onboarding', '--from', home],
+  ]) {
+    const { status, stderr } = spawnSync(process.execPath, ['--no-env-file', script, ...args], {
+      encoding: 'utf8',
+      env: { ...process.env, HOME: home },
+    })
+    assert.equal(status, 1)
+    assert.match(stderr, /never from live or copied data/)
+  }
+  // A folder that this command did not make, such as the real one, is neither used nor removed.
+  const real = join(home, 'Data')
+  mkdirSync(real)
+  assert.throws(() => startOnboarding(real), /left alone/)
+  await assert.rejects(endOnboarding(real), /left alone/)
+
+  const folder = join(home, 'test')
+  assert.equal(startOnboarding(folder), true)
+  assert.equal(startOnboarding(folder), false, 'a test under way goes on')
+  setMachineForTests({ env: {}, home, exists: () => false })
+  const db = await freshDatabase(join(folder, 'pikku.db'))
+  const { complete, guide, resume, search } = await readOnboarding(db, jobApplierPaths(folder))
+  await db.destroy()
+  assert.deepEqual([complete, resume, search], [false, null, null])
+  assert.ok(guide)
+  assert.equal(await endOnboarding(folder), true)
+  assert.deepEqual([existsSync(folder), existsSync(real)], [false, true])
+  assert.equal(await endOnboarding(folder), false)
 })

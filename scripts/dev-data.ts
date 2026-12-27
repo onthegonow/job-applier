@@ -1,5 +1,6 @@
 // The hot-reloading app on real data: `bun run dev:live` on the installed app's own data,
-// `bun run dev:copy` on a private preview copy. See "Run locally" in the README.
+// `bun run dev:copy` on a private preview copy, and `bun run dev:copy --onboarding` on the empty
+// folder of a new person. See "Run locally" in the README.
 //
 // Vite serves the pages and reloads them itself. A saved backend file restarts the API server,
 // after Pikku has generated again if the edit changed more than the inside of a function.
@@ -8,9 +9,11 @@
 // emails build set each other off, so a pass never ends and a save is never applied. Pikku's
 // in-process reload also keeps the old copy of an edited helper in the functions that import
 // it, and cannot run in a preview copy, where starting a program is refused.
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   readdirSync,
@@ -22,13 +25,18 @@ import {
 } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { migrate, pendingMigrations } from '@pikku/migrator-sql'
 import { SqliteMigrationExecutor, loadSqliteRuntime } from '@pikku/migrator-sql/sqlite'
 import { lockDataFolder } from '../packages/functions/src/lib/data-lock.js'
+import {
+  onboardingAssistant,
+  onboardingFiles,
+  onboardingThread,
+} from '../packages/functions/src/providers/adapters/onboarding-test.js'
 import { previewData } from './preview-data.js'
 
 const checkout = fileURLToPath(new URL('..', import.meta.url))
@@ -90,7 +98,12 @@ async function prepare(data: string, backup: boolean) {
   }
 }
 
-type Settings = { data: string; env: Record<string, string>; live: boolean }
+type Settings = {
+  data: string
+  env: Record<string, string>
+  live: boolean
+  onboarding?: boolean
+}
 
 function liveSettings(folder: string): Settings {
   const data = resolve(folder)
@@ -142,7 +155,91 @@ const contract = (state: string) =>
 export const written = (file: string) =>
   !/(^|\/)(\.|(paraglide|dist|node_modules)(\/|$))|\.gen\.|\.test\.|~$/.test(file)
 
-async function serve({ data, env, live }: Settings) {
+// The onboarding folder is not a preview copy. A preview refuses the plugin and starts no reading,
+// so setup could not be tried in it. Nothing is copied into this folder instead: it has no job,
+// mailbox or sign-in.
+
+/** Only a folder with this file is ever used or removed here. */
+const onboardingMarker = 'job-applier-onboarding-test.json'
+const made = (folder: string) =>
+  !!lstatSync(folder, { throwIfNoEntry: false })?.isDirectory() &&
+  existsSync(join(folder, onboardingMarker))
+
+/** One for each worktree, beside its preview copy. */
+const onboardingFolder = (checkout: string) =>
+  join(homedir(), 'Library/Caches/job-applier-dev', basename(checkout) + '-onboarding')
+
+/** Makes the folder, unless a test is already under way in it. */
+export function startOnboarding(folder: string) {
+  if (made(folder)) return false
+  if (lstatSync(folder, { throwIfNoEntry: false }))
+    throw new Error(`${folder} was not made by this command, so it is left alone.`)
+  process.umask(0o077)
+  const put = (path: string, value: unknown) => {
+    const file = join(folder, path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value, null, 2))
+  }
+  put(onboardingMarker, { madeBy: 'dev:copy --onboarding' })
+  const key = () => randomBytes(32).toString('base64')
+  put('secrets.json', { BETTER_AUTH_SECRET: key(), PIKKU_CONTENT_SIGNING_KEY: key() })
+  // The plugin is written for the data folder that this names.
+  process.env.JOB_APPLIER_ROOT = folder
+  for (const [name, text] of Object.entries(onboardingFiles(folder))) put(name, text)
+  return true
+}
+
+/** What the server is given, so that it sees this folder and can change no assistant's settings. */
+function onboardingEnv(folder: string): Record<string, string> {
+  return {
+    ...(JSON.parse(readFileSync(join(folder, 'secrets.json'), 'utf8')) as Record<string, string>),
+    JOB_APPLIER_ROOT: folder,
+    PIKKU_DATA_DIR: folder,
+    JOB_APPLIER_RUNTIME_DB: join(folder, 'pikku.db'),
+    ...onboardingAssistant(folder),
+  }
+}
+
+/** What a test thread needs. */
+const onboardingNotes = (folder: string, app: string) => ({
+  app,
+  accessFile: join(folder, 'local/assistant-access.json'),
+  startThread: onboardingThread(folder),
+  say: 'Make this chat my main Job Applier thread. Then help me set up Job Applier.',
+  cleanUp: 'bun run dev:copy --onboarding --done',
+})
+
+/** Removes the folder. The test thread's binding is a row in its database, so it goes with it. */
+export async function endOnboarding(folder: string) {
+  if (!lstatSync(folder, { throwIfNoEntry: false })) return false
+  if (!made(folder)) throw new Error(`${folder} was not made by this command, so it is left alone.`)
+  await lockDataFolder(folder).catch(() => {
+    throw new Error(
+      'The onboarding test is still running. Stop it with Ctrl-C, then run this again.',
+    )
+  })
+  rmSync(folder, { recursive: true, force: true })
+  return true
+}
+
+const onboardingFile = join(scratch, 'dev-onboarding.json')
+
+async function onboardingSettings(fresh: boolean): Promise<Settings> {
+  const data = onboardingFolder(resolve(checkout))
+  if (fresh) {
+    // In a process of its own: one process can hold one folder's lock, and this one needs another.
+    const args = ['--no-env-file', fileURLToPath(import.meta.url), 'copy', '--onboarding', '--done']
+    if (spawnSync(process.execPath, args, { stdio: 'inherit' }).status) process.exit(1)
+  }
+  console.log(
+    startOnboarding(data)
+      ? `A new person's empty folder: ${data}`
+      : `Going on in ${data}. Add --fresh to start setup again.`,
+  )
+  return { data, env: onboardingEnv(data), live: false, onboarding: true }
+}
+
+async function serve({ data, env, live, onboarding }: Settings) {
   // Generation must not see the data settings: a preview refuses the programs it starts.
   const clean = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -212,6 +309,7 @@ async function serve({ data, env, live }: Settings) {
     stopping = true
     if (message) console.error(message)
     rmSync(address, { force: true })
+    if (onboarding) rmSync(onboardingFile, { force: true })
     const others = [...children].filter((child) => child !== server?.child)
     for (const child of others) child.kill('SIGTERM')
     if (server) await end(server)
@@ -320,7 +418,12 @@ async function serve({ data, env, live }: Settings) {
       line: (line) => {
         if (!line.includes('Local')) return
         writeFileSync(address, url + '/app\n')
-        console.log(`\nJob Applier on ${live ? 'your live data' : 'a preview copy'}: ${url}/app\n`)
+        const what = live ? 'your live data' : onboarding ? 'an onboarding test' : 'a preview copy'
+        console.log(`\nJob Applier on ${what}: ${url}/app\n`)
+        if (!onboarding) return
+        const notes = JSON.stringify(onboardingNotes(data, url + '/app'), null, 2)
+        writeFileSync(onboardingFile, notes + '\n')
+        console.log(notes + '\n')
       },
     })
     void vite.ended.then(() => stop(1, 'Stopped: the page server ended.'))
@@ -362,14 +465,28 @@ async function main() {
       from: { type: 'string' },
       fresh: { type: 'boolean', default: false },
       backup: { type: 'boolean', default: false },
+      onboarding: { type: 'boolean', default: false },
+      done: { type: 'boolean', default: false },
     },
   })
   const [mode, folder] = positionals
+  if (values.onboarding || values.done) {
+    if (mode !== 'copy' || !values.onboarding || values.data || values.from)
+      throw new Error(
+        'The onboarding test starts from an empty folder of its own, never from live or copied data. Use: bun run dev:copy --onboarding [--fresh | --done]',
+      )
+    if (!values.done) return serve(await onboardingSettings(values.fresh))
+    const removed = await endOnboarding(onboardingFolder(resolve(checkout)))
+    rmSync(onboardingFile, { force: true })
+    return console.log(
+      removed ? 'The onboarding test and its main thread are removed.' : 'Nothing to remove.',
+    )
+  }
   if (mode === 'prepare' && folder) return prepare(folder, values.backup)
   if (mode === 'live') return serve(liveSettings(values.data ?? installed))
   if (mode === 'copy') return serve(await copySettings(values.from, values.fresh))
   throw new Error(
-    'Use: bun run dev:live [--data <folder>] or bun run dev:copy [--fresh] [--from <folder>]',
+    'Use: bun run dev:live [--data <folder>] or bun run dev:copy [--fresh] [--from <folder>] or bun run dev:copy --onboarding [--fresh | --done]',
   )
 }
 if (import.meta.main)

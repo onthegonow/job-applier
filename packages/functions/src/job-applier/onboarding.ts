@@ -10,8 +10,9 @@ import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
 import { homeFolder, installedBrowser } from '../providers/detect.js'
 import { activeAssistant } from '../providers/settings.js'
 import { browserChoice } from '../services/background-browser.js'
+import { slotInUse } from './drafts.js'
 import { linkedInSearches } from './job-search.js'
-import { onboardingGuide } from './onboarding-guide.js'
+import { onboardingGuide, resumeTreeGuide } from './onboarding-guide.js'
 import {
   JobSearch,
   type MainResumeLink,
@@ -54,32 +55,63 @@ export async function readJobSearch(db: Db): Promise<JobSearch | null> {
   })
 }
 
+/**
+ * Whether the person ranked what matters most in a job, or null while this version cannot save it.
+ * MERGE feat/search-weights: replace the body with `readSearchPrioritiesState(db)`.
+ */
+const searchPriorities = async (_db: Db): Promise<{ saved: boolean } | null> => null
+
+/** Whether the person has a main résumé that did not come from a file saved here. */
+const hasMainResume = async (db: Db, { root }: JobApplierPaths) =>
+  slotInUse(root, 'us') ||
+  slotInUse(root, 'eu') ||
+  !!(await db
+    .selectFrom('jobApplierResumes')
+    .select('id')
+    .where('label', '=', 'main')
+    .where((eb) => eb.or([eb('folder', 'is not', null), eb('fileKey', 'is not', null)]))
+    .executeTakeFirst())
+
 export async function readOnboarding(
   db: Db,
   paths = jobApplierPaths(),
   workflowService?: SingletonServices['workflowService'],
 ): Promise<z.infer<typeof Onboarding>> {
-  const [resume, saved, search, finished, reading, preferences, suggested, choice] =
-    await Promise.all([
-      db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
-      db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
-      readJobSearch(db),
-      db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
-      mainResumeReading({ kysely: db, workflowService }),
-      resumePreferences(db),
-      searchSuggestion({ kysely: db, workflowService }),
-      browserChoice(db),
-    ])
+  const [
+    resume,
+    inTree,
+    saved,
+    search,
+    finished,
+    reading,
+    preferences,
+    suggested,
+    choice,
+    priorities,
+  ] = await Promise.all([
+    db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
+    hasMainResume(db, paths),
+    db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
+    readJobSearch(db),
+    db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
+    mainResumeReading({ kysely: db, workflowService }),
+    resumePreferences(db),
+    searchSuggestion({ kysely: db, workflowService }),
+    browserChoice(db),
+    searchPriorities(db),
+  ])
   const browser = { ...choice, browser: installedBrowser()?.name ?? null }
   const signedIn = choice.use === 'person' || choice.linkedin === 'signed_in'
   const assistant = activeAssistant()?.name ?? null
+  // Every step needs a résumé, also in a copy that already tracked jobs before there was a setup.
+  const complete = !!finished && (!!resume || inTree)
   const state = {
     assistant,
-    next: finished
+    next: complete
       ? ('done' as const)
       : !assistant
         ? ('assistant' as const)
-        : !resume
+        : !resume && !inTree
           ? ('resume' as const)
           : !search
             ? ('search' as const)
@@ -99,12 +131,15 @@ export async function readOnboarding(
           }
         : null,
     suggested,
+    priorities: priorities && { saved: priorities.saved },
     browser,
   }
-  return { ...state, complete: !!finished, guide: onboardingGuide(state) }
+  return { ...state, complete, guide: onboardingGuide(state), resumes: resumeTreeGuide }
 }
 
 const resumeName = /r[eé]sum[eé]|(?<!\p{L})cv(?!\p{L})|curriculum/iu
+// The app's own name for a résumé it made, such as Jane-Doe-US.pdf.
+const exportName = /^\p{L}+(?:[-_ ]\p{L}+)+[-_ ](?:US|EU)\.pdf$/u
 
 /** The folders where a person usually keeps a résumé. */
 export const usualFolders = () =>
@@ -118,7 +153,10 @@ export async function findResumes(
   const { files, unreadable } = await personalFiles(
     folders,
     // macOS can store é as two characters.
-    (name) => /\.(?:pdf|docx|md)$/i.test(name) && resumeName.test(name.normalize('NFC')),
+    (file) => {
+      const name = file.normalize('NFC')
+      return /\.(?:pdf|docx|md)$/i.test(name) && (resumeName.test(name) || exportName.test(name))
+    },
     paths.root,
   )
   return {
@@ -131,6 +169,9 @@ export async function findResumes(
         modifiedAt: new Date(modifiedMs).toISOString(),
       })),
     unreadable,
+    note: unreadable.length
+      ? `macOS has not given Job Applier access to ${unreadable.map((path) => basename(path)).join(' and ')}, so files there are not listed.`
+      : null,
   }
 }
 
@@ -274,7 +315,8 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
 export async function finishOnboarding(db: Db) {
   const { resume, search, complete } = await readOnboarding(db)
   if (complete) return
-  if (!resume) throw new ConflictError('Save the main résumé first.')
+  if (!resume && !(await hasMainResume(db, jobApplierPaths())))
+    throw new ConflictError('Save the main résumé first.')
   if (!search) throw new ConflictError('Save the job search first.')
   await db
     .insertInto('jobApplierOnboarding')
