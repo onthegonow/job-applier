@@ -9,6 +9,12 @@ import {
   requestTranscriptUpload,
 } from '../functions/interviews/interview.function.js'
 import { startInterviewReading } from '../functions/interviews/reading.function.js'
+import {
+  decideInterviewReply,
+  getInterviewReplies,
+  saveInterviewReplyDraft,
+  settleInterviewReplySend,
+} from '../functions/interviews/schedule.function.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
 wireHTTP({
@@ -65,5 +71,33 @@ wireHTTP({
   route: '/interviews/delete',
   auth: false,
   func: deleteInterview,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/interviews/replies',
+  auth: false,
+  func: getInterviewReplies,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/interviews/reply-draft',
+  auth: false,
+  func: saveInterviewReplyDraft,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/interviews/reply-decision',
+  auth: false,
+  func: decideInterviewReply,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/interviews/reply-outcome',
+  auth: false,
+  func: settleInterviewReplySend,
   middleware: [localOperator],
 })

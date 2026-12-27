@@ -23,6 +23,9 @@ import { withConnectors } from './codex-connectors.js'
 
 const { id } = chatGptApp
 
+// Reading a calendar and sending mail are not here, so such a task ends as unavailable before
+// anything is asked. The app has never seen those connector tools, and a send is not built on a
+// guess of their names.
 const supported: readonly z.infer<typeof Capability>[] = ['text', 'browser.read', 'browser.act']
 
 const instructions =

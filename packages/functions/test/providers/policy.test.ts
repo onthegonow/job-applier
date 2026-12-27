@@ -51,9 +51,14 @@ for (const [capability, code, effects, attempt, repaired, expected, resumeAt] of
   })
 }
 
-const outside = ['browser.act', 'connector.calendar.write', 'connector.sheets.write'] as const
+const outside = [
+  'browser.act',
+  'connector.gmail.send',
+  'connector.calendar.write',
+  'connector.sheets.write',
+] as const
 
-void test('only browser actions and connector writes change things outside', () => {
+void test('only browser actions, a mail send and connector writes change things outside', () => {
   assert.deepEqual(Capability.options.filter(changesOutside).sort(), [...outside].sort())
 })
 

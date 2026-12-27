@@ -83,6 +83,7 @@ const pageNames = {
   '/app': m.nav__tracker,
   '/app/forms': m.nav__forms,
   '/app/outreach': m.nav__outreach,
+  '/app/interviews': m.nav__interviews,
   '/app/resume': m.nav__home,
   '/app/letters': m.nav__letters,
   '/app/workflows': m.nav__runs,

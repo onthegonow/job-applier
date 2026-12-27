@@ -10,6 +10,7 @@ import {
   type Workload,
 } from '../../src/job-applier/action-items.js'
 import { HELD } from '../../src/job-applier/pause.js'
+import { interviewReplyApproval } from '../../src/interviews/interview-reply.schemas.js'
 import { appDatabase, lead } from '../lib/fixtures/synthetic.js'
 
 type Job = Sources['jobs'][number]
@@ -118,7 +119,16 @@ const everything = (): Sources => ({
     },
   ],
   mail: [{ messageId: 'm1', movesForward: 'yes' }],
-  gates: [{ runId: 'run-1', step: '__workflow_approval:PRIVATE reason', jobId: '2' }],
+  gates: [
+    { runId: 'run-1', step: '__workflow_approval:PRIVATE reason', jobId: '2' },
+    { runId: 'run-2', step: '__workflow_approval:' + interviewReplyApproval, jobId: '2' },
+  ],
+  replies: [
+    { id: 'reply-1', jobId: '2', runId: 'run-2', state: 'review' },
+    // Its run is not at the gate: Pause holds it, or it is still on its way there.
+    { id: 'reply-2', jobId: '2', runId: 'run-3', state: 'review' },
+    { id: 'reply-3', jobId: '3', runId: 'run-4', state: 'uncertain' },
+  ],
   setup: { next: 'fix', about: 'claude', assistants: [assistant] },
   inbox: { mailbox: 'test@example.org', failed: true },
 })
@@ -136,6 +146,8 @@ void test('each source opens an item with a stable key and a link to the item it
       'browserTools',
       'downloadBlocked',
       'fillInterrupted',
+      'interviewReply',
+      'interviewReplyUncertain',
       'letterPdf',
       'mail',
       'mailCheck',
@@ -164,6 +176,20 @@ void test('each source opens an item with a stable key and a link to the item it
   // A prepared packet waits at Pikku's approval gate, and opens on its own run.
   assert.deepEqual(link('approval'), ['/app/workflows', '2', 'run:run-1', null])
   assert.equal(items.get('approval')!.blocks, 'job')
+  // A prepared interview reply has its own item, on the page that shows the draft, and only
+  // while its run waits at the gate. A send nobody could confirm waits for the person's word.
+  assert.deepEqual(link('interviewReply'), ['/app/interviews', '2', 'reply:reply-1', null])
+  assert.deepEqual(link('interviewReplyUncertain'), ['/app/interviews', '3', 'reply:reply-3', null])
+  assert.deepEqual(
+    ['interviewReply', 'interviewReplyUncertain'].map((kind) => {
+      const { urgency, unknown } = items.get(kind as never)!
+      return [urgency, unknown]
+    }),
+    [
+      ['high', false],
+      ['high', true],
+    ],
+  )
   // A finished page waits for the person to click Next. A submitted job (4) no longer does.
   assert.deepEqual(link('nextPage'), ['/app/forms', '5', null, null])
   assert.equal(items.get('answers')!.count, 1)
@@ -180,7 +206,7 @@ void test('each source opens an item with a stable key and a link to the item it
   const settled = everything()
   settled.jobs = [job('1'), job('4', { applied: '2026-12-01' })]
   settled.boards = { '4': { leads: [{ ...person, state: 'sent' }] } }
-  settled.mail = settled.gates = settled.fields = []
+  settled.mail = settled.gates = settled.fields = settled.replies = []
   settled.inbox = { mailbox: 'test@example.org', failed: false }
   settled.setup = {
     next: 'fix',

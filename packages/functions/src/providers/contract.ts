@@ -4,6 +4,8 @@ import type { BoundSteps } from './task-steps.js'
 export const Capability = z.enum([
   'text',
   'connector.gmail.read',
+  /** Sends one message the person approved, as the task gives it. Never anything else. */
+  'connector.gmail.send',
   'connector.calendar.read',
   'connector.calendar.write',
   'connector.sheets.write',
@@ -138,6 +140,7 @@ export interface Provider {
 
 export const changesOutside = (capability: z.infer<typeof Capability>): boolean =>
   capability === 'browser.act' ||
+  capability === 'connector.gmail.send' ||
   capability === 'connector.calendar.write' ||
   capability === 'connector.sheets.write'
 

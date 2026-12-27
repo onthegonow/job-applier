@@ -3,6 +3,8 @@ import type { SingletonServices } from '#pikku/function'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
 import type { QuestionTableRow } from '../functions/forms/forms.schemas.js'
 import type { SetupView } from '../functions/providers/provider.schemas.js'
+import { repliesForPerson } from '../interviews/interview-reply.js'
+import { interviewReplyApproval } from '../interviews/interview-reply.schemas.js'
 import { readSetup } from '../providers/setup.js'
 import type { ActionItem, ActionList, FeedPart, WorkItem } from './action-items.schemas.js'
 import { requestStatus, stoppedRequests, trackerActivity } from './activity.js'
@@ -45,6 +47,8 @@ export type Sources = {
   }[]
   mail: { messageId: string; movesForward: string }[]
   gates: { runId: string; step: string; jobId: string | null }[]
+  /** Prepared interview replies: one that waits for a yes or no, or a send nobody could confirm. */
+  replies: { id: string; jobId: string; runId: string | null; state: 'review' | 'uncertain' }[]
   setup: Pick<z.infer<typeof SetupView>, 'next' | 'about' | 'assistants'> | null
   inbox: { mailbox: string; failed: boolean } | null
 }
@@ -128,7 +132,10 @@ export function listItems(s: Sources): Draft[] {
   const out: Draft[] = []
   const jobs = new Map(s.jobs.filter((job) => !job.hiddenFromTracker).map((job) => [job.id, job]))
 
-  for (const { runId, step, jobId } of s.gates)
+  // A reply's gate has its own item, on the page that shows the draft.
+  const replyGate = gate + interviewReplyApproval
+  for (const { runId, step, jobId } of s.gates) {
+    if (step === replyGate) continue
     out.push(
       item('approval', jobId && jobs.has(jobId) ? jobId : null, runId, step, {
         blocks: 'job',
@@ -136,6 +143,21 @@ export function listItems(s: Sources): Draft[] {
         focus: 'run:' + runId,
       }),
     )
+  }
+
+  for (const reply of s.replies) {
+    const to = {
+      urgency: 'high',
+      route: '/app/interviews',
+      focus: 'reply:' + reply.id,
+    } as const
+    const jobId = jobs.has(reply.jobId) ? reply.jobId : null
+    if (reply.state === 'uncertain')
+      out.push(item('interviewReplyUncertain', jobId, reply.id, '', { ...to, unknown: true }))
+    // Only while Pikku's run waits at the gate: a run that Pause holds is not waiting for an answer.
+    else if (s.gates.some((g) => g.runId === reply.runId && g.step === replyGate))
+      out.push(item('interviewReply', jobId, reply.id, '', { ...to, blocks: 'job' }))
+  }
 
   for (const run of s.blocked) {
     const job = jobs.get(run.jobId)
@@ -479,6 +501,7 @@ async function sources(services: Services): Promise<Sources> {
           .execute()
       : [],
     gates: await openGates(runs),
+    replies: await repliesForPerson(db, services.workflowService),
     setup: await readSetup(services),
     inbox: mailbox ? { mailbox, failed: !!inbox?.lastError } : null,
   }

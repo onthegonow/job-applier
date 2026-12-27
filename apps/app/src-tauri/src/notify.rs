@@ -47,6 +47,8 @@ enum Reason {
     Unknown,
     Submit,
     Reply,
+    /// An interview was requested and the prepared reply waits for a yes or no.
+    Interview,
     /// The assistant cannot work while work waits for it.
     Assistant,
     Review,
@@ -58,9 +60,10 @@ fn reason(item: &Item, work_waits: bool) -> Option<Reason> {
         return Some(Reason::Unknown);
     }
     match item.kind.as_str() {
-        "sendUncertain" | "fillInterrupted" => Some(Reason::Unknown),
+        "sendUncertain" | "fillInterrupted" | "interviewReplyUncertain" => Some(Reason::Unknown),
         "submit" => Some(Reason::Submit),
         "outreachReply" => Some(Reason::Reply),
+        "interviewReply" => Some(Reason::Interview),
         // The prepared résumé and letter wait at this gate. The list has no item for each alone.
         "approval" => Some(Reason::Review),
         "answers" | "nextPage" => Some(Reason::Form),
@@ -81,6 +84,7 @@ fn sentence(reason: Reason) -> &'static str {
         Reason::Unknown => "Something may or may not have gone out. Check what happened.",
         Reason::Submit => "An application form is complete. Review and submit.",
         Reason::Reply => "A contact replied on LinkedIn.",
+        Reason::Interview => "An interview was requested. Review the reply.",
         Reason::Assistant => "The assistant cannot work, and work is waiting for it.",
         Reason::Review => "A prepared application waits for your review.",
         Reason::Form => "An application form needs your attention.",
@@ -283,6 +287,8 @@ mod tests {
             ("fillInterrupted", Reason::Unknown),
             ("submit", Reason::Submit),
             ("outreachReply", Reason::Reply),
+            ("interviewReply", Reason::Interview),
+            ("interviewReplyUncertain", Reason::Unknown),
             ("approval", Reason::Review),
             ("answers", Reason::Form),
             ("nextPage", Reason::Form),

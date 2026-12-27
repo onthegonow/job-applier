@@ -111,6 +111,10 @@ export const callOperatorTool = pikkuSessionlessFunc({
       listLocalSubmissionForms: () => rpc.invoke('listLocalSubmissionForms', data),
       getLocalSubmissionForm: () => rpc.invoke('getLocalSubmissionForm', data),
       editLocalSubmissionAnswer: () => rpc.invoke('editLocalSubmissionAnswer', data),
+      getInterviewReplies: () => rpc.invoke('getInterviewReplies', data),
+      saveInterviewReplyDraft: () => rpc.invoke('saveInterviewReplyDraft', data),
+      decideInterviewReply: () => rpc.invoke('decideInterviewReply', data),
+      settleInterviewReplySend: () => rpc.invoke('settleInterviewReplySend', data),
     }
     if (!Object.hasOwn(tools, name) || !Object.hasOwn(getMCPToolsMeta(), name))
       throw new NotFoundError('No such tool.')

@@ -57,10 +57,15 @@ export const saveInboxEvents = pikkuSessionlessFunc({
   description: 'Check the decisions, then save mail, statuses and the checkpoint together.',
   input: MailAnswered,
   output: MailCheckResult,
-  func: async ({ kysely }, { mailbox, task }) =>
-    task.asked
-      ? saveDecisions(kysely, sameMailboxAs(mailbox, settings().mailbox), task)
-      : { added: 0 },
+  func: async ({ kysely, logger }, { mailbox, task }, { rpc }) => {
+    if (!task.asked) return { added: 0 }
+    const saved = await saveDecisions(kysely, sameMailboxAs(mailbox, settings().mailbox), task)
+    // The mail is saved by now. A reply that cannot start here is started by the next poll.
+    await rpc
+      .invoke('startInterviewReplies', {})
+      .catch((error) => logger.warn('An interview reply did not start.', error))
+    return saved
+  },
 })
 export const recordFailedMailCheck = pikkuSessionlessFunc({
   description: 'Show why a mail check stopped and delete the text of its tasks.',
@@ -73,9 +78,13 @@ export const recordFailedMailCheck = pikkuSessionlessFunc({
 })
 export const pollInbox = pikkuVoidFunc({
   description: 'Start a mail check when one is due, or finish one that ran out of turns.',
-  func: async ({ kysely, workflowService }, _, { rpc }) => {
+  func: async ({ kysely, workflowService, logger }, _, { rpc }) => {
     const { mailbox, enabled, scanIntervalHours: hours } = settings()
     if (!mailbox || automationRefusal()) return
+    // Also for mail the person filed by hand, and for a reply saved just before the app stopped.
+    await rpc
+      .invoke('startInterviewReplies', {})
+      .catch((error) => logger.warn('An interview reply did not start.', error))
     const due = checkDue(await checkpoint(kysely, mailbox), { enabled, hours }, Date.now())
     if (!due) return
     const { runId, start } = await nextRun({ kysely, workflowService }, mailCheck(mailbox))

@@ -5,6 +5,10 @@ type Kind = z.infer<typeof Capability>
 const kinds: Record<string, readonly Kind[]> = {
   'job-applier:worker': ['text'],
   'job-applier:mail-reader': ['connector.gmail.read'],
+  // Reads the calendar and one thread of mail, and changes neither.
+  'job-applier:scheduler': ['connector.calendar.read'],
+  // Sends one approved reply. It is a worker of its own, so no reader can ever send.
+  'job-applier:mail-sender': ['connector.gmail.send'],
   'job-applier:browser-worker': ['browser.read', 'browser.act'],
 }
 /** Everything that some worker can do. */

@@ -34,6 +34,7 @@ import {
 } from '@project/blocks/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@project/blocks/ui/tabs'
 import { Textarea } from '@project/blocks/ui/textarea'
+import { InterviewReplies } from '@/components/InterviewReplies'
 import { InterviewTable } from '@/components/InterviewTable'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
@@ -100,6 +101,7 @@ export function Interviews() {
           }}
         />
       </div>
+      <InterviewReplies />
       {repeated && (
         <p role="status" className="text-sm">
           {m.interview__duplicate()}

@@ -9,6 +9,29 @@ export type Item = InterviewDetail['items'][number]
 export type Quote = Item['quotes'][number]
 export type PartState = Item['parts'][number]['state']
 
+const replies = () => desktop.post('/interviews/replies', {})
+export type InterviewReply = Awaited<ReturnType<typeof replies>>['replies'][number]
+const replyKey = ['interview-replies']
+/** Prepared replies to interview requests. It comes round while one is being prepared or sent. */
+export const useInterviewReplies = () =>
+  useQuery({
+    queryKey: replyKey,
+    queryFn: replies,
+    refetchInterval: ({ state }) =>
+      state.data?.replies.some((each) => each.state === 'proposing' || each.state === 'sending')
+        ? 4000
+        : 30000,
+  })
+/** After the person's answer: the replies, and the Needs-you list that counts them. */
+export function useRefreshReplies() {
+  const client = useQueryClient()
+  return () =>
+    Promise.all([
+      client.invalidateQueries({ queryKey: replyKey }),
+      client.invalidateQueries({ queryKey: ['actions'] }),
+    ])
+}
+
 const key = ['interviews']
 export const useInterviews = () => useQuery({ queryKey: key, queryFn: list })
 export const useInterview = (id: string) =>
