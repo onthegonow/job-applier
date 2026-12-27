@@ -92,10 +92,14 @@ void test('a job that the catalog file lacks is answered as missing, not as a fa
   for (const [path, init] of [
     ['/editor/getJobArchive', { method: 'POST', body: '{"id":"43"}' }],
     ['/job-applier/requirements/43', {}],
+    [
+      '/assistant/tools/call',
+      { method: 'POST', body: '{"name":"readResumePlan","input":{"id":"43","region":"US"}}' },
+    ],
   ] as const) {
     const answer = await fetch(access.url + path, { ...init, headers })
     assert.equal(answer.status, 410, path)
-    assert.match(((await answer.json()) as { message: string }).message, /details are missing/)
+    assert.match(((await answer.json()) as { message: string }).message, /posting was not found/)
   }
 })
 

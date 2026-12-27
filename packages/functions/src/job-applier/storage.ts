@@ -3,6 +3,7 @@ import { previewMode, refuseInPreview } from '../lib/preview.js'
 import { focusScript } from './focus-application.js'
 import { macPdfScript } from './mac-pdf-script.js'
 import { chatGptApp } from '../providers/adapters/apps.js'
+import { MissingPostingError } from './missing-posting.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
 import { execFile, spawn } from 'node:child_process'
@@ -176,13 +177,13 @@ export function loadCatalog(paths = jobApplierPaths()): Record<string, JobRecord
 export function loadJob(id: string, paths = jobApplierPaths()): JobRecord {
   validateJobId(id)
   const job = loadCatalog(paths)[id]
-  if (!job) throw new Error('Job is absent from the local Opportunity Scout catalog.')
+  if (!job) throw new MissingPostingError()
   return job
 }
 
 export function latestVersion(job: JobRecord): JobRecord['versions'][number] {
   const version = job.versions.at(-1)
-  if (!version) throw new Error('Job archive missing.')
+  if (!version) throw new MissingPostingError()
   return version
 }
 
