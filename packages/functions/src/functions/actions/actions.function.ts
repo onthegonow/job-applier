@@ -10,6 +10,7 @@ import { saveMailSettings, settings } from '../../job-applier/inbox.js'
 import { refuseInPreview } from '../../lib/preview.js'
 
 export const readActionItems = pikkuSessionlessFunc({
+  mcp: true,
   description:
     'List what waits for the person, most urgent first, with the work that is running and what finished in the last day. Records when each waiting item was first seen and when it left.',
   auth: false,

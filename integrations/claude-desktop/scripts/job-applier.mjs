@@ -27,12 +27,20 @@ export function chosenThread() {
 }
 
 /** Throws when the server cannot be reached or refuses. No error holds the token or a body. */
-export async function call(path, body, timeoutMs = 30_000) {
+export const call = (path, body, timeoutMs) => post('tasks/' + path, body, timeoutMs)
+
+/**
+ * The app's own tools for the main thread: `list`, or `call` with a name and an input. A refusal
+ * comes back in the app's words, which are for the main thread to read.
+ */
+export const appTool = (path, body) => post('tools/' + path, body, 30_000, true)
+
+async function post(path, body, timeoutMs = 30_000, explain = false) {
   // Read every time: the address changes when the app restarts on another port.
   const { url, token } = JSON.parse(readFileSync(localFile('assistant-access.json'), 'utf8'))
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/api)?$/.test(url))
     throw new Error('Expected a local address')
-  const response = await fetch(`${url}/assistant/tasks/${path}`, {
+  const response = await fetch(`${url}/assistant/${path}`, {
     method: 'POST',
     headers: {
       Origin: new URL(url).origin,
@@ -43,6 +51,10 @@ export async function call(path, body, timeoutMs = 30_000) {
     redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   })
-  if (!response.ok) throw new Error(`Refused with ${response.status}`, { cause: 'refused' })
+  if (!response.ok) {
+    const said = explain ? (await response.json().catch(() => null))?.message : undefined
+    if (typeof said === 'string') throw new Error(said, { cause: 'tool' })
+    throw new Error(`Refused with ${response.status}`, { cause: 'refused' })
+  }
   return response.json()
 }

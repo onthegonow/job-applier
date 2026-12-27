@@ -17,6 +17,36 @@ type Binding = {
   offered?: number
   acknowledged?: number
 }
+/** One request to the app on this Mac. */
+function post(base: string, path: string, body: unknown, request = fetch) {
+  if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/api)?$/.test(base))
+    throw Error('Expected local API')
+  return request(base + path, {
+    method: 'POST',
+    headers: { Origin: new URL(base).origin, 'Content-Type': 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(10000),
+    body: JSON.stringify(body),
+  })
+}
+/**
+ * The main agent's tools, the same for either assistant: `tools` lists them, and
+ * `tool NAME '{"json":"input"}'` calls one and gives `result` or `error`. The app runs the function behind the page's button.
+ */
+export async function operate(
+  [action, name, input = '{}']: string[],
+  api = leadHost().api,
+  request = fetch,
+) {
+  const res =
+    action === 'tools'
+      ? await post(api, '/assistant/tools/list', {}, request)
+      : await post(api, '/assistant/tools/call', { name, input: JSON.parse(input) }, request)
+  const answer = (await res.json().catch(() => null)) as { message?: string } | null
+  // A refusal in the app's own words, such as a version that is no longer the latest.
+  if (!res.ok) return { error: answer?.message ?? 'Job Applier refused the request: ' + res.status }
+  return answer
+}
 const question =
   'Which agent thread should be designated as the Job Applier Lead? See INBOX-WORKFLOW.md for setup.'
 export async function lead(
@@ -60,16 +90,7 @@ export async function lead(
     const ack = action === 'ack' ? Number(value) : undefined
     if (action !== 'poll' && (action !== 'ack' || !ack || ack !== current.offered))
       throw Error('Only acknowledge the last delivered batch')
-    const base = leadHost().api
-    if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/api)?$/.test(base))
-      throw Error('Expected local API')
-    const res = await request(base + '/editor/events', {
-      method: 'POST',
-      headers: { Origin: new URL(base).origin, 'Content-Type': 'application/json' },
-      redirect: 'error',
-      signal: AbortSignal.timeout(10000),
-      body: JSON.stringify({ session: current.cursor, ack }),
-    })
+    const res = await post(leadHost().api, '/editor/events', { session: current.cursor, ack }, request)
     if (!res.ok) throw Error('Local feed unavailable: ' + res.status)
     const result = (await res.json()) as { events: { sequence: number }[] }
     if (!Array.isArray(result.events)) throw Error('Invalid event feed')
@@ -100,6 +121,9 @@ export async function setup(args: string[], { api, environment } = leadHost()) {
 async function main() {
   const { args } = leadHost()
   const [action, ...rest] = args
-  console.log(JSON.stringify(await (action === 'setup' ? setup(rest) : lead(args))))
+  const operating = action === 'tools' || action === 'tool'
+  console.log(
+    JSON.stringify(await (action === 'setup' ? setup(rest) : operating ? operate(args) : lead(args))),
+  )
 }
 if (import.meta.main) void main()

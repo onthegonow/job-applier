@@ -1,8 +1,9 @@
-// The plugin's MCP server: five tools that pass one request each to Job Applier.
+// The plugin's MCP server: tools that pass one request each to Job Applier. Five carry tasks to
+// workers. Two give the main thread the app's own tools, which the app lists and describes.
 import { randomUUID } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
 import { createInterface } from 'node:readline'
-import { call, guardFile } from './job-applier.mjs'
+import { appTool, call, guardFile } from './job-applier.mjs'
 
 const sessionId = randomUUID()
 const text = (description) => ({ type: 'string', description })
@@ -59,6 +60,21 @@ const tools = [
       description: 'Why. After "interrupted" another worker tries the task.',
     },
   }),
+  tool(
+    'list_app_tools',
+    'For the main thread only. Lists the tools Job Applier offers for running the app, each with its description and input schema.',
+    {},
+  ),
+  tool(
+    'call_app_tool',
+    'For the main thread only. Calls one tool from list_app_tools. It does what the button in the app does, with the same checks.',
+    { name: text('The name of the tool, as list_app_tools gives it.') },
+    {
+      optional: {
+        input: { type: 'object', description: 'The input of that tool.', additionalProperties: true },
+      },
+    },
+  ),
 ]
 
 // A finished answer should survive a restart of Job Applier, so an unreachable server gets
@@ -116,6 +132,9 @@ const run = {
   },
   submit_result: (input) => patiently('submit', input),
   release_task: (input) => patiently('release', input),
+  // Asked once: a tool may start something, and the app says so itself if it did not.
+  list_app_tools: () => appTool('list', {}),
+  call_app_tool: async ({ name, input }) => (await appTool('call', { name, input })).result ?? null,
 }
 
 async function callTool({ name, arguments: input = {} }) {
@@ -131,6 +150,7 @@ async function callTool({ name, arguments: input = {} }) {
       return reply('The answer was lost. Stop, and do nothing more on the page.', true)
     if (error.message === 'no part')
       return reply('That part is not available. Read parts in order while the claim lasts.', true)
+    if (error.cause === 'tool') return reply(error.message, true)
     if (error.cause === 'refused') return reply('Job Applier refused the request.', true)
     return reply('Job Applier is not running or not set up on this Mac.', true)
   }
@@ -141,7 +161,7 @@ async function answer({ method, params }) {
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'job-applier', version: '0.2.0' },
+      serverInfo: { name: 'job-applier', version: '0.3.0' },
     }
   if (method === 'ping') return {}
   if (method === 'tools/list') return { tools }

@@ -3,6 +3,7 @@ import { pauseState, setPersonPause } from '../../job-applier/pause.js'
 import { NoInput, PauseOutput, SetPauseInput } from './app.schemas.js'
 
 export const getPause = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Say whether the person or an update has paused all work.',
   auth: false,
   readonly: true,
@@ -12,6 +13,7 @@ export const getPause = pikkuSessionlessFunc({
 })
 
 export const setPause = pikkuSessionlessFunc({
+  mcp: true,
   description:
     'Pause or resume schedules and workflow steps. A step that has started always finishes.',
   auth: false,

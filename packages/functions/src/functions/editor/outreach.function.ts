@@ -52,6 +52,7 @@ function stepOf(step?: TaskStep): TaskStep {
 const replyCheck = { workflow, key: 'outreach-replies', again: 'when-finished' } as const
 
 export const manageOutreach = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Read leads, save a revision or enqueue explicit outreach approvals.',
   auth: false,
   input: OutreachInput,

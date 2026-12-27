@@ -1,0 +1,241 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { operate } from '../../../../scripts/lead.js'
+import { jobApplierPaths, writeJson } from '../../src/job-applier/storage.js'
+import { saveMail } from '../../src/mail/mail-store.js'
+import { MailItem } from '../../src/mail/mail.schemas.js'
+import { assistantServer, mcpClient } from '../providers/assistant-server.test.js'
+
+const generated = (file: string) =>
+  JSON.parse(readFileSync(fileURLToPath(new URL('../../.pikku/' + file, import.meta.url)), 'utf8'))
+
+/** The page route of each tool. `readOpportunity` has none: it joins two of the others. */
+const tools: Record<string, string | null> = {
+  readActionItems: '/editor/actions',
+  readOpportunity: null,
+  readJobTracker: '/editor/tracker',
+  changeJobTracker: '/editor/tracker/change',
+  setTrackerArchive: '/editor/tracker/archive',
+  getPause: '/editor/pause',
+  setPause: '/editor/pause/set',
+  readAgentUpdates: '/editor/events',
+  listMailToSettle: '/mail/review',
+  settleMail: '/mail/settle',
+  manageOutreach: '/editor/outreach',
+  readResumePlan: '/editor/generation/resume',
+  readLetterOutline: '/editor/outline/read',
+  startDocumentGeneration: '/editor/generation/start',
+  getDocumentGeneration: '/editor/generation/status',
+  startApplicationReview: '/job-applier/runs/application',
+  getJobApplierRun: '/job-applier/runs/:runId',
+  decideApplicationReview: '/job-applier/runs/:runId/review',
+  listLocalSubmissionForms: '/forms/jobs/:jobId',
+  getLocalSubmissionForm: '/forms/jobs/:jobId/:formId',
+  editLocalSubmissionAnswer: '/forms/answers',
+}
+
+/** Why the main agent has no tool for a function a page calls: by wiring file, or by name. */
+const withoutTool: Record<string, string> = {
+  'assistant.http.ts': 'Workers and the waiter carry tasks. The main thread only hands them out.',
+  'operator.http.ts': 'These two routes are how the tools are listed and called.',
+  'provider.http.ts': 'Choosing and setting up the assistant is the person’s, in Settings.',
+  'setup.http.ts': 'A new install is set up in the window.',
+  'preview.http.ts': 'Only the window shows that it is a preview copy.',
+  'notify.http.ts': 'The menu bar and Mac notifications read these.',
+  'learning.http.ts': 'Learned rules are the person’s to switch on, keep or forget.',
+  'assessment.http.ts': 'Document review belongs to the editor and its own worker.',
+  'editor.http.ts': 'Documents are edited in the editor, which this version leaves alone.',
+  'requirements.http.ts': 'Requirement order is set beside the document it ranks.',
+  'letter-pdf.http.ts': 'The window repairs missing files when it opens.',
+  'workflow-packet.http.ts': 'A prepared file is shown to the person, not returned as data.',
+  'interview.http.ts': 'Interviews are being rebuilt in the interview reply work. Add them after.',
+  'scout.http.ts': 'Discovery starts from a capture the person makes in their own browser.',
+  'sheet-sync.http.ts': 'Google Sheets sync is unsupported.',
+  'codex.http.ts': 'The tracker row and the overview carry each browser request’s state.',
+  'company.http.ts': 'Read on its own page. Nothing waits on it.',
+  changeLetterOutline: 'Documents are edited in the editor, which this version leaves alone.',
+  startDiscovery: 'Discovery starts from a capture the person makes in their own browser.',
+  getJobBoards: 'Discovery starts from a capture the person makes in their own browser.',
+  mailSettings: 'Which mailbox is read is the person’s setting.',
+  outreachLimits: 'The daily send limit is a safeguard the person sets.',
+  getAppUpdates: 'Updates are installed from the window.',
+  reportFoundUpdate: 'Updates are installed from the window.',
+  prepareForUpdate: 'Updates are installed from the window.',
+  finishUpdate: 'Updates are installed from the window.',
+  draftBugReport: 'A bug report is the person’s to read and send.',
+  markBugReported: 'A bug report is the person’s to read and send.',
+  getBrowserRequest: 'The browser worker reads its own request.',
+  captureLocalSubmissionForm: 'The browser worker saves what it read.',
+  focusApplication: 'Brings a browser tab to the front for a person to look at.',
+  readSubmittedApplication: 'Read on its own page. Nothing waits on it.',
+  listLocalSubmissionAnswerHistory: 'The answer catalogue is edited on its own page.',
+  listLocalApprovedAnswerEvidence: 'The answer catalogue is edited on its own page.',
+  listLocalSubmissionQuestions: 'The answer catalogue is edited on its own page.',
+  editLocalSubmissionQuestion: 'The answer catalogue is edited on its own page.',
+}
+
+void test('every function a page calls has a tool or a written reason', () => {
+  const offered = (generated('mcp/mcp.gen.json').tools as { name: string }[]).map((t) => t.name)
+  assert.deepEqual(offered.sort(), Object.keys(tools).sort())
+  type Route = { pikkuFuncId: string; route: string; sourceFile: string }
+  const routes = Object.values(
+    generated('http/pikku-http-wirings-meta.gen.json') as Record<string, Record<string, Route>>,
+  )
+    .flatMap((byRoute) => Object.values(byRoute))
+    .filter((route) => route.sourceFile.includes('/src/wirings/'))
+  const unexplained = routes
+    .filter(({ pikkuFuncId: name, sourceFile }) => {
+      const reason = withoutTool[name] ?? withoutTool[sourceFile.split('/').at(-1) ?? '']
+      // Exactly one of the two: a tool with a reason is as wrong as neither.
+      return Object.hasOwn(tools, name) === Boolean(reason)
+    })
+    .map((route) => route.pikkuFuncId)
+  assert.deepEqual(unexplained, [])
+  for (const [name, path] of Object.entries(tools))
+    if (path) assert.equal(routes.find((r) => r.route === path)?.pikkuFuncId, name, name)
+})
+
+const mailbox = 'test@example.org'
+const waiting = (messageId: string) =>
+  MailItem.parse({
+    messageId,
+    threadId: 't-' + messageId,
+    direction: 'received',
+    sentAt: Date.UTC(2020, 0, 1),
+    sender: 'Synthetic Sender <sender@example.org>',
+    subject: 'Synthetic subject',
+    kind: 'interview_requested',
+    summary: 'Synthetic summary',
+    jobId: null,
+    candidates: [],
+    state: 'review',
+    movesForward: 'no',
+  })
+
+async function setup(t: TestContext) {
+  const server = await assistantServer()
+  t.after(() => server.close())
+  const { access } = server
+  writeJson(join(jobApplierPaths().local, 'inbox-settings.json'), { mailbox, enabled: false })
+  const post = async (path: string, body: unknown, origin = new URL(access.url).origin) => {
+    const response = await fetch(access.url + path, {
+      method: 'POST',
+      headers: { Origin: origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    })
+    return { status: response.status, body: (await response.json().catch(() => null)) as unknown }
+  }
+  const page = async (path: string, body: unknown = {}) => (await post(path, body)).body
+  /** A tool call as either assistant makes it. A refusal has the route's status and words. */
+  const call = (name: string, input?: unknown) => post('/assistant/tools/call', { name, input })
+  const tool = async (name: string, input?: unknown) =>
+    ((await call(name, input)).body as { result?: unknown }).result
+  return { ...server, post, page, call, tool }
+}
+
+void test('a tool returns what its page route returns, and both assistants get one list', async (t) => {
+  const { root, db, access, page, tool, post } = await setup(t)
+  await saveMail(db, mailbox, [waiting('m1')])
+
+  for (const name of ['readActionItems', 'readJobTracker', 'getPause', 'listMailToSettle'])
+    assert.deepEqual(await tool(name), await page(tools[name]!), name)
+  const mail = (await tool('listMailToSettle')) as { mail: { messageId: string }[] }
+  assert.deepEqual(
+    mail.mail.map((each) => each.messageId),
+    ['m1'],
+  )
+  const overview = (await tool('readActionItems')) as { items: { jobId: string | null }[] }
+  assert.deepEqual(await tool('readOpportunity', { jobId: '42' }), {
+    job: null,
+    activity: [],
+    items: overview.items.filter((item) => item.jobId === '42'),
+    working: [],
+  })
+
+  // One list, from Pikku's own tool manifest, for the plugin and for the command line.
+  const { tools: listed } = (await page('/assistant/tools/list')) as {
+    tools: { name: string; description: string; inputSchema: { type: string } }[]
+  }
+  assert.deepEqual(listed.map((each) => each.name).sort(), Object.keys(tools).sort())
+  for (const each of listed) assert.ok(each.description && each.inputSchema.type === 'object')
+  assert.deepEqual(await operate(['tools'], access.url), { tools: listed })
+  assert.deepEqual(await operate(['tool', 'getPause'], access.url), {
+    result: await tool('getPause'),
+  })
+  assert.deepEqual(
+    await operate(['tool', 'settleMail', '{"messageId":"absent","jobId":null}'], access.url),
+    { error: 'Message not found.' },
+  )
+  const client = mcpClient(root)
+  t.after(client.close)
+  await client.ready
+  assert.deepEqual(JSON.parse((await client.tool('list_app_tools')).text), { tools: listed })
+  const viaPlugin = await client.tool('call_app_tool', { name: 'getPause' })
+  assert.deepEqual(JSON.parse(viaPlugin.text), await tool('getPause'))
+  const refused = await client.tool('call_app_tool', {
+    name: 'settleMail',
+    input: { messageId: 'absent', jobId: null },
+  })
+  assert.deepEqual(refused, { text: 'Message not found.', isError: true })
+
+  // The same guard as the pages: another site's script is turned away.
+  assert.equal(
+    (await post('/assistant/tools/call', { name: 'getPause' }, 'https://x.test')).status,
+    403,
+  )
+})
+
+void test('a tool that changes something runs the page’s function once, and refuses as it does', async (t) => {
+  const { db, page, call, tool, post } = await setup(t)
+  await saveMail(db, mailbox, [waiting('m1'), waiting('m2')])
+  const state = (messageId: string) =>
+    db
+      .selectFrom('jobApplierMail')
+      .select(['state', 'filedBy'])
+      .where('messageId', '=', messageId)
+      .executeTakeFirstOrThrow()
+
+  // The agent's answer is the page's answer: the same row, settled once, whoever is second.
+  assert.deepEqual(await tool('settleMail', { messageId: 'm1', jobId: null }), {
+    settled: 'dismissed',
+  })
+  assert.deepEqual(await page('/mail/settle', { messageId: 'm1', jobId: null }), {
+    settled: 'already',
+  })
+  assert.deepEqual(await page('/mail/settle', { messageId: 'm2', jobId: null }), {
+    settled: 'dismissed',
+  })
+  assert.deepEqual(await tool('settleMail', { messageId: 'm2', jobId: null }), {
+    settled: 'already',
+  })
+  assert.deepEqual(await state('m1'), await state('m2'))
+  assert.deepEqual(await tool('listMailToSettle'), { mail: [] })
+
+  // Work the agent pauses is paused in the window, and the reverse.
+  const paused = await tool('setPause', { paused: true })
+  assert.deepEqual(paused, await page('/editor/pause'))
+  assert.equal((paused as { person: boolean }).person, true)
+  await page('/editor/pause/set', { paused: false })
+  assert.deepEqual(await tool('getPause'), { person: false, update: false })
+
+  // A refusal is the route's own, in status and words, and only a listed tool can be called.
+  const absent = { messageId: 'absent', jobId: null }
+  const strip = ({ status, body }: Awaited<ReturnType<typeof post>>) => {
+    const { errorId: _, ...rest } = body as { errorId: string }
+    return { status, ...rest }
+  }
+  assert.deepEqual(
+    strip(await call('settleMail', absent)),
+    strip(await post('/mail/settle', absent)),
+  )
+  assert.deepEqual(
+    strip(await call('setPause', { paused: 'yes' })),
+    strip(await post('/editor/pause/set', { paused: 'yes' })),
+  )
+  assert.deepEqual(await tool('getPause'), { person: false, update: false })
+  for (const name of ['mailSettings', 'outreachLimits', 'claimAssistantTask', 'constructor'])
+    assert.equal((await call(name, {})).status, 404, name)
+})

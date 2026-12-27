@@ -88,6 +88,7 @@ export const pollInbox = pikkuVoidFunc({
   },
 })
 export const readAgentUpdates = pikkuSessionlessFunc({
+  mcp: true,
   description:
     'Read or acknowledge application events for one local subscriber, or check mail now.',
   auth: false,

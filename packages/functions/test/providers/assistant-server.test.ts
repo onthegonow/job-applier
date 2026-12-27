@@ -12,6 +12,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { fetch as route } from '@pikku/core/http'
 import { setSingletonServices } from '@pikku/core/state'
 import '../../.pikku/pikku-bootstrap.gen.js'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { assistantAccess } from '../../src/providers/task-access.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { freshDatabase } from '../lib/fixtures/synthetic.js'
@@ -31,9 +32,12 @@ export async function assistantServer() {
   const log = (...parts: unknown[]) => void logged.push(parts.map(String).join(' '))
   const logger = { info: log, warn: log, error: log, debug: log, trace: log, setLevel() {} }
   const variables = { get: async () => undefined }
-  setSingletonServices({ kysely: db, logger, variables } as unknown as Parameters<
-    typeof setSingletonServices
-  >[0])
+  setSingletonServices({
+    kysely: db,
+    catalogSheets: localSheetStore(db),
+    logger,
+    variables,
+  } as unknown as Parameters<typeof setSingletonServices>[0])
   const requests: string[] = []
   const server = createServer((req, res) => {
     void (async () => {

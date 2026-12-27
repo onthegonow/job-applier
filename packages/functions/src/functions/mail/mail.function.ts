@@ -33,6 +33,7 @@ export const SettleMailInput = z.object({
 export const SettleMailOutput = z.object({ settled: z.enum(['filed', 'dismissed', 'already']) })
 
 export const listMailToSettle = pikkuSessionlessFunc({
+  mcp: true,
   description: 'List the emails that wait for the person to say which application they are about.',
   auth: false,
   readonly: true,
@@ -78,6 +79,7 @@ export const listMailToSettle = pikkuSessionlessFunc({
 })
 
 export const settleMail = pikkuSessionlessFunc({
+  mcp: true,
   description:
     'Save the person’s decision on one waiting email: the application it is about, or none.',
   auth: false,

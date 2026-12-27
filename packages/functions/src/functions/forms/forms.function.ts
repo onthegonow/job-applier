@@ -39,6 +39,7 @@ export const captureLocalSubmissionForm = pikkuSessionlessFunc({
 })
 
 export const listLocalSubmissionForms = pikkuSessionlessFunc({
+  mcp: true,
   description: 'List captured form revisions for a tracked job.',
   input: FormListInput,
   output: FormListOutput,
@@ -48,6 +49,7 @@ export const listLocalSubmissionForms = pikkuSessionlessFunc({
 })
 
 export const getLocalSubmissionForm = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Read the inert snapshot, form fields and approved suggestions.',
   input: FormRef,
   output: FormDetail,
@@ -56,6 +58,7 @@ export const getLocalSubmissionForm = pikkuSessionlessFunc({
 })
 
 export const editLocalSubmissionAnswer = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Save, approve or revoke an exact answer revision in the tracker.',
   input: AnswerInput,
   output: AnswerRevision,

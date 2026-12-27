@@ -22,6 +22,7 @@ export const startDiscovery = pikkuSessionlessFunc({
 })
 
 export const startApplicationReview = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Start durable local preparation and review of an application.',
   input: StartApplicationInput,
   output: WorkflowRunOutput,
@@ -29,6 +30,7 @@ export const startApplicationReview = pikkuSessionlessFunc({
 })
 
 export const getJobApplierRun = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Show checkpoints and retry attempts for one application or discovery run.',
   input: WorkflowRunInput,
   output: ApplicationStatus,
@@ -87,6 +89,7 @@ export const getJobApplierRun = pikkuSessionlessFunc({
 })
 
 export const decideApplicationReview = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Record the local operator’s review against the displayed résumé fingerprint.',
   input: ReviewInput,
   output: WorkflowRunOutput,

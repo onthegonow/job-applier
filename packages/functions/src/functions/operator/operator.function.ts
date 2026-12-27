@@ -1,0 +1,119 @@
+import { z } from 'zod'
+import { NotFoundError } from '#pikku/error'
+import { pikkuSessionlessFunc } from '#pikku/function'
+import { getMCPToolsMeta } from '#pikku/mcp'
+import manifest from '../../../.pikku/mcp/mcp.gen.json' with { type: 'json' }
+import { JobId } from '../applications/application-cli.schemas.js'
+import { ActionItem, WorkItem } from '../../job-applier/action-items.schemas.js'
+import { TrackerActivity, TrackerRow } from '../../job-applier/tracker.schemas.js'
+
+export const OpportunityInput = z.object({ jobId: JobId })
+export const OpportunityView = z.object({
+  /** The tracker's row, or null when no such opportunity is tracked. */
+  job: TrackerRow.nullable(),
+  activity: z.array(TrackerActivity),
+  /** What waits for the person on this opportunity, and what is working on it. */
+  items: z.array(ActionItem),
+  working: z.array(WorkItem),
+})
+export const OperatorToolsInput = z.object({})
+export const OperatorTools = z.object({
+  tools: z.array(
+    z.object({
+      name: z.string(),
+      description: z.string(),
+      inputSchema: z.record(z.string(), z.unknown()),
+    }),
+  ),
+})
+export const OperatorCall = z.object({
+  name: z.string().max(96),
+  input: z.record(z.string(), z.unknown()).optional(),
+})
+export const OperatorAnswer = z.object({ result: z.unknown() })
+
+export const readOpportunity = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Read one opportunity: its tracker row with progress and browser requests, what waits for the person on it, and the work running for it.',
+  auth: false,
+  input: OpportunityInput,
+  output: OpportunityView,
+  func: async (_services, { jobId }, { rpc }) => {
+    // The same two reads the tracker and the tray make, cut down to one opportunity.
+    const [tracker, actions] = await Promise.all([
+      rpc.invoke('readJobTracker', {}),
+      rpc.invoke('readActionItems', {}),
+    ])
+    const ofJob = <T extends { jobId: string | null }>(rows: T[]) =>
+      rows.filter((row) => row.jobId === jobId)
+    return {
+      job: tracker.jobs.find((job) => job.id === jobId) ?? null,
+      activity: ofJob(tracker.activity ?? []),
+      items: ofJob(actions.items),
+      working: ofJob(actions.working),
+    }
+  },
+})
+
+export const listOperatorTools = pikkuSessionlessFunc({
+  description:
+    'List the tools the main agent has: every function marked as an MCP tool, with its input schema.',
+  auth: false,
+  readonly: true,
+  input: OperatorToolsInput,
+  output: OperatorTools,
+  func: async () => ({
+    tools: manifest.tools.map(({ name, description, parameters }) => ({
+      name,
+      description,
+      inputSchema: parameters,
+    })),
+  }),
+})
+
+/**
+ * Why the tools are reached here and not at Pikku's own `/mcp` mount: that mount needs a transport
+ * package this app does not ship, it would sit outside `localOperator`, and its runner replaces a
+ * refusal's own words with the error class's general ones. So a tool is declared natively with
+ * `mcp: true`, listed from the manifest codegen writes, and called through `rpc.invoke`, which
+ * checks the input and refuses exactly as the page's route does. Pikku's build wants each name
+ * written out, so a new tool is added here as well: the parity test fails until it is.
+ */
+export const callOperatorTool = pikkuSessionlessFunc({
+  description:
+    'Run one tool for the main agent: the function a page’s button calls, with its own checks.',
+  auth: false,
+  input: OperatorCall,
+  output: OperatorAnswer,
+  func: async (_services, { name, input = {} }, { rpc }) => {
+    // Each function checks its own input, so nothing is known about it here.
+    const data = input as never
+    const tools = {
+      readActionItems: () => rpc.invoke('readActionItems', data),
+      readOpportunity: () => rpc.invoke('readOpportunity', data),
+      readJobTracker: () => rpc.invoke('readJobTracker', data),
+      changeJobTracker: () => rpc.invoke('changeJobTracker', data),
+      setTrackerArchive: () => rpc.invoke('setTrackerArchive', data),
+      getPause: () => rpc.invoke('getPause', data),
+      setPause: () => rpc.invoke('setPause', data),
+      readAgentUpdates: () => rpc.invoke('readAgentUpdates', data),
+      listMailToSettle: () => rpc.invoke('listMailToSettle', data),
+      settleMail: () => rpc.invoke('settleMail', data),
+      manageOutreach: () => rpc.invoke('manageOutreach', data),
+      readResumePlan: () => rpc.invoke('readResumePlan', data),
+      readLetterOutline: () => rpc.invoke('readLetterOutline', data),
+      startDocumentGeneration: () => rpc.invoke('startDocumentGeneration', data),
+      getDocumentGeneration: () => rpc.invoke('getDocumentGeneration', data),
+      startApplicationReview: () => rpc.invoke('startApplicationReview', data),
+      getJobApplierRun: () => rpc.invoke('getJobApplierRun', data),
+      decideApplicationReview: () => rpc.invoke('decideApplicationReview', data),
+      listLocalSubmissionForms: () => rpc.invoke('listLocalSubmissionForms', data),
+      getLocalSubmissionForm: () => rpc.invoke('getLocalSubmissionForm', data),
+      editLocalSubmissionAnswer: () => rpc.invoke('editLocalSubmissionAnswer', data),
+    }
+    if (!Object.hasOwn(tools, name) || !Object.hasOwn(getMCPToolsMeta(), name))
+      throw new NotFoundError('No such tool.')
+    return { result: await tools[name as keyof typeof tools]() }
+  },
+})

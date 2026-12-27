@@ -32,6 +32,7 @@ import { taskQueue } from '../../providers/task-queue.js'
 import { context, resumeContext } from '../../job-applier/document-context.js'
 import { readDraft } from '../../job-applier/letters.js'
 export const readResumePlan = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Identify the active résumé revision and the regional main used for generation.',
   auth: false,
   readonly: true,
@@ -41,6 +42,7 @@ export const readResumePlan = pikkuSessionlessFunc({
     (await resumeContext({ catalogSheets, kysely }, data)).view,
 })
 export const readLetterOutline = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Load the reusable outline, job-specific instructions and current evidence.',
   auth: false,
   readonly: true,
@@ -62,6 +64,7 @@ export const changeLetterOutline = pikkuSessionlessFunc({
   },
 })
 export const startDocumentGeneration = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Start one reviewed proposal per job. Reuse an active run on duplicate clicks.',
   tags: ['outbound'],
   auth: false,
@@ -110,6 +113,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
   },
 })
 export const getDocumentGeneration = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Show the current review stage and the saved proposal for this application.',
   auth: false,
   readonly: true,

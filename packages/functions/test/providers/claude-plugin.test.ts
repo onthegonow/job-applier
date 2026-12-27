@@ -94,7 +94,7 @@ void test('the worker may use exactly the three task tools', () => {
   assert.doesNotMatch(front, /mcpServers|skills|memory|\*/)
 })
 
-void test('the MCP server offers five tools and loads them without a search', async (t) => {
+void test('the MCP server offers five task tools and two for the main thread, without a search', async (t) => {
   const { root } = await setup(t)
   const client = mcpClient(root)
   t.after(client.close)
@@ -103,7 +103,15 @@ void test('the MCP server offers five tools and loads them without a search', as
   const tools = result?.tools as { name: string; _meta?: Record<string, unknown> }[]
   assert.deepEqual(
     tools.map((tool) => tool.name),
-    ['list_tasks', 'claim_task', 'task_step', 'submit_result', 'release_task'],
+    [
+      'list_tasks',
+      'claim_task',
+      'task_step',
+      'submit_result',
+      'release_task',
+      'list_app_tools',
+      'call_app_tool',
+    ],
   )
   assert.equal(tools[1]._meta?.['anthropic/maxResultSizeChars'], 500_000)
   assert.equal(json('.mcp.json').mcpServers.tasks.alwaysLoad, true)
@@ -263,7 +271,7 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
   for (const [agent, tools] of Object.entries(open))
     for (const tool of tools) assert.equal(use(agent, tool), 'open', agent + ' ' + tool)
   const shut = {
-    worker: ['Bash', 'ToolSearch', ours + 'task_step', chrome + 'navigate'],
+    worker: ['Bash', 'ToolSearch', ours + 'task_step', ours + 'call_app_tool', chrome + 'navigate'],
     'browser-worker': [
       'Bash',
       'Read',
@@ -272,6 +280,7 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
       chrome + 'browser_batch',
       chrome + 'autofill_credential',
       ours + 'list_tasks',
+      ours + 'call_app_tool',
     ],
     'mail-reader': [
       'Bash',
@@ -283,6 +292,7 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
       gmail + 'download_gmail_attachment',
       gmail + 'get_message_and_send',
       ours + 'task_step',
+      ours + 'list_app_tools',
       chrome + 'navigate',
       'mcp__plugin_other_server__get_message',
     ],

@@ -30,6 +30,7 @@ import {
 } from '../../job-applier/tracker.js'
 
 export const readJobTracker = pikkuSessionlessFunc({
+  mcp: true,
   description:
     'Load all local postings for deduplication, including hidden rows, progress and browser requests.',
   auth: false,
@@ -43,6 +44,7 @@ export const readJobTracker = pikkuSessionlessFunc({
   },
 })
 export const setTrackerArchive = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Archive or restore selected opportunities without removing them from discovery.',
   auth: false,
   input: TrackerArchiveInput,
@@ -60,6 +62,7 @@ export const focusApplication = pikkuSessionlessFunc({
   },
 })
 export const changeJobTracker = pikkuSessionlessFunc({
+  mcp: true,
   description: 'Record a versioned change to a job or queue an explicit browser request.',
   auth: false,
   input: TrackerChange,
