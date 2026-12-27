@@ -36,6 +36,23 @@ bun run dev:deploy   # after a push to main: moves the running dev:live to it
 
 A restart ends background work that is running, as quitting the app does.
 
+### Onboarding simulation
+
+Run this after a change to onboarding, in place of setting up a new person by hand. Invented people answer what the app's own guide asks, and a scripted assistant makes the calls that the plugin makes.
+
+```sh
+bun --no-env-file test --preload ./packages/functions/test/lib/fixtures/unit-setup.ts ./packages/functions/test/job-applier/onboarding-sim.test.ts   # everyone with both assistants, in 2 seconds
+bun run onboarding:sim   # everyone against a real, empty app, with a transcript, in about a minute each
+bun run onboarding:sim --persona nurse --assistant codex
+bun run onboarding:sim --persona nurse --app http://127.0.0.1:7304/api   # a release candidate that is running and empty
+```
+
+- The run follows the guide that `readOnboarding` returns. A changed order needs nothing. A new question, a new tool or a missing answer stops the run and is quoted. Then add the topic in `packages/functions/test/lib/onboarding-driver.ts` and an answer for each person. A new question is found by the word “ask” or “offer”, or a question mark.
+- It checks what happens, not how a real model words it. Both answers that need a model, the reading of the résumé and the search ideas, are scripted.
+- The command starts `dev:copy --onboarding` with a temporary home folder and removes both afterwards. Stop any dev server of this checkout first. That app sees only Claude, so `--assistant codex` chooses a ChatGPT main thread there while Claude's tasks are the ones answered. The test covers ChatGPT as the assistant that answers.
+- `--app` takes a release candidate or a running `dev:copy --onboarding`, and leaves the app set up. It refuses the real data, ports 7204 and 7205, and an app where setup was started or finished or a main thread was chosen. To empty a release candidate again, see [Mac releases](docs/mac-release.md).
+- To add a person, put their résumé in `packages/functions/test/lib/fixtures/onboarding` as a `.md` file and add an entry to `personas.ts` there: files, answers, what a model would read in the résumé, and what should be saved. Everything must be invented: no real name, employer, address or link.
+
 ### Set up a checkout with its own data
 
 ```sh

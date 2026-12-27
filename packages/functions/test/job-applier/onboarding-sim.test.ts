@@ -174,8 +174,16 @@ void test('a guide that changed adapts the run or stops it by name', async (t) =
   await stops(saying('Ask which days they can work.'), answers, /“assistant”.*which days/)
   await stops(saying('Then call setPause.'), answers, /with setPause/)
   await stops(post, { ...answers, resume: undefined }, /no scripted answer for “resume”/)
-  // The run above left off at the résumé. A line that asks for nothing is no obstacle.
-  await setUpPerson({ post: saying('Be brief.'), persona, assistant: claudeApp.id, home })
+  // A line that asks for nothing is no obstacle. This person pastes the résumé, because the files
+  // that the app lists are not known to be theirs, and those are never named.
+  const { lines } = await setUpPerson({
+    post: saying('Be brief.'),
+    persona,
+    assistant: claudeApp.id,
+  })
+  const told = lines.map(({ text }) => text).join('\n')
+  assert.match(told, /"notShown":2/)
+  assert.doesNotMatch(told, /applicant\.md/)
 })
 
 void test('real data is never set up by the simulation', () => {
