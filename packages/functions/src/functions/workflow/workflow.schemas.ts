@@ -66,5 +66,7 @@ export const ApplicationStatus = z.object({
   output: z.union([DiscoveryResult, ApplicationResult]).optional(),
   error: z.string().optional(),
   waitingForReview: z.boolean(),
+  /** Why a prepared application can no longer be approved, and what comes first. */
+  outdated: z.string().optional(),
   review: ResumeCheckpoint.optional(),
 })

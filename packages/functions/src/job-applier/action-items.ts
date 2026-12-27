@@ -1,6 +1,5 @@
 import type { z } from 'zod'
 import type { SingletonServices } from '#pikku/function'
-import { JobId } from '../functions/applications/application-cli.schemas.js'
 import type { QuestionTableRow } from '../functions/forms/forms.schemas.js'
 import { appName } from '../providers/adapters/plugin-files.js'
 import { fixWords } from '../providers/fix-words.js'
@@ -11,8 +10,10 @@ import { interviewReplyApproval } from '../interviews/interview-reply.schemas.js
 import { jobsWithReading } from '../interviews/prep.js'
 import { browserChoice } from '../services/background-browser.js'
 import { readSetup } from '../providers/setup.js'
+import { sentence } from './action-words.js'
 import type { ActionItem, ActionList, FeedPart, WorkItem } from './action-items.schemas.js'
 import { requestStatus, stoppedRequests, trackerActivity } from './activity.js'
+import { checkedGates, type CheckedGate } from './application-review.js'
 import { Subject } from './assessment.schemas.js'
 import { assessment } from './assessment.js'
 import { listSubmissionQuestionTable } from './forms.js'
@@ -20,14 +21,16 @@ import { feed, settings } from './inbox.js'
 import { letterPdfStates } from './letter-pdf.js'
 import { documentProposals } from './document-proposals.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
-import { HELD, pauseState } from './pause.js'
+import { pauseState } from './pause.js'
 import { digest, jobApplierPaths } from './storage.js'
+import { approvalGate, openGates } from './open-gates.js'
 import { mainResumeReading } from './resume-reading.js'
 import { resumeApproval } from './resume-reading.schemas.js'
 import { readTracker } from './tracker.js'
 import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
 
-type Item = z.infer<typeof ActionItem>
+/** An item before the words for the main agent are added. */
+type Item = Omit<z.infer<typeof ActionItem>, 'text' | 'title' | 'company'>
 /** An item before its first-seen time is known. */
 export type Draft = Omit<Item, 'firstSeen'>
 type Work = z.infer<typeof WorkItem>
@@ -58,7 +61,7 @@ export type Sources = {
   offers: { messageId: string; jobId: string }[]
   /** Written documents the person has not decided on. A new draft has a new revision. */
   drafts: { jobId: string; document: 'resume' | 'letter'; revision: string }[]
-  gates: { runId: string; step: string; jobId: string | null }[]
+  gates: CheckedGate[]
   /** Prepared interview replies: one that waits for a yes or no, or a send nobody could confirm. */
   replies: {
     id: string
@@ -90,8 +93,6 @@ const table = 'jobApplierActionTimes'
 const day = 24 * 3600_000
 /** The tray's own place in the news. It moves when the person dismisses updates. */
 const tray = 'activity-tray'
-const page = 100
-const gate = '__workflow_approval:'
 const readyToSubmit = /^ready to submit\s*[-–—]\s*form complete\.?$/i
 const readyForNext = /ready for Next/i
 
@@ -119,45 +120,16 @@ function item(
   }
 }
 
-/** Runs waiting at an approval gate. A run that Pause holds is not waiting for an answer. */
-export async function openGates(runs?: Runs): Promise<Sources['gates']> {
-  const gates: Sources['gates'] = []
-  if (!runs) return gates
-  for (let offset = 0; ; offset += page) {
-    const suspended = await runs.listRuns({
-      status: 'suspended',
-      limit: page,
-      offset,
-    })
-    for (const run of suspended) {
-      if (run.error?.code === HELD) continue
-      const steps = await runs.getRunSteps(run.id)
-      const open = steps.find(
-        (step) =>
-          step.stepName.startsWith(gate) &&
-          (step.status === 'running' || step.status === 'suspended'),
-      )
-      if (!open) continue
-      // Only the job's ID is read from the input. The rest may be private.
-      const input: Record<string, unknown> = run.input ?? {}
-      const jobId = JobId.safeParse(input.jobId ?? input.id)
-      gates.push({ runId: run.id, step: open.stepName, jobId: jobId.data ?? null })
-    }
-    if (suspended.length < page) break
-  }
-  return gates
-}
-
 /** Everything that waits for the person, from saved state alone. Not yet in order. */
 export function listItems(s: Sources): Draft[] {
   const out: Draft[] = []
   const jobs = new Map(s.jobs.filter((job) => !job.hiddenFromTracker).map((job) => [job.id, job]))
 
   // A reply's gate has its own item, on the page that shows the draft.
-  const replyGate = gate + interviewReplyApproval
+  const replyGate = approvalGate + interviewReplyApproval
   // So has the main résumé's. One that was replaced on its way to the gate waits for nobody.
-  const resumeGate = gate + resumeApproval
-  for (const { runId, step, jobId } of s.gates) {
+  const resumeGate = approvalGate + resumeApproval
+  for (const { runId, step, jobId, blocked } of s.gates) {
     if (step === resumeGate && runId === s.resume?.runId)
       out.push(
         item('resumeReview', null, 'main', String(s.resume.revision), {
@@ -166,6 +138,19 @@ export function listItems(s: Sources): Draft[] {
         }),
       )
     if (step === replyGate || step === resumeGate) continue
+    if (blocked) {
+      const job = jobId && jobs.get(jobId)
+      // A document that is written or waits comes first, and is listed itself.
+      if (blocked.open || !job || !active(job) || submitted(job)) continue
+      out.push(
+        item('approvalOutdated', jobId, runId, step, {
+          blocks: 'job',
+          route: '/app/workflows',
+          reason: blocked.next,
+        }),
+      )
+      continue
+    }
     out.push(
       item('approval', jobId && jobs.has(jobId) ? jobId : null, runId, step, {
         blocks: 'job',
@@ -687,7 +672,7 @@ async function sources(services: Services, now: number): Promise<Sources> {
       jobs.filter((job) => active(job) && !submitted(job) && !job.completed.includes('letter')),
       paths,
     ),
-    gates: await openGates(runs),
+    gates: await checkedGates(services, await openGates(runs)),
     replies: await repliesForPerson(db, services.workflowService),
     resume:
       reading.state === 'review' && reading.runId
@@ -732,7 +717,15 @@ export async function actionItems(
   const config = settings()
   const news = await read('updates', () => feed(db, { session: tray }, config), null)
   return {
-    items: await stamp(db, listItems(saved), now),
+    items: (await stamp(db, listItems(saved), now)).map((each) => {
+      const job = saved.jobs.find(({ id }) => id === each.jobId)
+      return {
+        ...each,
+        text: sentence(each),
+        title: job?.title ?? null,
+        company: job?.company ?? null,
+      }
+    }),
     working: workItems({
       jobs,
       setup: saved.setup,

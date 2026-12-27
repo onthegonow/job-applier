@@ -323,6 +323,41 @@ void test('the private voice sample changes the letter snapshot without becoming
   assert.ok(!JSON.stringify(next.view).includes(text))
 })
 
+void test('the outline proves each certificate, and prefers work to the summary', async (t) => {
+  const f = fixture()
+  t.after(f.cleanup)
+  const summary = 'Nurse with 9 years in emergency care and quality improvement work.'
+  const sepsis = 'Joined the sepsis committee and raised quality compliance to 88%.'
+  const names = [
+    'Emergency Nurse (CEN), 2020',
+    'Cardiac Support (ACLS)',
+    'Pediatric Support (PALS)',
+  ]
+  const master = join(f.paths.local, 'resumes/published/EU')
+  const html = readFileSync(join(master, 'index.html'), 'utf8').replace(
+    '<li>Reviewed designs</li>',
+    ['Reviewed designs', summary, sepsis, ...names].map((line) => `<li>${line}</li>`).join(''),
+  )
+  writePrivate(join(master, 'index.html'), html)
+  const manifest = readJson<object>(join(master, 'manifest.json'))
+  writeJson(join(master, 'manifest.json'), { ...manifest, html_sha256: digest(html) })
+  const need = (text: string) => ({ id: text, text, quote: text, importance: 'required' as const })
+  const { view } = await planLetter(
+    { id: '42', region: 'EU' },
+    {
+      ...{ companyInfo: '', sourceHash: 'archive', notes: [], answers: [] },
+      requirements: [
+        need('Take part in quality improvement work and the sepsis committees.'),
+        need('ACLS and PALS. CEN preferred.'),
+      ] as never,
+    },
+    f.paths,
+  )
+  const evidence = Object.fromEntries(view.sections.map((each) => [each.key, each.evidence]))
+  assert.deepEqual(evidence.primary, [sepsis, summary])
+  assert.deepEqual(evidence.secondary, names)
+})
+
 void test('completed letter PDF follows only the latest saved revision, even after retries', async (t) => {
   const f = fixture()
   t.after(f.cleanup)

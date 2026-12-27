@@ -8,6 +8,7 @@ export const ActionKind = z.enum([
   'sendUncertain',
   'fillInterrupted',
   'approval',
+  'approvalOutdated',
   'submit',
   'nextPage',
   'answers',
@@ -47,7 +48,7 @@ export const ActionRoute = z.enum([
   '/app/letters',
   '/app/workflows',
 ])
-/** One thing that waits for the person. It holds IDs and message keys, never private text. */
+/** One thing that waits for the person. It holds no private text. */
 export const ActionItem = z.object({
   /** The same for the same kind, job, subject and revision, however often the list is read. */
   key: z.string(),
@@ -67,9 +68,14 @@ export const ActionItem = z.object({
   /** The message key for the sentence. The button's key adds `_open`. */
   message: z.templateLiteral(['action__', ActionKind]),
   count: z.number().int().optional(),
+  /** The same sentence in English, for the main agent. */
+  text: z.string(),
+  /** The job's title and company. Null when the item is not about one job. */
+  title: z.string().nullable(),
+  company: z.string().nullable(),
   /**
    * For the main agent, in plain words: what is wrong with an assistant and what to do, as Settings
-   * says it, or what a first step after setup is.
+   * says it, what a first step after setup is, or how to renew a prepared application.
    */
   reason: z.string().optional(),
   /** Epoch milliseconds. */

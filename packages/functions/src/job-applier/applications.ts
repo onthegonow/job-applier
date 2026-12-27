@@ -235,19 +235,24 @@ function letterFor(id: string, region: Region, paths: ReturnType<typeof jobAppli
     : undefined
 }
 
-/** Whether a prepared packet still holds exactly the job's documents. One that cannot be checked does not. */
+/**
+ * Whether a prepared packet still holds exactly the job's documents. One that cannot be checked does
+ * not. `peek` takes no lock, so a list or a page that only shows it never waits for a PDF.
+ */
 export async function packetIsCurrent(
   packet: { jobId: string; resumeSha256: string; letterVersion?: string },
   letterAllowed: boolean,
-  region?: Region,
+  { region, peek = false }: { region?: Region; peek?: boolean } = {},
   paths = jobApplierPaths(),
 ) {
+  const { jobId, resumeSha256 } = packet
   try {
-    const checked = await reviewApplicationPacket(packet.jobId, packet.resumeSha256, paths)
+    const target = join(applicationFolder(jobId, paths), 'target.json')
+    const checked = peek
+      ? checkPacket(jobId, readJson<Target>(target, {}), resumeSha256, paths, true)
+      : await reviewApplicationPacket(jobId, resumeSha256, paths)
     const letter =
-      letterAllowed && canWriteLetters(paths)
-        ? letterFor(packet.jobId, checked.region, paths)
-        : undefined
+      letterAllowed && canWriteLetters(paths) ? letterFor(jobId, checked.region, paths) : undefined
     return (!region || region === checked.region) && letter === packet.letterVersion
   } catch {
     return false

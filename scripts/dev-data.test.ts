@@ -86,7 +86,11 @@ void test('live data is refused while a server holds it, then copied and migrate
   await applyMigrations(join(data, 'pikku.db'), migrationsBefore(last))
   writeFileSync(join(data, 'secrets.json'), '{}')
   const dev = (...args: string[]) =>
-    spawnSync(process.execPath, ['--no-env-file', script, ...args], { encoding: 'utf8' })
+    spawnSync(process.execPath, ['--no-env-file', script, ...args], {
+      encoding: 'utf8',
+      // `bun test` keeps UTC, and a process it starts would keep local time.
+      env: { ...process.env, TZ: 'UTC' },
+    })
 
   const hold = `await (await import(${JSON.stringify(lock)})).lockDataFolder(${JSON.stringify(data)})
     console.log('held'); setInterval(() => {}, 1000)`
@@ -100,7 +104,7 @@ void test('live data is refused while a server holds it, then copied and migrate
   app.kill()
   await once(app, 'exit')
 
-  const day = 'dev-' + new Date().toLocaleDateString('sv')
+  const day = 'dev-' + new Date().toLocaleDateString('sv', { timeZone: 'UTC' })
   const copies = [`${day}-before-${last.replace('.sql', '')}.db`, `${day}.db`]
   const prepared = dev('prepare', data, '--backup')
   assert.equal(prepared.status, 0, prepared.stderr)

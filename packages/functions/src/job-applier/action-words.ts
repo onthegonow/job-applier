@@ -1,0 +1,42 @@
+import type { z } from 'zod'
+import type { ActionKind } from './action-items.schemas.js'
+
+/** What the app's `action__` messages say, for the main agent. A test keeps both the same. */
+export const words: Record<z.infer<typeof ActionKind>, string> = {
+  sendUncertain: 'A LinkedIn message may or may not have gone out. Check delivery on LinkedIn.',
+  fillInterrupted: 'A form fill stopped part-way. Check the application before retrying.',
+  approval: 'A prepared application waits for your review.',
+  approvalOutdated: 'A prepared application is out of date. Prepare it again.',
+  submit: 'Form complete. Review and submit.',
+  nextPage: 'Page complete. Click Next in the browser, then capture the next page.',
+  answers: 'Required questions without an approved answer: {count}',
+  browserBlocked: 'Browser work stopped and needs you.',
+  downloadBlocked: 'The posting could not be downloaded. Unstar and star it to retry.',
+  reviewBlocked: 'A document review stopped. Reanalyze to retry.',
+  outreachDraft: 'A message draft is ready for your approval.',
+  outreachBlocked: 'A send was stopped before it began. Check the profile again.',
+  outreachReply: 'A contact replied on LinkedIn.',
+  interviewReply: 'An interview was requested. Review the proposed times and the reply.',
+  interviewReplyUncertain:
+    'A reply to an interview request may or may not have gone out. Check your sent mail.',
+  interviewPrep: 'Interview scheduled. Read your prep.',
+  resumeReview: 'Your main résumé has been read. Check it before Job Applier uses it.',
+  resumeDraft: 'Résumé suggestions are ready for your review.',
+  letterDraft: 'A cover letter draft is ready for your review.',
+  offer: 'An email brings an offer. Read it, then update the status.',
+  mail: 'An email needs matching to an application.',
+  letterPdf: 'The cover letter PDF failed. Save the letter to retry.',
+  assistantInstall: 'Install an assistant app so agent work can run.',
+  assistantChoose: 'Choose the assistant that does the work.',
+  assistantCheck: 'The assistant has not been checked yet.',
+  assistantFix: 'The assistant cannot work. Fix it in the assistant app, then check again.',
+  assistantThread: 'Choose the assistant’s main thread.',
+  browserTools: 'The assistant could not use the browser. Connect its browser extension.',
+  mailTools: 'The assistant could not read mail. Connect Gmail in the assistant.',
+  browserSignIn: 'Job Applier’s browser is signed out of LinkedIn. Sign in to continue.',
+  mailCheck: 'The email check did not finish. Check the Gmail connection and account, then retry.',
+  firstSearch: 'Setup is done. Ask your assistant to run your first job search.',
+  connectMail: 'Connect your mail to track replies to your applications.',
+}
+export const sentence = ({ kind, count = 0 }: { kind: keyof typeof words; count?: number }) =>
+  words[kind].replace('{count}', String(count))

@@ -460,6 +460,8 @@
   "action__fillInterrupted_open": "Open form",
   "action__approval": "A prepared application waits for your review.",
   "action__approval_open": "Review",
+  "action__approvalOutdated": "A prepared application is out of date. Prepare it again.",
+  "action__approvalOutdated_open": "Open",
   "action__submit": "Form complete. Review and submit.",
   "action__submit_open": "Open form",
   "action__nextPage": "Page complete. Click Next in the browser, then capture the next page.",
