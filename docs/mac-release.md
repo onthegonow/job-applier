@@ -3,7 +3,7 @@
 There are two ways to make the app:
 
 - **A DMG built on this Mac**, to give to someone directly. See [Build a DMG here](#build-a-dmg-here).
-- **A release through the update server**, which installed copies then update from. GitHub compiles it and this Mac signs it. See [Release through the update server](#release-through-the-update-server).
+- **A release through the update server**, which installed copies then update from. GitHub compiles it and this Mac signs it. The server itself is described in [The update server](update-server.md). See [Release through the update server](#release-through-the-update-server).
 
 Both sign with `scripts/sign-mac.mjs`, which signs the server first and then the app, with the hardened runtime, and starts the signed server on an empty database.
 
@@ -84,7 +84,7 @@ GitHub compiles the app without signing it. This Mac signs it, because the keys 
 
 ### Set up once
 
-Do these in order. Nothing here has been done yet.
+Do these in order. Only the first half of step 3 has been done: the update server runs, without its name or certificate yet.
 
 #### 1. Allow the signed server to run, and Apple to check it
 
@@ -138,41 +138,32 @@ This key proves to installed apps that an update is yours. **If you lose it, no 
 
 Until step 5 is done, the app says “This build cannot update itself yet” and never asks the update server.
 
-#### 3. Open the invite gate
+#### 3. Finish the update server
 
-The gate is a small Cloudflare Worker in front of a private bucket. The address is `updates.benpollack.tech`. To use another, change `release/settings.json`, `release/gate/wrangler.jsonc` and the endpoint in `tauri.macos.conf.json` together, **before the first release**: installed copies only ever ask the address they were built with.
+The update server is `apps/updates` in this repository. It runs on your own server as `updates.benpollack.tech` and GitHub deploys it on each push to `main`. It is already running there, and the owner token is in your login Keychain. [The update server](update-server.md) says what it is, what was added to the server and how to undo it.
 
-1. Sign in:
+Installed copies only ever ask the address they were built with. To use another, change `release/settings.json`, the endpoint in `tauri.macos.conf.json`, and the name in `apps/updates/deploy/server`, **before the first release**.
 
-   ```bash
-   bunx wrangler@4.177.0 login
-   ```
-
-2. Make the bucket. Leave its public access off:
+1. At Porkbun, add an `A` record for `updates` in `benpollack.tech`, with the answer `46.224.196.252`.
+2. When `dig +short updates.benpollack.tech` prints that address, get the certificate and let GitHub deploy:
 
    ```bash
-   bunx wrangler@4.177.0 r2 bucket create job-applier-releases
+   ALLOW_DEPLOY_LOGIN=yes apps/updates/deploy/install-server.sh
    ```
 
-3. Deploy the gate:
-
-   ```bash
-   bunx wrangler@4.177.0 deploy --config release/gate/wrangler.jsonc
-   ```
-
-4. Check that it refuses. This must print `401`:
+3. Check that it refuses. This must print `401`:
 
    ```bash
    curl -s -o /dev/null -w '%{http_code}\n' https://updates.benpollack.tech/v1/invite
    ```
 
-5. Make your own invite, on Early:
+4. Make your own invite, on Early:
 
    ```bash
    bun run invite:add "Your name" --early
    ```
 
-   It shows an install link and a code, once. Names stay in `~/Library/Application Support/Job Applier Releases/invites.json` on this Mac.
+   It shows an install link and a code, once. Names stay in `~/Library/Application Support/Job Applier Releases/invites.json` on this Mac. The server keeps only a hash of the code.
 
 #### 4. Make the bug-report address work
 
@@ -199,9 +190,9 @@ GitHub only shows **Run workflow** for a file that is on the default branch, whi
    bun run release:promote 1.2.3
    ```
 
-If step 3 stops half-way, run it again. Nothing is offered until everything is uploaded. A version that was offered is never replaced: raise the number.
+If step 3 stops half-way, run it again. Nothing is offered until both files have arrived whole. The update server refuses to replace a version that was offered: raise the number.
 
-To try step 3 without Apple, Cloudflare or your updater key, add `--dry-run` and a folder:
+To try step 3 without Apple, the update server or your updater key, add `--dry-run` and a folder:
 
 ```bash
 bun run release:mac 123456789 --dry-run /tmp/job-applier-dry-run

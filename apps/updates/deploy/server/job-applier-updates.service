@@ -1,0 +1,37 @@
+# Job Applier's update server: one Pikku program on Bun, as its own user, reached only through nginx.
+# Installed by apps/updates/deploy/server/setup.sh. Change it in the repository, then run install-server.sh.
+[Unit]
+Description=Job Applier update server (Pikku on Bun, 127.0.0.1:3510)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=job-applier-updates
+Group=job-applier-updates
+WorkingDirectory=/srv/job-applier-updates/data
+# PORT, PIKKU_DATA_DIR, UPDATES_ORIGIN and the two secrets (root:job-applier-updates 0640).
+EnvironmentFile=/srv/job-applier-updates/updates.env
+Environment=NODE_ENV=production
+Environment=HOME=/srv/job-applier-updates/data
+# `current` is moved by a deploy, which then asks this program to end. systemd starts the new one.
+ExecStartPre=/srv/job-applier-updates/releases/current/updates db migrate
+ExecStart=/srv/job-applier-updates/releases/current/updates serve
+Restart=always
+RestartSec=5
+MemoryMax=512M
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# The database and the release files. Nothing else can be written.
+ReadWritePaths=/srv/job-applier-updates/data
+
+[Install]
+WantedBy=multi-user.target

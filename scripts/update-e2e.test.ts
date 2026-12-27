@@ -22,19 +22,18 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
+import { randomBytes } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { gate } from '../release/gate/worker.ts'
-import { folderBucket } from './release/bucket.ts'
-import { addInvite, turnOff } from './release/invites.ts'
-import { publish } from './release/publish.ts'
 import { build, productName, reuse, versions, type Built } from './update-e2e/build.ts'
 
 const mac = process.platform === 'darwin'
 const wanted = process.env.JOB_APPLIER_UPDATE_E2E === '1'
-/** Fixed, and never 7104: the update server's and the app's. */
+/** Fixed, and never 7104: the address the app asks, the app's own, and the update server behind. */
 const gatePort = 17_610
 const appPort = 17_611
+const updatesPort = 17_612
+const root = join(import.meta.dirname, '..')
 
 type State = {
   phase: string
@@ -82,6 +81,9 @@ describe.skipIf(!wanted)('an update', () => {
   let built: Built
   let before = ''
   let server: ReturnType<typeof Bun.serve> | undefined
+  /** The update server (apps/updates), built for this computer. */
+  let updates = ''
+  let updateServer: Bun.Subprocess | undefined
   /** What the update server does wrong in this test. */
   let trouble: (request: Request) => Response | undefined = () => undefined
   let asked: string[] = []
@@ -91,6 +93,9 @@ describe.skipIf(!wanted)('an update', () => {
     const earlier = process.env.JOB_APPLIER_UPDATE_E2E_BUILD
     built = earlier ? reuse(earlier) : build(gatePort)
     console.log(`JOB_APPLIER_UPDATE_E2E_BUILD=${dirname(built.archive)}`)
+    const made = Bun.spawnSync(['bun', 'apps/updates/deploy/build.ts', '--host'], { cwd: root })
+    if (made.exitCode !== 0) throw new Error('The update server did not build: ' + made.stderr)
+    updates = join(root, 'apps/updates/.deploy/updates/updates')
   }, 45 * 60_000)
 
   afterEach(async () => {
@@ -102,6 +107,8 @@ describe.skipIf(!wanted)('an update', () => {
     // The app that replaced one of them has another process ID.
     Bun.spawnSync(['pkill', '-9', '-f', join(tmpdir(), 'job-applier-update-')])
     await server?.stop(true)
+    updateServer?.kill(9)
+    await updateServer?.exited
     trouble = () => undefined
     asked = []
     for (const disk of disks.splice(0)) sh('/usr/bin/hdiutil', 'detach', disk, '-force')
@@ -111,38 +118,55 @@ describe.skipIf(!wanted)('an update', () => {
     if (wanted) expect(live()).toBe(before)
   })
 
-  /** The real gate, over a folder, offering the next version. */
+  /** The real update server, on a folder of its own, offering the next version. */
   async function offer(signature = built.signature) {
     const store = folder()
-    const bucket = folderBucket(store)
     const image = join(store, 'image')
     writeFileSync(image, 'synthetic image')
-    const commit = '0'.repeat(40)
-    const about = { notes: 'Synthetic', date: '2026-12-26T00:00:00Z', sha256: '', commit }
-    publish(
-      bucket,
-      { version: versions.next, signature, ...about },
-      { archive: built.archive, image },
-    )
-    const names = join(store, 'names.json')
-    const code = await addInvite(bucket, names, 'Robin', 'early')
+    const address = `http://127.0.0.1:${gatePort}`
+    const behind = `http://127.0.0.1:${updatesPort}`
+    const env = {
+      PATH: process.env.PATH ?? '',
+      PIKKU_DATA_DIR: join(store, 'data'),
+      PORT: String(updatesPort),
+      // The app only downloads from the address it asked.
+      UPDATES_ORIGIN: address,
+      UPDATES_OWNER_TOKEN: randomBytes(32).toString('hex'),
+      JOB_APPLIER_UPDATES_TOKEN: '',
+      PIKKU_CONTENT_SIGNING_KEY: randomBytes(32).toString('base64'),
+    }
+    env.JOB_APPLIER_UPDATES_TOKEN = env.UPDATES_OWNER_TOKEN
+    mkdirSync(env.PIKKU_DATA_DIR)
+    const options = { env, stdout: 'ignore', stderr: 'ignore' } as const
+    if (Bun.spawnSync([updates, 'db', 'migrate'], options).exitCode !== 0)
+      throw new Error('The update server could not make its database')
+    updateServer = Bun.spawn([updates], options)
+    await until('the update server', async () => (await fetch(`${behind}/health`)).ok)
     server = Bun.serve({
       hostname: '127.0.0.1',
       port: gatePort,
       fetch: (request) => {
-        asked.push(new URL(request.url).pathname)
-        // The gate knows only the Mac.
-        const url = request.url.replace(/updates\/\w+\/\w+\//, 'updates/darwin/aarch64/')
-        const get = async (key: string) => {
-          const file = Bun.file(join(store, key))
-          return (await file.exists())
-            ? { body: file.stream(), size: file.size, json: () => file.json() }
-            : null
-        }
-        return trouble(request) ?? gate(new Request(url, request), { get })
+        const { pathname } = new URL(request.url)
+        // Only what the app asks is counted, not the owner's part of this test.
+        if (!/^\/(v1\/owner|upload)\//.test(pathname)) asked.push(pathname)
+        // The server knows only the Mac.
+        const url = request.url
+          .replace(/updates\/\w+\/\w+\//, 'updates/darwin/aarch64/')
+          .replace(address, behind)
+        return trouble(request) ?? fetch(new Request(url, request))
       },
     })
-    return { code, off: () => turnOff(bucket, names, 'Robin') }
+    const names = join(store, 'names.json')
+    /** The release scripts, in a program of their own: this process has to answer them. */
+    const owner = async (...words: string[]) => {
+      const script = join(root, 'scripts/update-e2e/offer.ts')
+      const ran = Bun.spawn(['bun', script, address, names, ...words], { env, stderr: 'pipe' })
+      const [said, problem] = await Promise.all([ran.stdout.text(), ran.stderr.text()])
+      if ((await ran.exited) !== 0) throw new Error('The owner was refused: ' + problem)
+      return said.trim()
+    }
+    const code = await owner('release', versions.next, signature, built.archive, image)
+    return { code, off: () => owner('off') }
   }
 
   /** Installs the old version in a folder of its own and opens it on made-up data. */
@@ -435,7 +459,7 @@ describe.skipIf(!wanted)('an update', () => {
 
   test('an invite that is wrong or off is said, and the app keeps running', async () => {
     const { code, off } = await offer()
-    off()
+    await off()
     const app = open({ code })
     const now = await app.reaches(
       'the answer',

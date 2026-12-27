@@ -1,9 +1,8 @@
-// The invite gate and the release commands, against a folder in place of the bucket and
-// with a key made for this run.
+// The release commands, against a folder in place of the update server and with a key made
+// for this run. The server itself is tested in apps/updates/test/updates.test.ts.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import {
-  existsSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -15,10 +14,8 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import app from '../package.json' with { type: 'json' }
 import config from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
-import { gate } from '../release/gate/worker.ts'
 import { codePattern, type Release } from '../release/layout.ts'
-import settings from '../release/settings.json' with { type: 'json' }
-import { folderBucket, r2Bucket } from './release/bucket.ts'
+import { folderBucket } from './release/bucket.ts'
 import { checkBuild, placeholderKey, run, sourceOf, tryServer, workflow } from './release/build.ts'
 import { addInvite, listInvites, newCode, turnOff } from './release/invites.ts'
 import { checkNext, commitInUse, promote, publish } from './release/publish.ts'
@@ -57,96 +54,8 @@ function setUp() {
       },
       { archive, image },
     )
-  /** Cloudflare's bucket as the gate sees it. */
-  const served = {
-    get: async (key: string) => {
-      const path = join(place, key)
-      if (!existsSync(path)) return null
-      const file = Bun.file(path)
-      return { body: file.stream(), size: file.size, json: () => file.json() }
-    },
-  }
-  const ask = (path: string, code?: string, method = 'GET') =>
-    gate(
-      new Request(settings.updateOrigin + path, {
-        method,
-        headers: code ? { Authorization: `Bearer ${code}` } : {},
-      }),
-      served,
-    )
-  const offer = async (code: string, current = '1.0.0') => {
-    const response = await ask(`/v1/updates/darwin/aarch64/${current}`, code)
-    return response.status === 200
-      ? ((await response.json()) as { version: string }).version
-      : response.status
-  }
-  return { bucket, names, place, release, ask, offer }
+  return { bucket, names, place, release }
 }
-
-describe('the invite gate', () => {
-  test('gives nothing without an invite that is on', async () => {
-    const { bucket, names, release, ask } = setUp()
-    release('1.0.1')
-    const code = await addInvite(bucket, names, 'Robin', 'early')
-    const paths = [
-      '/v1/invite',
-      '/v1/updates/darwin/aarch64/1.0.0',
-      '/v1/releases/1.0.1/app.tar.gz',
-      '/v1/anything',
-    ]
-    for (const path of paths) {
-      for (const wrong of [undefined, 'short', newCode(), '../channels/early'])
-        expect((await ask(path, wrong)).status).toBe(401)
-    }
-    expect((await ask('/v1/invite', code)).status).toBe(204)
-    turnOff(bucket, names, 'Robin')
-    for (const path of paths) expect((await ask(path, code)).status).toBe(401)
-    expect((await ask(`/install/${code}`)).status).toBe(401)
-    expect((await ask('/install/../channels/early.json')).status).toBe(404)
-  })
-
-  test('answers in the form the updater reads', async () => {
-    const { bucket, names, release, ask } = setUp()
-    release('1.0.1')
-    const code = await addInvite(bucket, names, 'Robin', 'early')
-    const found = await ask('/v1/updates/darwin/aarch64/1.0.0', code)
-    expect(found.headers.get('cache-control')).toBe('private, no-store')
-    const body = (await found.json()) as Record<string, string>
-    expect(body).toEqual({
-      version: '1.0.1',
-      notes: 'Notes for 1.0.1',
-      pub_date: '2026-12-26T00:00:00Z',
-      url: `${settings.updateOrigin}/v1/releases/1.0.1/app.tar.gz`,
-      signature: minisign('synthet1'),
-    })
-    const archive = await ask(new URL(body.url!).pathname, code)
-    expect(archive.headers.get('content-length')).toBe('17')
-    expect(await archive.text()).toBe('synthetic archive')
-    const image = await ask(`/install/${code}`)
-    expect(image.headers.get('content-disposition')).toContain('Job Applier 1.0.1.dmg')
-    expect(await image.text()).toBe('synthetic image')
-    expect((await ask('/v1/updates/darwin/aarch64/1.0.0', code, 'POST')).status).toBe(405)
-  })
-
-  test('offers each channel its own version and never an older one', async () => {
-    const { bucket, names, release, ask, offer } = setUp()
-    const early = await addInvite(bucket, names, 'Robin', 'early')
-    const everyone = await addInvite(bucket, names, 'Sam', 'everyone')
-    expect(await offer(early)).toBe(204)
-    expect((await ask(`/install/${everyone}`)).status).toBe(404)
-    release('1.0.1')
-    expect(await offer(early)).toBe('1.0.1')
-    expect(await offer(everyone)).toBe(204)
-    // Everyone cannot fetch what only Early has, even by its address.
-    expect((await ask('/v1/releases/1.0.1/app.tar.gz', everyone)).status).toBe(404)
-    promote(bucket, '1.0.1', sameKey)
-    expect(await offer(everyone)).toBe('1.0.1')
-    expect((await ask('/v1/releases/1.0.1/app.tar.gz', everyone)).status).toBe(200)
-    for (const current of ['1.0.1', '1.1.0', '2.0.0']) expect(await offer(early, current)).toBe(204)
-    expect(await offer(early, 'nonsense')).toBe(400)
-    expect((await ask('/v1/updates/windows/x86_64/1.0.0', early)).status).toBe(204)
-  })
-})
 
 describe('a release', () => {
   test('only moves forward, and everyone may skip a version', () => {
@@ -198,15 +107,6 @@ describe('a release', () => {
     expect(bucket.read('channels/early.json')).toBe('{"version":"1.0.2"}')
   })
 
-  test('a lost connection is never taken for an empty bucket', () => {
-    const answering = (status: number, stdout: string, stderr: string) =>
-      r2Bucket(() => ({ status, stdout, stderr }))
-    expect(answering(0, '{"version":"1.0.1"}', '').read('x')).toBe('{"version":"1.0.1"}')
-    expect(answering(1, '', 'ERROR The specified key does not exist.').read('x')).toBe(null)
-    const lost = answering(1, '', 'fetch failed')
-    expect(() => checkNext(lost, '1.0.0', 'a')).toThrow('did not answer')
-    expect(() => lost.write('x', '')).toThrow('refused')
-  })
 })
 
 describe('an invite', () => {

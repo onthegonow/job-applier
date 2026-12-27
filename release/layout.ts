@@ -1,4 +1,4 @@
-// What the private bucket holds. The gate reads it and the release scripts write it.
+// What the update server keeps (apps/updates), under the names the release scripts use.
 export const channels = ['early', 'everyone'] as const
 export type Channel = (typeof channels)[number]
 
