@@ -334,7 +334,8 @@ void test('reviews of two documents run beside a job’s browser work, and one d
   assert.equal(await host.running(), 3)
   const next = { ...eu, kind: 'review' as const, requestId: 'next' }
   await enqueue(host.db, next)
-  assert.deepEqual(await claim(host.db, host.runs, next, 'another-run'), { turn: 'wait' })
+  const noRun = { getRun: () => Promise.resolve(null) }
+  assert.deepEqual(await claim(host.db, noRun, next, 'another-run'), { turn: 'wait' })
 })
 
 void test('requests made in the app start at once', async (t) => {

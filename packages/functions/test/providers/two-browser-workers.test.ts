@@ -34,7 +34,7 @@ void test('two browser workers keep to their own tabs, and a lost one frees its 
   claudeHasPlugin()
   chooseAssistant('claude')
   const store = localSheetStore(db, undefined, paths)
-  const requests = []
+  const requests: Awaited<ReturnType<typeof approvedFill>>[] = []
   for (const form of forms) requests.push(await approvedFill(db, store, paths, form))
   await db
     .updateTable('jobApplierCodexRuns')

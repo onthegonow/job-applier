@@ -56,7 +56,8 @@ async function recordOutcome(db: Store, row: Outcome) {
 }
 
 export const claimAssistantTurn = pikkuSessionlessFunc({
-  description: 'Take this request’s turn: one browser request for each job, one review for each document.',
+  description:
+    'Take this request’s turn: one browser request for each job, one review for each document.',
   input: TurnRequest,
   output: TurnClaim,
   func: async ({ kysely, workflowService }, ticket, { workflowStep }) => {

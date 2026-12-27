@@ -222,8 +222,7 @@ void test('two browser turns run at once, each in a program of its own with its 
   const tasks = [turn('one'), turn('two')]
   await Promise.all(tasks.map((task) => provider.start(task)))
   assert.deepEqual(seen.sort(), ['one', 'two'])
-  for (const { taskId } of tasks)
-    assert.deepEqual(await provider.check(taskId), { state: 'ready' })
+  for (const { taskId } of tasks) assert.deepEqual(await provider.check(taskId), { state: 'ready' })
 })
 
 void test('a worker’s own reason, and one that a step gives, are answers', async (t) => {
