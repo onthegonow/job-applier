@@ -6,9 +6,9 @@ resource: func:getAppUpdates
 
 # User-controlled app updates
 
-The Mac app replaces itself as a whole, so the window and the server can never be on different versions. Its Rust shell finds, checks and installs the update, because a release whose server cannot start must still be replaceable by the next one. The web pages only show the state and one Install button.
+The Mac app replaces itself as a whole, so the window and the server can never be on different versions. Its Rust shell finds, checks and installs the update, because a release whose server cannot start must still be replaceable by the next one. The web pages only show the state and one “Quit and install” button.
 
-Nothing downloads or installs before the person asks. No update is forced. A reminder can be deferred for a day while a newer version warrants a fresh notice.
+Downloads happen automatically in the background, and a failed one is tried again at the next check. Nothing installs or restarts before the person clicks. No update is forced. A reminder can be deferred for a day while a newer version warrants a fresh notice.
 
 Versions only move forward. A bad release is fixed by the next one, and there is no way back in the app. Existing data always carries over: a safety copy is made before each migration, for repair by hand.
 

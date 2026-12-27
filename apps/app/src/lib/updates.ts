@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-// The Mac app finds and installs updates itself (`src-tauri/src/update.rs`), so the
+// The Mac app finds, downloads and installs updates itself (`src-tauri/src/update.rs`), so the
 // same calls work on the app's own pages and on the page shown without a server.
 type Off = 'preview' | 'no-key' | 'not-an-app' | 'move-to-applications'
 type Problem =
@@ -28,6 +28,8 @@ export type AppUpdate = Phase & {
   installed: string
   off: Off | null
   latest: string | null
+  /** The latest version is downloaded and checked, and waits for the person. */
+  ready: boolean
   notes: string | null
   problem: Problem | null
   checkedMs: number | null

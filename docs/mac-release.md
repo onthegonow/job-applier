@@ -225,7 +225,7 @@ After the five set-up steps:
 
 1. Release a version and install it from your own invite link. Drag it to Applications and open it. macOS must not warn you.
 2. Enter your code under **App updates**. It must say you are up to date.
-3. Release the next version. In the app, choose **Check now**, then **Install and restart**. The app must come back with the new version and all your data.
+3. Release the next version. In the app, choose **Check now**, wait for the download, then choose **Quit and install**. The app must come back with the new version and all your data.
 4. Make a second invite without `--early`. Its link must say that there is no release yet.
 5. Promote the version. The link must now download it.
 
