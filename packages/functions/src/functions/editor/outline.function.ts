@@ -130,7 +130,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
 export const getDocumentGeneration = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person each change with its `original`, `text` and `reason`, and what `placeholder` asks for. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter is `waiting` until they answered, and has `appliedVersion` once it is the saved one. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
+    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person each change with its `original`, `text` and `reason`, and what `placeholder` asks for. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter is `waiting` until they answered, and has `appliedVersion` once it is the saved one. One that is not `eligible` cannot be accepted: `validation.concerns` says why. While it is `running` and no task is listed, the app is between steps and no notice comes for that: read it again after about 20 seconds.',
   auth: false,
   readonly: true,
   input: GenerationRun,
