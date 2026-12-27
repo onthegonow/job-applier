@@ -1,10 +1,13 @@
 // A made-up checkout with work that must never run from a copy.
+import { createHash } from 'node:crypto'
 import {
   copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -20,6 +23,7 @@ import {
 import { createCoercionPlugin } from '@pikku/kysely'
 import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { sql } from 'kysely'
+import migrator from '@pikku/migrator-sql/package.json' with { type: 'json' }
 import { coercionMap } from '#job-db/coercion.gen.js'
 import type { DB } from '#job-db/schema.gen.js'
 
@@ -104,15 +108,27 @@ export async function applyMigrations(file: string, from = migrations) {
   }
 }
 const migrated = new Map<string, Promise<Buffer>>()
-/** Writes an empty database with every migration. They run once per test process. */
+/** The database after `from`'s migrations. Every test file runs in a process or realm of its own, so
+ * the result is kept in the temporary folder of the machine, under a name that its migrations and
+ * the migrator's version give. */
+async function migratedBytes(from: string) {
+  const hash = createHash('sha256').update(migrator.version)
+  for (const name of readdirSync(from).sort())
+    hash.update(`\0${name}\0`).update(readFileSync(join(from, name)))
+  const kept = join(process.env.JOB_APPLIER_TEST_CACHE ?? tmpdir(), hash.digest('hex') + '.db')
+  if (existsSync(kept)) return readFileSync(kept)
+  const first = scratchFile('.db')
+  await applyMigrations(first, from)
+  mkdirSync(dirname(kept), { recursive: true })
+  // Another worker may do the same now. A rename leaves one whole file, whoever is last.
+  const own = `${kept}.${crypto.randomUUID()}`
+  copyFileSync(first, own)
+  renameSync(own, kept)
+  return readFileSync(first)
+}
+/** Writes an empty database with every migration. */
 export async function migratedFile(file: string, from = migrations) {
-  if (!migrated.has(from)) {
-    const first = scratchFile('.db')
-    migrated.set(
-      from,
-      applyMigrations(first, from).then(() => readFileSync(first)),
-    )
-  }
+  if (!migrated.has(from)) migrated.set(from, migratedBytes(from))
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, await migrated.get(from)!)
 }

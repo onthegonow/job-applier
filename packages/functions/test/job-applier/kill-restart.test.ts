@@ -1,7 +1,8 @@
 // The one test that kills the real server. A LinkedIn message and a Sheets write are under way at
 // that moment, and a form fill waits for the one browser seat that the message has. Neither of the
 // first two may happen again, and the fill must still happen, once. The other moments a crash can
-// strike are covered in this process by outreach-crash, recover and sheet-sync.
+// strike, such as inside the form, are covered in this process by outreach-crash, recover and
+// sheet-sync.
 import assert from 'node:assert/strict'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -181,10 +182,6 @@ void test(
     await until('the fill', () => effects()[1], 10_000)
     assert.deepEqual(await state(), ['uncertain', 'running', 0])
     assert.deepEqual(await fills(), [{ status: 'running' }])
-    // Killed inside the form, it is not entered again.
-    await kill(0)
-    await app.start()
-    await settle(['uncertain', 'blocked', 0], '')
     assert.deepEqual(effects(), [1, 1, 1])
     assert.equal(app.log('turns.log').length, 2)
   },

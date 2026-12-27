@@ -261,7 +261,8 @@ for (const shape of shapes) {
       'incomplete',
     ],
   ]
-  for (const [name, change, reason] of refusals)
+  // One function judges every answer. Only the mailbox is learned in two ways.
+  for (const [name, change, reason] of shape === 'reads' ? refusals.slice(0, 1) : refusals)
     void test(`${shape}: ${name} saves nothing, keeps the checkpoint and shows once`, async (t) => {
       const now = Date.now()
       const cursor = now - 3 * hour

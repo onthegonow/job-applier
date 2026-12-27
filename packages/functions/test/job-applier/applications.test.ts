@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   existsSync,
@@ -40,6 +40,7 @@ import {
   writeJson,
   writePrivate,
 } from '../../src/job-applier/storage.js'
+import { setEnv } from '../lib/fixtures/set-env.js'
 
 function fixture() {
   const paths = jobApplierPaths(mkdtempSync(join(tmpdir(), 'job-applier-test-')))
@@ -96,6 +97,16 @@ function fixture() {
     pdf,
     cleanup: () => rmSync(paths.root, { recursive: true, force: true }),
   }
+}
+
+/** Prints the page's own markup as the PDF. scripts/test-packaged-pdf.mjs prints a tailored résumé
+ * with the real Chromium, in the same CI job. */
+function standInPrinter(t: TestContext, root: string) {
+  setEnv(t, { JOB_APPLIER_ROOT: root, JOB_APPLIER_RENDER_BUN: process.execPath })
+  writePrivate(
+    join(root, 'packages/functions/src/job-applier/pdf-renderer.ts'),
+    `process.stdout.write('%PDF-' + (await Bun.stdin.json()).html)`,
+  )
 }
 
 void test('reuses verified master bytes, blocks stale approval and serializes submission attempts', async (t) => {
@@ -239,9 +250,10 @@ void test('rejects source tampering, foreign paths and unauthorized résumé fie
   await assert.rejects(() => readArchive('42', f.paths), /Invalid posting archive path/)
 })
 
-void test('tailors a résumé using a private Chromium print', { timeout: 35_000 }, async (t) => {
+void test('a tailored résumé prints only the changed text', async (t) => {
   const f = fixture()
   t.after(f.cleanup)
+  standInPrinter(t, f.paths.root)
   const doc = assembleResume(
     'EU',
     {
@@ -252,50 +264,41 @@ void test('tailors a résumé using a private Chromium print', { timeout: 35_000
     f.paths,
   )
   const result = await buildResume(doc, join(f.paths.applier, '42', 'tailored'))
-  const pdf = readFileSync(result)
-  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
   const html = readFileSync(result.replace(/\.pdf$/, '.html'), 'utf8')
+  assert.equal(readFileSync(result, 'utf8'), '%PDF-' + html)
   assert.match(html, /Tailored title/)
   assert.match(html, /Specific summary/)
   assert.match(html, /Designed an accessible tool/)
   assert.doesNotMatch(html, /Reviewed designs/)
 })
 
-void test(
-  'a saved job copy reaches the reviewed packet under the exact regional upload filename',
-  { timeout: 35_000 },
-  async (t) => {
-    const f = fixture()
-    t.after(f.cleanup)
-    const { resume } = await import('../../src/job-applier/drafts.js')
-    const base = join(f.paths.local, 'cv-editor')
-    const html = readFileSync(join(f.paths.local, 'resumes/published/EU/index.html'), 'utf8')
-    writePrivate(
-      join(base, 'template.html'),
-      html
-        .replace('Example Person', '<span data-field="t1"></span>')
-        .replace('Reviewed designs', '<span data-field="t2"></span>'),
-    )
-    writeJson(join(base, 'draft.json'), { t1: 'Example Person', t2: 'Reviewed designs' })
-    await resume('eu', { t2: ['Reviewed designs', 'Directed design reviews'] }, f.paths.root, '42')
-    const prepared = await prepareApplication('42', 'EU', f.paths)
-    const { pdf, filename } = await readPreparedResume('42', prepared.sha256, f.paths)
-    assert.equal(filename, 'Example-Person-EU.pdf')
-    assert.ok(prepared.pdf.endsWith('/' + filename))
-    assert.match(
-      readFileSync(prepared.pdf.replace(/\.pdf$/, '.html'), 'utf8'),
-      /Directed design reviews/,
-    )
-    assert.equal(digest(pdf), prepared.sha256)
-    await resume(
-      'eu',
-      { t2: ['Directed design reviews', 'Built new products'] },
-      f.paths.root,
-      '42',
-    )
-    await assert.rejects(checkApplication('42', prepared.sha256, f.paths), /changed/)
-  },
-)
+void test('a saved job copy reaches the reviewed packet under the exact regional upload filename', async (t) => {
+  const f = fixture()
+  t.after(f.cleanup)
+  standInPrinter(t, f.paths.root)
+  const { resume } = await import('../../src/job-applier/drafts.js')
+  const base = join(f.paths.local, 'cv-editor')
+  const html = readFileSync(join(f.paths.local, 'resumes/published/EU/index.html'), 'utf8')
+  writePrivate(
+    join(base, 'template.html'),
+    html
+      .replace('Example Person', '<span data-field="t1"></span>')
+      .replace('Reviewed designs', '<span data-field="t2"></span>'),
+  )
+  writeJson(join(base, 'draft.json'), { t1: 'Example Person', t2: 'Reviewed designs' })
+  await resume('eu', { t2: ['Reviewed designs', 'Directed design reviews'] }, f.paths.root, '42')
+  const prepared = await prepareApplication('42', 'EU', f.paths)
+  const { pdf, filename } = await readPreparedResume('42', prepared.sha256, f.paths)
+  assert.equal(filename, 'Example-Person-EU.pdf')
+  assert.ok(prepared.pdf.endsWith('/' + filename))
+  assert.match(
+    readFileSync(prepared.pdf.replace(/\.pdf$/, '.html'), 'utf8'),
+    /Directed design reviews/,
+  )
+  assert.equal(digest(pdf), prepared.sha256)
+  await resume('eu', { t2: ['Directed design reviews', 'Built new products'] }, f.paths.root, '42')
+  await assert.rejects(checkApplication('42', prepared.sha256, f.paths), /changed/)
+})
 
 void test('the private voice sample changes the letter snapshot without becoming evidence', async (t) => {
   const f = fixture()

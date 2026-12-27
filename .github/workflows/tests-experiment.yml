@@ -1,0 +1,32 @@
+name: Tests experiment
+on:
+  push:
+    branches: [feat/tests]
+jobs:
+  time:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: |
+          echo "PIKKU_CONTENT_SIGNING_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
+          echo "PRINT_CHROMIUM=$(command -v google-chrome)" >> "$GITHUB_ENV"
+          bunx --bun pikku bootstrap
+          bunx --bun pikku all
+          bunx --bun pikku db migrate
+          bun run build
+      - run: |
+          bun run test:unit --timings "$RUNNER_TEMP/new.json" --update-timings || true
+          git checkout -q 9629033520187cfc8f83cbcb079ce864539f66ba -- packages/functions/test scripts apps/app/test
+          bun run test:unit --timings "$RUNNER_TEMP/old.json" --update-timings || true
+          jq -c '{NEW:.files}' "$RUNNER_TEMP/new.json"
+          jq -c '{OLD:.files}' "$RUNNER_TEMP/old.json"

@@ -4,6 +4,8 @@
 // steps that change can break, and then only the test files the change affects. Pikku calls
 // functions and workflow steps by name, so a test is affected not only when it imports a changed
 // file but also when it names, as a string, something a changed backend file exports or registers.
+// A test that loads the app through its generated entry is followed further: from each route, function
+// and schedule named on the way to the file behind it, and on through that file's imports.
 //
 // Run it directly, never inside the `heavy` lock: it takes the lock for each command itself.
 //   --base <ref>   compare with this instead of origin/main
@@ -53,7 +55,7 @@ export const guards = [
 export const testRoots = ['packages/functions/test', 'scripts', 'apps/app/test']
 const notUnit = /^scripts\/mac-(app|pdf)\.test\.ts$/
 const code = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/
-const isTest = (file: string) =>
+export const isTest = (file: string) =>
   /\.(test|spec)\.(ts|tsx|js|jsx|mjs|cjs)$/.test(file) &&
   testRoots.some((root) => file.startsWith(`${root}/`)) &&
   !notUnit.test(file)
@@ -66,7 +68,8 @@ const unseen: [RegExp, string][] = [
   [new RegExp(`^${preload}$`), 'is loaded before every test file'],
   [/^db\//, 'is a migration, which every test with a database runs'],
 ]
-// A changed file may send this many test files to run. Past it, only the nearest ones run.
+// A changed file may send this many test files to run. Past it, only the nearest ones run: as many
+// steps away as fit, and always those one step away.
 const tooMany = 30
 
 const importPattern =
@@ -197,6 +200,34 @@ export function names(source: string) {
   return { exact, starts }
 }
 
+// The generated entry that registers the whole app. Git does not have it, so imports end there.
+const entry = /(^|\/)pikku-bootstrap\.gen(\.\w+)?$/
+// What the entry runs for every request, whatever is asked: it has no name to call it by.
+const everywhere = /\badd(?:Global|HTTP)(?:Middleware|Permission)\(|\bwireAddon\(/
+
+/** Where each name the generated entry registers is defined: functions, workflows, schedules and
+ * routes. A name ending in `/` stands for every route below it, as in `'/tasks/' + action`. */
+export function registered(repo: Repo) {
+  const at = new Map<string, Set<string>>()
+  const always: string[] = []
+  const add = (name: string, file: string) => at.set(name, (at.get(name) ?? new Set()).add(file))
+  for (const file of repo.files) {
+    if (!file.startsWith(backend) || !code.test(file)) continue
+    const source = repo.read(file) ?? ''
+    if (everywhere.test(source)) always.push(file)
+    for (const [, name] of source.matchAll(/\bexport\s+const\s+(\w+)\s*=\s*pikku\w*\(/g))
+      add(name, file)
+    if (!/\bwire[A-Z]\w*\(/.test(source)) continue
+    for (const [, name] of source.matchAll(/\bname\s*:\s*['"]([^'"\n]+)['"]/g)) add(name, file)
+    for (const [, route] of source.matchAll(/\broute\s*:\s*['"](\/[^'"\n]*)['"]/g)) {
+      add(route, file)
+      for (let end = route.indexOf('/', 1); end > 0; end = route.indexOf('/', end + 1))
+        add(route.slice(0, end + 1), file)
+    }
+  }
+  return { at, always }
+}
+
 const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /** The unit test files a change affects, each with its reason, and the changed files whose
@@ -252,59 +283,89 @@ export function affectedTests(repo: Repo, changed: string[]) {
     touches.set(file, how)
     return how
   }
-  const direct = new Map<string, string[]>()
-  const imported = (file: string) => {
-    let list = direct.get(file)
-    if (!list) {
+  type Links = { imports: string[]; entry: boolean; calls: string[] }
+  const app = registered(repo)
+  const links = new Map<string, Links>()
+  const linked = (file: string) => {
+    let found = links.get(file)
+    if (!found) {
       const source = code.test(file) ? (repo.read(file) ?? '') : ''
-      const all = imports(source).map((name) => resolve(file, name))
-      list = [...new Set(all.filter((to): to is string => !!to))]
-      direct.set(file, list)
+      const all = imports(source)
+      const to = all.map((name) => resolve(file, name)).filter((path) => path !== undefined)
+      // Backend code names functions for many reasons, such as labels. Only a workflow's count.
+      const callsByName = !file.startsWith(backend) || /\bworkflow\.(do|waitFor)\(/.test(source)
+      const literals = callsByName ? [...source.matchAll(/['"`](\/?\w[\w/-]*)/g)] : []
+      const calls = literals.flatMap(([, name]) => [...(app.at.get(name) ?? [])])
+      found = {
+        imports: [...new Set(to)],
+        entry: all.some((name) => entry.test(name)),
+        calls: [...new Set(calls)],
+      }
+      links.set(file, found)
     }
-    return list
+    return found
   }
 
-  // For each test: the changed files that reach it, each with the first reason found. `near`
-  // is a test that changed, names the change itself or imports the changed file directly.
-  const reached = new Map<string, Map<string, { why: string; near: boolean }>>()
+  // For each test: the changed files that reach it, each with the first reason found and how many
+  // files away it is. A test that changed or names the change itself is 0 away, one that imports
+  // the changed file directly is 1 away.
+  const reached = new Map<string, Map<string, { why: string; far: number }>>()
   for (const test of tests) {
-    const causes = new Map<string, { why: string; near: boolean }>()
+    const causes = new Map<string, { why: string; far: number }>()
     const depth = new Map([[test, 0]])
     const queue = [test]
+    let running = false
+    const visit = (files: string[], far: number) => {
+      for (const next of files)
+        if (!depth.has(next)) {
+          depth.set(next, far)
+          queue.push(next)
+        }
+    }
     for (let at = 0; at < queue.length; at++) {
       const file = queue[at]
       const far = depth.get(file)!
       for (const [cause, how] of touched(file)) {
         if (causes.has(cause) || blind.has(cause)) continue
         const through = how === 'changed' ? `imports ${file}` : `imports ${file}, which ${how}`
-        causes.set(cause, {
-          why: file === test ? how : through,
-          near: far === 0 || (far === 1 && how === 'changed'),
-        })
+        // A helper that only names the change is itself one more step on the way to it.
+        const steps = how === 'changed' || far === 0 ? far : far + 1
+        causes.set(cause, { why: file === test ? how : through, far: steps })
       }
-      for (const next of imported(file))
-        if (!depth.has(next)) {
-          depth.set(next, far + 1)
-          queue.push(next)
-        }
+      const { imports: next, entry: starts, calls } = linked(file)
+      visit(next, far + 1)
+      if (running) visit(calls, far + 1)
+      // From here on the whole app is loaded, so what was named before this file counts too.
+      else if (starts) {
+        running = true
+        visit(app.always, far + 1)
+        for (const seen of queue.slice(0, at + 1)) visit(linked(seen).calls, far + 1)
+      }
     }
     reached.set(test, causes)
   }
   // A file most tests load is a fixture, not a reason to run them all: only the nearest run.
-  const wide = new Set<string>()
+  const within = new Map<string, number>()
   for (const file of changed) {
     if (blind.has(file) || isTest(file)) continue
-    const all = tests.filter((test) => reached.get(test)!.has(file))
-    if (all.length <= tooMany) continue
-    const near = all.filter((test) => reached.get(test)!.get(file)!.near).length
-    wide.add(file)
-    blind.set(file, `reaches ${all.length} of ${tests.length} test files: only ${near} run here`)
+    const steps = tests.flatMap((test) => reached.get(test)!.get(file)?.far ?? [])
+    if (steps.length <= tooMany) continue
+    const upTo = (far: number) => steps.filter((step) => step <= far).length
+    let far = 1
+    while (upTo(far + 1) <= tooMany) far++
+    within.set(file, far)
+    blind.set(
+      file,
+      `reaches ${steps.length} of ${tests.length} test files: only the ${upTo(far)} nearest run here`,
+    )
   }
 
   const chosen = new Map<string, string>()
   for (const guard of guards) if (repo.files.includes(guard)) chosen.set(guard, 'always runs')
   for (const test of tests) {
-    const cause = [...reached.get(test)!].find(([file, { near }]) => near || !wide.has(file))
+    const cause = [...reached.get(test)!].find(
+      ([file, { far }]) => far <= (within.get(file) ?? Infinity),
+    )
     if (cause && !chosen.has(test)) chosen.set(test, cause[1].why)
   }
   return { tests: chosen, blind }
@@ -426,6 +487,9 @@ export function plan(
             'test',
             '--timeout',
             '60000',
+            // Each file in a process state of its own, as in CI, and no more workers than leave room
+            // for the other checkouts on this Mac.
+            ...(tests.length > 8 ? ['--parallel=4'] : []),
             '--preload',
             `./${preload}`,
             ...paths,

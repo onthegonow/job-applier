@@ -7,7 +7,7 @@ import { ActionError, codexTurn, type Turn } from '../../src/job-applier/codex-c
 import { codexProvider as codexProviderWith } from '../../src/providers/adapters/codex-text.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
-import { database } from './assistant-server.test.js'
+import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 import { complete, contractCases } from './contract-cases.js'
 import { standIn, turnInput } from '../lib/fixtures/stand-in-codex.js'
 import type { FakeReply } from './fake-provider.js'

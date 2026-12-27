@@ -33,6 +33,22 @@ const files: Record<string, string> = {
   'packages/functions/test/queue.test.ts': `import { head } from './helper.js'`,
   'packages/functions/test/helper.ts': `export { next as head } from '../src/lib/queue.js'`,
   'packages/functions/test/clock.test.ts': `import { now } from '../src/lib/clock.ts'`,
+  // A command that calls the app's routes, and a test that runs the whole app through its
+  // generated entry, which is not in the checkout.
+  'packages/functions/src/middleware/access.middleware.ts': `export const only = pikkuMiddleware({})`,
+  'packages/functions/src/wirings/tasks.http.ts': `
+    import { only } from '../middleware/access.middleware.js'
+    wireHTTP({ method: 'post', route: '/tasks/list', func: listTasks, middleware: [only] })`,
+  'packages/functions/src/wirings/other.http.ts': `wireHTTP({ route: '/other/read', func: read })`,
+  'packages/functions/test/server.ts': `import '../.pikku/pikku-bootstrap.gen.js'`,
+  'packages/functions/test/other.test.ts': `import './server.js'; await post('/other/read')`,
+  'packages/functions/test/unloaded.test.ts': `assert.equal(path, '/tasks/list')`,
+  'scripts/lead.ts': `
+    import { now } from '../packages/functions/src/lib/clock.js'
+    export const lead = (path) => post('/tasks/' + path)`,
+  'scripts/lead.test.ts': `
+    import { lead } from './lead.js'
+    import '../packages/functions/test/server.js'`,
   'scripts/pikku-native.test.ts': '',
   'scripts/provider-boundary.test.ts': '',
   'docs/notes.md': 'checkUsageLimit',
@@ -68,10 +84,40 @@ void test('a test is chosen by its imports and by the names a changed backend fi
   assert.deepEqual([lock.tests, lock.blind.size], [[], 2])
 })
 
+void test('a test that runs the whole app is chosen by the routes it calls', () => {
+  // The break this comes from: middleware on a route that only a command's own code names.
+  assert.deepEqual(chosen('packages/functions/src/middleware/access.middleware.ts').tests, [
+    'scripts/lead.test.ts',
+  ])
+  assert.deepEqual(chosen('packages/functions/src/wirings/other.http.ts').tests, [
+    'packages/functions/test/other.test.ts',
+  ])
+  // And by what the command imports.
+  assert.deepEqual(chosen('packages/functions/src/lib/clock.ts').tests, [
+    'packages/functions/test/clock.test.ts',
+    'scripts/lead.test.ts',
+  ])
+})
+
+void test('a file that most tests reach runs only the nearest of them, and says so', () => {
+  const many: Record<string, string> = {
+    'packages/functions/src/lib/base.ts': 'export const base = 1',
+    'packages/functions/src/lib/far.ts': `import { base } from './base.js'`,
+    'packages/functions/test/near.test.ts': `import { base } from '../src/lib/base.js'`,
+  }
+  for (let at = 0; at < 30; at++)
+    many[`packages/functions/test/far-${at}.test.ts`] = `import '../src/lib/far.js'`
+  const all = { files: Object.keys(many), read: (file: string) => many[file] }
+  const { tests, blind } = affectedTests(all, ['packages/functions/src/lib/base.ts'])
+  assert.deepEqual([...tests.keys()], ['packages/functions/test/near.test.ts'])
+  assert.match([...blind.values()].join(), /reaches 31 of 31 .* only the 1 nearest/)
+})
+
 void test('a relative import of a generated folder is reported, its alias is not', () => {
   const ignored = (folders: string[]) => folders.filter((folder) => folder.includes('.pikku'))
   assert.deepEqual(generatedImports(repo, ignored), [
     'packages/functions/src/lib/manifest.ts imports ../../.pikku/mcp/mcp.gen.json',
+    'packages/functions/test/server.ts imports ../.pikku/pikku-bootstrap.gen.js',
   ])
 })
 
@@ -113,7 +159,8 @@ void test('steps run only for what a change can break', () => {
     [],
   )
   // The same flags, folders and paths as the unit command CI runs.
-  const unit: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts['test:unit']
+  const unit: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+    .scripts['test:unit']
   const tests = plan([], guards).at(-1)!.run.join(' ')
   assert.match(tests, /^bun --no-env-file test --timeout 60000 --preload (\S+) \.\/scripts\//)
   assert.ok(unit.includes(/--preload (\S+)/.exec(tests)![1]))

@@ -464,10 +464,10 @@ void test(
     cpSync(plugin, copy, { recursive: true })
     const file = join(copy, 'hooks/hooks.json')
     const timeout = hookOf('Stop').timeout
-    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '61'))
+    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '60.4'))
     const started = Date.now()
     assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })
-    assert.ok(Date.now() - started >= 750)
+    assert.ok(Date.now() - started >= 300)
     await stop()
     assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })
   },
@@ -508,10 +508,49 @@ function guard(input: unknown, root: string, folder = plugin, path = process.env
   return permissionDecision as string
 }
 
+/** What the guard decides about each call. One process loads the shipped program afresh for every
+ * call, as the hook would, because starting a process for each takes most of this file's time. */
+function decisions(calls: object[], root: string) {
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    [
+      '--no-env-file',
+      '-e',
+      `
+      const fs = require('node:fs')
+      const { guard, calls } = JSON.parse(fs.readFileSync(0, 'utf8'))
+      const real = fs.readFileSync
+      let input, output
+      fs.readFileSync = (file, ...rest) => (file === 0 ? input : real(file, ...rest))
+      require('node:module').syncBuiltinESMExports()
+      const print = console.log
+      console.log = (text) => (output = JSON.parse(text).hookSpecificOutput.permissionDecision)
+      const all = []
+      for (const [at, call] of calls.entries()) {
+        input = JSON.stringify(call)
+        output = 'open'
+        await import(guard + '?' + at)
+        all.push(output)
+      }
+      print(JSON.stringify(all))`,
+    ],
+    {
+      env: { HOME: root, PATH: process.env.PATH, JOB_APPLIER_ROOT: root },
+      input: JSON.stringify({ guard: join(plugin, 'scripts/guard.mjs'), calls }),
+      encoding: 'utf8',
+    },
+  )
+  assert.equal(status, 0, stderr)
+  return JSON.parse(stdout) as string[]
+}
+
 void test('the guard holds each of the plugin’s agents to its few tools', async (t) => {
   const { root } = await setup(t)
-  const use = (agent: string, tool: string) =>
-    guard({ agent_type: 'job-applier:' + agent, tool_name: tool, tool_input: {} }, root)
+  const call = (agent: string, tool: string) => ({
+    agent_type: 'job-applier:' + agent,
+    tool_name: tool,
+    tool_input: {},
+  })
   const open = {
     worker: [ours + 'claim_task', ours + 'submit_result', ours + 'release_task'],
     'browser-worker': [
@@ -535,8 +574,6 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
     ],
     'mail-sender': [ours + 'submit_result', gmail + 'get_thread', gmail + 'reply', 'ToolSearch'],
   }
-  for (const [agent, tools] of Object.entries(open))
-    for (const tool of tools) assert.equal(use(agent, tool), 'open', agent + ' ' + tool)
   const shut = {
     worker: [
       'Bash',
@@ -591,8 +628,23 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
     ],
     'some-later-agent': [ours + 'claim_task'],
   }
-  for (const [agent, tools] of Object.entries(shut))
-    for (const tool of tools) assert.equal(use(agent, tool), 'deny', agent + ' ' + tool)
+  const pairs = (each: Record<string, string[]>) =>
+    Object.entries(each).flatMap(([agent, tools]) => tools.map((tool) => [agent, tool] as const))
+  const all = [...pairs(open), ...pairs(shut)]
+  const decided = decisions(
+    all.map(([agent, tool]) => call(agent, tool)),
+    root,
+  )
+  assert.deepEqual(
+    all.map(([agent, tool], at) => `${agent} ${tool} ${decided[at]}`),
+    [
+      ...pairs(open).map(([agent, tool]) => `${agent} ${tool} open`),
+      ...pairs(shut).map(([agent, tool]) => `${agent} ${tool} deny`),
+    ],
+  )
+  // And through the hook itself, once each way.
+  assert.equal(guard(call('worker', ours + 'claim_task'), root), 'open')
+  assert.equal(guard(call('worker', 'Bash'), root), 'deny')
 })
 
 void test('the guard blocks our agents when it cannot decide, and nobody else ever', async (t) => {

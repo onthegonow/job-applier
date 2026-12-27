@@ -20,6 +20,8 @@ import { createSingletonServices } from '../../../src/services.js'
 import { lifecycle } from '../../../src/lifecycle.js'
 import { jobApplierPaths } from '../../../src/job-applier/storage.js'
 import { migratedFile, openDatabase, quietDatabase, syntheticFiles } from './synthetic.js'
+import { skipRetryDelays } from './quick-retries.js'
+import { setEnv } from './set-env.js'
 import { until } from './until.js'
 import '../../../.pikku/pikku-bootstrap.gen.js'
 
@@ -47,8 +49,9 @@ const launchChecks = ['recoverCompanyResearch', 'recoverLetterPdfs']
 
 class QuickScheduler extends InMemorySchedulerService {
   launch = new Map<string, Promise<unknown>>()
-  /** Pauses this long, in milliseconds, stay as they are, for a test about a waiting run. */
+  /** Pauses this long, in milliseconds, last until `hurry`, for a test about a waiting run. */
   held?: number
+  waiting: (() => Promise<unknown>)[] = []
   override async scheduleRPC(
     ...[delay, ...rest]: Parameters<InMemorySchedulerService['scheduleRPC']>
   ) {
@@ -60,24 +63,15 @@ class QuickScheduler extends InMemorySchedulerService {
       this.launch.set(rest[0], rpc.rpcWithWire(rest[0], rest[1], {}).catch(failed))
       return 'launch'
     }
-    return super.scheduleRPC(milliseconds(delay) === this.held ? delay : 1, ...rest)
+    if (milliseconds(delay) !== this.held) return super.scheduleRPC(1, ...rest)
+    this.waiting.push(() => super.scheduleRPC(1, ...rest))
+    return 'held'
+  }
+  async hurry() {
+    this.held = undefined
+    for (const go of this.waiting.splice(0)) await go()
   }
   override async start() {}
-}
-
-/** Pikku waits between a step's attempts on a plain timer. Only that wait is skipped, not the
- * 20 seconds after which a working step renews its claim. */
-function skipRetryDelays(t: TestContext) {
-  const wait = globalThis.setTimeout
-  const quick = (run: () => void, ms?: number, ...rest: []) =>
-    wait(
-      run,
-      ms && ms >= 1000 && ms < 20_000 && /workflow-step-retry/.test(new Error().stack ?? '')
-        ? 1
-        : ms,
-      ...rest,
-    )
-  t.mock.method(globalThis, 'setTimeout', quick as typeof setTimeout)
 }
 
 type Runtime = ConstructorParameters<typeof KyselyLeaseService>[0]
@@ -111,15 +105,13 @@ export async function localApp(
   const binary = join(root, 'stand-in-assistant')
   if (assistant)
     writeFileSync(binary, '#!' + process.execPath + ' --no-env-file\n' + assistant, { mode: 0o700 })
-  const settings = {
+  setEnv(t, {
     JOB_APPLIER_ROOT: root,
     FRONTEND_URL: origin,
     // Without a stand-in this names no file, so no installed assistant can start.
     JOB_APPLIER_CODEX_BIN: binary,
     ...env,
-  }
-  const before = Object.keys(settings).map((name) => [name, process.env[name]] as const)
-  Object.assign(process.env, settings)
+  })
 
   // The test's own connection stays open while the app's comes and goes.
   const db = openDatabase(file)
@@ -205,9 +197,6 @@ export async function localApp(
     endAssistants()
     await db.destroy()
     for (const undo of restore) undo()
-    for (const [name, value] of before)
-      if (value === undefined) delete process.env[name]
-      else process.env[name] = value
     rmSync(root, { recursive: true, force: true })
   })
 
@@ -238,8 +227,8 @@ export async function localApp(
       for (const check of launchChecks) assert.ok(launch.has(check), check + ' runs at launch')
       await app.workflowService.recoverWorkflows({ startup: true })
     },
-    /** From here on, no pause stays as it is. */
-    hurry: () => void (app!.schedulerService.held = undefined),
+    /** Ends the pauses that were held. From here on, none is. */
+    hurry: () => app!.schedulerService.hurry(),
     /** The checks the app makes at launch have finished. */
     launched: () => Promise.all(app!.schedulerService.launch.values()),
     /** Runs one of the app's schedules now. */

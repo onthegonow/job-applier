@@ -17,7 +17,7 @@ void test('background Codex threads are archived on completion, resume and inter
   const threadId = crypto.randomUUID()
   writeFileSync(
     binary,
-    `#!/usr/bin/env node
+    `#!${process.execPath} --no-env-file
 const fs=require('node:fs')
 if(process.argv[2]==='archive'){
  fs.appendFileSync('history',process.argv[3]+'\\n')

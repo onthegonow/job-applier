@@ -130,18 +130,6 @@ void test('a sync killed after Google took the rows', async (t) => {
   assert.doesNotMatch(steps, /Added here|Corrected in the Sheet/)
 })
 
-void test('a write that fails after Google took it is read back at once', async (t) => {
-  const app = await setup(t)
-  await app.start()
-  app.sheet.mode = 'broken'
-  await app.post()
-  await app.ended('failed')
-  assert.equal(app.sheet.calls('write'), 1)
-  const [kept] = await app.catalog()
-  assert.equal(kept.baseline, kept.cells)
-  assert.match((await app.status()).error, /^The sync stopped while writing/)
-})
-
 void test('requests share one sync without waiting for Google, and it sends a later edit too', async (t) => {
   const app = await setup(t)
   await app.start()
@@ -161,7 +149,7 @@ void test('requests share one sync without waiting for Google, and it sends a la
   assert.deepEqual([dirty, queued, running], [0, false, false])
 })
 
-void test('without a connection the edits stay pending', async (t) => {
+void test('without a connection the edits stay pending, and a write that fails after Google took it is read back', async (t) => {
   const app = await setup(t, { JOB_APPLIER_GOOGLE_ACCESS_TOKEN: '' })
   await app.start()
   const { status, body } = await app.post()
@@ -177,15 +165,39 @@ void test('without a connection the edits stay pending', async (t) => {
   await app.post()
   await app.ended('completed')
   assert.match(JSON.stringify((await app.runs())[0].output), /not-connected/)
+  app.sheet.mode = 'broken'
+  await app.post()
+  await until('the failed write', async () => (await app.runs())[1]?.status === 'failed')
+  assert.equal(app.sheet.calls('write'), 1)
+  const [kept] = await app.catalog()
+  assert.equal(kept.baseline, kept.cells)
+  assert.match((await app.status()).error, /^The sync stopped while writing/)
 })
 
-void test('a connector plan survives a restart and is used once', async (t) => {
+void test('a connector plan outlives a restart, expires unanswered and is used once', async (t) => {
   const app = await setup(t)
   await app.start()
   const before = {
     requirements: [header.split(','), ...app.sheet.rows()],
     questions: [QuestionHeaders],
   }
+  const after = { ...before, requirements: arrived }
+  const late = (await app.post('/plan', before)).body.token as string
+  await app.ended('suspended', 'connectorCatalogPlan')
+  await app.kill()
+  const { rows: saved } = await sql<{ state: string }>`
+    select state from workflow_runs where workflow_run_id=${late}`.execute(app.db)
+  const state = typeof saved[0].state === 'string' ? saved[0].state : JSON.stringify(saved[0].state)
+  const past = state.replace(/"expiresAt":"[^"]+"/, '"expiresAt":"2026-01-01T00:00:00.000Z"')
+  assert.notEqual(past, state)
+  await sql`update workflow_runs set state=${past} where workflow_run_id=${late}`.execute(app.db)
+  await app.start()
+  assert.equal((await app.post('/confirm', { token: late, ...after })).status, 409)
+  await until('the expiry', async () =>
+    JSON.stringify((await app.runs('connectorCatalogPlan'))[0].output)?.includes('expired'),
+  )
+  assert.equal((await app.status()).dirty, 1)
+
   const plan = await app.post('/plan', before)
   assert.equal(plan.status, 200, JSON.stringify(plan.body))
   assert.equal(plan.body.updates.length, 1)
@@ -193,36 +205,13 @@ void test('a connector plan survives a restart and is used once', async (t) => {
   await app.kill()
   await app.start()
   assert.equal((await app.post('/confirm', { token, ...before })).status, 409)
-  const after = { ...before, requirements: arrived }
   const done = await app.post('/confirm', { token, ...after })
   assert.equal(done.status, 200, JSON.stringify(done.body))
   assert.deepEqual([done.body.dirty, done.body.queued], [0, false])
-  await app.ended('completed', 'connectorCatalogPlan')
+  await until(
+    'the plan to end',
+    async () => (await app.runs('connectorCatalogPlan'))[1]?.status === 'completed',
+  )
   assert.equal((await app.post('/confirm', { token, ...after })).status, 409)
   assert.equal(app.sheet.calls('write'), 0)
-})
-
-void test('an unanswered connector plan expires, also across a restart', async (t) => {
-  const app = await setup(t)
-  await app.start()
-  const rows = {
-    requirements: [header.split(','), ...app.sheet.rows()],
-    questions: [QuestionHeaders],
-  }
-  const { token } = (await app.post('/plan', rows)).body
-  await app.ended('suspended', 'connectorCatalogPlan')
-  await app.kill()
-  const { rows: saved } = await sql<{ state: string }>`
-    select state from workflow_runs where workflow_run_id=${token}`.execute(app.db)
-  const state = typeof saved[0].state === 'string' ? saved[0].state : JSON.stringify(saved[0].state)
-  const past = state.replace(/"expiresAt":"[^"]+"/, '"expiresAt":"2026-01-01T00:00:00.000Z"')
-  assert.notEqual(past, state)
-  await sql`update workflow_runs set state=${past} where workflow_run_id=${token}`.execute(app.db)
-  await app.start()
-  const late = await app.post('/confirm', { token, ...rows, requirements: arrived })
-  assert.equal(late.status, 409, JSON.stringify(late.body))
-  await until('the expiry', async () =>
-    JSON.stringify((await app.runs('connectorCatalogPlan'))[0].output)?.includes('expired'),
-  )
-  assert.equal((await app.status()).dirty, 1)
 })

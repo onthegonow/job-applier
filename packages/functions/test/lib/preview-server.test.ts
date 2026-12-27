@@ -217,36 +217,26 @@ void test('a mix of live and copied folders never starts', { timeout: 60_000 }, 
         return [path, readFileSync(path).toString('base64'), statSync(path).mtimeMs]
       }),
     )
-  const mixes: Record<string, Record<string, string>> = {
-    'live files, copied data': { JOB_APPLIER_ROOT: live.root, PIKKU_DATA_DIR: copy.data },
-    'copied files, live data': { JOB_APPLIER_ROOT: copy.root, PIKKU_DATA_DIR: live.data },
-    'copied runtime database alone': {
-      JOB_APPLIER_RUNTIME_DB: copy.file,
-      JOB_APPLIER_ROOT: live.root,
-    },
-  }
-  for (const [name, env] of Object.entries(mixes)) {
-    const before = state()
-    const result = spawnSync(
-      process.execPath,
-      ['--no-env-file', join(import.meta.dirname, 'fixtures/preview-server.ts')],
-      {
-        cwd: live.root,
-        encoding: 'utf8',
-        timeout: 15_000,
-        env: {
-          HOME: live.root,
-          PATH: process.env.PATH,
-          PIKKU_DATABASE_FILE: env.PIKKU_DATA_DIR
-            ? join(env.PIKKU_DATA_DIR, 'pikku.db')
-            : copy.file,
-          ...env,
-        },
+  // preview.test.ts has every mix. This one shows that the server asks before it opens anything.
+  const before = state()
+  const result = spawnSync(
+    process.execPath,
+    ['--no-env-file', join(import.meta.dirname, 'fixtures/preview-server.ts')],
+    {
+      cwd: live.root,
+      encoding: 'utf8',
+      timeout: 15_000,
+      env: {
+        HOME: live.root,
+        PATH: process.env.PATH,
+        JOB_APPLIER_ROOT: copy.root,
+        PIKKU_DATA_DIR: live.data,
+        PIKKU_DATABASE_FILE: live.file,
       },
-    )
-    assert.notEqual(result.status, 0, name)
-    assert.match(result.stderr, /one preview copy/, name)
-    assert.doesNotMatch(result.stdout, /READY/, name)
-    assert.deepEqual(state(), before, name)
-  }
+    },
+  )
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /one preview copy/)
+  assert.doesNotMatch(result.stdout, /READY/)
+  assert.deepEqual(state(), before)
 })

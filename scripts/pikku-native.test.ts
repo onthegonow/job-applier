@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { generatedImports } from './verify.ts'
+import { budget, overBudget, slowness } from './test-budget.ts'
+import { generatedImports, isTest, testRoots } from './verify.ts'
 
 // Pikku owns waiting, retries, recovery and app files (see AGENTS.md). The baseline
 // lists hand-rolled code that was already here. It may only shrink.
@@ -68,4 +69,31 @@ void test('source never imports a generated folder by a relative path', () => {
     [],
     'Import generated code by its alias, or read it from Pikku at run time',
   )
+})
+
+void test('the test suite stays within its budget', () => {
+  const tracked = execFileSync(
+    'git',
+    ['ls-files', '-z', '-co', '--exclude-standard', ...testRoots],
+    {
+      cwd: root,
+      encoding: 'utf8',
+    },
+  )
+  const files = new Set(tracked.split('\0').filter(isTest))
+  assert.ok(files.size > 0)
+  assert.ok(
+    files.size <= budget.files,
+    `${files.size} test files, allowed ${budget.files}. See "When the test budget fails" in AGENTS.md`,
+  )
+  // CI checks the times with this.
+  const limits = { files: 9, fileSeconds: 2, totalSeconds: 5 }
+  assert.deepEqual(overBudget({ a: 2000, b: 2000 }, limits), [])
+  assert.deepEqual(overBudget({ a: 2100, b: 2000, c: 1000 }, limits), [
+    'a took 2.1s, allowed 2s',
+    'All files together took 5.1s, allowed 5s',
+  ])
+  // A slow machine slows every file, and one slow file does not make a slow machine.
+  const recorded = { a: 1000, b: 1000, c: 1000, tiny: 1 }
+  assert.equal(slowness({ a: 1500, b: 1500, c: 9000, tiny: 90, added: 5000 }, recorded), 1.5)
 })

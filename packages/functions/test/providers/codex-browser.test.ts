@@ -8,7 +8,7 @@ import { codexProvider } from '../../src/providers/adapters/codex-text.js'
 import { Blocked, type TaskRequest } from '../../src/providers/contract.js'
 import type { BoundSteps } from '../../src/providers/task-steps.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
-import { database } from './assistant-server.test.js'
+import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 
 const original = process.env.JOB_APPLIER_CODEX_BIN
 const threadId = '11111111-2222-4333-8444-555555555555'
@@ -31,7 +31,7 @@ function browserStandIn(
   const log = join(root, 'log')
   writeFileSync(
     join(root, 'stand-in'),
-    `#!/usr/bin/env node
+    `#!${process.execPath} --no-env-file
 const fs=require('node:fs')
 if(process.argv[2]==='archive')process.exit(0)
 const asks=${JSON.stringify(asks)}
@@ -295,7 +295,7 @@ void test('the app calls connectors without a turn', async (t) => {
   t.after(() => void (process.env.JOB_APPLIER_CODEX_BIN = original))
   writeFileSync(
     join(root, 'stand-in'),
-    `#!/usr/bin/env node
+    `#!${process.execPath} --no-env-file
 const emit=m=>console.log(JSON.stringify(m))
 require('node:readline').createInterface({input:process.stdin}).on('line',line=>{
  const {id,method,params}=JSON.parse(line)

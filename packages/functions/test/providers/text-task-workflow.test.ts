@@ -20,30 +20,20 @@ import { taskQueue } from '../../src/providers/task-queue.js'
 import { database } from './assistant-server.test.js'
 import { fakeProvider, type FakeReply } from './fake-provider.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
+import { setEnv } from '../lib/fixtures/set-env.js'
 
 const quiet = () => {}
 const logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet }
 
 function folder(t: TestContext) {
   const root = mkdtempSync(join(tmpdir(), 'job-applier-workflow-'))
-  const before = {
-    root: process.env.JOB_APPLIER_ROOT,
-    url: process.env.FRONTEND_URL,
-    claude: process.env.JOB_APPLIER_CLAUDE_APP,
-  }
-  process.env.JOB_APPLIER_ROOT = root
-  // Any folder stands in for the installed app.
-  process.env.JOB_APPLIER_CLAUDE_APP = root
-  process.env.FRONTEND_URL = 'http://127.0.0.1:4999'
-  t.after(() => {
-    if (before.root === undefined) delete process.env.JOB_APPLIER_ROOT
-    else process.env.JOB_APPLIER_ROOT = before.root
-    if (before.url === undefined) delete process.env.FRONTEND_URL
-    else process.env.FRONTEND_URL = before.url
-    if (before.claude === undefined) delete process.env.JOB_APPLIER_CLAUDE_APP
-    else process.env.JOB_APPLIER_CLAUDE_APP = before.claude
-    rmSync(root, { recursive: true, force: true })
+  setEnv(t, {
+    JOB_APPLIER_ROOT: root,
+    // Any folder stands in for the installed app.
+    JOB_APPLIER_CLAUDE_APP: root,
+    FRONTEND_URL: 'http://127.0.0.1:4999',
   })
+  t.after(() => rmSync(root, { recursive: true, force: true }))
   return root
 }
 

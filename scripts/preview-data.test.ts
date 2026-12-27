@@ -226,11 +226,11 @@ void test(
 )
 
 void test(
-  'reads a cleanly closed database, migrates only the copy and replaces a copy it made',
+  'reads a cleanly closed database, migrates only the copy, and replaces a copy it made, following linked folders',
   { timeout: 60_000 },
   async (t) => {
     const last = readdirSync(migrations).toSorted().at(-1)!
-    const { from, file, to } = await source(t, migrationsBefore(last))
+    const { base, from, file, to } = await source(t, migrationsBefore(last))
     const db = new Database(file)
     const tracking = db
       .query<{ name: string }, []>("select name from sqlite_master where name like '%migration%'")
@@ -242,18 +242,29 @@ void test(
     db.close()
     rmSync(file + '-wal', { force: true })
     rmSync(file + '-shm', { force: true })
-    const before = snapshot(from)
+    // An earlier copy, since edited.
+    mkdirSync(join(to, 'local'), { recursive: true })
+    writeFileSync(join(to, previewMarker), '{}')
+    writeFileSync(join(to, 'local/profile.json'), 'edited')
+    // A private folder that is a link is followed, and nothing in the copy leads back to it.
+    const outside = join(base, 'private outputs')
+    renameSync(join(from, 'outputs'), outside)
+    symlinkSync(outside, join(from, 'outputs'))
+    const pdf = 'job-applier/42/output/pdf/Synthetic-Cover-Letter.pdf'
+    const record = 'local/applications/42/letter-export.json'
+    writeFileSync(join(from, record), JSON.stringify({ pdf: join(outside, pdf) }))
+    const before = [snapshot(from), snapshot(outside)]
     const result = copy('--from', from, '--to', to)
     assert.equal(result.status, 0, result.stderr)
-    assert.deepEqual(snapshot(from), before)
+    assert.deepEqual([snapshot(from), snapshot(outside)], before)
     const copied = new Database(join(to, 'data/pikku.db'), { readonly: true })
     assert.deepEqual(applied(copied), { total: 1 })
     assert.equal(rowCounts(copied).job_applier_inbox, 1)
     assert.equal(rowCounts(copied).job_applier_codex_runs, 2)
     copied.close()
-    writeFileSync(join(to, 'local/profile.json'), 'edited')
-    assert.equal(copy('--from', from, '--to', to).status, 0)
     assert.match(readFileSync(join(to, 'local/profile.json'), 'utf8'), /synthetic/)
+    assert.equal(JSON.parse(readFileSync(join(to, record), 'utf8')).pdf, join(to, 'outputs', pdf))
+    assert.equal(lstatSync(join(to, 'outputs')).isSymbolicLink(), false)
   },
 )
 
@@ -269,7 +280,7 @@ void test(
     db.exec(`
       create table first_half(n integer); insert into first_half values(0);
       create table ballast(data blob);
-      with recursive c(i) as (select 1 union all select i+1 from c where i<400)
+      with recursive c(i) as (select 1 union all select i+1 from c where i<150)
         insert into ballast select randomblob(100000) from c;
       create table second_half(n integer); insert into second_half values(0)`)
     db.close()
@@ -333,23 +344,6 @@ void test('gives up clearly when the live database never rests', { timeout: 60_0
   assert.match(result.stderr, /kept changing|unfinished journal/)
   assert.deepEqual(snapshot(base), before)
 })
-
-void test(
-  'follows private folders that are links without keeping a way back',
-  { timeout: 60_000 },
-  async (t) => {
-    const { base, from, to } = await source(t)
-    const outside = join(base, 'private outputs')
-    renameSync(join(from, 'outputs'), outside)
-    symlinkSync(outside, join(from, 'outputs'))
-    const pdf = 'job-applier/42/output/pdf/Synthetic-Cover-Letter.pdf'
-    const record = 'local/applications/42/letter-export.json'
-    writeFileSync(join(from, record), JSON.stringify({ pdf: join(outside, pdf) }))
-    assert.equal(copy('--from', from, '--to', to).status, 0)
-    assert.equal(JSON.parse(readFileSync(join(to, record), 'utf8')).pdf, join(to, 'outputs', pdf))
-    assert.equal(lstatSync(join(to, 'outputs')).isSymbolicLink(), false)
-  },
-)
 
 void test('refuses unsafe destinations without touching them', { timeout: 60_000 }, async (t) => {
   const { base, from, to } = await source(t)

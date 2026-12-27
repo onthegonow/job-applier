@@ -12,6 +12,8 @@ import { pikkuServices } from '#pikku/setup'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { setUpAssistant } from '../../src/functions/providers/provider.function.js'
 import type { SetupInput, SetupView } from '../../src/functions/providers/provider.schemas.js'
+import { skipRetryDelays } from '../lib/fixtures/quick-retries.js'
+import { setEnv } from '../lib/fixtures/set-env.js'
 import { taskQueue, type TaskQueue } from '../../src/providers/task-queue.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
 import { bindTo, claudeHasPlugin, contentIn, database } from './assistant-server.test.js'
@@ -33,7 +35,7 @@ export type Plan = {
 }
 
 // Speaks the app-server protocol from plan.json beside it, and logs each start and prompt.
-const program = String.raw`#!/usr/bin/env node
+const program = String.raw`#!${process.execPath} --no-env-file
 const fs = require('node:fs')
 const path = require('node:path')
 const here = (name) => path.join(__dirname, name)
@@ -91,7 +93,7 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
 })
 `
 // Changes the settings as the real one was seen to do, and logs each call.
-const pluginProgram = String.raw`#!/usr/bin/env node
+const pluginProgram = String.raw`#!${process.execPath} --no-env-file
 const fs = require('node:fs')
 const path = require('node:path')
 const [, , ...args] = process.argv
@@ -115,16 +117,6 @@ else if (what === 'marketplace' && name === 'add') {
 fs.mkdirSync(path.dirname(file), { recursive: true })
 fs.writeFileSync(file, JSON.stringify(all, null, 2))
 `
-const names = [
-  'JOB_APPLIER_ROOT',
-  'FRONTEND_URL',
-  'JOB_APPLIER_CODEX_BIN',
-  'JOB_APPLIER_CLAUDE_APP',
-  'CODEX_HOME',
-  'JOB_APPLIER_CLAUDE_BIN',
-  'CLAUDE_CONFIG_DIR',
-]
-
 export type Installed = { chatGpt?: boolean; claude?: boolean }
 
 /** Answers the next waiting task as a worker of the Claude app would. */
@@ -139,23 +131,19 @@ export async function answerAsWorker(queue: TaskQueue, answer: unknown) {
 /** The temporary Mac, with only what `installed` names on it. */
 export function mac(t: TestContext, installed: Installed) {
   const root = mkdtempSync(join(tmpdir(), 'job-applier-setup-'))
-  const before = names.map((name) => [name, process.env[name]] as const)
   const chatGpt = join(root, 'codex')
   const claude = join(root, 'Claude.app')
-  process.env.JOB_APPLIER_ROOT = root
-  process.env.FRONTEND_URL = 'http://127.0.0.1:4999'
-  // Both are named, so a test never sees the assistants of the Mac it runs on.
-  process.env.JOB_APPLIER_CODEX_BIN = chatGpt
-  process.env.JOB_APPLIER_CLAUDE_APP = claude
-  process.env.CODEX_HOME = join(root, 'assistant')
-  process.env.JOB_APPLIER_CLAUDE_BIN = join(root, 'claude')
-  process.env.CLAUDE_CONFIG_DIR = join(root, 'claude-settings')
-  t.after(() => {
-    for (const [name, value] of before)
-      if (value === undefined) delete process.env[name]
-      else process.env[name] = value
-    rmSync(root, { recursive: true, force: true })
+  setEnv(t, {
+    JOB_APPLIER_ROOT: root,
+    FRONTEND_URL: 'http://127.0.0.1:4999',
+    // Both are named, so a test never sees the assistants of the Mac it runs on.
+    JOB_APPLIER_CODEX_BIN: chatGpt,
+    JOB_APPLIER_CLAUDE_APP: claude,
+    CODEX_HOME: join(root, 'assistant'),
+    JOB_APPLIER_CLAUDE_BIN: join(root, 'claude'),
+    CLAUDE_CONFIG_DIR: join(root, 'claude-settings'),
   })
+  t.after(() => rmSync(root, { recursive: true, force: true }))
   const install = ({ chatGpt: one, claude: two }: Installed) => {
     if (one !== undefined) rmSync(chatGpt, { force: true })
     if (one) writeFileSync(chatGpt, program, { mode: 0o755 })
@@ -205,6 +193,7 @@ export function mac(t: TestContext, installed: Installed) {
  * connected, unless `plugin` says otherwise.
  */
 export async function app(t: TestContext, { plugin = true } = {}) {
+  skipRetryDelays(t)
   const db = await database()
   if (plugin) claudeHasPlugin()
   t.after(() => db.destroy())

@@ -11,7 +11,7 @@ import { jobApplierPaths, writeJson, writePrivate } from '../../src/job-applier/
 import { recordEdit, recordSuggestions } from '../../src/learning/learning-store.js'
 import type { DecisionDetails } from '../../src/learning/learning.schemas.js'
 import { saveJobSearch } from '../../src/job-applier/onboarding.js'
-import { database } from '../providers/assistant-server.test.js'
+import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 
 export const template =
   '<main class="page"><header><span data-field="t1"></span><div class="headline"><span data-field="t2"></span></div></header>' +

@@ -47,6 +47,10 @@ Run these and fix failures and missing translations:
 
 Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verify changed interactions, keyboard access and focus in the app.
 
+### When the test budget fails
+
+`test-budget.json` caps the number of test files and, in CI only, the seconds per file and for all files. Extend an existing test file, share a fixture, fake the wait or the program, or remove a case that another test covers. Raise a cap only with the owner's agreement, and lower it after a cut.
+
 ## Development
 
 - Follow [local setup](README.md#run-locally). Keep Bun’s hoisted linker. After adding a service, regenerate and commit any new SQLite migrations. Restart dev after adding functions.

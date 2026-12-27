@@ -85,11 +85,12 @@ const save = (version: string, text: string) => ({ id: '42', action: 'save', ver
 
 void test('autosaves settle into one published PDF of the last revision', async (t) => {
   const f = await setup(t)
-  // The pause that lets saves settle is real here.
+  // The pause that lets saves settle lasts until all three are saved.
   await f.start('1s')
   let { version } = f.draft
   for (const text of ['One', 'One two', 'One two three'])
     version = (await f.post('/editor/editCoverLetter', save(version, text))).version
+  await f.hurry()
   await f.ready()
   const runs = await f.settled()
   assert.deepEqual(runs.map((run) => (run.output as { state: string }).state).sort(), [
@@ -191,9 +192,9 @@ void test('unchecking stops the render and rechecking the same revision makes it
     })
   await f.post('/editor/editCoverLetter', save(f.draft.version, 'Checked twice.'))
   await check([])
+  await f.hurry()
   await f.settled()
   assert.equal(existsSync(f.pdf), false)
-  f.hurry()
   await check(['letter'])
   await f.ready()
 })

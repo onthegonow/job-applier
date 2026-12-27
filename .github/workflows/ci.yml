@@ -6,7 +6,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/tests]
   pull_request:
   workflow_call:
     inputs:
@@ -59,7 +59,10 @@ jobs:
           echo "PRINT_CHROMIUM=$chrome" >> "$GITHUB_ENV"
 
       - name: Unit tests
-        run: bun run test:unit
+        run: bun run test:unit --timings "$RUNNER_TEMP/unit-timings.json" --update-timings
+
+      - name: Unit test budget
+        run: bun scripts/test-budget.ts "$RUNNER_TEMP/unit-timings.json"
 
       - name: Package the standalone app with the built frontend
         run: |

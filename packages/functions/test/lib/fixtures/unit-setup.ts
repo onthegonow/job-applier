@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after } from 'node:test'
 
+// What takes long to make and is the same for every file, such as the migrated database.
+process.env.JOB_APPLIER_TEST_CACHE ??= join(tmpdir(), 'job-applier-test-cache')
 const folder = mkdtempSync(join(tmpdir(), 'job-applier-unit-'))
 after(() => rmSync(folder, { recursive: true, force: true }))
 // Whatever a test leaves in the temporary folder goes with it.

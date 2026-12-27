@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { promptParts, taskQueue } from '../../src/providers/task-queue.js'
-import { database } from './assistant-server.test.js'
+import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 
 const task = {
   provider: 'synthetic',

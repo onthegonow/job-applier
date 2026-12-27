@@ -35,7 +35,7 @@ export function standIn(t: TestContext, behaviour: Behaviour = {}) {
   })
   writeFileSync(
     binary,
-    `#!/usr/bin/env node
+    `#!${process.execPath} --no-env-file
 const fs=require('node:fs')
 if(process.argv[2]==='archive')process.exit(0)
 const behaviour=${JSON.stringify(behaviour)}

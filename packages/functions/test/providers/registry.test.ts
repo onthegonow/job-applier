@@ -10,7 +10,7 @@ import {
 import { chatGptApp } from '../../src/providers/adapters/apps.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
-import { database } from './assistant-server.test.js'
+import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 import { fakeProvider, type FakeReply } from './fake-provider.js'
 
 const db = await database()
