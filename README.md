@@ -18,18 +18,20 @@ After `bun install --frozen-lockfile`, two commands run the app with hot reload 
 bun run dev:copy   # a private preview copy: sending, form filling and syncing are off
 bun run dev:copy --onboarding   # a new person's empty app, for testing setup with a throwaway chat
 bun run dev:live   # the installed app's own data: everything is on
+bun run dev:deploy   # after a push to main: moves the running dev:live to it
 ```
 
 - `dev:copy` picks free ports. It makes its copy once, with `preview:data`, from the installed app's data and keeps it in `~/Library/Caches/job-applier-dev/<worktree>`. Add `--fresh` to copy again, or `--from <folder>` to copy another data folder or checkout.
 - `dev:copy --onboarding` copies nothing. It starts setup from the beginning in an empty folder of its own, and prints the command that starts a Claude chat whose plugin talks to that folder's app only. It is not a preview, because a preview refuses the plugin: whatever you connect or approve in that chat is real. The installed app, its main thread and the installed plugin stay as they are. The details are also in `.pikku-runtime/dev-onboarding.json` while it runs. Afterwards end the chat, stop the server and run `bun run dev:copy --onboarding --done`, which removes the folder and the chat's place as main thread.
 - `dev:live` opens the data in `~/Library/Application Support/Job Applier/Data`, on port 7204 when it is free. Quit the installed app first: only one server can hold the data, and the second one refuses to start. Before the first start of each day, and before a migration, it saves a copy of `pikku.db` in the data folder's `backups`. Pending migrations are then applied, which leaves the installed app older than its data until you update it. `--data <folder>` uses another folder of the same shape.
+- `dev:deploy` moves the checkout that runs `dev:live` to the newest `main`: `../ja-live`, or `--checkout <path>`. It refuses a checkout that is on a branch, has local changes or has commits of its own. It installs dependencies when `bun.lock` changed and compiles the translations. Code reloads as after a save. New migrations, dependencies or changes to these commands restart `dev:live`, with the usual safety copy before a migration. If a migration fails, `dev:live` stops and `dev:deploy` names the safety copy. Nothing is deployed until you run it.
 
 | You change | What happens |
 | --- | --- |
 | Pages, components, styles, translations | The browser updates at once (Vite) |
 | The inside of a function, or a helper | The API server restarts by itself, in about 4 seconds |
 | A new function, route, schema, workflow or email | Pikku generates, then the server restarts, in about 20 seconds |
-| A migration in `db/sqlite` | `dev:copy` applies it and restarts. `dev:live` waits until you run it again |
+| A migration in `db/sqlite` | `dev:copy` applies it and restarts. `dev:live` waits until you run it again, or `dev:deploy` does |
 | `package.json`, `pikku.config.json`, `.env` | Stop the command and run it again |
 
 A restart ends background work that is running, as quitting the app does.

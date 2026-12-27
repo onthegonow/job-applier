@@ -107,31 +107,38 @@ export async function applyMigrations(file: string, from = migrations) {
     db.close()
   }
 }
-const migrated = new Map<string, Promise<Buffer>>()
-/** The database after `from`'s migrations. Every test file runs in a process or realm of its own, so
- * the result is kept in the temporary folder of the machine, under a name that its migrations and
- * the migrator's version give. */
-async function migratedBytes(from: string) {
+/**
+ * Writes a database that takes long to build and is the same for every test. Every test file runs in
+ * a process or realm of its own, so the result is kept in the temporary folder of the machine, under
+ * a name that its migrations, the migrator's version and `also` give.
+ */
+export async function keptDatabase(
+  file: string,
+  also: Buffer[],
+  build: (file: string) => Promise<void>,
+  from = migrations,
+) {
+  mkdirSync(dirname(file), { recursive: true })
   const hash = createHash('sha256').update(migrator.version)
   for (const name of readdirSync(from).sort())
     hash.update(`\0${name}\0`).update(readFileSync(join(from, name)))
-  const kept = join(process.env.JOB_APPLIER_TEST_CACHE ?? tmpdir(), hash.digest('hex') + '.db')
-  if (existsSync(kept)) return readFileSync(kept)
-  const first = scratchFile('.db')
-  await applyMigrations(first, from)
-  mkdirSync(dirname(kept), { recursive: true })
-  // Another worker may do the same now. A rename leaves one whole file, whoever is last.
-  const own = `${kept}.${crypto.randomUUID()}`
-  copyFileSync(first, own)
-  renameSync(own, kept)
-  return readFileSync(first)
+  for (const part of also) hash.update('\0').update(part)
+  const name = hash.digest('hex') + '.db'
+  const kept = join(process.env.JOB_APPLIER_TEST_CACHE ?? tmpdir(), name)
+  if (!existsSync(kept)) {
+    const first = scratchFile('.db')
+    await build(first)
+    mkdirSync(dirname(kept), { recursive: true })
+    // Another worker may do the same now. A rename leaves one whole file, whoever is last.
+    const own = `${kept}.${crypto.randomUUID()}`
+    copyFileSync(first, own)
+    renameSync(own, kept)
+  }
+  copyFileSync(kept, file)
 }
 /** Writes an empty database with every migration. */
-export async function migratedFile(file: string, from = migrations) {
-  if (!migrated.has(from)) migrated.set(from, migratedBytes(from))
-  mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, await migrated.get(from)!)
-}
+export const migratedFile = (file: string, from = migrations) =>
+  keptDatabase(file, [], (first) => applyMigrations(first, from), from)
 
 /** An empty app database. The caller closes it. */
 export async function freshDatabase(file = scratchFile('.db')) {

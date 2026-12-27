@@ -17,19 +17,12 @@ import { applicationFolder, jobApplierPaths } from '../../src/job-applier/storag
 import { HELD } from '../../src/job-applier/pause.js'
 import { interviewReplyApproval } from '../../src/interviews/interview-reply.schemas.js'
 import { resumeApproval } from '../../src/job-applier/resume-reading.schemas.js'
+import { applicationState } from '../lib/fixtures/areas/applications.js'
 import { appDatabase, lead } from '../lib/fixtures/synthetic.js'
 
 type Job = Sources['jobs'][number]
 const job = (id: string, rest: Partial<Job> = {}) =>
-  ({
-    id,
-    status: 'Preparing',
-    applied: '',
-    requests: [],
-    lastAction: '',
-    completed: [],
-    ...rest,
-  }) as Job
+  ({ id, ...applicationState({ status: 'Preparing', ...rest }) }) as unknown as Job
 const request = (token: string, kind: 'fill' | 'capture') => ({
   token,
   kind,

@@ -121,12 +121,14 @@ async fn run(app: &AppHandle) -> Result<(), Failed> {
     let env = settings::environment();
     let paths = app.path();
     let settings = settings::of(app).map_err(|message| Failed::new("SETTINGS", message))?;
-    settings::prepare(&settings.data_dir)
+    let candidate = settings::is_candidate(app);
+    let log_name = settings::log_name(candidate);
+    settings::prepare(&settings.data_dir, log_name)
         .map_err(|message| Failed::new("DATA_FOLDER", message))?;
 
     let port = match settings.port {
         Some(port) => port,
-        None => free_port().map_err(text)?,
+        None => free_port(candidate.then_some(settings::CANDIDATE_PORT)).map_err(text)?,
     };
     let folder = |path: &Path| path.to_string_lossy().into_owned();
     let mut vars = settings::secrets(&settings.data_dir, &env)
@@ -147,7 +149,11 @@ async fn run(app: &AppHandle) -> Result<(), Failed> {
         set("JOB_APPLIER_PREVIEW", preview);
     }
 
-    let log_file = settings.data_dir.join("server.log");
+    if candidate {
+        set("JOB_APPLIER_LOG", log_name.into());
+    }
+
+    let log_file = settings.data_dir.join(log_name);
     let mut log = std::fs::File::create(&log_file).map_err(text)?;
     let see_log = format!("Details are in {}.", log_file.display());
     let data_dir = settings.data_dir;
@@ -254,7 +260,11 @@ async fn run(app: &AppHandle) -> Result<(), Failed> {
     Ok(())
 }
 
-fn free_port() -> std::io::Result<u16> {
+/// `preferred` when nothing uses it, else one the system picks.
+fn free_port(preferred: Option<u16>) -> std::io::Result<u16> {
+    if let Some(port) = preferred.filter(|port| TcpListener::bind(("127.0.0.1", *port)).is_ok()) {
+        return Ok(port);
+    }
     loop {
         let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
         if port != 7104 {
@@ -297,6 +307,15 @@ mod tests {
         assert!(!signal(pid, "-0") || !forced);
         reaper.join().unwrap().unwrap();
         (took, forced)
+    }
+
+    #[test]
+    fn a_port_in_use_is_left_to_its_program() {
+        let held = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = held.local_addr().unwrap().port();
+        assert_ne!(free_port(Some(port)).unwrap(), port);
+        drop(held);
+        assert_eq!(free_port(Some(port)).unwrap(), port);
     }
 
     #[test]

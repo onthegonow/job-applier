@@ -25,4 +25,4 @@ An active browser request authorizes browser access for that task. Use available
 
 ## Local form fixture
 
-Serve `packages/functions/test/job-applier/fixtures` on loopback with `python3 -m http.server 17413 --bind 127.0.0.1` from that directory. Use synthetic data at `http://127.0.0.1:17413/rematiq.html`. Load with the fragment `#next` to test a continuation page. No form data leaves the page.
+Serve `packages/functions/test/job-applier/fixtures` on loopback with `python3 -m http.server 17413 --bind 127.0.0.1` from that directory. Use synthetic data at `http://127.0.0.1:17413/screening-form.html`. Load with the fragment `#next` to test a continuation page. No form data leaves the page.

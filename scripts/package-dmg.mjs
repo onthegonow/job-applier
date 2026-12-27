@@ -8,9 +8,10 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import project from '../package.json' with { type: 'json' }
 import { leaks } from './check-mac-privacy.mjs'
+import { channel } from './release/channel.ts'
 import { builtApp, checkSignature, sign, signApp } from './sign-mac.mjs'
 
-export const dmg = resolve(`.deploy/mac/Job-Applier-${project.version}-arm64.dmg`)
+export const dmg = resolve(`.deploy/mac/${channel.file}-${project.version}-arm64.dmg`)
 
 if (import.meta.main) {
   if (!process.argv.includes('--no-build')) await $`bun scripts/package-mac.mjs --signed`
@@ -20,11 +21,11 @@ if (import.meta.main) {
 
   const stage = mkdtempSync(join(tmpdir(), 'job-applier-dmg-'))
   try {
-    await $`/usr/bin/ditto ${builtApp} ${join(stage, 'Job Applier.app')}`
+    await $`/usr/bin/ditto ${builtApp} ${join(stage, channel.name + '.app')}`
     await $`ln -s /Applications ${join(stage, 'Applications')}`
     await $`mkdir -p ${resolve('.deploy/mac')} && rm -f ${dmg}`
     // Plain hdiutil: Tauri's own DMG step drives Finder windows to arrange the icons.
-    await $`/usr/bin/hdiutil create -volname ${'Job Applier'} -srcfolder ${stage} -fs HFS+ -format UDZO ${dmg}`.quiet()
+    await $`/usr/bin/hdiutil create -volname ${channel.name} -srcfolder ${stage} -fs HFS+ -format UDZO ${dmg}`.quiet()
   } finally {
     rmSync(stage, { recursive: true, force: true })
   }

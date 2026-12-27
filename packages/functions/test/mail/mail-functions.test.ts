@@ -8,38 +8,14 @@ import {
 } from '../../src/functions/mail/mail.function.js'
 import { jobApplierPaths, writeJson } from '../../src/job-applier/storage.js'
 import { saveMail } from '../../src/mail/mail-store.js'
-import { MailItem } from '../../src/mail/mail.schemas.js'
+import type { MailItem } from '../../src/mail/mail.schemas.js'
+import { addApplication } from '../lib/fixtures/areas/applications.js'
+import { mailItem } from '../lib/fixtures/areas/mail.js'
 import { appDatabase } from '../lib/fixtures/synthetic.js'
 
 const mailbox = 'test@example.org'
-const application = {
-  completed: [],
-  status: 'Applied',
-  applied: '2019-12-01',
-  selected: false,
-  notes: '',
-  lead: '',
-  profile: '',
-  message: '',
-  requests: [],
-  lastAction: '',
-}
 const waiting = (messageId: string, sentAt: number, change: Partial<MailItem> = {}) =>
-  MailItem.parse({
-    messageId,
-    threadId: 't-' + messageId,
-    direction: 'received',
-    sentAt: Date.UTC(2020, 0, sentAt),
-    sender: 'Recruiter <recruiter@example.org>',
-    subject: 'Synthetic subject',
-    kind: 'interview_requested',
-    summary: 'Synthetic summary',
-    jobId: null,
-    candidates: [],
-    state: 'review',
-    movesForward: 'no',
-    ...change,
-  })
+  mailItem(messageId, { sentAt: Date.UTC(2020, 0, sentAt), ...change })
 
 void test('the person accepts, re-files or dismisses waiting mail, and a settled one stays settled', async (t) => {
   const db = await appDatabase(t)
@@ -68,10 +44,7 @@ void test('the person accepts, re-files or dismisses waiting mail, and a settled
     ).status
 
   for (const jobId of ['1', '2'])
-    await db
-      .insertInto('jobApplierApplications')
-      .values({ jobId, version: 1, dataJson: JSON.stringify(application) })
-      .execute()
+    await addApplication(db, jobId, { status: 'Applied', applied: '2019-12-01' })
   await saveMail(db, mailbox, [
     waiting('accept', 3, { jobId: '1', candidates: ['1', '2'] }),
     waiting('refile', 1, { candidates: ['2'], movesForward: 'yes' }),

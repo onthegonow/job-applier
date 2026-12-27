@@ -15,20 +15,9 @@ import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { answerStep, type StepCall } from '../../src/providers/task-steps.js'
 import { standInBrowser } from './fixtures/stand-in-browser.js'
+import { account, lead, person } from '../lib/fixtures/areas/outreach.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 
-const account = 'https://www.linkedin.com/in/synthetic-me/'
-const person = (name: string) => `https://www.linkedin.com/in/${name}/`
-const lead = (name: string, state = 'draft') => ({
-  id: person(name),
-  name,
-  role: 'Recruiter',
-  mutuals: null,
-  connection: 'connected',
-  text: 'Hello ' + name,
-  state,
-  revision: crypto.randomUUID(),
-})
 const moments = ['opened', 'claimed', 'verified', 'sent'] as const
 type Moment = (typeof moments)[number]
 type Request = TaskRequest<unknown>
