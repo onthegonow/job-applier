@@ -253,6 +253,18 @@ async function sync(db: Db): Promise<Row[]> {
   })
 }
 
+/** The tree for a reader, who waits for a change in progress only when a row is missing. */
+async function current(db: Db): Promise<Row[]> {
+  const root = rootOf()
+  const rows = await allRows(db)
+  const known = new Set(rows.map((row) => row.folder))
+  const complete =
+    slots.every((slot) => !slotInUse(root, slot) || known.has(slotFolder(root, slot))) &&
+    jobCopies(root).every(({ folder }) => known.has(folder)) &&
+    (rows.some((row) => row.isDefault) || !rows.some((row) => row.label === 'main'))
+  return complete ? rows : alone(() => sync(db))
+}
+
 const bucket = 'files'
 /** Its text as it is now, or null when there is none. */
 async function draftOf(content: Content, row: Row): Promise<Draft | null> {
@@ -313,7 +325,7 @@ export async function listResumes({
   kysely: db,
   content,
 }: Services): Promise<z.infer<typeof ResumeTree>> {
-  const rows = await alone(() => sync(db))
+  const rows = await current(db)
   const below = (parent: string | null): Row[] =>
     rows
       .filter((row) => row.parentId === parent)
@@ -605,7 +617,7 @@ async function planMerge(
 export const previewResumeMerge = async (
   services: Services,
   input: z.infer<typeof PreviewMergeInput>,
-) => (await planMerge(services, await alone(() => sync(services.kysely)), input)).plan
+) => (await planMerge(services, await current(services.kysely), input)).plan
 
 /** Applies exactly the preview the person saw. The preview is its key, so it is applied once. */
 export const mergeResumeUp = (
@@ -682,7 +694,7 @@ export async function exportPdf(
   name: typeof resumePdf | typeof letterPdf,
 ) {
   if (previewMode()) return
-  const mine = (await alone(() => sync(db))).filter((row) => row.jobId === jobId && inJob(row))
+  const mine = (await current(db)).filter((row) => row.jobId === jobId && inJob(row))
   const row = mine.find((each) => each.region === region.toLowerCase()) ?? mine[0]
   if (row && (name === letterPdf || row.region === region.toLowerCase()))
     writePrivate(join(row.exportFolder, name), readPrivate(pdf))
