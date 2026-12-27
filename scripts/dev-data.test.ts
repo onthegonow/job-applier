@@ -15,7 +15,14 @@ import {
 import { readOnboarding } from '../packages/functions/src/job-applier/onboarding.js'
 import { jobApplierPaths } from '../packages/functions/src/job-applier/storage.js'
 import { setMachineForTests } from '../packages/functions/src/providers/detect.js'
-import { endOnboarding, freePort, startOnboarding, written } from './dev-data.js'
+import {
+  blocked,
+  endOnboarding,
+  freePort,
+  needsRestart,
+  startOnboarding,
+  written,
+} from './dev-data.js'
 
 const script = join(import.meta.dirname, 'dev-data.ts')
 const lock = join(import.meta.dirname, '../packages/functions/src/lib/data-lock.ts')
@@ -36,6 +43,40 @@ void test('only files a person writes restart the server', () => {
     assert.equal(written(file), true, file)
   for (const file of ['paraglide', 'paraglide/messages.js', 'scaffold/rpc.gen.ts', 'lib/.a.ts.swp'])
     assert.equal(written(file), false, file)
+})
+
+void test('a deploy restarts only for what cannot reload, and leaves work in a checkout alone', () => {
+  for (const file of ['db/sqlite/0053-new.sql', 'bun.lock', 'apps/app/package.json'])
+    assert.equal(needsRestart(['README.md', file]), true, file)
+  assert.equal(needsRestart(['packages/functions/src/lib/preview.ts', 'db/readme.md']), false)
+  const clean = { branch: '', changes: '', ahead: 0 }
+  assert.equal(blocked(clean), null)
+  assert.match(blocked({ ...clean, branch: 'main' })!, /on the branch main/)
+  assert.match(blocked({ ...clean, changes: ' M a.ts' })!, /local changes:\n M a.ts/)
+  assert.match(blocked({ ...clean, ahead: 2 })!, /2 commits that are not on main/)
+})
+
+void test('a copy is refused before anything is copied while the checkout runs a server', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'job applier copy '))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const scratch = join(import.meta.dirname, '../.pikku-runtime')
+  mkdirSync(scratch, { recursive: true })
+  // A dev server that runs here for real holds the same lock.
+  const hold = `await (await import(${JSON.stringify(lock)})).lockDataFolder(${JSON.stringify(scratch)}).catch(() => {})
+    console.log('held'); setInterval(() => {}, 1000)`
+  const server = spawn(process.execPath, ['-e', hold], { stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => server.kill())
+  await once(server.stdout, 'data')
+  for (const more of [['--from', home], ['--onboarding']]) {
+    const { status, stderr } = spawnSync(
+      process.execPath,
+      ['--no-env-file', script, 'copy', ...more],
+      { encoding: 'utf8', env: { ...process.env, HOME: home } },
+    )
+    assert.equal(status, 1)
+    assert.match(stderr, /already runs a dev server/)
+  }
+  assert.equal(existsSync(join(home, 'Library/Caches/job-applier-dev')), false)
 })
 
 void test('live data is refused while a server holds it, then copied and migrated once', async (t) => {
