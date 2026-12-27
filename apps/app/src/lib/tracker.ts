@@ -31,7 +31,7 @@ export type Change = {
   request?: RequestItem['kind']
   formId?: string
   answerIds?: string[]
-  finish?: { token: string; result: string }
+  finish?: { token: string; result: string; checked?: true }
 }
 const key = ['tracker']
 export function useTracker() {

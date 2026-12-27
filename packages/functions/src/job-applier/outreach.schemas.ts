@@ -4,7 +4,8 @@ import { StartedTextTask } from '../functions/assistant/text-task.schemas.js'
 export const invitationLimit = 300
 export const OutreachInput = z.object({
   jobId: JobId,
-  action: z.enum(['read', 'find', 'edit', 'approve', 'cancel', 'photo']),
+  // `wentOut` and `didNot` are the person's answer about a send whose outcome is unknown.
+  action: z.enum(['read', 'find', 'edit', 'approve', 'cancel', 'photo', 'wentOut', 'didNot']),
   id: z.string().optional(),
   revision: z.string().optional(),
   text: z.string().max(6000).optional(),
@@ -28,13 +29,20 @@ export const OutreachLead = z.object({
   context: z.string().optional(),
   sentAtApproximate: z.boolean().optional(),
   sentAt: z.number().optional(),
+  claimedAt: z.number().optional(),
   thread: z.string().optional(),
   duplicate: z.boolean().optional(),
   invite: z.boolean().optional(),
   verifiedRevision: z.string().optional(),
 })
+const cap = z.number().int().min(0).max(100)
+const DayCount = z.object({ sent: z.number(), cap })
+/** Today's sends against the person's limits, for the local day. */
+export const OutreachToday = z.object({ invitations: DayCount, messages: DayCount })
+export const OutreachCaps = z.object({ invitations: cap.optional(), messages: cap.optional() })
 export const OutreachView = z.object({
   leads: z.array(OutreachLead),
+  today: OutreachToday,
   busy: z.boolean(),
   invitationLimit: z.number(),
   deadline: z.number(),

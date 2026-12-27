@@ -15,6 +15,7 @@ import {
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { Checkbox } from '@project/blocks/ui/checkbox'
+import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import {
@@ -151,7 +152,59 @@ export function Preferences() {
         rules={data.rules.filter((rule) => !rule.resume)}
         all={data.rules}
       />
+      <OutreachLimits />
     </div>
+  )
+}
+
+const limitsKey = ['outreach-limits']
+type Limits = { invitations?: number; messages?: number }
+/** The most LinkedIn sends in one day. A valid number is saved as it is typed. */
+function OutreachLimits() {
+  const client = useQueryClient()
+  const id = useId()
+  const { data } = useQuery({
+    queryKey: limitsKey,
+    queryFn: () => desktop.post('/editor/outreach/limits', {}),
+  })
+  const change = useMutation({
+    mutationFn: (caps: Limits) => desktop.post('/editor/outreach/limits', caps),
+    onSuccess: (now) => client.setQueryData(limitsKey, now),
+  })
+  if (!data) return null
+  const fields = [
+    ['invitations', m.out__limitInvitations()],
+    ['messages', m.out__limitMessages()],
+  ] as const
+  return (
+    <section className="space-y-3">
+      <h2 className="text-lg font-semibold">{m.out__limitsTitle()}</h2>
+      <p className="text-sm text-muted-foreground">{m.out__limitsNote()}</p>
+      <div className="flex flex-wrap gap-6">
+        {fields.map(([name, label]) => (
+          <div key={name} className="space-y-1">
+            <Label htmlFor={id + name}>{label}</Label>
+            <Input
+              id={id + name}
+              type="number"
+              min={0}
+              max={100}
+              className="w-24"
+              defaultValue={data[name].cap}
+              onChange={({ target }) => {
+                const cap = target.valueAsNumber
+                if (Number.isInteger(cap) && cap >= 0 && cap <= 100) change.mutate({ [name]: cap })
+              }}
+            />
+          </div>
+        ))}
+      </div>
+      {change.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {m.flow__error()}
+        </p>
+      )}
+    </section>
   )
 }
 

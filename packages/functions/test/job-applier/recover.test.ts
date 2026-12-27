@@ -469,7 +469,7 @@ void test('two reports at once count one field once', async (t) => {
   assert.equal(fields[0].state, 'filled')
 })
 
-void test('a worker lost during a fill leaves it blocked, and nothing asks again', async (t) => {
+void test('a worker lost during a fill leaves it blocked until the person says it went in', async (t) => {
   const host = await waitingFill(t)
   await host.begin()
   host.browser().lose(host.ticket.requestId)
@@ -478,6 +478,16 @@ void test('a worker lost during a fill leaves it blocked, and nothing asks again
   await host.check()
   assert.equal(host.turns().length, 1)
   assert.deepEqual(await host.begin(), refused)
+  const { version } = await host.job()
+  await host.post('/editor/tracker/change', {
+    jobId: '42',
+    version,
+    finish: { token: host.ticket.requestId, result: 'Filled in', checked: true },
+  })
+  const checked = await host.ends(host.ticket)
+  assert.deepEqual([checked.state, checked.reason], ['done', 'checked'])
+  assert.deepEqual((await host.job()).requests, [])
+  assert.equal(host.turns().length, 1)
 })
 
 void test('a fill cancelled half-way gives out no more fields and is withdrawn', async (t) => {
