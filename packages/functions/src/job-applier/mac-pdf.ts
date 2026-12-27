@@ -1,13 +1,16 @@
 import { load } from 'cheerio'
 import { ServiceUnavailableError, UnprocessableContentError } from '#pikku/error'
+import { firstWords } from './drafts.js'
 import { runMacPdf } from './storage.js'
 
 // PDF work for the packaged Mac app, done by macOS itself: WebKit lays out the
 // résumé and PDFKit draws the preview. osascript ships with macOS and reaches both
 // without a window, so the app carries no browser and no extra program to sign.
 
+export const overflows = (text: string) =>
+  `Tailored résumé overflows at “${text}”. Shorten the text and retry.`
+
 const reasons: Record<string, string> = {
-  overflow: 'Tailored résumé overflows. Shorten the text and retry.',
   pages: 'Tailored résumé exceeds one page.',
   layout: 'Invalid résumé layout.',
   preview: 'Letter preview requires a one-page PDF.',
@@ -21,7 +24,8 @@ async function macPdf(
   const { output, failed, log } = await runMacPdf(JSON.stringify(request), program)
   const whole = signature !== '%PDF' || output.subarray(-1024).includes('%%EOF')
   if (!failed && whole && output.subarray(0, 4).toString('latin1') === signature) return output
-  const reason = reasons[/Error: (\w+) \(-?\d+\)\s*$/.exec(log)?.[1] ?? '']
+  const [, code = '', text] = /(?:Error: )+(\w+)(?:: (.*))? \(-?\d+\)\s*$/.exec(log) ?? []
+  const reason = text ? overflows(text) : reasons[code]
   if (reason) throw new UnprocessableContentError(reason)
   throw Object.assign(
     new ServiceUnavailableError(
@@ -50,8 +54,39 @@ function sealed(html: string) {
   return $.html()
 }
 
-export const printMacResume = (html: string, program?: string) =>
-  macPdf({ html: sealed(html) }, '%PDF', program)
+const words = (text: string) =>
+  text
+    .toUpperCase()
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+
+/**
+ * Refuses a PDF that lacks words of the résumé, as an applicant system would read it. Other scripts
+ * than these are left out, because a PDF can hold them in another order.
+ */
+export function assertPrinted(html: string, printed: string) {
+  const $ = load(html)
+  const found = words(printed).replace(/[^\p{L}\p{N}]/gu, '')
+  const lost = $('[data-field]')
+    .get()
+    .map((slot) => $(slot).text())
+    .find((text) =>
+      words(text)
+        .match(/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}]+/gu)
+        ?.some((word) => !found.includes(word)),
+    )
+  if (lost)
+    throw new UnprocessableContentError(
+      `The PDF does not show “${firstWords(lost)}” in full. Reword this text and retry.`,
+    )
+}
+
+export async function printMacResume(html: string, program?: string) {
+  const pdf = await macPdf({ html: sealed(html) }, '%PDF', program)
+  if (html.includes('data-field=')) assertPrinted(html, (await macPdfText(pdf)).text)
+  return pdf
+}
 
 export const previewMacPdf = (pdf: Buffer, program?: string) =>
   macPdf({ pdf: pdf.toString('base64') }, '\x89PNG', program)

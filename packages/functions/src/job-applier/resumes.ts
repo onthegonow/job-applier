@@ -1,4 +1,4 @@
-import { editorSnapshot, hasEditor, hasMadeEditor, renderDraft } from './drafts.js'
+import { assertPlaced, editorSnapshot, hasEditor, renderDraft } from './drafts.js'
 import { desktopPdf, documentStem } from './storage.js'
 import { join } from 'node:path'
 import { load } from 'cheerio'
@@ -121,6 +121,7 @@ export function assembleResume(
         values.length !== published('[data-field]').length ||
         values.some(([key, value]) => published('[data-field="' + key + '"]').text() !== value)
       ) {
+        assertPlaced(snapshot.template, snapshot.fields)
         doc.edited = { name: published('h1').first().text() }
         doc.html = renderDraft(snapshot.template, snapshot.fields)
       }
@@ -129,9 +130,10 @@ export function assembleResume(
   }
 
   const key = region === 'EU' ? 'eu' : 'us'
-  if (!pathExists(join(data, 'shared.json')) && hasMadeEditor(key, paths.root)) {
-    // Made from the person's own file, so there is no release it could differ from.
+  if (!pathExists(join(data, 'shared.json')) && hasEditor(key, paths.root)) {
+    // The editor holds the only copy, so there is no release it could differ from.
     const { template, fields, branched } = editorSnapshot(key, paths.root, jobId)
+    assertPlaced(template, fields)
     const html = renderDraft(template, fields)
     return {
       region,
@@ -202,7 +204,8 @@ function tailoredHtml(doc: PublishedResume): string {
   $('.download-bar').remove()
   if (doc.edited) {
     $('title').text(doc.edited.name + ' — ' + doc.region + ' résumé')
-    $('[data-field]').css('white-space', 'pre-wrap').removeAttr('data-field')
+    // The template's own styles find a line by its slot. Without it, separate lines run together.
+    $('[data-field]').css('white-space', 'pre-wrap')
   }
   if (doc.changes.headline) {
     if ($('.headline').length !== 1) throw new Error('Résumé headline missing.')

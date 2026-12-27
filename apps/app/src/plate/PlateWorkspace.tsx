@@ -37,6 +37,7 @@ import { useSearch } from '@tanstack/react-router'
 import { focused, useLanding } from '@/lib/landing'
 import { usePaneOpen } from '@/lib/pane'
 import { markPrompts } from '@/lib/passages'
+import { printedPages } from '@/lib/pages'
 import {
   type Discussion,
   DiscussionSave,
@@ -57,7 +58,12 @@ function layout(html: string) {
   const template = new DOMParser().parseFromString(html, 'text/html')
   const slots = Array.from(template.querySelectorAll<HTMLElement>('[data-field]'))
   const order = slots.map((el) => el.dataset.field!)
-  const bullets = new Set(slots.filter((el) => el.closest('li')).map((el) => el.dataset.field!))
+  // The server adds a bullet only after one that holds a single slot.
+  const bullets = new Set(
+    slots
+      .filter((el) => el.parentElement?.matches('li') && el.parentElement.childNodes.length === 1)
+      .map((el) => el.dataset.field!),
+  )
   const styles = new Map(
     slots.map((el) => [
       el.dataset.field!,
@@ -106,7 +112,7 @@ function Edit(props: PlateLeafProps) {
     />
   )
 }
-function preview(template: Document, fields: Record<string, string>) {
+export function preview(template: Document, fields: Record<string, string>) {
   const copy = template.cloneNode(true) as Document
   for (const slot of copy.querySelectorAll<HTMLElement>('[data-field]')) {
     if (/^t\d+b\d+$/.test(slot.dataset.field ?? '')) slot.closest('li')?.remove()
@@ -121,6 +127,9 @@ function preview(template: Document, fields: Record<string, string>) {
   }
   for (const slot of copy.querySelectorAll<HTMLElement>('[data-field]'))
     slot.textContent = fields[slot.dataset.field!] ?? ''
+  // As in the PDF, a bullet without text leaves no dot.
+  for (const bullet of copy.querySelectorAll('li'))
+    bullet.style.display = bullet.textContent?.trim() ? '' : 'none'
   copy
     .querySelectorAll('a,script')
     .forEach((node) => (node.tagName === 'SCRIPT' ? node.remove() : node.removeAttribute('href')))
@@ -379,6 +388,8 @@ export function PlateWorkspace({
                     onLoad={(e) => {
                       const doc = e.currentTarget.contentDocument
                       if (doc) {
+                        // Sets the paper's width, so that lines break as in the PDF.
+                        printedPages(doc, html ?? '')
                         doc.documentElement.style.zoom = String(e.currentTarget.clientWidth / 816)
                         markPrompts(doc)
                       }

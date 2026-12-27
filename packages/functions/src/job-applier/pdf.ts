@@ -3,8 +3,8 @@ import PDFDocument from 'pdfkit'
 import type { Canvas } from '@napi-rs/canvas'
 import { UnprocessableContentError } from '#pikku/error'
 import { flowingPage } from './drafts.js'
-import { resumeOverflows } from './mac-pdf-script.js'
-import { previewMacPdf, printMacResume } from './mac-pdf.js'
+import { resumeMisfit } from './mac-pdf-script.js'
+import { assertPrinted, overflows, previewMacPdf, printMacResume } from './mac-pdf.js'
 import { chromiumArgs, chromiumOverride, pathExists, type Region } from './storage.js'
 
 export type PrintableLetter = {
@@ -205,16 +205,22 @@ export async function printResume(html: string): Promise<Buffer> {
     page.setDefaultTimeout(15_000)
     await page.emulateMedia({ media: 'print' })
     await page.setContent(html, { timeout: 15_000, waitUntil: 'load' })
-    const overflow = await page.evaluate<boolean>(
-      `document.fonts.ready.then(() => ${resumeOverflows})`,
+    const misfit = await page.evaluate<string | null>(
+      `document.fonts.ready.then(() => ${resumeMisfit})`,
     )
-    if (overflow)
-      throw new UnprocessableContentError('Tailored résumé overflows. Shorten the text and retry.')
+    if (misfit) throw new UnprocessableContentError(overflows(misfit))
     const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true, tagged: true })
     const loading = await openPdf(pdf)
     try {
-      if ((await loading.promise).numPages !== 1 && !html.includes(flowingPage))
+      const printed = await loading.promise
+      if (printed.numPages !== 1 && !html.includes(flowingPage))
         throw new UnprocessableContentError('Tailored résumé exceeds one page.')
+      let text = ''
+      for (let n = 1; n <= printed.numPages; n++) {
+        const { items } = await (await printed.getPage(n)).getTextContent()
+        text += items.map((item) => ('str' in item ? item.str : '')).join('')
+      }
+      assertPrinted(html, text)
     } finally {
       await loading.destroy()
     }

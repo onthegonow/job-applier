@@ -1,4 +1,5 @@
 import { join, relative, resolve } from 'node:path'
+import { UnprocessableContentError } from '#pikku/error'
 import {
   applicationFolder,
   defaultRegion,
@@ -295,6 +296,27 @@ export function withBullets(template: string, fields: Fields) {
   }
   return template
 }
+// The preview and the PDF keep the person's line breaks. macOS writes joined letters such as "ffi" to
+// a PDF as a sign that no reader can copy, so none are joined.
+const slotRule = '[data-field]{white-space:pre-wrap;font-variant-ligatures:none}'
+const hasText = (html: string) => !!html.replace(/<[^>]*>/g, '').trim()
+
+/** Refuses to print a résumé whose template has no place for some of its text. */
+export function assertPlaced(template: string, fields: Fields) {
+  const page = withBullets(template, fields)
+  const lost = Object.entries(fields).find(
+    ([id, text]) => text.trim() && !page.includes('<span data-field="' + id + '"></span>'),
+  )
+  if (lost)
+    throw new UnprocessableContentError(
+      `The résumé template has no place for “${firstWords(lost[1])}”. Move or remove this text and retry.`,
+    )
+}
+export const firstWords = (text: string) => {
+  const line = text.replace(/\s+/g, ' ').trim()
+  return line.length > 60 ? line.slice(0, 60).trimEnd() + '…' : line
+}
+
 export function renderDraft(template: string, fields: Fields) {
   const escape = (t: string) =>
     t
@@ -304,17 +326,23 @@ export function renderDraft(template: string, fields: Fields) {
       .replaceAll('"', '&quot;')
 
   return withBullets(template, fields)
+    .replace('</style>', slotRule + '</style>')
     .replace(
       /(<span data-field="(t\d+(?:b\d+)?)">)<\/span>/g,
-      (_, start, id) => start + escape(fields[id]) + '</span>',
+      (_, start, id) => start + escape(fields[id] ?? '') + '</span>',
+    )
+    // A bullet whose text the person removed leaves no dot behind.
+    .replace(/<li>((?:(?!<\/li>)[^])*)<\/li>/g, (whole, text) =>
+      hasText(text) ? whole : '<li style="display:none">' + text + '</li>',
     )
     .replace(/<a href="([^"]*)">(<span data-field="(t\d+)">)/g, (_, href, tag, id) => {
-      const text = fields[id].trim()
+      const text = (fields[id] ?? '').trim()
       let url = ''
+      if (!text) return '<a>' + tag
       if (href.startsWith('tel:')) url = 'tel:' + text.replace(/[^+\d]/g, '')
       else if (href.startsWith('mailto:')) url = 'mailto:' + text
-      else if (text) url = 'https://' + text.replace(/^https?:\/\//i, '')
-      return '<a' + (url ? ' href="' + escape(url) + '"' : '') + '>' + tag
+      else url = 'https://' + text.replace(/^https?:\/\//i, '')
+      return '<a href="' + escape(url) + '">' + tag
     })
 }
 

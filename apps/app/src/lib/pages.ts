@@ -1,3 +1,51 @@
+/**
+ * The first text of a résumé that its page does not show, or shows cut off. The PDF is refused for
+ * the same reasons, in `mac-pdf-script.ts` and `drafts.ts`.
+ */
+export function misfit(doc: Document, fields: Record<string, string>) {
+  const page = doc.querySelector<HTMLElement>('.page')
+  const header = doc.querySelector('header')
+  if (!page || !header) return null
+  const slots = new Map(
+    Array.from(page.querySelectorAll<HTMLElement>('[data-field]'), (el) => [el.dataset.field, el]),
+  )
+  const found = (kind: 'missing' | 'overflow', text: string | null) => {
+    const line = (text ?? '').replace(/\s+/g, ' ').trim()
+    return { kind, text: line.length > 60 ? line.slice(0, 60).trimEnd() + '…' : line }
+  }
+  for (const [id, text] of Object.entries(fields))
+    if (text.trim() && slots.get(id)?.textContent !== text.replace(/\r\n?/g, '\n')) return found('missing', text)
+  const wide = Array.from(
+    page.querySelectorAll('li,.heading,.details,.links,article,header,section,p'),
+  ).find((el) => el.scrollWidth > el.clientWidth + 1)
+  if (wide) return found('overflow', wide.textContent)
+  const box = page.getBoundingClientRect()
+  const top = header.getBoundingClientRect()
+  for (const el of slots.values()) {
+    if (!el.textContent?.trim()) continue
+    const lines = Array.from(el.getClientRects())
+    if (!lines.length) return found('missing', el.textContent)
+    const end = header.contains(el)
+      ? top.bottom
+      : page.matches('[data-flow]')
+        ? Infinity
+        : box.bottom
+    if (
+      lines.some(
+        (line) =>
+          line.left < box.left - 1 ||
+          line.right > box.right + 1 ||
+          line.top < box.top - 1 ||
+          line.bottom > end + 1,
+      )
+    )
+      return found('overflow', el.textContent)
+  }
+  return header.scrollHeight > header.clientHeight + 1
+    ? found('overflow', header.textContent)
+    : null
+}
+
 const papers = { A4: [210 / 25.4, 297 / 25.4], Letter: [8.5, 11] } as const
 
 /**

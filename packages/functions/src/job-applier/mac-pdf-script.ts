@@ -1,13 +1,26 @@
 // Keep this module free of imports: preview mode compares against macPdfScript.
 
-/** Evaluated in the page, by Chromium in development and WebKit in the Mac app. */
-export const resumeOverflows = `(() => {
+/**
+ * Evaluated in the page, by Chromium in development and WebKit in the Mac app. The first words that
+ * are cut off or hidden, or null. The editor's `misfit` in the app checks the same.
+ */
+export const resumeMisfit = `(() => {
   const sheet = document.querySelector('.page')
   const header = document.querySelector('header')
   if (!sheet?.lastElementChild || !header) throw new Error('Invalid résumé layout.')
-  return [...sheet.querySelectorAll('li,.heading,.details,.links,article,header,section,p')].some(
+  const box = sheet.getBoundingClientRect()
+  const top = header.getBoundingClientRect()
+  const flows = sheet.matches('[data-flow]')
+  const found = [...sheet.querySelectorAll('li,.heading,.details,.links,article,header,section,p')].find(
     (el) => el.scrollWidth > el.clientWidth + 1,
-  ) || header.scrollHeight > header.clientHeight + 1
+  ) ?? [...sheet.querySelectorAll('[data-field]')].find((el) => {
+    if (!el.textContent.trim()) return false
+    const lines = [...el.getClientRects()]
+    const end = header.contains(el) ? top.bottom : flows ? Infinity : box.bottom
+    return !lines.length || lines.some((line) =>
+      line.left < box.left - 1 || line.right > box.right + 1 || line.top < box.top - 1 || line.bottom > end + 1)
+  }) ?? (header.scrollHeight > header.clientHeight + 1 ? header : null)
+  return found && (found.textContent.replace(/\\s+/g, ' ').trim().slice(0, 60) || 'résumé')
 })()`
 
 /** The @page size and margins in CSS pixels. WebKit parses them but does not apply them here. */
@@ -94,7 +107,8 @@ function resume(html) {
   const height = Math.round(paperHeight - top - bottom)
   view.setFrameSize($.NSMakeSize(width, height))
   until(() => evaluate(view, 'innerWidth === ' + width + ' && innerHeight === ' + height))
-  if (evaluate(view, ${JSON.stringify(resumeOverflows)})) throw new Error('overflow')
+  const misfit = evaluate(view, ${JSON.stringify(resumeMisfit)})
+  if (misfit) throw new Error('overflow: ' + misfit)
   const starts = evaluate(view, ${JSON.stringify(pageStarts)} + '(' + height + ')')
   const end = starts.pop()
   const heights = starts.map((start, i) => (starts[i + 1] ?? end) - start)

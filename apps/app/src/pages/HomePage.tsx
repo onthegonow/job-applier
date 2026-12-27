@@ -20,9 +20,9 @@ import { type ReactNode, useCallback, useMemo, useEffect, useRef, useState } fro
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
-import { m } from '@/i18n/messages'
+import { asI18n, m } from '@/i18n/messages'
 import { onlyPaper, useOnboarding } from '@/lib/onboarding'
-import { printedPages } from '@/lib/pages'
+import { misfit, printedPages } from '@/lib/pages'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 
 const getPair = (jobId?: string) => desktop.post('/editor/getComparison', { jobId })
@@ -285,7 +285,7 @@ function Draft({
   )
   const [busy, setBusy] = useState(false)
   const [epoch, reset] = useState(0)
-  const [overflow, setOverflow] = useState(false)
+  const [problem, setProblem] = useState<ReturnType<typeof misfit>>(null)
   const [pages, setPages] = useState<number | null>(null)
   const wanted = useOnboarding().data?.resume?.maxPages
   const [conflict, setConflict] = useState(false)
@@ -333,10 +333,12 @@ function Draft({
     async function refresh() {
       if (document.hidden) return
       const fresh = await desktop.post('/editor/getResume', request).catch(() => undefined)
+      if (cancelled || !fresh) return
+      // An assistant can give the job its own copy while this page is open.
+      if (fresh.branched) callbacks.current.onBranch()
+      // The template can change while the text, and so the version, stays the same.
       if (
-        !cancelled &&
-        fresh &&
-        fresh.version !== data?.version &&
+        (fresh.version !== data?.version || fresh.html !== data.html) &&
         cache.getQueryData(['plate-resume', request]) === data
       ) {
         cache.setQueryData(['plate-resume', request], fresh)
@@ -364,16 +366,7 @@ function Draft({
       markPrompts(doc)
       callbacks.current.onText(page.innerText, data.version)
       setPages(printedPages(doc, data.html))
-      setOverflow(
-        // A résumé made from the person's own file may run to more pages.
-        (!page.matches('[data-flow]') &&
-          (page.lastElementChild?.getBoundingClientRect().bottom ?? 0) -
-            page.getBoundingClientRect().top >
-            1050) ||
-          Array.from(
-            doc.querySelectorAll('li,.heading,.details,.links,article,header,section,p'),
-          ).some((n) => n.scrollWidth > n.clientWidth + 1),
-      )
+      setProblem(misfit(doc, data.fields))
     }
     const observer = new ResizeObserver(fit)
     el.onload = () => {
@@ -398,7 +391,10 @@ function Draft({
     const patch = Object.fromEntries(
       [...keys]
         .filter(
-          (k) => (before[k] ?? '') !== (after[k] ?? '') || decisions.some((d) => d.field === k),
+          (k) =>
+            // Text without a place in the template never reached the editor, so it was not removed.
+            (k in after || data.html.includes(`data-field="${k}"`)) &&
+            ((before[k] ?? '') !== (after[k] ?? '') || decisions.some((d) => d.field === k)),
         )
         .map((k) => [k, [before[k] ?? '', after[k] ?? '']]),
     )
@@ -454,7 +450,13 @@ function Draft({
                     ? m.job__saved()
                     : m.job__loading()}
           </span>
-          {overflow && <span className="text-sm text-destructive">{m.job__overflow()}</span>}
+          {problem && (
+            <span role="status" className="text-sm text-destructive">
+              {problem.kind === 'missing'
+                ? m.job__notPrinted({ text: asI18n(problem.text) })
+                : m.job__overflow({ text: asI18n(problem.text) })}
+            </span>
+          )}
           {!!wanted && !!pages && pages > wanted && (
             <span role="status" className="text-sm text-destructive">
               {m.resume__overPages({ pages, wanted })}

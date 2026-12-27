@@ -17,7 +17,7 @@ export function makeDocument(
   order = Object.keys(fields),
 ): Value {
   return order.map((field) => {
-    const before = fields[field]
+    const before = fields[field] ?? ''
     const change = changes.find((c) => c.field === field)
     const children: TText[] = []
     if (change) {
