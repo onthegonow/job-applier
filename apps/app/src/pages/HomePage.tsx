@@ -285,6 +285,8 @@ function Draft({
   )
   const [busy, setBusy] = useState(false)
   const [epoch, reset] = useState(0)
+  // Kept here because a change on the server mounts the editor again.
+  const [print, setPrint] = useState(false)
   const [problem, setProblem] = useState<ReturnType<typeof misfit>>(null)
   const [pages, setPages] = useState<number | null>(null)
   const wanted = useOnboarding().data?.resume?.maxPages
@@ -486,6 +488,8 @@ function Draft({
                 onBusy={setBusy}
                 commit={commit}
                 locked={locked || conflict}
+                print={print}
+                onPrint={setPrint}
                 shaped={shaped.data}
                 onSelect={(ids) => {
                   select()

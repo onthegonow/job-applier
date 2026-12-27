@@ -170,6 +170,9 @@ type Props = {
   onSave: (snapshot: PlateSnapshot) => void
   onSelect?: (ids: string[]) => void
   locked?: boolean
+  /** Whether the PDF view is open, for a page that keeps it while the document reloads. */
+  print?: boolean
+  onPrint?: (print: boolean) => void
   /** The rules behind each suggestion, by field. */
   shaped?: { baseline: boolean; fields: Record<string, string[]> }
 }
@@ -183,6 +186,8 @@ export function PlateWorkspace({
   onSave,
   onSelect,
   locked = false,
+  print: printing,
+  onPrint,
   shaped,
 }: Props) {
   const { template, order, styles, bullets } = useMemo(() => layout(html ?? ''), [html])
@@ -192,7 +197,9 @@ export function PlateWorkspace({
   const { pending, fields, blocked, authored } = useMemo(() => project(value), [value])
   const [mode, setMode] = useState(pending.size ? 'suggestion' : 'editing')
   const [showComments, toggleComments] = usePaneOpen('plate:' + kind + ':comments', true)
-  const [print, setPrint] = useState(false)
+  const [ownPrint, setOwnPrint] = useState(false)
+  const print = printing ?? ownPrint
+  const setPrint = onPrint ?? setOwnPrint
   const modes = [
     { value: 'editing', label: m.lab__editing(), icon: Pen },
     { value: 'suggestion', label: m.lab__suggesting(), icon: PencilLine },
