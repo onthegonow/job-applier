@@ -209,6 +209,9 @@ export async function claim(db: Store, runs: Runs, ticket: Ticket, runId: string
       .where('state', '=', 'running')
       .executeTakeFirst()
     if (busy) return { turn: 'wait' as const }
+    // All but a review use the browser, which every job and LinkedIn share.
+    if (row.kind !== 'review' && !(await taskQueue(tx).seat(runId)))
+      return { turn: 'wait' as const }
     const attempt = row.attempts + 1
     await tx
       .updateTable(table)

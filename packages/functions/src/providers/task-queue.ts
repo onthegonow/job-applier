@@ -3,7 +3,14 @@ import type { ExpressionBuilder, Kysely, Updateable } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { digest } from '../job-applier/storage.js'
-import { Blocked, type ErrorCode, type TaskError } from './contract.js'
+import {
+  awaitedWork,
+  Blocked,
+  browserSeats,
+  browserWork,
+  type ErrorCode,
+  type TaskError,
+} from './contract.js'
 import { parseAnswer } from './parse-answer.js'
 
 type Code = z.infer<typeof ErrorCode>
@@ -46,6 +53,7 @@ const maxPart = 40_000
 const announceAgainMs = 30 * 60_000
 
 const tasks = 'jobApplierAssistantTasks'
+const seats = 'jobApplierBrowserSeats'
 const noText = {
   prompt: null,
   answerSchema: null,
@@ -100,10 +108,20 @@ export function promptParts(prompt: string): string[] {
 const neverLost = (e: ExpressionBuilder<DB, typeof tasks>) =>
   e.or([e(`${tasks}.singleClaim`, '=', 0), e(`${tasks}.claims`, '=', 0)])
 
+/** Work a person waits on first, then the oldest. */
+const awaited = (e: ExpressionBuilder<DB, typeof tasks>) =>
+  e.case().when(`${tasks}.kind`, '=', awaitedWork).then(0).else(1).end()
+
 export type TaskQueue = ReturnType<typeof taskQueue>
 
 /** Tasks a desktop assistant collects. Every change is one conditional statement. */
 export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
+  /** Workflow runs that can still act. */
+  const openRuns = db
+    .selectFrom('workflowRuns')
+    .select('workflowRunId')
+    .where('status', 'in', ['running', 'suspended'])
+
   /**
    * Ends tasks whose workflow run is over or gone, then claims whose time is up. Every call
    * settles them first, so a crash or a cancelled run never leaves work to hand out.
@@ -114,17 +132,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       .set({ ...noText, state: 'cancelled', updatedMs: now() })
       .where('state', 'in', ['waiting', 'claimed'])
       .where('runId', 'is not', null)
-      .where((e) =>
-        e.not(
-          e.exists(
-            e
-              .selectFrom('workflowRuns')
-              .select('workflowRunId')
-              .whereRef('workflowRunId', '=', 'jobApplierAssistantTasks.runId')
-              .where('status', 'in', ['running', 'suspended']),
-          ),
-        ),
-      )
+      .where('runId', 'not in', openRuns)
       .execute()
     const lapsed = await db
       .selectFrom(tasks)
@@ -175,14 +183,71 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       toolMissing,
     })
 
+  /** Browser tasks that workers have. */
+  const claimedBrowser = db
+    .selectFrom(tasks)
+    .select((e) => e.fn.countAll<number>().as('n'))
+    .where('state', '=', 'claimed')
+    .where('kind', 'in', browserWork)
+  /**
+   * Runs that have the browser without a task in the queue: the assistant works inside the
+   * run's own step, or the run is between two tasks. A run whose task waits here has none,
+   * because the claim seats it.
+   */
+  const seated = db
+    .selectFrom(seats)
+    .select((e) => e.fn.countAll<number>().as('n'))
+    .where('runId', 'in', openRuns)
+    .where((e) =>
+      e.not(
+        e.exists(
+          e
+            .selectFrom(tasks)
+            .select('taskId')
+            .whereRef(`${tasks}.runId`, '=', `${seats}.runId`)
+            .where('state', 'in', ['waiting', 'claimed'])
+            .where('kind', 'in', browserWork),
+        ),
+      ),
+    )
+  /** Browser tasks that wait and are handed out before this one. */
+  const ahead = (e: ExpressionBuilder<DB, typeof tasks>) =>
+    e
+      .selectFrom(`${tasks} as first`)
+      .select((f) => f.fn.countAll<number>().as('n'))
+      .where('first.state', '=', 'waiting')
+      .where('first.kind', 'in', browserWork)
+      .where((f) => {
+        const rank = f.case().when('first.kind', '=', awaitedWork).then(0).else(1).end()
+        const mine = awaited(e)
+        const created = f.ref(`${tasks}.createdMs`)
+        const sooner = f.or([
+          f('first.createdMs', '<', created),
+          f.and([
+            f('first.createdMs', '=', created),
+            f('first.taskId', '<', f.ref(`${tasks}.taskId`)),
+          ]),
+        ])
+        return f.or([f(rank, '<', mine), f.and([f(rank, '=', mine), sooner])])
+      })
+
+  /** What can be claimed now, in the order it is handed out. */
   async function waiting() {
     await expire()
-    return db
-      .selectFrom(tasks)
-      .select(['taskId', 'kind'])
-      .where('state', '=', 'waiting')
-      .orderBy('createdMs')
-      .execute()
+    const [rows, taken] = await Promise.all([
+      db
+        .selectFrom(tasks)
+        .select(['taskId', 'kind'])
+        .where('state', '=', 'waiting')
+        .orderBy(awaited)
+        .orderBy('createdMs')
+        .orderBy('taskId')
+        .execute(),
+      db.selectNoFrom((e) => e(claimedBrowser, '+', seated).as('n')).executeTakeFirstOrThrow(),
+    ])
+    // Only as many browser tasks as there are free seats, so a second one is never started.
+    let free = browserSeats - (taken.n ?? 0)
+    return rows.filter(({ kind }) => !browserWork.some((work) => work === kind) || free-- > 0)
   }
 
   return {
@@ -229,7 +294,10 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .execute()
     },
 
-    /** `kinds` is what this worker can do. Any other task stays for a worker that can. */
+    /**
+     * `kinds` is what this worker can do. Any other task stays for a worker that can. A browser
+     * task is given out only while a seat is free, and only when its turn has come.
+     */
     async claim(taskId: string, sessionId: string, kinds?: readonly string[]) {
       await expire()
       const claimToken = randomUUID()
@@ -248,6 +316,12 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .where('taskId', '=', taskId)
         .where('state', '=', 'waiting')
         .$if(!!kinds, (q) => q.where('kind', 'in', kinds!))
+        .where((e) =>
+          e.or([
+            e('kind', 'not in', browserWork),
+            e(e(e(claimedBrowser, '+', seated), '+', ahead(e)), '<', browserSeats),
+          ]),
+        )
         .returning(['prompt', 'answerSchema', 'deadlineMs'])
         .executeTakeFirst()
       if (!row?.prompt || !row.answerSchema) return null
@@ -366,13 +440,20 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
      * that cannot start a worker would be woken again after every turn.
      */
     async announce(repeat: boolean) {
-      const { length } = await waiting()
-      if (!length) return 0
+      const ready = await waiting()
+      if (!ready.length) return 0
+      const { length } = ready
       const at = now()
       const news = await db
         .updateTable(tasks)
         .set({ announcedMs: at })
         .where('state', '=', 'waiting')
+        // A browser task behind a full seat is announced when its turn comes.
+        .where(
+          'taskId',
+          'in',
+          ready.map(({ taskId }) => taskId),
+        )
         .$if(!repeat, (q) =>
           q.where((e) =>
             e.or([e('announcedMs', 'is', null), e('announcedMs', '<', at - announceAgainMs)]),
@@ -381,6 +462,28 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .returning('taskId')
         .execute()
       return news.length ? length : 0
+    },
+
+    /**
+     * Takes a browser seat for a workflow run, or says that it must wait. A run asks before its
+     * first browser task and keeps the seat until it is over. Nothing is released or timed.
+     */
+    async seat(runId: string) {
+      await expire()
+      const mine = db.selectFrom(seats).select('runId').where('runId', '=', runId)
+      if (await mine.executeTakeFirst()) return true
+      await db.deleteFrom(seats).where('runId', 'not in', openRuns).execute()
+      await db
+        .insertInto(seats)
+        .columns(['runId', 'takenMs'])
+        .expression(
+          db
+            .selectNoFrom((e) => [e.val(runId).as('runId'), e.val(now()).as('takenMs')])
+            .where((e) => e(e(claimedBrowser, '+', seated), '<', browserSeats)),
+        )
+        .onConflict((c) => c.column('runId').doNothing())
+        .execute()
+      return Boolean(await mine.executeTakeFirst())
     },
 
     /**
