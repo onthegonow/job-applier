@@ -4,14 +4,9 @@ import { editorSnapshot, hasEditor } from '../job-applier/drafts.js'
 import { readJobSearch } from '../job-applier/onboarding.js'
 import { runPath } from '../job-applier/outline.js'
 import { Proposal } from '../job-applier/outline.schemas.js'
-import {
-  applicationFolder,
-  digest,
-  jobApplierPaths,
-  loadCatalog,
-  readJson,
-} from '../job-applier/storage.js'
+import { applicationFolder, digest, jobApplierPaths, readJson } from '../job-applier/storage.js'
 import { roleOf } from '../job-applier/title-groups.js'
+import { trackedJobs } from '../job-applier/tracked-jobs.js'
 import {
   acceptedText,
   mainResume,
@@ -66,17 +61,22 @@ export async function recoverDecisions(
     unknown: 0,
     undecided: 0,
   }
-  const catalog = loadCatalog(paths)
-  const roles = (await readJobSearch(db))?.roles ?? []
-  for (const jobId of Object.keys(catalog))
+  const [jobs, search] = await Promise.all([trackedJobs(db).execute(), readJobSearch(db)])
+  const roles = search?.roles ?? []
+  for (const job of jobs)
     for (const region of ['us', 'eu'] as const) {
       if (!hasEditor(region, paths.root)) continue
-      const { resolved, runs } = runsOf(jobId, region, paths)
-      for (const runId of runs) await recoverRun(jobId, region, runId, resolved)
+      const { resolved, runs } = runsOf(job.jobId, region, paths)
+      for (const runId of runs) await recoverRun(job, region, runId, resolved)
     }
   return counts
 
-  async function recoverRun(jobId: string, region: 'us' | 'eu', runId: string, resolved: Resolved) {
+  async function recoverRun(
+    { jobId, title }: { jobId: string; title: string },
+    region: 'us' | 'eu',
+    runId: string,
+    resolved: Resolved,
+  ) {
     const known = await db
       .selectFrom('jobApplierLearningRuns')
       .select('runId')
@@ -141,7 +141,7 @@ export async function recoverDecisions(
           runId,
           jobId,
           resume,
-          titleGroup: roleOf(catalog[jobId]!.title, roles),
+          titleGroup: roleOf(title, roles),
           recovered: 1,
           createdMs: atMs,
         })

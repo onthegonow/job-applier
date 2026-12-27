@@ -61,6 +61,7 @@ import {
   writePrivate,
 } from './storage.js'
 import { assertOpen, editApplication } from './submission.js'
+import { trackedJob, trackedJobs } from './tracked-jobs.js'
 
 type Db = Kysely<DB>
 type Content = ContentService
@@ -105,21 +106,28 @@ function find(rows: Row[], id: string) {
   return row
 }
 
-const jobTitle = (jobId: string) => {
-  const job = loadCatalog()[jobId]
+const jobTitle = async (db: Db | Transaction<DB>, jobId: string) => {
+  const job = await trackedJob(db, jobId)
   return [job?.company, job?.title].filter(Boolean).join(' – ')
 }
-const jobName = (jobId: string, parent: Pick<Row, 'location' | 'region'>) =>
-  [parent.location || parent.region.toUpperCase(), jobTitle(jobId) || 'Job ' + jobId].join(' – ')
+const jobName = async (
+  db: Db | Transaction<DB>,
+  jobId: string,
+  parent: Pick<Row, 'location' | 'region'>,
+) => {
+  const title = await jobTitle(db, jobId)
+  return [parent.location || parent.region.toUpperCase(), title || 'Job ' + jobId].join(' – ')
+}
 
 /**
  * What to call each résumé. Names that several share get the job's title, or else the kind of role
  * or label, then the job's ID, and at last its own ID. The saved names stay as they are.
  */
-function displayNames(rows: Row[]) {
-  const jobs = loadCatalog()
+async function displayNames(db: Db, rows: Row[]) {
+  const jobs = await trackedJobs(db).execute()
+  const titles = new Map(jobs.map(({ jobId, title }) => [jobId, title]))
   const options = rows.map(({ id, name, jobId, role, label }) => {
-    const more = `${name} – ${(jobId && jobs[jobId]?.title) || role || label}`
+    const more = `${name} – ${(jobId && titles.get(jobId)) || role || label}`
     return [name, more, ...(jobId ? [`${more} (${jobId})`] : []), `${more} (${id})`]
   })
   const uses = new Map<string, number>()
@@ -159,8 +167,8 @@ export const setResumeFolder = async (db: Db, path: string) => {
 }
 
 /** A folder for a résumé's PDFs that no other one has. The name says what sets two apart. */
-function placeFor(
-  root: string,
+async function placeFor(
+  tx: Transaction<DB>,
   rows: Pick<Row, 'exportFolder'>[],
   { id, name, label, jobId, role = '' }: Pick<NewRow, 'id' | 'name' | 'label' | 'jobId' | 'role'>,
 ) {
@@ -172,7 +180,7 @@ function placeFor(
       .replace(/^[.\s]+|\s+$/g, '')
       .slice(0, 120) || 'Résumé'
   const group = { main: 'Mains', role: 'Roles', opportunity: 'Opportunities' }[label] ?? 'Other'
-  const title = jobId ? jobTitle(jobId) : ''
+  const [root, title] = await Promise.all([exportRoot(tx), jobId ? jobTitle(tx, jobId) : ''])
   const first = label === 'opportunity' && title ? `${title} (${jobId})` : name
   const names = [
     first,
@@ -197,7 +205,7 @@ function chosenPlace(rows: Row[], path: string, id?: string) {
 type Added = Omit<NewRow, 'createdMs' | 'updatedMs' | 'exportFolder'> & { exportFolder?: string }
 /** Writes a row and what happened to it, once. */
 async function addRow(tx: Transaction<DB>, row: Added, kind: Kind | null, at = Date.now()) {
-  const exportFolder = row.exportFolder ?? placeFor(await exportRoot(tx), await allRows(tx), row)
+  const exportFolder = row.exportFolder ?? (await placeFor(tx, await allRows(tx), row))
   await tx
     .insertInto('jobApplierResumes')
     .values({ ...row, exportFolder, createdMs: at, updatedMs: at })
@@ -260,7 +268,7 @@ async function sync(db: Db): Promise<Row[]> {
           folder,
           label: 'opportunity',
           parentId: from?.id,
-          name: jobName(jobId, from ?? { location: '', region }),
+          name: await jobName(tx, jobId, from ?? { location: '', region }),
         },
         'fork',
         forkedMs ?? undefined,
@@ -351,7 +359,7 @@ async function view(
 }
 const viewOf = async ({ kysely, content }: Services, id: string) => {
   const rows = await allRows(kysely)
-  return view(content, find(rows, id), displayNames(rows))
+  return view(content, find(rows, id), await displayNames(kysely, rows))
 }
 
 export async function listResumes({
@@ -364,7 +372,7 @@ export async function listResumes({
       .filter((row) => row.parentId === parent)
       .sort((a, b) => b.isDefault - a.isDefault)
       .flatMap((row) => [row, ...below(row.id)])
-  const names = displayNames(rows)
+  const names = await displayNames(db, rows)
   const resumes = await Promise.all(below(null).map((row) => view(content, row, names)))
   // The text is edited elsewhere, so the saved flag follows it.
   for (const placeholder of [0, 1]) {
@@ -508,13 +516,13 @@ export const forkResume = (
   alone(async () => {
     const { kysely: db, content } = services
     const { jobId, paper, description, location, role } = input
-    if (jobId && !loadCatalog()[jobId]) throw new NotFoundError('No such job is tracked.')
+    if (jobId && !(await trackedJob(db, jobId))) throw new NotFoundError('No such job is tracked.')
     const rows = await sync(db)
     const parent = input.parent ? find(rows, input.parent) : mainFor(rows, jobId)
     const label = input.label ?? (jobId ? 'opportunity' : 'role')
     if (label === 'main')
       throw new BadRequestError('Fork it first, then call setMainResume with the fork.')
-    const name = input.name ?? (jobId ? jobName(jobId, parent) : null)
+    const name = input.name ?? (jobId ? await jobName(db, jobId, parent) : null)
     if (!name) throw new BadRequestError('Name the fork.')
     // The parent, name and job are what a repeated call has in common with the first.
     const there = rows.find(
@@ -629,7 +637,7 @@ async function planMerge(
   if (only?.some((field) => !all.some((change) => change.field === field)))
     throw new BadRequestError('`only` names a line that does not change. Preview again.')
   const changes = only ? all.filter(({ field }) => only.includes(field)) : all
-  const shown = displayNames(rows)
+  const shown = await displayNames(db, rows)
   const names = ({ id, name }: Row) => ({ id, name: shown.get(id) ?? name })
   const plan: z.infer<typeof MergePreview> = {
     resume: names(fork),
@@ -786,8 +794,8 @@ async function exportOne(
   }
 }
 
-async function exportRows(content: Content, rows: Row[], all: Row[]) {
-  const names = displayNames(all)
+async function exportRows({ kysely: db, content }: Services, rows: Row[], all: Row[]) {
+  const names = await displayNames(db, all)
   const pdfs: Exported[] = []
   const until = Date.now() + exportMs
   for (let i = 0; i < rows.length; i += printers) {
@@ -805,11 +813,11 @@ async function exportRows(content: Content, rows: Row[], all: Row[]) {
 
 /** Brings the PDF of one résumé, or of all of them, up to date with its text. */
 export async function exportResumePdfs(
-  { kysely, content }: Services,
+  services: Services,
   resume?: string,
 ): Promise<z.infer<typeof ExportResumePdfsOutput>> {
-  const rows = await current(kysely)
-  return { pdfs: await exportRows(content, resume ? [find(rows, resume)] : rows, rows) }
+  const rows = await current(services.kysely)
+  return { pdfs: await exportRows(services, resume ? [find(rows, resume)] : rows, rows) }
 }
 
 const maxBytes = 10 * 1024 * 1024
@@ -883,7 +891,7 @@ export async function importResumes(
   const all = await allRows(services.kysely)
   const rows = all.filter((row) => listed.has(row.id))
   // Printing takes a while, so nobody waits for the tree meanwhile.
-  const pdfs = await exportRows(services.content, rows, all)
+  const pdfs = await exportRows(services, rows, all)
   return {
     ...report,
     pdfs: pdfs.map((pdf) => (copied.has(pdf.id) ? { ...pdf, state: 'written' } : pdf)),

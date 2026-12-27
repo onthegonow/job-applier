@@ -18,6 +18,8 @@ import {
   mergeChanges,
   treeParent,
 } from '../../src/job-applier/resume-tree.js'
+import { jobApplierPaths } from '../../src/job-applier/storage.js'
+import { importJobs } from '../../src/job-applier/tracker.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
 import { assistantServer } from '../providers/assistant-server.test.js'
 
@@ -58,6 +60,7 @@ process.stdout.write('%PDF-' + html)`,
     41: { company: 'Acme', title: 'Baker', review: { location: 'Berlin, Germany' }, versions: [] },
     42: { company: 'Beta/Co', title: 'Cook', review: { market: 'US remote' }, versions: [] },
   })
+  await importJobs(db, jobApplierPaths(root))
   const call = async (name: string, input: unknown = {}) => {
     const response = await fetch(access.url + '/assistant/tools/call', {
       method: 'POST',

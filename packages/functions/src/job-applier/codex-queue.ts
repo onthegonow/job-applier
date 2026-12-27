@@ -130,7 +130,7 @@ export async function queueAssessment(
 
 /** Reviews saved just before the app stopped, which nothing would ever pick up. */
 export async function recoverAssessments(db: Store, paths = jobApplierPaths()) {
-  for (const key of pendingAssessments(paths).requests) {
+  for (const key of (await pendingAssessments(db, paths)).requests) {
     const review = assessment(key, paths)
     if (review?.dispatch !== 'background') continue
     if (!(await lookup(db, { jobId: key.jobId, requestId: review.revision })))

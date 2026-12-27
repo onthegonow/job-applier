@@ -97,5 +97,5 @@ export const listPendingAssessments = pikkuSessionlessFunc({
   readonly: true,
   input: NoAssessmentInput,
   output: PendingAssessments,
-  func: async () => pendingAssessments(),
+  func: async ({ kysely }) => pendingAssessments(kysely),
 })

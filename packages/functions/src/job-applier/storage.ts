@@ -3,7 +3,7 @@ import { previewMode, refuseInPreview } from '../lib/preview.js'
 import { focusScript } from './focus-application.js'
 import { macPdfScript } from './mac-pdf-script.js'
 import { chatGptApp } from '../providers/adapters/apps.js'
-import { MissingPostingError } from './missing-posting.js'
+import { MissingPostingError, PostingArchiveError } from './missing-posting.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
 import { execFile, spawn } from 'node:child_process'
@@ -197,11 +197,11 @@ export function archivePath(id: string, job: JobRecord, paths = jobApplierPaths(
   const path = resolve(paths.opportunities, latestVersion(job).path)
   const scope = join(paths.opportunities, 'archive', id)
   if (dirname(path) !== scope || !path.endsWith('.html') || !existsSync(path)) {
-    throw new Error('Invalid or missing posting archive.')
+    throw new PostingArchiveError()
   }
   const real = realpathSync(path)
   if (real !== join(realpathSync(paths.opportunities), 'archive', id, path.split(sep).at(-1)!)) {
-    throw new Error('Invalid posting archive path.')
+    throw new PostingArchiveError()
   }
   return real
 }

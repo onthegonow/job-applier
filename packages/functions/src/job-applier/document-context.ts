@@ -9,13 +9,15 @@ import { editorRequirements } from './requirements.js'
 import { treeParent } from './resume-tree.js'
 import { resumePreferences } from './resume-reading.js'
 import { permitsLetter } from './tracker.js'
-import { companyIdFor, readProfile } from './companies.js'
-import { jobApplierPaths, loadJob } from './storage.js'
+import { trackedJobs } from './tracked-jobs.js'
 
 type Services = Pick<SingletonServices, 'catalogSheets' | 'kysely' | 'content'>
 type Key = z.infer<typeof OutlineKey>
 async function companyInfo({ kysely }: Services, { id }: Key) {
-  const company = await readProfile(kysely, companyIdFor(loadJob(id, jobApplierPaths()).company))
+  const company = await trackedJobs(kysely)
+    .select(['c.product', 'c.summary'])
+    .where('j.jobId', '=', id)
+    .executeTakeFirst()
   return [company?.product, company?.summary].filter(Boolean).join(' ')
 }
 async function evidence(services: Services, input: Key) {

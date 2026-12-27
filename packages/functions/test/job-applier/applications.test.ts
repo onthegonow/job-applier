@@ -40,6 +40,7 @@ import {
   writeJson,
   writePrivate,
 } from '../../src/job-applier/storage.js'
+import { PostingArchiveError } from '../../src/job-applier/missing-posting.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
 
 function fixture() {
@@ -247,7 +248,9 @@ void test('rejects source tampering, foreign paths and unauthorized résumé fie
       versions: [{ path: 'archive/42/alternate.html', saved: '2026-10-25' }],
     },
   })
-  await assert.rejects(() => readArchive('42', f.paths), /Invalid posting archive path/)
+  await assert.rejects(() => readArchive('42', f.paths), PostingArchiveError)
+  rmSync(alternate)
+  await assert.rejects(() => readArchive('42', f.paths), PostingArchiveError)
 })
 
 void test('a tailored résumé prints only the changed text', async (t) => {

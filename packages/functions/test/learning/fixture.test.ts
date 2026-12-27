@@ -11,6 +11,7 @@ import { jobApplierPaths, writeJson, writePrivate } from '../../src/job-applier/
 import { recordEdit, recordSuggestions } from '../../src/learning/learning-store.js'
 import type { DecisionDetails } from '../../src/learning/learning.schemas.js'
 import { saveJobSearch } from '../../src/job-applier/onboarding.js'
+import { importJobs } from '../../src/job-applier/tracker.js'
 import { resumeFields, resumeTemplate } from '../lib/fixtures/areas/documents.js'
 import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 
@@ -63,6 +64,7 @@ export async function setup(t: TestContext) {
       ]),
     ),
   )
+  await importJobs(db, paths)
   const change = (
     field: keyof typeof fields,
     text: string,

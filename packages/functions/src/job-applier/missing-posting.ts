@@ -10,3 +10,14 @@ export class MissingPostingError extends PikkuError {
   }
 }
 addError(MissingPostingError, { status: 410, message })
+
+const archiveMessage =
+  'This job’s saved posting is missing or damaged. Ask your assistant to save the posting details again.'
+
+/** The job is known, but its saved page is gone or is not where the app keeps such pages. */
+export class PostingArchiveError extends PikkuError {
+  constructor() {
+    super(archiveMessage)
+  }
+}
+addError(PostingArchiveError, { status: 410, message: archiveMessage })

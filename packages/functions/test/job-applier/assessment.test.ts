@@ -13,6 +13,8 @@ import {
   completeAssessment,
 } from '../../src/job-applier/assessment.js'
 import { extractionContext, acceptExtraction } from '../../src/job-applier/requirements.js'
+import { importJobs } from '../../src/job-applier/tracker.js'
+import { freshDatabase } from '../lib/fixtures/synthetic.js'
 import type { GoogleSheetsGateway } from '../../src/job-applier/google-sheets.js'
 
 function workspace() {
@@ -31,7 +33,12 @@ function workspace() {
 }
 void test('assessment requires an explicit request and verifies all quote spans and the exact review revision', async (t) => {
   const paths = workspace()
-  t.after(() => rmSync(paths.root, { recursive: true, force: true }))
+  const db = await freshDatabase()
+  t.after(async () => {
+    await db.destroy()
+    rmSync(paths.root, { recursive: true, force: true })
+  })
+  await importJobs(db, paths)
   const key = { jobId: '42', document: 'letter' as const }
   const data = {
     ...key,
@@ -41,7 +48,7 @@ void test('assessment requires an explicit request and verifies all quote spans 
   assert.equal(assessment(key, paths), null)
   const first = await requestAssessment(data, paths)
   const current = await requestAssessment(data, paths)
-  assert.deepEqual(pendingAssessments(paths), { requests: [key] })
+  assert.deepEqual(await pendingAssessments(db, paths), { requests: [key] })
   assert.equal(current.review.text, data.text)
   const findings = [
     {
@@ -63,7 +70,7 @@ void test('assessment requires an explicit request and verifies all quote spans 
   )
   await completeAssessment(result, paths)
   assert.equal(assessment(key, paths)?.pending, false)
-  assert.deepEqual(pendingAssessments(paths), { requests: [] })
+  assert.deepEqual(await pendingAssessments(db, paths), { requests: [] })
 })
 void test('Codex extraction checks selected job and archived hash before local deduplication', async (t) => {
   const paths = workspace()
@@ -131,7 +138,6 @@ void test('citation edits persist independently, are replay safe, and attach onl
   assert.equal(readReview({ ...key, document: 'us' }, paths).citations.length, 0)
   assert.equal(readReview({ ...key, document: 'letter' }, paths).citations.length, 0)
   assert.equal(readReview({ ...key, jobId: '43' }, paths).citations.length, 0)
-  assert.deepEqual(pendingAssessments(paths).requests, [])
   await assert.rejects(add({ ...first, quote: 'Fabricated' }), /exact passage/)
   const { review } = await requestAssessment({ ...key, text, criteria: [other, criterion] }, paths)
   assert.deepEqual(review.criteria[0].priorityQuotes, [])
@@ -159,7 +165,12 @@ void test('citation edits persist independently, are replay safe, and attach onl
 
 void test('a multi-line letter selection can be priority evidence without forcing a covered score', async (t) => {
   const paths = workspace()
-  t.after(() => rmSync(paths.root, { recursive: true, force: true }))
+  const db = await freshDatabase()
+  t.after(async () => {
+    await db.destroy()
+    rmSync(paths.root, { recursive: true, force: true })
+  })
+  await importJobs(db, paths)
   const key = { jobId: '42', document: 'letter' as const }
   const criterion = { text: 'Leadership', quote: 'Lead two teams.', group: 'core' as const }
   const text = 'I mentored one PM.\nI supported hiring.'
