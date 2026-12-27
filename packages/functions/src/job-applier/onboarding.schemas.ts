@@ -87,6 +87,8 @@ export const Onboarding = z.object({
   search: JobSearchView.nullable(),
   /** What the main résumé suggests to search for. Only the person makes it the job search. */
   suggested: SearchSuggestion,
+  /** Whether the person ranked what matters most in a job. Setup is complete without it. */
+  priorities: z.object({ saved: z.boolean() }).nullable(),
   /** Which browser does the browser work, and whether Job Applier's own is signed in. */
   browser: BrowserSetup.omit({ signingIn: true }),
 })

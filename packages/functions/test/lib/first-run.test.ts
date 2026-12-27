@@ -17,6 +17,7 @@ import { codexTurn } from '../../src/job-applier/codex-client.js'
 import { strToU8, zipSync } from 'fflate'
 import type { z } from 'zod'
 import { letterInputs } from '../../src/job-applier/letters.js'
+import { prioritiesGuide } from '../../src/job-applier/onboarding-guide.js'
 import { findResumes } from '../../src/job-applier/onboarding.js'
 import type { Onboarding, ResumeCandidates } from '../../src/job-applier/onboarding.schemas.js'
 import { comparison, jobRegion, resume, soleRegion } from '../../src/job-applier/drafts.js'
@@ -243,6 +244,15 @@ void test('an assistant sets up a new person who is no product manager', async (
     },
   ])
   assert.deepEqual(state.search?.markets, ['Pennsylvania', 'Remote', 'Other'])
+
+  // The ranking comes after the search, is asked for once it can be saved, and holds nothing up.
+  assert.equal(state.priorities, null)
+  assert.match(prioritiesGuide({ ...state, priorities: { saved: false } })!, /saveSearchPriorities/)
+  for (const no of [
+    { ...state, priorities: { saved: true } },
+    { ...state, search: null, priorities: { saved: false } },
+  ])
+    assert.equal(prioritiesGuide(no), null)
 
   // Their own words, kept as given.
   const own = [

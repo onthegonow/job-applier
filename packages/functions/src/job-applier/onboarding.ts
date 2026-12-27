@@ -55,6 +55,12 @@ export async function readJobSearch(db: Db): Promise<JobSearch | null> {
   })
 }
 
+/**
+ * Whether the person ranked what matters most in a job, or null while this version cannot save it.
+ * MERGE feat/search-weights: replace the body with `readSearchPrioritiesState(db)`.
+ */
+const searchPriorities = async (_db: Db): Promise<{ saved: boolean } | null> => null
+
 /** Whether the person has a main résumé that did not come from a file saved here. */
 const hasMainResume = async (db: Db, { root }: JobApplierPaths) =>
   slotInUse(root, 'us') ||
@@ -71,18 +77,29 @@ export async function readOnboarding(
   paths = jobApplierPaths(),
   workflowService?: SingletonServices['workflowService'],
 ): Promise<z.infer<typeof Onboarding>> {
-  const [resume, inTree, saved, search, finished, reading, preferences, suggested, choice] =
-    await Promise.all([
-      db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
-      hasMainResume(db, paths),
-      db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
-      readJobSearch(db),
-      db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
-      mainResumeReading({ kysely: db, workflowService }),
-      resumePreferences(db),
-      searchSuggestion({ kysely: db, workflowService }),
-      browserChoice(db),
-    ])
+  const [
+    resume,
+    inTree,
+    saved,
+    search,
+    finished,
+    reading,
+    preferences,
+    suggested,
+    choice,
+    priorities,
+  ] = await Promise.all([
+    db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
+    hasMainResume(db, paths),
+    db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
+    readJobSearch(db),
+    db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
+    mainResumeReading({ kysely: db, workflowService }),
+    resumePreferences(db),
+    searchSuggestion({ kysely: db, workflowService }),
+    browserChoice(db),
+    searchPriorities(db),
+  ])
   const browser = { ...choice, browser: installedBrowser()?.name ?? null }
   const signedIn = choice.use === 'person' || choice.linkedin === 'signed_in'
   const assistant = activeAssistant()?.name ?? null
@@ -114,6 +131,7 @@ export async function readOnboarding(
           }
         : null,
     suggested,
+    priorities: priorities && { saved: priorities.saved },
     browser,
   }
   return { ...state, complete, guide: onboardingGuide(state), resumes: resumeTreeGuide }

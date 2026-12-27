@@ -67,6 +67,17 @@ function ideas({ state }: State['suggested']): string {
   }
 }
 
+/** After the résumé and the search: what counts most when postings are ranked. */
+export function prioritiesGuide({
+  next,
+  search,
+  priorities,
+}: Pick<State, 'next' | 'search' | 'priorities'>): string | null {
+  if (!search || !priorities || priorities.saved || next === 'assistant' || next === 'resume')
+    return null
+  return 'Before anything else below, ask the person once, in plain text, to rank what matters most when jobs are sorted: location, role, experience fit, salary and industry. Ties and “doesn’t matter” are fine, and so is “skip”. Propose the resulting weights back in one line, and after their yes save them with saveSearchPriorities. Say that they can change this at any time (readSearchPriorities shows it). Never invent a ranking for them. If they skip it, save nothing, carry on, and do not ask again in this conversation.'
+}
+
 const list = (items: string[]) => items.join(', ')
 
 /**
@@ -74,7 +85,11 @@ const list = (items: string[]) => items.join(', ')
  * the state, so every assistant gets the same words and they always fit the app's version.
  */
 export function onboardingGuide(state: State): string | null {
-  return [setupGuide(state), readingGuide(state.resume)].filter(Boolean).join('\n') || null
+  return (
+    [prioritiesGuide(state), setupGuide(state), readingGuide(state.resume)]
+      .filter(Boolean)
+      .join('\n') || null
+  )
 }
 
 function setupGuide({ next, assistant, resume, search, suggested, browser }: State): string | null {
