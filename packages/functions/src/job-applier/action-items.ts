@@ -252,7 +252,8 @@ export function listItems(s: Sources): Draft[] {
         focus: 'mail:' + messageId,
       }),
     )
-  if (s.inbox?.failed) out.push(item('mailCheck', null, s.inbox.mailbox, '', { focus: 'inbox' }))
+  // Its retry is the tray's own Check email button, so it names no place to land.
+  if (s.inbox?.failed) out.push(item('mailCheck', null, s.inbox.mailbox, ''))
 
   if (s.setup) {
     const { next, about } = s.setup

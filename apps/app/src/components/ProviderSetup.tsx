@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useSearch } from '@tanstack/react-router'
 import {
   ArrowUpRight,
   Check,
@@ -24,6 +25,7 @@ import {
 } from '@project/blocks/ui/sheet'
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
+import { useLanding } from '@/lib/landing'
 import { problem } from '@/lib/preview'
 import {
   assistantKey,
@@ -304,6 +306,9 @@ export function ProviderSetup() {
   // First launch: nothing was chosen, so ask. A preview copy never does.
   const asks = preview.data?.preview === false && data?.chosen === null && !wasDismissed()
   if (opened === undefined && asks) open(true)
+  // A Needs-you item about the assistant lands here.
+  const search: { focus?: string } = useSearch({ strict: false })
+  useLanding(search.focus === 'assistant' ? 'assistant' : undefined, true, () => open(true))
   const attention = !!data?.chosen && (data.next === 'fix' || data.next === 'install')
   const setOpen = (next: boolean) => {
     open(next)

@@ -3,7 +3,13 @@ import type { ReactNode } from 'react'
 import { asI18n, m } from '@/i18n/messages'
 
 export type WorkState =
-  'running' | 'queued' | 'waiting' | 'blocked' | 'stalled' | 'unknown' | 'last'
+  | 'running'
+  | 'queued'
+  | 'waiting'
+  | 'blocked'
+  | 'stalled'
+  | 'unknown'
+  | 'last'
 
 const icons = {
   running: LoaderCircle,

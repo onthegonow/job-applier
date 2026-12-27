@@ -20,7 +20,8 @@ export const readActionItems = pikkuSessionlessFunc({
 })
 
 export const mailSettings = pikkuSessionlessFunc({
-  description: 'Read or change which mailbox email checks read, and whether they run by themselves.',
+  description:
+    'Read or change which mailbox email checks read, and whether they run by themselves.',
   auth: false,
   input: MailSettingsInput,
   output: MailSettings,

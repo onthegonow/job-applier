@@ -160,6 +160,7 @@ void test('each source opens an item with a stable key and a link to the item it
   assert.deepEqual(link('fillInterrupted'), ['/app/forms', '1', 'request:fill-1', null])
   assert.deepEqual(link('reviewBlocked'), ['/app/letters', '2', null, null])
   assert.deepEqual(link('mail'), ['/app', null, 'mail:m1', 'emails'])
+  assert.deepEqual(link('mailCheck'), ['/app', null, null, null])
   // A prepared packet waits at Pikku's approval gate, and opens on its own run.
   assert.deepEqual(link('approval'), ['/app/workflows', '2', 'run:run-1', null])
   assert.equal(items.get('approval')!.blocks, 'job')

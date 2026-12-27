@@ -19,7 +19,10 @@ export const settings = () =>
     .parse(readJson(settingsFile(), {}))
 /** Saves which mailbox email checks read. The file stays the person's own, with its other keys. */
 export function saveMailSettings(change: { mailbox?: string | null; enabled?: boolean }) {
-  const { mailbox, ...rest } = { ...readJson<Record<string, unknown>>(settingsFile(), {}), ...change }
+  const { mailbox, ...rest } = {
+    ...readJson<Record<string, unknown>>(settingsFile(), {}),
+    ...change,
+  }
   saveLocal(settingsFile(), mailbox ? { ...rest, mailbox } : rest)
   return settings()
 }
