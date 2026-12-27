@@ -18,9 +18,10 @@ import { assistantAccess } from '../../src/providers/task-access.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { freshDatabase } from '../lib/fixtures/synthetic.js'
 
-export const plugin = fileURLToPath(
-  new URL('../../../../integrations/claude-desktop/', import.meta.url),
-)
+const integration = (path: string) =>
+  fileURLToPath(new URL('../../../../integrations/' + path, import.meta.url))
+export const plugin = integration('claude-desktop/')
+export const chatGptPlugin = integration('chatgpt-desktop/plugins/job-applier/')
 
 /** A database with every migration of the app. */
 export const database = (filename?: string) => freshDatabase(filename)
@@ -171,7 +172,7 @@ export async function claimNext(client: McpClient) {
   }
 }
 
-export const pluginFiles = () =>
-  readdirSync(plugin, { recursive: true, withFileTypes: true })
+export const pluginFiles = (folder = plugin) =>
+  readdirSync(folder, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name))

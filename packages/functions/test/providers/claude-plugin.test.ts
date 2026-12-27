@@ -3,12 +3,20 @@ import { spawn, spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { mainThreadServer } from '../../src/providers/adapters/codex-tools.js'
-import { mainThreadGuide, sharedRules, toolFiles } from '../../../../integrations/main-thread.js'
-import { assistantServer, mcpClient, plugin, pluginFiles } from './assistant-server.test.js'
+import { ourServer } from '../../src/providers/adapters/codex-servers.js'
+import { pluginContents } from '../../src/providers/adapters/codex-tools.js'
+import { pluginFiles as carried, pluginFolder } from '../../src/providers/adapters/plugin-files.js'
+import { mainThreadSkill, sharedRules } from '../../../../integrations/main-thread.js'
+import {
+  assistantServer,
+  chatGptPlugin,
+  mcpClient,
+  plugin,
+  pluginFiles,
+} from './assistant-server.test.js'
 
 const thread = '11111111-2222-4333-8444-555555555555'
 const read = (file: string) => readFileSync(join(plugin, file), 'utf8')
@@ -124,9 +132,31 @@ void test('the MCP server offers five task tools and two for the main thread, wi
   assert.ok((await client.tool('read_file')).isError)
 })
 
-void test('a main thread without the plugin gets the app’s tools and its updates, nothing for workers', async (t) => {
+/** The ChatGPT plugin as the app installs it, and its server's command as that app starts it. */
+function installedPlugin(root: string) {
+  for (const [name, text] of Object.entries(pluginContents()!)) {
+    mkdirSync(join(root, 'installed', name, '..'), { recursive: true })
+    writeFileSync(join(root, 'installed', name), text)
+  }
+  const folder = join(root, 'installed', pluginFolder)
+  const { mcpServers } = JSON.parse(readFileSync(join(folder, 'mcp.json'), 'utf8'))
+  const [[name, server]] = Object.entries(mcpServers) as [
+    string,
+    { type: string; command: string; args: string[]; env: Record<string, string> },
+  ][]
+  const args = server.args.map((arg) => arg.replace('${PLUGIN_ROOT}', folder))
+  return { name, server: { ...server, args } }
+}
+
+void test('the ChatGPT plugin gives a main thread the app’s tools and its updates, nothing for workers', async (t) => {
   const { root, db, queue, requests } = await setup(t)
-  const client = mcpClient(root, mainThreadServer()!)
+  const { name, server: command } = installedPlugin(root)
+  // The turns that the app starts turn off the server of this name. See codex-servers.ts.
+  assert.equal(name, ourServer)
+  // That app accepts only a bare program name, and only a local server keeps all on this Mac.
+  assert.deepEqual([command.type, command.command], ['stdio', 'env'])
+  assert.deepEqual([command.args[0], command.env.JOB_APPLIER_ROOT], [process.execPath, root])
+  const client = mcpClient(root, command)
   t.after(client.close)
   await client.ready
   client.notify('notifications/initialized')
@@ -169,27 +199,26 @@ void test('a main thread without the plugin gets the app’s tools and its updat
   assert.deepEqual(JSON.parse((await client.tool('poll_updates', {}, as(thread))).text).events, [])
 })
 
-void test('the Mac app and the standalone copy carry every file of the tools server', () => {
+void test('the Mac app carries the whole ChatGPT plugin, and its server every file it imports', () => {
   const repo = join(plugin, '../..')
-  const at = 'integrations/claude-desktop/scripts/'
-  const needed = new Set(['tasks-server.mjs'])
-  for (const name of needed)
-    for (const [, file] of read('scripts/' + name).matchAll(/from '\.\/([^']+)'/g)) needed.add(file)
   const { resources } = JSON.parse(
     readFileSync(join(repo, 'apps/app/src-tauri/tauri.macos.conf.json'), 'utf8'),
   ).bundle
-  for (const name of needed)
-    assert.equal(resources['../../../' + at + name], 'assistant-tools/' + name)
-  assert.deepEqual(
-    toolFiles,
-    Array.from(needed, (name) => join(repo, at, name)),
-  )
+  for (const [name, source] of Object.entries(carried))
+    assert.equal(resources['../../../' + source], 'assistant-plugin/' + name)
+  for (const file of pluginFiles(chatGptPlugin))
+    assert.ok(Object.values(carried).includes(relative(repo, file)), file)
+  for (const [name, source] of Object.entries(carried).filter(([name]) => name.endsWith('.mjs')))
+    for (const [, file] of readFileSync(join(repo, source), 'utf8').matchAll(/from '\.\/([^']+)'/g))
+      assert.ok(join(name, '..', file) in carried, file)
 })
 
-void test('both assistants are told the same steps and safety rules', () => {
+void test('both plugins tell the main thread the same steps and safety rules', () => {
   const skill = read('skills/run-app/SKILL.md')
+  const shipped = readFileSync(join(chatGptPlugin, 'skills/run-app/SKILL.md'), 'utf8')
+  assert.equal(shipped, mainThreadSkill(), 'Run bun integrations/main-thread.ts')
   for (const rule of skill.split('\n').filter((line) => /^(-|\d\.) /.test(line)))
-    assert.ok(mainThreadGuide().includes(rule), rule)
+    assert.ok(shipped.includes(rule), rule)
   assert.throws(() => sharedRules(skill.replace('1. Call', 'Call')), /lost its steps/)
 })
 
@@ -288,14 +317,15 @@ void test(
   },
 )
 
-void test('the plugin carries tasks and says nothing about any kind of work', () => {
+void test('neither plugin says anything about any kind of work', () => {
   const work =
     /e-?mail|inbox|r[eé]sum[eé]|\bcv\b|cover letter|\bmatch(?!es `answerSchema`)|interview|recruit|outreach|posting|compan(y|ies)|(?<!list_|connector\.)calendar/i
-  for (const file of pluginFiles()) assert.doesNotMatch(readFileSync(file, 'utf8'), work, file)
+  for (const file of [...pluginFiles(), ...pluginFiles(chatGptPlugin)])
+    assert.doesNotMatch(readFileSync(file, 'utf8'), work, file)
 })
 
-void test('nothing in the plugin starts the command line or names a fixed port', () => {
-  for (const file of pluginFiles()) {
+void test('nothing in either plugin starts the command line or names a fixed port', () => {
+  for (const file of [...pluginFiles(), ...pluginFiles(chatGptPlugin)]) {
     const text = readFileSync(file, 'utf8')
     assert.doesNotMatch(text, /claude -p|\bclaude\s+(auth|login|mcp|plugin)\b|7104/, file)
   }

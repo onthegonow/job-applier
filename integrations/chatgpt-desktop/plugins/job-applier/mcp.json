@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "job-applier": {
+      "type": "stdio",
+      "command": "env",
+      "args": [
+        "/Applications/Job Applier.app/Contents/MacOS/pikku-server",
+        "--no-install",
+        "--no-env-file",
+        "${PLUGIN_ROOT}/server/tasks-server.mjs",
+        "--main-thread"
+      ],
+      "env": { "BUN_BE_BUN": "1" }
+    }
+  }
+}

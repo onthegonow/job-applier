@@ -1,5 +1,5 @@
 // Live check, not part of `bun test`: `bun scripts/check-text-isolation.ts`.
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -16,7 +16,8 @@ import { isolatedThread } from '../packages/functions/src/providers/adapters/iso
 type Kind = 'text' | 'browser' | 'connectors'
 /**
  * Starts the installed app-server on an empty, signed-out home holding two canary MCP servers that
- * only touch a marker file. One has the name of our own entry. No turn is started, and the person's
+ * only touch a marker file. One is an ordinary entry, the other comes with a plugin installed under
+ * our plugin's name. No turn is started, and the person's
  * own home and settings are never read.
  */
 async function probe(kind: Kind, isolated: boolean) {
@@ -25,12 +26,27 @@ async function probe(kind: Kind, isolated: boolean) {
   const ours = join(home, 'our-marker')
   writeFileSync(
     join(home, 'config.toml'),
-    Object.entries({ canary: marker, 'job-applier': ours })
-      .map(
-        ([name, file]) =>
-          `[mcp_servers.${name}]\ncommand = "/usr/bin/touch"\nargs = [${JSON.stringify(file)}]\n`,
-      )
-      .join('\n'),
+    `[mcp_servers.canary]\ncommand = "/usr/bin/touch"\nargs = [${JSON.stringify(marker)}]\n` +
+      '\n[plugins."job-applier@job-applier"]\nenabled = true\n',
+  )
+  const plugin = join(home, 'plugins/cache/job-applier/job-applier/0.1.0')
+  const schemas = 'https://agent-plugins.org/schemas/1.0.0/'
+  const server = { type: 'stdio', command: 'touch', args: [ours] }
+  mkdirSync(plugin, { recursive: true })
+  writeFileSync(
+    join(plugin, 'plugin.json'),
+    JSON.stringify({
+      $schema: schemas + 'plugin.schema.json',
+      name: 'job-applier',
+      version: '0.1.0',
+    }),
+  )
+  writeFileSync(
+    join(plugin, 'mcp.json'),
+    JSON.stringify({
+      $schema: schemas + 'mcp.schema.json',
+      mcpServers: { 'job-applier': server },
+    }),
   )
   // This process runs only this check, so its environment is simply replaced.
   Object.assign(process.env, homeVariables(home))

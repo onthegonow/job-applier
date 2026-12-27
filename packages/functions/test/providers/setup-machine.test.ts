@@ -45,14 +45,29 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
   if (method === 'initialize') return emit({ id, result: { userAgent: 'codex/1.2.3' } })
   if (method === 'account/read') return emit({ id, result: { account: plan.account === undefined ? { type: 'chatgpt' } : plan.account, requiresOpenaiAuth: true } })
   if (method === 'account/rateLimits/read') return emit({ id, result: { rateLimits: { primary: { usedPercent: 100, resetsAt: plan.resetsAt } } } })
-  if (method === 'config/batchWrite') {
-    fs.appendFileSync(here('edits.log'), JSON.stringify(params.edits) + '\n')
-    const file = path.join(process.env.CODEX_HOME, 'config.toml')
-    const toml = (value) => Array.isArray(value) || typeof value !== 'object' ? JSON.stringify(value)
-      : '{ ' + Object.entries(value).map(([key, inner]) => key + ' = ' + JSON.stringify(inner)).join(', ') + ' }'
-    const rest = fs.readFileSync(file, 'utf8').replace(/\n\[mcp_servers\.job-applier\][^[]*(\[(?!\w)[^[]*)*/, '')
-    const lines = params.edits.filter(({ value }) => value !== null).map(({ keyPath, value }) => keyPath.split('.').pop() + ' = ' + toml(value))
-    fs.writeFileSync(file, rest + (lines.length ? '\n[mcp_servers.job-applier]\n' + lines.join('\n') + '\n' : ''))
+  // Installs as the real one does: a copy in its cache, and one entry each in its settings.
+  if (/^(plugin|marketplace)\//.test(method)) {
+    fs.appendFileSync(here('installs.log'), method + '\n')
+    const home = process.env.CODEX_HOME
+    const file = path.join(home, 'config.toml')
+    const copy = path.join(home, 'plugins/cache/job-applier/job-applier')
+    const table = method.startsWith('plugin') ? '\n[plugins."job-applier@job-applier"]\n' : '\n[marketplaces.job-applier]\n'
+    const settings = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+    const at = settings.indexOf(table)
+    if (/(add|install)$/.test(method) ? method === 'marketplace/add' && at >= 0 && !settings.includes(params.source) : at < 0)
+      return emit({ id, error: { message: 'refused' } })
+    const next = at < 0 ? -1 : settings.indexOf('\n[', at + 2)
+    const rest = at < 0 ? settings : settings.slice(0, at) + (next < 0 ? '' : settings.slice(next))
+    fs.rmSync(method.startsWith('plugin') ? copy : here('none'), { recursive: true, force: true })
+    if (method === 'plugin/install') {
+      const root = path.join(path.dirname(params.marketplacePath), '../..')
+      const [plugin] = JSON.parse(fs.readFileSync(params.marketplacePath, 'utf8')).plugins
+      const from = path.join(root, plugin.source.path)
+      const { version } = JSON.parse(fs.readFileSync(path.join(from, 'plugin.json'), 'utf8'))
+      fs.cpSync(from, path.join(copy, version), { recursive: true })
+    }
+    fs.writeFileSync(file, rest + (method === 'plugin/install' ? table + 'enabled = true\n'
+      : method === 'marketplace/add' ? table + 'source_type = "local"\nsource = ' + JSON.stringify(params.source) + '\n' : ''))
   }
   emit({ id, result: { thread, turn: { id: 'turn' }, isolatedDynamicTools: true, data: [] } })
   if (method !== 'turn/start') return
@@ -123,7 +138,8 @@ export function mac(t: TestContext, installed: Installed) {
     started: () => lines('started.log'),
     /** The assistant's own settings, in the temporary folder. */
     config: join(root, 'assistant/config.toml'),
-    edits: () => lines('edits.log').flatMap((line) => JSON.parse(line) as { keyPath: string }[]),
+    /** What was asked of its plugin installer. */
+    installs: () => lines('installs.log'),
     prompts: () => lines('prompts.log').map((line) => JSON.parse(line) as string),
     settings: () => (existsSync(settings) ? readFileSync(settings, 'utf8') : null),
     writeSettings(text: string) {

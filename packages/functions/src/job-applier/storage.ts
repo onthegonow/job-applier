@@ -15,6 +15,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -347,24 +348,30 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
 }
 
 /**
- * The tools server for a main thread, and what runs it: this app's own program, so the Mac needs
- * neither Bun nor Node.js. A source checkout has the server in `checkout`. Null in a copy that was
- * built without it.
+ * This app's own program, and the files it carries for an assistant: beside it in a packaged copy,
+ * or at the paths in `files` in a source checkout. No files in a copy that was built without them.
  */
-export function toolsServer(checkout: URL, program = process.execPath) {
-  const beside = (...parts: string[]) => join(dirname(program), ...parts, 'tasks-server.mjs')
-  const file = [
-    beside('../Resources/assistant-tools'),
-    beside('assistant-tools'),
-    join(fileURLToPath(checkout), 'tasks-server.mjs'),
-  ].find((path) => existsSync(path))
-  if (!file) return null
+export function assistantTools(files: Record<string, string>, checkout: URL) {
+  const program = process.execPath
+  const read = (path: (name: string) => string) => {
+    const names = Object.keys(files)
+    return names.every((name) => existsSync(path(name)))
+      ? Object.fromEntries(names.map((name) => [name, readFileSync(path(name), 'utf8')]))
+      : null
+  }
+  const beside = (folder: string) =>
+    read((name) => join(dirname(program), folder, 'assistant-plugin', name))
   return {
-    command: program,
-    args: ['--no-install', '--no-env-file', file, '--main-thread'],
-    env: { BUN_BE_BUN: '1', JOB_APPLIER_ROOT: jobApplierPaths().root },
+    program,
+    files:
+      beside('../Resources') ??
+      beside('.') ??
+      read((name) => join(fileURLToPath(checkout), files[name])),
   }
 }
+
+/** What a folder holds. One that is not there holds nothing. */
+export const listFolder = (path: string) => (existsSync(path) ? readdirSync(path) : [])
 
 /** Runs the PDF script with `osascript`, which ships with macOS. */
 export function runMacPdf(input: string, program = '/usr/bin/osascript') {

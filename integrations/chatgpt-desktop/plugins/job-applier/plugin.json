@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "job-applier",
+  "version": "0.1.0",
+  "description": "Runs Job Applier on this Mac from your main thread.",
+  "author": { "name": "Job Applier" },
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Job Applier",
+        "shortDescription": "Run Job Applier on this Mac from your main thread",
+        "longDescription": "Shows what Job Applier waits for and does, and runs it with the same tools as its window. Everything stays between this Mac's two apps.",
+        "developerName": "Job Applier",
+        "category": "Productivity",
+        "capabilities": ["Read", "Write"]
+      }
+    }
+  }
+}

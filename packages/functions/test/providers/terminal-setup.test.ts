@@ -28,7 +28,7 @@ async function terminal(t: Parameters<typeof mac>[0], installed: Parameters<type
 }
 
 void test('an agent can set up ChatGPT from the first question to the last', async (t) => {
-  const { run, bound } = await terminal(t, { chatGpt: true, claude: true })
+  const { run, bound, installs } = await terminal(t, { chatGpt: true, claude: true })
   const first = await run()
   assert.equal(first.question, 'Which should Job Applier use, ChatGPT or Claude?')
   assert.deepEqual(first.answers, ['ChatGPT', 'Claude'])
@@ -45,6 +45,12 @@ void test('an agent can set up ChatGPT from the first question to the last', asy
   const done = await run({ answer: 'Yes', automation: 'hb-1' }, environment)
   assert.deepEqual([done.next, done.chosen], ['done', 'ChatGPT'])
   assert.deepEqual(bound, [[thread, 'hb-1']])
+  // The plugin is offered all along, and installed only on this answer.
+  assert.match(done.assistants[0].state, /answer “Connect tools”/)
+  assert.deepEqual(installs(), [])
+  const connected = await run({ answer: 'connect tools' })
+  assert.deepEqual(installs(), ['marketplace/add', 'plugin/install'])
+  assert.doesNotMatch(connected.assistants[0].state, /Connect tools/)
 })
 
 void test('Claude is bound without a heartbeat, before its test task', async (t) => {

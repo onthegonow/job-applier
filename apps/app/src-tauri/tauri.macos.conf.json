@@ -26,8 +26,12 @@
     },
     "resources": {
       "../../../db/sqlite/": "db/sqlite/",
-      "../../../integrations/claude-desktop/scripts/tasks-server.mjs": "assistant-tools/tasks-server.mjs",
-      "../../../integrations/claude-desktop/scripts/job-applier.mjs": "assistant-tools/job-applier.mjs"
+      "../../../integrations/chatgpt-desktop/.agents/plugins/marketplace.json": "assistant-plugin/.agents/plugins/marketplace.json",
+      "../../../integrations/chatgpt-desktop/plugins/job-applier/plugin.json": "assistant-plugin/plugins/job-applier/plugin.json",
+      "../../../integrations/chatgpt-desktop/plugins/job-applier/mcp.json": "assistant-plugin/plugins/job-applier/mcp.json",
+      "../../../integrations/chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md": "assistant-plugin/plugins/job-applier/skills/run-app/SKILL.md",
+      "../../../integrations/claude-desktop/scripts/tasks-server.mjs": "assistant-plugin/plugins/job-applier/server/tasks-server.mjs",
+      "../../../integrations/claude-desktop/scripts/job-applier.mjs": "assistant-plugin/plugins/job-applier/server/job-applier.mjs"
     }
   },
   "plugins": {

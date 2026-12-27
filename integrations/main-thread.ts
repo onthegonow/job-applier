@@ -1,16 +1,10 @@
 // What a main thread without the Claude plugin is told about the app's tools. The steps and the
 // safety rules are the run-app skill's own text, so both assistants always follow the same ones.
-import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { readFileSync, writeFileSync } from 'node:fs'
 
 const skill = new URL('./claude-desktop/skills/run-app/SKILL.md', import.meta.url)
 const from = '1. Call `list_app_tools`'
 const to = 'These tools are for this thread only.'
-
-/** The tools server and what it imports. Every packaged copy of the app carries these. */
-export const toolFiles = ['tasks-server.mjs', 'job-applier.mjs'].map((name) =>
-  fileURLToPath(new URL('./claude-desktop/scripts/' + name, import.meta.url)),
-)
 
 /** The shared part. It throws when the skill was reworded, so that nothing ships without it. */
 export function sharedRules(text = readFileSync(skill, 'utf8')) {
@@ -33,3 +27,18 @@ The scheduled check, every 15 minutes in the chosen main thread:
 
 These tools are for this thread only. Never pass them to another agent. If they are missing, the person can connect them in Job Applier's setup.
 `
+
+/** The same text as a skill of the ChatGPT plugin. */
+export const mainThreadSkill = () => `---
+name: run-app
+description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became its main thread, for its scheduled check, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, or to answer something it waits on.
+---
+
+${mainThreadGuide()}`
+
+const file = new URL(
+  './chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md',
+  import.meta.url,
+)
+// Run this file after a change to the run-app skill. A test fails until it was.
+if (import.meta.main) writeFileSync(file, mainThreadSkill())
