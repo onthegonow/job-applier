@@ -5,6 +5,7 @@ import { Subject } from './assessment.schemas.js'
 import { assessment } from './assessment.js'
 import { RequestStatus, status as requestStatus, type Store } from './codex-queue.js'
 import { DocumentKey } from './outline.schemas.js'
+import { generationSentence } from '../lib/step-name.js'
 import { runPath } from './outline.js'
 import { readJson, jobApplierPaths } from './storage.js'
 import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
@@ -96,12 +97,13 @@ export async function trackerActivity(
     )
       continue
     const steps = await runs!.getRunSteps(run.id)
+    const step = steps.find((s) => s.status === 'running') ?? steps.at(-1)
     activity.push({
       jobId: key.data.id,
       kind: 'generation',
       document: key.data.document,
       state: 'running',
-      step: steps.find((s) => s.status === 'running')?.stepName ?? steps.at(-1)?.stepName,
+      step: step && generationSentence(step.stepName),
     })
   }
   return activity

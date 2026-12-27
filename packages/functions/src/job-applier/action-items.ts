@@ -3,8 +3,10 @@ import type { SingletonServices } from '#pikku/function'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
 import type { QuestionTableRow } from '../functions/forms/forms.schemas.js'
 import { appName } from '../providers/adapters/plugin-files.js'
+import { ResumeCheckpoint } from '../functions/workflow/workflow.schemas.js'
 import { fixWords } from '../providers/fix-words.js'
 import type { SetupView } from '../functions/providers/provider.schemas.js'
+import { stepTitle } from '../lib/step-name.js'
 import { repliesForPerson } from '../interviews/interview-reply.js'
 import { interviewReplyApproval } from '../interviews/interview-reply.schemas.js'
 import { jobsWithReading } from '../interviews/prep.js'
@@ -17,6 +19,7 @@ import { assessment } from './assessment.js'
 import { listSubmissionQuestionTable } from './forms.js'
 import { feed, settings } from './inbox.js'
 import { letterPdfStates } from './letter-pdf.js'
+import { documentProposals } from './document-proposals.js'
 import { readDraft } from './letters.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
 import { HELD, pauseState } from './pause.js'
@@ -57,7 +60,8 @@ export type Sources = {
   offers: { messageId: string; jobId: string }[]
   /** Written documents the person has not decided on. A new draft has a new revision. */
   drafts: { jobId: string; document: 'resume' | 'letter'; revision: string }[]
-  gates: { runId: string; step: string; jobId: string | null }[]
+  /** `letter` is the revision that a prepared application holds, when it holds one. */
+  gates: { runId: string; step: string; jobId: string | null; letter?: string }[]
   /** Prepared interview replies: one that waits for a yes or no, or a send nobody could confirm. */
   replies: {
     id: string
@@ -140,10 +144,14 @@ export async function openGates(runs?: Runs): Promise<Sources['gates']> {
       // Only the job's ID is read from the input. The rest may be private.
       const input: Record<string, unknown> = run.input ?? {}
       const jobId = JobId.safeParse(input.jobId ?? input.id)
+      const letter = steps
+        .map((step) => ResumeCheckpoint.safeParse(step.result).data?.letterVersion)
+        .find(Boolean)
       gates.push({
         runId: run.id,
         step: open.stepName,
         jobId: jobId.data ?? null,
+        ...(letter && { letter }),
       })
     }
     if (suspended.length < page) break
@@ -242,10 +250,15 @@ export function listItems(s: Sources): Draft[] {
           focus: 'prep:' + job.id,
         }),
       )
-    // A prepared application holds both documents, and its gate already asks for the review.
-    if (!submitted(job) && !s.gates.some((g) => g.jobId === job.id))
+    if (!submitted(job))
       for (const { document, revision } of s.drafts.filter((d) => d.jobId === job.id)) {
         if (job.completed.includes(document)) continue
+        // The gate of an application that holds exactly this letter already asks for its review.
+        if (
+          document === 'letter' &&
+          s.gates.some((g) => g.jobId === job.id && g.letter === revision)
+        )
+          continue
         out.push(
           document === 'letter'
             ? item('letterDraft', job.id, '', revision, { route: '/app/letters' })
@@ -519,7 +532,7 @@ export function workItems(w: Workload): Work[] {
               ? '/app/letters'
               : '/app/resume',
         document: each.document ?? null,
-        // An outreach step names people. Only Pikku's step names are passed on.
+        // An outreach step names people. Only a generation's is passed on.
         step: each.kind === 'generation' ? (each.step ?? null) : null,
         threadId: each.threadId ?? null,
         requestId: each.requestId ?? null,
@@ -544,9 +557,10 @@ async function mailCheckRun(runs: Runs): Promise<Workload['mailCheck']> {
     })
     if (!run) continue
     const steps = await runs.getRunSteps(run.id)
+    const step = steps.find((s) => s.status === 'running') ?? steps.at(-1)
     return {
       state: state === 'running' ? 'running' : 'waiting',
-      step: steps.find((s) => s.status === 'running')?.stepName ?? steps.at(-1)?.stepName ?? null,
+      step: step ? stepTitle(step.stepName) : null,
     }
   }
   return null
@@ -554,7 +568,7 @@ async function mailCheckRun(runs: Runs): Promise<Workload['mailCheck']> {
 
 /** The résumé suggestions and letters that were written and that the person has not settled. */
 export async function writtenDrafts(
-  { kysely, logger }: Pick<Services, 'kysely' | 'logger'>,
+  { kysely, logger, workflowService }: Pick<Services, 'kysely' | 'logger'> & Partial<Services>,
   jobs: Pick<Sources['jobs'][number], 'id' | 'downloaded'>[],
   paths = jobApplierPaths(),
 ): Promise<Sources['drafts']> {
@@ -602,6 +616,15 @@ export async function writtenDrafts(
       // Once the person has changed the letter, it is theirs and waits for nobody.
       if (current?.text.trim() && !current.edited)
         drafts.push({ jobId: id, document: 'letter', revision: version })
+      else
+        for (const each of await documentProposals(
+          { kysely, workflowService },
+          id,
+          'letter',
+          paths,
+        ))
+          if (each.state === 'waiting')
+            drafts.push({ jobId: id, document: 'letter', revision: each.runId })
     } catch (error) {
       logger.warn('A cover letter could not be read for the Needs-you list.', error as Error)
     }
@@ -683,7 +706,7 @@ async function sources(services: Services, now: number): Promise<Sources> {
         ).flatMap(({ messageId, jobId }) => (jobId ? [{ messageId, jobId }] : []))
       : [],
     drafts: await writtenDrafts(
-      { kysely: db, logger },
+      { kysely: db, logger, workflowService: services.workflowService },
       jobs.filter((job) => active(job) && !submitted(job) && !job.completed.includes('letter')),
       paths,
     ),

@@ -184,12 +184,15 @@ type Ideas = NonNullable<Onboarding['suggested']['ideas']>
 /** What the résumé suggests. It only fills in the form; saving stays with the person. */
 function SearchIdeas({
   resume,
-  suggested: { state, ideas },
+  suggested,
   onUse,
 }: Pick<Onboarding, 'resume' | 'suggested'> & { onUse: (ideas: Ideas) => void }) {
   const title = useId()
   const ask = useSuggestSearch()
   if (!resume) return null
+  const { state } = suggested
+  // Once they are answered they are here only for the assistant, when the person asks for them.
+  const ideas = state === 'settled' ? null : suggested.ideas
   const groups = ideas
     ? ([
         [m.setup__roles(), ideas.roles],

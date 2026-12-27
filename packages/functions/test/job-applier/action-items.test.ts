@@ -310,9 +310,13 @@ void test('a written résumé or letter waits until its step is done, and a new 
     ['letterDraft'],
   )
   assert.deepEqual(drafts({ applied: '2026-12-01', status: 'Applied' }), [])
-  // A prepared application asks for both at its own gate.
-  const gates = [{ runId: 'run-1', step: '__workflow_approval:Review', jobId: '7' }]
-  assert.deepEqual(drafts({}, { gates }), [])
+  // A gate asks only for the letter that its application holds, and never hides another document.
+  const gate = { runId: 'run-1', step: '__workflow_approval:Review', jobId: '7' }
+  const kinds = (letter?: string) =>
+    drafts({}, { gates: [{ ...gate, letter }] }).map(({ kind }) => kind)
+  assert.deepEqual(kinds(), ['resumeDraft', 'letterDraft'])
+  assert.deepEqual(kinds('older'), ['resumeDraft', 'letterDraft'])
+  assert.deepEqual(kinds('one'), ['resumeDraft'])
 })
 
 void test('undecided suggestions and an untouched letter are found in saved state', async (t) => {
@@ -379,7 +383,11 @@ void test('a run that Pause holds at a gate is not an item, and no input is copi
     input: { jobId: '7', text: 'PRIVATE' },
   })
   const steps = [
-    { stepName: 'Prepare local application', status: 'succeeded' },
+    {
+      stepName: 'Prepare local application',
+      status: 'succeeded',
+      result: { jobId: '7', resumeSha256: 'a'.repeat(64), letterVersion: 'v1' },
+    },
     { stepName: '__workflow_approval:Review', status: 'running' },
   ]
   const runs = {
@@ -387,7 +395,7 @@ void test('a run that Pause holds at a gate is not an item, and no input is copi
     getRunSteps: async (id: string) => (id === 'sleeping' ? steps.slice(0, 1) : steps),
   } as unknown as Parameters<typeof openGates>[0]
   assert.deepEqual(await openGates(runs), [
-    { runId: 'waiting', step: '__workflow_approval:Review', jobId: '7' },
+    { runId: 'waiting', step: '__workflow_approval:Review', jobId: '7', letter: 'v1' },
   ])
 })
 

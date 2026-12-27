@@ -3,7 +3,7 @@ import type { DB } from '#job-db/schema.gen.js'
 import type { SingletonServices } from '#pikku/function'
 import { hasEnded, nextRun } from '../lib/start-once.js'
 import type { FileText } from './resume-text.js'
-import { SearchIdeas, type SearchSuggestion } from './search-ideas.schemas.js'
+import { SavedIdeas, SearchIdeas, type SearchSuggestion } from './search-ideas.schemas.js'
 
 type Db = Kysely<DB>
 type Runs = Pick<SingletonServices, 'kysely' | 'workflowService'>
@@ -41,6 +41,24 @@ export async function saveIdeas(db: Db, fileKey: string, ideas: SearchIdeas) {
   })
 }
 
+/** Records the person's no. The ideas stay, and new ones replace it together with them. */
+export async function declineIdeas(db: Db, fileKey: string) {
+  await db.transaction().execute(async (tx) => {
+    const row = await tx
+      .selectFrom('jobApplierSearchIdeas')
+      .select('dataJson')
+      .where('fileKey', '=', fileKey)
+      .executeTakeFirst()
+    if (!row) return
+    const saved = SavedIdeas.parse(JSON.parse(row.dataJson))
+    await tx
+      .updateTable('jobApplierSearchIdeas')
+      .set({ dataJson: JSON.stringify({ ...saved, declined: true }) })
+      .where('fileKey', '=', fileKey)
+      .execute()
+  })
+}
+
 /**
  * What the résumé saved now suggests, and when that was ready. The run knows the progress, and the
  * row the result.
@@ -66,7 +84,7 @@ export async function searchSuggestion({
     .where('fileKey', '=', fileKey)
     .executeTakeFirst()
   if (row)
-    return at('ready', {
+    return at(SavedIdeas.parse(JSON.parse(row.dataJson)).declined ? 'settled' : 'ready', {
       ideas: SearchIdeas.parse(JSON.parse(row.dataJson)),
       readyMs: run?.updatedAt.getTime() ?? 0,
     })

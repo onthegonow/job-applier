@@ -96,21 +96,23 @@ export const importResumes = pikkuSessionlessFunc({
 export const exportResumePdfs = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Bring the résumé PDFs in the person’s folder up to date: each is made from the text the app has now and replaces the one there. Name one `resume`, or leave it out for all. Call it again while any are `pending`. `note` says why one was skipped or is not ready to send. Tell the person about those.',
+    'Bring the résumé PDFs in the person’s folder up to date: each is made from the text the app has now and replaces the one there. Name one `resume`, or leave it out for all. Call it again while any are `pending`. For a job’s résumé, first have the person answer its proposal (decideDocumentProposal), or the PDF has the text from before it. `note` says why one was skipped, is not ready to send, or lacks a proposal that waits. Tell the person about those.',
   auth: false,
   input: ExportResumePdfsInput,
   output: ExportResumePdfsOutput,
-  func: async ({ kysely, content }, { resume }) => exportPdfs({ kysely, content }, resume),
+  func: async ({ kysely, content, workflowService }, { resume }) =>
+    exportPdfs({ kysely, content, workflowService }, resume),
 })
 
 export const exportLetterPdf = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Put the PDF of a job’s saved cover letter into the same folder as its résumé PDF, made from the text the app has now. It needs a fork for that job and a written letter. `note` says why it was skipped or is not ready to send. Tell the person about that.',
+    'Put the PDF of a job’s saved cover letter into the same folder as its résumé PDF, made from the text the app has now. It needs a fork for that job and a letter that is saved: one that waits for the person is saved by decideDocumentProposal after their yes. Afterwards comes startApplicationReview. `note` says why it was skipped or is not ready to send. Tell the person about that.',
   auth: false,
   input: ExportLetterPdfInput,
   output: ExportLetterPdfOutput,
-  func: async ({ kysely }, { jobId }) => exportLetter(kysely, jobId),
+  func: async ({ kysely, workflowService }, { jobId }) =>
+    exportLetter({ kysely, workflowService }, jobId),
 })
 
 export const updateResume = pikkuSessionlessFunc({

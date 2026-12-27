@@ -25,13 +25,19 @@ import {
   ResumeUploadInput,
   SaveJobSearchInput,
   SaveMainResumeInput,
+  SuggestSearchInput,
 } from '../../job-applier/onboarding.schemas.js'
 import {
   saveResumePreferences as savePreferences,
   type mainResumeReading,
 } from '../../job-applier/resume-reading.js'
 import { ResumePreferencesInput } from '../../job-applier/resume-reading.schemas.js'
-import { ideasWork, mainResumeKey } from '../../job-applier/search-ideas.js'
+import {
+  declineIdeas,
+  ideasWork,
+  mainResumeKey,
+  searchSuggestion,
+} from '../../job-applier/search-ideas.js'
 import { nextRun } from '../../lib/start-once.js'
 import { assistantApps } from '../../providers/adapters/apps.js'
 import { appName } from '../../providers/adapters/plugin-files.js'
@@ -42,7 +48,7 @@ const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[
 export const readOnboarding = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `guide` is not null, do what it says. `resumes` says how their résumés are kept as a tree of forks, on the steps that need it. listResumes gives it at any time. Afterwards use this résumé and search, and never assume a profession or a place. `suggested` holds ideas from the résumé that the person has not confirmed: never search for them.',
+    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `guide` is not null, do what it says. `resumes` says how their résumés are kept as a tree of forks, on the steps that need it. listResumes gives it at any time. Afterwards use this résumé and search, and never assume a profession or a place. `suggested` holds ideas from the résumé that the person has not confirmed: never search for them. Once its `state` is `settled` they have answered them, so mention them only if the person asks.',
   auth: false,
   readonly: true,
   input: OnboardingInput,
@@ -101,14 +107,22 @@ export const saveMainResume = pikkuSessionlessFunc({
 export const suggestJobSearch = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read the main résumé for ideas of what to search for: role types, locations, workplaces, keywords and titles to leave out, each with its reason. It starts by itself with the first résumé, so call it only to try again or when the person asks for new ideas later. Read readOnboarding until `suggested.state` is no longer `reading`. The saved job search stays as it is until the person confirms a new one and you call saveJobSearch.',
+    'Read the main résumé for ideas of what to search for: role types, locations, workplaces, keywords and titles to leave out, each with its reason. It starts by itself with the first résumé, so call it only to try again or when the person asks for new ideas later. Read readOnboarding until `suggested.state` is no longer `reading`. The saved job search stays as it is until the person confirms a new one and you call saveJobSearch. When they say no to the ideas, call it with `decline: true`: it reads nothing, and the ideas are not offered again.',
   tags: ['outbound'],
   auth: false,
-  input: OnboardingInput,
+  input: SuggestSearchInput,
   output: Onboarding,
-  func: async ({ kysely, workflowService }, _input, { rpc }) => {
+  func: async ({ kysely, workflowService }, { decline }, { rpc }) => {
     const fileKey = await mainResumeKey(kysely)
     if (!fileKey) throw new ConflictError('Save the main résumé first.')
+    if (decline) {
+      if ((await searchSuggestion({ kysely, workflowService })).state === 'reading')
+        throw new ConflictError(
+          'The ideas are still being read. Ask the person once they are here.',
+        )
+      await declineIdeas(kysely, fileKey)
+      return read({ kysely, workflowService })
+    }
     if (workflowService) {
       const work = { ...ideasWork(fileKey), again: 'when-finished' as const }
       const next = await nextRun({ kysely, workflowService }, work)

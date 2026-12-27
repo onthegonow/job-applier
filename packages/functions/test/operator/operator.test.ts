@@ -59,6 +59,8 @@ const tools: Record<string, string | null> = {
   readLetterOutline: '/editor/outline/read',
   startDocumentGeneration: '/editor/generation/start',
   getDocumentGeneration: '/editor/generation/status',
+  // The editor answers each change through saveResume, and this calls the same function.
+  decideDocumentProposal: null,
   startApplicationReview: '/job-applier/runs/application',
   getJobApplierRun: '/job-applier/runs/:runId',
   decideApplicationReview: '/job-applier/runs/:runId/review',

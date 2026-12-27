@@ -1,5 +1,7 @@
 import { ConflictError, NotFoundError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { assertDocumentsSettled } from '../../job-applier/document-proposals.js'
+import { stepTitle } from '../../lib/step-name.js'
 import { assertPosting } from '../../job-applier/storage.js'
 import {
   ApplicationStatus,
@@ -25,11 +27,12 @@ export const startDiscovery = pikkuSessionlessFunc({
 export const startApplicationReview = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Call this last, once the job’s posting is saved (addJob, or the browser), its résumé forked and its documents are finished: it prepares the application and waits for decideApplicationReview, which getJobApplierRun shows. It takes no `version` or `contextHash`. Give `region` when the job’s location does not settle it.',
+    'Call this last, after the job’s posting is saved (addJob, or the browser), its résumé is forked, and the person has answered every résumé and cover letter proposal (decideDocumentProposal): it prepares the application and waits for decideApplicationReview, which getJobApplierRun shows. It is refused while a document is being written or a proposal waits, and says what to do first. It takes no `version` or `contextHash`. Give `region` when the job’s location does not settle it.',
   input: StartApplicationInput,
   output: WorkflowRunOutput,
-  func: async (_services, data, { rpc }) => {
+  func: async ({ kysely, workflowService }, data, { rpc }) => {
     assertPosting(data.jobId)
+    await assertDocumentsSettled({ kysely, workflowService }, data.jobId)
     return rpc.startWorkflow('reviewApplication', data)
   },
 })
@@ -79,7 +82,7 @@ export const getJobApplierRun = pikkuSessionlessFunc({
       completedAt: status.completedAt?.toISOString(),
       steps: status.steps.map((step) => ({
         ...step,
-        name: step.name.replace(/^__workflow_approval:/, ''),
+        name: stepTitle(step.name),
       })),
       traceId: run.wire?.traceparent?.split('-')[1],
       output: result.data,

@@ -96,7 +96,7 @@ export const WorkItem = z.object({
   state: z.enum(['queued', 'running', 'waiting', 'blocked', 'unknown']),
   route: ActionRoute,
   document: z.string().nullable(),
-  /** Pikku's name for the workflow step that is running now. */
+  /** What the workflow is doing now, in plain words. */
   step: z.string().nullable(),
   /** Parts done and in all. Null until the work has started and has parts to count. */
   progress: z.object({ done: z.number().int(), total: z.number().int() }).nullable(),
