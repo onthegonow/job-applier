@@ -223,12 +223,14 @@ function MainThreadTools({
             ? m.provider__toolsChanged({ name })
             : m.provider__toolsHelp({ name })}
       </p>
-      {/* One button that changes its label, so focus stays on it. */}
+      {/* One button that changes its label. It is never disabled, which would drop focus from it. */}
       <Button
         size="sm"
         variant={connected ? 'ghost' : 'default'}
-        disabled={change.isPending}
-        onClick={() => change.mutate(connected ? { disconnect: id } : { connect: id })}
+        aria-disabled={change.isPending}
+        onClick={() => {
+          if (!change.isPending) change.mutate(connected ? { disconnect: id } : { connect: id })
+        }}
       >
         {connected ? m.provider__toolsDisconnect() : m.provider__toolsConnect({ name })}
       </Button>
