@@ -123,11 +123,18 @@ for (const persona of personas)
       assert.equal(called.filter((name) => name === 'saveSearchPriorities').length, 1)
 
       // Nothing left this Mac: two readings of the résumé, and no other work of any kind.
-      const runs = await db
-        .selectFrom('workflowRuns')
-        .select(['workflow', 'status'])
-        .$if(atLaunch.length > 0, (q) => q.where('workflowRunId', 'not in', atLaunch))
-        .execute()
+      // The yes is in use at once; the run that waited for it ends a moment later.
+      const readRuns = () =>
+        db
+          .selectFrom('workflowRuns')
+          .select(['workflow', 'status'])
+          .$if(atLaunch.length > 0, (q) => q.where('workflowRunId', 'not in', atLaunch))
+          .execute()
+      let runs = await readRuns()
+      for (let i = 0; i < 100 && runs.some(({ status }) => status !== 'completed'); i++) {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        runs = await readRuns()
+      }
       assert.deepEqual(runs.map(({ workflow, status }) => `${workflow} ${status}`).sort(), [
         'prepareMainResume completed',
         'suggestSearch completed',
