@@ -51,7 +51,7 @@ const standard: Sections = [
   {
     key: 'closing',
     instruction:
-      'Connect one real product challenge at this company to the work I want to do next. Keep it brief.',
+      'Connect one real challenge at this company to the work I want to do next. Keep it brief.',
   },
 ]
 const defaultsPath = (paths: JobApplierPaths) => join(paths.local, 'letter-outline.json')
@@ -188,7 +188,6 @@ export function lockedPlan(
     throw Error('The posting, outline, priorities or evidence changed. Refresh before drafting.')
   if (!plan.facts.requirements.length || input.document !== 'letter')
     throw Error('Review the extracted requirements first.')
-  if (!plan.facts.years) throw Error('Confirm the years of experience in the résumé summary first.')
   return DocumentContext.parse({ ...input, ...plan.facts })
 }
 

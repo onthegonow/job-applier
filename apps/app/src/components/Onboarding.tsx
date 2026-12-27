@@ -1,5 +1,6 @@
 import { Check, CircleDashed } from 'lucide-react'
 import { useId, useRef, useState, type ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
 import type { I18nString } from '@pikku/react'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
@@ -16,6 +17,15 @@ import {
   type Onboarding,
 } from '@/lib/onboarding'
 import { problem } from '@/lib/preview'
+
+type Waiting = 'unread' | 'reading' | 'review' | 'failed' | 'no_text'
+const readings: Record<Waiting, () => I18nString> = {
+  unread: () => m.resume__state_unread(),
+  reading: () => m.resume__state_reading(),
+  review: () => m.resume__state_review(),
+  failed: () => m.resume__state_failed(),
+  no_text: () => m.resume__state_no_text(),
+}
 
 function ResumeForm({ resume }: { resume: Onboarding['resume'] }) {
   const field = useId()
@@ -42,6 +52,14 @@ function ResumeForm({ resume }: { resume: Onboarding['resume'] }) {
             name: resume.name,
             date: new Date(resume.savedAt).toLocaleDateString(),
           })}
+        </p>
+      )}
+      {resume && resume.reading !== 'none' && resume.reading !== 'ready' && (
+        <p className="flex flex-wrap items-center gap-2">
+          {readings[resume.reading]()}
+          <Button asChild size="sm" variant="link">
+            <Link to="/app/resume">{m.resume__open()}</Link>
+          </Button>
         </p>
       )}
       <div className="flex flex-wrap items-end gap-2">

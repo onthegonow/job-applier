@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import PDFDocument from 'pdfkit'
 import type { Canvas } from '@napi-rs/canvas'
 import { UnprocessableContentError } from '#pikku/error'
+import { flowingPage } from './drafts.js'
 import { resumeOverflows } from './mac-pdf-script.js'
 import { previewMacPdf, printMacResume } from './mac-pdf.js'
 import { chromiumArgs, chromiumOverride, pathExists, type Region } from './storage.js'
@@ -130,12 +131,13 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
     lineBreak: false,
     link: 'mailto:' + draft.contact.email,
   })
-  doc.text(draft.contact.website, width - margin - contactWidth, 63, {
-    width: contactWidth,
-    align: 'right',
-    lineBreak: false,
-    link: 'https://' + draft.contact.website,
-  })
+  if (draft.contact.website)
+    doc.text(draft.contact.website, width - margin - contactWidth, 63, {
+      width: contactWidth,
+      align: 'right',
+      lineBreak: false,
+      link: 'https://' + draft.contact.website,
+    })
   doc
     .strokeColor(copper)
     .lineWidth(1.3)
@@ -211,7 +213,7 @@ export async function printResume(html: string): Promise<Buffer> {
     const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true, tagged: true })
     const loading = await openPdf(pdf)
     try {
-      if ((await loading.promise).numPages !== 1)
+      if ((await loading.promise).numPages !== 1 && !html.includes(flowingPage))
         throw new UnprocessableContentError('Tailored résumé exceeds one page.')
     } finally {
       await loading.destroy()

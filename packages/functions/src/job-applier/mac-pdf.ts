@@ -31,6 +31,15 @@ async function macPdf(
   )
 }
 
+/** The text of a PDF and the addresses of its links. A scan, or a file that cannot open, has none. */
+export async function macPdfText(pdf: Buffer): Promise<{ text: string; links: string[] }> {
+  const { output, failed, log } = await runMacPdf(JSON.stringify({ read: pdf.toString('base64') }))
+  if (!failed) return JSON.parse(output.toString('utf8'))
+  throw Object.assign(new ServiceUnavailableError('macOS could not read this PDF. Try again.'), {
+    cause: log.slice(0, 2000),
+  })
+}
+
 /** Archived HTML never runs scripts or reaches the network, as in the Chromium renderer. */
 function sealed(html: string) {
   const $ = load(html, { scriptingEnabled: false })

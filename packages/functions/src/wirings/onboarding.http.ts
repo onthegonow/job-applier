@@ -7,6 +7,11 @@ import {
   saveJobSearch,
   saveMainResume,
 } from '../functions/app/onboarding.function.js'
+import {
+  approveMainResume,
+  getResumeReading,
+  readResumeAgain,
+} from '../functions/app/resume-reading.function.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
 wireHTTP({
@@ -49,5 +54,26 @@ wireHTTP({
   route: '/onboarding/finish',
   auth: false,
   func: finishOnboarding,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/resume/reading',
+  auth: false,
+  func: getResumeReading,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/resume/approve',
+  auth: false,
+  func: approveMainResume,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/resume/again',
+  auth: false,
+  func: readResumeAgain,
   middleware: [localOperator],
 })

@@ -5,6 +5,7 @@ import type { Kysely } from 'kysely'
 import type { ContentService } from '@pikku/core/services'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
+import type { SingletonServices } from '#pikku/function'
 import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
 import { homeFolder } from '../providers/detect.js'
 import { activeAssistant } from '../providers/settings.js'
@@ -18,6 +19,7 @@ import {
   type SaveJobSearchInput,
   type SaveMainResumeInput,
 } from './onboarding.schemas.js'
+import { mainResumeReading, queueReading } from './resume-reading.js'
 import { readScoringProfile } from './scout.js'
 import {
   jobApplierPaths,
@@ -51,12 +53,14 @@ export async function readJobSearch(db: Db): Promise<JobSearch | null> {
 export async function readOnboarding(
   db: Db,
   paths = jobApplierPaths(),
+  workflowService?: SingletonServices['workflowService'],
 ): Promise<z.infer<typeof Onboarding>> {
-  const [resume, saved, search, finished] = await Promise.all([
+  const [resume, saved, search, finished, reading] = await Promise.all([
     db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
     db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
     readJobSearch(db),
     db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
+    mainResumeReading({ kysely: db, workflowService }),
   ])
   const assistant = activeAssistant()?.name ?? null
   const state = {
@@ -70,7 +74,7 @@ export async function readOnboarding(
           : !search
             ? ('search' as const)
             : ('finish' as const),
-    resume: resume ? { name: resume.name, savedAt: resume.savedMs } : null,
+    resume: resume ? { name: resume.name, savedAt: resume.savedMs, reading: reading.state } : null,
     search:
       search && saved
         ? {
@@ -192,6 +196,7 @@ export async function saveMainResume(
         .values({ id: 1, ...row })
         .onConflict((c) => c.column('id').doUpdateSet(row))
         .execute()
+      await queueReading(tx)
       return old?.fileKey
     })
     if (before && before !== fileKey) await content.deleteFile({ bucket, key: before })

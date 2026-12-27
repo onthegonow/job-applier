@@ -11,6 +11,7 @@ import {
   readJson,
   lockedApplication,
   writeJson,
+  type JobApplierPaths,
 } from './storage.js'
 
 type Region = 'eu' | 'us' | 'eu-enterprise'
@@ -106,6 +107,43 @@ export function editorSnapshot(region: Region, root: string, jobId?: string) {
 export function hasEditor(region: Region, root: string) {
   return pathExists(resolve(mainFolder(root, region), 'template.html'))
 }
+/** How a template that the app made from the person's résumé begins. It may run to more pages. */
+export const flowingPage = '<main class="page" data-flow>'
+export const madeByApp = (template: string) => template.includes(flowingPage)
+/** Whether this region's main résumé came from the file the person saved. */
+export const hasMadeEditor = (region: Region, root: string) =>
+  hasEditor(region, root) && madeByApp(read(resolve(mainFolder(root, region), 'template.html')))
+/** Whether someone set résumé files up by hand. The app never replaces those. */
+export const hasOwnTemplates = ({ root, local }: JobApplierPaths) =>
+  (['us', 'eu'] as const).some(
+    (region) => hasEditor(region, root) && !hasMadeEditor(region, root),
+  ) || ['published', 'shared.json'].some((name) => pathExists(resolve(local, 'resumes', name)))
+/** Letters need the person's checked examples, or a main résumé made from their file. */
+export const canWriteLetters = ({ root, local }: JobApplierPaths) =>
+  pathExists(resolve(local, 'letter-profile.json')) ||
+  (['us', 'eu'] as const).some((region) => hasMadeEditor(region, root))
+
+/** Puts an approved résumé in place of the last one, which stays in its history. */
+export async function replaceMain(
+  region: 'us' | 'eu',
+  next: { template: string; fields: Fields },
+  root: string,
+) {
+  const folder = region === 'us' ? resolve(base(root), 'us-main') : base(root)
+  const files = [
+    ['template.html', next.template],
+    ['draft.json', JSON.stringify(next.fields, null, 2)],
+  ] as const
+  await lockedApplication(folder, () => {
+    const at = Date.now()
+    for (const [name, text] of files) {
+      const path = resolve(folder, name)
+      if (pathExists(path) && read(path) !== text)
+        writePrivate(resolve(folder, 'history', at + '-replaced-' + name), read(path))
+    }
+    for (const [name, text] of files) writePrivate(resolve(folder, name), text)
+  })
+}
 // A fractional suffix orders inserted siblings without renumbering existing evidence.
 const inserted = /^(t\d+)b\d{0,79}[1-9]$/
 const bulletSlot = (id: string) => '<li><span data-field="' + id + '"></span></li>'
@@ -169,7 +207,9 @@ export async function resume(
   const paths = jobApplierPaths(root)
   if (jobId !== undefined) loadJob(jobId, paths)
   function apply() {
-    const { folder, saved, template, raw, fields, branched } = editorSnapshot(region, root, jobId)
+    const snapshot = editorSnapshot(region, root, jobId)
+    const { folder, saved, raw, fields, branched } = snapshot
+    let { template } = snapshot
     const decisions = resolve(folder, 'resolved.json')
     const resolved = readJson<Record<string, { run: string; hash: string }>>(decisions, {})
     if (
@@ -196,9 +236,15 @@ export async function resume(
     if (baseSource) {
       if (!jobId) throw Error('Generate only a job copy.')
       const main = parentSnapshot(region, root, jobId)
-      if (template !== main.template || baseSource !== digest(main.template + main.raw))
+      // Each résumé the person saves has its own slots, so a job copy moves to the new ones.
+      const replaced = template !== main.template && madeByApp(main.template)
+      if (
+        (template !== main.template && !replaced) ||
+        baseSource !== digest(main.template + main.raw)
+      )
         throw Error('The main résumé template changed. Refresh first.')
-      for (const key of Object.keys(fields)) if (inserted.test(key)) delete fields[key]
+      template = main.template
+      for (const key of Object.keys(fields)) if (replaced || inserted.test(key)) delete fields[key]
       Object.assign(fields, main.fields)
     }
     let forked = branched
@@ -226,7 +272,8 @@ export async function resume(
         }
         const text = JSON.stringify(fields, null, 2)
         // The atomic draft write is the commit point. Until then reads use main.
-        if (jobId && !branched) writePrivate(resolve(folder, 'template.html'), template)
+        if (jobId && template !== (branched ? snapshot.template : ''))
+          writePrivate(resolve(folder, 'template.html'), template)
         writePrivate(
           resolve(folder, 'history', Date.now() + '-' + version.slice(0, 12) + '.json'),
           raw,

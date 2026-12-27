@@ -14,8 +14,7 @@ const useSetup = () => useQuery({ queryKey: ['setup'], queryFn: read, staleTime:
 
 const wording: Record<Need, (folder: string) => string> = {
   scoringProfile: () => m.mac__needsScoring(),
-  resume: (folder) =>
-    m.mac__needsResume({ us: folder + '/cv-editor/us-main', eu: folder + '/cv-editor' }),
+  resume: () => m.mac__needsResume(),
   letterProfile: (folder) => m.mac__needsLetterProfile({ file: folder + '/letter-profile.json' }),
   assistant: () => m.mac__setupAssistant(),
 }

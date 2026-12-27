@@ -1,4 +1,4 @@
-import { parentSnapshot, renderDraft, hasEditor } from './drafts.js'
+import { parentSnapshot, renderDraft, hasEditor, hasMadeEditor } from './drafts.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { load } from 'cheerio'
@@ -88,7 +88,13 @@ export function letterInputs(
   paths: JobApplierPaths,
   useMain = false,
 ) {
-  const profile = readJson<LetterProfile>(join(paths.local, 'letter-profile.json'))
+  const key = region === 'EU' ? 'eu' : 'us'
+  const profileFile = join(paths.local, 'letter-profile.json')
+  // A résumé made from the person's own file needs no other source.
+  const profile =
+    hasMadeEditor(key, paths.root) && !pathExists(profileFile)
+      ? null
+      : readJson<LetterProfile>(profileFile)
   const listing = readPrivate(archivePath(id, job, paths)).toString('utf8')
   const archive = load(listing)
   // Follow the same whitespace normalization as the original archive parser.
@@ -110,19 +116,26 @@ export function letterInputs(
   const release = assembleResume(region, {}, paths, id)
   if (!('release' in release))
     throw new Error('Install the verified regional résumé before generating a letter.')
-  const linkedin = profile.linkedin.replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/+$/, '')
-  if (!linkedin || !release.html.includes(linkedin))
-    throw new Error('LinkedIn profile and résumé do not match.')
-  const key = region === 'EU' ? 'eu' : 'us'
+  if (profile) {
+    const linkedin = profile.linkedin.replace(/^https?:\/\/(?:www\.)?/, '').replace(/\/+$/, '')
+    if (!linkedin || !release.html.includes(linkedin))
+      throw new Error('LinkedIn profile and résumé do not match.')
+  }
   const main = useMain && hasEditor(key, paths.root) ? parentSnapshot(key, paths.root, id) : null
   const cv = load(main ? renderDraft(main.template, main.fields) : release.html)
   const name = text(cv, 'h1')
   const email = cv('a[href^="mailto:"]').first().attr('href')?.slice(7)
-  const website = cv('a[href^="https://"]')
-    .first()
-    .attr('href')
-    ?.match(/^https:\/\/([^/"]+)/)?.[1]
-  if (!name || !email || !website) throw new Error('The verified résumé lacks contact information.')
+  const link = cv('a[href^="https://"]').first().attr('href')
+  // A profile link is no use without its path.
+  const website = profile
+    ? link?.match(/^https:\/\/([^/"]+)/)?.[1]
+    : (link?.replace(/^https:\/\/(?:www\.)?/, '').replace(/\/+$/, '') ?? '')
+  if (!name || !email || website === undefined)
+    throw new Error(
+      profile
+        ? 'The verified résumé lacks contact information.'
+        : 'Add your name and email address to the main résumé first.',
+    )
   const version = latestVersion(job)
   const saved = readJson<Brief>(join(applicationFolder(id, paths), 'letter-brief.json'), {})
   const brief = saved.archive === version.path ? saved : {}
@@ -138,7 +151,7 @@ export function letterInputs(
   const draft: LetterDraft = {
     region,
     source: fingerprint(inputs, true),
-    checked: profile.checked,
+    checked: profile?.checked ?? '',
     contact: { name, email, website },
     company: job.company,
     title: job.title,
@@ -154,7 +167,9 @@ export function letterInputs(
     .map((l) => l.trim())
     .filter(Boolean)
     .join('\n')
-  const profileFacts = [...profile.stories, ...profile.facts, profile.management, profile.technical]
+  const profileFacts = (
+    profile ? [...profile.stories, ...profile.facts, profile.management, profile.technical] : []
+  )
     .filter(
       (item) =>
         item &&

@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { hasEditor } from '../job-applier/drafts.js'
+import { canWriteLetters, hasEditor } from '../job-applier/drafts.js'
 import { jobApplierPaths, pathExists } from '../job-applier/storage.js'
 import { installedAssistants } from '../providers/detect.js'
 
@@ -12,7 +12,7 @@ export function setupState(paths = jobApplierPaths()) {
     folder: paths.local,
     // One region is enough to open the editor.
     resume: hasEditor('us', paths.root) || hasEditor('eu', paths.root),
-    letterProfile: pathExists(join(paths.local, 'letter-profile.json')),
+    letterProfile: canWriteLetters(paths),
     scoringProfile: pathExists(join(paths.local, 'profile.json')),
     assistant: installedAssistants().length > 0,
   }

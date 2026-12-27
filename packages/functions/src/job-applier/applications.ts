@@ -1,4 +1,4 @@
-import { ensureResumeReady } from './drafts.js'
+import { canWriteLetters, ensureResumeReady } from './drafts.js'
 import { basename, join } from 'node:path'
 import { openLetterLocked } from './letters.js'
 import { assembleResume, buildResume, resumeFileStem, type Tailoring } from './resumes.js'
@@ -141,7 +141,7 @@ export async function prepareApplication(
       source,
     }
     let letterVersion: string | undefined
-    if (allowLetter && pathExists(join(paths.local, 'letter-profile.json'))) {
+    if (allowLetter && canWriteLetters(paths)) {
       const letter = openLetterLocked(id, { region }, paths)
       record.letter_editor = '/app/letters?jobId=' + id
       if (letter.stale || letter.region !== region) {

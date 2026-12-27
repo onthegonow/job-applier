@@ -567,7 +567,9 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                             <div className="border-b pb-3">
                               <h3 className="text-xl font-semibold">{draft.contact.name}</h3>
                               <div className="text-sm text-muted-foreground">
-                                {draft.contact.email} · {draft.contact.website}
+                                {[draft.contact.email, draft.contact.website]
+                                  .filter(Boolean)
+                                  .join(' · ')}
                               </div>
                             </div>
                             <div className="text-sm">
@@ -592,7 +594,9 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                     )}
                     {mode !== 'edit' && (
                       <p className="px-6 pb-5 text-xs text-muted-foreground xl:px-10">
-                        {m.job__profile({ region: draft.region, date: draft.checked })}
+                        {draft.checked
+                          ? m.job__profile({ region: draft.region, date: draft.checked })
+                          : m.job__profileOwn({ region: draft.region })}
                       </p>
                     )}
                   </>

@@ -1,9 +1,10 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { jobApplierPaths } from '../../job-applier/storage.js'
 import {
   finishOnboarding as finish,
   findResumes as find,
   mainResumeLink,
-  readOnboarding as read,
+  readOnboarding as readSetup,
   resumeUpload,
   saveJobSearch as saveSearch,
   saveMainResume as saveResume,
@@ -19,16 +20,20 @@ import {
   SaveJobSearchInput,
   SaveMainResumeInput,
 } from '../../job-applier/onboarding.schemas.js'
+import type { mainResumeReading } from '../../job-applier/resume-reading.js'
+
+const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[0]) =>
+  readSetup(kysely, jobApplierPaths(), workflowService)
 
 export const readOnboarding = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `complete` is false, do what `guide` says. Afterwards use this résumé and search, and never assume a profession or a place.',
+    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `guide` is not null, do what it says. Afterwards use this résumé and search, and never assume a profession or a place.',
   auth: false,
   readonly: true,
   input: OnboardingInput,
   output: Onboarding,
-  func: async ({ kysely }) => read(kysely),
+  func: async ({ kysely, workflowService }) => read({ kysely, workflowService }),
 })
 
 export const findResumes = pikkuSessionlessFunc({
@@ -53,13 +58,14 @@ export const requestResumeUpload = pikkuSessionlessFunc({
 export const saveMainResume = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Store a copy of the résumé the person confirmed as their main one, from its path or pasted text. It replaces the copy before it and never changes their file.',
+    'Store a copy of the résumé the person confirmed as their main one, from its path or pasted text. It replaces the copy before it and never changes their file. Job Applier then reads it into its editable form, which the person checks.',
   auth: false,
   input: SaveMainResumeInput,
   output: Onboarding,
-  func: async ({ kysely, content }, input) => {
+  func: async ({ kysely, content, workflowService }, input, { rpc }) => {
     await saveResume({ kysely, content }, input)
-    return read(kysely)
+    await rpc.invoke('startMainResumeReading', {})
+    return read({ kysely, workflowService })
   },
 })
 
@@ -80,9 +86,9 @@ export const saveJobSearch = pikkuSessionlessFunc({
   auth: false,
   input: SaveJobSearchInput,
   output: Onboarding,
-  func: async ({ kysely }, input) => {
+  func: async ({ kysely, workflowService }, input) => {
     await saveSearch(kysely, input)
-    return read(kysely)
+    return read({ kysely, workflowService })
   },
 })
 
@@ -93,8 +99,8 @@ export const finishOnboarding = pikkuSessionlessFunc({
   auth: false,
   input: OnboardingInput,
   output: Onboarding,
-  func: async ({ kysely }) => {
+  func: async ({ kysely, workflowService }) => {
     await finish(kysely)
-    return read(kysely)
+    return read({ kysely, workflowService })
   },
 })

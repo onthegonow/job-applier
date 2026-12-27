@@ -357,9 +357,11 @@ function Draft({
       markPrompts(doc)
       callbacks.current.onText(page.innerText, data.version)
       setOverflow(
-        (page.lastElementChild?.getBoundingClientRect().bottom ?? 0) -
-          page.getBoundingClientRect().top >
-          1050 ||
+        // A résumé made from the person's own file may run to more pages.
+        (!page.matches('[data-flow]') &&
+          (page.lastElementChild?.getBoundingClientRect().bottom ?? 0) -
+            page.getBoundingClientRect().top >
+            1050) ||
           Array.from(
             doc.querySelectorAll('li,.heading,.details,.links,article,header,section,p'),
           ).some((n) => n.scrollWidth > n.clientWidth + 1),

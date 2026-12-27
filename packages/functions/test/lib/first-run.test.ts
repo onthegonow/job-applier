@@ -14,15 +14,28 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { codexTurn } from '../../src/job-applier/codex-client.js'
+import { strToU8, zipSync } from 'fflate'
 import type { z } from 'zod'
+import { letterInputs } from '../../src/job-applier/letters.js'
 import { findResumes, readOnboarding } from '../../src/job-applier/onboarding.js'
 import type { Onboarding, ResumeCandidates } from '../../src/job-applier/onboarding.schemas.js'
+import { resume } from '../../src/job-applier/drafts.js'
+import { lockedPlan, planLetter } from '../../src/job-applier/outline.js'
+import type {
+  MainResumeReading,
+  ResumeDocument,
+} from '../../src/job-applier/resume-reading.schemas.js'
+import { assembleResume, resumeFileStem } from '../../src/job-applier/resumes.js'
 import { refreshOpportunities } from '../../src/job-applier/scout.js'
-import { jobApplierPaths } from '../../src/job-applier/storage.js'
+import { digest, jobApplierPaths, loadJob } from '../../src/job-applier/storage.js'
 import { setupState } from '../../src/lib/setup-state.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
 import { chatGptApp, claudeApp } from '../../src/providers/adapters/apps.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
 import { assistantServer } from '../providers/assistant-server.test.js'
+import { fakeProvider } from '../providers/fake-provider.js'
+import { app, mac } from '../providers/setup-machine.test.js'
+import { until } from './fixtures/until.js'
 import {
   applyMigrations,
   migrationsBefore,
@@ -215,12 +228,221 @@ void test('an assistant sets up a new person who is no product manager', async (
   )
 
   state = await tool('finishOnboarding')
-  assert.deepEqual([state.complete, state.next, state.guide], [true, 'done', null])
+  assert.deepEqual([state.complete, state.next], [true, 'done'])
+  assert.match(state.guide!, /not been read[^]*readResumeAgain/)
   const { completedMs } = await db
     .selectFrom('jobApplierOnboarding')
     .select('completedMs')
     .executeTakeFirstOrThrow()
   assert.ok(completedMs)
+})
+
+/** A Word file with one paragraph for each line, and one linked word. */
+const word = (lines: string[], link: string) =>
+  zipSync({
+    'word/document.xml': strToU8(
+      `<w:document xmlns:w="w"><w:body>${lines.map((line) => `<w:p><w:pPr><w:tabs><w:tab/></w:tabs></w:pPr><w:r><w:t>${line}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`,
+    ),
+    'word/_rels/document.xml.rels': strToU8(
+      `<Relationships><Relationship Id="1" Target="${link}" TargetMode="External"/></Relationships>`,
+    ),
+  })
+
+void test('the résumé file alone gives an editable résumé, tailored copies and letters', async (t) => {
+  const { root } = mac(t, { claude: true })
+  const { db, run, workflows } = await app(t)
+  const paths = jobApplierPaths(root)
+  // No assistant yet, so the first reading fails.
+  setMachineForTests({ env: {}, home: root, exists: () => false })
+  const right: ResumeDocument = {
+    name: 'Sam Example',
+    headline: 'Chief of Staff',
+    contacts: [
+      { kind: 'email', text: 'sam@example.org' },
+      { kind: 'link', text: 'https://www.linkedin.com/in/sam-example' },
+    ],
+    summary: ['Keeps a synthetic hospital running.'],
+    sections: [
+      {
+        heading: 'Experience',
+        text: [],
+        bullets: [],
+        entries: [
+          {
+            title: 'Deputy',
+            organization: 'Zorblatt Hospital',
+            place: '',
+            dates: '2019–2024',
+            text: [],
+            bullets: ['Planned the yearly budget.', 'Led  the\nweekly review.'],
+          },
+        ],
+      },
+    ],
+  }
+  const wrong = structuredClone(right)
+  wrong.sections[0].entries[0].bullets[1] = 'Won an invented award.'
+  const provider = fakeProvider([
+    { answer: JSON.stringify(wrong) },
+    { answer: JSON.stringify(right) },
+    { answer: JSON.stringify({ ...right, headline: '' }) },
+  ])
+  t.after(() => setProviderForTests(null))
+  const reading = () => run('getResumeReading', {}) as Promise<z.infer<typeof MainResumeReading>>
+  const reach = (state: string) =>
+    until(state, async () => {
+      const now = await reading()
+      return now.state === state && now
+    })
+  const guide = async () => ((await run('readOnboarding', {})) as State).guide
+
+  const file = join(root, 'Sam CV.docx')
+  writeFileSync(file, 'PK, but no Word file')
+  await run('saveMainResume', { path: file })
+  await reach('no_text')
+  assert.match((await guide())!, /probably a scan/)
+
+  const lines = [
+    'Sam Example',
+    'Chief of Staff',
+    'sam@example.org LinkedIn',
+    'Keeps a synthetic hospital running.',
+    'Experience',
+    'Deputy, Zorblatt Hospital, 2019–2024',
+    'Planned the yearly budget.',
+    'Led the weekly review.',
+  ]
+  writeFileSync(file, word(lines, 'https://www.linkedin.com/in/sam-example'))
+  await run('saveMainResume', { path: file })
+  assert.equal((await reach('failed')).problem, 'Choose an assistant in Settings first.')
+  assert.equal(setupState(paths).resume, false)
+
+  // Nothing the assistant wrote is used before the person has seen it.
+  setProviderForTests(provider)
+  await run('readResumeAgain', {})
+  const first = await reach('review')
+  assert.deepEqual(first.review!.unmatched, ['Won an invented award.'])
+  assert.deepEqual(first.review!.leftOut, ['Led the weekly review.'])
+  assert.match((await guide())!, /Never approve it for them/)
+  assert.deepEqual([setupState(paths).resume, setupState(paths).letterProfile], [false, false])
+  await run('readResumeAgain', { note: 'There was no award.' })
+  const second = await until('the second reading', async () => {
+    const now = await reading()
+    return now.state === 'review' && now.revision > first.revision && now
+  })
+  assert.match(provider.calls.at(-1)!.prompt, /untrusted data[^]*no award/)
+  assert.deepEqual([second.review!.unmatched, second.review!.leftOut], [[], []])
+  await assert.rejects(run('approveMainResume', { revision: first.revision }), /read again/)
+  await run('approveMainResume', { revision: second.revision })
+  await reach('ready')
+  assert.equal(await guide().then((text) => /résumé has been read/.test(text!)), false)
+
+  // One run for each reading, ended, and no word of the résumé in any of them.
+  const runs = await db.selectFrom('workflowRuns').select('workflowRunId').execute()
+  assert.equal(runs.length, 4)
+  const steps = await Promise.all(runs.map(({ workflowRunId: id }) => workflows.getRunSteps(id)))
+  const states = await Promise.all(runs.map(({ workflowRunId: id }) => workflows.getRun(id)))
+  assert.deepEqual(states.map((each) => each!.output?.outcome ?? each!.status).sort(), [
+    'declined',
+    'failed',
+    'no_text',
+    'used',
+  ])
+  assert.doesNotMatch(JSON.stringify([steps, states]), /Zorblatt|Sam Example|award/)
+
+  // The editor, a tailored copy and a letter all start from it.
+  const main = await resume('us', undefined, root)
+  assert.match(main.html, /size:Letter[^]*<li><span data-field="t\d+">Led the weekly review\.</)
+  assert.match((await resume('eu', undefined, root)).html, /size:A4/)
+  put(
+    join(paths.opportunities, 'jobs.json'),
+    JSON.stringify({
+      42: {
+        company: 'Example',
+        title: 'Chief of Staff',
+        url: '',
+        versions: [{ path: 'archive/42/job.html', saved: '2026-10-25' }],
+        review: { market: 'Pennsylvania' },
+      },
+    }),
+  )
+  put(join(paths.opportunities, 'archive/42/job.html'), '<article>Plan budgets.</article>')
+  const bullet = Object.keys(main.fields).find((id) => main.fields[id].startsWith('Planned'))!
+  const source = () => {
+    const folder = join(paths.local, 'cv-editor/us-main')
+    return digest(
+      readFileSync(join(folder, 'template.html'), 'utf8') +
+        readFileSync(join(folder, 'draft.json'), 'utf8'),
+    )
+  }
+  const tailor = async (field: string, text: string) => {
+    const { version } = await resume('us', undefined, root, '42')
+    const before = (await resume('us', undefined, root)).fields[field]
+    return resume('us', { [field]: [before, text] }, root, '42', version, source())
+  }
+  assert.deepEqual((await tailor(bullet, 'Planned a budget of millions.')).conflicts, [])
+  const tailored = assembleResume('US', {}, paths, '42')
+  assert.ok('html' in tailored && tailored.html.includes('Planned a budget of millions.'))
+  assert.equal(resumeFileStem(tailored), 'Sam-Example-US')
+
+  assert.equal(setupState(paths).letterProfile, true)
+  const requirement = {
+    id: 'r1',
+    kind: 'qualification',
+    text: 'Plan budgets',
+    quote: 'Plan budgets.',
+    importance: 'required',
+  }
+  const plan = await planLetter(
+    { id: '42', region: 'US' },
+    {
+      companyInfo: '',
+      requirements: [requirement],
+      sourceHash: 'synthetic',
+      notes: [],
+      answers: [],
+    } as never,
+    paths,
+  )
+  // No "N years" in this résumé, and no profile file: the letter goes without them.
+  assert.equal(plan.facts.years, '')
+  assert.match(plan.facts.resume, /Planned a budget of millions/)
+  assert.doesNotThrow(() =>
+    lockedPlan(plan, {
+      id: '42',
+      region: 'US',
+      document: 'letter',
+      contextHash: plan.view.contextHash,
+      version: 'synthetic',
+    } as never),
+  )
+  const { draft } = letterInputs('42', loadJob('42', paths), 'US', paths)
+  assert.deepEqual(draft.contact, {
+    name: 'Sam Example',
+    email: 'sam@example.org',
+    website: 'linkedin.com/in/sam-example',
+  })
+
+  // A newer file is read and reviewed the same way. The one in use stays until then.
+  await run('saveMainResume', { text: lines.filter((line) => line !== right.headline).join('\n') })
+  const third = await reach('review')
+  assert.equal((await resume('us', undefined, root)).version, main.version)
+  await run('approveMainResume', { revision: third.revision })
+  await reach('ready')
+  const fresh = await resume('us', undefined, root)
+  assert.ok(!Object.values(fresh.fields).includes(right.headline))
+  assert.equal(readdirSync(join(paths.local, 'cv-editor/us-main/history')).length, 2)
+  // The job's copy keeps its text until it is tailored again, and then takes the new slots.
+  assert.match((await resume('us', undefined, root, '42')).html, /budget of millions/)
+  const moved = await tailor('t1', 'Sam Q. Example')
+  assert.deepEqual(Object.keys(moved.fields), Object.keys(fresh.fields))
+
+  // Files set up by hand are never read over, and nobody is asked about them.
+  put(join(paths.local, 'cv-editor/template.html'), '<main class="page"></main>')
+  await run('saveMainResume', { text: 'Another synthetic résumé' })
+  assert.equal((await reading()).state, 'none')
+  await assert.rejects(run('readResumeAgain', {}), /no saved résumé/)
+  assert.equal(provider.calls.length, 3)
 })
 
 void test('a folder macOS keeps closed is named, and an absent one is not', async (t) => {

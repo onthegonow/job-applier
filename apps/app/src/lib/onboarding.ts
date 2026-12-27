@@ -11,7 +11,8 @@ export const useOnboarding = () =>
   useQuery({
     queryKey: onboardingKey,
     queryFn: read,
-    refetchInterval: ({ state }) => (state.data?.complete === false ? 5000 : false),
+    refetchInterval: ({ state }) =>
+      state.data?.complete === false || state.data?.resume?.reading === 'reading' ? 5000 : false,
   })
 
 function useSave<Input>(mutationFn: (input: Input) => Promise<Onboarding>) {
@@ -24,6 +25,7 @@ function useSave<Input>(mutationFn: (input: Input) => Promise<Onboarding>) {
       // Estimates follow the role types, and the first-run list follows what is saved.
       void client.invalidateQueries({ queryKey: ['tracker'] })
       void client.invalidateQueries({ queryKey: ['setup'] })
+      void client.invalidateQueries({ queryKey: ['resume-reading'] })
     },
   })
 }
