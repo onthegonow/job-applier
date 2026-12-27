@@ -26,11 +26,13 @@ export const SaveSearchPrioritiesInput = z
     ranking: Ranking.shape.order
       .optional()
       .describe(
-        'The person’s order, most important first. Each item is a list, with more than one factor in it when they are tied: [["role"],["location","salary"],["experienceFit"],["industry"]].',
+        'The person’s order, most important first. Each item is a list, with more than one factor in it when they are tied: [["role"],["location","salary"],["experienceFit"],["industry"]]. Leave out every factor that is in `doesNotMatter`.',
       ),
     doesNotMatter: Ranking.shape.doesNotMatter
       .optional()
-      .describe('With a ranking: the factors that do not matter to the person. They weigh 0.'),
+      .describe(
+        'With a ranking: the factors that do not matter to the person, which are then not in `ranking`. They weigh 0.',
+      ),
     weights: byFactor(z.number().min(0).max(1000))
       .optional()
       .describe(
@@ -47,7 +49,7 @@ export const SaveSearchPrioritiesInput = z
       ),
   })
   .describe(
-    'Give either `ranking` or `weights`, or only `skip`. A ranking names each of the five factors once.',
+    `Give either \`ranking\` or \`weights\`, or only \`skip\`. With a ranking, name each of the five factors (${factors.join(', ')}) exactly once: in \`ranking\`, or in \`doesNotMatter\` instead.`,
   )
 
 export const SearchPrioritiesInput = z.object({})

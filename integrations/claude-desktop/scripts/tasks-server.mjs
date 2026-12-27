@@ -17,6 +17,7 @@ import {
   named,
   notice,
   updates,
+  versionProblem,
 } from './job-applier.mjs'
 
 const mainThreadOnly = process.argv.includes('--main-thread')
@@ -116,7 +117,7 @@ const threadTools = [
   ),
   tool(
     'use_app',
-    'Chooses which Job Applier on this Mac this chat uses, and changes no other chat. Every chat starts with the person’s usual app and real data. Call it only when the person or your task says to use the release candidate, or to go back.',
+    'Chooses which Job Applier on this Mac this chat uses, and changes no other chat. Every chat starts with the person’s usual app and real data. Call it only when the person or your task says to use the release candidate, or to go back. A `warning` in the answer means that this app refuses the plugin’s version: tell the person.',
     {
       target: {
         type: 'string',
@@ -261,7 +262,8 @@ const run = {
   bind_main_thread: ({ automation, replace }, caller) =>
     mainThread('bind', { caller, automation, replace }),
   release_main_thread: (_input, caller) => mainThread('release', { caller }),
-  use_app({ target }, { thread, helper, scheduled }) {
+  async use_app({ target }, caller) {
+    const { thread, helper, scheduled } = caller
     if (helper || scheduled)
       throw new Error('Only the person’s own chat can choose its app, and not in a scheduled check.', {
         cause: 'tool',
@@ -272,7 +274,15 @@ const run = {
       })
     chooseApp(target, thread ?? '')
     const app = appOf([thread])
-    return { ...named(app), note: notice(app) ?? 'This chat uses the person’s usual Job Applier.' }
+    const { appName } = named(app)
+    const problem = await versionProblem([thread], caller)
+    return {
+      ...named(app),
+      note: notice(app) ?? 'This chat uses the person’s usual Job Applier.',
+      ...(problem && {
+        warning: `The choice is saved, but ${appName} refuses every call of this chat until the plugin is updated. It says: ${problem}`,
+      }),
+    }
   },
   poll_updates: (_input, { thread }) => updates('poll', { thread }),
   acknowledge_updates: ({ sequence }, { thread }) => updates('acknowledge', { thread, sequence }),
@@ -317,7 +327,7 @@ async function answer({ method, params }) {
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'job-applier', version: '0.6.8' },
+      serverInfo: { name: 'job-applier', version: '0.6.9' },
     }
   if (method === 'ping') return {}
   if (method === 'tools/list') return { tools }

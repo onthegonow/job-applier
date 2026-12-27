@@ -108,7 +108,7 @@ export function notice({ target, root }) {
 
 export const localFile = (...parts) => join(currentApp().root, 'local', ...parts)
 /** Sent with every call, so the app can say when this plugin needs an update. */
-const plugin = { version: '0.6.8' }
+const plugin = { version: '0.6.9' }
 
 /** The status of the refusal that says how to update this plugin. */
 const UPDATE_PLUGIN = 426
@@ -134,6 +134,18 @@ export const updates = (path, body) => post('updates/' + path, body, 30_000, tru
 
 /** Which thread is the main one: `read`, `bind` or `release`. `caller` says who asks. */
 export const mainThread = (path, body) => post('thread/' + path, body, 30_000, true)
+
+/**
+ * What the app of these chats says against this plugin's version, or null when it takes it or cannot
+ * be asked now. No other refusal is told apart here.
+ */
+export const versionProblem = (ids, caller) =>
+  inChat(ids, () =>
+    post('thread/read', { caller }, 3000).then(
+      () => null,
+      (error) => (error.cause === 'tool' ? error.message : null),
+    ),
+  )
 
 async function post(path, body, timeoutMs = 30_000, explain = false) {
   // Read every time: the address changes when the app restarts on another port.

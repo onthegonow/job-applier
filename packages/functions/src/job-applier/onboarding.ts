@@ -7,8 +7,10 @@ import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import type { SingletonServices } from '#pikku/function'
 import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
+import { appName } from '../providers/adapters/plugin-files.js'
 import { homeFolder, installedBrowser } from '../providers/detect.js'
 import { activeAssistant } from '../providers/settings.js'
+import { taskQueue } from '../providers/task-queue.js'
 import { browserChoice } from '../services/background-browser.js'
 import { slotInUse } from './drafts.js'
 import { linkedInSearches } from './job-search.js'
@@ -77,6 +79,12 @@ const hasMainResume = async (db: Db, { root }: JobApplierPaths) =>
 const unapproved = (reading?: z.infer<typeof ReadingState>) =>
   reading === 'unread' || reading === 'reading' || reading === 'review'
 
+/** Whether each of these runs has the answer to its last task, so that no worker is waited for. */
+async function allAnswered(db: Db, runs: (string | null)[]) {
+  const last = await Promise.all(runs.map((id) => (id ? taskQueue(db).ofRun(id) : undefined)))
+  return last.length > 0 && last.every((task) => task?.state === 'answered')
+}
+
 export async function readOnboarding(
   db: Db,
   paths = jobApplierPaths(),
@@ -90,7 +98,7 @@ export async function readOnboarding(
     finished,
     reading,
     preferences,
-    { readyMs, ...suggestion },
+    { readyMs, runId: ideasRun, ...suggestion },
     choice,
     priorities,
   ] = await Promise.all([
@@ -133,7 +141,9 @@ export async function readOnboarding(
                 : ('finish' as const),
     resume: resume
       ? {
-          name: (reading.state === 'ready' && (await savedMainName(db))) || resume.name,
+          name:
+            (reading.state === 'ready' && (await savedMainName(db, preferences.paper))) ||
+            resume.name,
           file: resume.name,
           savedAt: resume.savedMs,
           reading: reading.state,
@@ -156,7 +166,14 @@ export async function readOnboarding(
   return {
     ...state,
     complete,
-    guide: onboardingGuide(state),
+    guide: onboardingGuide({
+      ...state,
+      app: appName(paths.root),
+      answered: await allAnswered(db, [
+        ...(reading.state === 'reading' ? [reading.runId] : []),
+        ...(!search && suggested.state === 'reading' ? [ideasRun] : []),
+      ]),
+    }),
     // listResumes gives it at any other time.
     resumes: state.next === 'resume' || state.next === 'finish' ? resumeTreeGuide : null,
   }

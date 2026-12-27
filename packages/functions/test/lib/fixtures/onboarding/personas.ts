@@ -20,6 +20,8 @@ export type Answers = {
   mainThread: { say: string }
   /** Only asked when the app sees more than one assistant. */
   assistant: { say: string }
+  /** Whether the app may look for it. */
+  lookForResume: { say: string }
   resume: { say: string }
   /** `change` is what the assistant makes of it. Without it, the ideas are taken as they are. */
   ideas: { say: string; change?: Partial<Search> }
@@ -62,6 +64,7 @@ const read = (name: string) => readFileSync(join(import.meta.dirname, name), 'ut
 const usual = {
   mainThread: { say: 'Yes, use this chat.' },
   assistant: { say: 'I opened Settings and chose this one.' },
+  lookForResume: { say: 'Yes, please look for it.' },
   resume: { say: 'Yes, that is the latest one.' },
   search: { say: 'Yes, that is right.' },
   browser: { say: 'No, use my own browser.' },
