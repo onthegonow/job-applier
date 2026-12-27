@@ -9,10 +9,11 @@ import type { TestContext } from 'node:test'
 import { sql } from 'kysely'
 import { jobApplierPaths } from '../../../src/job-applier/storage.js'
 import { openDatabase, quietDatabase, syntheticFiles } from './synthetic.js'
-import { until } from './until.js'
+import { mark, report, until } from './until.js'
 
 /** `assistant` is the code of a stand-in Codex program that runs in the data folder. */
 export async function liveApp(t: TestContext, assistant: string) {
+  const sinceSetup = performance.now()
   const root = mkdtempSync(join(tmpdir(), 'job-applier-live-'))
   const file = join(root, 'data/pikku.db')
   const binary = join(root, 'stand-in-assistant')
@@ -31,10 +32,13 @@ export async function liveApp(t: TestContext, assistant: string) {
     await exit
   }
   t.after(async () => {
+    mark('whole', sinceSetup)
+    report('live')
     await kill()
     await db.destroy()
     rmSync(root, { recursive: true, force: true })
   })
+  mark('setup', sinceSetup)
   return {
     root,
     db,
@@ -68,6 +72,7 @@ export async function liveApp(t: TestContext, assistant: string) {
       return result
     },
     async start() {
+      const sinceStart = performance.now()
       output = ''
       const server = spawn(
         process.execPath,
@@ -99,6 +104,7 @@ export async function liveApp(t: TestContext, assistant: string) {
         },
         20_000,
       )
+      mark('start', sinceStart)
     },
   }
 }

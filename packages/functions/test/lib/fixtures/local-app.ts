@@ -22,7 +22,7 @@ import { jobApplierPaths } from '../../../src/job-applier/storage.js'
 import { migratedFile, openDatabase, quietDatabase, syntheticFiles } from './synthetic.js'
 import { skipRetryDelays } from './quick-retries.js'
 import { setEnv } from './set-env.js'
-import { until } from './until.js'
+import { mark, report, until } from './until.js'
 import '../../../.pikku/pikku-bootstrap.gen.js'
 
 export { until }
@@ -88,6 +88,7 @@ export async function localApp(
   t: TestContext,
   { synthetic = false, assistant, env = {} }: Options = {},
 ) {
+  const sinceSetup = performance.now()
   skipRetryDelays(t)
   // No test reaches the network. One that needs an answer replaces these again.
   const offline = async () => {
@@ -125,6 +126,7 @@ export async function localApp(
 
   let dying: { name: string; died: () => void } | undefined
   async function boot() {
+    const sinceBoot = performance.now()
     const kysely = openDatabase(file)
     await sql`pragma busy_timeout=5000`.execute(kysely)
     await sql`pragma synchronous=off`.execute(kysely)
@@ -157,18 +159,21 @@ export async function localApp(
       } as never,
     )
     setSingletonServices(services)
+    mark('boot', sinceBoot)
     return { kysely, queueService, schedulerService, workflowService, services }
   }
   async function crash() {
     const dying = app
     app = undefined
     if (!dying) return
+    const sinceCrash = performance.now()
     dying.queueService.stopped = true
     for (const { taskId } of await dying.schedulerService.getAllTasks())
       await dying.schedulerService.unschedule(taskId)
     await dying.kysely.destroy()
     // Jobs already handed out fail here, on the closed database.
     await pause(10)
+    mark('crash', sinceCrash)
   }
   /** The lines a stand-in has written to a file in the data folder. */
   const log = (name: string) => {
@@ -193,13 +198,18 @@ export async function localApp(
   }
   const restore: (() => void)[] = []
   t.after(async () => {
+    const sinceAfter = performance.now()
     await crash()
     endAssistants()
     await db.destroy()
     for (const undo of restore) undo()
     rmSync(root, { recursive: true, force: true })
+    mark('after', sinceAfter)
+    mark('whole', sinceSetup)
+    report((t as { name?: string }).name ?? '')
   })
 
+  mark('setup', sinceSetup)
   return {
     root,
     file,
@@ -218,6 +228,7 @@ export async function localApp(
     output: () => output.join('\n'),
     /** Starts the app and lets it do what it does at launch. */
     async start(hold?: Pause) {
+      const sinceStart = performance.now()
       await crash()
       app = await boot()
       app.schedulerService.held = hold === undefined ? undefined : milliseconds(hold)
@@ -225,7 +236,10 @@ export async function localApp(
       await lifecycle.afterStart?.(app.services as never)
       const { launch } = app.schedulerService
       for (const check of launchChecks) assert.ok(launch.has(check), check + ' runs at launch')
+      const sinceRecover = performance.now()
       await app.workflowService.recoverWorkflows({ startup: true })
+      mark('recover', sinceRecover)
+      mark('start', sinceStart)
     },
     /** Ends the pauses that were held. From here on, none is. */
     hurry: () => app!.schedulerService.hurry(),
