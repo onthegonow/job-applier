@@ -34,7 +34,16 @@ export function misfit(doc: Document, fields: Record<string, string>) {
   const top = header.getBoundingClientRect()
   for (const el of slots.values()) {
     if (!el.textContent?.trim()) continue
-    const lines = Array.from(el.getClientRects())
+    // Words only: the space at the end of a full line hangs over the edge and shows nothing.
+    const range = doc.createRange()
+    const texts = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    const lines: DOMRect[] = []
+    for (let text = texts.nextNode() as Text | null; text; text = texts.nextNode() as Text | null)
+      for (const word of text.data.matchAll(/\S+/g)) {
+        range.setStart(text, word.index)
+        range.setEnd(text, word.index + word[0].length)
+        lines.push(...range.getClientRects())
+      }
     if (!lines.length) return found('missing', el.textContent)
     const end = header.contains(el)
       ? top.bottom
