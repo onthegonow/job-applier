@@ -1,5 +1,6 @@
 // Builds Job Applier.app, unsigned. `bun run package:dmg` signs it and makes the DMG. Pikku's order: compile the server, which
 // installs it as the app's sidecar, then build the Tauri shell around it.
+// With --server it stops at the server, for `rc:refresh --fast`.
 // With JOB_APPLIER_CHANNEL=rc it builds the release candidate. See release/channel.ts.
 import { $ } from 'bun'
 import { homedir } from 'node:os'
@@ -9,6 +10,7 @@ import { channel } from './release/channel.ts'
 import { builtApp } from './sign-mac.mjs'
 
 if (process.platform !== 'darwin') throw new Error('The Mac app can only be built on macOS.')
+const serverOnly = process.argv.includes('--server')
 // The commands below inherit this.
 // oxlint-disable-next-line node/no-process-env, no-restricted-properties
 process.env.PATH = `${join(homedir(), '.cargo/bin')}:${process.env.PATH}`
@@ -16,7 +18,7 @@ process.env.PATH = `${join(homedir(), '.cargo/bin')}:${process.env.PATH}`
 // oxlint-disable-next-line node/no-process-env, no-restricted-properties
 process.env.CARGO_ENCODED_RUSTFLAGS = `--remap-path-prefix=${homedir()}=/build`
 // oxlint-disable-next-line node/no-process-env, no-restricted-properties
-process.env.PIKKU_SQLITE_LIBRARY = await buildSqlite()
+process.env.PIKKU_SQLITE_LIBRARY = await buildSqlite({ reuse: serverOnly })
 
 await $`bun run build`
 // Pikku scans for a bundle and can pick the previous root-dist as its input.
@@ -25,5 +27,7 @@ await $`bunx --bun pikku deploy plan -p standalone`
 await $`bun scripts/hide-build-paths.mjs`
 if (process.argv.includes('--signed')) await $`bun scripts/sign-mac.mjs libraries`
 await $`bunx --bun pikku deploy apply -p standalone --runtime bun --from-plan`
-await $`bunx tauri build --bundles app ${channel.config}`.cwd('apps/app')
-console.log(builtApp)
+if (!serverOnly) {
+  await $`bunx tauri build --bundles app ${channel.config}`.cwd('apps/app')
+  console.log(builtApp)
+}

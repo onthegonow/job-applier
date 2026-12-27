@@ -1,28 +1,46 @@
-// bun run rc:refresh [--empty | --no-install]
+// bun run rc:refresh [--fast] [--empty | --no-install]
 //
 // Makes the installed release candidate the newest main: GitHub builds it, release-mac.ts signs it
-// on this Mac, and Job Applier RC is replaced and opened again. See docs/mac-release.md.
+// on this Mac, and Job Applier RC is replaced and opened again. With --fast, only the server is
+// built, here, and it runs without the app's window. See docs/mac-release.md.
 // It never touches Job Applier itself and never speaks to the update server.
 import { spawnSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { candidateImage, commitFile, run, sourceOf } from './release/build.ts'
 import { channels } from './release/channel.ts'
+import {
+  buildServer,
+  dataFolder,
+  native,
+  placeServer,
+  servedCommit,
+  serverProcesses,
+  startServer,
+  type Place,
+} from './rc-server.ts'
 
-const usage = `bun run rc:refresh [--empty | --no-install]
+const usage = `bun run rc:refresh [--fast] [--empty | --no-install]
 
 Builds the newest main as Job Applier RC, signs it and installs it.
   --empty       start it with no data: removes only the release candidate's own data
-  --no-install  stop when the disk image is ready`
+  --no-install  stop when the disk image is ready
+  --fast        build only the server, here, and run it in place of the app, without its window,
+                signing or Apple. Builds the whole app if the window changed since the installed one
+  --home <folder> --port <number>
+                with --fast: a trial of this checkout's commit, whatever branch it is on. It keeps
+                everything in that folder and leaves the real release candidate alone`
 
 const root = resolve(import.meta.dirname, '..')
 const { name, identifier } = channels.rc
 const app = `/Applications/${name}.app`
 /** `CANDIDATE_PORT` in apps/app/src-tauri/src/settings.rs. */
-const port = 7304
+const candidatePort = 7304
+/** The live tracker, dev:live and the release candidate. */
+const taken = [7104, 7204, 7205, candidatePort]
 const say = (text: string) => console.log(`• ${text}`)
 const short = (commit: string) => commit.slice(0, 7)
 
@@ -32,12 +50,25 @@ export function options(args: string[]) {
     options: {
       empty: { type: 'boolean', default: false },
       'no-install': { type: 'boolean', default: false },
+      fast: { type: 'boolean', default: false },
+      home: { type: 'string' },
+      port: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
   })
   if (values.empty && values['no-install'])
     throw new Error('Use --empty or --no-install, not both: only an installed app is emptied.')
-  return { empty: values.empty, install: !values['no-install'], help: values.help }
+  if (values.fast && values['no-install'])
+    throw new Error('Use --fast or --no-install, not both: --fast makes no disk image.')
+  const { empty, fast, help, home } = values
+  const install = !values['no-install']
+  if (home === undefined && values.port === undefined)
+    return { empty, install, fast, help, trial: null }
+  const port = Number(values.port)
+  if (!fast || !home || !isAbsolute(home) || !Number.isInteger(port) || port < 1024 || port > 65535)
+    throw new Error('A trial needs --fast, --home with a full path, and --port, all three.')
+  if (taken.includes(port)) throw new Error(`Port ${port} belongs to another Job Applier.`)
+  return { empty, install, fast, help, trial: { home, port } as Place }
 }
 
 /** The commit an installed release candidate was built from, or null when it does not say. */
@@ -60,6 +91,15 @@ export function plan(now: {
     )
   if (now.installed !== now.main) return 'build'
   return now.empty ? 'empty' : 'nothing'
+}
+
+/** Why the whole app has to be built although --fast was asked for, or null. */
+export function needsWindow(installed: string | null, changed: string[] | null) {
+  if (!installed) return `no installed ${name} says which commit its window is from`
+  if (!changed) return `the installed ${name} is from ${short(installed)}, which is not known here`
+  const [file, ...more] = native(changed)
+  if (!file) return null
+  return `the window changed since the installed one: ${file}${more.length ? ` and ${more.length} more` : ''}`
 }
 
 /** Gives `folder` back if it is exactly the candidate's own data, with no link on the way there. */
@@ -128,7 +168,7 @@ async function waitForBuild({ id, url, commit }: ReturnType<typeof startBuild>) 
   if (ended !== 'success') throw new Error(`The build ended with “${ended}”: ${url}`)
 }
 
-const answers = () =>
+const answers = (port: number) =>
   new Promise<boolean>((done) => {
     const socket = connect(port, '127.0.0.1')
     const end = (open: boolean) => {
@@ -146,16 +186,23 @@ function running() {
   return stdout.trim() === 'true'
 }
 
-async function quit() {
-  if (running()) {
+/** Ends the app and the server that --fast started. A trial has only its own server. */
+async function quit(place: Place, trial: boolean) {
+  const app = () => !trial && running()
+  if (app()) {
     say(`Quitting ${name}`)
     run('/usr/bin/osascript', ['-e', `tell application id "${identifier}" to quit`])
   }
-  if (!(await until(async () => !running() && !(await answers()), 60)))
+  for (const pid of serverProcesses(place)) {
+    say(`Stopping the server of ${name}`)
+    process.kill(pid, 'SIGTERM')
+  }
+  const up = () => app() || serverProcesses(place).length > 0
+  if (!(await until(async () => !up() && !(await answers(place.port)), 60, 0.1)))
     throw new Error(
-      running()
+      up()
         ? `${name} did not quit. Quit it yourself, then try again.`
-        : `Another program uses port ${port}. Stop it, then try again.`,
+        : `Another program uses port ${place.port}. Stop it, then try again.`,
     )
 }
 
@@ -167,7 +214,7 @@ function checkNotarized(place: string) {
 }
 
 /** The old app stays until the new one is copied whole and checked. */
-async function install(image: string, commit: string) {
+async function install(image: string, commit: string, place: Place) {
   say(`Installing ${name}`)
   const mount = mkdtempSync(join(tmpdir(), 'job-applier-rc-'))
   const next = `/Applications/.${name}.next.app`
@@ -182,7 +229,7 @@ async function install(image: string, commit: string) {
     if (installedCommit(next) !== commit)
       throw new Error('The disk image holds an app from another commit.')
     checkNotarized(next)
-    await quit()
+    await quit(place, false)
     rmSync(app, { recursive: true, force: true })
     renameSync(next, app)
     checkNotarized(app)
@@ -193,47 +240,90 @@ async function install(image: string, commit: string) {
   }
 }
 
-function emptyData() {
-  const { homedir } = userInfo()
-  const folder = join(homedir, 'Library/Application Support', name, 'Data')
+function emptyData(place: Place) {
+  const folder = checkDataFolder(dataFolder(place), place.home)
   say(`Removing ${folder}`)
-  rmSync(checkDataFolder(folder, homedir), { recursive: true, force: true })
+  rmSync(folder, { recursive: true, force: true })
 }
 
-async function reopen() {
+async function reopen(place: Place) {
   say(`Opening ${name}`)
   // A setting in this shell must not reach the app: it would look for its data there.
   const env = { PATH: '/usr/bin:/bin', HOME: userInfo().homedir }
   const opened = spawnSync('/usr/bin/open', ['-g', app], { env, encoding: 'utf8' })
   if (opened.status !== 0) throw new Error(`${name} did not open.\n${opened.stderr}`)
+  await ready(place)
+}
+
+async function serve(place: Place) {
+  say(`Starting the server of ${name}, without the app's window`)
+  await ready(place, startServer(place))
+}
+
+/** Waits until the pages answer. `alive` throws when there is nothing left to wait for. */
+async function ready({ port }: Place, alive = () => {}) {
   const address = `http://127.0.0.1:${port}/app`
-  const ready = () =>
-    fetch(address, { signal: AbortSignal.timeout(5000) }).then(
+  const answered = () => {
+    alive()
+    return fetch(address, { signal: AbortSignal.timeout(5000) }).then(
       ({ status }) => status === 200,
       () => false,
     )
-  if (!(await until(ready, 120)))
-    throw new Error(
-      `${name} is installed but does not answer at ${address}. See its server-rc.log.`,
-    )
+  }
+  if (!(await until(answered, 120, 0.2)))
+    throw new Error(`${name} does not answer at ${address}. See its server-rc.log.`)
   say(`${name} is ready at ${address}`)
 }
 
+/** Replaces what runs by the server of this checkout. What runs keeps running while it is built. */
+async function refreshServer(place: Place, commit: string, empty: boolean, trial: boolean) {
+  const changes = run('git', ['status', '--porcelain'])
+  if (changes) throw new Error(`This checkout has changes that are not in a commit:\n${changes}`)
+  checkDataFolder(dataFolder(place), place.home)
+  say(`Building the server of ${run('git', ['log', '-1', '--format=%h %s', commit])}`)
+  buildServer()
+  await quit(place, trial)
+  if (empty) emptyData(place)
+  placeServer(place, commit)
+  await serve(place)
+}
+
+/** The files changed since the installed app, or null when its commit is not in this repository. */
+function changedSince(installed: string, commit: string) {
+  try {
+    return run('git', ['diff', '--name-only', '--no-renames', installed, commit]).split('\n')
+  } catch {
+    return null
+  }
+}
+
 async function main() {
-  const { empty, install: wanted, help } = options(process.argv.slice(2))
+  const { empty, install: wanted, fast, help, trial } = options(process.argv.slice(2))
   if (help) return console.log(usage)
   if (process.platform !== 'darwin') throw new Error('The release candidate is a Mac app.')
   process.chdir(root)
+  const place = trial ?? { home: userInfo().homedir, port: candidatePort }
+  if (trial) return refreshServer(place, run('git', ['rev-parse', 'HEAD']), empty, true)
   run('git', ['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
   const commit = run('git', ['rev-parse', 'origin/main'])
   const head = run('git', ['rev-parse', 'HEAD'])
-  const todo = plan({ head, main: commit, installed: installedCommit(), empty })
+  const installed = installedCommit()
+  const served = servedCommit(place)
+  const current = fast && served ? served : installed
+  const todo = plan({ head, main: commit, installed: current, empty })
   if (todo !== 'build') {
     say(`${name} is already built from ${short(commit)}, the newest main`)
-    if (todo === 'nothing') return
-    await quit()
-    emptyData()
-    return reopen()
+    // Without --fast it must be the app that runs, not the server alone.
+    if (todo === 'nothing' && (fast || !served)) return
+    await quit(place, false)
+    if (empty) emptyData(place)
+    return fast && served ? serve(place) : reopen(place)
+  }
+
+  if (fast) {
+    const why = needsWindow(installed, installed && changedSince(installed, commit))
+    if (!why) return refreshServer(place, commit, empty, false)
+    say(`Building the whole app, which takes about 8 minutes: ${why}`)
   }
 
   say(`Building ${run('git', ['log', '-1', '--format=%h %s', commit])}`)
@@ -250,9 +340,9 @@ async function main() {
   const image = join(root, candidateImage(version, commit))
   if (!existsSync(image)) throw new Error(`There is no disk image at ${image}.`)
   if (!wanted) return
-  await install(image, commit)
-  if (empty) emptyData()
-  await reopen()
+  await install(image, commit, place)
+  if (empty) emptyData(place)
+  await reopen(place)
 }
 
 if (import.meta.main)

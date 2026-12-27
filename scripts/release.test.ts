@@ -29,7 +29,7 @@ import {
 } from './release/build.ts'
 import { checkNext, commitInUse, promote, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
-import { checkDataFolder, installedCommit, options, plan } from './rc-refresh.ts'
+import { checkDataFolder, installedCommit, needsWindow, options, plan } from './rc-refresh.ts'
 
 const root = resolve(import.meta.dir, '..')
 const folder = mkdtempSync(join(tmpdir(), 'job-applier-release-test-'))
@@ -215,13 +215,34 @@ describe('the app from GitHub', () => {
 
 describe('refreshing the release candidate', () => {
   test('takes only its own options', () => {
-    expect(options([])).toEqual({ empty: false, install: true, help: false })
+    const none = { empty: false, install: true, fast: false, help: false, trial: null }
+    expect(options([])).toEqual(none)
     expect(options(['--empty']).empty).toBe(true)
     expect(options(['--no-install']).install).toBe(false)
     expect(options(['--help']).help).toBe(true)
     expect(() => options(['--empty', '--no-install'])).toThrow('not both')
     expect(() => options(['--force'])).toThrow('--force')
     expect(() => options(['123'])).toThrow()
+    expect(() => options(['--fast', '--no-install'])).toThrow('not both')
+    const trial = (home: string, port: string) =>
+      options(['--fast', '--home', home, '--port', port]).trial
+    expect(trial('/tmp/a', '47311')).toEqual({ home: '/tmp/a', port: 47311 })
+    for (const port of ['7104', '7204', '7205', '7304'])
+      expect(() => trial('/tmp/a', port)).toThrow('another Job Applier')
+    expect(() => trial('a', '47311')).toThrow('full path')
+    expect(() => options(['--fast', '--port', '47311'])).toThrow('all three')
+    expect(() => options(['--home', '/tmp/a', '--port', '47311'])).toThrow('--fast')
+  })
+
+  test('builds the whole app for --fast only when its window is not the installed one', () => {
+    const installed = 'a'.repeat(40)
+    const files = ['packages/functions/src/config.ts', 'apps/app/src/main.tsx', 'db/sqlite/1.sql']
+    expect(needsWindow(installed, files)).toBe(null)
+    expect(needsWindow(installed, [''])).toBe(null)
+    for (const file of ['apps/app/src-tauri/src/server.rs', 'apps/app/src/recovery/main.tsx'])
+      expect(needsWindow(installed, [...files, file])).toContain(file)
+    expect(needsWindow(installed, null)).toContain('not known here')
+    expect(needsWindow(null, null)).toContain('which commit')
   })
 
   test('builds only the newest main, and only when it is not installed yet', () => {
