@@ -1,13 +1,14 @@
-//! Finds, checks and installs a new version of the whole app.
+//! Finds, downloads, checks and installs a new version of the whole app.
 //!
 //! It works from this process alone, so a release whose server never starts can
-//! still be replaced by the next one. `carry_out` holds the order of an update;
+//! still be replaced by the next one. `fetch` gets a release ready by itself while
+//! the person works; `carry_out` holds the order of the install they ask for;
 //! `Host` (`host.rs`) stops and starts the server; Tauri's updater downloads,
 //! checks the signature and swaps the bundle.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -76,9 +77,17 @@ pub struct Updates(Mutex<Inner>);
 struct Inner {
     phase: Phase,
     found: Option<Update>,
+    /// The found release, downloaded and checked. It is kept in memory only, so a
+    /// new launch downloads it again.
+    ready: Option<Ready>,
     problem: Option<Problem>,
     checked_ms: Option<u64>,
     unsaved: bool,
+}
+
+struct Ready {
+    update: Update,
+    archive: Arc<Vec<u8>>,
 }
 
 impl Default for Inner {
@@ -86,6 +95,7 @@ impl Default for Inner {
         Inner {
             phase: Phase::Idle,
             found: None,
+            ready: None,
             problem: None,
             checked_ms: None,
             unsaved: false,
@@ -110,9 +120,13 @@ fn begin(app: &AppHandle, phase: Phase) -> bool {
 }
 
 /// An update is past the point where the window or the server may be restarted by hand.
+/// A download in the background is not: it stops nothing.
 pub fn installing(app: &AppHandle) -> bool {
     with(app, |inner| {
-        !matches!(inner.phase, Phase::Idle | Phase::Checking)
+        matches!(
+            inner.phase,
+            Phase::Waiting { .. } | Phase::Stopping | Phase::Installing
+        )
     })
 }
 
@@ -227,7 +241,8 @@ fn problem(error: Error) -> Problem {
     }
 }
 
-/// Checks on launch and then every few hours.
+/// Checks on launch and then every few hours. Each check downloads what it finds,
+/// so a download that failed is tried again at the next one.
 pub fn watch(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
@@ -242,18 +257,59 @@ pub async fn check(app: &AppHandle) {
         return;
     }
     let answer = ask(app).await;
-    with(app, |inner| {
+    let wanted = with(app, |inner| {
         inner.phase = Phase::Idle;
         match answer {
             Ok(found) => {
+                let kept = still_ready(
+                    found.as_ref().map(|found| found.version.as_str()),
+                    inner.ready.as_ref().map(|ready| ready.update.version.as_str()),
+                );
+                if !kept {
+                    inner.ready = None;
+                }
                 inner.found = found;
                 inner.checked_ms = now_ms();
+                let wanted = inner.found.clone().filter(|_| !kept);
+                if wanted.is_some() {
+                    // Without a moment of idle in which an install could begin.
+                    inner.phase = Phase::Downloading { percent: None };
+                }
+                wanted
             }
-            Err(problem) => inner.problem = Some(problem),
+            Err(problem) => {
+                inner.problem = Some(problem);
+                None
+            }
         }
     });
     menu::update(app, found_version(app));
     report(app).await;
+    let Some(update) = wanted else { return };
+    let package = Found {
+        app,
+        update: update.clone(),
+    };
+    let done = fetch(&package, |phase| with(app, |inner| inner.phase = phase)).await;
+    with(app, |inner| {
+        inner.phase = Phase::Idle;
+        match done {
+            Ok(archive) => {
+                inner.ready = Some(Ready {
+                    update,
+                    archive: Arc::new(archive),
+                })
+            }
+            // Shown when the person looks, and tried again at the next check.
+            Err(problem) => inner.problem = Some(problem),
+        }
+    });
+}
+
+/// Whether the download that is kept is still the release a check found. A newer
+/// release replaces it, and one that is no longer offered takes it away.
+fn still_ready(found: Option<&str>, ready: Option<&str>) -> bool {
+    found.is_some() && found == ready
 }
 
 fn now_ms() -> Option<u64> {
@@ -315,7 +371,7 @@ pub trait Package: Sync {
         progress: impl Fn(Option<u8>) + Send + Sync,
     ) -> impl Future<Output = Result<Vec<u8>, Problem>> + Send;
     /// Checks the signature again and swaps the whole app, or leaves the old one.
-    fn swap(&self, archive: Vec<u8>) -> Result<(), Problem>;
+    fn swap(&self, archive: &[u8]) -> Result<(), Problem>;
 }
 
 pub struct Waits {
@@ -323,50 +379,41 @@ pub struct Waits {
     pub work: Duration,
     /// How often to look, which also renews the hold.
     pub look: Duration,
-    /// How often to renew the hold during the download.
-    pub renew: Duration,
 }
 
 const WAITS: Waits = Waits {
     work: Duration::from_secs(10 * 60),
     look: Duration::from_secs(2),
-    renew: Duration::from_secs(30),
 };
 
-/// The whole update, in order. After an error the old app is in place and running,
-/// and held work has been let go.
+/// Gets a release ready while the person works: it is downloaded and its signature
+/// checked. No work is held back and nothing stops, whether or not it succeeds.
+pub async fn fetch(
+    package: &impl Package,
+    say: impl Fn(Phase) + Send + Sync,
+) -> Result<Vec<u8>, Problem> {
+    package.fits()?;
+    say(Phase::Downloading { percent: None });
+    package
+        .download(|percent| say(Phase::Downloading { percent }))
+        .await
+}
+
+/// The install the person asked for, in order, of an archive `fetch` got ready. After
+/// an error the old app is in place and running, and held work has been let go.
 pub async fn carry_out(
     host: &impl Host,
     package: &impl Package,
+    archive: &[u8],
     waits: &Waits,
     unsaved: impl Fn() -> bool + Send + Sync,
     say: impl Fn(Phase) + Send + Sync,
 ) -> Result<(), Problem> {
     package.fits()?;
-    let safe = async {
-        wait_for_work(host, waits, &unsaved, &say).await?;
-        say(Phase::Downloading { percent: None });
-        let archive = {
-            let download = package.download(|percent| say(Phase::Downloading { percent }));
-            tokio::pin!(download);
-            loop {
-                tokio::select! {
-                    done = &mut download => break done?,
-                    // A lapsed hold is noticed by the wait below.
-                    () = tokio::time::sleep(waits.renew) => { let _ = host.hold().await; }
-                }
-            }
-        };
-        wait_for_work(host, waits, &unsaved, &say).await?;
-        Ok(archive)
-    };
-    let archive = match safe.await {
-        Ok(archive) => archive,
-        Err(problem) => {
-            host.release().await;
-            return Err(problem);
-        }
-    };
+    if let Err(problem) = wait_for_work(host, waits, &unsaved, &say).await {
+        host.release().await;
+        return Err(problem);
+    }
     say(Phase::Stopping);
     match host.stop().await {
         // The server was asked to end and will. `Host` starts it again after that.
@@ -444,7 +491,7 @@ impl Package for Found<'_> {
             .map_err(problem)
     }
 
-    fn swap(&self, archive: Vec<u8>) -> Result<(), Problem> {
+    fn swap(&self, archive: &[u8]) -> Result<(), Problem> {
         self.update
             .install(archive)
             .map_err(|error| match problem(error) {
@@ -472,9 +519,15 @@ fn with_wal(database: &Path) -> u64 {
         .sum()
 }
 
+/// Installs the release that is ready. Without one there is nothing to do.
 pub fn install(app: &AppHandle) {
-    let update = with(app, |inner| inner.found.clone());
-    let Some(update) = update else { return };
+    let ready = with(app, |inner| {
+        let ready = inner.ready.as_ref()?;
+        Some((ready.update.clone(), ready.archive.clone()))
+    });
+    let Some((update, archive)) = ready else {
+        return;
+    };
     let waiting = Phase::Waiting {
         working: 0,
         unsaved: false,
@@ -488,6 +541,7 @@ pub fn install(app: &AppHandle) {
         let done = carry_out(
             &WindowOwned(app.clone()),
             &package,
+            &archive,
             &WAITS,
             || with(&app, |inner| inner.unsaved),
             |phase| with(&app, |inner| inner.phase = phase),
@@ -498,6 +552,10 @@ pub fn install(app: &AppHandle) {
             Err(problem) => with(&app, |inner| {
                 inner.phase = Phase::Idle;
                 inner.problem = Some(problem);
+                if problem == Problem::Signature {
+                    // The next check downloads it afresh.
+                    inner.ready = None;
+                }
             }),
         }
     });
@@ -530,6 +588,7 @@ pub fn state(app: &AppHandle) -> Value {
             "off": off,
             "latest": inner.found.as_ref().map(|found| &found.version),
             "notes": inner.found.as_ref().and_then(|found| found.body.as_ref()),
+            "ready": inner.ready.is_some(),
             "problem": inner.problem,
             "checkedMs": inner.checked_ms,
             "page": page,
@@ -612,7 +671,6 @@ pub fn server_retry(app: AppHandle) -> Value {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
 
     /// Records what an update does, in order. `work` is what each look at the
     /// running work finds; the last answer repeats.
@@ -624,7 +682,6 @@ mod tests {
         download: Option<Problem>,
         stop: Option<Problem>,
         swap: Option<Problem>,
-        download_takes: Duration,
     }
 
     impl Fake {
@@ -676,10 +733,9 @@ mod tests {
         ) -> Result<Vec<u8>, Problem> {
             self.did("download");
             progress(Some(50));
-            tokio::time::sleep(self.download_takes).await;
             result(self.download).map(|()| b"archive".to_vec())
         }
-        fn swap(&self, archive: Vec<u8>) -> Result<(), Problem> {
+        fn swap(&self, archive: &[u8]) -> Result<(), Problem> {
             assert_eq!(archive, b"archive");
             self.did("swap");
             result(self.swap)
@@ -689,32 +745,82 @@ mod tests {
     const QUICK: Waits = Waits {
         work: Duration::from_millis(80),
         look: Duration::from_millis(5),
-        renew: Duration::from_millis(10),
     };
 
+    /// The install of an archive that is ready.
     fn update(fake: &Fake, unsaved: impl Fn() -> bool + Send + Sync) -> Result<(), Problem> {
-        tauri::async_runtime::block_on(carry_out(fake, fake, &QUICK, unsaved, |_| {}))
+        tauri::async_runtime::block_on(carry_out(
+            fake, fake, b"archive", &QUICK, unsaved, |_| {},
+        ))
     }
 
     #[test]
-    fn the_server_is_only_stopped_after_the_archive_is_checked_and_work_has_ended() {
+    fn a_release_downloads_by_itself_and_holds_or_stops_nothing() {
+        let get = |fake: &Fake| {
+            let said = Mutex::new(Vec::new());
+            let got = tauri::async_runtime::block_on(fetch(fake, |phase| {
+                said.lock().unwrap().push(phase);
+            }));
+            (got, said.into_inner().unwrap())
+        };
+        let fake = Fake::default();
+        let (got, said) = get(&fake);
+        assert_eq!(got, Ok(b"archive".to_vec()));
+        assert_eq!(fake.list(), "fits download");
+        // Quiet progress is all the page hears.
+        assert_eq!(
+            said,
+            [None, Some(50)].map(|percent| Phase::Downloading { percent })
+        );
+        // The install then uses what is ready and downloads nothing.
+        assert_eq!(update(&fake, || false), Ok(()));
+        assert_eq!(fake.list(), "fits download fits hold stop swap");
+
+        // A download that fails leaves the app as it was.
+        for problem in [
+            Problem::Signature,
+            Problem::Download,
+            Problem::InviteRefused,
+        ] {
+            let fake = Fake {
+                download: Some(problem),
+                ..Fake::default()
+            };
+            assert_eq!(get(&fake).0, Err(problem));
+            assert_eq!(fake.list(), "fits download");
+        }
+        let full = Fake {
+            fits: Some(Problem::Disk),
+            ..Fake::default()
+        };
+        assert_eq!(get(&full).0, Err(Problem::Disk));
+        assert_eq!(full.list(), "fits");
+
+        // Nothing is ready after a failure, so the next check downloads again.
+        assert!(!still_ready(Some("2.0.0"), None));
+        // The same version is not downloaded twice, and a newer one replaces it.
+        assert!(still_ready(Some("2.0.0"), Some("2.0.0")));
+        assert!(!still_ready(Some("3.0.0"), Some("2.0.0")));
+        // A release that is no longer offered is not kept for an install.
+        assert!(!still_ready(None, Some("2.0.0")));
+    }
+
+    #[test]
+    fn the_server_is_only_stopped_after_work_has_ended() {
         let fake = Fake {
             work: Mutex::new(vec![Err(()), Ok(Work::Running(2)), Ok(Work::Running(0))]),
             ..Fake::default()
         };
         assert_eq!(update(&fake, || false), Ok(()));
         // The new app's own start lets work go on, so nothing is released here.
-        assert_eq!(fake.list(), "fits hold download hold stop swap");
-    }
-
-    #[test]
-    fn without_a_server_the_update_goes_on() {
+        assert_eq!(fake.list(), "fits hold stop swap");
+        // Without a server the update goes on, whatever the page last said.
         let fake = Fake {
             work: Mutex::new(vec![Ok(Work::NoServer)]),
             ..Fake::default()
         };
         assert_eq!(update(&fake, || true), Ok(()));
-        assert_eq!(fake.list(), "fits hold download hold stop swap");
+        assert_eq!(fake.list(), "fits hold stop swap");
     }
 
     #[test]
@@ -727,13 +833,6 @@ mod tests {
             assert_eq!(update(&fake, || false), Err(Problem::Busy));
             assert_eq!(fake.list(), "fits hold release");
         }
-        // Work that began during the download, because the hold had lapsed.
-        let fake = Fake {
-            work: Mutex::new(vec![Ok(Work::Running(0)), Ok(Work::Running(1))]),
-            ..Fake::default()
-        };
-        assert_eq!(update(&fake, || false), Err(Problem::Busy));
-        assert_eq!(fake.list(), "fits hold download hold release");
     }
 
     #[test]
@@ -750,25 +849,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hold_is_renewed_during_a_long_download() {
-        let fake = Fake {
-            download_takes: Duration::from_millis(60),
-            ..Fake::default()
-        };
-        assert_eq!(update(&fake, || false), Ok(()));
-        assert_eq!(fake.list(), "fits hold download hold stop swap");
-        // `did` folds repeats, so ask with work that only appears in the middle.
-        let fake = Fake {
-            download_takes: Duration::from_millis(60),
-            work: Mutex::new(vec![Ok(Work::Running(0)), Err(()), Ok(Work::Running(0))]),
-            ..Fake::default()
-        };
-        assert_eq!(update(&fake, || false), Ok(()));
-        assert_eq!(fake.work.lock().unwrap().len(), 1);
-    }
-
-    #[test]
-    fn every_failure_leaves_the_old_app_running() {
+    fn every_failed_install_leaves_the_old_app_running() {
         let failed = |fake: Fake, problem| {
             assert_eq!(update(&fake, || false), Err(problem));
             fake.list()
@@ -779,39 +860,22 @@ mod tests {
             ..base()
         };
         assert_eq!(failed(fits, Problem::Disk), "fits");
-        for problem in [
-            Problem::Signature,
-            Problem::Download,
-            Problem::InviteRefused,
-        ] {
-            let download = Fake {
-                download: Some(problem),
-                ..base()
-            };
-            assert_eq!(failed(download, problem), "fits hold download release");
-        }
         // Still ending: starting another now would put two servers on one database.
         let stop = Fake {
             stop: Some(Problem::Stop),
             ..base()
         };
-        assert_eq!(failed(stop, Problem::Stop), "fits hold download hold stop");
+        assert_eq!(failed(stop, Problem::Stop), "fits hold stop");
         let port = Fake {
             stop: Some(Problem::Port),
             ..base()
         };
-        assert_eq!(
-            failed(port, Problem::Port),
-            "fits hold download hold stop start"
-        );
+        assert_eq!(failed(port, Problem::Port), "fits hold stop start");
         let swap = Fake {
             swap: Some(Problem::Install),
             ..base()
         };
-        assert_eq!(
-            failed(swap, Problem::Install),
-            "fits hold download hold stop swap start"
-        );
+        assert_eq!(failed(swap, Problem::Install), "fits hold stop swap start");
     }
 
     /// Answers one request with `reply` and gives back what was asked.
