@@ -166,7 +166,7 @@ From LinkedIn Help [doc S30, S31, S32]:
 1. **The browser.** An installed Chromium-family browser (Chrome first; Brave if the Mac test passes), started by the app with a data folder inside Job Applier's own data folder. It is a real window that is started without coming forward and kept minimized or hidden, not headless. Nothing is bundled.
 2. **The tools.** A third step handler, `browser`, beside `form` and `outreach` [code `providers/task-steps.ts`]. It offers a small fixed set: open an address, read the page as text and structure, read one field, set one field, click one named control, attach one file, save one image or download. The app answers each call by driving the browser itself. The worker never holds a browser tool of its own.
 3. **Why this is one path.** Step tools already reach both assistants: Claude through `task_step`, Codex as tools of the turn [code `providers/adapters/claude-desktop.ts`, `providers/adapters/codex-browser.ts`]. The prompt and the tools are the same text for both. The Claude worker loses its eleven Chrome tools and the Codex turn loses `cua_repl`; each adapter gets smaller, and no adapter knows which browser is in use.
-4. **Rules move from prompts into code.** Today "never submit", "only the supplied file", "only this address" are instructions to a model [code `job-applier/codex-actions.ts`, `job-applier/outreach-run.ts`]. With app-answered tools the app can refuse: an address outside the task's sites, a file other than the approved PDF, a click on a control it recognises as submit or send without `sendAllowed:true`, a second attachment. Pages written by strangers then have far less to work with [inference].
+4. **Rules move from prompts into code.** Today "never submit", "only the supplied file", "only this address" are instructions to a model [code `job-applier/codex-actions.ts`, `job-applier/outreach-run.ts`]. With app-answered tools the app can refuse, for a task that acts: an address outside the task's sites, a file other than the approved PDF, a click on a control it recognises as submit or send without `sendAllowed:true`, a second attachment. Pages written by strangers then have far less to work with [inference].
 5. **Sign-in.** A setup step opens the dedicated window in front and the person signs in to LinkedIn. Later, a sign-in page, a code request or a CAPTCHA makes the tool answer `stop`; the worker ends with `blocked: review`, as now [code `contract.ts`].
 6. **Watching and taking over.** The existing "An application form needs your attention" and "An application form is complete. Review and submit." notices [code `apps/app/src-tauri/src/notify.rs`] open the dedicated window on that tab. The person reviews and submits there themselves. While the window is in front the app answers `stop` to any worker call, so person and agent never type at once.
 
@@ -224,7 +224,7 @@ Small pieces, each mergeable alone. Old paths stay until the last piece.
 1. **Mac checks.** Run section 8 and record the results in this folder. No product code.
 2. **Browser service, off by default.** Finds an installed browser, starts it on the app's own data folder without focus, stops it, reports its state. Tested by killing the process.
 3. **Sign-in step.** Setup and Settings open the dedicated window for the person to sign in and show whether LinkedIn is signed in there.
-4. **Reading tools.** The `browser` step handler with open, read page and read field. Limited to the task's sites.
+4. **Reading tools.** The `browser` step handler with open, read page and read field. Reading tasks may open any address (owner's decision, below).
 5. **Move the read tasks one at a time**, each behind a setting, each with the section 2.2 row as its test, on both assistants: form capture (row 4), listing download (3), hiring contact (6), outreach search and reply monitor (7, 9), portraits (8).
 6. **Acting tools.** Set one field, click one control, attach one approved file, with the app's refusals.
 7. **Move form fill** (row 5), then the take-over click and notices (rows 11, 13).
@@ -251,6 +251,12 @@ Small pieces, each mergeable alone. Old paths stay until the last piece.
 7. **Move job search out of the main thread into a workflow task?** Recommended: yes; otherwise the search stays in the everyday browser.
 8. **Keep one browser task at a time?** Recommended: yes, until the two-worker test passes, and for LinkedIn after that too.
 9. **Is Job Applier commercial?** OpenAI's statement on app-server sign-in [doc S11] applies today already. Recommended: raise it with OpenAI before wider release.
+
+### Decided by the owner after reading
+
+- **Reading tasks may navigate freely**, across any job board or site they need, with no list of allowed sites. Tasks that act (form fill, approved sends) stay bound to the approved page, because "nothing is sent or submitted without the person's yes" is a product rule, not a security setting.
+- What this relies on: the assistants' own resistance to instructions hidden in pages. The site checks that the desktop apps apply to their own browsers do not cover this one, because the browser is Job Applier's and the assistant only sees tool calls. Anthropic describes its checks for its built-in browser and Claude in Chrome [doc S1, S6]; OpenAI says its browser site policies "do not apply" outside its own browser path [doc S12]. That they do not extend to a browser the app drives is inference.
+- Still needed for other job boards: saving postings is LinkedIn-only today [code `SKILL.md`, `job-applier/scout.ts`], and each board's own rules on automated reading have not been checked.
 
 ## Sources
 
