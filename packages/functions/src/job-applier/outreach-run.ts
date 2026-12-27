@@ -35,6 +35,8 @@ import {
   merge,
   saveBoard,
   saveLead,
+  sendKind,
+  sendsToday,
   submitted,
   type Lead,
   type Services,
@@ -105,7 +107,7 @@ export async function approvalsSettled(db: Store) {
 const waitingRows = (db: Store) =>
   db
     .selectFrom(leadTable)
-    .select(['jobId', 'profile', 'revision', 'state', 'runId', 'approvedAt'])
+    .select(['jobId', 'profile', 'revision', 'state', 'runId', 'approvedAt', 'connection'])
     .where('state', 'in', ['queued', 'sending'])
     .orderBy('approvedAt')
     .orderBy('position')
@@ -118,6 +120,7 @@ const searchingRows = (db: Store) =>
  * cancel has passed. First close what a killed run left behind: Pikku fails such a run without
  * reaching its catch. A message it was sending may have left, so it is uncertain. One it never
  * started is blocked. Neither is sent again, and an unfinished run keeps its messages.
+ * A message over today's limit stays approved for the first check of another day.
  */
 export async function chooseMessages(db: Store, runId: string, runs?: Runs) {
   const [leads, searches] = await Promise.all([waitingRows(db), searchingRows(db)])
@@ -128,6 +131,11 @@ export async function chooseMessages(db: Store, runId: string, runs?: Runs) {
   return inTransaction(db, async (tx) => {
     if ((await browserRun(tx)) !== runId) throw Error('expired')
     const messages: Message[] = []
+    const today = await sendsToday(tx)
+    const left = {
+      invitations: today.invitations.cap - today.invitations.sent,
+      messages: today.messages.cap - today.messages.sent,
+    }
     for (const row of leads) {
       const key = { jobId: row.jobId, id: row.profile, revision: row.revision }
       const found = await loadLead(tx, key.jobId, key.id, key.revision)
@@ -139,6 +147,13 @@ export async function chooseMessages(db: Store, runId: string, runs?: Runs) {
       else if (row.runId && row.runId !== runId)
         await saveLead(tx, key.jobId, found.lead, { ...found.lead, state: 'blocked' })
       else if ((row.approvedAt ?? 0) + approvalWindow <= Date.now()) {
+        const kind = sendKind(found.lead)
+        if (left[kind] <= 0) {
+          // No run holds it, so a run that fails cannot block it.
+          await saveLead(tx, key.jobId, found.lead, found.lead, { runId: null })
+          continue
+        }
+        left[kind]--
         await saveLead(tx, key.jobId, found.lead, found.lead, { runId })
         messages.push(key)
       }
@@ -312,7 +327,16 @@ export async function dueReplyChecks(db: Store) {
 /** Whether the scheduled check has anything to do, including work whose run has ended. */
 export async function monitoringDue(db: Store, runs?: Runs) {
   if ((await dueReplyChecks(db)).jobIds.length) return true
-  const [leads, searches] = await Promise.all([waitingRows(db), searchingRows(db)])
+  const [waiting, searches, today] = await Promise.all([
+    waitingRows(db),
+    searchingRows(db),
+    sendsToday(db),
+  ])
+  // An approval with no run that is over today's limit waits for another day.
+  const leads = waiting.filter((l) => {
+    const { sent, cap } = today[sendKind(l)]
+    return l.runId || l.state !== 'queued' || sent < cap
+  })
   const ids = [...leads.map((l) => l.runId), ...searches.map((b) => b.searchRun)]
   if (!ids.length) return false
   const live = await unfinished(ids, runs)

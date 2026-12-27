@@ -18,6 +18,8 @@ import {
   queue,
   routeOutreach,
   saveBoard,
+  saveCaps,
+  sendsToday,
   addLead,
   type Board,
 } from '../../src/job-applier/outreach.js'
@@ -26,6 +28,7 @@ import {
   chooseMessages,
   checkRecipients,
   dueReplyChecks,
+  monitoringDue,
   reserveBrowser,
   settleRun,
 } from '../../src/job-applier/outreach-run.js'
@@ -77,11 +80,25 @@ void test('Approval is revision-specific', () => {
   change(b, { jobId: '1', action: 'edit', id: l.id, revision: l.revision, text: 'Updated' }, true)
   assert.equal(l.state, 'draft')
 })
-void test('Invitation acceptance is distinct from a reply and uncertain delivery never retries', () => {
+void test('Only the person settles an unknown delivery, once, and acceptance is not a reply', () => {
   const { b, l, approve } = setup()
+  const answer = (action: 'wentOut' | 'didNot') =>
+    change(b, { jobId: '1', action, id: l.id, revision: l.revision }, false)
   l.state = 'uncertain'
   assert.throws(approve)
-  l.state = 'sent'
+  // "It did not" gives the draft back. It goes out again only after a new approval.
+  answer('didNot')
+  assert.equal(l.state, 'draft')
+  assert.throws(() => answer('wentOut'), /Already processed/)
+  approve()
+  Object.assign(l, { state: 'uncertain', claimedAt: 5 })
+  answer('wentOut')
+  assert.deepEqual(
+    [l.state, l.sentAt, l.sentAtApproximate, l.connection],
+    ['sent', 5, true, 'pending'],
+  )
+  assert.throws(() => answer('didNot'), /Already processed/)
+  assert.throws(approve)
   const connected = { ...lead, connection: 'connected' as const }
   merge(b, { ...result, leads: [connected] })
   assert.equal(l.state, 'sent')
@@ -396,6 +413,47 @@ void test('Only one run has the browser, and only its own rows are settled', asy
     .execute()
   assert.deepEqual(events, [{ eventKey: 'outreach-worker:one', jobId: jobA }])
   assert.equal(await reserveBrowser(db, 'two', runs()), true)
+})
+void test('The daily limit holds approvals for another day, and unknown sends count', async (t) => {
+  const third = 'https://www.linkedin.com/in/third/'
+  const day = 86_400_000
+  const claimedAt = Date.now()
+  const tried = saved('uncertain', profile, { claimedAt })
+  const draft = saved('draft', third)
+  const { db, services } = await store(t, {
+    [jobA]: { account, checked: Date.now(), leads: [tried, saved('queued', other)] },
+    [jobB]: { account, leads: [draft] },
+  })
+  const leads = () => db.updateTable('jobApplierOutreachLeads')
+  assert.deepEqual((await saveCaps(db, { invitations: 1 })).invitations, { sent: 1, cap: 1 })
+  // At the limit nothing starts: not the scheduled check, not a run, not a new approval.
+  assert.equal(await monitoringDue(db, runs()), false)
+  await reserveBrowser(db, 'one', runs('one'))
+  assert.deepEqual((await chooseMessages(db, 'one', runs('one'))).messages, [])
+  let started = 0
+  const start = async () => ({ runId: 'run-' + ++started, started: true })
+  const { revision, text } = draft
+  await outreach(services, { jobId: jobB, action: 'approve', id: third, revision, text }, start)
+  assert.deepEqual(await states(db), { [jobA]: ['uncertain', 'queued'], [jobB]: ['queued'] })
+  // "It went out" is saved as sent around the time it was tried, and still counts today.
+  const view = await outreach(
+    services,
+    { jobId: jobA, action: 'wentOut', id: profile, revision: tried.revision },
+    start,
+  )
+  const { state, sentAt, sentAtApproximate } = view.leads[0]
+  assert.deepEqual([state, sentAt, sentAtApproximate], ['sent', claimedAt, true])
+  assert.deepEqual(view.today.invitations, { sent: 1, cap: 1 })
+  assert.equal(started, 0)
+  // The next day the count starts again, and one of the two waiting messages fits.
+  assert.equal((await sendsToday(db, Date.now() + day)).invitations.sent, 0)
+  await leads()
+    .set({ claimedAt: Date.now() - day })
+    .where('state', '=', 'sent')
+    .execute()
+  await leads().set({ approvedAt: 0 }).where('jobId', '=', jobB).execute()
+  assert.equal(await monitoringDue(db, runs()), true)
+  assert.equal((await chooseMessages(db, 'one', runs('one'))).messages.length, 1)
 })
 void test('A message approved while the run was starting can still be cancelled', async (t) => {
   const { db } = await store(t, {

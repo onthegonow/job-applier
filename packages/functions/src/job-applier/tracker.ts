@@ -6,7 +6,7 @@ import { preliminaryScore } from './preliminary.js'
 import type { ScoringProfile } from './scout.js'
 import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
-import { enqueue, stopRun } from './codex-queue.js'
+import { confirmRun, enqueue, stopRun } from './codex-queue.js'
 import { resumeEvidence, saveResumeEvidence } from './resume-evidence.js'
 import { companyIdFor, queueCompany, indexRecords, type ImportedJob } from './companies.js'
 import { randomUUID } from 'node:crypto'
@@ -624,7 +624,12 @@ async function commitTracker(
     }
     if (download) await enqueue(tx, { ...download, kind: 'download' })
     await saveResumeEvidence(tx, evidence)
-    if (change.finish && !fromWorker) await stopRun(tx, change.finish.token)
+    if (change.finish && !fromWorker) {
+      const { token, checked } = change.finish
+      if (!checked) await stopRun(tx, token)
+      else if (!(await confirmRun(tx, token)))
+        throw new ConflictError('The browser request changed.')
+    }
     if (change.request) {
       for (const prior of current.requests)
         if (!next.requests.some((r) => r.token === prior.token)) await stopRun(tx, prior.token)
