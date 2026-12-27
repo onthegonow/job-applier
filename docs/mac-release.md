@@ -86,6 +86,7 @@ One Mac runs two copies of Job Applier at once, with one plugin for both:
 |---|---|---|
 | Start it with | `bun run dev:live` | The app, `Job Applier RC` |
 | Data | `~/Library/Application Support/Job Applier/Data`, the real data | `~/Library/Application Support/Job Applier RC/Data`, empty at first |
+| PDFs, unless a folder was chosen | `~/Documents/Job Applier/Résumés` | `~/Documents/Job Applier RC/Résumés` |
 | Address | `127.0.0.1:7204`, and 7205 for its API | `127.0.0.1:7304`, or a free port when that is taken |
 | Server log | In the terminal | `server-rc.log` in its data folder |
 | Identifier | | `tech.benpollack.jobapplier.rc` |

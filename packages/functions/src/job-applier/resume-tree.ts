@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { ContentService } from '@pikku/core/services'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { load } from 'cheerio'
 import type { Insertable, Kysely, Selectable, Transaction } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
 import { previewMode } from '../lib/preview.js'
+import { appFolders } from '../providers/adapters/plugin-files.js'
 import { homeFolder } from '../providers/detect.js'
 import {
   editorSnapshot,
@@ -146,7 +147,11 @@ export const letterPdf = 'Cover letter.pdf'
 const exported = (folder: string) =>
   [resumePdf, letterPdf].some((name) => pathExists(join(folder, name)))
 
-const defaultExports = () => join(homeFolder(), 'Documents/Job Applier/Résumés')
+/** Named after the app that keeps the data, so the release candidate stays out of the real folder. */
+const defaultExports = () => {
+  const app = rootOf().split(sep).includes(appFolders.rc) ? appFolders.rc : appFolders.dev
+  return join(homeFolder(), 'Documents', app, 'Résumés')
+}
 async function exportRoot(db: Db | Transaction<DB>) {
   const row = await db.selectFrom('jobApplierResumeFolder').select('path').executeTakeFirst()
   return row?.path ?? defaultExports()
