@@ -25,13 +25,16 @@ const reviewed = {
 
 async function app(t: TestContext) {
   const host = await localApp(t, { synthetic: true, assistant: 'process.exit(1)' })
-  type Plan = { answer?: unknown; hang?: boolean; fill?: string }
+  /** `limit`: the next turn meets a usage limit, with these effects. The one after does not. */
+  type Plan = { answer?: unknown; hang?: boolean; fill?: string; limit?: 'none' | 'possible' }
   let plan: Plan = {}
   const entered: string[] = []
   let assistant!: ReturnType<typeof browserAssistant>
   // What one turn does. A turn that hangs dies with the app.
   const work = async (request: TaskRequest<unknown>) => {
-    const { answer, fill, hang } = plan
+    const { answer, fill, hang, limit } = plan
+    plan = { ...plan, limit: undefined }
+    if (limit) throw { code: 'quota', effects: limit }
     if (fill) {
       await field(request, 'approved_form_answers', { url: fill })
       entered.push('entered')
@@ -222,6 +225,35 @@ void test('a killed form fill is blocked, never asked again, and shown as failed
   assert.ok((await host.steps()).includes('Ask the assistant failed'))
   assert.deepEqual(await host.events(ticket.requestId), ['blocked:1'])
 })
+
+void test('a review at its usage limit waits, is asked again and finishes by itself', async (t) => {
+  const host = await app(t)
+  host.assistant({ limit: 'none', answer: reviewed })
+  const ticket = await host.review()
+  await host.start()
+  const row = await host.ends(ticket)
+  assert.equal(row.state, 'done')
+  assert.equal(host.turns().length, 2)
+  assert.equal(host.turns()[0].taskId, host.turns()[1].taskId)
+  assert.deepEqual(await host.runs(), ['completed'])
+  assert.ok((await host.steps()).includes('Wait out the usage limit 1 succeeded'))
+})
+
+// Whether or not the limit came before anything was typed, a form is entered once.
+for (const [limit, reason] of [
+  ['possible', 'interrupted'],
+  ['none', 'quota'],
+] as const)
+  void test(`a fill stopped by a usage limit, effects ${limit}, is never asked again`, async (t) => {
+    const host = await app(t)
+    host.assistant({ limit })
+    const ticket = await host.fill()
+    await host.start()
+    const row = await host.ends(ticket)
+    assert.deepEqual([row.state, row.reason], ['blocked', reason])
+    assert.equal(host.turns().length, 1)
+    assert.ok(!(await host.steps()).some((step) => step.startsWith('Wait out')))
+  })
 
 void test('a killed review is asked once more, and after a second kill it is blocked', async (t) => {
   const host = await app(t)

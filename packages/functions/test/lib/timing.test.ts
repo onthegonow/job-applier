@@ -4,12 +4,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { pikkuState } from '@pikku/core/state'
 import { parseDurationString } from '@pikku/core/utils'
+import { usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
 
 type Node = {
   flow?: string
   stepNameExpr?: unknown
   duration?: string
+  /** The value a pause takes its length from, when a step computes it. */
+  expression?: string
   everyExpr?: string
   timeoutExpr?: string
   expiryExpr?: string
@@ -37,7 +40,7 @@ void test('each pause and wait lasts as long as it should', () => {
       .filter((node) => ['sleep', 'waitFor', 'approval'].includes(node.flow ?? ''))
       .map((node) => [
         name + ': ' + String(node.stepNameExpr),
-        [node.duration, node.everyExpr, node.timeoutExpr, node.expiryExpr]
+        [node.duration || node.expression, node.everyExpr, node.timeoutExpr, node.expiryExpr]
           .filter(Boolean)
           .join(' for '),
       ]),
@@ -48,8 +51,15 @@ void test('each pause and wait lasts as long as it should', () => {
     'connectorCatalogPlan: The connector confirms the planned rows': '15min',
     'dispatchCodex: Wait for this job': '15s for 1h',
     'dispatchCodex: Wait for the answer': '15s for 12h',
+    'dispatchCodex: tpl,Wait for the answer again ,item,again,': '15s for 12h',
+    'dispatchCodex: tpl,Wait out the usage limit ,item,again,': 'wait',
     'generateReviewedDocument: Wait for the draft': '15s for 12h',
     'generateReviewedDocument: Wait for the review': '15s for 12h',
+    'generateReviewedDocument: tpl,Wait for the draft again ,item,again,': '15s for 12h',
+    'generateReviewedDocument: tpl,Wait for the review again ,item,again,': '15s for 12h',
+    'generateReviewedDocument: tpl,Wait out the usage limit on the draft ,item,again,': 'draftWait',
+    'generateReviewedDocument: tpl,Wait out the usage limit on the review ,item,again,':
+      'reviewWait',
     'linkedinOutreach: Collect simultaneous approvals': '15s',
     'linkedinOutreach: Wait for the browser': '30s for 24h',
     'linkedinOutreach: Wait for the last approval': '2s for 5min',
@@ -57,12 +67,20 @@ void test('each pause and wait lasts as long as it should', () => {
     'linkedinOutreach: tpl,Wait for the message to ,item,message,id,': '15s for 12h',
     'linkedinOutreach: tpl,Wait for the replies for ,item,jobId,': '15s for 12h',
     'readInterviewTranscript: Wait for the reading': '15s for 12h',
+    'readInterviewTranscript: tpl,Wait for the reading again ,item,again,': '15s for 12h',
+    'readInterviewTranscript: tpl,Wait out the usage limit ,item,again,': 'wait',
     'refreshLetterPdf: Let consecutive autosaves settle': '1s',
     'researchCompany: Give the website an hour to recover': '1h',
     'reviewApplication: Review the prepared application': '7d',
     'reviewApplicationInbox: tpl,Wait for the decisions ,item,turn,': '30s for 12h',
+    'reviewApplicationInbox: tpl,Wait for the decisions again ,item,turn, ,item,again,':
+      '30s for 12h',
+    'reviewApplicationInbox: tpl,Wait out the usage limit ,item,turn, ,item,again,': 'wait',
     'suggestRules: Wait for the rules': '30s for 12h',
   })
+  // A wait named after a variable lasts as `checkUsageLimit` says: until the assistant's reset
+  // time and a minute, or this long when it gives none.
+  assert.equal(usageLimitBackoffMs, 60 * 60_000)
 })
 
 void test('a step that failed is tried again within ten seconds', () => {

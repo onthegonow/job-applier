@@ -69,7 +69,11 @@ export const chooseTurnAssistant = pikkuSessionlessFunc({
   description: 'Record which assistant has this request. It stays there to the end.',
   input: TurnTicket,
   output: AssignedTurn,
-  func: async ({ kysely }, turn) => ({ ...turn, provider: await requestProvider(kysely, turn) }),
+  func: async ({ kysely }, turn) => ({
+    ...turn,
+    provider: await requestProvider(kysely, turn),
+    once: (await lookup(kysely, turn))?.kind === 'fill',
+  }),
 })
 export const startAssistantTurn = pikkuSessionlessFunc({
   description: 'Give a request to its assistant as one task. Form entry is never begun twice.',

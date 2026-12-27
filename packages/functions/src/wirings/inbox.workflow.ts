@@ -17,12 +17,16 @@ export const reviewApplicationInbox = pikkuWorkflowFunc({
         retries: 2,
         retryDelay: '2s',
       })
+      const mail = { mailbox: check.mailbox, until: check.until }
       for (const turn of check.turns) {
-        const asked = await workflow.do(
+        let asked = await workflow.do(
           `Give new mail to the assistant ${turn}`,
           'attributeMail',
-          { mailbox: check.mailbox, until: check.until },
-          { retries: 2, retryDelay: '5s' },
+          mail,
+          {
+            retries: 2,
+            retryDelay: '5s',
+          },
         )
         if (asked.asked) {
           await workflow.waitFor(`Wait for the decisions ${turn}`, {
@@ -32,6 +36,44 @@ export const reviewApplicationInbox = pikkuWorkflowFunc({
             every: '30s',
             timeout: '12h',
           })
+          // A usage limit is waited out, then the same mail is given again under a new key.
+          const limit = await workflow.do(
+            `Check for a usage limit ${turn}`,
+            'checkUsageLimit',
+            { taskId: asked.taskId, provider: asked.provider },
+            { retries: 2, retryDelay: '2s' },
+          )
+          let limited = limit.limited
+          let wait = limit.wait
+          for (const again of limit.rounds) {
+            if (limited) {
+              await workflow.sleep(`Wait out the usage limit ${turn} ${again}`, wait)
+              asked = await workflow.do(
+                `Give new mail to the assistant again ${turn} ${again}`,
+                'attributeMail',
+                mail,
+                { retries: 2, retryDelay: '5s' },
+              )
+              limited = false
+              if (asked.asked) {
+                await workflow.waitFor(`Wait for the decisions again ${turn} ${again}`, {
+                  check: 'checkTextTask',
+                  input: { taskId: asked.taskId, provider: asked.provider },
+                  until: (task) => task.done,
+                  every: '30s',
+                  timeout: '12h',
+                })
+                const next = await workflow.do(
+                  `Check for a usage limit again ${turn} ${again}`,
+                  'checkUsageLimit',
+                  { taskId: asked.taskId, provider: asked.provider },
+                  { retries: 2, retryDelay: '2s' },
+                )
+                limited = next.limited
+                wait = next.wait
+              }
+            }
+          }
           // Throws the task's own reason, or a timeout when it is still open.
           const saved = await workflow.do(
             `Save mail and checkpoint ${turn}`,
@@ -40,12 +82,14 @@ export const reviewApplicationInbox = pikkuWorkflowFunc({
             { retries: 2, retryDelay: '5s' },
           )
           added += saved.added
-          await workflow.do(
-            `Clear the task text ${turn}`,
-            'clearTextTask',
-            { taskId: asked.taskId, provider: asked.provider },
-            { retries: 2, retryDelay: '5s' },
-          )
+          if (asked.asked) {
+            await workflow.do(
+              `Clear the task text ${turn}`,
+              'clearTextTask',
+              { taskId: asked.taskId, provider: asked.provider },
+              { retries: 2, retryDelay: '5s' },
+            )
+          }
         }
       }
     } catch (error) {

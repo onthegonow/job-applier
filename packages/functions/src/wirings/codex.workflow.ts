@@ -26,7 +26,7 @@ export const dispatchCodex = pikkuWorkflowFunc({
           retries: 2,
           retryDelay: '2s',
         })
-        const started = await workflow.do('Ask the assistant', 'startAssistantTurn', assigned, {
+        let started = await workflow.do('Ask the assistant', 'startAssistantTurn', assigned, {
           retries: 0,
         })
         await workflow.waitFor('Wait for the answer', {
@@ -36,6 +36,48 @@ export const dispatchCodex = pikkuWorkflowFunc({
           every: '15s',
           timeout: '12h',
         })
+        // A usage limit is waited out and the request asked again, unless it enters a form:
+        // that is asked once, whatever stopped it.
+        if (!assigned.once) {
+          const task = { taskId: started.requestId, provider: started.provider }
+          const limit = await workflow.do('Check for a usage limit', 'checkUsageLimit', task, {
+            retries: 2,
+            retryDelay: '2s',
+          })
+          let limited = limit.limited
+          let wait = limit.wait
+          for (const again of limit.rounds) {
+            if (limited) {
+              await workflow.sleep(`Wait out the usage limit ${again}`, wait)
+              started = await workflow.do(
+                `Ask the assistant again ${again}`,
+                'startAssistantTurn',
+                assigned,
+                {
+                  retries: 0,
+                },
+              )
+              await workflow.waitFor(`Wait for the answer again ${again}`, {
+                check: 'checkAssistantTurn',
+                input: started,
+                until: (r) => r.done,
+                every: '15s',
+                timeout: '12h',
+              })
+              const next = await workflow.do(
+                `Check for a usage limit again ${again}`,
+                'checkUsageLimit',
+                task,
+                {
+                  retries: 2,
+                  retryDelay: '2s',
+                },
+              )
+              limited = next.limited
+              wait = next.wait
+            }
+          }
+        }
         await workflow.do('Save the checked result', 'saveAssistantTurn', started, {
           retries: 2,
           retryDelay: '2s',
