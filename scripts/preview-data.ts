@@ -280,23 +280,36 @@ function tableNames(db: Database) {
 }
 
 function rewriteDatabase(db: Database, paths: Rewrites) {
-  for (const table of tableNames(db))
-    for (const { name } of db
+  for (const table of tableNames(db)) {
+    const columns = db
       .query<{ name: string }, []>(`pragma table_info(${quote(table)})`)
-      .all()) {
-      const column = quote(name)
-      for (const [old, next] of paths) {
-        for (const end of ends)
-          db.query(
-            `update ${quote(table)} set ${column}=replace(${column},?1,?2)
-             where typeof(${column})='text' and instr(${column},?1)`,
-          ).run(old + end, next + end)
-        db.query(
-          `update ${quote(table)} set ${column}=substr(${column},1,length(${column})-length(?1))||?2
-           where typeof(${column})='text' and substr(${column},-length(?1))=?1`,
-        ).run(old, next)
-      }
-    }
+      .all()
+      .map(({ name }) => quote(name))
+    if (!columns.length) continue
+    // Most tables hold no path at all. One look at each says so, instead of ten updates for
+    // every column and form of a path. Every update below needs the old path in the text.
+    const holds = db.query<unknown, [string]>(
+      `select 1 from ${quote(table)} where ${columns
+        .map((column) => `(typeof(${column})='text' and instr(${column},?1))`)
+        .join(' or ')} limit 1`,
+    )
+    const found = paths.filter(([old]) => holds.get(old))
+    if (found.length) for (const column of columns) rewriteColumn(db, quote(table), column, found)
+  }
+}
+
+function rewriteColumn(db: Database, table: string, column: string, paths: Rewrites) {
+  for (const [old, next] of paths) {
+    for (const end of ends)
+      db.query(
+        `update ${table} set ${column}=replace(${column},?1,?2)
+           where typeof(${column})='text' and instr(${column},?1)`,
+      ).run(old + end, next + end)
+    db.query(
+      `update ${table} set ${column}=substr(${column},1,length(${column})-length(?1))||?2
+         where typeof(${column})='text' and substr(${column},-length(?1))=?1`,
+    ).run(old, next)
+  }
 }
 
 const shell = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'"
