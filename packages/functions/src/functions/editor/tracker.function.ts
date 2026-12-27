@@ -1,3 +1,5 @@
+import { addJob as saveJob } from '../../job-applier/add-job.js'
+import { AddJobInput, AddJobOutput } from '../../job-applier/scout.schemas.js'
 import { readSubmission } from '../../job-applier/submission.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
 import { requestRun } from '../../job-applier/codex-queue.js'
@@ -41,6 +43,23 @@ export const readJobTracker = pikkuSessionlessFunc({
     const data = await readTracker(kysely, catalogSheets)
     const jobs = await letterPdfStates(data.jobs, workflowRunService, logger)
     return { ...data, jobs, activity: await trackerActivity(kysely, jobs, workflowRunService) }
+  },
+})
+export const addJob = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Add a job to the tracker from what the person tells you in the chat: title, company and the posting’s text, with its location and link if they gave them. Use it when they describe a job or paste a posting, not for a listing you can open and save in the browser. Look in readJobTracker first: for a job that is tracked without its posting, give its title, company and `url` from there. The same details again never make a second job. Set `coverLetter` only when the person asks for a cover letter for it: `coverLetter` in the answer says whether one is permitted, which a posting saved from its page still needs the form for. Then call forkResume with the `jobId`.',
+  auth: false,
+  input: AddJobInput,
+  output: AddJobOutput,
+  func: async ({ kysely, logger }, input, { rpc }) => {
+    const added = await saveJob(kysely, input)
+    // Scores the new job. The launch and hourly checks start this too.
+    if (added.posting === 'saved')
+      await rpc
+        .startWorkflow('reconcileApplications', {})
+        .catch((error: unknown) => logger.warn('The new job is scored at the next check.', error))
+    return added
   },
 })
 export const setTrackerArchive = pikkuSessionlessFunc({

@@ -3,13 +3,18 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
+import { replaceMain } from '../../src/job-applier/drafts.js'
 import { captureSubmissionForm } from '../../src/job-applier/forms.js'
 import { letterPdfStates } from '../../src/job-applier/letter-pdf.js'
 import { letterPdfStatus, letters } from '../../src/job-applier/letters.js'
+import { resumeBase } from '../../src/job-applier/resume-base.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
+import { archiveOpportunity } from '../../src/job-applier/scout.js'
 import { digest, writeJson, writePrivate } from '../../src/job-applier/storage.js'
 import { importJobs, readTracker } from '../../src/job-applier/tracker.js'
+import { setMachineForTests } from '../../src/providers/detect.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
+import { setEnv } from '../lib/fixtures/set-env.js'
 
 async function setup(t: TestContext, completed = ['letter']) {
   const app = await localApp(t)
@@ -206,4 +211,136 @@ void test('the tracker still loads when the run history cannot be read', async (
   const broken = { listRuns: () => Promise.reject(new Error('locked')) }
   assert.equal(await letterPdfStates(jobs, broken, logger as never), jobs)
   assert.match(String(warnings), /history could not be read.*locked/)
+})
+
+void test('a job told in the chat gets its résumé, letter, PDFs and review', async (t) => {
+  const app = await localApp(t)
+  const { root, paths, db, runs } = app
+  // One assistant is installed, and it leaves its tasks waiting.
+  const env = { JOB_APPLIER_CLAUDE_APP: root }
+  setMachineForTests({ env, home: join(root, 'home'), exists: (path) => path === root })
+  t.after(() => setMachineForTests(null))
+  // Prints what it is given.
+  setEnv(t, { JOB_APPLIER_RENDER_BUN: process.execPath })
+  writePrivate(
+    join(root, 'packages/functions/src/job-applier/pdf-renderer.ts'),
+    `const { html, draft } = await Bun.stdin.json()
+process.stdout.write('%PDF-' + (html ?? draft.text))`,
+  )
+  const main = {
+    ...{ name: 'Sam Example', headline: 'Baker', summary: ['Bakes bread for hospitals.'] },
+    contacts: [{ kind: 'email' as const, text: 'sam@example.org' }],
+    sections: [{ heading: 'Skills', text: [], bullets: ['Runs a bakery'], entries: [] }],
+  }
+  for (const region of ['us', 'eu'] as const)
+    await replaceMain(region, resumeBase(main, region), root)
+  await app.start()
+  const call = (name: string, input: unknown) =>
+    app.request('POST', '/assistant/tools/call', { name, input })
+  const tool = async (name: string, input: unknown) => {
+    const { status, body } = await call(name, input)
+    assert.equal(status, 200, name + JSON.stringify(body) + app.output())
+    return body.result
+  }
+  const refused = async (name: string, input: unknown, why: RegExp) => {
+    const { status, body } = await call(name, input)
+    assert.ok(status >= 400 && status < 500, `${name} ${status}`)
+    assert.match(body.message, why)
+  }
+
+  // An unknown job is refused before anything starts, and the refusal names the tool.
+  const none = { id: '43', region: 'US', version: '', contextHash: '', replace: false }
+  await refused('startApplicationReview', { jobId: '43', source: 'manual' }, /addJob/)
+  for (const document of ['resume', 'letter'])
+    await refused('startDocumentGeneration', { ...none, document }, /addJob/)
+  await refused('forkResume', { jobId: '43' }, /addJob/)
+  await refused('exportLetterPdf', { jobId: '43' }, /addJob/)
+  assert.deepEqual(await runs.listRuns({ workflowName: 'reviewApplication' }), [])
+
+  const told = {
+    ...{ title: 'Head Baker', company: 'Zorblatt & Co', location: 'Berlin, Germany' },
+    posting: 'We need a head baker for our <new> shop. You lead a team of five.\n- Early shifts',
+  }
+  const { jobId, ...added } = await tool('addJob', told)
+  assert.deepEqual(added, { created: true, posting: 'saved', region: 'EU', coverLetter: false })
+  const again = { ...told, title: ' head  baker', company: 'zorblatt & co' }
+  const same = { jobId, created: false, posting: 'kept', region: 'EU', coverLetter: false }
+  assert.deepEqual(await tool('addJob', told), same)
+  assert.equal((await tool('addJob', again)).jobId, jobId)
+  const row = async () => {
+    const { jobs } = await tool('readJobTracker', {})
+    assert.equal(jobs.length, 1)
+    return jobs[0]
+  }
+  const { url, source, location, downloaded, cover } = await row()
+  assert.deepEqual(
+    { url, source, location, downloaded, cover },
+    {
+      url: '',
+      source: 'Added by you',
+      location: told.location,
+      downloaded: true,
+      cover: 'unknown',
+    },
+  )
+
+  const { resume } = await tool('forkResume', { jobId })
+  assert.deepEqual([resume.region, resume.inEditor], ['EU', true])
+  const key = { id: jobId, region: 'EU' }
+  const { version: revision, contextHash } = await tool('readResumePlan', key)
+  const start = { ...key, version: revision, contextHash, document: 'resume', replace: true }
+  assert.ok((await tool('startDocumentGeneration', start)).runId)
+
+  // A letter needs the form's field, or the person's own request. A form that is read then decides.
+  await refused('readLetterOutline', key, /cover letter field/)
+  assert.equal((await tool('addJob', { ...told, coverLetter: true })).coverLetter, true)
+  assert.equal((await row()).cover, 'allowed')
+  const outline = await tool('readLetterOutline', key)
+  // Each sentence counts, as a few sentences have no list of requirements.
+  assert.equal(outline.sections[1].criteria[0], 'We need a head baker for our <new> shop.')
+  const ask = { ...key, version: outline.version, contextHash: outline.contextHash }
+  assert.ok(
+    (await tool('startDocumentGeneration', { ...ask, document: 'letter', replace: false })).runId,
+  )
+  await refused('exportLetterPdf', { jobId }, /no cover letter yet/)
+  const { version } = await letters('open', jobId, { region: 'EU' }, paths)
+  await letters('save', jobId, { version, text: 'Dear team, I bake.' }, paths)
+  const pdf = await tool('exportLetterPdf', { jobId })
+  assert.deepEqual(pdf, {
+    path: join(resume.exportFolder, 'Cover letter.pdf'),
+    state: 'written',
+    note: null,
+  })
+  assert.equal(readFileSync(pdf.path, 'utf8'), '%PDF-Dear team, I bake.')
+  assert.equal((await tool('exportLetterPdf', { jobId })).state, 'kept')
+
+  const { runId } = await tool('startApplicationReview', { jobId, source: 'manual' })
+  const run = await until('the review', async () => {
+    const now = await tool('getJobApplierRun', { runId })
+    assert.notEqual(now.status, 'failed', JSON.stringify(now))
+    return now.waitingForReview && now
+  })
+  assert.equal(run.review.jobId, jobId)
+  assert.ok(existsSync(resume.pdf.path))
+
+  const fields = [{ label: 'Portfolio', kind: 'file', required: false }]
+  await captureSubmissionForm(
+    localSheetStore(db, undefined, paths),
+    CaptureInput.parse({ jobId, capture: { url: 'https://example.org/apply', fields } }),
+    paths,
+  )
+  assert.equal((await row()).cover, 'unavailable')
+  await refused('readLetterOutline', key, /cover letter field/)
+
+  // A link given later belongs to the same job. A page saved from the site is never replaced.
+  const link = 'https://jobs.example.org/baker'
+  assert.equal((await tool('addJob', { ...told, url: link })).jobId, jobId)
+  assert.equal((await row()).url, link)
+  const text = 'Work on bread. '.repeat(25)
+  const page = { url: link + '/2', title: 'Cook', header: 'Example\nCook', html: text, body: text }
+  const saved = await archiveOpportunity(page, paths)
+  const cook = { title: 'Cook', company: 'Example', posting: 'x'.repeat(50), url: page.url }
+  const kept = await tool('addJob', cook)
+  assert.deepEqual([kept.jobId, kept.posting], [saved.jobId, 'kept'])
+  await refused('addJob', { ...cook, title: 'Waiter' }, /tracked as Cook at Example/)
 })

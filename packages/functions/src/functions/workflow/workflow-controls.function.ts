@@ -1,5 +1,6 @@
 import { ConflictError, NotFoundError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { assertPosting } from '../../job-applier/storage.js'
 import {
   ApplicationStatus,
   DiscoveryResult,
@@ -23,10 +24,14 @@ export const startDiscovery = pikkuSessionlessFunc({
 
 export const startApplicationReview = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Start durable local preparation and review of an application.',
+  description:
+    'Call this last, once the job’s posting is saved (addJob, or the browser), its résumé forked and its documents are finished: it prepares the application and waits for decideApplicationReview, which getJobApplierRun shows. It takes no `version` or `contextHash`. Give `region` when the job’s location does not settle it.',
   input: StartApplicationInput,
   output: WorkflowRunOutput,
-  func: async (_services, data, { rpc }) => rpc.startWorkflow('reviewApplication', data),
+  func: async (_services, data, { rpc }) => {
+    assertPosting(data.jobId)
+    return rpc.startWorkflow('reviewApplication', data)
+  },
 })
 
 export const getJobApplierRun = pikkuSessionlessFunc({

@@ -4,6 +4,8 @@ import { asI18n } from '@/i18n/messages'
 import { type Job, useTracker } from '@/lib/tracker'
 
 export function ListingLink({ job, label = job.source }: { job: Job; label?: string }) {
+  // A job the person described may have no page.
+  if (!job.url) return asI18n(label)
   return (
     <Button asChild size="inline" variant="link">
       <a href={job.url} rel="noreferrer" target="_blank">

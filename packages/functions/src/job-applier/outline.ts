@@ -95,7 +95,7 @@ export async function planLetter(
 ) {
   const { id, region } = input
   const job = loadJob(id, paths)
-  const existing = readDraft(id, paths).current
+  const { current: existing, version } = readDraft(id, paths)
   const { draft, resume, profileFacts, brief, description } = letterInputs(
     id,
     job,
@@ -176,6 +176,7 @@ export async function planLetter(
     region,
     ...config,
     sections,
+    version,
     contextHash,
     runId: readJson(runPath({ id, region, document: 'letter' }, paths), null),
   })

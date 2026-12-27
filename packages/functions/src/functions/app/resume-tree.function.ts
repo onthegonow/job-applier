@@ -1,5 +1,6 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
+  exportLetterPdf as exportLetter,
   exportResumePdfs as exportPdfs,
   forkResume as fork,
   importResumes as load,
@@ -10,6 +11,8 @@ import {
   updateResume as update,
 } from '../../job-applier/resume-tree.js'
 import {
+  ExportLetterPdfInput,
+  ExportLetterPdfOutput,
   ExportResumePdfsInput,
   ExportResumePdfsOutput,
   ForkResumeInput,
@@ -98,6 +101,16 @@ export const exportResumePdfs = pikkuSessionlessFunc({
   input: ExportResumePdfsInput,
   output: ExportResumePdfsOutput,
   func: async ({ kysely, content }, { resume }) => exportPdfs({ kysely, content }, resume),
+})
+
+export const exportLetterPdf = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Put the PDF of a job’s saved cover letter into the same folder as its résumé PDF, made from the text the app has now. It needs a fork for that job and a written letter. `note` says why it was skipped or is not ready to send. Tell the person about that.',
+  auth: false,
+  input: ExportLetterPdfInput,
+  output: ExportLetterPdfOutput,
+  func: async ({ kysely }, { jobId }) => exportLetter(kysely, jobId),
 })
 
 export const updateResume = pikkuSessionlessFunc({

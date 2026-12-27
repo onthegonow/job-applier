@@ -5,7 +5,7 @@ import { ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
 import { readJobSearch } from './onboarding.js'
 import { readTriage } from './job-scores.js'
-import { jobIdFor, readScoringProfile } from './scout.js'
+import { addedByPerson, jobIdFor, readScoringProfile } from './scout.js'
 import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
 import { confirmRun, enqueue, stopRun } from './codex-queue.js'
@@ -64,7 +64,13 @@ export function coverStatus(
   return fields.some(isCoverLetterField) ? 'allowed' : fields.length ? 'unavailable' : 'unknown'
 }
 export async function permitsLetter(store: GoogleSheetsGateway, id: string) {
-  return coverStatus(await listSubmissionQuestionTable(store, id)) === 'allowed'
+  const fields = await listSubmissionQuestionTable(store, id)
+  return coverFor(fields, loadCatalog()[id]) === 'allowed'
+}
+/** Until a form is read, the person's own request for a letter counts. Then the form decides. */
+function coverFor(fields: Parameters<typeof coverStatus>[0], job?: JobRecord) {
+  const cover = coverStatus(fields)
+  return cover === 'unknown' && job?.coverLetter ? 'allowed' : cover
 }
 export function completion(completed: RecordState['completed'], cover: Row['cover']) {
   const required = ['resume', 'form', 'outreach']
@@ -92,7 +98,7 @@ function localCells(id: string, job: ArchiveJob) {
     r?.direct,
     r?.fit,
     r?.tags?.join(', '),
-    r?.location ?? r?.market,
+    r?.location ?? r?.market ?? job.location,
     r?.mode,
     'LinkedIn',
     r?.reason,
@@ -139,8 +145,9 @@ export async function importJobs(db: DBConnection, paths = jobApplierPaths()) {
         if (local[i] !== '') cells[i] = local[i]
       }
     }
-    const url = validLink(job?.url) || 'https://www.linkedin.com/jobs/view/' + id + '/'
-    const domain = new URL(url).hostname.replace(/^www\./, '')
+    const url =
+      validLink(job?.url) || (job?.told ? '' : 'https://www.linkedin.com/jobs/view/' + id + '/')
+    const domain = url ? new URL(url).hostname.replace(/^www\./, '') : addedByPerson
     const source =
       job?.source?.trim() || (/(^|\.)linkedin\.com$/i.test(domain) ? 'LinkedIn' : domain)
     cells[9] = source
@@ -221,6 +228,7 @@ export async function readTracker(
       )
     }
   }
+  const catalog = loadCatalog(paths)
   const search = await readJobSearch(db)
   // An estimate needs the role types. Without them a posting waits for its review.
   const profile = search && readScoringProfile(paths, search)
@@ -289,7 +297,7 @@ export async function readTracker(
         state.lastAction = ''
       receipt.fields = confirmed
     }
-    const cover = coverStatus(fields)
+    const cover = coverFor(fields, catalog[id])
     const target = readJson<{ application?: string }>(
       join(applicationFolder(id, paths), 'target.json'),
       {},
