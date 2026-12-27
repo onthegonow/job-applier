@@ -300,7 +300,10 @@ void test('a run that has the browser keeps its seat until it ends, except while
   const { db, queue } = await setup(t)
   const run = { workflow: 'synthetic', status: 'running', input: '{}' }
   for (const workflowRunId of ['form', 'outreach', 'other'])
-    await db.insertInto('workflowRuns').values({ ...run, workflowRunId }).execute()
+    await db
+      .insertInto('workflowRuns')
+      .values({ ...run, workflowRunId })
+      .execute()
   const end = (workflowRunId: string) =>
     db
       .updateTable('workflowRuns')
