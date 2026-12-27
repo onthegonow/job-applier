@@ -48,6 +48,16 @@ import { WorkRow, type WorkState } from './WorkRow'
 // The tray's one feed: what waits for the person, what is working and what finished.
 const readActions = () => desktop.post('/editor/actions', {})
 type Feed = Awaited<ReturnType<typeof readActions>>
+/** Every reader shares one request. It comes round faster while work is under way. */
+export const useActions = () =>
+  useQuery({
+    queryKey: ['actions'],
+    queryFn: readActions,
+    refetchInterval: ({ state }) =>
+      state.data?.working.some((work) => work.state === 'running' || work.state === 'queued')
+        ? 3000
+        : 10000,
+  })
 type Action = Feed['items'][number]
 type Work = Feed['working'][number]
 type Entry = {
@@ -91,7 +101,7 @@ const pageNames = {
 const time = (when: number) =>
   new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-function stateText({ state, until }: Pick<Work, 'state' | 'until'>) {
+export function stateText({ state, until }: Pick<Work, 'state' | 'until'>) {
   if (state === 'unknown') return m.activity__unknown()
   if (state === 'blocked') return m.activity__attention()
   if (state === 'queued') return m.run__queued()
@@ -99,7 +109,7 @@ function stateText({ state, until }: Pick<Work, 'state' | 'until'>) {
   return until === null ? m.activity__waiting() : m.activity__until({ when: time(until) })
 }
 
-function workLabel({ kind, document }: Pick<Work, 'kind' | 'document'>) {
+export function workLabel({ kind, document }: Pick<Work, 'kind' | 'document'>) {
   if (kind === 'review' || kind === 'generation' || kind === 'outreach')
     return m[`activity__${kind}`]({
       document: document === 'letter' ? m.nav__letters() : m.nav__home(),
@@ -296,15 +306,7 @@ function Section({
 export function ActivityTray({ data, current }: { data?: TrackerData; current?: Job }) {
   const refusal = useAutomationRefusal()
   const session = 'activity-tray'
-  // One read for everything the tray shows. It comes round faster while work is under way.
-  const actions = useQuery({
-    queryKey: ['actions'],
-    queryFn: readActions,
-    refetchInterval: ({ state }) =>
-      state.data?.working.some((work) => work.state === 'running' || work.state === 'queued')
-        ? 3000
-        : 10000,
-  })
+  const actions = useActions()
   const { refetch } = actions
   const update = useMutation({
     mutationFn: (params: { check?: boolean; ack?: number }) =>

@@ -70,15 +70,15 @@ async function app(t: TestContext) {
     },
     check,
     /** A review requested the way the app does it. */
-    async askReview() {
+    async askReview(document: 'eu' | 'us' = 'eu') {
       const { review } = await host.post('/editor/assessment/request', {
         jobId: '42',
-        document: 'eu',
+        document,
         version: 'a'.repeat(64),
         text: 'Led teams.',
         criteria: [{ text: 'Lead', quote: 'Lead', group: 'core' }],
       })
-      return { jobId: '42', document: 'eu' as const, requestId: review.revision as string }
+      return { jobId: '42', document, requestId: review.revision as string }
     },
     /** Lets the one-minute schedule carry the request to its end, and nothing beyond it. */
     async ends(ticket: Pick<Run, 'jobId' | 'requestId'>) {
@@ -281,7 +281,7 @@ void test('a killed review is asked once more, and after a second kill it is blo
   }
 })
 
-void test('a second request for a job waits, and a cancel frees the job', async (t) => {
+void test('a second browser request for a job waits, and a cancel frees the job', async (t) => {
   // A running turn looks for its cancellation every 1.5 seconds.
   const repeat = globalThis.setInterval
   const often = (run: () => void, ms?: number) => repeat(run, ms === 1500 ? 20 : ms)
@@ -292,8 +292,17 @@ void test('a second request for a job waits, and a cancel frees the job', async 
   await host.start()
   await host.check()
   await until('the turn', () => host.turns().length)
-  host.assistant({ answer: reviewed })
-  const second = await host.askReview()
+  host.assistant({
+    answer: { lead: 'Synthetic', profile: 'https://www.linkedin.com/in/synthetic/', message: 'Hi' },
+  })
+  const before = await host.job()
+  await host.post('/editor/tracker/change', {
+    jobId: '42',
+    version: before.version,
+    request: 'lead',
+  })
+  const { token } = (await host.job()).requests.find((r) => r.kind === 'lead')!
+  const second = { jobId: '42', requestId: token }
   await until('the wait', async () =>
     (await host.steps()).some((step) => step.startsWith('Wait for this job #3')),
   )
@@ -309,6 +318,23 @@ void test('a second request for a job waits, and a cancel frees the job', async 
   assert.equal((await host.ends(second)).state, 'done')
   assert.equal((await lookup(host.db, first))!.state, 'cancelled')
   assert.equal(host.turns().length, 2)
+})
+
+void test('reviews of two documents run beside a job’s browser work, and one document’s in turn', async (t) => {
+  const host = await app(t)
+  // Nothing here ever ends, so each turn that begins does so beside the others.
+  host.assistant({ hang: true })
+  await host.capture()
+  await host.start()
+  await host.check()
+  await until('the browser turn', () => host.turns().length === 1)
+  const eu = await host.askReview()
+  await host.askReview('us')
+  await until('three turns at once', () => host.turns().length === 3)
+  assert.equal(await host.running(), 3)
+  const next = { ...eu, kind: 'review' as const, requestId: 'next' }
+  await enqueue(host.db, next)
+  assert.deepEqual(await claim(host.db, host.runs, next, 'another-run'), { turn: 'wait' })
 })
 
 void test('requests made in the app start at once', async (t) => {

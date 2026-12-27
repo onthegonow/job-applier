@@ -1,9 +1,11 @@
 import { problem } from '@/lib/preview'
 import { Disclosure } from '@/components/Disclosure'
+import { stateText, useActions, workLabel } from '@/components/ActivityTray'
 import { CompanyLink } from '@/components/CompanySheet'
+import { WorkRow } from '@/components/WorkRow'
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useSearch } from '@tanstack/react-router'
+import { Link, useSearch } from '@tanstack/react-router'
 import { Archive, ArrowUpRight, FileCheck2, RefreshCw } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@project/blocks/ui/card'
@@ -14,7 +16,9 @@ import { asI18n, m } from '@/i18n/messages'
 import { apiUrl } from '@/lib/api'
 import { desktop } from '@/lib/desktop'
 import { onlyPaper, useOnboarding } from '@/lib/onboarding'
+import { percentDone } from '@/lib/activity'
 import { focused, useLanding } from '@/lib/landing'
+import { useTracker } from '@/lib/tracker'
 
 const rememberedRun = 'job-applier:workflow-run'
 const runIdPattern = /^[A-Za-z0-9_-]{1,128}$/
@@ -107,6 +111,7 @@ export function Workflows() {
   return (
     <div className="mx-auto max-w-6xl space-y-4 pb-20 md:pb-6">
       <h1 className="pt-4 text-xl font-semibold">{m.nav__runs()}</h1>
+      <WorkingCard />
       <div className="grid items-start gap-4 md:grid-cols-2">
         <DiscoveryCard onStart={selectRun} />
         <ApplicationCard onStart={selectRun} />
@@ -144,6 +149,59 @@ export function Workflows() {
         </CardContent>
       </Card>
     </div>
+  )
+}
+
+/** Everything under way now, one row for each piece of work, so work side by side is seen as such. */
+function WorkingCard() {
+  const { data, isError } = useActions()
+  const jobs = useTracker().data?.jobs ?? []
+  const order = ['running', 'waiting', 'queued', 'unknown', 'blocked']
+  const working = [...(data?.working ?? [])].sort(
+    (a, b) => order.indexOf(a.state) - order.indexOf(b.state),
+  )
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{m.action__working({ count: working.length })}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {(isError || !!data?.unknown.some((part) => part !== 'pause')) && (
+          <p role="status" className="text-sm">
+            {m.activity__unread()}
+          </p>
+        )}
+        <ul className="divide-y text-sm">
+          {working.map((work) => {
+            const job = jobs.find(({ id }) => id === work.jobId)
+            return (
+              <WorkRow
+                key={work.key}
+                state={work.state}
+                label={workLabel(work)}
+                note={work.step ?? stateText(work)}
+                percent={percentDone(work)}
+                where={
+                  job && (
+                    <>
+                      <CompanyLink jobId={job.id} />
+                      <Button size="inline" variant="link" asChild>
+                        <Link to={work.route} search={{ jobId: job.id }}>
+                          {asI18n(job.title)}
+                        </Link>
+                      </Button>
+                    </>
+                  )
+                }
+              />
+            )
+          })}
+        </ul>
+        {data && !isError && !working.length && (
+          <p className="text-sm text-muted-foreground">{m.activity__idle()}</p>
+        )}
+      </CardContent>
+    </Card>
   )
 }
 

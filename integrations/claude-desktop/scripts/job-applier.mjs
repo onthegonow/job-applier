@@ -11,7 +11,7 @@ const local = join(
 )
 export const localFile = (...parts) => join(local, ...parts)
 /** Sent with every call, so the app can say when this plugin needs an update. */
-const plugin = { version: '0.6.1' }
+const plugin = { version: '0.6.2' }
 
 /** Where the guard says which of the plugin's agents is about to claim a task. */
 export const guardFile = (taskId) =>

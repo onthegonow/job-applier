@@ -420,6 +420,7 @@
   "activity__mailCheck": "Email check",
   "activity__usageLimit": "Assistant usage limit",
   "activity__waiting": "Waiting",
+  "activity__idle": "Nothing is running.",
   "activity__until": "Waiting until {when}",
   "activity__unknown": "Status unknown",
   "activity__unknownHint": "Couldn’t read this just now. It may still be running.",

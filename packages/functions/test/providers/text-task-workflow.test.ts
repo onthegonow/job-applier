@@ -231,3 +231,60 @@ void test('a run survives a killed app while it waits, and offers its task once'
     [['answered', 1, null, null]],
   )
 })
+
+// Answers no turn until three have been asked, so work done one after another would never end.
+const threeTogether = String.raw`
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { createInterface } from 'node:readline'
+if (process.argv[2] !== 'app-server') process.exit(0)
+mkdirSync('turns', { recursive: true })
+const emit = (message) => console.log(JSON.stringify(message))
+const thread = { id: '00000000-0000-4000-8000-0000000000aa' }
+createInterface({ input: process.stdin }).on('close', () => process.exit(0)).on('line', (line) => {
+  const { id, method } = JSON.parse(line)
+  if (id === undefined) return
+  if (method === 'account/read') return emit({ id, result: { account: { type: 'chatgpt' } } })
+  emit({ id, result: { thread, turn: { id: 'turn' }, isolatedDynamicTools: true, data: [] } })
+  if (method !== 'turn/start') return
+  writeFileSync('turns/' + process.pid, '')
+  const wait = setInterval(() => {
+    if (readdirSync('turns').length < 3) return
+    clearInterval(wait)
+    const item = { type: 'agentMessage', text: '{"sum":42}' }
+    emit({ method: 'item/completed', params: { threadId: thread.id, turnId: 'turn', item } })
+    emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: 'turn', status: 'completed' } } })
+  }, 5)
+})
+`
+
+void test('text tasks of several runs are done side by side, whichever assistant has them', async (t) => {
+  const app = await localApp(t, {
+    env: { JOB_APPLIER_CLAUDE_APP: tmpdir() },
+    assistant: threeTogether,
+  })
+  await app.start()
+  claudeHasPlugin()
+  const begin = (provider: string) =>
+    Promise.all([1, 2, 3].map(() => app.rpc().startWorkflow('checkText', { provider })))
+  const completed = (runs: { runId: string }[]) =>
+    until('three finished runs', async () => {
+      const found = await Promise.all(runs.map(({ runId }) => app.runs.getRun(runId)))
+      assert.ok(!found.some((run) => run?.status === 'failed'), app.output())
+      return found.every((run) => run?.status === 'completed')
+    })
+  await completed(await begin('codex'))
+
+  // A desktop assistant sees all three at once, and its workers may finish in any order.
+  const queue = taskQueue(app.db)
+  const runs = await begin('claude')
+  await until('three waiting tasks', async () => (await queue.waiting()).length === 3)
+  const claims = await Promise.all(
+    (await queue.waiting()).map(async ({ taskId }) => ({
+      taskId,
+      claim: await queue.claim(taskId, 'one session'),
+    })),
+  )
+  for (const { taskId, claim } of claims.reverse())
+    assert.equal((await queue.submit(taskId, claim!.claimToken, '{"sum":42}')).result, 'accepted')
+  await completed(runs)
+})

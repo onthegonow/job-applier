@@ -168,8 +168,16 @@ export const changesOutside = (capability: z.infer<typeof Capability>): boolean 
   capability === 'connector.calendar.write' ||
   capability === 'connector.sheets.write'
 
-/** How many browser tasks may be out at once, over every job and flow. */
-export const browserSeats = 1
+/**
+ * How many browser tasks may be out at once, over every job and flow. This is the only setting for
+ * it: the plugin starts as many browser workers as there are tasks listed.
+ */
+const browserSeatCount = 1
+let seatsForTests: number | null = null
+export const browserSeats = () => seatsForTests ?? browserSeatCount
+export function setBrowserSeatsForTests(seats: number | null): void {
+  seatsForTests = seats
+}
 export const browserWork: readonly z.infer<typeof Capability>[] = ['browser.read', 'browser.act']
 /** Browser work a person waits on: a form to fill or an approved message. It goes before reading. */
 export const awaitedWork: z.infer<typeof Capability> = 'browser.act'

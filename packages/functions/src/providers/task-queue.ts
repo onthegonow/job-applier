@@ -246,8 +246,8 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .execute(),
       db.selectNoFrom((e) => e(claimedBrowser, '+', seated).as('n')).executeTakeFirstOrThrow(),
     ])
-    // Only as many browser tasks as there are free seats, so a second one is never started.
-    let free = browserSeats - (taken.n ?? 0)
+    // Only as many browser tasks as there are free seats, so no more are ever started.
+    let free = browserSeats() - (taken.n ?? 0)
     return rows.filter(({ kind }) => !browserWork.some((work) => work === kind) || free-- > 0)
   }
 
@@ -320,7 +320,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .where((e) =>
           e.or([
             e('kind', 'not in', browserWork),
-            e(e(e(claimedBrowser, '+', seated), '+', ahead(e)), '<', browserSeats),
+            e(e(e(claimedBrowser, '+', seated), '+', ahead(e)), '<', browserSeats()),
           ]),
         )
         .returning(['prompt', 'answerSchema', 'deadlineMs'])
@@ -480,7 +480,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .expression(
           db
             .selectNoFrom((e) => [e.val(runId).as('runId'), e.val(now()).as('takenMs')])
-            .where((e) => e(e(claimedBrowser, '+', seated), '<', browserSeats)),
+            .where((e) => e(e(claimedBrowser, '+', seated), '<', browserSeats())),
         )
         .onConflict((c) => c.column('runId').doNothing())
         .execute()

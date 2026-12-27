@@ -203,12 +203,15 @@ export async function claim(db: Store, runs: Runs, ticket: Ticket, runId: string
         return { turn: 'over' as const }
       }
     }
+    // A review only reads frozen text, so it waits for nothing but a review of the same document.
     const busy = await tx
       .selectFrom(table)
       .select('requestId')
       .where('jobId', '=', row.jobId)
       .where('requestId', '!=', requestId)
       .where('state', '=', 'running')
+      .where('kind', row.kind === 'review' ? '=' : '!=', 'review')
+      .$if(row.kind === 'review', (q) => q.where('document', 'is', row.document))
       .executeTakeFirst()
     if (busy) return { turn: 'wait' as const }
     // All but a review use the browser, which every job and LinkedIn share.

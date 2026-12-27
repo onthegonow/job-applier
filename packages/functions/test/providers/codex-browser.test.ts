@@ -204,6 +204,28 @@ void test('a browser turn, new or resumed, runs without the app’s tools or it 
   assert.ok(!sent().some(({ method }) => method === 'turn/start'))
 })
 
+void test('two browser turns run at once, each in a program of its own with its own calls', async (t) => {
+  const { provider } = await setup(t)
+  browserStandIn(t, [call('synthetic_check', {})])
+  let arrive = () => {}
+  const both = new Promise<void>((done) => (arrive = done))
+  const seen: string[] = []
+  // The first call is answered only once the second turn has asked too.
+  const turn = (name: string) =>
+    request({
+      steps: steps(async () => {
+        if (seen.push(name) === 2) arrive()
+        await both
+        return {}
+      }),
+    })
+  const tasks = [turn('one'), turn('two')]
+  await Promise.all(tasks.map((task) => provider.start(task)))
+  assert.deepEqual(seen.sort(), ['one', 'two'])
+  for (const { taskId } of tasks)
+    assert.deepEqual(await provider.check(taskId), { state: 'ready' })
+})
+
 void test('a worker’s own reason, and one that a step gives, are answers', async (t) => {
   const { provider } = await setup(t)
   const task = request()

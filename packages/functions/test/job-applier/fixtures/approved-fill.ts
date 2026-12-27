@@ -17,9 +17,9 @@ export async function approvedFill(
   db: Kysely<DB>,
   store: ReturnType<typeof localSheetStore>,
   paths: ReturnType<typeof jobApplierPaths>,
+  { jobId = '42', url = page, answer = '7' } = {},
 ) {
-  const jobId = '42'
-  const capture = { url: page, fields: [{ label: 'Years', kind: 'number', required: false }] }
+  const capture = { url, fields: [{ label: 'Years', kind: 'number', required: false }] }
   const { formId } = await captureSubmissionForm(
     store,
     CaptureInput.parse({ jobId, capture }),
@@ -27,7 +27,7 @@ export async function approvedFill(
   )
   const { fields } = await getSubmissionForm(store, jobId, formId, paths)
   const meta = { jobId, formId, questionId: fields[0].questionId, scope: 'job' as const }
-  const draft = await reviseSubmissionAnswer(store, { ...meta, action: 'save', answer: '7' }, paths)
+  const draft = await reviseSubmissionAnswer(store, { ...meta, action: 'save', answer }, paths)
   const approved = await reviseSubmissionAnswer(
     store,
     { ...meta, action: 'approve', expectedAnswerId: draft.answerId },
