@@ -10,6 +10,7 @@ import {
   updatePage,
   workflowOutcome,
 } from '../src/lib/activity'
+import { focused } from '../src/lib/landing'
 
 const ready = {
   requests: [],
@@ -88,6 +89,10 @@ test('items are grouped by opportunity in list order and link to the item itself
     to: '/app/outreach',
     search: { jobId: '2', focus: 'lead:in/x' },
   })
+  // The page reads its own kind of item back out of the link, and nothing else.
+  const { focus } = itemLink(list[0]).search
+  expect(['lead', 'field'].map((kind) => focused(focus, kind))).toEqual(['in/x', undefined])
+  expect([focused('lead:', 'lead'), focused(undefined, 'lead')]).toEqual([undefined, undefined])
   expect(itemLink({ route: '/app', jobId: null, focus: 'mail:m1', tab: 'emails' })).toEqual({
     to: '/app',
     search: { focus: 'mail:m1', tab: 'emails' },
