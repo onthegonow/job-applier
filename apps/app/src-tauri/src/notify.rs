@@ -77,7 +77,7 @@ fn reason(item: &Item, work_waits: bool) -> Option<Reason> {
         "answers" | "nextPage" => Some(Reason::Form),
         "browserBlocked" if item.route == "/app/forms" => Some(Reason::Form),
         "assistantInstall" | "assistantChoose" | "assistantCheck" | "assistantFix"
-        | "assistantThread" | "browserTools"
+        | "assistantThread" | "browserTools" | "browserSignIn"
             if work_waits =>
         {
             Some(Reason::Assistant)
@@ -331,6 +331,7 @@ mod tests {
             "assistantFix",
             "assistantThread",
             "browserTools",
+            "browserSignIn",
         ] {
             assert_eq!(why(kind, false), None, "{kind}");
             assert_eq!(why(kind, true), Some(Reason::Assistant), "{kind}");

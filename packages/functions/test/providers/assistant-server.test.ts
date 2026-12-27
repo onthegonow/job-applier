@@ -19,6 +19,7 @@ import type { DB } from '#job-db/schema.gen.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { assistantAccess } from '../../src/providers/task-access.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
+import { BackgroundBrowser } from '../../src/services/background-browser.js'
 import { freshDatabase } from '../lib/fixtures/synthetic.js'
 
 const integration = (path: string) =>
@@ -84,6 +85,7 @@ export async function assistantServer() {
     kysely: db,
     content,
     catalogSheets: localSheetStore(db),
+    backgroundBrowser: new BackgroundBrowser(db),
     logger,
     variables,
   } as unknown as Parameters<typeof setSingletonServices>[0])

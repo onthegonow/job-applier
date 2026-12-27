@@ -11,7 +11,7 @@ const local = join(
 )
 export const localFile = (...parts) => join(local, ...parts)
 /** Sent with every call, so the app can say when this plugin needs an update. */
-const plugin = { version: '0.6.4' }
+const plugin = { version: '0.6.5' }
 
 /** The status of the refusal that says how to update this plugin. */
 const UPDATE_PLUGIN = 426

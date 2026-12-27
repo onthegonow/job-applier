@@ -32,6 +32,26 @@ export function programOf(app: AssistantApp): string | null {
   return app.paths.map((path) => path.replace(/^~/, home)).find((path) => exists(path)) ?? null
 }
 
+// Checked on a Mac: each works in a minimized window and keeps a folder of its own.
+const browsers = [
+  {
+    name: 'Google Chrome',
+    path: 'Google Chrome.app/Contents/MacOS/Google Chrome',
+  },
+  { name: 'Brave', path: 'Brave Browser.app/Contents/MacOS/Brave Browser' },
+]
+
+/** The installed browser that Job Applier can run a copy of for itself, or null. */
+export function installedBrowser() {
+  const { env, home, exists } = thisMac()
+  const named = env.JOB_APPLIER_BROWSER_BIN
+  if (named) return exists(named) ? { name: 'Browser', path: named } : null
+  for (const { name, path } of browsers)
+    for (const folder of ['/Applications', home + '/Applications'])
+      if (exists(`${folder}/${path}`)) return { name, path: `${folder}/${path}` }
+  return null
+}
+
 /** What settings of this Mac's assistants depend on, as a test may have replaced it. */
 export const thisMac = () => replacement ?? machine()
 

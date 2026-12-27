@@ -56,9 +56,12 @@ export const focusApplication = pikkuSessionlessFunc({
   auth: false,
   input: FocusApplicationInput,
   output: FocusApplicationResult,
-  func: async ({ kysely, catalogSheets }, { jobId }) => {
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, { jobId }) => {
     const job = (await readTracker(kysely, catalogSheets)).jobs.find((j) => j.id === jobId)
-    return { focused: !!job && !job.applied && (await focusApplicationTab(job.application)) }
+    if (!job || job.applied) return { focused: false }
+    // A form that Job Applier's own browser holds is shown there, whichever browser is in use now.
+    const own = await backgroundBrowser.showForm(job.application).catch(() => false)
+    return { focused: own || (await focusApplicationTab(job.application)) }
   },
 })
 export const changeJobTracker = pikkuSessionlessFunc({

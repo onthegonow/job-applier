@@ -6,6 +6,7 @@ import type { SetupView } from '../functions/providers/provider.schemas.js'
 import { repliesForPerson } from '../interviews/interview-reply.js'
 import { interviewReplyApproval } from '../interviews/interview-reply.schemas.js'
 import { jobsWithReading } from '../interviews/prep.js'
+import { browserChoice } from '../services/background-browser.js'
 import { readSetup } from '../providers/setup.js'
 import type { ActionItem, ActionList, FeedPart, WorkItem } from './action-items.schemas.js'
 import { requestStatus, stoppedRequests, trackerActivity } from './activity.js'
@@ -56,13 +57,20 @@ export type Sources = {
   drafts: { jobId: string; document: 'resume' | 'letter'; revision: string }[]
   gates: { runId: string; step: string; jobId: string | null }[]
   /** Prepared interview replies: one that waits for a yes or no, or a send nobody could confirm. */
-  replies: { id: string; jobId: string; runId: string | null; state: 'review' | 'uncertain' }[]
+  replies: {
+    id: string
+    jobId: string
+    runId: string | null
+    state: 'review' | 'uncertain'
+  }[]
   /** The main résumé's reading, while it waits for the person. */
   resume: { runId: string; revision: number } | null
   /** The opportunities that have an earlier round's questions and requirements saved. */
   readings: string[]
   setup: Pick<z.infer<typeof SetupView>, 'next' | 'about' | 'assistants'> | null
   inbox: { mailbox: string; failed: boolean } | null
+  /** Job Applier's own browser is in use and LinkedIn signed it out. */
+  signedOut?: boolean
 }
 
 /** What the Working section is computed from. A request whose status is null could not be read. */
@@ -325,6 +333,14 @@ export function listItems(s: Sources): Draft[] {
   // Its retry is the tray's own Check email button, so it names no place to land.
   if (s.inbox?.failed) out.push(item('mailCheck', null, s.inbox.mailbox, ''))
 
+  if (s.signedOut)
+    out.push(
+      item('browserSignIn', null, 'linkedin', '', {
+        urgency: 'high',
+        focus: 'assistant',
+      }),
+    )
+
   if (s.setup) {
     const { next, about } = s.setup
     const assistant = s.setup.assistants.find(({ id }) => id === about)
@@ -574,6 +590,7 @@ async function sources(services: Services): Promise<Sources> {
   const tracker = await readTracker(db, catalogSheets, paths)
   const jobs = await letterPdfStates(tracker.jobs, runs, logger)
   const { mailbox } = settings()
+  const browser = await browserChoice(db)
   const stopped = await stoppedRequests(db)
   const reading = await mainResumeReading({
     kysely: db,
@@ -637,6 +654,7 @@ async function sources(services: Services): Promise<Sources> {
     readings: await jobsWithReading(db),
     setup: await readSetup(services),
     inbox: mailbox ? { mailbox, failed: !!inbox?.lastError } : null,
+    signedOut: browser.use === 'background' && browser.linkedin === 'signed_out',
   }
 }
 

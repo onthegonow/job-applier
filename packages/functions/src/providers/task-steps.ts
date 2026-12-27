@@ -3,9 +3,16 @@ import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import type { GoogleSheetsGateway } from '../job-applier/google-sheets.js'
 import { formSteps } from '../job-applier/form-steps.js'
+import type { BackgroundBrowser } from '../services/background-browser.js'
+import { browserSteps } from '../job-applier/browser-steps.js'
 import { outreachSteps } from '../job-applier/outreach-steps.js'
 
-export type StepServices = { kysely: Kysely<DB>; catalogSheets: GoogleSheetsGateway }
+export type StepServices = {
+  kysely: Kysely<DB>
+  catalogSheets: GoogleSheetsGateway
+  /** Without it, browser work goes to the person's own browser. */
+  backgroundBrowser?: BackgroundBrowser
+}
 
 export type StepCall = { name: string; input: unknown }
 
@@ -15,15 +22,27 @@ export type StepCall = { name: string; input: unknown }
  * call after a restart gets the right answer. A refusal is an answer, such as `{ stop: true }`.
  */
 export type StepHandler = {
-  tools: readonly { name: string; description: string; inputSchema: Record<string, unknown> }[]
+  tools: readonly {
+    name: string
+    description: string
+    inputSchema: Record<string, unknown>
+  }[]
   answer(services: StepServices, context: unknown, call: StepCall): Promise<unknown>
 }
 
 // Read on use: a handler's own imports can lead back here before it is ready.
 const handlers = () =>
-  ({ outreach: outreachSteps, form: formSteps }) satisfies Record<string, StepHandler>
+  ({
+    outreach: outreachSteps,
+    form: formSteps,
+    browser: browserSteps,
+  }) satisfies Record<string, StepHandler>
 export type StepHandlerName = keyof ReturnType<typeof handlers>
-export const StepHandlerName = z.enum(['outreach', 'form']) satisfies z.ZodType<StepHandlerName>
+export const StepHandlerName = z.enum([
+  'outreach',
+  'form',
+  'browser',
+]) satisfies z.ZodType<StepHandlerName>
 
 export const stepTools = (handler: StepHandlerName) => handlers()[handler].tools
 

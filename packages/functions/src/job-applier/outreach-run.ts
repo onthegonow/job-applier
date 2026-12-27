@@ -7,7 +7,8 @@ import { hasEnded } from '../lib/start-once.js'
 import { Blocked, type TaskRequest } from '../providers/contract.js'
 import { collectTask, ProviderError, startTask, type StartedTask } from '../providers/registry.js'
 import { taskQueue } from '../providers/task-queue.js'
-import { bindSteps } from '../providers/task-steps.js'
+import { inChosenBrowser } from './browser-steps.js'
+import { bindSteps, type StepServices } from '../providers/task-steps.js'
 import { readDraft } from './letters.js'
 import { SearchAnswer, searchPrompt, type SearchResult } from './outreach-search.js'
 import { companyDigest, SendContext } from './outreach-steps.js'
@@ -212,7 +213,8 @@ async function withReason<T>(work: Promise<T>) {
     throw new Error(error.code === 'invalid_output' ? 'response' : error.code, { cause: error })
   }
 }
-const start = <T>(s: Services, request: TaskRequest<T>) => withReason(startTask(s.kysely, request))
+const start = <T>(s: StepServices, request: TaskRequest<T>) =>
+  withReason(inChosenBrowser(s, request).then((chosen) => startTask(s.kysely, chosen)))
 /** A worker that had to stop ends the run, as any other failed task does. */
 async function collect<T extends object>(
   db: Store,
@@ -227,7 +229,11 @@ async function collect<T extends object>(
 // What was sent is read from the lead, which the worker's calls keep up to date.
 const SendAnswer = z.union([Blocked, z.object({})])
 /** Ask for one approved message to be sent. The workflow waits, and `saveSend` settles it. */
-export async function startSend(s: Services, input: z.infer<typeof OutreachSend>, step: TaskStep) {
+export async function startSend(
+  s: StepServices,
+  input: z.infer<typeof OutreachSend>,
+  step: TaskStep,
+) {
   const { kysely: db } = s
   const { runId, jobId, id, revision, waits } = input
   if (!waits) await handBack(db, runId)
@@ -359,7 +365,7 @@ async function endSearch(
 }
 /** Ask for new people or replies on one application. Nothing is sent. */
 export async function startSearch(
-  s: Services,
+  s: StepServices,
   input: z.infer<typeof OutreachSearch>,
   step: TaskStep,
 ) {

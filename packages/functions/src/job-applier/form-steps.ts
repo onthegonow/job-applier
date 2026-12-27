@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { StepHandler, StepServices } from '../providers/task-steps.js'
-import { changeProgress, isActive, type OwnedTurn } from './codex-queue.js'
-import { FieldIssue, FieldReport, TurnTicket } from './codex.schemas.js'
+import { changeProgress, isActive, lookup, type OwnedTurn } from './codex-queue.js'
+import { FieldIssue, FieldReport, FillProgress, TurnTicket } from './codex.schemas.js'
 import { planFields } from './fill-fields.js'
 import { pendingField, recordField, startProgress, type Progress } from './fill-progress.js'
 import { formUrl, getSubmissionForm } from './forms.js'
@@ -10,6 +10,10 @@ import { JobState } from './tracker.schemas.js'
 import { browserWork } from './tracker.js'
 
 const Start = z.object({ url: z.string().url() })
+const Assignment = z.object({
+  file: z.string().optional(),
+  answer: z.unknown(),
+})
 /** Tells the worker to stop. It gives the reason back as its own answer. */
 const refuse = (blocked: 'review' | 'tab') => ({ stop: true, blocked })
 
@@ -60,6 +64,22 @@ async function nextAssignment(services: StepServices, turn: OwnedTurn, input?: {
     label: observedLabel ?? label,
     action,
   }
+}
+
+/** The form's address, and what goes in the field that is open now. */
+export async function openField(services: StepServices, context: unknown) {
+  const turn = TurnTicket.parse(context)
+  const { work, page, job } = await fillWork(services, turn)
+  const row = await lookup(services.kysely, turn)
+  const progress = FillProgress.safeParse(JSON.parse(row?.progressJson ?? 'null')).data
+  const number = progress && pendingField(progress)?.number
+  const plan = number ? planFields(page, work, job, jobApplierPaths()).get(number) : undefined
+  if (!number || !plan) return { url: page.formUrl, field: null }
+  // One file for each field of this request, however often the page is asked.
+  const key = `file:${turn.requestId}:${number}`
+  const { file, answer } = Assignment.parse(await plan())
+  const written = ['text', 'textarea', 'email', 'tel', 'url'].includes(page.fields[number - 1].kind)
+  return { url: page.formUrl, field: { key, file, answer, written } }
 }
 
 /**

@@ -26,6 +26,7 @@ import {
   pinnedProvider,
   startTask,
 } from '../providers/registry.js'
+import { inChosenBrowser } from './browser-steps.js'
 import { bindSteps, type StepServices } from '../providers/task-steps.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { ActionError } from './codex-client.js'
@@ -355,10 +356,10 @@ export function startTurn(
     }
     const text = { capability: 'text' as const, deadlineMs: 5 * 60_000 }
     const schema = await kinds[kind].schema(open)
-    await untilCancelled(active, (signal) =>
+    await untilCancelled(active, async (signal) =>
       startTask(
         db,
-        {
+        await inChosenBrowser(services, {
           ...(kind === 'review' ? text : browser),
           taskId: requestId,
           runId,
@@ -367,7 +368,7 @@ export function startTurn(
           effort: 'medium',
           tools: [],
           signal,
-        },
+        }),
         turn.provider,
       ),
     )

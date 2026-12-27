@@ -118,8 +118,8 @@ export const sendOutreachMessage = pikkuSessionlessFunc({
   description: 'Ask for one approved message or invitation to be sent. This is never repeated.',
   input: OutreachSend,
   output: OutreachSending,
-  func: async ({ kysely, catalogSheets }, data, { workflowStep }) =>
-    startSend({ kysely, catalogSheets }, data, stepOf(workflowStep)),
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, data, { workflowStep }) =>
+    startSend({ kysely, catalogSheets, backgroundBrowser }, data, stepOf(workflowStep)),
 })
 export const saveOutreachSend = pikkuSessionlessFunc({
   description: 'Settle one message: sent if that was confirmed, otherwise uncertain or blocked.',
@@ -136,8 +136,8 @@ export const searchOutreachLeads = pikkuSessionlessFunc({
   description: 'Read LinkedIn for people or replies on one application, without sending.',
   input: OutreachSearch,
   output: OutreachSearching,
-  func: async ({ kysely, catalogSheets }, data, { workflowStep }) =>
-    startSearch({ kysely, catalogSheets }, data, stepOf(workflowStep)),
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, data, { workflowStep }) =>
+    startSearch({ kysely, catalogSheets, backgroundBrowser }, data, stepOf(workflowStep)),
 })
 export const saveOutreachSearch = pikkuSessionlessFunc({
   description: 'Keep the people and replies that a search found.',

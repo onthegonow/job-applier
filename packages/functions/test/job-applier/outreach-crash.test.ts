@@ -14,6 +14,7 @@ import { setProviderForTests } from '../../src/providers/registry.js'
 import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { answerStep, type StepCall } from '../../src/providers/task-steps.js'
+import { standInBrowser } from './fixtures/stand-in-browser.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 
 const account = 'https://www.linkedin.com/in/synthetic-me/'
@@ -503,4 +504,43 @@ void test('a search saved before the update is done by the next run', async (t) 
   assert.match(host.asked[0].prompt, /Find 2–5 relevant current employees/)
   const view = await host.outreach({ jobId: '42', action: 'read' })
   assert.deepEqual([view.busy, view.leads.length], [false, 1])
+})
+
+void test('in the background browser only the verified text is sent, and once', async (t) => {
+  const a = lead('alex')
+  const host = await app(t, { '42': { account, leads: [a] } })
+  const services = { kysely: host.db, catalogSheets: localSheetStore(host.db) }
+  let clicks: string[] = []
+  host.finishes(async (request) => {
+    const { call, did } = standInBrowser(services, 'outreach', request)
+    clicks = did
+    const press = (name: string) => call('browser_click', { ref: 1 }, { names: [name] })
+    const set = (value: string) => call('browser_set', { ref: 1, value })
+    assert.equal((await call('browser_open', { url: 'https://example.org/' })).blocked, 'tab')
+    // Nothing is claimed yet, so nothing can be typed or sent.
+    assert.ok((await set(a.text)).refused)
+    assert.ok((await press('Send')).refused)
+    await send(
+      request.prompt,
+      (step) => call(step.name, step.input),
+      [],
+      async (at) => {
+        if (at === 'claimed') {
+          assert.ok((await set(a.text + '!')).refused)
+          await set(a.text)
+          assert.ok((await press('Send')).refused)
+        }
+        if (at !== 'verified') return
+        assert.ok((await press('Send without a note')).refused)
+        await press('Send')
+        assert.ok((await press('Send')).refused)
+      },
+    )
+    return '{}'
+  })
+  await host.start()
+  await host.outreach(approval('42', a))
+  await host.windowPassed()
+  await until('the send', async () => (await host.state('alex')) === 'sent')
+  assert.deepEqual(clicks, ['set ' + a.text, 'click Send'])
 })

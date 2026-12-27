@@ -20,10 +20,15 @@ const chrome = [
   'javascript_tool',
 ].map((name) => 'mcp__claude-in-chrome__' + name)
 
+/** The app's own browser does the work, so a worker has no use for the person's. */
+const ownBrowser = () =>
+  JSON.parse(readFileSync(localFile('assistant-access.json'), 'utf8')).ownBrowser === true
+
 const allowed = {
   'job-applier:worker': (tool) => answering.includes(tool),
   'job-applier:browser-worker': (tool) =>
-    [...answering, ...own('task_step'), ...chrome, 'ToolSearch'].includes(tool),
+    [...answering, ...own('task_step'), 'ToolSearch'].includes(tool) ||
+    (chrome.includes(tool) && !ownBrowser()),
   // The connector's server name is different for every account, so only the end is known.
   'job-applier:mail-reader': (tool) =>
     [...answering, 'ToolSearch'].includes(tool) ||

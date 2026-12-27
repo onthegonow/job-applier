@@ -33,6 +33,7 @@ export const ActionKind = z.enum([
   'assistantThread',
   'browserTools',
   'mailTools',
+  'browserSignIn',
   'mailCheck',
 ])
 export const ActionRoute = z.enum([

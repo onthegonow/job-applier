@@ -25,7 +25,12 @@ const thread = '11111111-2222-4333-8444-555555555555'
 const read = (file: string) => readFileSync(join(plugin, file), 'utf8')
 const json = (file: string) => JSON.parse(read(file))
 
-type HookEntry = { command: string; timeout: number; asyncRewake: boolean; type: string }
+type HookEntry = {
+  command: string
+  timeout: number
+  asyncRewake: boolean
+  type: string
+}
 const hookOf = (event: string, folder = plugin): HookEntry =>
   JSON.parse(readFileSync(join(folder, 'hooks/hooks.json'), 'utf8')).hooks[event][0].hooks[0]
 
@@ -118,7 +123,10 @@ void test('the MCP server offers five task tools, and for the main thread its ch
   t.after(client.close)
   await client.ready
   const { result } = await client.request('tools/list')
-  const tools = result?.tools as { name: string; _meta?: Record<string, unknown> }[]
+  const tools = result?.tools as {
+    name: string
+    _meta?: Record<string, unknown>
+  }[]
   assert.deepEqual(
     tools.map((tool) => tool.name),
     [
@@ -155,7 +163,12 @@ function installedPlugin(root: string) {
   const { mcpServers } = JSON.parse(readFileSync(join(folder, 'mcp.json'), 'utf8'))
   const [[name, server]] = Object.entries(mcpServers) as [
     string,
-    { type: string; command: string; args: string[]; env: Record<string, string> },
+    {
+      type: string
+      command: string
+      args: string[]
+      env: Record<string, string>
+    },
   ][]
   const args = server.args.map((arg) => arg.replace('${PLUGIN_ROOT}', folder))
   return { name, server: { ...server, args } }
@@ -174,7 +187,10 @@ void test('the ChatGPT plugin gives a main thread the app’s tools and its upda
   await client.ready
   client.notify('notifications/initialized')
   const { result } = await client.request('tools/list')
-  const tools = result?.tools as { name: string; annotations: Record<string, boolean> }[]
+  const tools = result?.tools as {
+    name: string
+    annotations: Record<string, boolean>
+  }[]
   // Only reading and the check may run with nobody there. The assistant asks the person first
   // before the others.
   assert.deepEqual(
@@ -645,6 +661,28 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
   // And through the hook itself, once each way.
   assert.equal(guard(call('worker', ours + 'claim_task'), root), 'open')
   assert.equal(guard(call('worker', 'Bash'), root), 'deny')
+})
+
+void test('while the app’s own browser is in use, a worker cannot touch the person’s', async (t) => {
+  const { root } = await setup(t)
+  const use = (tool: string) =>
+    guard(
+      {
+        agent_type: 'job-applier:browser-worker',
+        tool_name: tool,
+        tool_input: {},
+      },
+      root,
+    )
+  const choose = (ownBrowser: boolean) => {
+    const file = join(root, 'local/assistant-access.json')
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ownBrowser }))
+  }
+  choose(true)
+  assert.equal(use(chrome + 'computer'), 'deny')
+  assert.equal(use(ours + 'task_step'), 'open')
+  choose(false)
+  assert.equal(use(chrome + 'computer'), 'open')
 })
 
 void test('the guard blocks our agents when it cannot decide, and nobody else ever', async (t) => {

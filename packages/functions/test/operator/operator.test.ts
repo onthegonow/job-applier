@@ -14,7 +14,7 @@ const generated = (file: string) =>
 
 /**
  * The page route of each tool. `readOpportunity` joins two others, the page has a file picker, and
- * it reads scores with the whole interview.
+ * it reads scores with the whole interview. A page never browses.
  */
 const tools: Record<string, string | null> = {
   readOnboarding: '/onboarding/read',
@@ -28,6 +28,8 @@ const tools: Record<string, string | null> = {
   suggestJobSearch: '/onboarding/search/suggest',
   saveJobSearch: '/onboarding/search/save',
   finishOnboarding: '/onboarding/finish',
+  setUpBrowser: '/browser/setup',
+  browseInBackground: null,
   readActionItems: '/editor/actions',
   readOpportunity: null,
   readJobTracker: '/editor/tracker',
@@ -187,7 +189,11 @@ void test('a tool returns what its page route returns, and both assistants get o
 
   // One list, from Pikku's own tool manifest, for the plugin and for the command line.
   const { tools: listed } = (await page('/assistant/tools/list')) as {
-    tools: { name: string; description: string; inputSchema: { type: string } }[]
+    tools: {
+      name: string
+      description: string
+      inputSchema: { type: string }
+    }[]
   }
   assert.deepEqual(listed.map((each) => each.name).sort(), Object.keys(tools).sort())
   for (const each of listed) assert.ok(each.description && each.inputSchema.type === 'object')

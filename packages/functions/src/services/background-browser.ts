@@ -1,0 +1,527 @@
+import { join } from 'node:path'
+import type { Kysely } from 'kysely'
+import type { DB } from '#job-db/schema.gen.js'
+import { jobApplierPaths, openBrowser } from '../job-applier/storage.js'
+import { installedBrowser } from '../providers/detect.js'
+import { browserConnection, type BrowserConnection } from './browser-connection.js'
+import { pageScript } from './browser-page-script.js'
+
+/** The site the person signs in to by hand, and how its pages show whether they are. */
+const site = {
+  signIn: 'https://www.linkedin.com/login',
+  home: 'https://www.linkedin.com/feed/',
+  signedOut: /^\/(?:login|uas|checkpoint|authwall|signup|m\/login)\b/,
+}
+
+export type Control = {
+  role: string
+  names: string[]
+  href: string | null
+  newTab: boolean
+  /** A link to another page than this one. */
+  leaves: boolean
+  submits: boolean
+  posts: boolean
+  typed: boolean
+}
+export type Field = {
+  name: string
+  value: string
+  files?: string[]
+  checked?: boolean
+}
+export type PageView = {
+  url: string
+  title: string
+  text: string
+  next: number | null
+}
+
+/** What one task may do. Each says why not, or null. */
+export type Leave = {
+  /** The tab's name: a workflow run, or the form it holds. */
+  tab: string
+  /** A form stays open for the person, whatever becomes of the run. */
+  keep?: boolean
+  goes: (url: string) => boolean
+}
+
+/** Ends the task: the person has to act. The message is a reason that every worker may give. */
+export class NeedsPerson extends Error {
+  constructor(reason: 'review' | 'tab' = 'review') {
+    super(reason)
+  }
+}
+
+type Tab = {
+  target: string
+  session: string | null
+  keep: boolean
+  /** Outside effects of this tab that must not happen twice. */
+  done: Set<string>
+  /** Where the page last tried to open a window. */
+  opens: string | null
+}
+const table = 'jobApplierBackgroundBrowser'
+/** Which addresses may be shown at all. The app's own pages never are. */
+const web = (url: string) => URL.canParse(url) && new URL(url).protocol === 'https:'
+const place = (url: string) => {
+  if (!URL.canParse(url)) return null
+  const { origin, pathname, search } = new URL(url)
+  return origin + pathname.replace(/\/$/, '') + search
+}
+const world = 'job-applier'
+/** The main thread's own tab. It belongs to no workflow run. */
+export const mainTab = 'main'
+const signInTab = 'sign-in'
+
+/** Which browser the person chose, and what the background one last showed. */
+export async function browserChoice(db: Kysely<DB>) {
+  const row = await db.selectFrom(table).selectAll().executeTakeFirst()
+  return {
+    use: row ? (row.inUse ? ('background' as const) : ('person' as const)) : null,
+    linkedin: row?.linkedin ?? null,
+    checkedAt: row?.checkedMs ?? null,
+  }
+}
+
+/**
+ * A browser of Job Applier's own on this Mac: the installed Chrome or Brave with a folder that
+ * only the app uses. The person signs in there once, by hand. Its windows stay minimized, so it
+ * takes neither the focus nor the pointer, until the person asks to see one. Nothing about it is
+ * disguised: a site can tell that it is automated, and may refuse it.
+ */
+export class BackgroundBrowser {
+  private connection: Promise<BrowserConnection> | null = null
+  private readonly tabs = new Map<string, Tab>()
+  /** The end of the browser before this one. */
+  private leaving: Promise<void> | null = null
+  /** Work that is under way, so that the browser does not quit just then. */
+  private busy = 0
+
+  constructor(
+    private readonly db: Kysely<DB>,
+    /** More arguments for the browser. Tests keep it off the network with these. */
+    private readonly args: readonly string[] = [],
+  ) {}
+
+  async inUse() {
+    return (await browserChoice(this.db)).use === 'background'
+  }
+
+  async choose(use: 'background' | 'person') {
+    const inUse = use === 'background' ? 1 : 0
+    await this.db
+      .insertInto(table)
+      .values({ id: 1, inUse })
+      .onConflict((c) => c.column('id').doUpdateSet({ inUse }))
+      .execute()
+  }
+
+  private async record(linkedin: 'signed_in' | 'signed_out') {
+    await this.db
+      .updateTable(table)
+      .set({ linkedin, checkedMs: Date.now() })
+      .where('id', '=', 1)
+      .execute()
+  }
+
+  /** One browser at a time, because its folder can only be used once. */
+  private browser(): Promise<BrowserConnection> {
+    if (this.connection) return this.connection
+    const started = this.launch()
+    this.connection = started
+    const over = () => {
+      if (this.connection !== started) return
+      this.connection = null
+      this.tabs.clear()
+    }
+    started.then(({ ended }) => ended.then(over), over)
+    return started
+  }
+
+  /** Asks the browser to quit, which saves its sign-ins. The next one waits until it has. */
+  private quit(connection: BrowserConnection) {
+    this.connection = null
+    this.tabs.clear()
+    const late = AbortSignal.timeout(5000)
+    late.addEventListener('abort', connection.kill)
+    connection
+      .send('Browser.close')
+      .catch(() => undefined)
+      .finally(connection.hangUp)
+    this.leaving = connection.ended.then(() => late.removeEventListener('abort', connection.kill))
+    return this.leaving
+  }
+
+  private async launch() {
+    await this.leaving
+    const program = installedBrowser()
+    if (!program) throw new NeedsPerson()
+    const child = openBrowser(program.path, join(jobApplierPaths().local, 'browser'), [
+      '--remote-debugging-pipe',
+      '--no-first-run',
+      '--no-default-browser-check',
+      '--no-startup-window',
+      ...this.args,
+    ])
+    const connection = browserConnection(child, ({ method, params, sessionId }) => {
+      const tab = [...this.tabs.values()].find(({ session }) => session && session === sessionId)
+      if (method === 'Page.windowOpen' && tab) tab.opens = String(params.url)
+      // A page's own message box would hold the page until somebody answers it.
+      if (method === 'Page.javascriptDialogOpening' && tab)
+        connection
+          .send('Page.handleJavaScriptDialog', { accept: false }, sessionId)
+          .catch(() => undefined)
+      if (method === 'Target.targetDestroyed') this.forget(connection, String(params.targetId))
+    })
+    await connection.send('Target.setDiscoverTargets', { discover: true })
+    return connection
+  }
+
+  /** A tab was closed, by the app or by the person. The last one ends the browser. */
+  private forget(connection: BrowserConnection, target: string) {
+    for (const [name, tab] of this.tabs) if (tab.target === target) this.tabs.delete(name)
+    this.quitIfIdle(connection)
+  }
+
+  private quitIfIdle(connection: BrowserConnection) {
+    const idle = () => !this.tabs.size && !this.busy && connection.isOpen()
+    if (!idle()) return
+    this.pages(connection)
+      // A window that the person opened there keeps it running.
+      .then((pages) => {
+        if (!pages.length && idle()) void this.quit(connection)
+      })
+      .catch(() => undefined)
+  }
+
+  /** Keeps the browser running for the whole of one piece of work. */
+  private async during<T>(work: () => Promise<T>): Promise<T> {
+    this.busy += 1
+    try {
+      return await work()
+    } finally {
+      this.busy -= 1
+      const connection = await this.connection?.catch(() => null)
+      if (connection) this.quitIfIdle(connection)
+    }
+  }
+
+  private async pages(connection: BrowserConnection) {
+    const { targetInfos } = await connection.send<{
+      targetInfos: { targetId: string; type: string; url: string }[]
+    }>('Target.getTargets')
+    return targetInfos.filter(({ type }) => type === 'page')
+  }
+
+  private async newTab(name: string, keep: boolean, shown?: string): Promise<Tab> {
+    const connection = await this.browser()
+    const { targetId } = await connection.send<{ targetId: string }>('Target.createTarget', {
+      url: shown ?? 'about:blank',
+      newWindow: true,
+      ...(shown ? { background: false } : { background: true, windowState: 'minimized' }),
+    })
+    const tab: Tab = {
+      target: targetId,
+      session: null,
+      keep,
+      done: new Set(),
+      opens: null,
+    }
+    this.tabs.set(name, tab)
+    return tab
+  }
+
+  private async window(connection: BrowserConnection, { target }: Tab) {
+    return connection.send<{
+      windowId: number
+      bounds: { windowState: string }
+    }>('Browser.getWindowForTarget', { targetId: target })
+  }
+
+  /** Takes hold of a tab, unless its window is open in front of the person. */
+  private async hold(connection: BrowserConnection, tab: Tab): Promise<string> {
+    // Asked every time: the person and a worker must never use one page at once.
+    if ((await this.window(connection, tab)).bounds.windowState !== 'minimized')
+      throw new NeedsPerson()
+    if (tab.session) return tab.session
+    const { sessionId } = await connection.send<{ sessionId: string }>('Target.attachToTarget', {
+      targetId: tab.target,
+      flatten: true,
+    })
+    tab.session = sessionId
+    // A minimized page is not drawn and loads nothing more on its own. This makes it work as if it
+    // were in front, without bringing it there.
+    await connection.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
+    await connection.send('Page.enable', {}, sessionId)
+    await connection.send('Browser.setDownloadBehavior', { behavior: 'deny' })
+    return sessionId
+  }
+
+  /** Runs one call of the page script. `expression` holds numbers and JSON only. */
+  private async run<T>(
+    connection: BrowserConnection,
+    session: string,
+    expression: string,
+    returnByValue = true,
+  ): Promise<{ value: T; objectId?: string }> {
+    const { frameTree } = await connection.send<{
+      frameTree: { frame: { id: string } }
+    }>('Page.getFrameTree', {}, session)
+    const { executionContextId } = await connection.send<{
+      executionContextId: number
+    }>('Page.createIsolatedWorld', { frameId: frameTree.frame.id, worldName: world }, session)
+    const call = (text: string, more = {}) =>
+      connection.send<{
+        result: { value: T; objectId?: string }
+        exceptionDetails?: object
+      }>(
+        'Runtime.evaluate',
+        // Without a person's gesture a page can open no window, so none can come to the front.
+        {
+          expression: text,
+          contextId: executionContextId,
+          userGesture: false,
+          ...more,
+        },
+        session,
+      )
+    await call(pageScript)
+    const { result, exceptionDetails } = await call(expression, {
+      returnByValue,
+      awaitPromise: true,
+    })
+    if (exceptionDetails) throw new Error('page')
+    return result
+  }
+
+  /** What the page shows once it is still. A page that moves on meanwhile is read again, once. */
+  private async view(leave: Leave, tab: Tab, from = 0): Promise<PageView> {
+    const connection = await this.browser()
+    const session = await this.hold(connection, tab)
+    const read = async () => {
+      await this.run(connection, session, 'jobApplier.settle()')
+      return (await this.run<PageView>(connection, session, `jobApplier.read(${from})`)).value
+    }
+    const page = await read().catch(read)
+    const { origin, pathname } = new URL(page.url)
+    if (origin === new URL(site.home).origin && site.signedOut.test(pathname)) {
+      await this.record('signed_out')
+      throw new NeedsPerson()
+    }
+    if (!web(page.url) || !leave.goes(page.url)) {
+      if (!tab.keep) await this.go(connection, session, 'about:blank')
+      throw new NeedsPerson('tab')
+    }
+    return page
+  }
+
+  private async go(connection: BrowserConnection, session: string, url: string) {
+    const { errorText } = await connection.send<{ errorText?: string }>(
+      'Page.navigate',
+      { url },
+      session,
+    )
+    // A download or an answer without content leaves the page as it was.
+    if (errorText && errorText !== 'net::ERR_ABORTED') throw new Error('page')
+  }
+
+  /** Closes the tabs of runs that are over. Forms stay for the person. */
+  private async sweep() {
+    const names = [...this.tabs]
+      .filter(([name, { keep }]) => !keep && name !== mainTab && name !== signInTab)
+      .map(([name]) => name)
+    if (!names.length) return
+    const open = await this.db
+      .selectFrom('workflowRuns')
+      .select('workflowRunId')
+      .where('workflowRunId', 'in', names)
+      .where('status', 'in', ['running', 'suspended'])
+      .execute()
+    const live = new Set(open.map(({ workflowRunId }) => workflowRunId))
+    await Promise.all(names.filter((name) => !live.has(name)).map((name) => this.close(name)))
+  }
+
+  /** A form that is already open at this address, however its tab is called. */
+  private async formAt(url: string) {
+    const pages = await this.pages(await this.browser())
+    const at = new Set(
+      pages.filter((page) => place(page.url) === place(url)).map((p) => p.targetId),
+    )
+    return [...this.tabs.values()].find(({ keep, target }) => keep && at.has(target))
+  }
+
+  open = (leave: Leave, url: string): Promise<PageView> =>
+    this.during(() => this.openPage(leave, url))
+
+  private async openPage(leave: Leave, url: string): Promise<PageView> {
+    if (!web(url) || !leave.goes(url)) throw new NeedsPerson('tab')
+    await this.sweep()
+    const kept = this.tabs.get(leave.tab)?.keep ? undefined : await this.formAt(url)
+    const old = this.tabs.get(leave.tab)
+    if (kept && old && old !== kept) await this.close(leave.tab)
+    const tab = kept ?? this.tabs.get(leave.tab) ?? (await this.newTab(leave.tab, !!leave.keep))
+    this.tabs.set(leave.tab, tab)
+    if (leave.keep) tab.keep = true
+    const connection = await this.browser()
+    const session = await this.hold(connection, tab)
+    const page = (await this.pages(connection)).find(({ targetId }) => targetId === tab.target)
+    // A form that is there is never loaded again: what was typed in it would be lost.
+    if (kept || (tab.keep && page?.url !== 'about:blank')) return this.view(leave, tab)
+    await this.go(connection, session, url)
+    return this.view(leave, tab)
+  }
+
+  private at(leave: Leave): Tab {
+    const tab = this.tabs.get(leave.tab)
+    if (!tab) throw new NeedsPerson('tab')
+    return tab
+  }
+
+  read = async (leave: Leave, from = 0) => this.view(leave, this.at(leave), from)
+
+  private async ask<T>(leave: Leave, expression: string): Promise<T> {
+    const connection = await this.browser()
+    const session = await this.hold(connection, this.at(leave))
+    return (await this.run<T>(connection, session, expression)).value
+  }
+
+  describe = (leave: Leave, ref: number) =>
+    this.ask<Control | null>(leave, `jobApplier.describe(${ref})`)
+  field = (leave: Leave, ref: number) => this.ask<Field | null>(leave, `jobApplier.field(${ref})`)
+  markup = (leave: Leave, ref: number) =>
+    this.ask<{ html: string; body: string } | null>(leave, `jobApplier.markup(${ref})`)
+
+  /** The caller has checked the control. A page that asks for a new window gets this tab. */
+  async click(leave: Leave, ref: number, { href, newTab }: Control): Promise<PageView> {
+    const tab = this.at(leave)
+    const connection = await this.browser()
+    const session = await this.hold(connection, tab)
+    tab.opens = newTab ? href : null
+    if (!newTab) {
+      await this.run(connection, session, `jobApplier.press(${ref})`)
+      await this.run(connection, session, 'jobApplier.settle()').catch(() => undefined)
+    }
+    const wanted = tab.opens
+    if (wanted && !tab.keep && web(wanted) && leave.goes(wanted))
+      await this.go(connection, session, wanted)
+    return this.view(leave, tab)
+  }
+
+  /** Puts a value in one empty field and reads it back. */
+  async set(leave: Leave, ref: number, value: string) {
+    const how = await this.ask<string>(leave, `jobApplier.set(${ref}, ${JSON.stringify(value)})`)
+    if (how === 'type') {
+      const connection = await this.browser()
+      const session = await this.hold(connection, this.at(leave))
+      await connection.send('Input.insertText', { text: value }, session)
+    } else if (how !== 'done') return { refused: how }
+    return { field: await this.field(leave, ref) }
+  }
+
+  /** Gives a file field its file without a file window. Once for each `key`, whatever happened. */
+  async attach(leave: Leave, ref: number, path: string, key: string) {
+    const tab = this.at(leave)
+    const now = await this.field(leave, ref)
+    if (!now?.files) return { refused: 'This is not a file field.' }
+    if (now.files.length || tab.done.has(key)) return { refused: 'filled' }
+    tab.done.add(key)
+    const connection = await this.browser()
+    const session = await this.hold(connection, tab)
+    const { objectId } = await this.run(connection, session, `jobApplier.find(${ref})`, false)
+    await connection.send('DOM.setFileInputFiles', { files: [path], objectId }, session)
+    return { field: await this.field(leave, ref) }
+  }
+
+  /** True the first time only. A tab that is gone has no second time either. */
+  once(leave: Leave, key: string) {
+    const { done } = this.at(leave)
+    return !done.has(key) && !!done.add(key)
+  }
+
+  async close(name: string) {
+    const tab = this.tabs.get(name)
+    if (!tab || tab.keep) return
+    this.tabs.delete(name)
+    const connection = await this.browser()
+    await connection.send('Target.closeTarget', { targetId: tab.target }).catch(() => undefined)
+  }
+
+  /** Lets go of a tab and brings its window to the front. Only the person's own click asks. */
+  private async show(tab: Tab) {
+    const connection = await this.browser()
+    if (tab.session)
+      await connection.send('Target.detachFromTarget', {
+        sessionId: tab.session,
+      })
+    tab.session = null
+    await connection.send('Browser.setDownloadBehavior', {
+      behavior: 'default',
+    })
+    const { windowId } = await this.window(connection, tab)
+    await connection.send('Browser.setWindowBounds', {
+      windowId,
+      bounds: { windowState: 'normal' },
+    })
+    await connection.send('Target.activateTarget', { targetId: tab.target })
+  }
+
+  /** Shows the form at this address, or says that it is not open here. */
+  async showForm(url: string): Promise<boolean> {
+    if (!(await this.connection?.catch(() => null))?.isOpen()) return false
+    const tab = await this.formAt(url)
+    if (tab) await this.show(tab)
+    return !!tab
+  }
+
+  /** Opens the site's own sign-in page in front, for the person. */
+  async signIn() {
+    const tab = this.tabs.get(signInTab)
+    if (tab) await this.show(tab)
+    else await this.during(() => this.newTab(signInTab, false, site.signIn))
+  }
+
+  private atHome = (url = '') => URL.canParse(url) && place(url) === place(site.home)
+
+  /** Opens the site's first page out of sight. A signed-out browser is sent away from it. */
+  async check() {
+    const leave = { tab: 'check', goes: () => true }
+    try {
+      const { url } = await this.open(leave, site.home)
+      await this.record(this.atHome(url) ? 'signed_in' : 'signed_out')
+    } catch (error) {
+      // Being sent to the sign-in page is an answer, which `view` has recorded.
+      if (!(error instanceof NeedsPerson)) throw error
+    } finally {
+      await this.close(leave.tab)
+    }
+  }
+
+  /** What Settings shows. Reading it opens nothing and visits no page. */
+  async state() {
+    const tab = this.tabs.get(signInTab)
+    const connection = await this.connection?.catch(() => null)
+    let signingIn = !!tab && !!connection?.isOpen()
+    if (tab && signingIn) {
+      const page = (await this.pages(connection!)).find(({ targetId }) => targetId === tab.target)
+      if (this.atHome(page?.url)) {
+        await this.record('signed_in')
+        await this.close(signInTab)
+        signingIn = false
+      }
+    }
+    return {
+      ...(await browserChoice(this.db)),
+      browser: installedBrowser()?.name ?? null,
+      signingIn,
+    }
+  }
+
+  /** Quits the browser, which saves its sign-ins. Nothing happens when it is not running. */
+  async stop() {
+    const connection = await this.connection?.catch(() => null)
+    if (connection?.isOpen()) await this.quit(connection)
+    else await this.leaving
+  }
+}

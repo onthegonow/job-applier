@@ -14,6 +14,7 @@ import type { DB } from '#job-db/schema.gen.js'
 import type { TypedSecretService } from '#pikku/secrets/pikku-secrets.gen.js'
 import type { TypedVariablesService } from '#pikku/variables/pikku-variables.gen.js'
 import type { auth } from './auth.js'
+import type { BackgroundBrowser } from './services/background-browser.js'
 import type { AnalyticsEvent } from './scaffold/analytics/analytics.gen.js'
 
 export interface UserSession extends CoreUserSession {
@@ -32,6 +33,8 @@ export interface SingletonServices extends CoreSingletonServices<Config> {
   googleSheets?: GoogleSheetsGateway
   catalogSheets: LocalSheetStore
   requirementsModel?: RequirementExtractor
+  // The browser that Job Applier runs for itself. It starts only when something uses it.
+  backgroundBrowser: BackgroundBrowser
   // Lazy Better Auth factory, injected by the generated pikkuServices wrapper.
   // MUST be the factory shape `() => Promise<AuthInstance>` to satisfy
   // CoreSingletonServices['auth'] — call it (`await services.auth()`) to get

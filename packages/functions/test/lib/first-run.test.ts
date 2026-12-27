@@ -246,6 +246,25 @@ void test('an assistant sets up a new person who is no product manager', async (
   state = await tool('saveResumePreferences', { maxPages: null })
   assert.deepEqual([state.resume?.paper, state.resume?.maxPages], ['letter', null])
 
+  // With a browser that Job Applier can run, one step more: which browser, and its sign-in.
+  assert.match(
+    (await call('setUpBrowser', { use: 'background' })).message!,
+    /Install Google Chrome/,
+  )
+  const env = { JOB_APPLIER_BROWSER_BIN: 'synthetic' }
+  const here = [claudeApp.paths[0], 'synthetic']
+  setMachineForTests({ env, home: person, exists: (path) => here.includes(path) })
+  state = await tool('readOnboarding')
+  assert.deepEqual([state.next, state.browser.use], ['browser', null])
+  assert.match(state.guide!, /do not allow automated activity/)
+  assert.match((await call('setUpBrowser', { signIn: true })).message!, /own browser first/)
+  await tool('setUpBrowser', { use: 'background' })
+  state = await tool('readOnboarding')
+  assert.deepEqual([state.next, state.browser.use], ['browser', 'background'])
+  assert.match(state.guide!, /not signed in to LinkedIn yet/)
+  await tool('setUpBrowser', { use: 'person' })
+  assert.equal((await tool('readOnboarding')).next, 'finish')
+
   state = await tool('finishOnboarding')
   assert.deepEqual([state.complete, state.next], [true, 'done'])
   assert.match(state.guide!, /not been read[^]*readResumeAgain/)

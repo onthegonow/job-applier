@@ -7,8 +7,9 @@ import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import type { SingletonServices } from '#pikku/function'
 import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
-import { homeFolder } from '../providers/detect.js'
+import { homeFolder, installedBrowser } from '../providers/detect.js'
 import { activeAssistant } from '../providers/settings.js'
+import { browserChoice } from '../services/background-browser.js'
 import { linkedInSearches } from './job-search.js'
 import { onboardingGuide } from './onboarding-guide.js'
 import {
@@ -58,15 +59,19 @@ export async function readOnboarding(
   paths = jobApplierPaths(),
   workflowService?: SingletonServices['workflowService'],
 ): Promise<z.infer<typeof Onboarding>> {
-  const [resume, saved, search, finished, reading, preferences, suggested] = await Promise.all([
-    db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
-    db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
-    readJobSearch(db),
-    db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
-    mainResumeReading({ kysely: db, workflowService }),
-    resumePreferences(db),
-    searchSuggestion({ kysely: db, workflowService }),
-  ])
+  const [resume, saved, search, finished, reading, preferences, suggested, choice] =
+    await Promise.all([
+      db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
+      db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
+      readJobSearch(db),
+      db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
+      mainResumeReading({ kysely: db, workflowService }),
+      resumePreferences(db),
+      searchSuggestion({ kysely: db, workflowService }),
+      browserChoice(db),
+    ])
+  const browser = { ...choice, browser: installedBrowser()?.name ?? null }
+  const signedIn = choice.use === 'person' || choice.linkedin === 'signed_in'
   const assistant = activeAssistant()?.name ?? null
   const state = {
     assistant,
@@ -78,7 +83,9 @@ export async function readOnboarding(
           ? ('resume' as const)
           : !search
             ? ('search' as const)
-            : ('finish' as const),
+            : browser.browser && !signedIn
+              ? ('browser' as const)
+              : ('finish' as const),
     resume: resume
       ? { name: resume.name, savedAt: resume.savedMs, reading: reading.state, ...preferences }
       : null,
@@ -92,6 +99,7 @@ export async function readOnboarding(
           }
         : null,
     suggested,
+    browser,
   }
   return { ...state, complete: !!finished, guide: onboardingGuide(state) }
 }

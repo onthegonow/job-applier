@@ -20,6 +20,7 @@ import {
   type Onboarding,
 } from '@/lib/onboarding'
 import { problem } from '@/lib/preview'
+import { BrowserSetup } from './BrowserSetup'
 
 type Waiting = 'unread' | 'reading' | 'review' | 'failed' | 'no_text'
 const readings: Record<Waiting, () => I18nString> = {
@@ -386,7 +387,8 @@ export function FirstRun() {
       </div>
     )
   if (!data || data.complete) return null
-  const { assistant, resume, search } = data
+  const { assistant, resume, search, browser } = data
+  const signedIn = browser.use === 'person' || browser.linkedin === 'signed_in'
   return (
     <section
       aria-labelledby="first-run"
@@ -411,6 +413,9 @@ export function FirstRun() {
         </Step>
         <Step done={!!search} title={m.setup__search()}>
           <SearchForm {...data} />
+        </Step>
+        <Step done={signedIn} title={m.browser__title()}>
+          <BrowserSetup />
         </Step>
       </ol>
       <Button
@@ -440,6 +445,10 @@ export function SearchSettings() {
       <section className="space-y-2">
         <h3 className="font-semibold">{m.setup__search()}</h3>
         <SearchForm {...data} />
+      </section>
+      <section className="space-y-2">
+        <h3 className="font-semibold">{m.browser__title()}</h3>
+        <BrowserSetup />
       </section>
     </>
   )

@@ -53,12 +53,15 @@ export const answerAssistantTaskStep = pikkuSessionlessFunc({
   auth: false,
   input: TaskStepInput,
   output: TaskStepOutput,
-  func: async ({ kysely, catalogSheets }, { taskId, claimToken, name, input }) => {
+  func: async (
+    { kysely, catalogSheets, backgroundBrowser },
+    { taskId, claimToken, name, input },
+  ) => {
     const step = await taskQueue(kysely).step(taskId, claimToken)
     if (!step) return { live: false, answer: null }
     const handler = StepHandlerName.parse(step.handler)
     try {
-      const services = { kysely, catalogSheets }
+      const services = { kysely, catalogSheets, backgroundBrowser }
       const answer = await answerStep(services, { ...step, handler }, { name, input })
       return { live: true, answer }
     } catch (error) {

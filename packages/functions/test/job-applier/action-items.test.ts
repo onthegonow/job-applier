@@ -144,6 +144,7 @@ const everything = (): Sources => ({
   readings: [],
   setup: { next: 'fix', about: 'claude', assistants: [assistant] },
   inbox: { mailbox: 'test@example.org', failed: true },
+  signedOut: true,
 })
 const byKind = (s: Sources) => new Map(listItems(s).map((each) => [each.kind, each]))
 
@@ -156,6 +157,7 @@ void test('each source opens an item with a stable key and a link to the item it
       'approval',
       'assistantFix',
       'browserBlocked',
+      'browserSignIn',
       'browserTools',
       'downloadBlocked',
       'fillInterrupted',
@@ -224,6 +226,7 @@ void test('each source opens an item with a stable key and a link to the item it
   settled.boards = { '4': { leads: [{ ...person, state: 'sent' }] } }
   settled.mail = settled.gates = settled.fields = settled.replies = []
   settled.inbox = { mailbox: 'test@example.org', failed: false }
+  settled.signedOut = false
   settled.setup = {
     next: 'fix',
     about: 'claude',

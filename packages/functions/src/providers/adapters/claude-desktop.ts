@@ -16,6 +16,7 @@ import { storedTask } from '../stored-task.js'
 import { taskQueue } from '../task-queue.js'
 import { workerKinds } from '../worker-kinds.js'
 import type { BoundSteps } from '../task-steps.js'
+import { backgroundRules } from '../../job-applier/browser-steps.js'
 import { claudeApp } from './apps.js'
 import { claudePlugin } from './claude-plugin.js'
 import { pluginTools } from './plugin-tools.js'
@@ -100,7 +101,9 @@ function promptFor({ capability, prompt, steps }: TaskRequest<unknown>) {
         ? calendarRules
         : capability === 'connector.gmail.send'
           ? sendRules
-          : browserRules
+          : steps?.handler === 'browser'
+            ? backgroundRules
+            : browserRules
   return [rules, ...(steps ? [stepRules(steps)] : []), 'The task:', prompt].join('\n\n')
 }
 

@@ -63,13 +63,13 @@ export function onboardingGuide(state: State): string | null {
   return [setupGuide(state), readingGuide(state.resume)].filter(Boolean).join('\n') || null
 }
 
-function setupGuide({ next, assistant, resume, search, suggested }: State): string | null {
+function setupGuide({ next, assistant, resume, search, suggested, browser }: State): string | null {
   const always =
     'Ask one thing at a time and wait for the answer. Save only what the person confirmed. Every save returns the next step.'
   const greeting =
     resume || search
       ? 'Setup was started before. Say in one line that you carry on where it stopped.'
-      : `Greet the person in two sentences: you will manage their job search in Job Applier, and two short questions, about their résumé and the jobs they want, are all it needs. Job Applier already uses ${assistant}, so mention it and do not ask again.`
+      : `Greet the person in two sentences: you will manage their job search in Job Applier, and it needs two short questions, about their résumé and the jobs they want, and one sign-in to LinkedIn. Job Applier already uses ${assistant}, so mention it and do not ask again.`
   switch (next) {
     case 'assistant':
       return 'Greet the person. No assistant is chosen yet. Ask them to open Settings in the Job Applier window and choose one, then read this again.'
@@ -91,6 +91,14 @@ function setupGuide({ next, assistant, resume, search, suggested }: State): stri
       ]
         .filter(Boolean)
         .join('\n')
+    case 'browser':
+      return browser.use === 'background'
+        ? 'Job Applier’s own browser is not signed in to LinkedIn yet. Ask the person whether to open its sign-in window now. After their yes, call setUpBrowser with `signIn`. They sign in there themselves, and the window closes by itself once LinkedIn’s feed shows. Never ask for a password or a code. When they say it is done, call setUpBrowser, or with `check` if `linkedin` is not `signed_in`. If they would rather use their own browser, call setUpBrowser with `use: person`.'
+        : [
+            `Explain in two sentences: Job Applier can do LinkedIn work and fill in forms in a browser of its own (${browser.browser}), out of sight, so that their browser, pointer and windows are left alone. They sign in to LinkedIn there once, by hand, and LinkedIn may email them about a new sign-in. Say too that LinkedIn’s rules do not allow automated activity in any browser and that it can restrict an account.`,
+            'Ask whether to use it. After a yes, call setUpBrowser with `use: background` and `signIn`. After a no, call it with `use: person`: their own browser is used, as their assistant drives it.',
+            always,
+          ].join('\n')
     case 'finish':
       return [
         `Sum up what is saved and ask whether it is right. Main résumé: ${resume?.name}. Role types: ${list(search?.roles ?? [])}. Locations: ${list(search?.locations ?? []) || 'anywhere'}. Workplace: ${list(search?.workplaces ?? []) || 'any'}.${search?.keywords.length ? ` Keywords: ${list(search.keywords)}.` : ''}${search?.exclude.length ? ` Titles left out: ${list(search.exclude)}.` : ''}${search?.queries.length ? ` Their own searches: ${search.queries.length}.` : ''}`,

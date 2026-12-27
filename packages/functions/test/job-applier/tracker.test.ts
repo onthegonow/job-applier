@@ -47,6 +47,7 @@ import {
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { freshDatabase } from '../lib/fixtures/synthetic.js'
 import { browserAssistant, field } from './fixtures/browser-assistant.js'
+import { standInBrowser } from './fixtures/stand-in-browser.js'
 
 // The workflow's steps in order, without its host. recover.test.ts runs the real one.
 async function executeCodex(
@@ -687,6 +688,71 @@ void test('a fill verifies the URL and reports continuation without advancing or
     assert.match((await status(db, queued.action!)).reason ?? (await row()).lastAction, expected)
     assert.equal((await row()).applied, '')
   }
+})
+void test('in the background browser a form takes only its approved answers and is never sent', async (t) => {
+  const { db, store, paths, capture, close } = await setup()
+  t.after(close)
+  const jobId = '42'
+  const { formId } = await capture('Why this job?', 'textarea')
+  const { fields } = await getSubmissionForm(store, jobId, formId, paths)
+  const meta = {
+    jobId,
+    formId,
+    questionId: fields[0].questionId,
+    scope: 'job' as const,
+  }
+  const draft = await reviseSubmissionAnswer(
+    store,
+    { ...meta, action: 'save', answer: 'Mine' },
+    paths,
+  )
+  const approved = await reviseSubmissionAnswer(
+    store,
+    { ...meta, action: 'approve', expectedAnswerId: draft.answerId },
+    paths,
+  )
+  const queued = await updateTracker(
+    db,
+    store,
+    {
+      jobId,
+      version: 0,
+      request: 'fill',
+      formId,
+      answerIds: [approved.answerId],
+    },
+    paths,
+  )
+  const result = await executeCodex(db, store, queued.action!, paths, async (turn) => {
+    const { call, did } = standInBrowser({ kysely: db, catalogSheets: store }, 'form', turn)
+    const url = 'https://example.org/apply'
+    assert.deepEqual(await call('browser_open', { url: 'https://other.example/apply' }), {
+      stop: true,
+      blocked: 'tab',
+    })
+    await call('browser_open', { url })
+    const set = (value: string) => call('browser_set', { ref: 1, value })
+    // Nothing is assigned yet.
+    assert.ok((await set('Mine')).refused)
+    await call('approved_form_answers', { url })
+    assert.ok((await set('Something else')).refused)
+    assert.ok((await call('browser_attach', { ref: 1 })).refused)
+    await set('Mine')
+    for (const control of [
+      { names: ['Submit application'] },
+      { names: ['Senden'] },
+      { names: ['Next'] },
+      { names: ['', 'Save and continue'] },
+      { names: ['Go'], submits: true },
+      { names: ['About us'], leaves: true },
+    ])
+      assert.ok((await call('browser_click', { ref: 1 }, control)).refused, control.names[0])
+    await call('browser_click', { ref: 1 }, { names: ['Country'] })
+    assert.deepEqual(did, ['open ' + url, 'set Mine', 'click Country'])
+    await call('report_form_field', { number: 1, state: 'filled' })
+    return { valid: true, review: true, nextAction: 'submit' }
+  })
+  assert.equal(result.state, 'done')
 })
 void test('an outreach request saves a draft on the intended job without marking it applied', async (t) => {
   const { db, store, paths, close } = await setup()

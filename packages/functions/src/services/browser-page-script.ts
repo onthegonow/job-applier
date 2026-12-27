@@ -1,0 +1,184 @@
+/**
+ * Runs in a page of the background browser, in a world of its own that the page cannot reach. It
+ * reads the page as text with a number for each control, and does one thing to one control.
+ *
+ * Text and not a function: a build may rewrite a function so that it no longer runs alone.
+ */
+export const pageScript = String.raw`(() => {
+if (self.jobApplier) return
+const refs = new Map(), numbers = new WeakMap()
+const size = 20000
+const controls = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[contenteditable=""],[contenteditable=true],[contenteditable=plaintext-only],[role=button],[role=link],[role=checkbox],[role=radio],[role=combobox],[role=option],[role=menuitem],[role=tab],[role=switch],[role=textbox],[tabindex="0"]'
+const skipped = 'script,style,noscript,template,svg,head'
+const tidy = (text) => (text ?? '').replace(/\s+/g, ' ').trim()
+const refOf = (el) => {
+  if (!numbers.has(el)) {
+    numbers.set(el, refs.size + 1)
+    refs.set(refs.size + 1, new WeakRef(el))
+  }
+  return numbers.get(el)
+}
+const find = (ref) => {
+  const el = refs.get(ref)?.deref()
+  return el?.isConnected ? el : null
+}
+const typed = (el) => el.matches('input,select,textarea') || el.isContentEditable
+const pressed = (el) => el.matches('input[type=submit],input[type=button],input[type=reset],input[type=image]')
+const roleOf = (el) =>
+  el.getAttribute('role') ||
+  (el.isContentEditable ? 'textbox' : el.matches('a') ? 'link' : el.matches('button,summary') || pressed(el) ? 'button'
+    : el.matches('input') ? el.type : el.matches('select,textarea') ? el.localName : 'item')
+const nameOf = (el) => {
+  const root = el.getRootNode()
+  const by = (el.getAttribute('aria-labelledby') ?? '').split(/\s+/).filter(Boolean)
+    .map((id) => root.getElementById?.(id)?.innerText).join(' ')
+  // A label can hold its own field, whose options are no part of the name.
+  const labels = [...(el.labels ?? [])].map((label) => {
+    const copy = label.cloneNode(true)
+    for (const inner of copy.querySelectorAll('input,select,textarea,button,script,style')) inner.remove()
+    return copy.textContent
+  }).join(' ')
+  const own = pressed(el) ? el.value : typed(el) ? '' : el.innerText
+  return tidy(tidy(el.getAttribute('aria-label')) || tidy(by) || tidy(labels) || tidy(own) || el.alt ||
+    el.querySelector?.('img[alt]')?.alt || el.placeholder || el.title).slice(0, 300)
+}
+const blank = (el) =>
+  el.type === 'file' ? !el.files.length : el.isContentEditable ? !el.innerText.trim() : !el.value
+const line = (el) => {
+  const notes = []
+  if (el.matches('a[href]')) notes.push(el.href.split(/[?#]/)[0] + (el.search ? '?…' : ''))
+  if (el.matches('input[type=checkbox],input[type=radio]')) notes.push(el.checked ? 'checked' : 'not checked')
+  else if (typed(el) && !pressed(el)) notes.push(blank(el) ? 'blank' : 'filled')
+  const checked = el.getAttribute('aria-checked')
+  if (checked) notes.push(checked === 'true' ? 'checked' : 'not checked')
+  if (el.required || el.getAttribute('aria-required') === 'true') notes.push('required')
+  if (el.disabled || el.getAttribute('aria-disabled') === 'true') notes.push('disabled')
+  if (el.getAttribute('aria-invalid') === 'true') notes.push('invalid')
+  if (el.hasAttribute('aria-expanded')) notes.push(el.getAttribute('aria-expanded') === 'true' ? 'open' : 'closed')
+  if (el.matches('select')) notes.push('options: ' + [...el.options].slice(0, 80).map((o) => JSON.stringify(tidy(o.label))).join(', '))
+  return '[' + refOf(el) + '] ' + roleOf(el) + ' ' + JSON.stringify(nameOf(el)) + (notes.length ? ' (' + notes.join('; ') + ')' : '')
+}
+function walk(node, out) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = tidy(node.data)
+    if (text) out.push(text, ' ')
+    return
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE || node.matches(skipped)) return
+  if (!node.checkVisibility({ visibilityProperty: true }) && getComputedStyle(node).display !== 'contents') {
+    // Sites hide the real file field behind a button of their own.
+    const files = node.matches('input[type=file]') ? [node] : node.querySelectorAll('input[type=file]')
+    for (const file of files) out.push('\n', line(file), '\n')
+    return
+  }
+  if (node.matches('iframe')) {
+    if (/^https?:/.test(node.src)) out.push('\n[frame] ' + node.src + '\n')
+    return
+  }
+  if (node.matches(controls)) {
+    out.push('\n', line(node), '\n')
+    // A large clickable area holds text and controls of its own.
+    if (roleOf(node) !== 'item') return
+  }
+  const block = !getComputedStyle(node).display.startsWith('inline')
+  if (block) out.push('\n')
+  if (/^H[1-6]$/.test(node.nodeName)) out.push('# ')
+  const inside = node.shadowRoot ? node.shadowRoot.childNodes
+    : node.matches('slot') && node.assignedNodes().length ? node.assignedNodes() : node.childNodes
+  for (const child of inside) walk(child, out)
+  if (block) out.push('\n')
+}
+const change = (el) => {
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+  el.dispatchEvent(new Event('change', { bubbles: true }))
+}
+self.jobApplier = {
+  find,
+  /** Waits until the page has loaded and stopped changing, for eight seconds at most. */
+  settle: () => new Promise((resolve) => {
+    let quiet
+    const done = () => { watch.disconnect(); clearTimeout(quiet); clearTimeout(end); resolve() }
+    const arm = () => {
+      clearTimeout(quiet)
+      quiet = setTimeout(() => (document.readyState === 'complete' ? done() : arm()), 300)
+    }
+    const watch = new MutationObserver(arm)
+    const end = setTimeout(done, 8000)
+    watch.observe(document, { subtree: true, childList: true, characterData: true })
+    arm()
+  }),
+  read(from) {
+    const out = []
+    if (document.body) walk(document.body, out)
+    const text = out.join('').replace(/[ \t]*\n\s*/g, '\n').trim()
+    const next = from + size
+    return { url: location.href, title: document.title, text: text.slice(from, next), next: next < text.length ? next : null }
+  },
+  /** What a control is, for the app to decide on. Both of its names count. */
+  describe(ref) {
+    const el = find(ref)
+    if (!el) return null
+    const button = el.closest('button,input') ?? el
+    const link = el.closest('a[href]')
+    const page = (url) => url.split('#')[0]
+    return {
+      role: roleOf(el),
+      names: [nameOf(el), tidy(el.innerText), pressed(el) ? el.value : ''].filter(Boolean),
+      href: link?.href ?? null,
+      leaves: !!link && /^https?:/.test(link.href) && page(link.href) !== page(location.href),
+      newTab: !!link?.target && link.target !== '_self',
+      submits: !!button.form && (button.type === 'submit' || button.type === 'image') &&
+        !button.matches('[aria-haspopup],[aria-expanded],[role=combobox],[role=option]'),
+      posts: (button.form?.method ?? '') === 'post',
+      typed: typed(el) && !pressed(el),
+    }
+  },
+  field(ref) {
+    const el = find(ref)
+    if (!el) return null
+    return {
+      name: nameOf(el),
+      value: 'value' in el && el.type !== 'file' && !el.matches('button,li') ? el.value : el.innerText,
+      ...(el.type === 'file' ? { value: '', files: [...el.files].map((file) => file.name) } : {}),
+      ...('checked' in el ? { checked: el.checked } : {}),
+    }
+  },
+  markup(ref) {
+    const el = find(ref)
+    return el && { html: el.outerHTML, body: el.innerText }
+  },
+  press(ref) {
+    const el = find(ref)
+    el.scrollIntoView({ block: 'center' })
+    const init = { bubbles: true, cancelable: true, composed: true, view: window }
+    for (const kind of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+      el.dispatchEvent(new (kind.startsWith('pointer') ? PointerEvent : MouseEvent)(kind, init))
+    el.click()
+  },
+  /** Says what the app still has to do: type the text, or nothing. */
+  set(ref, value) {
+    const el = find(ref)
+    if (!el || !typed(el) || pressed(el) || el.type === 'file' || el.disabled || el.readOnly) return 'refused'
+    el.scrollIntoView({ block: 'center' })
+    if (el.matches('input[type=checkbox],input[type=radio]')) {
+      if (el.checked !== (value !== 'off')) el.click()
+      return 'done'
+    }
+    if (el.matches('select')) {
+      const option = [...el.options].find((o) => tidy(o.label) === tidy(value) || o.value === value)
+      if (!option) return 'refused'
+      el.value = option.value
+      change(el)
+      return 'done'
+    }
+    if (!blank(el)) return (el.isContentEditable ? el.innerText : el.value) === value ? 'done' : 'filled'
+    el.focus()
+    if (!el.isContentEditable && !el.matches('textarea,input[type=text],input[type=email],input[type=tel],input[type=url],input[type=search],input[type=number]')) {
+      el.value = value
+      change(el)
+      return 'done'
+    }
+    return 'type'
+  },
+}
+})()`

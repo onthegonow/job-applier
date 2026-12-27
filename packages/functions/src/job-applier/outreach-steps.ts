@@ -39,6 +39,19 @@ const underWay = async (db: Store, runId: string) =>
       .executeTakeFirst(),
   )
 
+/** The approved text while it is claimed, and whether its readback was verified. */
+export async function approvedText(
+  db: Store,
+  { runId, jobId, id, revision }: z.infer<typeof SendContext>,
+) {
+  const now = await loadLead(db, jobId, id, revision)
+  const claimed = now?.runId === runId && now.lead.state === 'sending' ? now.lead : null
+  return {
+    text: claimed?.text ?? null,
+    verified: claimed?.verifiedRevision === revision,
+  }
+}
+
 /**
  * The text is released once, by moving this exact revision from queued to sending. Every refusal
  * is `{ stop: true }`, and a stopped message is never released again.

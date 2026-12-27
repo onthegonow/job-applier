@@ -1,0 +1,54 @@
+import { ConflictError } from '#pikku/error'
+import { pikkuSessionlessFunc } from '#pikku/function'
+import { browseForMain, mainTools } from '../../job-applier/browser-steps.js'
+import {
+  BrowseInput,
+  BrowseOutput,
+  BrowserSetup,
+  BrowserSetupInput,
+} from '../../job-applier/browser-setup.schemas.js'
+import { refuseInPreview } from '../../lib/preview.js'
+import { shareBrowserChoice } from '../../providers/task-access.js'
+
+export const setUpBrowser = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Read or change which browser does LinkedIn work and form filling. With `use: background` Job Applier runs its own browser out of sight, where the person signs in to LinkedIn once: `signIn` opens that window, and only the person types there. `linkedin` says whether it is signed in. Change it only when the person says so.',
+  auth: false,
+  input: BrowserSetupInput,
+  output: BrowserSetup,
+  func: async ({ backgroundBrowser: browser }, { use, signIn, check }) => {
+    if (use || signIn || check) refuseInPreview()
+    const { browser: installed } = await browser.state()
+    if ((use === 'background' || signIn || check) && !installed)
+      throw new ConflictError('Install Google Chrome or Brave first.')
+    if (use) {
+      await browser.choose(use)
+      shareBrowserChoice(use === 'background')
+    }
+    if ((signIn || check) && !(await browser.inUse()))
+      throw new ConflictError('Choose Job Applier’s own browser first.')
+    try {
+      if (signIn) await browser.signIn()
+      if (check) await browser.check()
+    } catch (error) {
+      throw new ConflictError('The background browser did not answer. Try again.', { cause: error })
+    }
+    return browser.state()
+  },
+})
+
+export const browseInBackground = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Read job listings in Job Applier’s own background browser, in a tab of the main thread’s own. Use it for every search while `setUpBrowser` says `use: background`. Call it without a name to list its calls. It only reads and saves listings: it never sends, applies or signs in.',
+  auth: false,
+  input: BrowseInput,
+  output: BrowseOutput,
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, { name, input = {} }) => {
+    if (!name) return { answer: { calls: mainTools } }
+    refuseInPreview()
+    const services = { kysely, catalogSheets, backgroundBrowser }
+    return { answer: await browseForMain(services, { name, input }) }
+  },
+})

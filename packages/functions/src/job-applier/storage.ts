@@ -8,6 +8,7 @@ import { chatGptApp } from '../providers/adapters/apps.js'
 import { execFile, spawn } from 'node:child_process'
 import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import type { Readable, Writable } from 'node:stream'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
 import {
@@ -419,7 +420,28 @@ function programOptions({ cwd, env }: ProgramCall) {
 }
 
 export const openProgram = (call: ProgramCall) =>
-  spawn(call.binary, call.args, { ...programOptions(call), stdio: ['pipe', 'pipe', 'pipe'] })
+  spawn(call.binary, call.args, {
+    ...programOptions(call),
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+
+/** The app's own browser. It is driven over its last two pipes, which nobody else can open. */
+export const openBrowser = (binary: string, folder: string, args: readonly string[]) => {
+  const options = programOptions({
+    binary,
+    args: [],
+    cwd: jobApplierPaths().root,
+    env: {},
+  })
+  mkdirSync(folder, { recursive: true, mode: 0o700 })
+  const child = spawn(binary, ['--user-data-dir=' + folder, ...args], {
+    ...options,
+    stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+  })
+  return child as typeof child & {
+    stdio: [null, null, null, Writable, Readable]
+  }
+}
 
 /** Runs it to its end. Throws when it fails or takes too long. */
 export async function runProgram(call: ProgramCall, timeout: number) {

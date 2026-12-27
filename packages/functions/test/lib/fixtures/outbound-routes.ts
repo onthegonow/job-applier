@@ -61,6 +61,7 @@ const routes: Record<string, () => unknown> = {
   assistantTurn: () => codexTurn({ root, instruction: 'synthetic', data: {} }),
   assistantArchive: () => archiveCodexThread(root, thread),
   assistantPlugin: () => storage.runProgram({ binary: 'x', args: [], cwd: root, env: {} }, 1000),
+  backgroundBrowser: () => storage.openBrowser('/usr/bin/true', join(root, 'local/browser'), []),
   browserFocus: () => storage.focusApplicationTab('https://example.com/form'),
   sheetsRead: () => sheets.read('A1:B2'),
   sheetsWrite: () => sheets.write([{ range: 'A1', values: [['x']] }]),

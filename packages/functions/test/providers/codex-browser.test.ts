@@ -319,3 +319,41 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
     { message: 'connector' },
   )
 })
+
+void test('a turn in the app’s own browser gets its calls and nothing of the person’s', async (t) => {
+  const { provider } = await setup(t)
+  const sent = browserStandIn(
+    t,
+    [call('browser_open', { url: 'https://example.org/' })],
+    undefined,
+    {
+      servers: { cua_repl: { command: 'synthetic' } },
+    },
+  )
+  const seen: unknown[] = []
+  const task = request({
+    steps: {
+      handler: 'browser',
+      context: { run: 'run', kind: 'form', inner: null },
+      tools: [{ name: 'browser_open', description: 'Synthetic.', inputSchema: {} }],
+      answer: async (given) => (seen.push(given.name), { text: 'page' }),
+    },
+    // The thread's earlier turns ran in the other browser, with other calls.
+    thread: {
+      id: threadId,
+      title: 'Synthetic',
+      opened: async () => {},
+      verify: async () => {},
+    },
+  })
+  await provider.start(task)
+  assert.ok((await provider.collect(task.taskId, task.schema)).ok)
+  assert.deepEqual(seen, ['browser_open'])
+  const log = sent()
+  assert.ok(!log.some(({ method }) => method === 'thread/resume'))
+  const { params } = log.find(({ method }) => method === 'thread/start')
+  assert.equal(params.config.mcp_servers.cua_repl.enabled, false)
+  const names = params.dynamicTools.map((tool: { name: string }) => tool.name)
+  assert.ok(names.includes('browser_open') && names.includes('approved_form_answers'))
+  assert.match(JSON.stringify(log.find(({ method }) => method === 'turn/start')), /own browser/)
+})

@@ -66,5 +66,9 @@ export const lifecycle = pikkuServerLifecycle({
       logger.warn(reason)
     }
   },
-  beforeStop: async ({ schedulerService }) => schedulerService.stop(),
+  beforeStop: async ({ schedulerService, backgroundBrowser }) => {
+    await schedulerService.stop()
+    // Quitting it properly saves its sign-ins.
+    await backgroundBrowser.stop()
+  },
 })

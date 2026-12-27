@@ -80,8 +80,8 @@ export const startAssistantTurn = pikkuSessionlessFunc({
   description: 'Give a request to its assistant as one task. Form entry is never begun twice.',
   input: AssignedTurn,
   output: StartedTurn,
-  func: async ({ kysely, catalogSheets }, turn, { workflowStep }) =>
-    startTurn({ kysely, catalogSheets }, turn, workflowStep!.runId),
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, turn, { workflowStep }) =>
+    startTurn({ kysely, catalogSheets, backgroundBrowser }, turn, workflowStep!.runId),
 })
 export const checkAssistantTurn = pikkuSessionlessFunc({
   description: 'Say whether a request is answered, failed or cancelled.',

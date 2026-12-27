@@ -11,7 +11,12 @@ import {
 import { previewMode } from '../lib/preview.js'
 import { installedAssistants } from './detect.js'
 
-type Access = { url: string; token: string }
+type Access = {
+  url: string
+  token: string
+  /** Browser work runs in the app's own browser, so the plugin's guard keeps workers out of any other. */
+  ownBrowser?: boolean
+}
 
 export const accessFile = () => join(jobApplierPaths().local, 'assistant-access.json')
 
@@ -29,10 +34,18 @@ export function assistantAccess(): Access {
   const url = localIntakeUrl('/api')
   const current = sharedAccess()
   if (current?.url === url) return current
-  const access = { url, token: current?.token ?? randomBytes(32).toString('base64url') }
+  const access = {
+    ...current,
+    url,
+    token: current?.token ?? randomBytes(32).toString('base64url'),
+  }
   saveLocal(accessFile(), access)
   return access
 }
+
+/** Tells the plugin's guard which browser the workers may use. */
+export const shareBrowserChoice = (ownBrowser: boolean) =>
+  saveLocal(accessFile(), { ...assistantAccess(), ownBrowser })
 
 /**
  * Lets every installed assistant find this server. Called when the server starts, because its port
