@@ -262,7 +262,7 @@ async function answer({ method, params }) {
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'job-applier', version: '0.6.3' },
+      serverInfo: { name: 'job-applier', version: '0.6.4' },
     }
   if (method === 'ping') return {}
   if (method === 'tools/list') return { tools }
