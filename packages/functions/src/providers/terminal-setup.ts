@@ -50,6 +50,8 @@ function fix(app: View, code: z.infer<typeof AssistantProblem>): string {
       return `${name} is installed but did not start. Open it once, finish any update, then check again.`
     case 'signed_out':
       return `${name} is signed out. Open the app, sign in with your subscription, then check again.`
+    case 'preview':
+      return `This is a preview copy of Job Applier, which is cut off from ${name}. Open the installed app instead.`
     case 'no_plugin':
       return `Install the Job Applier plugin in the ${name} app and restart the app, then check again.`
     case 'no_thread':

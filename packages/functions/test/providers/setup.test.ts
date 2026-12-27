@@ -46,6 +46,12 @@ void test('only Claude: no other program ever starts, and it needs a thread firs
   await assert.rejects(setup({ check: 'codex' }), /not installed/)
   await assert.rejects(setup({ choose: 'codex' }), /not installed/)
 
+  // A preview copy refuses the plugin, so it says that and not that the plugin is missing.
+  process.env.JOB_APPLIER_PREVIEW = '1'
+  t.after(() => delete process.env.JOB_APPLIER_PREVIEW)
+  assert.equal(of((await setup()).assistants, 'claude').problem, 'preview')
+  delete process.env.JOB_APPLIER_PREVIEW
+
   await queue.seen('plugin')
   view = await setup()
   assert.deepEqual([view.next, view.about], ['thread', 'claude'])

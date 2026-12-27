@@ -55,6 +55,8 @@ export function AppUpdates() {
     return () => clearTimeout(timer)
   }, [until])
   const show = available && latest !== hidden
+  // Without a code the app gets no updates, and nothing else on the page says so.
+  const needsCode = !show && !update?.off && !!update?.problem?.startsWith('invite-')
   const defer = () => {
     const value = `${latest}:${Date.now() + day}`
     setLater(value)
@@ -68,13 +70,19 @@ export function AppUpdates() {
   return (
     <Sheet>
       <SheetTrigger asChild>
-        <Button size="sm" variant={show ? 'secondary' : 'ghost'} title={m.update__title()}>
+        <Button
+          size="sm"
+          variant={show || needsCode ? 'secondary' : 'ghost'}
+          title={m.update__title()}
+        >
           {show && <Download aria-hidden />}
           {show
             ? m.update__available()
-            : installed
-              ? m.update__version({ version: installed })
-              : m.update__title()}
+            : needsCode
+              ? m.update__invite_needed()
+              : installed
+                ? m.update__version({ version: installed })
+                : m.update__title()}
         </Button>
       </SheetTrigger>
       <SheetContent closeLabel={m.update__close()} className="overflow-y-auto">

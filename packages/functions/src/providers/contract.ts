@@ -30,6 +30,7 @@ export const ErrorCode = z.enum([
 
 /** What can stop an assistant before a task is tried. Each has its own message and fix. */
 export const Blocker = z.enum([
+  'preview',
   'not_installed',
   'cannot_open',
   'signed_out',

@@ -22,6 +22,7 @@ const { id } = claudeApp
 
 // Only what this provider can see without a task.
 const problems: Partial<Record<z.infer<typeof Blocker>, string>> = {
+  preview: 'This is a preview copy, which is cut off from the assistant.',
   not_installed: 'The Claude app is not installed.',
   no_plugin:
     'The Job Applier plugin is missing from Claude. Install or turn it on, then open a new thread.',
@@ -115,8 +116,10 @@ export function claudeDesktopProvider({
 
   async function blocker(): Promise<z.infer<typeof Blocker> | null> {
     if (!pathExists(app)) return 'not_installed'
+    // A preview copy refuses the plugin, so it would never be seen here.
+    if (previewCopy()) return 'preview'
     // The plugin reads this file to find the app.
-    if (!previewCopy()) assistantAccess()
+    assistantAccess()
     const { plugin, thread } = await queue.lastSeen()
     if (plugin === null) return 'no_plugin'
     if (!chosenThread(claudeApp.wokenBy)) return 'no_thread'

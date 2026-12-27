@@ -43,6 +43,8 @@ export function assistantProblem({
       return m.provider__fixOpen({ name })
     case 'signed_out':
       return m.provider__fixSignIn({ name })
+    case 'preview':
+      return m.provider__fixPreview({ name })
     case 'no_plugin':
       return m.provider__fixPlugin({ name })
     case 'no_thread':
