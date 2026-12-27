@@ -3,6 +3,7 @@ import { Disclosure } from '@/components/Disclosure'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
+import { useSearch } from '@tanstack/react-router'
 import { Archive, ArrowUpRight, FileCheck2, RefreshCw } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@project/blocks/ui/card'
@@ -12,6 +13,7 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { asI18n, m } from '@/i18n/messages'
 import { apiUrl } from '@/lib/api'
 import { desktop } from '@/lib/desktop'
+import { focused, useLanding } from '@/lib/landing'
 
 const rememberedRun = 'job-applier:workflow-run'
 const runIdPattern = /^[A-Za-z0-9_-]{1,128}$/
@@ -96,6 +98,11 @@ export function Workflows() {
     }
   }
 
+  // A link from the Needs-you list names the run that waits for an answer.
+  const named = focused(useSearch({ from: '/app/workflows' }).focus, 'run')
+  const asked = named && runIdPattern.test(named) ? named : undefined
+  useLanding(asked, true, () => asked && selectRun(asked))
+
   return (
     <div className="mx-auto max-w-6xl space-y-4 pb-20 md:pb-6">
       <h1 className="pt-4 text-xl font-semibold">{m.nav__runs()}</h1>
@@ -129,7 +136,7 @@ export function Workflows() {
             </Button>
           </form>
           {runId ? (
-            <RunTimeline key={runId} runId={runId} />
+            <RunTimeline key={runId} runId={runId} asked={runId === asked} />
           ) : (
             <p className="text-sm text-muted-foreground">{m.run__empty()}</p>
           )}
@@ -335,7 +342,7 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
   )
 }
 
-function RunTimeline({ runId }: { runId: string }) {
+function RunTimeline({ runId, asked }: { runId: string; asked: boolean }) {
   const query = useQuery({
     queryKey: ['job-applier-run', runId],
     queryFn: () => readRun(runId),
@@ -348,6 +355,7 @@ function RunTimeline({ runId }: { runId: string }) {
   const run = query.data
   const review = useMutation({ mutationFn: decideReview, onSuccess: () => query.refetch() })
   const terminal = !!run && !activeStatuses.has(run.status)
+  const landing = useLanding(asked ? runId : undefined, run && run.waitingForReview && !!run.review)
 
   return (
     <div className="space-y-3">
@@ -376,6 +384,11 @@ function RunTimeline({ runId }: { runId: string }) {
           {m.run__refresh()}
         </Button>
       </div>
+      {landing.done && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {m.out__alreadyDone()}
+        </p>
+      )}
       {query.isPending && <p role="status">{m.job__loading()}</p>}
       {query.isError && (
         <p role="alert" className="text-sm text-destructive">
@@ -410,6 +423,7 @@ function RunTimeline({ runId }: { runId: string }) {
       {run?.review && <Requirements jobId={run.review.jobId} />}
       {run?.waitingForReview && run.review && (
         <ReviewGate
+          land={landing.ref}
           runId={runId}
           review={run.review}
           busy={review.isPending || review.isSuccess}
@@ -467,12 +481,14 @@ function Requirements({ jobId }: { jobId: string }) {
 }
 
 function ReviewGate({
+  land,
   runId,
   review,
   busy,
   error,
   onDecision,
 }: {
+  land?: (item: HTMLElement | null) => void
   runId: string
   review: NonNullable<Run['review']>
   busy: boolean
@@ -481,6 +497,7 @@ function ReviewGate({
 }) {
   return (
     <section
+      ref={land}
       className="space-y-2 rounded-md border bg-muted/40 p-3"
       aria-label={m.run__needsReview()}
     >

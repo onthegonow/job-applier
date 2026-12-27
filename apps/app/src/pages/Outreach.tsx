@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { useJob, isSubmitted, type Job } from '@/lib/tracker'
 import { useSearch } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   ImageOff,
   ArrowUpRight,
@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@project/blocks/ui/avatar'
 import { AssistantNotice } from '@/components/AssistantNotice'
+import { focused, useLanding } from '@/lib/landing'
 import { useAutomationRefusal } from '@/lib/provider'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
@@ -138,27 +139,18 @@ function Board({ job }: { job: Job }) {
   }, [deadline])
 
   // A link from the Needs-you list names one lead. Land on it once the leads are read.
-  const { focus } = useSearch({ from: '/app/outreach' })
-  const target = focus?.slice('lead:'.length)
-  const row = useRef<HTMLButtonElement>(null)
-  const [landed, land] = useState<{ id: string; done: boolean }>()
+  const target = focused(useSearch({ from: '/app/outreach' }).focus, 'lead')
   const found = leads.findIndex((l) => l.id === target)
   const state = leads[found]?.state
-  if (target && query.data && landed?.id !== target) {
-    const open =
-      state === 'blocked' ||
-      state === 'uncertain' ||
-      state === 'replied' ||
-      (state === 'draft' && isSubmitted(job))
-    land({ id: target, done: !open })
-    if (found >= 0) pick(found)
-  }
-  const arrived = landed?.id
-  useEffect(() => {
-    if (!arrived) return
-    row.current?.scrollIntoView({ block: 'center' })
-    row.current?.focus()
-  }, [arrived])
+  const landing = useLanding(
+    target,
+    query.data &&
+      (state === 'blocked' ||
+        state === 'uncertain' ||
+        state === 'replied' ||
+        (state === 'draft' && isSubmitted(job))),
+    () => found >= 0 && pick(found),
+  )
 
   const today = query.data?.today
   const atLimit = (l: { connection: string }) => {
@@ -190,7 +182,7 @@ function Board({ job }: { job: Job }) {
     <main className="mx-auto max-w-6xl space-y-5 px-5 py-7">
       <h1 className="text-xl font-semibold">{m.out__title()}</h1>
       <AssistantNotice feature="outreach" />
-      {landed?.done && landed.id === target && (
+      {landing.done && (
         <p role="status" className="text-sm text-muted-foreground">
           {m.out__alreadyDone()}
         </p>
@@ -254,7 +246,7 @@ function Board({ job }: { job: Job }) {
           {leads.map((l, i) => (
             <Card variant="panel" className="relative" key={l.id}>
               <Button
-                ref={l.id === target ? row : undefined}
+                ref={l.id === target ? landing.ref : undefined}
                 variant="ghost"
                 size="comment"
                 className="absolute inset-0 h-full"
