@@ -52,6 +52,7 @@ export async function importTranscript(
     if (known.length) {
       // The old items quote the old words, so this revision is read afresh.
       await tx.deleteFrom('jobApplierInterviewItems').where('interviewId', '=', id).execute()
+      await tx.deleteFrom('jobApplierInterviewScores').where('interviewId', '=', id).execute()
       await tx
         .updateTable('jobApplierInterviews')
         .set({ title, startedAt, endedAt, extractionState: 'none', leftOut: 0 })
@@ -161,6 +162,10 @@ export async function removeInterview(
       throw new Error('Could not delete the transcript file. Try again.')
   }
   await db.transaction().execute(async (tx) => {
+    await tx
+      .deleteFrom('jobApplierInterviewScores')
+      .where('interviewId', '=', interviewId)
+      .execute()
     await tx.deleteFrom('jobApplierInterviewItems').where('interviewId', '=', interviewId).execute()
     await tx.deleteFrom('jobApplierTranscripts').where('interviewId', '=', interviewId).execute()
     await tx.deleteFrom('jobApplierInterviews').where('id', '=', interviewId).execute()

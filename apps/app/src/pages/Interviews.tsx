@@ -36,6 +36,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@project/blocks/ui/tab
 import { Textarea } from '@project/blocks/ui/textarea'
 import { InterviewPrep } from '@/components/InterviewPrep'
 import { InterviewReplies } from '@/components/InterviewReplies'
+import { NextRound, ScoringStatus } from '@/components/InterviewScores'
 import { InterviewTable } from '@/components/InterviewTable'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
@@ -197,6 +198,8 @@ function Detail({ interview, onDeleted }: { interview: Interview; onDeleted: () 
             : m.interview__leftOut({ count: data.leftOut })}
         </p>
       )}
+      {state === 'done' && <ScoringStatus interview={data} />}
+      <NextRound interview={data} />
       {items.length > 0 && (
         <Tabs
           value={show}

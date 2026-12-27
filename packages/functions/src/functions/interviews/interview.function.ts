@@ -5,6 +5,7 @@ import {
   InterviewIdInput,
   InterviewList,
   InterviewListInput,
+  InterviewScores,
   MapInterviewInput,
   TranscriptFileInput,
   TranscriptPasteInput,
@@ -19,7 +20,13 @@ import {
   transcriptUpload,
 } from '../../interviews/interview-store.js'
 import { PrepInput, PrepSheet, readPrep } from '../../interviews/prep.js'
-import { listInterviews, readingRun, readInterview } from '../../interviews/interview-view.js'
+import {
+  lastRun,
+  listInterviews,
+  readingWork,
+  readInterview,
+  scoringWork,
+} from '../../interviews/interview-view.js'
 import { transcriptOf } from '../../interviews/read-transcript.js'
 import { clearTask } from '../../providers/registry.js'
 import { parseTranscriptText } from '../../interviews/transcript-text.js'
@@ -51,6 +58,23 @@ export const readInterviewPrep = pikkuSessionlessFunc({
   input: PrepInput,
   output: PrepSheet,
   func: async ({ kysely }, { jobId }) => readPrep({ kysely }, jobId),
+})
+
+export const readInterviewScores = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Read one interview’s questions and requirements with the score of each answer, a stronger example, and what to prepare for the next round. Scores run from 1 to 4 and are a review aid. The IDs are in the rounds of readInterviewPrep.',
+  auth: false,
+  input: InterviewIdInput,
+  output: InterviewScores,
+  func: async ({ kysely, workflowService }, { interviewId }) => {
+    const {
+      segments: _,
+      leftOut: __,
+      ...scores
+    } = await readInterview({ kysely, workflowService }, interviewId)
+    return scores
+  },
 })
 
 export const requestTranscriptUpload = pikkuSessionlessFunc({
@@ -106,14 +130,16 @@ export const deleteInterview = pikkuSessionlessFunc({
     const latest = await transcriptOf(kysely, interviewId).catch(() => undefined)
     await removeInterview(kysely, content, interviewId)
     if (!latest) return
-    // A reading still under way holds the transcript in its task. Without it, the run ends.
-    const run = await readingRun({ kysely, workflowService }, interviewId, latest.revision)
-    if (!run) return
-    const tasks = await kysely
-      .selectFrom('jobApplierAssistantTasks')
-      .select(['taskId', 'provider'])
-      .where('runId', '=', run.id)
-      .execute()
-    for (const task of tasks) await clearTask(kysely, task)
+    // Work still under way holds the transcript in its task. Without it, the run ends.
+    for (const work of [readingWork, scoringWork]) {
+      const run = await lastRun({ kysely, workflowService }, work(interviewId, latest.revision))
+      if (!run) continue
+      const tasks = await kysely
+        .selectFrom('jobApplierAssistantTasks')
+        .select(['taskId', 'provider'])
+        .where('runId', '=', run.id)
+        .execute()
+      for (const task of tasks) await clearTask(kysely, task)
+    }
   },
 })

@@ -6,6 +6,7 @@ const read = (interviewId: string) => desktop.post('/interviews/read', { intervi
 export type Interview = Awaited<ReturnType<typeof list>>['interviews'][number]
 export type InterviewDetail = Awaited<ReturnType<typeof read>>
 export type Item = InterviewDetail['items'][number]
+export type ItemScore = InterviewDetail['review']['scores'][number]
 export type Quote = Item['quotes'][number]
 export type PartState = Item['parts'][number]['state']
 
@@ -38,7 +39,8 @@ export const useInterview = (id: string) =>
   useQuery({
     queryKey: [...key, id],
     queryFn: () => read(id),
-    refetchInterval: ({ state }) => (state.data?.state === 'reading' ? 4000 : false),
+    refetchInterval: ({ state }) =>
+      state.data?.state === 'reading' || state.data?.review.state === 'scoring' ? 4000 : false,
   })
 export function useRefreshInterviews() {
   const client = useQueryClient()

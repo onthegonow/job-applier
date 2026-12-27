@@ -91,6 +91,9 @@ void test('each pause and wait lasts as long as it should', () => {
     'reviewApplicationInbox: tpl,Wait for the decisions again ,item,turn, ,item,again,':
       '30s for 12h',
     'reviewApplicationInbox: tpl,Wait out the usage limit ,item,turn, ,item,again,': 'wait',
+    'scoreInterviewAnswers: Wait for the scores': '15s for 12h',
+    'scoreInterviewAnswers: tpl,Wait for the scores again ,item,again,': '15s for 12h',
+    'scoreInterviewAnswers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'suggestRules: Wait for the rules': '30s for 12h',
     'wakeMainThread: Wait for the thread to read it': '15s for 5min',
   })

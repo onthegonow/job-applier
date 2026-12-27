@@ -12,7 +12,10 @@ import { assistantServer, mcpClient } from '../providers/assistant-server.test.j
 const generated = (file: string) =>
   JSON.parse(readFileSync(fileURLToPath(new URL('../../.pikku/' + file, import.meta.url)), 'utf8'))
 
-/** The page route of each tool. `readOpportunity` joins two others, and the page has a file picker. */
+/**
+ * The page route of each tool. `readOpportunity` joins two others, the page has a file picker, and
+ * it reads scores with the whole interview.
+ */
 const tools: Record<string, string | null> = {
   readOnboarding: '/onboarding/read',
   findResumes: null,
@@ -50,6 +53,8 @@ const tools: Record<string, string | null> = {
   decideInterviewReply: '/interviews/reply-decision',
   settleInterviewReplySend: '/interviews/reply-outcome',
   readInterviewPrep: '/interviews/prep',
+  readInterviewScores: null,
+  startInterviewScoring: '/interviews/score',
 }
 
 /** Why the main agent has no tool for a function a page calls: by wiring file, or by name. */

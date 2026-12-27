@@ -15,6 +15,7 @@ import {
   TableHeader,
   TableRow,
 } from '@project/blocks/ui/table'
+import { AnswerScore } from '@/components/InterviewScores'
 import { asI18n, m } from '@/i18n/messages'
 import { clock, overall, type InterviewDetail, type Item, type Quote } from '@/lib/interviews'
 
@@ -86,7 +87,7 @@ function Answer({ item, children }: { item: Item; children?: React.ReactNode }) 
 
 /** What they asked or needed beside what was answered. Below 640 pixels each row stacks. */
 export function InterviewTable({
-  interview: { items, segments },
+  interview: { items, segments, review },
   type,
   open,
 }: {
@@ -95,6 +96,10 @@ export function InterviewTable({
   open: OpenQuote
 }) {
   const times = useMemo(() => new Map(segments.map(({ id, at }) => [id, at])), [segments])
+  const scores = useMemo(
+    () => new Map(review.scores.map((score) => [score.itemId, score])),
+    [review.scores],
+  )
   const columns = useMemo<ColumnDef<Item>[]>(
     () => [
       {
@@ -121,11 +126,12 @@ export function InterviewTable({
         cell: ({ row: { original: item } }) => (
           <Answer item={item}>
             {item.answer && <Quotes quotes={item.answer.quotes} times={times} open={open} />}
+            <AnswerScore score={scores.get(item.id)} />
           </Answer>
         ),
       },
     ],
-    [times, open],
+    [times, open, scores],
   )
   const columnFilters = useMemo(() => (type ? [{ id: 'type', value: type }] : []), [type])
   const table = useReactTable({

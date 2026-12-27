@@ -10,6 +10,7 @@ import {
   requestTranscriptUpload,
 } from '../functions/interviews/interview.function.js'
 import { startInterviewReading } from '../functions/interviews/reading.function.js'
+import { startInterviewScoring } from '../functions/interviews/scoring.function.js'
 import {
   decideInterviewReply,
   getInterviewReplies,
@@ -23,6 +24,13 @@ wireHTTP({
   route: '/interviews/read-transcript',
   auth: false,
   func: startInterviewReading,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/interviews/score',
+  auth: false,
+  func: startInterviewScoring,
   middleware: [localOperator],
 })
 wireHTTP({
