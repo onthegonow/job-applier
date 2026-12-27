@@ -35,6 +35,7 @@ The scheduled check, every 15 minutes in the chosen main thread:
 - Call `poll_updates`. It returns what is new, oldest first, and starts nothing.
 - Tell the person what matters and leave out routine work. Stay quiet if nothing is new.
 - When every update is handled, call `acknowledge_updates` with the last `sequence`. If `more` is true, poll again. Never acknowledge an update you did not see or could not handle.
+- When something is new, the app may start the same check sooner with a message that begins “Scheduled check”. It comes from the app, not from the person.
 - In a scheduled check, never call `call_app_tool`, `bind_main_thread` or `release_main_thread`. What needs doing waits for the person.
 
 These tools are for this thread only. Never pass them to another agent. If they are missing, the person can connect them in Job Applier's setup.

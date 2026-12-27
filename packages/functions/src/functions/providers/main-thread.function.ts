@@ -60,7 +60,10 @@ const former = (binding: Binding | null) =>
 /** The assistant and thread that may change the main thread, or a refusal. */
 function person({ assistant, thread, helper, scheduled }: z.infer<typeof Caller>) {
   if (helper) throw new ForbiddenError('Only the thread the person talks to can do this.')
-  if (scheduled) throw new ForbiddenError('A scheduled check cannot do this. The person must ask.')
+  if (scheduled)
+    throw new ForbiddenError(
+      'A scheduled check cannot do this. The person must ask, in a new message once this turn is over.',
+    )
   const app = assistantById(assistant)
   if (!app || !isThread(thread))
     throw new ConflictError(

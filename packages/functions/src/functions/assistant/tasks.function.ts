@@ -5,6 +5,7 @@ import { isPaused } from '../../job-applier/pause.js'
 import { kindsFor } from '../../providers/worker-kinds.js'
 import { Blocked } from '../../providers/contract.js'
 import { answerStep, StepHandlerName } from '../../providers/task-steps.js'
+import { whatWaits } from '../../providers/main-thread.js'
 import { taskQueue } from '../../providers/task-queue.js'
 import {
   ClaimTaskInput,
@@ -110,9 +111,6 @@ export const waitForAssistantTasks = pikkuSessionlessFunc({
     const queue = taskQueue(kysely)
     await queue.seen('plugin')
     await queue.seen('thread')
-    return {
-      chosen: true,
-      waiting: (await isPaused({ kysely })) ? 0 : await queue.announce(repeat),
-    }
+    return { chosen: true, waiting: (await whatWaits(kysely, main, repeat)).tasks }
   },
 })

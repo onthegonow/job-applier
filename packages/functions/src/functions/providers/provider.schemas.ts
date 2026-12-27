@@ -35,6 +35,8 @@ export const MainThreadView = z.object({
   assistant: z.string(),
   name: z.string(),
   wokenBy: z.enum(['heartbeat', 'plugin']),
+  /** What wakes it when something waits. With `check`, only its own scheduled check does. */
+  wake: z.enum(['plugin', 'message', 'check']),
   /** Epoch milliseconds. Null for a thread chosen before this was kept. */
   boundAt: z.number().nullable(),
   /** When it last asked for updates, or last listened for work. */

@@ -27,6 +27,8 @@ export type Plan = {
   exit?: boolean
   /** The turn starts and never ends. */
   hang?: boolean
+  /** An older program, without a queue for its threads. */
+  noQueue?: boolean
 }
 
 // Speaks the app-server protocol from plan.json beside it, and logs each start and prompt.
@@ -38,6 +40,7 @@ fs.appendFileSync(here('started.log'), process.argv.slice(1).join(' ') + '\n')
 const plan = JSON.parse(fs.readFileSync(here('plan.json'), 'utf8'))
 if (plan.exit) process.exit(1)
 const thread = { id: '00000000-0000-4000-8000-0000000000aa' }
+const queued = () => fs.existsSync(here('queue.json')) ? JSON.parse(fs.readFileSync(here('queue.json'), 'utf8')) : []
 const emit = (message) => console.log(JSON.stringify(message))
 require('node:readline').createInterface({ input: process.stdin }).on('close', () => process.exit(0)).on('line', (line) => {
   const { id, method, params } = JSON.parse(line)
@@ -45,6 +48,12 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
   if (method === 'initialize') return emit({ id, result: { userAgent: 'codex/1.2.3' } })
   if (method === 'account/read') return emit({ id, result: { account: plan.account === undefined ? { type: 'chatgpt' } : plan.account, requiresOpenaiAuth: true } })
   if (method === 'account/rateLimits/read') return emit({ id, result: { rateLimits: { primary: { usedPercent: 100, resetsAt: plan.resetsAt } } } })
+  if (method === 'thread/queue/list') return emit({ id, result: { data: queued() } })
+  if (method === 'thread/queue/add') {
+    if (plan.noQueue) return emit({ id, error: { message: 'unknown method' } })
+    fs.writeFileSync(here('queue.json'), JSON.stringify([...queued(), params]))
+    return emit({ id, result: {} })
+  }
   // Installs as the real one does: a copy in its cache, and one entry each in its settings.
   if (/^(plugin|marketplace)\//.test(method)) {
     fs.appendFileSync(here('installs.log'), method + '\n')
@@ -140,6 +149,15 @@ export function mac(t: TestContext, installed: Installed) {
     config: join(root, 'assistant/config.toml'),
     /** What was asked of its plugin installer. */
     installs: () => lines('installs.log'),
+    /** The messages that wait in the assistant's threads. */
+    queued: () => {
+      const file = join(root, 'queue.json')
+      return (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : []) as {
+        threadId: string
+        clientUserMessageId: string
+        input: { text: string }[]
+      }[]
+    },
     prompts: () => lines('prompts.log').map((line) => JSON.parse(line) as string),
     settings: () => (existsSync(settings) ? readFileSync(settings, 'utf8') : null),
     writeSettings(text: string) {

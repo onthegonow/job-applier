@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { answerAsWorker, app, mac } from './setup-machine.test.js'
 
 const of = <T extends { id: string }>(assistants: T[], id: string) =>
@@ -278,4 +280,65 @@ void test('settings show the main thread, how its check goes, and release it', a
     .select('cursor')
     .executeTakeFirstOrThrow()
   assert.equal(cursor, 'synthetic', 'the next thread goes on where this one stopped')
+})
+
+void test('something new wakes the ChatGPT main thread once, and the check stays for the rest', async (t) => {
+  const { queued, started, plan } = mac(t, { chatGpt: true, claude: true })
+  const { run, settled, over, bind, db, setup } = await app(t)
+  const thread = randomUUID()
+  const long = Date.now() - 60 * 60_000
+  const news = (eventKey: string) =>
+    db
+      .insertInto('jobApplierEvents')
+      .values({ eventKey, kind: 'x', summary: 'private', occurredAt: 1 })
+      .execute()
+  const look = () => run('wakeWaitingThread', undefined)
+  const wakes = () => db.selectFrom('workflowRuns').select('workflowRunId').execute()
+  await news('one')
+  await bind('codex', { thread })
+  await look()
+  assert.equal((await wakes()).length, 0, 'its first check has not read the feed yet')
+  await bind('codex', { thread, polledMs: long })
+  await look()
+  while (!queued().length) await sleep(10)
+  const [{ threadId, input }] = queued()
+  assert.equal(threadId, thread)
+  assert.match(input[0].text, /poll_updates/)
+  assert.doesNotMatch(input[0].text, /private/)
+  await news('two')
+  await look()
+  assert.equal((await wakes()).length, 1, 'it has not answered the first message')
+  await db
+    .updateTable('jobApplierMainThread')
+    .set({ polledMs: Date.now() + 1000, wake: 'check' })
+    .execute()
+  const [{ workflowRunId }] = await wakes()
+  assert.equal((await over(workflowRunId)).status, 'completed')
+  assert.equal((await setup()).mainThread?.wake, 'message', 'it answered')
+
+  // What only completed can wait for its next check, and starts nothing.
+  const answered = { polledMs: long + 1, wokenMs: long, wokenSequence: 2 }
+  await bind('codex', { thread, ...answered })
+  await news('workflow:one:completed')
+  const starts = started().length
+  await look()
+  assert.deepEqual([started().length, (await wakes()).length], [starts, 1])
+
+  rmSync(join(process.env.JOB_APPLIER_ROOT!, 'queue.json'))
+  plan({ noQueue: true })
+  await bind('codex', { thread, ...answered, wokenSequence: 3 })
+  await news('three')
+  for (let i = 0; i < 2; i++) await look()
+  await settled()
+  assert.deepEqual([queued().length, (await wakes()).length], [0, 2])
+  assert.equal((await setup()).mainThread?.wake, 'check')
+  // A wake is no update, or each would cause the next.
+  await run('pollOutcomes', undefined)
+  const kinds = await db.selectFrom('jobApplierEvents').select('kind').execute()
+  assert.ok(kinds.every(({ kind }) => kind === 'x'))
+
+  await bind('claude', { thread, polledMs: null })
+  const before = started().length
+  await look()
+  assert.equal(started().length, before, 'its plugin listens for itself')
 })

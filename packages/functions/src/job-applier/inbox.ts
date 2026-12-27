@@ -62,6 +62,34 @@ export async function publishReplies(db: Store, saved?: Queue['boards']) {
   }
 }
 
+/** What this mailbox's subscribers may read after a place in the feed. */
+const after = (db: Store, sequence: number, mailbox?: string) =>
+  db
+    .selectFrom(events)
+    .where('sequence', '>', sequence)
+    .where((eb) => eb.or([eb('mailbox', 'is', null), eb('mailbox', '=', mailbox ?? '')]))
+const lastRead = async (db: Store, sessionId: string) =>
+  (
+    await db
+      .selectFrom(subs)
+      .select('lastSequence')
+      .where('sessionId', '=', sessionId)
+      .executeTakeFirst()
+  )?.lastSequence ?? 0
+
+/**
+ * How many updates a subscriber has not read, past a place, that are worth waking someone for. A
+ * workflow that simply completed is routine: it is read at the next check.
+ */
+export async function newUpdates(db: Store, session: string, sequence: number) {
+  const place = Math.max(sequence, await lastRead(db, session))
+  const { updates, newest } = await after(db, place, settings().mailbox)
+    .where('eventKey', 'not like', 'workflow:%:completed')
+    .select((e) => [e.fn.countAll<number>().as('updates'), e.fn.max('sequence').as('newest')])
+    .executeTakeFirstOrThrow()
+  return { updates, newest }
+}
+
 export async function feed(
   db: Store,
   input: z.infer<typeof FeedInput>,
@@ -88,19 +116,11 @@ export async function feed(
         )
         .execute()
   }
-  const cursor = await db
-    .selectFrom(subs)
-    .select('lastSequence')
-    .where('sessionId', '=', sessionId)
-    .executeTakeFirst()
   const state = mailbox
     ? await db.selectFrom(inbox).selectAll().where('mailbox', '=', mailbox).executeTakeFirst()
     : undefined
-  const rows = await db
-    .selectFrom(events)
+  const rows = await after(db, await lastRead(db, sessionId), mailbox)
     .selectAll()
-    .where('sequence', '>', cursor?.lastSequence ?? 0)
-    .where((eb) => eb.or([eb('mailbox', 'is', null), eb('mailbox', '=', mailbox ?? '')]))
     .orderBy('sequence')
     .limit(30)
     .execute()
@@ -160,8 +180,8 @@ export async function collectOutcomes(
     for (const r of page) {
       const occurredAt = new Date(r.updatedAt).getTime()
       if (occurredAt < since || !['completed', 'failed', 'cancelled'].includes(r.status)) continue
-      // Setup shows its own checks where the person started them.
-      if (r.workflow === 'checkAssistant') continue
+      // Setup shows its own checks where the person started them, and a wake is about other updates.
+      if (r.workflow === 'checkAssistant' || r.workflow === 'wakeMainThread') continue
       const own = ownOutcome[r.workflow]?.(r.input ?? {}, r.id)
       const quiet = ['reviewApplicationInbox', 'linkedinOutreach', 'reconcileApplications']
       if (r.status === 'completed' && (own || quiet.includes(r.workflow))) continue

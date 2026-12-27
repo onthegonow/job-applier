@@ -225,7 +225,7 @@ void test('an assistant finds nothing to claim while paused, and the task keeps 
   const taskId = '00000000-0000-4000-8000-000000000007'
   await taskQueue(services.kysely).offer({
     taskId,
-    provider: 'synthetic',
+    provider: 'claude',
     kind: 'text',
     prompt: 'Synthetic prompt',
     schema: {},

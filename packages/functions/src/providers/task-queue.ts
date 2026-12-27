@@ -231,14 +231,15 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         return f.or([f(rank, '<', mine), f.and([f(rank, '=', mine), sooner])])
       })
 
-  /** What can be claimed now, in the order it is handed out. */
-  async function waiting() {
+  /** What can be claimed now, by this assistant if one is named, in the order it is handed out. */
+  async function waiting(provider?: string) {
     await expire()
     const [rows, taken] = await Promise.all([
       db
         .selectFrom(tasks)
         .select(['taskId', 'kind'])
         .where('state', '=', 'waiting')
+        .$if(!!provider, (q) => q.where('provider', '=', provider!))
         .orderBy(awaited)
         .orderBy('createdMs')
         .orderBy('taskId')
@@ -436,11 +437,11 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     },
 
     /**
-     * How many tasks wait, or 0 when all of them were already announced. Otherwise a thread
+     * How many tasks wait for this assistant, or 0 when all of them were already announced. Otherwise a thread
      * that cannot start a worker would be woken again after every turn.
      */
-    async announce(repeat: boolean) {
-      const ready = await waiting()
+    async announce(repeat: boolean, provider: string) {
+      const ready = await waiting(provider)
       if (!ready.length) return 0
       const { length } = ready
       const at = now()

@@ -32,6 +32,34 @@ export async function readBinding(db: Db): Promise<Binding | null> {
   return row?.thread && row.assistant ? (row as Binding) : null
 }
 
+/** What the app writes in a thread that it wakes. The thread then does its scheduled check. */
+export const wakeMessage = 'Scheduled check: Job Applier has something new. ' + heartbeatPrompt
+
+/** At most one message in this time, however much happens. */
+const betweenWakesMs = 5 * 60_000
+/**
+ * The last update a message may be about, or null while none is due: the thread does not read the
+ * feed yet, has not answered the last message, or had one just now.
+ */
+export const wakeAfter = ({ polledMs, wokenMs, wokenSequence, offered }: Binding) =>
+  !polledMs || (wokenMs && (polledMs <= wokenMs || Date.now() - wokenMs < betweenWakesMs))
+    ? null
+    : Math.max(wokenSequence ?? 0, offered ?? 0)
+
+/** Records a wake before it is sent. Null when it was recorded already or the thread changed. */
+export async function claimWake(db: Db, thread: string, sequence: number) {
+  const row = await db
+    .updateTable(table)
+    .set({ wokenSequence: sequence, wokenMs: Date.now() })
+    .where('thread', '=', thread)
+    .where((e) => e.or([e('wokenSequence', 'is', null), e('wokenSequence', '<', sequence)]))
+    .returningAll()
+    .executeTakeFirst()
+  return row ? (row as Binding) : null
+}
+export const recordWake = (db: Db, thread: string, wake: 'message' | 'check') =>
+  db.updateTable(table).set({ wake }).where('thread', '=', thread).execute()
+
 /** The app that a provider's main thread is in. */
 const appOf = (id: string) => assistantApps.find((app) => app.id === id)!
 const newWake = ({ wokenBy }: AssistantApp) => (wokenBy === 'plugin' ? 'plugin' : 'message')
@@ -160,7 +188,7 @@ export async function checkFeed<T extends { events: { sequence: number }[] }>(
     throw new ConflictError('Only acknowledge the last delivered batch')
   const result = await read({ session: current.cursor, ack })
   // Only while it is still the main one: the person may have chosen another in the meantime.
-  const kept = await db
+  await db
     .updateTable(table)
     .set(
       ack
@@ -169,7 +197,6 @@ export async function checkFeed<T extends { events: { sequence: number }[] }>(
     )
     .where('thread', '=', current.thread)
     .returning('id')
-    .executeTakeFirst()
-  if (!kept) throw new ConflictError(notMain)
+    .executeTakeFirstOrThrow(() => new ConflictError(notMain))
   return ack ? { acknowledged: ack, more: !!result.events.length } : result
 }

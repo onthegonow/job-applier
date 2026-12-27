@@ -157,16 +157,16 @@ void test('a release puts an interrupted task back and fails any other', async (
 
 void test('waiting work is announced once, then again after half an hour or on a fresh start', async (t) => {
   const { queue, clock } = await setup(t)
-  assert.equal(await queue.announce(false), 0)
+  assert.equal(await queue.announce(false, 'synthetic'), 0)
   await queue.offer(task)
   await queue.offer({ ...task, taskId: 'second' })
-  assert.equal(await queue.announce(false), 2)
-  assert.equal(await queue.announce(false), 0)
-  assert.equal(await queue.announce(true), 2)
+  assert.equal(await queue.announce(false, 'synthetic'), 2)
+  assert.equal(await queue.announce(false, 'synthetic'), 0)
+  assert.equal(await queue.announce(true, 'synthetic'), 2)
   await queue.offer({ ...task, taskId: 'third' })
-  assert.equal(await queue.announce(false), 3)
+  assert.equal(await queue.announce(false, 'synthetic'), 3)
   clock.now += 30 * 60_000 + 1
-  assert.equal(await queue.announce(false), 3)
+  assert.equal(await queue.announce(false, 'synthetic'), 3)
 })
 
 const act = {
@@ -286,10 +286,10 @@ void test('one browser task is out at a time, the person’s first and then the 
   ).filter(Boolean)
   assert.equal(others.length, 0)
   // The ones behind it are announced when the seat is free, not before.
-  assert.equal(await queue.announce(false), 0)
+  assert.equal(await queue.announce(false, 'synthetic'), 0)
   assert.equal((await queue.submit('fill', fill!.claimToken, '{"ok":true}')).result, 'accepted')
   assert.deepEqual(await ids(queue), ['read'])
-  assert.equal(await queue.announce(false), 1)
+  assert.equal(await queue.announce(false, 'synthetic'), 1)
   assert.equal(await queue.claim(id, 'early'), null)
   const first = await queue.claim('read', 'worker')
   assert.equal(await queue.release('read', first!.claimToken, 'needs_user'), true)

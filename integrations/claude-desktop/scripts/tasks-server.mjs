@@ -187,7 +187,8 @@ function callerOf(_meta) {
       turn.parent_thread_id ||
       /^(subagent|guardian_review|memory_consolidation)$/.test(turn.thread_source),
     ),
-    scheduled: /^automation/.test(turn.turn_trigger),
+    // A message from a queue may be the app's own, so nobody may be there.
+    scheduled: /^(automation|queue$)/.test(turn.turn_trigger),
   }
 }
 
@@ -219,7 +220,14 @@ const run = {
   release_task: (input) => patiently('release', input),
   // Asked once: a tool may start something, and the app says so itself if it did not.
   list_app_tools: () => appTool('list', {}),
-  call_app_tool: async ({ name, input }) => (await appTool('call', { name, input })).result ?? null,
+  async call_app_tool({ name, input }, { scheduled }) {
+    if (scheduled)
+      throw new Error(
+        'Nobody may be here now, so nothing was done. The person can ask for it in a new message, once this turn is over.',
+        { cause: 'tool' },
+      )
+    return (await appTool('call', { name, input })).result ?? null
+  },
   read_main_thread: (_input, caller) => mainThread('read', { caller }),
   bind_main_thread: ({ automation, replace }, caller) =>
     mainThread('bind', { caller, automation, replace }),

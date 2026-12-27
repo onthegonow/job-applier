@@ -144,6 +144,12 @@ export interface Provider {
   /** Absent where a plugin brings the tools. */
   appTools?: AppTools
   /**
+   * Leaves a message in the person's main thread, which starts a turn there when the thread is
+   * free. `id` is the same for the same message. Absent where the assistant's plugin listens and
+   * wakes the thread itself. It throws when the message may not have arrived.
+   */
+  wakeThread?(thread: string, message: string, id: string): Promise<void>
+  /**
    * One attempt under the request's `taskId`. Starting a task again attaches to it while it is
    * open or its answer is not cleared; one that failed or was cleared is asked anew. Work that
    * changes something outside is never asked again once a worker had it.

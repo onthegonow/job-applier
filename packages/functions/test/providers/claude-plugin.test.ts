@@ -289,6 +289,12 @@ void test('no one but a person’s own thread can become the main one', async (t
       /scheduled check cannot/,
       () => as(thread, { turn_trigger: 'automation_heartbeat_scheduled' })('bind_main_thread'),
     ],
+    // The app's own message starts a turn too.
+    [/scheduled check cannot/, () => as(thread, { turn_trigger: 'queue' })('bind_main_thread')],
+    [
+      /Nobody may be here/,
+      () => as(thread, { turn_trigger: 'queue' })('call_app_tool', { name: 'setPause' }),
+    ],
     [
       /not the ID/,
       async () => (await claude(thread))('bind_main_thread', { automation: 'job-applier-check' }),

@@ -20,6 +20,7 @@ import { taskQueue } from '../task-queue.js'
 import { chatGptApp } from './apps.js'
 import { browserTurn } from './codex-browser.js'
 import { withConnectors } from './codex-connectors.js'
+import { wakeThread } from './codex-wake.js'
 import { codexTools } from './codex-tools.js'
 
 const { id } = chatGptApp
@@ -206,6 +207,7 @@ export function codexProvider({ kysely, turn = codexTurn, home }: Deps): Provide
     blocker: async () => (isInstalled(chatGptApp) ? null : 'not_installed'),
     connectors: withConnectors,
     appTools: codexTools(home),
+    wakeThread,
     ...stored,
 
     /** Runs the whole turn, so the first check finds the task finished. */
