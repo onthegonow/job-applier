@@ -358,6 +358,7 @@ void test('no one but a person’s own thread can become the main one', async (t
 
 void test('Claude uses the same tools and needs no schedule', async (t) => {
   const { as, claude, saved, queue } = await threads(t)
+  assert.equal(await queue.calledAt('codex'), null)
   answer(await as(other)('bind_main_thread', { automation: 'job-applier-check' }))
   const here = await claude(thread)
   const bound = answer(await here('bind_main_thread', { replace: true }))
@@ -365,9 +366,20 @@ void test('Claude uses the same tools and needs no schedule', async (t) => {
   assert.match(bound.next, /scheduled task job-applier-check/)
   const { thread: main, automation, wake } = (await saved())!
   assert.deepEqual([main, automation, wake], [thread, null, 'plugin'])
-  assert.equal(answer(await here('read_main_thread')).mainThread.state, 'waiting')
-  await queue.listening()
+  // Its own calls show that it is there, long before a turn ends and its waiter starts.
   assert.equal(answer(await here('read_main_thread')).mainThread.state, 'checking')
+  assert.equal(await queue.threadSeen(), null)
+  const heard = async (call: () => Promise<unknown>) => {
+    const before = await queue.calledAt('claude')
+    await sleep(2)
+    await call()
+    return (await queue.calledAt('claude')) !== before
+  }
+  assert.ok(await queue.calledAt('codex'), 'and those of ChatGPT did the same')
+  assert.equal(await heard(() => here('list_app_tools')), true)
+  assert.equal(await heard(() => here('call_app_tool', { name: 'none' })), false, 'it was refused')
+  const another = await claude(other)
+  assert.equal(await heard(() => another('list_app_tools')), false, 'another chat is not this one')
 })
 
 /** A home folder where the usual app and the release candidate both run. */

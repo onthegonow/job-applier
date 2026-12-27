@@ -98,10 +98,13 @@ export async function adoptBindingFile(db: Db): Promise<void> {
     .execute()
 }
 
+/** After this long without a word from a thread, it is not known to be there any more. */
+export const silentMs = 35 * 60_000
+
 /** How the scheduled check of a thread goes, from what the app saw of it. */
 export function checkState({ automation, polledMs, boundMs }: Binding) {
   if (!automation) return 'no_heartbeat' as const
-  if (Date.now() - (polledMs ?? boundMs ?? Date.now()) > 35 * 60_000) return 'stale' as const
+  if (Date.now() - (polledMs ?? boundMs ?? Date.now()) > silentMs) return 'stale' as const
   return polledMs ? ('checking' as const) : ('waiting' as const)
 }
 

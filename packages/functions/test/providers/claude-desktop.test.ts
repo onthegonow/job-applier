@@ -358,7 +358,7 @@ void test(
     assert.match((await provider.status(signal)).collector?.problem ?? '', /Choose/)
 
     await bindTo(db, 'claude')
-    assert.match((await provider.status(signal)).collector?.problem ?? '', /not listening/)
+    assert.match((await provider.status(signal)).collector?.problem ?? '', /not heard/)
     await queue.listening()
     const run = complete(provider, request())
     const { taskId, claimToken } = await claimNext(client)

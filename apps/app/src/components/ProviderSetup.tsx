@@ -306,13 +306,16 @@ function MainThreadTools({
           connected: m.provider__toolsConnected,
           not_connected: m.provider__toolsHelp,
           out_of_date: m.provider__toolsOutOfDate,
-          needs_ok: m.provider__toolsChanged,
+          turned_off: m.provider__toolsOff,
+          other_copy: m.provider__toolsOther,
+          shared: m.provider__toolsShared,
+          unknown: m.provider__toolsUnknown,
         }[tools]({ name })}
       </p>
       {/* One button that changes its label. It is never disabled, which would drop focus from it. */}
       <Button
         size="sm"
-        variant={connected ? 'ghost' : 'default'}
+        variant={connected ? 'ghost' : tools === 'shared' ? 'outline' : 'default'}
         aria-disabled={change.isPending}
         onClick={() => {
           if (!change.isPending) change.mutate(connected ? { disconnect: id } : { connect: id })

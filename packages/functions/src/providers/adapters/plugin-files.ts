@@ -12,9 +12,12 @@ export const pluginId = `${pluginName}@${pluginName}`
  * Of both plugins, their server and the script that calls the app. Raise it with every change to
  * any of them, then run `integrations/main-thread.ts`.
  */
-export const pluginVersion = '0.6.7'
+export const pluginVersion = '0.6.8'
 /** The header in which a plugin says which version is calling. */
 export const pluginHeader = 'x-job-applier-plugin'
+
+/** The header in which a plugin says which chat is calling, in the assistant's own words. */
+export const threadHeader = 'x-job-applier-thread'
 
 /**
  * What a chat is told when its plugin is not the one this copy of the app installs: an older copy

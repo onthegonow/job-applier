@@ -10,7 +10,11 @@ import {
   readMainThread,
   releaseMainThread,
 } from '../functions/providers/main-thread.function.js'
-import { assistantOnly, currentPlugin } from '../middleware/assistant-access.middleware.js'
+import {
+  assistantOnly,
+  currentPlugin,
+  heardFromThread,
+} from '../middleware/assistant-access.middleware.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
 // The main agent's tools, for either assistant. A tool is a function marked `mcp: true`.
@@ -19,14 +23,14 @@ wireHTTP({
   route: '/assistant/tools/list',
   auth: false,
   func: listOperatorTools,
-  middleware: [localOperator, currentPlugin],
+  middleware: [localOperator, currentPlugin, heardFromThread],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/tools/call',
   auth: false,
   func: callOperatorTool,
-  middleware: [localOperator, currentPlugin],
+  middleware: [localOperator, currentPlugin, heardFromThread],
 })
 // The main thread's scheduled check. Reading is apart from everything that acts, so it may run
 // with nobody there.
@@ -35,14 +39,14 @@ wireHTTP({
   route: '/assistant/updates/poll',
   auth: false,
   func: pollMainThread,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/updates/acknowledge',
   auth: false,
   func: acknowledgeMainThread,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 // Which thread is the main one. The tools server passes on who calls, so these need its token.
 wireHTTP({
@@ -50,19 +54,19 @@ wireHTTP({
   route: '/assistant/thread/read',
   auth: false,
   func: readMainThread,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/thread/bind',
   auth: false,
   func: bindMainThread,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/thread/release',
   auth: false,
   func: releaseMainThread,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })

@@ -108,7 +108,7 @@ export function notice({ target, root }) {
 
 export const localFile = (...parts) => join(currentApp().root, 'local', ...parts)
 /** Sent with every call, so the app can say when this plugin needs an update. */
-const plugin = { version: '0.6.7' }
+const plugin = { version: '0.6.8' }
 
 /** The status of the refusal that says how to update this plugin. */
 const UPDATE_PLUGIN = 426
@@ -140,6 +140,7 @@ async function post(path, body, timeoutMs = 30_000, explain = false) {
   const { url, token } = JSON.parse(readFileSync(localFile('assistant-access.json'), 'utf8'))
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/api)?$/.test(url))
     throw new Error('Expected a local address')
+  const [thread] = chat.getStore() ?? []
   const response = await fetch(`${url}/assistant/${path}`, {
     method: 'POST',
     headers: {
@@ -147,6 +148,8 @@ async function post(path, body, timeoutMs = 30_000, explain = false) {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
       'X-Job-Applier-Plugin': plugin.version,
+      // So the app knows that its main thread is there, and shows that to the person.
+      ...(isChat(thread) && { 'X-Job-Applier-Thread': thread }),
     },
     body: JSON.stringify(body),
     redirect: 'error',

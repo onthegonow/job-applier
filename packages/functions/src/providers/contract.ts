@@ -120,8 +120,14 @@ export const Connection = z.enum([
   'not_connected',
   /** Installed by this copy of the app before it changed. */
   'out_of_date',
-  /** It is turned off, or another copy's, or the assistant's settings cannot be read. */
-  'needs_ok',
+  /** It is there and turned off. */
+  'turned_off',
+  /** Another copy of the app installed it. */
+  'other_copy',
+  /** Another copy installed it, and this copy's main thread works with it. */
+  'shared',
+  /** The assistant's settings cannot be read, or do not say where the plugin is from. */
+  'unknown',
 ])
 /** The plugin that gives the person's main thread the app's own tools. */
 export type AppTools = {

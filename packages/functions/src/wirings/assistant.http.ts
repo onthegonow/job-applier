@@ -9,7 +9,7 @@ import {
   waitForAssistantTasks,
 } from '../functions/assistant/tasks.function.js'
 import { checkTextProvider } from '../functions/assistant/text-task.function.js'
-import { assistantOnly } from '../middleware/assistant-access.middleware.js'
+import { assistantOnly, heardFromThread } from '../middleware/assistant-access.middleware.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
 wireHTTP({
@@ -17,42 +17,42 @@ wireHTTP({
   route: '/assistant/tasks/list',
   auth: false,
   func: listAssistantTasks,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/tasks/claim',
   auth: false,
   func: claimAssistantTask,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/tasks/part',
   auth: false,
   func: readAssistantTaskPart,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/tasks/step',
   auth: false,
   func: answerAssistantTaskStep,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/tasks/submit',
   auth: false,
   func: submitAssistantTask,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 wireHTTP({
   method: 'post',
   route: '/assistant/tasks/release',
   auth: false,
   func: releaseAssistantTask,
-  middleware: [localOperator, assistantOnly],
+  middleware: [localOperator, assistantOnly, heardFromThread],
 })
 wireHTTP({
   method: 'post',

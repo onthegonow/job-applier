@@ -109,13 +109,14 @@ export function claudePlugin(home?: string): AssistantPlugin {
       return { ...files, [name]: script }
     },
     installed(staged) {
-      const found = copies()
-      if (!found.length) return null
-      const ours =
-        found.length === 1 &&
-        settings().enabledPlugins?.[pluginId] === true &&
-        known()?.path === staged
-      return { folder: ours ? join(staged, pluginSources.claude.folder) : null }
+      if (!copies().length) return null
+      // One that is turned off does nothing, so it does not matter beside one that is on.
+      const on = copies().filter((key) => settings().enabledPlugins?.[key])
+      if (!on.length) return 'turned_off'
+      if (on.length > 1 || on[0] !== pluginId) return 'other_copy'
+      const path = known()?.path
+      if (path !== staged) return path ? 'other_copy' : 'unknown'
+      return { folder: join(staged, pluginSources.claude.folder) }
     },
     async install(staged) {
       const source = known()
