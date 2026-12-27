@@ -128,6 +128,7 @@ export async function planLetter(
     .map((l) => l.trim())
     .filter(Boolean)
   const lines = every.filter((l) => l.length > 18)
+  const summary = lines.find((l) => /\d+\+? years/i.test(l))
   const years = resume.match(/\b(\d{1,2})\+?\s+years?\b/i)?.[1] ?? ''
   const sections = config.sections.map((section) => {
     const indexes = { opening: [0], primary: [0], secondary: [1], distinct: [2, 3], closing: [] }[
@@ -135,15 +136,13 @@ export async function planLetter(
     ]
     const targets = indexes.flatMap((i) => (requirements[i] ? [requirements[i]] : []))
     const evidence = new Set<string>()
-    if (section.key === 'opening') {
-      const summary = lines.find((l) => /\d+\+? years/i.test(l))
-      if (summary) evidence.add(summary)
-    }
+    if (section.key === 'opening' && summary) evidence.add(summary)
     for (const note of notes) {
       if (note.kind === 'dictation' && indexes.some((i) => note.requirements.includes(i + 1)))
         evidence.add(note.body)
     }
-    for (const r of targets) {
+    const proofs = targets.flatMap((r) => {
+      const proof = new Set<string>()
       const criterion = {
         text: r.text,
         quote: r.quote,
@@ -154,24 +153,43 @@ export async function planLetter(
         ...citations.filter((c) => matches(c.criterion, criterion)).map((c) => c.quote),
         ...(review?.findings[index]?.quotes ?? []),
       ])
-        if (resume.includes(q)) evidence.add(q)
-      const words = new Set(r.text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [])
+        if (resume.includes(q)) proof.add(q)
+      // Without a plural's ending, so that `committees` finds `committee`.
+      const words = new Set(
+        r.text
+          .toLowerCase()
+          .match(/[a-z0-9]{4,}/g)
+          ?.map((w) => (w.length > 4 ? w.replace(/s$/, '') : w)),
+      )
       const ranked = lines
         .map((line) => ({
           line,
           score: [...words].filter((w) => line.toLowerCase().includes(w)).length,
         }))
-        .sort((a, b) => b.score - a.score)
-      if (ranked[0]?.score >= 2) evidence.add(ranked[0].line)
+        .filter(({ score }) => score >= 2)
+        // The summary touches on everything. A line about the work itself proves more.
+        .sort(
+          (a, b) => Number(a.line === summary) - Number(b.line === summary) || b.score - a.score,
+        )
+      for (const { line } of ranked.slice(0, 2)) proof.add(line)
       // One name proves what takes two common words. It often stands on a short line of its own.
-      const names = namesIn(r.text, resume)
-      const [named] = every
-        .map((line) => ({ line, score: names.filter((name) => wordIn(name, line)).length }))
-        .sort((a, b) => b.score - a.score)
-      if (named?.score) evidence.add(named.line)
-    }
+      let names = namesIn(r.text, resume)
+      while (names.length) {
+        const [named] = every
+          .map((line) => ({ line, score: names.filter((name) => wordIn(name, line)).length }))
+          .sort((a, b) => b.score - a.score)
+        if (!named?.score) break
+        proof.add(named.line)
+        names = names.filter((name) => !wordIn(name, named.line))
+      }
+      return [...proof].slice(0, 4)
+    })
     if (section.key === 'closing' && companyInfo) evidence.add(companyInfo)
-    return { ...section, criteria: targets.map((r) => r.text), evidence: [...evidence].slice(0, 3) }
+    return {
+      ...section,
+      criteria: targets.map((r) => r.text),
+      evidence: [...new Set([...[...evidence].slice(0, 3), ...proofs])],
+    }
   })
   const facts = {
     editable: [],

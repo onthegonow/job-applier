@@ -327,10 +327,11 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
     })
     return { runId, run, ...rest }
   }
-  const approvals = async () =>
-    (await tool('readActionItems', {})).items
-      .filter(({ kind }: { kind: string }) => kind === 'approval')
-      .map(({ focus }: { focus: string }) => focus)
+  const reviews = async () =>
+    (await tool('readActionItems', {})).items.filter(({ kind }: { kind: string }) =>
+      kind.startsWith('approval'),
+    )
+  const approvals = async () => (await reviews()).map(({ focus }: { focus: string }) => focus)
   // One prepared application for each job. The same documents keep it, and others replace it.
   const plain = await prepared()
   assert.match(plain.note, /untailored/)
@@ -460,8 +461,34 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   const third = await letter('Dear team,\n\nI bake bread, and I would run your shop.')
   assert.deepEqual(await waiting(), ['letterDraft'])
   assert.match((await tool('exportLetterPdf', { jobId })).note, /without the newer one.*waits for/)
+  const yes = { runId, approve: true, resumeSha256: run.review.resumeSha256 }
+  assert.deepEqual(await reviews(), [])
+  await refused('decideApplicationReview', yes, /cover letter .* waits.*decideDocumentProposal/)
+  const held = await tool('getJobApplierRun', { runId })
+  assert.deepEqual([held.status, held.waitingForReview], ['suspended', false])
+  assert.match(held.outdated, /decideDocumentProposal/)
   assert.equal((await decide('letter', third, false)).state, 'declined')
   assert.equal((await tool('startApplicationReview', review)).runId, runId)
+  const [ready] = await reviews()
+  assert.deepEqual(
+    [ready.text, ready.title, ready.company],
+    ['A prepared application waits for your review.', told.title, told.company],
+  )
+  // Once another letter is accepted, the application must be prepared again.
+  const fourth = await letter('Dear team,\n\nI run a bakery, and I would run your shop.')
+  assert.equal((await decide('letter', fourth)).state, 'accepted')
+  const [outdated, ...others] = await reviews()
+  assert.deepEqual([outdated.kind, others], ['approvalOutdated', []])
+  assert.match(outdated.reason, /changed after.*startApplicationReview/)
+  await refused('decideApplicationReview', yes, /changed after.*startApplicationReview/)
+  const renewed = await prepared()
+  assert.notEqual(renewed.runId, runId)
+  assert.deepEqual(await approvals(), ['run:' + renewed.runId])
+  await tool('decideApplicationReview', { ...yes, runId: renewed.runId })
+  await until('the approval', async () => {
+    const { output } = await tool('getJobApplierRun', { runId: renewed.runId })
+    return output?.outcome === 'reviewed'
+  })
 
   const fields = [{ label: 'Portfolio', kind: 'file', required: false }]
   await captureSubmissionForm(

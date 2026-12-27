@@ -1,18 +1,19 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   inOrder,
   listItems,
-  openGates,
   stamp,
   workItems,
   writtenDrafts,
   type Sources,
   type Workload,
 } from '../../src/job-applier/action-items.js'
+import { words } from '../../src/job-applier/action-words.js'
+import { openGates } from '../../src/job-applier/open-gates.js'
 import { applicationFolder, jobApplierPaths } from '../../src/job-applier/storage.js'
 import { HELD } from '../../src/job-applier/pause.js'
 import { interviewReplyApproval } from '../../src/interviews/interview-reply.schemas.js'
@@ -313,6 +314,28 @@ void test('a written résumé or letter waits until its step is done, and a new 
   // A prepared application that waits hides neither.
   const gate = { runId: 'run-1', step: '__workflow_approval:Review', jobId: '7' }
   assert.deepEqual(drafts({}, { gates: [gate] }), first)
+})
+
+void test('an outdated prepared application is never listed as ready', () => {
+  const gate = { runId: 'run-1', step: '__workflow_approval:Review', jobId: '7' }
+  const kinds = (open: boolean, rest: Partial<Job> = {}) =>
+    listItems({
+      ...everything(),
+      jobs: [job('7', rest)],
+      gates: [{ ...gate, blocked: { open, next: 'Do this first.' } }],
+    })
+      .filter(({ kind }) => kind.startsWith('approval'))
+      .map(({ kind, reason }) => [kind, reason])
+  // A document that waits is listed itself. Once it is answered, the application is prepared again.
+  assert.deepEqual(kinds(true), [])
+  assert.deepEqual(kinds(false), [['approvalOutdated', 'Do this first.']])
+  assert.deepEqual(kinds(false, { applied: '2026-12-01', status: 'Applied' }), [])
+})
+
+void test('the main agent reads the sentences the app shows', () => {
+  const file = join(import.meta.dirname, '../../../../apps/app/messages/en.json')
+  const messages = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>
+  for (const [kind, text] of Object.entries(words)) assert.equal(text, messages['action__' + kind])
 })
 
 void test('undecided suggestions wait, and a saved letter waits for nobody', async (t) => {

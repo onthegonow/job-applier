@@ -161,18 +161,19 @@ export const mostUrgent = (all: ProposalState[]) =>
     .find(Boolean)
 
 /**
- * Refuses while a document of this job is being written or waits for the person, or while a letter
- * that was asked for is missing. A step they marked as complete waits for nobody, as in the list of
- * what needs them, and their no to the last letter counts as an answer.
+ * What this job's documents need before its application can be prepared. `open`: one is being written
+ * or waits for the person. Otherwise a letter that was asked for is missing. A step they marked as
+ * complete waits for nobody, as in the list of what needs them, and their no to the last letter
+ * counts as an answer.
  */
-export async function assertDocumentsSettled(
+export async function unsettledDocuments(
   {
     kysely,
     catalogSheets,
     workflowService,
   }: Pick<SingletonServices, 'kysely' | 'catalogSheets' | 'workflowService'>,
   jobId: string,
-) {
+): Promise<{ open: boolean; next: string } | null> {
   const completed = (await jobState(kysely, jobId))?.completed ?? []
   for (const document of ['resume', 'letter'] as const) {
     const all = await documentProposals({ kysely, workflowService }, jobId, document)
@@ -181,18 +182,30 @@ export async function assertDocumentsSettled(
         state === 'generating' || (state === 'waiting' && !completed.includes(document)),
     )
     if (open.length)
-      throw new ConflictError(
-        nextForProposal(mostUrgent(open)) + ' Prepare the application after that.',
-      )
+      return {
+        open: true,
+        next: nextForProposal(mostUrgent(open)) + ' Prepare the application after that.',
+      }
     if (document === 'resume' || completed.includes(document)) continue
     const written = readDraft(jobId, jobApplierPaths()).current?.text.trim()
     // Settled without a saved text means that the person said no to it.
     if (written || all.some(({ state }) => state === 'settled')) continue
     if (await needsLetter(catalogSheets, jobId))
-      throw new ConflictError(
-        (nextForProposal(mostUrgent(all)) ??
-          'This application needs a cover letter and none is written yet. Read readLetterOutline, then call startDocumentGeneration with `document: letter`.') +
+      return {
+        open: false,
+        next:
+          (nextForProposal(mostUrgent(all)) ??
+            'This application needs a cover letter and none is written yet. Read readLetterOutline, then call startDocumentGeneration with `document: letter`.') +
           ' Prepare the application after that, or once the person has marked the letter step as complete.',
-      )
+      }
   }
+  return null
+}
+
+export async function assertDocumentsSettled(
+  services: Parameters<typeof unsettledDocuments>[0],
+  jobId: string,
+) {
+  const unsettled = await unsettledDocuments(services, jobId)
+  if (unsettled) throw new ConflictError(unsettled.next)
 }

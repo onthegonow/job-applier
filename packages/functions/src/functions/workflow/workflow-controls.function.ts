@@ -4,6 +4,7 @@ import {
   applicationReviewGate,
   applicationReviewReason,
   preparedPacket,
+  reviewBlocked,
   waitingReview,
 } from '../../job-applier/application-review.js'
 import { assertDocumentsSettled } from '../../job-applier/document-proposals.js'
@@ -70,10 +71,11 @@ export const startApplicationReview = pikkuSessionlessFunc({
 
 export const getJobApplierRun = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Show checkpoints and retry attempts for one application or discovery run.',
+  description:
+    'Show checkpoints and retry attempts for one application or discovery run. `waitingForReview` is true only while the prepared application still holds the job’s documents. Otherwise `outdated` says what to do first.',
   input: WorkflowRunInput,
   output: ApplicationStatus,
-  func: async ({ workflowService }, { runId }) => {
+  func: async ({ kysely, catalogSheets, workflowService }, { runId }) => {
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable')
     const run = await workflowService.getRun(runId)
     const status = await workflowService.getRunStatus(runId)
@@ -84,7 +86,7 @@ export const getJobApplierRun = pikkuSessionlessFunc({
     ) {
       throw new NotFoundError('Job Applier run not found')
     }
-    const waitingForReview =
+    const atGate =
       run.workflow === 'reviewApplication' &&
       status.status === 'suspended' &&
       status.steps.some(
@@ -92,8 +94,11 @@ export const getJobApplierRun = pikkuSessionlessFunc({
           step.name.includes(applicationReviewReason) &&
           (step.status === 'suspended' || step.status === 'running'),
       )
-    const history = waitingForReview ? await workflowService.getRunHistory(runId) : []
+    const history = atGate ? await workflowService.getRunHistory(runId) : []
     const packet = preparedPacket(history)
+    const blocked =
+      packet &&
+      (await reviewBlocked({ kysely, catalogSheets, workflowService }, packet, { peek: true }))
     const result =
       run.workflow === 'reviewApplication'
         ? ApplicationResult.safeParse(status.output)
@@ -114,10 +119,15 @@ export const getJobApplierRun = pikkuSessionlessFunc({
       traceId: run.wire?.traceparent?.split('-')[1],
       output: result.data,
       error:
-        status.error && !waitingForReview
+        status.error && !atGate
           ? 'A workflow step failed. Open the local Pikku run timeline for details.'
-          : undefined,
-      waitingForReview,
+          : blocked
+            ? blocked.open
+              ? 'A résumé or cover letter for this job is being written or waits for your answer. Prepare the application after that.'
+              : 'This prepared application is out of date. Prepare it again.'
+            : undefined,
+      waitingForReview: atGate && !blocked,
+      outdated: blocked?.next,
       review: packet,
     }
   },
@@ -125,10 +135,11 @@ export const getJobApplierRun = pikkuSessionlessFunc({
 
 export const decideApplicationReview = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Record the local operator’s review against the displayed résumé fingerprint.',
+  description:
+    'Record the local operator’s review against the displayed résumé fingerprint. A yes is refused once the job’s résumé or cover letter changed, is being written or waits for an answer, and says what to do first.',
   input: ReviewInput,
   output: WorkflowRunOutput,
-  func: async ({ workflowService }, { runId, approve, resumeSha256 }) => {
+  func: async ({ kysely, catalogSheets, workflowService }, { runId, approve, resumeSha256 }) => {
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable')
     const run = await workflowService.getRun(runId)
     if (run?.workflow !== 'reviewApplication' || run.status !== 'suspended') {
@@ -144,6 +155,9 @@ export const decideApplicationReview = pikkuSessionlessFunc({
     ) {
       throw new ConflictError('This run is not at the application review checkpoint')
     }
+    const blocked =
+      approve && (await reviewBlocked({ kysely, catalogSheets, workflowService }, packet))
+    if (blocked) throw new ConflictError(blocked.next)
     await workflowService.approveStep(runId, applicationReviewReason, { approve, resumeSha256 })
     return { runId }
   },
