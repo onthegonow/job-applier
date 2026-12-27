@@ -96,7 +96,7 @@ const withoutTool: Record<string, string> = {
   prepareForUpdate: 'Updates are installed from the window.',
   finishUpdate: 'Updates are installed from the window.',
   draftBugReport: 'A bug report is the person’s to read and send.',
-  markBugReported: 'A bug report is the person’s to read and send.',
+  sendBugReport: 'A bug report is the person’s to read and send.',
   getBrowserRequest: 'The browser worker reads its own request.',
   captureLocalSubmissionForm: 'The browser worker saves what it read.',
   focusApplication: 'Brings a browser tab to the front for a person to look at.',
