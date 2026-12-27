@@ -1,5 +1,8 @@
 import { join } from 'node:path'
 import { collect, extract } from './extract.js'
+import { hasTerm, titleWords } from './job-search.js'
+import type { JobSearch } from './onboarding.schemas.js'
+import { otherRole, roleOf } from './title-groups.js'
 import { refuseInPreview } from '../lib/preview.js'
 import { load } from 'cheerio'
 import { z } from 'zod'
@@ -299,7 +302,7 @@ export async function analyzeJobRequirements(
   jobId: string,
   extractor?: RequirementExtractor,
   paths = jobApplierPaths(),
-  options?: { selection?: GoogleSheetsGateway | 'manual' },
+  options?: { selection?: GoogleSheetsGateway | 'manual'; search?: JobSearch | null },
 ) {
   const selection = options?.selection ?? sheets
   if (selection !== 'manual') await assertSelectedInTracker(selection, jobId)
@@ -322,7 +325,11 @@ export async function analyzeJobRequirements(
   let extraction: z.infer<typeof Extraction>
   try {
     extraction = Extraction.parse(
-      await extractor.extract(snapshot.text, candidates, readExample(jobId, paths)),
+      await extractor.extract(
+        snapshot.text,
+        candidates,
+        readExample(jobId, paths, options?.search?.roles),
+      ),
     )
   } catch (error) {
     if (error instanceof z.ZodError)
@@ -450,10 +457,11 @@ export async function extractionContext(
   catalog: GoogleSheetsGateway,
   jobId: string,
   paths = jobApplierPaths(),
+  search: JobSearch | null = null,
 ) {
   const { sourceHash, text } = postingSnapshot(jobId, paths)
   const rows = await readCatalog(catalog)
-  const rankingExample = readExample(jobId, paths)
+  const rankingExample = readExample(jobId, paths, search?.roles)
   return {
     jobId,
     sourceHash,
@@ -486,43 +494,49 @@ type Priorities = { sourceHash: string; ids: string[]; quotes: string[] }
 const rankFile = (jobId: string, paths: ReturnType<typeof jobApplierPaths>) =>
   join(applicationFolder(jobId, paths), 'requirement-order.json')
 
-// Keep ranking examples narrower than dashboard groups. Unrecognized titles
-// match only their normalized equivalent, never a shared "other" bucket.
-export function rankingRole(title: string) {
+const levels = new Set(
+  'intern trainee apprentice assistant associate junior senior deputy executive lead principal staff group founding supervisor manager head director vice president chief'.split(
+    ' ',
+  ),
+)
+
+/**
+ * Titles whose saved order can guide each other: the same role type of the person at the same
+ * level. Any other title matches only its own words, in whatever order.
+ */
+export function rankingRole(title: string, roles: string[] = []) {
   const name = keyOf(title)
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
     .replace(/\bsr\b/g, 'senior')
     .replace(/\bjr\b/g, 'junior')
     .replace(/\bvp\b/g, 'vice president')
-    .replace(/\bpm\b/g, 'product manager')
-  if (/\bproduct (?:marketing|design|engineering|operations|sales|analytics)\b/.test(name))
-    return 'title-' + name
-  if (/\bproduct\b/.test(name)) {
-    if (/\b(intern|internship)\b/.test(name)) return 'product-intern'
-    const level = name.match(/\b(assistant|associate|senior|junior|deputy|executive)\b/)?.[1] ?? ''
-    if (/\b(director (?:of )?(?:\w+ ){0,2}product|product (?:management )?director)\b/.test(name))
-      return 'product-director-' + level
-    if (/\bhead of (?:\w+ ){0,2}product\b/.test(name)) return 'product-head-' + level
-    if (/\bvice president (?:of )?(?:\w+ ){0,2}product\b/.test(name)) return 'product-vp-' + level
-    if (/\bproduct manager\b/.test(name)) {
-      const track = name.match(/\b(lead|principal|staff|group|founding)\b/)?.[1] ?? ''
-      return 'product-manager-' + level + '-' + track
-    }
-  }
-  return 'title-' + name
+    .replace(/\binternship\b/g, 'intern')
+  const words = [...new Set(titleWords(name))].sort()
+  const role = roleOf(name, roles)
+  if (role === otherRole) return 'title-' + words.join(' ')
+  const own = titleWords(role)
+  const level = words.filter((word) => levels.has(word) && !own.includes(word))
+  return ['role', keyOf(role), ...level].join('-')
 }
 
 type ExampleSource = { jobId: string; title: string }
-const exampleFile = (paths: ReturnType<typeof jobApplierPaths>, title: string) =>
-  join(paths.local, 'ranking', digest(rankingRole(title)) + '.json')
+const exampleFile = (
+  paths: ReturnType<typeof jobApplierPaths>,
+  title: string,
+  roles: string[] | undefined,
+) => join(paths.local, 'ranking', digest(rankingRole(title, roles)) + '.json')
 function readExample(
   jobId: string,
   paths: ReturnType<typeof jobApplierPaths>,
+  roles: string[] | undefined,
 ): Example | undefined {
   const title = loadJob(jobId, paths).title
-  const source = readJson<ExampleSource | null>(exampleFile(paths, title), null)
-  if (!source || source.jobId === jobId || rankingRole(source.title) !== rankingRole(title)) return
+  const source = readJson<ExampleSource | null>(exampleFile(paths, title, roles), null)
+  if (
+    !source ||
+    source.jobId === jobId ||
+    rankingRole(source.title, roles) !== rankingRole(title, roles)
+  )
+    return
   const order = readJson<Priorities | null>(rankFile(source.jobId, paths), null)
   if (!order?.quotes.length) return
   return { title: source.title, orderedRequirements: order.quotes }
@@ -551,6 +565,7 @@ export async function editorRequirements(
   sheets: GoogleSheetsGateway,
   jobId: string,
   paths = jobApplierPaths(),
+  search: JobSearch | null = null,
 ) {
   const view = await getReviewedRequirements(sheets, jobId, paths)
   if (view.status !== 'ready') {
@@ -566,37 +581,12 @@ export async function editorRequirements(
         kind: 'qualification' as const,
         importance: group === 'preferred' ? ('preferred' as const) : ('required' as const),
       }))
-    // Approximate the extraction rubric when only the downloaded HTML is available.
-    const terms = new Set(
-      job.title
-        .toLowerCase()
-        .match(/[a-z0-9]+/g)
-        ?.filter(
-          (word) =>
-            !/^(?:a|an|in|of|the|and|for|senior|staff|lead|principal|head|director|manager|product)$/.test(
-              word,
-            ),
-        ),
-    )
-    function tier(text: string) {
-      if (
-        /\b(?:strategy|strategic|vision|roadmap|prioriti[sz]\w*|outcomes?|revenue|growth|adoption|go.to.market|p&l|own(?:ership|ing)? (?:the )?product)\b/i.test(
-          text,
-        )
-      )
-        return 0
-      if (
-        /\b(?:workflows?|regulatory|clinical|biotech|pharma\w*|life sciences|AI|ML|LLMs?|APIs?|integrations?|B2B|SaaS|PMs?|product managers?)\b/i.test(
-          text,
-        ) ||
-        text
-          .toLowerCase()
-          .match(/[a-z0-9]+/g)
-          ?.some((term) => terms.has(term))
-      )
-        return 1
-      return 2
-    }
+    // Until the posting is read properly, what names this job or a keyword of the person is first.
+    const named = [
+      ...titleWords(job.title).filter((word) => !levels.has(word)),
+      ...(search?.keywords ?? []),
+    ]
+    const tier = (text: string) => (hasTerm(text, named) ? 0 : 1)
     view.requirements.sort((a, b) => tier(a.text) - tier(b.text))
     ordered(view, paths)
   }
@@ -611,10 +601,11 @@ export async function rankRequirements(
   sheets: GoogleSheetsGateway,
   input: z.infer<typeof RankRequirements>,
   paths = jobApplierPaths(),
+  search: JobSearch | null = null,
 ) {
   const { jobId, sourceHash, previous, order } = input
   return lockedApplication(applicationFolder(jobId, paths), async () => {
-    const view = await editorRequirements(sheets, jobId, paths)
+    const view = await editorRequirements(sheets, jobId, paths, search)
     const ids = view.requirements.map((r) => r.id)
     if (
       view.sourceHash !== sourceHash ||
@@ -636,9 +627,9 @@ export async function rankRequirements(
     await lockedApplication(join(paths.local, 'ranking'), () => {
       save()
       const title = loadJob(jobId, paths).title
-      const file = exampleFile(paths, title)
+      const file = exampleFile(paths, title, search?.roles)
       if (!readJson<ExampleSource | null>(file, null)) writeJson(file, { jobId, title })
     })
-    return editorRequirements(sheets, jobId, paths)
+    return editorRequirements(sheets, jobId, paths, search)
   })
 }

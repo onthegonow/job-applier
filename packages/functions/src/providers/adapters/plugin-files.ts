@@ -12,7 +12,7 @@ export const pluginId = `${pluginName}@${pluginName}`
  * Of both plugins, their server and the script that calls the app. Raise it with every change to
  * any of them, then run `integrations/main-thread.ts`.
  */
-export const pluginVersion = '0.6.2'
+export const pluginVersion = '0.6.3'
 /** The header in which a plugin says which version is calling. */
 export const pluginHeader = 'x-job-applier-plugin'
 

@@ -31,7 +31,9 @@ Verify a poll from the chosen thread. Status shows the last observed poll, not p
 
 ## Set up a new person
 
-Once the assistant and main thread are chosen, the main agent calls the app's tool `readOnboarding`. Until setup is complete it returns the first open step and a `guide` with what to ask, the same for every assistant: greet, find the résumé and ask whether it is the latest, ask for role types and locations, sum up. The words live in `packages/functions/src/job-applier/onboarding-guide.ts`. The person can do the same steps in the window. Both save to the same rows, so either can carry on where the other stopped. A copy that already tracked jobs before this step existed counts as set up.
+Once the assistant and main thread are chosen, the main agent calls the app's tool `readOnboarding`. Until setup is complete it returns the first open step and a `guide` with what to ask, the same for every assistant: greet, find the résumé and ask whether it is the latest, show what the résumé suggests to search for or let the person describe the job in their own words, sum up. The words live in `packages/functions/src/job-applier/onboarding-guide.ts`. The person can do the same steps in the window. Both save to the same rows, so either can carry on where the other stopped. A copy that already tracked jobs before this step existed counts as set up.
+
+The first saved résumé starts the workflow `suggestSearch`. It proposes role types, places, workplaces, keywords and titles to leave out, each with its reason, and nothing is searched for until the person confirms with `saveJobSearch`. The same tools change the search later, and `suggestJobSearch` asks for new ideas.
 
 The résumé is stored as a copy and the original file is never changed. It is what the assistant reads to judge fit. The résumé editor keeps its own regional versions and does not use it yet.
 

@@ -21,6 +21,7 @@ import {
 } from './onboarding.schemas.js'
 import { mainResumeReading, queueReading, resumePreferences } from './resume-reading.js'
 import { readScoringProfile } from './scout.js'
+import { searchSuggestion } from './search-ideas.js'
 import {
   jobApplierPaths,
   localIntakeUrl,
@@ -46,6 +47,8 @@ export async function readJobSearch(db: Db): Promise<JobSearch | null> {
     roles: JSON.parse(row.rolesJson),
     locations: JSON.parse(row.locationsJson),
     workplaces: JSON.parse(row.workplacesJson),
+    keywords: JSON.parse(row.keywordsJson),
+    exclude: JSON.parse(row.excludeJson),
     queries: JSON.parse(row.queriesJson),
   })
 }
@@ -55,13 +58,14 @@ export async function readOnboarding(
   paths = jobApplierPaths(),
   workflowService?: SingletonServices['workflowService'],
 ): Promise<z.infer<typeof Onboarding>> {
-  const [resume, saved, search, finished, reading, preferences] = await Promise.all([
+  const [resume, saved, search, finished, reading, preferences, suggested] = await Promise.all([
     db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
     db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
     readJobSearch(db),
     db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
     mainResumeReading({ kysely: db, workflowService }),
     resumePreferences(db),
+    searchSuggestion({ kysely: db, workflowService }),
   ])
   const assistant = activeAssistant()?.name ?? null
   const state = {
@@ -87,6 +91,7 @@ export async function readOnboarding(
             markets: Object.keys(readScoringProfile(paths, search).markets ?? {}),
           }
         : null,
+    suggested,
   }
   return { ...state, complete: !!finished, guide: onboardingGuide(state) }
 }
@@ -238,14 +243,16 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
   const roles = tidy(input.roles)
   const locations = tidy(input.locations)
   const workplaces = [...new Set(input.workplaces)]
+  const keywords = tidy(input.keywords)
+  const exclude = tidy(input.exclude)
   const queries = tidy(input.queries)
   if (!roles.length) throw new BadRequestError('Name at least one role type.')
-  if (!locations.length && workplaces.join() !== 'remote')
-    throw new BadRequestError('Name a location, or choose only remote work.')
   const row = {
     rolesJson: JSON.stringify(roles),
     locationsJson: JSON.stringify(locations),
     workplacesJson: JSON.stringify(workplaces),
+    keywordsJson: JSON.stringify(keywords),
+    excludeJson: JSON.stringify(exclude),
     queriesJson: JSON.stringify(queries),
     savedMs: Date.now(),
   }

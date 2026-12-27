@@ -95,6 +95,9 @@ void test('each pause and wait lasts as long as it should', () => {
     'scoreInterviewAnswers: tpl,Wait for the scores again ,item,again,': '15s for 12h',
     'scoreInterviewAnswers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'suggestRules: Wait for the rules': '30s for 12h',
+    'suggestSearch: Wait for the ideas': '15s for 12h',
+    'suggestSearch: tpl,Wait for the ideas again ,item,again,': '15s for 12h',
+    'suggestSearch: tpl,Wait out the usage limit ,item,again,': 'wait',
     'wakeMainThread: Wait for the thread to read it': '15s for 5min',
   })
   // A wait named after a variable lasts as `checkUsageLimit` says: until the assistant's reset

@@ -67,7 +67,7 @@ void test('only rules for this résumé and title group appear, strongest first'
   await add({ ruleId: 'typed-new' })
   await add({ ruleId: 'off', status: 'off' })
   await add({ ruleId: 'suggested', status: 'suggested' })
-  await add({ ruleId: 'other-group', titleGroup: 'head' })
+  await add({ ruleId: 'other-group', titleGroup: 'Nurse Educator' })
   await add({ ruleId: 'eu-only', resume: 'eu' })
   const order = (names: string[]) => names.map((name) => `Synthetic preference ${name}.`)
   assert.deepEqual(

@@ -1,6 +1,7 @@
 import { ConflictError } from '#pikku/error'
 import { editApplication } from '../../job-applier/submission.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { readJobSearch } from '../../job-applier/onboarding.js'
 import { readTracker } from '../../job-applier/tracker.js'
 import {
   analyzeJobRequirements,
@@ -30,9 +31,11 @@ export const reviewJobRequirements = pikkuSessionlessFunc({
       )
     )
       throw new ConflictError('Select a downloaded job in Tracker before starting.')
+    const search = await readJobSearch(kysely)
     const result = await editApplication(kysely, jobId, () =>
       analyzeJobRequirements(catalogSheets, jobId, requirementsModel, undefined, {
         selection: 'manual',
+        search,
       }),
     )
     return result
@@ -43,7 +46,8 @@ export const getJobRequirements = pikkuSessionlessFunc({
   description: 'Read the selected posting’s exact requirement evidence from the local catalog.',
   input: AnalyzeJobInput,
   output: JobRequirements,
-  func: async ({ catalogSheets }, { jobId }) => editorRequirements(catalogSheets, jobId),
+  func: async ({ catalogSheets, kysely }, { jobId }) =>
+    editorRequirements(catalogSheets, jobId, undefined, await readJobSearch(kysely)),
 })
 
 export const listSelectedApplications = pikkuSessionlessFunc({
@@ -62,6 +66,10 @@ export const setRequirementPriority = pikkuSessionlessFunc({
   auth: false,
   input: RankRequirements,
   output: JobRequirements,
-  func: async ({ catalogSheets, kysely }, input) =>
-    editApplication(kysely, input.jobId, () => rankRequirements(catalogSheets, input)),
+  func: async ({ catalogSheets, kysely }, input) => {
+    const search = await readJobSearch(kysely)
+    return editApplication(kysely, input.jobId, () =>
+      rankRequirements(catalogSheets, input, undefined, search),
+    )
+  },
 })

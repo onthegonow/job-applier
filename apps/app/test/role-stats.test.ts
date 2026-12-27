@@ -1,15 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { classify, payBands, roleOf, summarize, workplaceOf } from '../src/lib/role-stats'
+import { classify, payBands, summarize, workplaceOf } from '../src/lib/role-stats'
 
 function job(
   changes: Partial<Parameters<typeof classify>[0]> = {},
   fields: Record<number, string> = {},
 ) {
   const cells = Object.assign(Array(25).fill(''), { 8: 'Remote', 13: 'Dec 16, 2026' }, fields)
-  return classify({
+  const listing = {
     companyId: 'one',
-    title: 'Senior AI Product Manager',
+    title: 'Senior Registered Nurse',
     location: 'Berlin',
     status: 'New',
     applied: '',
@@ -17,18 +17,9 @@ function job(
     ageAtCapture: null,
     cells,
     ...changes,
-  })
+  }
+  return classify(listing, ['Registered Nurse', 'Nurse Educator'])
 }
-
-void test('role groups recognize punctuation, AI and founding variants while keeping executives separate', () => {
-  assert.equal(roleOf('Senior, AI Product Manager'), 'senior')
-  assert.equal(roleOf('Sr. PM, Discovery'), 'senior')
-  assert.equal(roleOf('Founding Product Manager'), 'pm')
-  assert.equal(roleOf('Head of Product'), 'head')
-  assert.equal(roleOf('Director of Product Management, Software'), 'director')
-  assert.equal(roleOf('Account Executive'), 'sales')
-  assert.equal(roleOf('VP of Product'), 'other')
-})
 
 void test('salary medians compare matching roles, markets, units and compensation types', () => {
   const results = summarize([
@@ -40,7 +31,7 @@ void test('salary medians compare matching roles, markets, units and compensatio
     job({ location: 'London', compensation: 'USD 95k–100k' }),
     job({
       location: 'SF Bay Area',
-      title: 'Head of Product',
+      title: 'Nurse Educator',
       compensation: 'USD 220k–290k + equity',
     }),
   ])
@@ -48,7 +39,7 @@ void test('salary medians compare matching roles, markets, units and compensatio
   assert.deepEqual(
     results.bands.find((b) => b.count === 2),
     {
-      role: 'senior',
+      role: 'Registered Nurse',
       level: '',
       basis: 'unspecified',
       low: 282500,

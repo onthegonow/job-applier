@@ -240,7 +240,7 @@ export async function readTracker(
     const details: Record<string, string> = JSON.parse(record.detailsJson)
     const score =
       reviewedScore ??
-      (profile && preliminaryScore({ title, company, location, details }, profile, search.roles))
+      (profile && preliminaryScore({ title, company, location, details }, profile, search))
     const cells = [
       title,
       company,

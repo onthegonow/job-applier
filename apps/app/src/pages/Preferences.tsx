@@ -29,7 +29,8 @@ import {
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
-import { roles, type Role } from '@/lib/role-stats'
+import { useOnboarding } from '@/lib/onboarding'
+import { otherRole } from '@/lib/role-stats'
 import { jobName, useTracker } from '@/lib/tracker'
 
 const load = () => desktop.post('/editor/rules/list', {})
@@ -51,14 +52,7 @@ const sections = {
   summary: m.rules__summary,
   bullet: m.rules__bullet,
 }
-const groups: Record<Role, typeof m.stats__pm> = {
-  pm: m.stats__pm,
-  senior: m.stats__senior,
-  head: m.stats__head,
-  director: m.stats__director,
-  sales: m.stats__sales,
-  other: m.stats__other,
-}
+const groupName = (role: string) => (role === otherRole ? m.stats__other() : asI18n(role))
 const states = { suggested: m.rules__suggested, on: m.rules__on, off: m.rules__off }
 const origins = { learned: m.rules__learned, starter: m.rules__starter, typed: m.rules__typed }
 const problems: Record<NonNullable<Problem>, typeof m.rules__problemLength> = {
@@ -377,6 +371,9 @@ function RuleForm({
   const [draft, setDraft] = useState<Draft>(
     rule ?? { text: '', kind: 'style', section: 'any', titleGroup: null },
   )
+  const roles = useOnboarding().data?.search?.roles ?? []
+  // A rule keeps its role type when that is no longer in the job search.
+  const groups = new Set([...roles, otherRole, ...(rule?.titleGroup ? [rule.titleGroup] : [])])
   const change = useRuleChange(
     ({ text, kind, section, titleGroup }: Draft) =>
       save({ text, kind, section, titleGroup, resume, ruleId: rule?.ruleId }),
@@ -429,14 +426,12 @@ function RuleForm({
           size="sm"
           aria-label={m.stats__role()}
           value={draft.titleGroup ?? ''}
-          onChange={(event) =>
-            setDraft({ ...draft, titleGroup: (event.target.value || null) as Rule['titleGroup'] })
-          }
+          onChange={(event) => setDraft({ ...draft, titleGroup: event.target.value || null })}
         >
           <NativeSelectOption value="">{m.stats__allRoles()}</NativeSelectOption>
-          {roles.map((role) => (
+          {[...groups].map((role) => (
             <NativeSelectOption key={role} value={role}>
-              {groups[role]()}
+              {groupName(role)}
             </NativeSelectOption>
           ))}
         </NativeSelect>
@@ -489,7 +484,7 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
           states[rule.status](),
           kinds[rule.kind](),
           sections[rule.section](),
-          ...(rule.titleGroup ? [groups[rule.titleGroup]()] : []),
+          ...(rule.titleGroup ? [groupName(rule.titleGroup)] : []),
           origins[rule.origin](),
         ].map((label) => (
           <span key={label} className="rounded bg-muted px-1.5 py-0.5">

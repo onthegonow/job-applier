@@ -1,9 +1,11 @@
+import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { jobApplierPaths } from '../../job-applier/storage.js'
 import {
   finishOnboarding as finish,
   findResumes as find,
   mainResumeLink,
+  readJobSearch,
   readOnboarding as readSetup,
   resumeUpload,
   saveJobSearch as saveSearch,
@@ -25,6 +27,8 @@ import {
   type mainResumeReading,
 } from '../../job-applier/resume-reading.js'
 import { ResumePreferencesInput } from '../../job-applier/resume-reading.schemas.js'
+import { ideasWork, mainResumeKey } from '../../job-applier/search-ideas.js'
+import { nextRun } from '../../lib/start-once.js'
 
 const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[0]) =>
   readSetup(kysely, jobApplierPaths(), workflowService)
@@ -32,7 +36,7 @@ const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[
 export const readOnboarding = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `guide` is not null, do what it says. Afterwards use this résumé and search, and never assume a profession or a place.',
+    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `guide` is not null, do what it says. Afterwards use this résumé and search, and never assume a profession or a place. `suggested` holds ideas from the résumé that the person has not confirmed: never search for them.',
   auth: false,
   readonly: true,
   input: OnboardingInput,
@@ -62,13 +66,39 @@ export const requestResumeUpload = pikkuSessionlessFunc({
 export const saveMainResume = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Store a copy of the résumé the person confirmed as their main one, from its path or pasted text. It replaces the copy before it and never changes their file. Job Applier then reads it into its editable form, which the person checks.',
+    'Store a copy of the résumé the person confirmed as their main one, from its path or pasted text. It replaces the copy before it and never changes their file. Job Applier then reads it into its editable form, which the person checks. Until a job search is saved, it also reads what the résumé suggests to search for.',
   auth: false,
   input: SaveMainResumeInput,
   output: Onboarding,
   func: async ({ kysely, content, workflowService }, input, { rpc }) => {
     await saveResume({ kysely, content }, input)
     await rpc.invoke('startMainResumeReading', {})
+    if (await readJobSearch(kysely)) return read({ kysely, workflowService })
+    return rpc.invoke('suggestJobSearch', {})
+  },
+})
+
+export const suggestJobSearch = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Read the main résumé for ideas of what to search for: role types, locations, workplaces, keywords and titles to leave out, each with its reason. It starts by itself with the first résumé, so call it only to try again or when the person asks for new ideas later. Read readOnboarding until `suggested.state` is no longer `reading`. The saved job search stays as it is until the person confirms a new one and you call saveJobSearch.',
+  tags: ['outbound'],
+  auth: false,
+  input: OnboardingInput,
+  output: Onboarding,
+  func: async ({ kysely, workflowService }, _input, { rpc }) => {
+    const fileKey = await mainResumeKey(kysely)
+    if (!fileKey) throw new ConflictError('Save the main résumé first.')
+    if (workflowService) {
+      const work = { ...ideasWork(fileKey), again: 'when-finished' as const }
+      const next = await nextRun({ kysely, workflowService }, work)
+      if (next.start)
+        try {
+          await rpc.startWorkflow('suggestSearch', { fileKey }, next.start)
+        } catch (error) {
+          if (!(await workflowService.getRun(next.runId))) throw error
+        }
+    }
     return read({ kysely, workflowService })
   },
 })
@@ -86,7 +116,7 @@ export const readMainResume = pikkuSessionlessFunc({
 export const saveJobSearch = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Save the role types, locations and workplaces the person confirmed. The whole search is replaced, and the LinkedIn searches come from it.',
+    'Save the job search the person confirmed: role types, locations, workplaces, keywords and titles to leave out. Use it for the ideas from their résumé, for a job they described in their own words, and for any later change. The whole search is replaced, so repeat what stays. The LinkedIn searches come from it.',
   auth: false,
   input: SaveJobSearchInput,
   output: Onboarding,

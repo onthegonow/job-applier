@@ -7,6 +7,7 @@ import {
   saveJobSearch,
   saveMainResume,
   saveResumePreferences,
+  suggestJobSearch,
 } from '../functions/app/onboarding.function.js'
 import {
   approveMainResume,
@@ -48,6 +49,13 @@ wireHTTP({
   route: '/onboarding/resume/preferences',
   auth: false,
   func: saveResumePreferences,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/search/suggest',
+  auth: false,
+  func: suggestJobSearch,
   middleware: [localOperator],
 })
 wireHTTP({

@@ -38,7 +38,7 @@ const stepOnly = 'This runs only as a workflow step'
 export const openMainResume = pikkuSessionlessFunc({
   description: 'Say whether the saved résumé has text that can be read.',
   auth: false,
-  input: ReadingRevision,
+  input: OnboardingInput,
   output: ResumeOpened,
   func: async ({ kysely, content }) => ({
     readable: !!(await mainResumeText({ kysely, content })).text.trim(),

@@ -13,7 +13,7 @@ void test('outcomes are counted with and without learned rules, for each rÃ©sumÃ
     ended: Outcome[],
     extra: { resume?: 'eu'; recovered?: 1; jobId?: string } = {},
   ) => {
-    const run = { jobId: runId, resume: 'us' as const, titleGroup: 'pm', createdMs: 1, ...extra }
+    const run = { jobId: runId, resume: 'us' as const, titleGroup: 'Nurse', createdMs: 1, ...extra }
     await db
       .insertInto('jobApplierLearningRuns')
       .values({ ...run, runId, learnedRules })

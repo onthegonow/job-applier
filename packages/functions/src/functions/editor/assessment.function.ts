@@ -25,6 +25,7 @@ import {
   PostingContext,
   RequirementCheckpoint,
 } from '../../job-applier/requirement.schemas.js'
+import { readJobSearch } from '../../job-applier/onboarding.js'
 import { extractionContext, acceptExtraction } from '../../job-applier/requirements.js'
 
 export const readExtractionContext = pikkuSessionlessFunc({
@@ -33,7 +34,8 @@ export const readExtractionContext = pikkuSessionlessFunc({
   readonly: true,
   input: AnalyzeJobInput,
   output: PostingContext,
-  func: async ({ catalogSheets }, { jobId }) => extractionContext(catalogSheets, jobId),
+  func: async ({ catalogSheets, kysely }, { jobId }) =>
+    extractionContext(catalogSheets, jobId, undefined, await readJobSearch(kysely)),
 })
 export const applyReviewedExtraction = pikkuSessionlessFunc({
   description: 'Check a Codex extraction against the selected archive before saving.',

@@ -5,6 +5,7 @@ import type { DB } from '#job-db/schema.gen.js'
 import type { SingletonServices } from '../application-types.js'
 import { editorSnapshot, parentRegion } from '../job-applier/drafts.js'
 import type { DocumentContext, Proposal } from '../job-applier/outline.schemas.js'
+import { readJobSearch } from '../job-applier/onboarding.js'
 import { digest, jobApplierPaths } from '../job-applier/storage.js'
 import { roleOf } from '../job-applier/title-groups.js'
 import type { LearningSection, Resume, SavedEdit } from './learning.schemas.js'
@@ -82,7 +83,7 @@ export async function ensureRun(
       .where('runId', '=', runId)
       .executeTakeFirst()
     if (saved) return saved
-    const titleGroup = roleOf(data.title)
+    const titleGroup = roleOf(data.title, (await readJobSearch(tx))?.roles ?? [])
     const baseline = await isBaseline(tx, data.id)
     const rules = writing ? await rulesInForce(tx, resume, titleGroup, baseline) : []
     return tx

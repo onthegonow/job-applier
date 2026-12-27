@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { roles } from '../job-applier/title-groups.js'
 
 /** The main résumé that a job's copy comes from. */
 export const Resume = z.enum(['us', 'eu', 'eu-enterprise'])
@@ -41,7 +40,8 @@ export const RecoveredDecisions = z.object({
   undecided: z.number(),
 })
 
-export const TitleGroup = z.enum(roles)
+/** One of the person's role types, or `other`. */
+export const TitleGroup = z.string().max(100)
 export const RuleKind = z.enum(['keep', 'change', 'style'])
 export const RuleSection = z.enum([...LearningSection.options, 'any'])
 export const Rule = z.object({

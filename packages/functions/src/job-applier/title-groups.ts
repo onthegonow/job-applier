@@ -1,14 +1,13 @@
-export const roles = ['pm', 'senior', 'head', 'director', 'sales', 'other'] as const
-export type Role = (typeof roles)[number]
+import { matchesRole, titleWords } from './job-search.js'
 
-export function roleOf(title: string): Role {
-  if (/\bhead of (?:\w+ ){0,2}product\b/i.test(title)) return 'head'
-  if (/\bdirector\b/i.test(title) && /\bproduct\b/i.test(title)) return 'director'
-  if (/\b(product manager|pm)\b/i.test(title)) {
-    if (/\b(sr|senior)\b/i.test(title)) return 'senior'
-    if (/\b(lead|principal|staff|group|vp)\b/i.test(title)) return 'other'
-    return 'pm'
-  }
-  if (/\b(sales|account executive)\b/i.test(title)) return 'sales'
-  return 'other'
+/** The group of every title that fits none of the person's role types. */
+export const otherRole = 'other'
+
+/** The saved role type a title fits. The one with the most words wins, then the first. */
+export function roleOf(title: string, roles: string[]) {
+  const words = (role: string) => titleWords(role).length
+  const [best = otherRole] = roles
+    .filter((role) => matchesRole(title, [role]))
+    .sort((a, b) => words(b) - words(a))
+  return best
 }

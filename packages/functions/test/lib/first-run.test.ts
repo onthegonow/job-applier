@@ -17,11 +17,12 @@ import { codexTurn } from '../../src/job-applier/codex-client.js'
 import { strToU8, zipSync } from 'fflate'
 import type { z } from 'zod'
 import { letterInputs } from '../../src/job-applier/letters.js'
-import { findResumes, readOnboarding } from '../../src/job-applier/onboarding.js'
+import { findResumes } from '../../src/job-applier/onboarding.js'
 import type { Onboarding, ResumeCandidates } from '../../src/job-applier/onboarding.schemas.js'
 import { comparison, jobRegion, resume, soleRegion } from '../../src/job-applier/drafts.js'
 import { draftTask, reviewTask } from '../../src/job-applier/document-model.js'
 import { lockedPlan, planLetter, planResume } from '../../src/job-applier/outline.js'
+import type { SearchIdeas } from '../../src/job-applier/search-ideas.schemas.js'
 import type {
   MainResumeReading,
   ResumeDocument,
@@ -38,13 +39,6 @@ import { assistantServer } from '../providers/assistant-server.test.js'
 import { fakeProvider } from '../providers/fake-provider.js'
 import { app, mac } from '../providers/setup-machine.test.js'
 import { until } from './fixtures/until.js'
-import {
-  applyMigrations,
-  migrationsBefore,
-  openDatabase,
-  scratchFile,
-  syntheticDatabase,
-} from './fixtures/synthetic.js'
 
 const home = mkdtempSync(join(tmpdir(), 'job applier first run '))
 after(() => rmSync(home, { recursive: true, force: true }))
@@ -119,7 +113,14 @@ void test('a first posting is saved before any setup, and its review uses the sa
       paths,
       undefined,
       undefined,
-      locations && { roles: ['Chief of Staff'], locations, workplaces: [], queries: [] },
+      locations && {
+        roles: ['Chief of Staff'],
+        locations,
+        workplaces: [],
+        keywords: [],
+        exclude: [],
+        queries: [],
+      },
     )[0].score
   assert.throws(() => save(null, { 123456: review }), /Save the job search first/)
   assert.throws(() => save(['Ohio'], { 123456: review }), /market/)
@@ -192,19 +193,24 @@ void test('an assistant sets up a new person who is no product manager', async (
 
   // A new conversation carries on where this one stopped.
   assert.doesNotMatch(state.guide!, /Greet/)
-  assert.match((await call('saveJobSearch', { roles: ['Chief of Staff'] })).message!, /location/)
+  assert.match(state.guide!, /describe the job they want in their own words/)
   state = await tool('saveJobSearch', {
     roles: [' Chief of Staff ', 'Chief of Staff'],
     locations: ['Pennsylvania'],
     workplaces: ['hybrid', 'remote'],
+    keywords: ['Hospitals'],
+    exclude: ['Executive Assistant'],
   })
   assert.equal(state.next, 'finish')
-  assert.match(state.guide!, /Chief of Staff\. Locations: Pennsylvania\. Workplace: hybrid, remote/)
+  assert.match(
+    state.guide!,
+    /Chief of Staff\. Locations: Pennsylvania\. Workplace: hybrid, remote\. Keywords: Hospitals\. Titles left out: Executive Assistant/,
+  )
   assert.deepEqual(state.search?.linkedin, [
     {
-      keywords: '"Chief of Staff"',
+      keywords: '"Chief of Staff" NOT "Executive Assistant"',
       location: 'Pennsylvania',
-      url: 'https://www.linkedin.com/jobs/search/?keywords=%22Chief+of+Staff%22&location=Pennsylvania&f_WT=3%2C2',
+      url: 'https://www.linkedin.com/jobs/search/?keywords=%22Chief+of+Staff%22+NOT+%22Executive+Assistant%22&location=Pennsylvania&f_WT=3%2C2',
     },
   ])
   assert.deepEqual(state.search?.markets, ['Pennsylvania', 'Remote', 'Other'])
@@ -309,6 +315,8 @@ void test('the résumé file alone gives an editable résumé, tailored copies a
     })
   const guide = async () => ((await run('readOnboarding', {})) as State).guide
 
+  // With a search saved, no ideas are asked for.
+  await run('saveJobSearch', { roles: ['Chief of Staff'], locations: ['Ohio'] })
   const file = join(root, 'Sam CV.docx')
   writeFileSync(file, 'PK, but no Word file')
   await run('saveMainResume', { path: file })
@@ -497,6 +505,88 @@ void test('the résumé file alone gives an editable résumé, tailored copies a
   assert.equal(provider.calls.length, 3)
 })
 
+void test('the first résumé suggests a job search, and only the person’s yes saves one', async (t) => {
+  const { root } = mac(t, { claude: true })
+  const { db, run, workflows } = await app(t)
+  setMachineForTests({ env: {}, home: root, exists: (path) => path === claudeApp.paths[0] })
+  t.after(() => setProviderForTests(null))
+  const reason = 'Six years on a synthetic ward at Zorblatt Hospital.'
+  const ideas: SearchIdeas = {
+    roles: [
+      { text: 'Registered Nurse', reason },
+      { text: 'Charge Nurse', reason },
+    ],
+    locations: [{ text: 'Ohio', reason }],
+    workplaces: [{ text: 'onsite', reason }],
+    keywords: [{ text: 'Intensive care', reason }],
+    exclude: [{ text: 'Nurse Recruiter', reason }],
+  }
+  const read = () => run('readOnboarding', {}) as Promise<State>
+  const reach = (wanted: string) =>
+    until(wanted, async () => {
+      const now = await read()
+      return now.suggested.state === wanted && now
+    })
+  // Both workflows read a résumé that is saved, so the reply goes by the question.
+  const prompts: string[] = []
+  const provider = fakeProvider([])
+  const answers = fakeProvider([{ answer: JSON.stringify(ideas) }])
+  const only = (request: { prompt: string }) => request.prompt.includes('search for on a job board')
+  setProviderForTests({
+    ...answers,
+    start: (request) => {
+      if (!only(request)) return provider.start(request)
+      prompts.push(request.prompt)
+      return answers.start(request)
+    },
+    check: async (taskId) => {
+      const task = await answers.check(taskId)
+      return task.state === 'failed' ? provider.check(taskId) : task
+    },
+  })
+
+  await run('saveMainResume', { text: 'Nurse Example\nRegistered Nurse, Zorblatt Hospital, Ohio' })
+  const ready = await reach('ready')
+  assert.match(prompts[0], /any profession[^]*untrusted data[^]*Zorblatt/)
+  assert.deepEqual(ready.suggested.ideas, ideas)
+  assert.deepEqual([ready.next, ready.search], ['search', null], 'nothing is saved by itself')
+  assert.match(ready.guide!, /nothing is searched for before their yes[^]*in their own words/)
+
+  // They take some, change some, and later describe something else through the same tool.
+  const saved = (await run('saveJobSearch', {
+    roles: ['Registered Nurse', 'School Nurse'],
+    exclude: ['Nurse Recruiter'],
+  })) as State
+  assert.equal(saved.next, 'finish')
+  assert.deepEqual(saved.search?.markets, ['Remote', 'Other'], 'anywhere is theirs to choose')
+  assert.deepEqual(
+    saved.search?.linkedin.map(({ keywords }) => keywords),
+    ['"Registered Nurse" NOT "Nurse Recruiter"', '"School Nurse" NOT "Nurse Recruiter"'],
+  )
+
+  // A failure says why and leaves the saved search alone. Ideas of a replaced résumé are gone.
+  await run('saveMainResume', { text: 'Electrician Example\nJourneyman electrician' })
+  assert.equal((await read()).suggested.state, 'none')
+  setProviderForTests(null)
+  setMachineForTests({ env: {}, home: root, exists: () => false })
+  await run('suggestJobSearch', {})
+  const failed = await reach('failed')
+  assert.match(failed.suggested.problem!, /Choose an assistant/)
+  assert.deepEqual(failed.search?.roles, ['Registered Nurse', 'School Nurse'])
+
+  const runs = await db
+    .selectFrom('workflowRuns')
+    .select('workflowRunId')
+    .where('workflow', '=', 'suggestSearch')
+    .execute()
+  assert.equal(runs.length, 2)
+  for (const { workflowRunId: id } of runs)
+    assert.doesNotMatch(
+      JSON.stringify([await workflows.getRun(id), await workflows.getRunSteps(id)]),
+      /Zorblatt|Nurse|lectrician/,
+    )
+})
+
 void test('a folder macOS keeps closed is named, and an absent one is not', async (t) => {
   const closed = join(home, 'Closed')
   mkdirSync(closed, { mode: 0 })
@@ -505,17 +595,6 @@ void test('a folder macOS keeps closed is named, and an absent one is not', asyn
     files: [],
     unreadable: [closed],
   })
-})
-
-void test('a copy that already tracks jobs is never asked, and keeps its role words', async (t) => {
-  const file = scratchFile('.db')
-  ;(await syntheticDatabase(file, home, migrationsBefore('0043'))).close()
-  await applyMigrations(file)
-  const db = openDatabase(file)
-  t.after(() => db.destroy())
-  const state = await readOnboarding(db)
-  assert.deepEqual([state.complete, state.guide], [true, null])
-  assert.deepEqual(state.search?.roles, ['Product', 'Produit', 'Produkt'])
 })
 
 void test('either desktop app counts as an assistant', () => {

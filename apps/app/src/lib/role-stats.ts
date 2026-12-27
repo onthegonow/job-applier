@@ -1,12 +1,8 @@
 import { interviewing } from '../../../../packages/functions/src/job-applier/application-status'
-import {
-  roleOf,
-  roles,
-  type Role,
-} from '../../../../packages/functions/src/job-applier/title-groups'
+import { otherRole, roleOf } from '../../../../packages/functions/src/job-applier/title-groups'
 import type { Job } from './tracker'
 
-export { roleOf, roles, type Role }
+export { otherRole, roleOf }
 
 type Listing = Pick<
   Job,
@@ -110,7 +106,7 @@ const replies = lower([...interviewing, 'Interview', 'Rejected'])
 // A recruiter can write first, so an interview stage alone does not show an application was sent.
 const reached = lower(['Applied', 'Offer', 'Negotiating', 'Rejected', 'Interviewing', 'Interview'])
 
-export function classify(job: Listing) {
+export function classify(job: Listing, roles: string[]) {
   const { cells, status } = job
   // The tracker projection keeps these source fields in its original column order.
   const workplace = cells[8] ?? ''
@@ -127,7 +123,7 @@ export function classify(job: Listing) {
         response.trim(),
       ))
   return {
-    role: roleOf(job.title),
+    role: roleOf(job.title, roles),
     market: marketOf(job.location),
     company: job.companyId,
     workplace: workplaceOf(workplace),
@@ -144,7 +140,7 @@ function median(values: number[]) {
   return (sorted[Math.floor((values.length - 1) / 2)] + sorted[Math.floor(values.length / 2)]) / 2
 }
 function ranges(jobs: Classified[]) {
-  const groups = new Map<string, (Band & { role: Role; market: string })[]>()
+  const groups = new Map<string, (Band & { role: string; market: string })[]>()
   for (const { role, market, bands } of jobs)
     for (const band of bands) {
       const key = JSON.stringify([role, market, band.currency, band.basis, band.level])

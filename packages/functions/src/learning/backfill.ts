@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { z } from 'zod'
 import { editorSnapshot, hasEditor } from '../job-applier/drafts.js'
+import { readJobSearch } from '../job-applier/onboarding.js'
 import { runPath } from '../job-applier/outline.js'
 import { Proposal } from '../job-applier/outline.schemas.js'
 import {
@@ -66,6 +67,7 @@ export async function recoverDecisions(
     undecided: 0,
   }
   const catalog = loadCatalog(paths)
+  const roles = (await readJobSearch(db))?.roles ?? []
   for (const jobId of Object.keys(catalog))
     for (const region of ['us', 'eu'] as const) {
       if (!hasEditor(region, paths.root)) continue
@@ -139,7 +141,7 @@ export async function recoverDecisions(
           runId,
           jobId,
           resume,
-          titleGroup: roleOf(catalog[jobId]!.title),
+          titleGroup: roleOf(catalog[jobId]!.title, roles),
           recovered: 1,
           createdMs: atMs,
         })

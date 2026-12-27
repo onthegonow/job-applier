@@ -16,6 +16,7 @@ import {
   useSavePreferences,
   useSaveResume,
   useSaveSearch,
+  useSuggestSearch,
   type Onboarding,
 } from '@/lib/onboarding'
 import { problem } from '@/lib/preview'
@@ -171,16 +172,92 @@ const lines = (text: string) =>
 const written = (search: Onboarding['search']) => ({
   roles: search?.roles.join('\n') ?? '',
   locations: search?.locations.join('\n') ?? '',
+  keywords: search?.keywords.join('\n') ?? '',
+  exclude: search?.exclude.join('\n') ?? '',
   queries: search?.queries.join('\n') ?? '',
   workplaces: search?.workplaces.length ? search.workplaces : everyWorkplace,
 })
 
-function SearchForm({ search }: { search: Onboarding['search'] }) {
+type Ideas = NonNullable<Onboarding['suggested']['ideas']>
+
+/** What the résumé suggests. It only fills in the form; saving stays with the person. */
+function SearchIdeas({
+  resume,
+  suggested: { state, ideas },
+  onUse,
+}: Pick<Onboarding, 'resume' | 'suggested'> & { onUse: (ideas: Ideas) => void }) {
+  const title = useId()
+  const ask = useSuggestSearch()
+  if (!resume) return null
+  const groups = ideas
+    ? ([
+        [m.setup__roles(), ideas.roles],
+        [m.setup__locations(), ideas.locations],
+        [
+          m.setup__workplaces(),
+          ideas.workplaces.map(({ text, reason }) => ({ text: workplaces[text](), reason })),
+        ],
+        [m.setup__keywords(), ideas.keywords],
+        [m.setup__exclude(), ideas.exclude],
+      ] as const)
+    : []
+  return (
+    <section aria-labelledby={title} className="space-y-2 rounded-lg border p-3">
+      <h4 id={title} className="font-medium">
+        {m.setup__ideas()}
+      </h4>
+      <div role="status">
+        {state === 'reading' && m.setup__ideasReading()}
+        {state === 'no_text' && m.setup__ideasNoText()}
+        {state === 'failed' && m.setup__ideasFailed()}
+        {state === 'ready' && m.setup__ideasNote()}
+      </div>
+      {groups.map(
+        ([label, items]) =>
+          items.length > 0 && (
+            <div key={label}>
+              <p className="text-xs text-muted-foreground">{label}</p>
+              <ul className="list-disc ps-5 wrap-anywhere">
+                {items.map(({ text, reason }) => (
+                  <li key={text}>{m.setup__idea({ text, reason })}</li>
+                ))}
+              </ul>
+            </div>
+          ),
+      )}
+      <div className="flex flex-wrap gap-2">
+        {ideas && (
+          <Button type="button" size="sm" variant="outline" onClick={() => onUse(ideas)}>
+            {m.setup__ideasUse()}
+          </Button>
+        )}
+        {state !== 'reading' && (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={ask.isPending}
+            onClick={() => ask.mutate()}
+          >
+            {m.setup__ideasAsk()}
+          </Button>
+        )}
+      </div>
+      {ask.isError && <p role="alert">{problem(ask.error, m.setup__failed())}</p>}
+    </section>
+  )
+}
+
+function SearchForm({ search, resume, suggested }: Onboarding) {
   const id = useId()
   const [draft, edit] = useState<ReturnType<typeof written>>()
   const save = useSaveSearch()
   const shown = draft ?? written(search)
-  const area = (name: 'roles' | 'locations' | 'queries', label: I18nString, hint: I18nString) => (
+  const area = (
+    name: 'roles' | 'locations' | 'keywords' | 'exclude' | 'queries',
+    label: I18nString,
+    hint: I18nString,
+  ) => (
     <div className="space-y-1">
       <Label htmlFor={id + name}>{label}</Label>
       <Textarea
@@ -204,6 +281,8 @@ function SearchForm({ search }: { search: Onboarding['search'] }) {
           {
             roles: lines(shown.roles),
             locations: lines(shown.locations),
+            keywords: lines(shown.keywords),
+            exclude: lines(shown.exclude),
             queries: lines(shown.queries),
             // Every box ticked is no preference.
             workplaces:
@@ -213,6 +292,23 @@ function SearchForm({ search }: { search: Onboarding['search'] }) {
         )
       }}
     >
+      <SearchIdeas
+        resume={resume}
+        suggested={suggested}
+        onUse={(ideas) => {
+          const text = (items: { text: string }[]) => items.map((item) => item.text).join('\n')
+          edit({
+            roles: text(ideas.roles),
+            locations: text(ideas.locations),
+            keywords: text(ideas.keywords),
+            exclude: text(ideas.exclude),
+            queries: shown.queries,
+            workplaces: ideas.workplaces.length
+              ? ideas.workplaces.map((item) => item.text)
+              : everyWorkplace,
+          })
+        }}
+      />
       {area('roles', m.setup__roles(), m.setup__rolesHint())}
       {area('locations', m.setup__locations(), m.setup__locationsHint())}
       <div role="group" aria-label={m.setup__workplaces()} className="flex flex-wrap gap-4">
@@ -233,6 +329,8 @@ function SearchForm({ search }: { search: Onboarding['search'] }) {
           </Label>
         ))}
       </div>
+      {area('keywords', m.setup__keywords(), m.setup__keywordsHint())}
+      {area('exclude', m.setup__exclude(), m.setup__excludeHint())}
       {area('queries', m.setup__queries(), m.setup__queriesHint())}
       <Button
         type="submit"
@@ -312,7 +410,7 @@ export function FirstRun() {
           <ResumeForm resume={resume} />
         </Step>
         <Step done={!!search} title={m.setup__search()}>
-          <SearchForm search={search} />
+          <SearchForm {...data} />
         </Step>
       </ol>
       <Button
@@ -341,7 +439,7 @@ export function SearchSettings() {
       </section>
       <section className="space-y-2">
         <h3 className="font-semibold">{m.setup__search()}</h3>
-        <SearchForm search={data.search} />
+        <SearchForm {...data} />
       </section>
     </>
   )
