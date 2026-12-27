@@ -1,0 +1,53 @@
+import { wireHTTP } from '#pikku/http'
+import {
+  finishOnboarding,
+  readMainResume,
+  readOnboarding,
+  requestResumeUpload,
+  saveJobSearch,
+  saveMainResume,
+} from '../functions/app/onboarding.function.js'
+import { localOperator } from '../middleware/local-operator.middleware.js'
+
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/read',
+  auth: false,
+  func: readOnboarding,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/resume/upload',
+  auth: false,
+  func: requestResumeUpload,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/resume/save',
+  auth: false,
+  func: saveMainResume,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/resume/open',
+  auth: false,
+  func: readMainResume,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/search/save',
+  auth: false,
+  func: saveJobSearch,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/onboarding/finish',
+  auth: false,
+  func: finishOnboarding,
+  middleware: [localOperator],
+})

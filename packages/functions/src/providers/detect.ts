@@ -13,6 +13,9 @@ export function setMachineForTests(fake: Machine | null): void {
   replacement = fake
 }
 
+/** The home folder of the person who runs the app. */
+export const homeFolder = () => (replacement ?? machine()).home
+
 /**
  * Where an assistant's program is, or null. It looks at fixed places only, because a Mac app
  * starts with almost no PATH, and it starts nothing.

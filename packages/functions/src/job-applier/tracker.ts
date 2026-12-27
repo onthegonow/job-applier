@@ -3,7 +3,8 @@ import { automationRefusal } from '../providers/settings.js'
 import { previewMode } from '../lib/preview.js'
 import { ensureResumeReady } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
-import type { ScoringProfile } from './scout.js'
+import { readJobSearch } from './onboarding.js'
+import { readScoringProfile } from './scout.js'
 import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
 import { confirmRun, enqueue, stopRun } from './codex-queue.js'
@@ -218,7 +219,9 @@ export async function readTracker(
       )
     }
   }
-  const profile = readJson<ScoringProfile | null>(join(paths.local, 'profile.json'), null)
+  const search = await readJobSearch(db)
+  // An estimate needs the role types. Without them a posting waits for its review.
+  const profile = search && readScoringProfile(paths, search)
   const jobs: Row[] = records.map((record) => {
     const {
       jobId: id,
@@ -236,7 +239,8 @@ export async function readTracker(
     const state = JobState.parse(JSON.parse(record.dataJson))
     const details: Record<string, string> = JSON.parse(record.detailsJson)
     const score =
-      reviewedScore ?? preliminaryScore({ title, company, location, details }, profile ?? undefined)
+      reviewedScore ??
+      (profile && preliminaryScore({ title, company, location, details }, profile, search.roles))
     const cells = [
       title,
       company,

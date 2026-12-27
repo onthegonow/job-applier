@@ -1,3 +1,4 @@
+import { isIn, matchesRole } from './job-search.js'
 import type { ScoringProfile } from './scout.js'
 
 type Lead = {
@@ -10,9 +11,10 @@ type Lead = {
 // Company and title signals are estimates, never evidence for a reviewed score.
 export function preliminaryScore(
   { title, company, location, details }: Lead,
-  profile?: ScoringProfile,
+  profile: ScoringProfile,
+  roles: string[],
 ) {
-  if (!profile?.weights || !profile.markets || !profile.priority) return null
+  if (!profile.weights || !profile.markets || !profile.priority) return null
   const { weights, markets, priority } = profile
   const tags = (details.industry ?? '').split(',').map((s) => s.trim())
   const pharma =
@@ -28,16 +30,28 @@ export function preliminaryScore(
     )
   const senior =
     /\b(sr|senior|lead|principal|staff|director|head|vp|president|founding|group)\b/i.test(title)
-  const product = /product|produit|produkt/i.test(title)
+  const wanted = matchesRole(title, roles)
   const adjacent =
     /marketing|treasury|insurance|billing|sports medicine|trauma|training|supply chain|spine|endovascular/i.test(
       title,
     )
-  const estimated = !product || adjacent ? 2 : AI ? (senior || pharma ? 5 : 4) : senior ? 4 : 3
+  // The finer signals suit only a person who listed their priority sectors. For anyone else a
+  // title either is a role they look for or it is not.
+  const estimated = !wanted
+    ? 2
+    : !priority.length
+      ? 4
+      : adjacent
+        ? 2
+        : AI
+          ? senior || pharma
+            ? 5
+            : 4
+          : senior
+            ? 4
+            : 3
   const fit = /^[1-5]$/.test(details.fit) ? Number(details.fit) : estimated
-  const city = Object.keys(markets).find((key) =>
-    location.toLowerCase().includes(key.toLowerCase()),
-  )
+  const city = Object.keys(markets).find((key) => isIn(location, key))
   const market =
     city ??
     (/san francisco|san mateo|san bruno|redwood city|palo alto|pleasanton|foster city|san jose|emeryville|alameda/i.test(
@@ -51,7 +65,9 @@ export function preliminaryScore(
           : /^(EU|European Union|Europe)$/i.test(location)
             ? 'EU remote'
             : /remote/i.test(details.workplace)
-              ? 'Restricted remote'
+              ? 'Remote' in markets
+                ? 'Remote'
+                : 'Restricted remote'
               : 'Other')
   return Math.round(
     (weights.fit * fit) / 5 +
