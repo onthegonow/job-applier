@@ -133,7 +133,6 @@ void test('steps run only for what a change can break', () => {
   )
   assert.ok(docs.every((step) => step.skip !== ''))
   assert.deepEqual(running('packages/functions/src/lib/queue.ts'), [
-    'pikku all',
     'build',
     'tsc',
     'apps/app tsc',
@@ -144,7 +143,7 @@ void test('steps run only for what a change can break', () => {
   ])
   assert.deepEqual(running('db/sqlite/0001-first.sql').slice(0, 2), [
     'pikku db codegen',
-    'pikku all',
+    'build',
   ])
   assert.deepEqual(running('release/version.ts'), [
     'apps/updates types',
