@@ -23,7 +23,7 @@ import {
 export const readOnboarding = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `complete` is false, do what `guide` says.',
+    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `complete` is false, do what `guide` says. Afterwards use this résumé and search, and never assume a profession or a place.',
   auth: false,
   readonly: true,
   input: OnboardingInput,
