@@ -44,6 +44,13 @@ globalThis.fetch = Object.assign(
   },
   { preconnect: () => undefined },
 )
+// Pikku's in-memory queue holds each job back for 100 to 300 ms, as a real backend might. Nothing
+// here is about that wait, so a job that asks for none starts at once.
+const { InMemoryQueueService } = await import('@pikku/core/services/in-memory-queue')
+const add = InMemoryQueueService.prototype.add
+InMemoryQueueService.prototype.add = function (name, data, options) {
+  return add.call(this, name, data, { ...options, delay: options?.delay ?? 1 })
+}
 await import('./preview-server.js')
 
 const { runScheduledTask } = await import('@pikku/core/scheduler')
