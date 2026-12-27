@@ -23,6 +23,7 @@
     "@standard-schema/spec": "^1.1.0",
     "better-auth": "^1.7.32",
     "cheerio": "^1.2.0",
+    "fflate": "^0.8.3",
     "ipaddr.js": "^2.5.0",
     "kysely": "^0.29.10",
     "pdfjs-dist": "^6.5.438",

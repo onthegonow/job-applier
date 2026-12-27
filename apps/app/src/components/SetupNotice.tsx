@@ -14,8 +14,7 @@ const useSetup = () => useQuery({ queryKey: ['setup'], queryFn: read, staleTime:
 
 const wording: Record<Need, (folder: string) => string> = {
   scoringProfile: () => m.mac__needsScoring(),
-  resume: (folder) =>
-    m.mac__needsResume({ us: folder + '/cv-editor/us-main', eu: folder + '/cv-editor' }),
+  resume: () => m.mac__needsResume(),
   letterProfile: (folder) => m.mac__needsLetterProfile({ file: folder + '/letter-profile.json' }),
   assistant: () => m.mac__setupAssistant(),
 }
@@ -58,13 +57,25 @@ export function GetStarted() {
   )
 }
 
-/** Shows `children` once this Mac has what they need, and until then says what to add. */
-export function Requires({ needs, children }: { needs: Need[]; children: ReactNode }) {
+/**
+ * Shows `children` once this Mac has what they need, and until then says what to add. `quiet`
+ * leaves that to the page.
+ */
+export function Requires({
+  needs,
+  quiet,
+  children,
+}: {
+  needs: Need[]
+  quiet?: boolean
+  children: ReactNode
+}) {
   const { data, isPending, isFetching, refetch } = useSetup()
   if (isPending) return m.job__loading()
   const missing = data ? needs.filter((need) => !data[need]) : []
   // If the check itself failed, the screen reports its own errors.
   if (!data || !missing.length) return children
+  if (quiet) return null
   return (
     <section
       aria-labelledby="add-first"

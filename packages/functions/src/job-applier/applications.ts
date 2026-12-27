@@ -1,4 +1,4 @@
-import { ensureResumeReady } from './drafts.js'
+import { canWriteLetters, ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { basename, join } from 'node:path'
 import { openLetterLocked } from './letters.js'
 import { assembleResume, buildResume, resumeFileStem, type Tailoring } from './resumes.js'
@@ -66,7 +66,8 @@ export async function buildRegionalResumes(
   region?: Region,
   paths = jobApplierPaths(),
 ): Promise<string[]> {
-  const regions: Region[] = region ? [region] : ['EU', 'US']
+  const sole = soleRegion(paths.root)
+  const regions: Region[] = region ? [region] : sole ? [sole === 'eu' ? 'EU' : 'US'] : ['EU', 'US']
   const result: string[] = []
   for (const chosen of regions) {
     const doc = assembleResume(chosen, {}, paths)
@@ -94,7 +95,7 @@ export async function prepareApplication(
     const target = readJson<Target>(join(folder, 'target.json'), {})
     if (target.submitted || target.pending)
       throw new Error('Check existing submission or unresolved attempt before retrying.')
-    const region = selectRegion(job, explicit)
+    const region = selectRegion(job, explicit ?? (jobRegion(id, job, paths) || undefined))
     ensureResumeReady(paths.root, id, region)
     const doc = assembleResume(
       region,
@@ -141,7 +142,7 @@ export async function prepareApplication(
       source,
     }
     let letterVersion: string | undefined
-    if (allowLetter && pathExists(join(paths.local, 'letter-profile.json'))) {
+    if (allowLetter && canWriteLetters(paths)) {
       const letter = openLetterLocked(id, { region }, paths)
       record.letter_editor = '/app/letters?jobId=' + id
       if (letter.stale || letter.region !== region) {

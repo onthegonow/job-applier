@@ -11,6 +11,7 @@ import {
 } from '../../src/job-applier/action-items.js'
 import { HELD } from '../../src/job-applier/pause.js'
 import { interviewReplyApproval } from '../../src/interviews/interview-reply.schemas.js'
+import { resumeApproval } from '../../src/job-applier/resume-reading.schemas.js'
 import { appDatabase, lead } from '../lib/fixtures/synthetic.js'
 
 type Job = Sources['jobs'][number]
@@ -122,6 +123,8 @@ const everything = (): Sources => ({
   gates: [
     { runId: 'run-1', step: '__workflow_approval:PRIVATE reason', jobId: '2' },
     { runId: 'run-2', step: '__workflow_approval:' + interviewReplyApproval, jobId: '2' },
+    { runId: 'run-5', step: '__workflow_approval:' + resumeApproval, jobId: null },
+    { runId: 'run-6', step: '__workflow_approval:' + resumeApproval, jobId: null },
   ],
   replies: [
     { id: 'reply-1', jobId: '2', runId: 'run-2', state: 'review' },
@@ -129,6 +132,7 @@ const everything = (): Sources => ({
     { id: 'reply-2', jobId: '2', runId: 'run-3', state: 'review' },
     { id: 'reply-3', jobId: '3', runId: 'run-4', state: 'uncertain' },
   ],
+  resume: { runId: 'run-5', revision: 1 },
   readings: [],
   setup: { next: 'fix', about: 'claude', assistants: [assistant] },
   inbox: { mailbox: 'test@example.org', failed: true },
@@ -157,6 +161,7 @@ void test('each source opens an item with a stable key and a link to the item it
       'outreachBlocked',
       'outreachDraft',
       'outreachReply',
+      'resumeReview',
       'reviewBlocked',
       'sendUncertain',
       'submit',
@@ -181,6 +186,8 @@ void test('each source opens an item with a stable key and a link to the item it
   // while its run waits at the gate. A send nobody could confirm waits for the person's word.
   assert.deepEqual(link('interviewReply'), ['/app/interviews', '2', 'reply:reply-1', null])
   assert.deepEqual(link('interviewReplyUncertain'), ['/app/interviews', '3', 'reply:reply-3', null])
+  // So has the main résumé. The gate of one that was replaced is no item.
+  assert.deepEqual(link('resumeReview'), ['/app/resume', null, null, null])
   assert.deepEqual(
     ['interviewReply', 'interviewReplyUncertain'].map((kind) => {
       const { urgency, unknown } = items.get(kind as never)!

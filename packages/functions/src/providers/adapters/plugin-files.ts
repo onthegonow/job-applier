@@ -1,6 +1,6 @@
 // Both plugins, as folders their apps can install from: where each file goes, and where it comes
-// from in the repository. The two run one tools server and tell the main thread the same rules. What they
-// share and their one version come from `integrations/main-thread.ts`.
+// from in the repository. The two run one tools server and tell the main thread the same rules.
+// What they share and their one version come from `integrations/main-thread.ts`.
 const chatGpt = 'integrations/chatgpt-desktop/'
 const claude = 'integrations/claude-desktop/'
 

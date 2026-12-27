@@ -1,21 +1,33 @@
 import { Check, CircleDashed } from 'lucide-react'
 import { useId, useRef, useState, type ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
 import type { I18nString } from '@pikku/react'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
 import {
   resumeFiles,
   useFinish,
   useOnboarding,
+  useSavePreferences,
   useSaveResume,
   useSaveSearch,
   type Onboarding,
 } from '@/lib/onboarding'
 import { problem } from '@/lib/preview'
+
+type Waiting = 'unread' | 'reading' | 'review' | 'failed' | 'no_text'
+const readings: Record<Waiting, () => I18nString> = {
+  unread: () => m.resume__state_unread(),
+  reading: () => m.resume__state_reading(),
+  review: () => m.resume__state_review(),
+  failed: () => m.resume__state_failed(),
+  no_text: () => m.resume__state_no_text(),
+}
 
 function ResumeForm({ resume }: { resume: Onboarding['resume'] }) {
   const field = useId()
@@ -44,6 +56,14 @@ function ResumeForm({ resume }: { resume: Onboarding['resume'] }) {
           })}
         </p>
       )}
+      {resume && resume.reading !== 'none' && resume.reading !== 'ready' && (
+        <p className="flex flex-wrap items-center gap-2">
+          {readings[resume.reading]()}
+          <Button asChild size="sm" variant="link">
+            <Link to="/app/resume">{m.resume__open()}</Link>
+          </Button>
+        </p>
+      )}
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-0 flex-1 space-y-1">
           <Label htmlFor={field}>
@@ -62,6 +82,74 @@ function ResumeForm({ resume }: { resume: Onboarding['resume'] }) {
         </Button>
       </div>
       {save.isSuccess && <p role="status">{m.setup__saved()}</p>}
+      {save.isError && <p role="alert">{problem(save.error, m.setup__failed())}</p>}
+    </form>
+  )
+}
+
+const papers = {
+  letter: () => m.setup__paperLetter(),
+  a4: () => m.setup__paperA4(),
+  both: () => m.setup__paperBoth(),
+}
+type Paper = keyof typeof papers
+
+/** Paper and length. A résumé set up by hand has its own, so these are not offered for it. */
+function PreferencesForm({ resume }: { resume: NonNullable<Onboarding['resume']> }) {
+  const id = useId()
+  const [draft, edit] = useState<{ paper: Paper; pages: string }>()
+  const save = useSavePreferences()
+  const shown = draft ?? {
+    paper: resume.paper ?? 'both',
+    pages: resume.maxPages?.toString() ?? '',
+  }
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        save.mutate(
+          { paper: shown.paper, maxPages: shown.pages ? Number(shown.pages) : null },
+          { onSuccess: () => edit(undefined) },
+        )
+      }}
+    >
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="space-y-1">
+          <Label htmlFor={id + 'paper'}>{m.setup__paper()}</Label>
+          <NativeSelect
+            id={id + 'paper'}
+            value={shown.paper}
+            onChange={(event) => edit({ ...shown, paper: event.target.value as Paper })}
+          >
+            {(Object.keys(papers) as Paper[]).map((each) => (
+              <NativeSelectOption key={each} value={each}>
+                {papers[each]()}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+        <div className="space-y-1">
+          <Label htmlFor={id + 'pages'}>{m.setup__pages()}</Label>
+          <Input
+            id={id + 'pages'}
+            type="number"
+            min={1}
+            max={10}
+            step={1}
+            aria-describedby={id + 'hint'}
+            value={shown.pages}
+            onChange={(event) => edit({ ...shown, pages: event.target.value })}
+          />
+        </div>
+        <Button type="submit" size="sm" disabled={!draft || save.isPending}>
+          {m.setup__preferencesSave()}
+        </Button>
+      </div>
+      <p id={id + 'hint'} className="text-xs text-muted-foreground">
+        {m.setup__pagesHint()}
+      </p>
+      {save.isSuccess && !draft && <p role="status">{m.setup__saved()}</p>}
       {save.isError && <p role="alert">{problem(save.error, m.setup__failed())}</p>}
     </form>
   )
@@ -249,6 +337,7 @@ export function SearchSettings() {
       <section className="space-y-2">
         <h3 className="font-semibold">{m.setup__resume()}</h3>
         <ResumeForm resume={data.resume} />
+        {data.resume && data.resume.reading !== 'none' && <PreferencesForm resume={data.resume} />}
       </section>
       <section className="space-y-2">
         <h3 className="font-semibold">{m.setup__search()}</h3>

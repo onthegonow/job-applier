@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ReadingState, ResumePreferences } from './resume-reading.schemas.js'
 
 export const Workplace = z.enum(['onsite', 'hybrid', 'remote'])
 const term = z.string().max(100)
@@ -59,11 +60,11 @@ export const Onboarding = z.object({
   complete: z.boolean(),
   /** The first step that is not done. */
   next: z.enum(['assistant', 'resume', 'search', 'finish', 'done']),
-  /** For the main agent: what to say and do now. Null once setup is complete. */
+  /** For the main agent: what to say and do now. Null when nothing is left to do. */
   guide: z.string().nullable(),
   /** The assistant that Job Applier uses. */
   assistant: z.string().nullable(),
-  resume: MainResume.nullable(),
+  resume: MainResume.extend({ reading: ReadingState, ...ResumePreferences.shape }).nullable(),
   search: JobSearchView.nullable(),
 })
 

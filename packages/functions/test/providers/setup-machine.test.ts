@@ -13,7 +13,8 @@ import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { setUpAssistant } from '../../src/functions/providers/provider.function.js'
 import type { SetupInput, SetupView } from '../../src/functions/providers/provider.schemas.js'
 import { taskQueue, type TaskQueue } from '../../src/providers/task-queue.js'
-import { bindTo, claudeHasPlugin, database } from './assistant-server.test.js'
+import { jobApplierPaths } from '../../src/job-applier/storage.js'
+import { bindTo, claudeHasPlugin, contentIn, database } from './assistant-server.test.js'
 
 const quiet = () => {}
 const logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet }
@@ -218,6 +219,7 @@ export async function app(t: TestContext, { plugin = true } = {}) {
   const services = {
     logger,
     kysely: db,
+    content: contentIn(jobApplierPaths().root, logger),
     catalogSheets,
     workflowService: workflows,
     workflowRunService: workflows,

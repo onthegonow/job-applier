@@ -17,6 +17,8 @@ import { letterPdfStates } from './letter-pdf.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
 import { HELD, pauseState } from './pause.js'
 import { digest, jobApplierPaths } from './storage.js'
+import { mainResumeReading } from './resume-reading.js'
+import { resumeApproval } from './resume-reading.schemas.js'
 import { readTracker } from './tracker.js'
 import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
 
@@ -50,6 +52,8 @@ export type Sources = {
   gates: { runId: string; step: string; jobId: string | null }[]
   /** Prepared interview replies: one that waits for a yes or no, or a send nobody could confirm. */
   replies: { id: string; jobId: string; runId: string | null; state: 'review' | 'uncertain' }[]
+  /** The main résumé's reading, while it waits for the person. */
+  resume: { runId: string; revision: number } | null
   /** The opportunities that have an earlier round's questions and requirements saved. */
   readings: string[]
   setup: Pick<z.infer<typeof SetupView>, 'next' | 'about' | 'assistants'> | null
@@ -137,8 +141,17 @@ export function listItems(s: Sources): Draft[] {
 
   // A reply's gate has its own item, on the page that shows the draft.
   const replyGate = gate + interviewReplyApproval
+  // So has the main résumé's. One that was replaced on its way to the gate waits for nobody.
+  const resumeGate = gate + resumeApproval
   for (const { runId, step, jobId } of s.gates) {
-    if (step === replyGate) continue
+    if (step === resumeGate && runId === s.resume?.runId)
+      out.push(
+        item('resumeReview', null, 'main', String(s.resume.revision), {
+          urgency: 'high',
+          route: '/app/resume',
+        }),
+      )
+    if (step === replyGate || step === resumeGate) continue
     out.push(
       item('approval', jobId && jobs.has(jobId) ? jobId : null, runId, step, {
         blocks: 'job',
@@ -480,6 +493,10 @@ async function sources(services: Services): Promise<Sources> {
   const jobs = await letterPdfStates(tracker.jobs, runs, logger)
   const { mailbox } = settings()
   const stopped = await stoppedRequests(db)
+  const reading = await mainResumeReading({
+    kysely: db,
+    workflowService: services.workflowService,
+  })
   const inbox = mailbox
     ? await db
         .selectFrom('jobApplierInbox')
@@ -513,6 +530,10 @@ async function sources(services: Services): Promise<Sources> {
       : [],
     gates: await openGates(runs),
     replies: await repliesForPerson(db, services.workflowService),
+    resume:
+      reading.state === 'review' && reading.runId
+        ? { runId: reading.runId, revision: reading.revision }
+        : null,
     readings: await jobsWithReading(db),
     setup: await readSetup(services),
     inbox: mailbox ? { mailbox, failed: !!inbox?.lastError } : null,

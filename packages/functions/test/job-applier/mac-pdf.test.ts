@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { previewMacPdf, printMacResume } from '../../src/job-applier/mac-pdf.js'
+import { flowingPage, renderDraft } from '../../src/job-applier/drafts.js'
+import { macPdfText, previewMacPdf, printMacResume } from '../../src/job-applier/mac-pdf.js'
+import { resumeBase } from '../../src/job-applier/resume-base.js'
 
 const page = (body: string) =>
   '<!doctype html><title>Example</title><style>@page{size:A4;margin:0}</style>' +
@@ -16,6 +18,32 @@ void test('macOS refuses a résumé that does not fit one page', mac, async () =
   await assert.rejects(printMacResume(page(`<p>${'x'.repeat(400)}</p>`)), /overflows/)
   await assert.rejects(printMacResume('<p>No layout</p>'), /Invalid résumé layout/)
 })
+
+void test(
+  'a résumé made from the person’s file runs over pages, and its text reads back',
+  mac,
+  async () => {
+    const lines = Array.from({ length: 90 }, (_, i) => `Synthetic line ${i} end`)
+    const { template, fields } = resumeBase(
+      {
+        name: 'Example Person',
+        headline: '',
+        contacts: [{ kind: 'link', text: 'example.org/person' }],
+        summary: [],
+        sections: [{ heading: 'Work', text: [], bullets: lines, entries: [] }],
+      },
+      'us',
+    )
+    assert.ok(template.includes(flowingPage))
+    const pdf = await printMacResume(renderDraft(template, fields))
+    const { text, links } = await macPdfText(pdf)
+    assert.deepEqual(links, ['https://example.org/person'])
+    // Every line once, and none cut between two pages.
+    assert.deepEqual(text.match(/Synthetic line \d+ end/g), lines)
+    await assert.rejects(previewMacPdf(pdf), /one-page/)
+    assert.deepEqual(await macPdfText(Buffer.from('%PDF-1.4 damaged')), { text: '', links: [] })
+  },
+)
 
 void test('macOS prints without running scripts or loading anything', mac, async (t) => {
   const { createServer } = await import('node:http')

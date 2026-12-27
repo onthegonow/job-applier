@@ -1,4 +1,4 @@
-import { editorSnapshot, hasEditor, renderDraft } from './drafts.js'
+import { editorSnapshot, hasEditor, hasMadeEditor, renderDraft } from './drafts.js'
 import { desktopPdf, documentStem } from './storage.js'
 import { join } from 'node:path'
 import { load } from 'cheerio'
@@ -126,6 +126,21 @@ export function assembleResume(
       }
     }
     return doc
+  }
+
+  const key = region === 'EU' ? 'eu' : 'us'
+  if (!pathExists(join(data, 'shared.json')) && hasMadeEditor(key, paths.root)) {
+    // Made from the person's own file, so there is no release it could differ from.
+    const { template, fields, branched } = editorSnapshot(key, paths.root, jobId)
+    const html = renderDraft(template, fields)
+    return {
+      region,
+      release: { region, html_sha256: '', sha256: '' },
+      html,
+      changes: branched ? {} : changes,
+      original: '',
+      edited: { name: load(html)('h1').first().text() },
+    }
   }
 
   const shared = readJson<LegacyResume>(join(data, 'shared.json'))

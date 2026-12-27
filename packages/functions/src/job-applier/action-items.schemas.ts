@@ -20,6 +20,7 @@ export const ActionKind = z.enum([
   'interviewReply',
   'interviewReplyUncertain',
   'interviewPrep',
+  'resumeReview',
   'mail',
   'letterPdf',
   'assistantInstall',

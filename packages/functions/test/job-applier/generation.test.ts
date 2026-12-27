@@ -175,6 +175,15 @@ void test('a two-sentence opening can lead with the work before naming verified 
   rejected.validation.openingSupported = false
   assert.equal((await reviewAndAmend(data, async () => ({ text, ...rejected }))).eligible, false)
 })
+void test('a letter needs no years of experience when the résumé states none', async () => {
+  const text = 'Dear team,\n\nI built our sales team and signed five customers.'
+  const data = await writeDocument({ ...source('letter'), years: '' }, async () => ({ text }))
+  const { eligible } = await reviewAndAmend(data, async ({ prompt }) => {
+    assert.match(prompt, /State no number of years/)
+    return { text, ...review('signed five customers') }
+  })
+  assert.ok(eligible)
+})
 void test('review cannot fill a letter with unverified years, a late opening, or unsupported facts', async () => {
   const data = await writeDocument(source('letter'), async () => ({ text: first }))
   for (const text of [

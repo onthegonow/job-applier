@@ -13,6 +13,7 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { asI18n, m } from '@/i18n/messages'
 import { apiUrl } from '@/lib/api'
 import { desktop } from '@/lib/desktop'
+import { onlyPaper, useOnboarding } from '@/lib/onboarding'
 import { focused, useLanding } from '@/lib/landing'
 
 const rememberedRun = 'job-applier:workflow-run'
@@ -219,6 +220,7 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
   const [picked, setPicked] = useState('')
   const [manualId, setManualId] = useState('')
   const [region, setRegion] = useState<'' | 'EU' | 'US'>('')
+  const only = onlyPaper(useOnboarding().data?.resume)
   const jobs = useQuery({
     queryKey: ['checked-local-jobs'],
     queryFn: loadCheckedPostings,
@@ -311,22 +313,24 @@ function ApplicationCard({ onStart }: { onStart: (id: string) => void }) {
             />
             <p className="text-xs text-muted-foreground">{m.run__localJobHint()}</p>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="workflow-region">{m.job__region()}</Label>
-            <NativeSelect
-              id="workflow-region"
-              value={region}
-              disabled={prepare.isPending}
-              onChange={(event) => {
-                const value = event.currentTarget.value
-                setRegion(value === 'EU' || value === 'US' ? value : '')
-              }}
-            >
-              <NativeSelectOption value="">{m.run__auto()}</NativeSelectOption>
-              <NativeSelectOption value="EU">{m.job__euRegion()}</NativeSelectOption>
-              <NativeSelectOption value="US">{m.job__usRegion()}</NativeSelectOption>
-            </NativeSelect>
-          </div>
+          {!only && (
+            <div className="space-y-2">
+              <Label htmlFor="workflow-region">{m.job__region()}</Label>
+              <NativeSelect
+                id="workflow-region"
+                value={region}
+                disabled={prepare.isPending}
+                onChange={(event) => {
+                  const value = event.currentTarget.value
+                  setRegion(value === 'EU' || value === 'US' ? value : '')
+                }}
+              >
+                <NativeSelectOption value="">{m.run__auto()}</NativeSelectOption>
+                <NativeSelectOption value="EU">{m.job__euRegion()}</NativeSelectOption>
+                <NativeSelectOption value="US">{m.job__usRegion()}</NativeSelectOption>
+              </NativeSelect>
+            </div>
+          )}
           <Button type="submit" disabled={!validJob || prepare.isPending}>
             <FileCheck2 aria-hidden="true" />
             {m.run__prepare()}

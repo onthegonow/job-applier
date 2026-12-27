@@ -29,6 +29,7 @@ import { ArrowLeft, FileDown } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { m, asI18n } from '@/i18n/messages'
+import { onlyPaper, useOnboarding } from '@/lib/onboarding'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import {
   useRequirements,
@@ -85,6 +86,10 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [saved, save] = useState<Draft>()
   const [edit, write] = useState<string>()
   const draft = saved ?? first.data
+  const only = onlyPaper(useOnboarding().data?.resume)?.toUpperCase()
+  const regions = (['EU', 'US'] as const).filter(
+    (each) => !only || each === only || each === (draft?.region ?? region),
+  )
   const text = edit ?? draft?.text ?? ''
   const [mode, view] = useState<Mode>('edit')
   const flush = useRef<(() => void) | null>(null)
@@ -330,7 +335,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                   {m.job__select()}
                 </NativeSelectOption>
               )}
-              {(['EU', 'US'] as const).map((value) => (
+              {regions.map((value) => (
                 <NativeSelectOption key={value} value={value}>
                   {value}
                 </NativeSelectOption>
@@ -567,7 +572,9 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                             <div className="border-b pb-3">
                               <h3 className="text-xl font-semibold">{draft.contact.name}</h3>
                               <div className="text-sm text-muted-foreground">
-                                {draft.contact.email} · {draft.contact.website}
+                                {[draft.contact.email, draft.contact.website]
+                                  .filter(Boolean)
+                                  .join(' · ')}
                               </div>
                             </div>
                             <div className="text-sm">
@@ -592,7 +599,9 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                     )}
                     {mode !== 'edit' && (
                       <p className="px-6 pb-5 text-xs text-muted-foreground xl:px-10">
-                        {m.job__profile({ region: draft.region, date: draft.checked })}
+                        {draft.checked
+                          ? m.job__profile({ region: draft.region, date: draft.checked })
+                          : m.job__profileOwn({ region: draft.region })}
                       </p>
                     )}
                   </>

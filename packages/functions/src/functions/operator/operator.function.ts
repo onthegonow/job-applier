@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { NotFoundError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { getMCPToolsMeta } from '#pikku/mcp'
-import { getSchema } from '@pikku/core/schema'
+import { getSchema } from '#pikku/utils'
 import { JobId } from '../applications/application-cli.schemas.js'
 import { FeedView } from '../../job-applier/inbox.schemas.js'
 import { checkFeed } from '../../job-applier/lead-feed.js'
@@ -107,6 +107,10 @@ export const callOperatorTool = pikkuSessionlessFunc({
       findResumes: () => rpc.invoke('findResumes', data),
       saveMainResume: () => rpc.invoke('saveMainResume', data),
       readMainResume: () => rpc.invoke('readMainResume', data),
+      getResumeReading: () => rpc.invoke('getResumeReading', data),
+      approveMainResume: () => rpc.invoke('approveMainResume', data),
+      readResumeAgain: () => rpc.invoke('readResumeAgain', data),
+      saveResumePreferences: () => rpc.invoke('saveResumePreferences', data),
       saveJobSearch: () => rpc.invoke('saveJobSearch', data),
       finishOnboarding: () => rpc.invoke('finishOnboarding', data),
       readActionItems: () => rpc.invoke('readActionItems', data),

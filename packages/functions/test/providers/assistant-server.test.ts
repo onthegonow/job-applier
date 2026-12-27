@@ -11,7 +11,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Insertable } from 'kysely'
-import { fetch as route } from '@pikku/core/http'
+import { fetch as route } from '#pikku/http'
 import { LocalContent } from '@pikku/core/services/local-content'
 import { setSingletonServices } from '@pikku/core/state'
 import '../../.pikku/pikku-bootstrap.gen.js'
@@ -59,15 +59,9 @@ export const bindTo = (
     .execute()
 }
 
-/** The app's own routes and middleware over a temporary folder and database. */
-export async function assistantServer() {
-  const root = mkdtempSync(join(tmpdir(), 'job-applier-assistant-'))
-  const db = await database()
-  const logged: string[] = []
-  const log = (...parts: unknown[]) => void logged.push(parts.map(String).join(' '))
-  const logger = { info: log, warn: log, error: log, debug: log, trace: log, setLevel() {} }
-  const variables = { get: async () => undefined }
-  const content = new LocalContent(
+/** The app's file storage, in this folder. */
+export const contentIn = (root: string, logger: unknown) =>
+  new LocalContent(
     {
       localFileUploadPath: join(root, 'content'),
       uploadUrlPrefix: '/upload',
@@ -76,6 +70,16 @@ export async function assistantServer() {
     logger as never,
     'test-signing-key',
   )
+
+/** The app's own routes and middleware over a temporary folder and database. */
+export async function assistantServer() {
+  const root = mkdtempSync(join(tmpdir(), 'job-applier-assistant-'))
+  const db = await database()
+  const logged: string[] = []
+  const log = (...parts: unknown[]) => void logged.push(parts.map(String).join(' '))
+  const logger = { info: log, warn: log, error: log, debug: log, trace: log, setLevel() {} }
+  const variables = { get: async () => undefined }
+  const content = contentIn(root, logger)
   setSingletonServices({
     kysely: db,
     content,

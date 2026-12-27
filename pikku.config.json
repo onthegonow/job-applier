@@ -25,6 +25,7 @@
     "supportsImportAttributes": true
   },
   "db": { "engine": "sqlite" },
+  "lint": { "coreImport": "warn" },
   "deploy": {
     "bundler": "esbuild"
   },

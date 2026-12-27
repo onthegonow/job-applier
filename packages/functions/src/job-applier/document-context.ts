@@ -5,6 +5,7 @@ import { planLetter, planResume } from './outline.js'
 import { savedNotes } from './document-evidence.js'
 import { listApprovedFormEvidence } from './forms.js'
 import { editorRequirements } from './requirements.js'
+import { resumePreferences } from './resume-reading.js'
 import { permitsLetter } from './tracker.js'
 import { companyIdFor, readProfile } from './companies.js'
 import { jobApplierPaths, loadJob } from './storage.js'
@@ -41,5 +42,9 @@ export async function context(services: Services, input: Key) {
   return planLetter(input, await evidence(services, input))
 }
 export async function resumeContext(services: Services, input: Key) {
-  return planResume(input, await evidence(services, input))
+  const [found, { maxPages }] = await Promise.all([
+    evidence(services, input),
+    resumePreferences(services.kysely),
+  ])
+  return planResume(input, { ...found, maxPages })
 }

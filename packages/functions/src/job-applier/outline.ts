@@ -1,6 +1,6 @@
 import { postingSnapshot } from './requirements.js'
 import { load } from 'cheerio'
-import { editorSnapshot, parentSnapshot, withBullets } from './drafts.js'
+import { editorSnapshot, madeByApp, parentSnapshot, withBullets } from './drafts.js'
 import { join } from 'node:path'
 import { type z } from 'zod'
 import {
@@ -51,7 +51,7 @@ const standard: Sections = [
   {
     key: 'closing',
     instruction:
-      'Connect one real product challenge at this company to the work I want to do next. Keep it brief.',
+      'Connect one real challenge at this company to the work I want to do next. Keep it brief.',
   },
 ]
 const defaultsPath = (paths: JobApplierPaths) => join(paths.local, 'letter-outline.json')
@@ -188,13 +188,19 @@ export function lockedPlan(
     throw Error('The posting, outline, priorities or evidence changed. Refresh before drafting.')
   if (!plan.facts.requirements.length || input.document !== 'letter')
     throw Error('Review the extracted requirements first.')
-  if (!plan.facts.years) throw Error('Confirm the years of experience in the résumé summary first.')
   return DocumentContext.parse({ ...input, ...plan.facts })
 }
 
 export async function planResume(
   input: z.infer<typeof OutlineKey>,
-  { companyInfo, requirements, sourceHash, notes, answers }: Evidence,
+  {
+    companyInfo,
+    requirements,
+    sourceHash,
+    notes,
+    answers,
+    maxPages,
+  }: Evidence & { maxPages?: number | null },
   paths = jobApplierPaths(),
 ) {
   const { id, region } = input
@@ -237,6 +243,8 @@ export async function planResume(
     sourceHash,
     notes: JSON.stringify({ notes }),
     years: '',
+    // A résumé set up by hand keeps its own one-page rule.
+    ...(maxPages && madeByApp(template) && { maxPages }),
   }
   const contextHash = hash(facts)
   const key = { id, region, document: 'resume' as const }

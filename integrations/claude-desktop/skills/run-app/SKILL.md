@@ -16,7 +16,7 @@ Where to start:
   - If another thread is the main one, leave it. Only when the person wants this thread instead, ask whether it should replace the other, and on a yes call `bind_main_thread` with `replace` set to true.
   - If this thread is the main one and `next` says that its check is not running, tell the person and repair it as `next` says.
   - Call `release_main_thread` only when the person asks for that here.
-- `readOnboarding` comes next. While `complete` is false, setup is not finished: do what its `guide` says, one step at a time, before anything else. Each save returns the next step. When `complete` is true, the rest of the answer is what the person set up: use it and assume nothing else about them.
+- `readOnboarding` comes next, in every conversation. Whenever it has a `guide`, do what that says, one step at a time. While `complete` is false, setup is not finished and comes before anything else. Each save returns the next step. When `complete` is true, the rest of the answer is what the person set up: use it and assume nothing else about them. They can change any of it later, such as paper size or length: save what they say with the tool for it.
 - `readActionItems` is the overview: what waits for the person, most urgent first, what is working, and what finished in the last day. Read it once setup is complete, and again after you act.
 - `readOpportunity` gives one opportunity in full. `readJobTracker` gives all of them.
 - `getPause` and `setPause` read, stop and restart all work. A step that has started always finishes.

@@ -67,6 +67,8 @@ export const DocumentContext = GenerationKey.extend({
   headlineField: z.string().optional(),
   editable: z.array(EditableField),
   lines: z.array(z.string()),
+  /** Only when the person stated a length. */
+  maxPages: z.number().optional(),
 })
 export const Written = DocumentContext.extend({
   text: z.string().min(1).max(50000),

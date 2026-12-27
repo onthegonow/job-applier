@@ -3,6 +3,7 @@
 // FRONTEND_URL as it has. Give a run ID to look at an earlier run again.
 import { KyselyWorkflowRunService } from '@pikku/kysely'
 import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
+// pikku-allow-timer: This script is run by hand and polls between looks at its run.
 import { setTimeout as sleep } from 'node:timers/promises'
 import { claudeDesktopProvider } from '../packages/functions/src/providers/adapters/claude-desktop.js'
 import { assistantAccess } from '../packages/functions/src/providers/task-access.js'

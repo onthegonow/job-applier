@@ -1,7 +1,7 @@
 import { installedAssistants } from '../providers/detect.js'
 import { automationRefusal } from '../providers/settings.js'
 import { previewMode } from '../lib/preview.js'
-import { ensureResumeReady } from './drafts.js'
+import { ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
 import { readJobSearch } from './onboarding.js'
 import { readScoringProfile } from './scout.js'
@@ -30,7 +30,6 @@ import {
   digest,
   readJson,
   applicationFolder,
-  defaultRegion,
   type JobRecord,
 } from './storage.js'
 import type { PostingReview } from './scout.schemas.js'
@@ -127,6 +126,7 @@ export async function importJobs(db: DBConnection, paths = jobApplierPaths()) {
     if (/^\d+$/.test(row[17])) sources.set(row[17], row)
   const catalog: Record<string, ArchiveJob> = loadCatalog(paths)
   const jobs: ImportedJob[] = []
+  const sole = soleRegion(paths.root)
   for (const id of new Set([...sources.keys(), ...Object.keys(catalog)])) {
     const job = catalog[id]
     const original = sources.get(id)
@@ -171,7 +171,7 @@ export async function importJobs(db: DBConnection, paths = jobApplierPaths()) {
       compensation: cells[12] || null,
       location: cells[7] ?? '',
       score: cells[2] && Number.isFinite(score) ? score : null,
-      region: job ? defaultRegion(job) : '',
+      region: job ? jobRegion(id, job, paths, sole) : '',
       downloaded: Boolean(job?.versions.length),
     })
   }

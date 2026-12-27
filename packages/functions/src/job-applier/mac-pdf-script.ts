@@ -34,6 +34,25 @@ const pageBox = `(() => {
   }
 })()`
 
+/**
+ * Where each page begins, and where the last one ends. Only a résumé made from the person's own
+ * file runs over pages. A page starts at a whole paragraph or bullet, with the headings above it.
+ */
+const pageStarts = `((height) => {
+  const starts = [0]
+  if (!document.querySelector('.page[data-flow]')) return [0, document.documentElement.scrollHeight]
+  const blocks = [...document.querySelectorAll('header,h2,.heading,p,li')].map((el) => {
+    const { top, bottom } = el.getBoundingClientRect()
+    return { top: Math.floor(top), bottom: Math.ceil(bottom), leads: el.matches('h2,.heading') }
+  })
+  blocks.forEach(({ bottom }, i) => {
+    if (bottom - starts.at(-1) <= height) return
+    while (i > 0 && blocks[i - 1].leads) i--
+    if (blocks[i].top > starts.at(-1)) starts.push(blocks[i].top)
+  })
+  return [...starts, blocks.at(-1).bottom]
+})`
+
 // JavaScript for Automation. It never uses a print operation, so nothing can
 // reach a printer. Input and output are pipes: no personal data is on the command
 // line or in a temporary file.
@@ -76,14 +95,18 @@ function resume(html) {
   view.setFrameSize($.NSMakeSize(width, height))
   until(() => evaluate(view, 'innerWidth === ' + width + ' && innerHeight === ' + height))
   if (evaluate(view, ${JSON.stringify(resumeOverflows)})) throw new Error('overflow')
-  if (evaluate(view, 'document.documentElement.scrollHeight') > height + 1) throw new Error('pages')
-
-  let drawn
-  const options = $.WKPDFConfiguration.alloc.init
-  options.rect = $.CGRectMake(0, 0, width, height)
-  view.createPDFWithConfigurationCompletionHandler(options, (data, error) => { drawn = { data } })
-  const { data } = until(() => drawn)
-  const source = $.PDFDocument.alloc.initWithData(data).pageAtIndex(0)
+  const starts = evaluate(view, ${JSON.stringify(pageStarts)} + '(' + height + ')')
+  const end = starts.pop()
+  const heights = starts.map((start, i) => (starts[i + 1] ?? end) - start)
+  if (heights.some((each) => each > height + 1)) throw new Error('pages')
+  const sources = starts.map((start, i) => {
+    let drawn
+    const options = $.WKPDFConfiguration.alloc.init
+    options.rect = $.CGRectMake(0, start, width, i < starts.length - 1 ? heights[i] : height)
+    view.createPDFWithConfigurationCompletionHandler(options, (data, error) => { drawn = { data } })
+    const { data } = until(() => drawn)
+    return $.PDFDocument.alloc.initWithData(data)
+  })
 
   // WebKit draws one CSS pixel as one point. Scale it to the paper's real size.
   const bytes = $.NSMutableData.data
@@ -92,24 +115,30 @@ function resume(html) {
     mediaBox.appendData($.NSData.alloc.initWithBase64EncodedStringOptions($(base64(byte)), 0)))
   const context = $.CGPDFContextCreate($.CGDataConsumerCreateWithCFData(bytes), null,
     $({ Title: evaluate(view, 'document.title') }))
-  $.CGPDFContextBeginPage(context, $({ MediaBox: mediaBox }))
-  $.CGContextScaleCTM(context, POINTS, POINTS)
-  const lift = paperHeight - top - source.boundsForBox(0).size.height
-  $.CGContextTranslateCTM(context, left, lift)
-  $.CGContextDrawPDFPage(context, source.pageRef)
-  $.CGPDFContextEndPage(context)
+  const lifts = sources.map((source) => {
+    const page = source.pageAtIndex(0)
+    const lift = paperHeight - top - page.boundsForBox(0).size.height
+    $.CGPDFContextBeginPage(context, $({ MediaBox: mediaBox }))
+    $.CGContextScaleCTM(context, POINTS, POINTS)
+    $.CGContextTranslateCTM(context, left, lift)
+    $.CGContextDrawPDFPage(context, page.pageRef)
+    $.CGPDFContextEndPage(context)
+    return lift
+  })
   $.CGPDFContextClose(context)
 
   const document = $.PDFDocument.alloc.initWithData(bytes)
-  for (const link of ObjC.unwrap(source.annotations)) {
-    if (link.URL.isNil()) continue
-    const { origin, size } = link.bounds
-    const copy = $.PDFAnnotation.alloc.initWithBoundsForTypeWithProperties(
-      $.NSMakeRect((origin.x + left) * POINTS, (origin.y + lift) * POINTS, size.width * POINTS, size.height * POINTS),
-      $('Link'), $())
-    copy.URL = link.URL
-    document.pageAtIndex(0).addAnnotation(copy)
-  }
+  sources.forEach((source, i) => {
+    for (const link of ObjC.unwrap(source.pageAtIndex(0).annotations)) {
+      if (link.URL.isNil()) continue
+      const { origin, size } = link.bounds
+      const copy = $.PDFAnnotation.alloc.initWithBoundsForTypeWithProperties(
+        $.NSMakeRect((origin.x + left) * POINTS, (origin.y + lifts[i]) * POINTS, size.width * POINTS, size.height * POINTS),
+        $('Link'), $())
+      copy.URL = link.URL
+      document.pageAtIndex(i).addAnnotation(copy)
+    }
+  })
   return document.dataRepresentation
 }
 function base64(byte) {
@@ -130,10 +159,18 @@ function preview(pdf) {
   page.drawWithBoxToContext(0, context)
   return bitmap.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}))
 }
+function read(pdf) {
+  const document = $.PDFDocument.alloc.initWithData($.NSData.alloc.initWithBase64EncodedStringOptions($(pdf), 0))
+  const pages = document.isNil() || document.isLocked ? [] : Array.from({ length: Number(document.pageCount) }, (_, i) => document.pageAtIndex(i))
+  return $(JSON.stringify({
+    text: pages.map((page) => ObjC.unwrap(page.string) ?? '').join('\\n'),
+    links: pages.flatMap((page) => ObjC.unwrap(page.annotations).flatMap(({ URL }) => URL.isNil() ? [] : [ObjC.unwrap(URL.absoluteString)])),
+  })).dataUsingEncoding($.NSUTF8StringEncoding)
+}
 function run() {
   const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
   const request = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding)))
-  const output = request.pdf ? preview(request.pdf) : resume(request.html)
+  const output = request.read ? read(request.read) : request.pdf ? preview(request.pdf) : resume(request.html)
   $.NSFileHandle.fileHandleWithStandardOutput.writeData(output)
   $.exit(0)
 }`
