@@ -11,6 +11,7 @@ import {
 } from '#pikku/scenarios/pikku-virtual-users.gen.js'
 import { assertDurableStorage } from './lib/durable-storage.js'
 import { previewMode } from './lib/preview.js'
+import { shareAccess } from './providers/task-access.js'
 
 export const lifecycle = pikkuServerLifecycle({
   beforeStart: async ({ workflowService, kysely, variables }) => {
@@ -25,6 +26,7 @@ export const lifecycle = pikkuServerLifecycle({
       logger.info('Preview copy: schedules, recovery and outbound work are off.')
       return
     }
+    shareAccess()
     await schedulerService.start()
     await schedulerService
       .scheduleRPC(1, 'recoverCompanyResearch', null)

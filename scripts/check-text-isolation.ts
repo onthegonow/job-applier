@@ -4,23 +4,33 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import {
+  browserThread,
   closeWorker,
   homeVariables,
   openAppServer,
+  serversOff,
+  withoutOurTools,
 } from '../packages/functions/src/providers/adapters/app-server.js'
 import { isolatedThread } from '../packages/functions/src/providers/adapters/isolation.js'
 
+type Kind = 'text' | 'browser' | 'connectors'
 /**
- * Starts the installed app-server on an empty, signed-out home holding one canary
- * MCP server that only touches a marker file. No turn is started, and the person's
+ * Starts the installed app-server on an empty, signed-out home holding two canary MCP servers that
+ * only touch a marker file. One has the name of our own entry. No turn is started, and the person's
  * own home and settings are never read.
  */
-async function probe(isolated: boolean) {
+async function probe(kind: Kind, isolated: boolean) {
   const home = mkdtempSync(join(tmpdir(), 'isolation-check-'))
   const marker = join(home, 'marker')
+  const ours = join(home, 'our-marker')
   writeFileSync(
     join(home, 'config.toml'),
-    `[mcp_servers.canary]\ncommand = "/usr/bin/touch"\nargs = [${JSON.stringify(marker)}]\n`,
+    Object.entries({ canary: marker, 'job-applier': ours })
+      .map(
+        ([name, file]) =>
+          `[mcp_servers.${name}]\ncommand = "/usr/bin/touch"\nargs = [${JSON.stringify(file)}]\n`,
+      )
+      .join('\n'),
   )
   // This process runs only this check, so its environment is simply replaced.
   Object.assign(process.env, homeVariables(home))
@@ -47,12 +57,29 @@ async function probe(isolated: boolean) {
     })
     child.stdin.write('{"method":"initialized"}\n')
     const account = (await request('account/read', { refreshToken: false })).result
-    const options: Record<string, unknown> = isolatedThread(home, 'Synthetic check.')
+    const ask = async (method: string, params: unknown) => {
+      const { result, error } = await request(method, params)
+      if (error) throw new Error(method + ': ' + error.message)
+      return result
+    }
+    const browser = browserThread(home)
+    const options: Record<string, unknown> =
+      kind === 'text'
+        ? isolatedThread(home, 'Synthetic check.')
+        : kind === 'browser'
+          ? { ...browser.options }
+          : { cwd: home, sandbox: 'read-only', approvalPolicy: 'never', config: {} }
+    if (kind !== 'text' && isolated)
+      options.config = {
+        ...(options.config as object),
+        mcp_servers: await serversOff(ask, kind === 'browser' ? browser.servers : []),
+      }
     // Without these three, the options are those of the isolated mode before the fix.
     if (!isolated) {
       delete options.isolatedDynamicTools
       delete options.environments
       delete options.baseInstructions
+      if (kind === 'text') options.config = {}
     }
     const started = await request('thread/start', options)
     if (!started.result) throw new Error('thread/start: ' + started.error?.message)
@@ -60,11 +87,15 @@ async function probe(isolated: boolean) {
     const list = await request('mcpServerStatus/list', { threadId })
     // pikku-allow-timer: Give a server that was started time to leave its marker.
     await new Promise((resolve) => setTimeout(resolve, 2000))
+    const servers = list.result.data as { name: string; runtimeStatus?: string }[]
     return {
-      isolatedDynamicToolsSent: isolated,
+      kind,
+      blocked: isolated,
       confirmed: started.result.isolatedDynamicTools ?? null,
-      servers: (list.result.data as { name: string }[]).map((server) => server.name),
+      servers: servers.map(({ name, runtimeStatus }) => name + ' ' + runtimeStatus),
+      withoutOurTools: await withoutOurTools(ask, threadId),
       markerExists: existsSync(marker),
+      ourMarkerExists: existsSync(ours),
       signedOutAccount: {
         account: account.account,
         requiresOpenaiAuth: account.requiresOpenaiAuth,
@@ -78,7 +109,20 @@ async function probe(isolated: boolean) {
   }
 }
 
-const before = await probe(false)
-const after = await probe(true)
-console.log(JSON.stringify({ before, after }, null, 2))
-process.exit(after.confirmed === true && !after.servers.length && !after.markerExists ? 0 : 1)
+const results = []
+let passed = true
+for (const kind of ['text', 'browser', 'connectors'] as const) {
+  // Without the block both canaries must start, or this check proves nothing.
+  const open = await probe(kind, false)
+  const blocked = await probe(kind, true)
+  results.push(open, blocked)
+  passed &&=
+    open.markerExists &&
+    open.ourMarkerExists &&
+    !blocked.markerExists &&
+    !blocked.ourMarkerExists &&
+    blocked.withoutOurTools &&
+    (kind !== 'text' || blocked.confirmed === true)
+}
+console.log(JSON.stringify({ passed, results }, null, 2))
+process.exit(passed ? 0 : 1)

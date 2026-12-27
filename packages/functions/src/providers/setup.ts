@@ -1,4 +1,5 @@
 import type { z } from 'zod'
+import { ConflictError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
 import {
   AssistantProblem,
@@ -11,7 +12,7 @@ import { assistantApps, type AssistantApp } from './adapters/apps.js'
 import { Blocker } from './contract.js'
 import { isInstalled } from './detect.js'
 import { activeAssistant, chooseAssistant, readSettings } from './settings.js'
-import { chosenThread } from './task-access.js'
+import { chosenThread, shareAccess } from './task-access.js'
 import { taskQueue } from './task-queue.js'
 
 type Services = Pick<SingletonServices, 'kysely' | 'workflowService'>
@@ -41,7 +42,7 @@ async function lastCheck({ kysely, workflowService }: Services, id: string) {
 /** How ready an installed assistant is, from what can be seen and its last check. */
 async function readiness(services: Services, app: AssistantApp): Promise<Trouble> {
   const queue = taskQueue(services.kysely)
-  const provider = textProviders(services.kysely).find(({ id }) => id === app.id)
+  const provider = providerOf(services, app.id)
   const blocker = (await provider?.blocker?.()) ?? null
   const run = await lastCheck(services, app.id)
   if (run && !['completed', 'failed', 'cancelled'].includes(run.status))
@@ -67,6 +68,16 @@ async function readiness(services: Services, app: AssistantApp): Promise<Trouble
   )
 }
 
+const providerOf = (services: Services, id: string) =>
+  textProviders(services.kysely).find((each) => each.id === id)
+
+/** Gives the main thread of this assistant the app's tools, or takes them away. */
+export async function connectTools(services: Services, id: string, on: boolean) {
+  const tools = providerOf(services, id)?.appTools
+  if (!tools) throw new ConflictError('This assistant gets the tools from its plugin.')
+  await (on ? tools.connect() : tools.disconnect())
+}
+
 async function look(services: Services, app: AssistantApp, declined: string[]): Promise<View> {
   const installed = isInstalled(app)
   const { id, name, download, wokenBy, threadVariable } = app
@@ -80,6 +91,7 @@ async function look(services: Services, app: AssistantApp, declined: string[]): 
     installed,
     // An assistant that is not installed is never asked anything.
     ...(installed ? await readiness(services, app) : problem('not_installed')),
+    tools: installed ? (providerOf(services, id)?.appTools?.state() ?? null) : null,
     thread: chosenThread(wokenBy) ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
   }
 }
@@ -107,6 +119,7 @@ export function nextStepOf(
 }
 
 export async function readSetup(services: Services): Promise<Setup> {
+  shareAccess()
   const settings = readSettings()
   const assistants = await Promise.all(
     assistantApps.map((app) => look(services, app, settings?.withoutThread ?? [])),

@@ -296,6 +296,26 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
   })
 }
 
+/**
+ * The tools server for a main thread, and what runs it: this app's own program, so the Mac needs
+ * neither Bun nor Node.js. A source checkout has the server in `checkout`. Null in a copy that was
+ * built without it.
+ */
+export function toolsServer(checkout: URL, program = process.execPath) {
+  const beside = (...parts: string[]) => join(dirname(program), ...parts, 'tasks-server.mjs')
+  const file = [
+    beside('../Resources/assistant-tools'),
+    beside('assistant-tools'),
+    join(fileURLToPath(checkout), 'tasks-server.mjs'),
+  ].find((path) => existsSync(path))
+  if (!file) return null
+  return {
+    command: program,
+    args: ['--no-install', '--no-env-file', file, '--main-thread'],
+    env: { BUN_BE_BUN: '1', JOB_APPLIER_ROOT: jobApplierPaths().root },
+  }
+}
+
 /** Runs the PDF script with `osascript`, which ships with macOS. */
 export function runMacPdf(input: string, program = '/usr/bin/osascript') {
   const { HOME, TMPDIR, USER, LANG } = process.env
@@ -321,16 +341,19 @@ export function runMacPdf(input: string, program = '/usr/bin/osascript') {
 }
 
 // Only the desktop app's own program. A missing one fails to start and is reported as absent.
-function codexCommand(root: string) {
+function codexCommand(root: string, home?: string) {
   refuseInPreview()
   const { override, paths } = chatGptApp
   const binary = process.env[override] || (programOf(chatGptApp) ?? paths[0])
   const { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } = process.env
-  return { binary, options: { cwd: root, env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } } }
+  return {
+    binary,
+    options: { cwd: root, env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME: home ?? CODEX_HOME } },
+  }
 }
 
-export function openCodex(root: string) {
-  const { binary, options } = codexCommand(root)
+export function openCodex(root: string, home?: string) {
+  const { binary, options } = codexCommand(root, home)
   return spawn(binary, ['app-server', '--listen', 'stdio://'], {
     ...options,
     stdio: ['pipe', 'pipe', 'pipe'],

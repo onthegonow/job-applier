@@ -25,7 +25,9 @@
       "minimumSystemVersion": "14.0"
     },
     "resources": {
-      "../../../db/sqlite/": "db/sqlite/"
+      "../../../db/sqlite/": "db/sqlite/",
+      "../../../integrations/claude-desktop/scripts/tasks-server.mjs": "assistant-tools/tasks-server.mjs",
+      "../../../integrations/claude-desktop/scripts/job-applier.mjs": "assistant-tools/job-applier.mjs"
     }
   },
   "plugins": {

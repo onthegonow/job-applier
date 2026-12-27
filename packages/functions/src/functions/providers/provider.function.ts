@@ -6,7 +6,7 @@ import { refuseInPreview } from '../../lib/preview.js'
 import { chosenProvider, providerFor } from '../../providers/registry.js'
 import { assistantById, installedAssistants, isInstalled } from '../../providers/detect.js'
 import { chooseAssistant, declineThread } from '../../providers/settings.js'
-import { checkRun, readSetup } from '../../providers/setup.js'
+import { checkRun, connectTools, readSetup } from '../../providers/setup.js'
 import { bindLead, postSetup, setUpFromTerminal } from '../../providers/terminal-setup.js'
 import {
   AssistantLook,
@@ -48,9 +48,16 @@ export const setUpAssistant = pikkuSessionlessFunc({
   auth: false,
   input: SetupInput,
   output: SetupView,
-  func: async ({ kysely, workflowService }, { choose, check, withoutThread }, { rpc }) => {
-    if (choose || check || withoutThread) refuseInPreview()
+  func: async ({ kysely, workflowService }, input, { rpc }) => {
+    const { choose, check, withoutThread, connect, disconnect } = input
+    if (Object.values(input).some(Boolean)) refuseInPreview()
     const services = { kysely, workflowService }
+    for (const id of [connect, disconnect]) {
+      const app = id && assistantById(id)
+      if (!id) continue
+      if (!app || !isInstalled(app)) throw new ConflictError('This assistant is not installed.')
+      await connectTools(services, id, id === connect)
+    }
     if (choose) chooseAssistant(choose)
     if (withoutThread) declineThread(withoutThread)
     if (check) {

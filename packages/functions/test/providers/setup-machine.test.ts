@@ -45,7 +45,16 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
   if (method === 'initialize') return emit({ id, result: { userAgent: 'codex/1.2.3' } })
   if (method === 'account/read') return emit({ id, result: { account: plan.account === undefined ? { type: 'chatgpt' } : plan.account, requiresOpenaiAuth: true } })
   if (method === 'account/rateLimits/read') return emit({ id, result: { rateLimits: { primary: { usedPercent: 100, resetsAt: plan.resetsAt } } } })
-  emit({ id, result: { thread, turn: { id: 'turn' }, isolatedDynamicTools: true } })
+  if (method === 'config/batchWrite') {
+    fs.appendFileSync(here('edits.log'), JSON.stringify(params.edits) + '\n')
+    const file = path.join(process.env.CODEX_HOME, 'config.toml')
+    const toml = (value) => Array.isArray(value) || typeof value !== 'object' ? JSON.stringify(value)
+      : '{ ' + Object.entries(value).map(([key, inner]) => key + ' = ' + JSON.stringify(inner)).join(', ') + ' }'
+    const rest = fs.readFileSync(file, 'utf8').replace(/\n\[mcp_servers\.job-applier\][^[]*(\[(?!\w)[^[]*)*/, '')
+    const lines = params.edits.filter(({ value }) => value !== null).map(({ keyPath, value }) => keyPath.split('.').pop() + ' = ' + toml(value))
+    fs.writeFileSync(file, rest + (lines.length ? '\n[mcp_servers.job-applier]\n' + lines.join('\n') + '\n' : ''))
+  }
+  emit({ id, result: { thread, turn: { id: 'turn' }, isolatedDynamicTools: true, data: [] } })
   if (method !== 'turn/start') return
   fs.appendFileSync(here('prompts.log'), JSON.stringify(params.input[0].text) + '\n')
   if (plan.hang) return
@@ -61,6 +70,7 @@ const names = [
   'FRONTEND_URL',
   'JOB_APPLIER_CODEX_BIN',
   'JOB_APPLIER_CLAUDE_APP',
+  'CODEX_HOME',
 ]
 
 export type Installed = { chatGpt?: boolean; claude?: boolean }
@@ -85,6 +95,7 @@ export function mac(t: TestContext, installed: Installed) {
   // Both are named, so a test never sees the assistants of the Mac it runs on.
   process.env.JOB_APPLIER_CODEX_BIN = chatGpt
   process.env.JOB_APPLIER_CLAUDE_APP = claude
+  process.env.CODEX_HOME = join(root, 'assistant')
   t.after(() => {
     for (const [name, value] of before)
       if (value === undefined) delete process.env[name]
@@ -101,6 +112,7 @@ export function mac(t: TestContext, installed: Installed) {
     existsSync(join(root, name)) ? readFileSync(join(root, name), 'utf8').trim().split('\n') : []
   const settings = join(root, 'local/settings.json')
   install(installed)
+  mkdirSync(join(root, 'assistant'))
   const plan = (value: Plan) => writeFileSync(join(root, 'plan.json'), JSON.stringify(value))
   plan({})
   return {
@@ -109,6 +121,9 @@ export function mac(t: TestContext, installed: Installed) {
     install,
     /** Every program started, by its path. */
     started: () => lines('started.log'),
+    /** The assistant's own settings, in the temporary folder. */
+    config: join(root, 'assistant/config.toml'),
+    edits: () => lines('edits.log').flatMap((line) => JSON.parse(line) as { keyPath: string }[]),
     prompts: () => lines('prompts.log').map((line) => JSON.parse(line) as string),
     settings: () => (existsSync(settings) ? readFileSync(settings, 'utf8') : null),
     writeSettings(text: string) {

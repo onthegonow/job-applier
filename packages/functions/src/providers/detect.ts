@@ -29,6 +29,9 @@ export function programOf(app: AssistantApp): string | null {
   return app.paths.map((path) => path.replace(/^~/, home)).find((path) => exists(path)) ?? null
 }
 
+/** What settings of this Mac's assistants depend on, as a test may have replaced it. */
+export const thisMac = () => replacement ?? machine()
+
 export const isInstalled = (app: AssistantApp) => programOf(app) !== null
 
 /** Every installed assistant, found without starting any of them. */

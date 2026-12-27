@@ -12,7 +12,7 @@ import {
 } from '../contract.js'
 import { programOf } from '../detect.js'
 import { storedTask } from '../stored-task.js'
-import { assistantAccess, chosenThread } from '../task-access.js'
+import { chosenThread } from '../task-access.js'
 import { taskQueue } from '../task-queue.js'
 import { workerKinds } from '../worker-kinds.js'
 import type { BoundSteps } from '../task-steps.js'
@@ -118,8 +118,6 @@ export function claudeDesktopProvider({
     if (!pathExists(app)) return 'not_installed'
     // A preview copy refuses the plugin, so it would never be seen here.
     if (previewCopy()) return 'preview'
-    // The plugin reads this file to find the app.
-    assistantAccess()
     const { plugin, thread } = await queue.lastSeen()
     if (plugin === null) return 'no_plugin'
     if (!chosenThread(claudeApp.wokenBy)) return 'no_thread'
@@ -134,7 +132,6 @@ export function claudeDesktopProvider({
     ...storedTask(queue, id, messages),
 
     async status(): Promise<ProviderStatus> {
-      if (!previewCopy()) assistantAccess()
       const version = await macAppVersion(app)
       const installed = pathExists(app)
       const signedIn = await queue.signInConfirmed(id)
@@ -183,7 +180,6 @@ export function claudeDesktopProvider({
         await queue.store(task, Date.now(), { error: { code, message, effects: 'none' } })
         return
       }
-      assistantAccess()
       await queue.offer({
         ...task,
         runId: request.runId,

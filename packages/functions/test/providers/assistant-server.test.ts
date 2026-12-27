@@ -93,14 +93,15 @@ export async function assistantServer() {
 type Reply = { id?: number; result?: Record<string, unknown>; error?: unknown }
 
 /** Speaks to the shipped MCP server over stdio, as the desktop app does. */
-export function mcpClient(root: string) {
-  const config = JSON.parse(readFileSync(join(plugin, '.mcp.json'), 'utf8')).mcpServers.tasks as {
-    command: string
-    args: string[]
-  }
+export function mcpClient(
+  root: string,
+  config: { command: string; args: string[]; env?: object } = JSON.parse(
+    readFileSync(join(plugin, '.mcp.json'), 'utf8'),
+  ).mcpServers.tasks,
+) {
   const args = config.args.map((arg) => arg.replace('${CLAUDE_PLUGIN_ROOT}', plugin))
   const child = spawn(config.command, args, {
-    env: { HOME: root, PATH: process.env.PATH, JOB_APPLIER_ROOT: root },
+    env: { HOME: root, PATH: process.env.PATH, JOB_APPLIER_ROOT: root, ...config.env },
     stdio: ['pipe', 'pipe', 'pipe'],
   })
   const transcript: string[] = []
@@ -125,8 +126,8 @@ export function mcpClient(root: string) {
     commandLine: [config.command, ...args].join(' '),
     notify: (method: string) =>
       void child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method }) + '\n'),
-    async tool(name: string, given: Record<string, unknown> = {}) {
-      const { result } = await request('tools/call', { name, arguments: given })
+    async tool(name: string, given: Record<string, unknown> = {}, _meta?: object) {
+      const { result } = await request('tools/call', { name, arguments: given, _meta })
       const { content, isError } = result as { content: { text: string }[]; isError?: boolean }
       return { text: content[0].text, isError: Boolean(isError) }
     },

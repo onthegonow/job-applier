@@ -1,22 +1,19 @@
-import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import {
+  bindingFile,
+  checkFeed,
+  leadFolder,
+  unbound,
+  type Binding,
+} from '../packages/functions/src/job-applier/lead-feed.js'
+import {
   leadHost,
-  jobApplierPaths,
   lockedApplication,
   readJson,
   writeJson,
 } from '../packages/functions/src/job-applier/storage.js'
 import { postSetup, setUpFromTerminal } from '../packages/functions/src/providers/terminal-setup.js'
 
-type Binding = {
-  thread: string
-  cursor: string
-  automation: string
-  polled?: number
-  offered?: number
-  acknowledged?: number
-}
 /** One request to the app on this Mac. */
 function post(base: string, path: string, body: unknown, request = fetch) {
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/api)?$/.test(base))
@@ -47,16 +44,24 @@ export async function operate(
   if (!res.ok) return { error: answer?.message ?? 'Job Applier refused the request: ' + res.status }
   return answer
 }
-const question =
-  'Which agent thread should be designated as the Job Applier Lead? See INBOX-WORKFLOW.md for setup.'
 export async function lead(
   [action = 'status', value, automation]: string[],
   thread = leadHost().thread,
-  folder = join(jobApplierPaths().local, 'lead'),
+  folder = leadFolder(),
   request = fetch,
 ) {
+  if (action === 'poll' || action === 'ack')
+    return checkFeed(
+      { thread, ack: action === 'ack' ? Number(value) || 0 : undefined },
+      async (input) => {
+        const res = await post(leadHost().api, '/editor/events', input, request)
+        if (!res.ok) throw Error('Local feed unavailable: ' + res.status)
+        return (await res.json()) as { events: { sequence: number }[] }
+      },
+      folder,
+    )
   return lockedApplication(folder, async () => {
-    const file = join(folder, 'binding.json')
+    const file = bindingFile(folder)
     const current = readJson<Binding | null>(file, null)
     if (action === 'bind') {
       if (
@@ -70,7 +75,7 @@ export async function lead(
       return 'Bound. Verify by polling from the designated thread.'
     }
     if (action === 'status') {
-      if (!current) return question
+      if (!current) return unbound
       const { thread, automation, polled, acknowledged } = current
       return {
         thread,
@@ -84,22 +89,7 @@ export async function lead(
             : 'recent poll',
       }
     }
-    if (!current) throw Error(question)
-    if (thread !== current.thread)
-      throw Error('This thread is not the designated Job Applier Lead.')
-    const ack = action === 'ack' ? Number(value) : undefined
-    if (action !== 'poll' && (action !== 'ack' || !ack || ack !== current.offered))
-      throw Error('Only acknowledge the last delivered batch')
-    const res = await post(leadHost().api, '/editor/events', { session: current.cursor, ack }, request)
-    if (!res.ok) throw Error('Local feed unavailable: ' + res.status)
-    const result = (await res.json()) as { events: { sequence: number }[] }
-    if (!Array.isArray(result.events)) throw Error('Invalid event feed')
-    if (ack) {
-      writeJson(file, { ...current, acknowledged: ack, offered: undefined })
-      return { acknowledged: ack, more: !!result.events.length }
-    }
-    writeJson(file, { ...current, polled: Date.now(), offered: result.events.at(-1)?.sequence })
-    return result
+    throw Error('Unknown action. Use status, bind, poll, ack, tools, tool or setup.')
   })
 }
 /** `job-applier setup` for an installation that ships only this script. */
@@ -123,7 +113,9 @@ async function main() {
   const [action, ...rest] = args
   const operating = action === 'tools' || action === 'tool'
   console.log(
-    JSON.stringify(await (action === 'setup' ? setup(rest) : operating ? operate(args) : lead(args))),
+    JSON.stringify(
+      await (action === 'setup' ? setup(rest) : operating ? operate(args) : lead(args)),
+    ),
   )
 }
 if (import.meta.main) void main()

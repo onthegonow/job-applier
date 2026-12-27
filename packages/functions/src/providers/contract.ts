@@ -115,6 +115,21 @@ export type ProviderStatus = {
   }
 }
 
+export const Connection = z.enum([
+  'connected',
+  'not_connected',
+  /** There is an entry, but not the one this copy of the app would write. */
+  'needs_ok',
+])
+/** The app's own tools in the person's main thread, where the assistant has to be told of them. */
+export type AppTools = {
+  /** Read from the assistant's settings, without starting it. */
+  state(): z.infer<typeof Connection>
+  /** Only ever on the person's own request. Doing it again changes nothing. */
+  connect(): Promise<void>
+  disconnect(): Promise<void>
+}
+
 /**
  * A task is started, checked and collected in separate calls, so a workflow does the waiting.
  * A task that fails says so in `check` and `collect`; none of these calls throws for it.
@@ -126,6 +141,8 @@ export interface Provider {
   blocker?(): Promise<z.infer<typeof Blocker> | null>
   /** Only where the app itself can call the person's connectors, without a model turn. */
   connectors?: <T>(use: (session: ConnectorSession) => Promise<T>) => Promise<T>
+  /** Absent where a plugin brings the tools. */
+  appTools?: AppTools
   /**
    * One attempt under the request's `taskId`. Starting a task again attaches to it while it is
    * open or its answer is not cleared; one that failed or was cleared is asked anew. Work that

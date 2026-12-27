@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { answerAsWorker, app, mac } from './setup-machine.test.js'
 
@@ -186,4 +187,39 @@ void test('setup names what the last browser and mail tasks lacked, and starts n
   await answerAsWorker(queue, { blocked: 'browser' })
   assert.deepEqual(await missing(), { browser: true, mail: false })
   assert.deepEqual(started(), [])
+})
+
+void test('the app’s tools are connected once, only when asked, and taken away again', async (t) => {
+  const { config, edits, started } = mac(t, { chatGpt: true, claude: true })
+  const own = '# mine\nmodel = "synthetic"\n\n[mcp_servers.notes]\ncommand = "notes" # keep\n'
+  writeFileSync(config, own)
+  const { setup } = await app(t)
+  const tools = async (input = {}) => of((await setup(input)).assistants, 'codex').tools
+  assert.equal(await tools(), 'not_connected')
+  assert.equal(of((await setup()).assistants, 'claude').tools, null, 'its plugin brings them')
+  assert.deepEqual([readFileSync(config, 'utf8'), started()], [own, []], 'reading changes nothing')
+
+  process.env.JOB_APPLIER_PREVIEW = '1'
+  t.after(() => delete process.env.JOB_APPLIER_PREVIEW)
+  await assert.rejects(setup({ connect: 'codex' }), /preview/i)
+  await assert.rejects(setup({ disconnect: 'codex' }), /preview/i)
+  delete process.env.JOB_APPLIER_PREVIEW
+  await assert.rejects(setup({ connect: 'claude' }), /plugin/)
+
+  assert.equal(await tools({ connect: 'codex' }), 'connected')
+  const connected = readFileSync(config, 'utf8')
+  assert.ok(connected.startsWith(own))
+  assert.ok(edits().every(({ keyPath }) => keyPath.startsWith('mcp_servers.job-applier.')))
+  const count = started().length
+  assert.equal(await tools({ connect: 'codex' }), 'connected')
+  assert.equal(started().length, count, 'a second time writes nothing')
+
+  // The person turned it off, or an app that moved left the old place behind.
+  writeFileSync(config, connected.replace('enabled = true', 'enabled = false'))
+  assert.equal(await tools(), 'needs_ok')
+  assert.equal(await tools({ connect: 'codex' }), 'connected')
+  assert.equal(await tools({ disconnect: 'codex' }), 'not_connected')
+  assert.equal(readFileSync(config, 'utf8'), own)
+  writeFileSync(config, 'not = = toml')
+  assert.equal(await tools(), 'needs_ok')
 })

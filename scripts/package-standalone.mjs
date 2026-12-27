@@ -1,5 +1,6 @@
 import { $, Glob } from 'bun'
 import { dirname, join, relative, resolve } from 'node:path'
+import { mainThreadGuide, toolFiles } from '../integrations/main-thread.ts'
 
 const base = resolve('.deploy/standalone')
 const target = join(base, 'root-dist/pdf-renderer')
@@ -41,9 +42,14 @@ if (!(await Bun.file(join(base, 'root-dist/root')).exists()))
   throw new Error('Missing standalone executable')
 await $`bun build scripts/lead.ts --target=bun --outfile ${join(base, 'root-dist/lead.mjs')}`
 await $`cp INBOX-WORKFLOW.md ${join(base, 'root-dist/')}`
+// The tools server for a main thread. The executable finds it beside itself. See toolsServer().
+const tools = join(base, 'root-dist/assistant-tools')
+await $`mkdir -p ${tools}`
+await $`cp ${toolFiles} ${tools}/`
 await Bun.write(
   join(base, 'root-dist/AGENTS.md'),
-  'On first launch run bun lead.mjs status with JOB_APPLIER_ROOT set. Ask which agent thread should be designated as the Job Applier Lead and follow INBOX-WORKFLOW.md. Use bun lead.mjs instead of bun run lead.',
+  'On first launch run bun lead.mjs status with JOB_APPLIER_ROOT set. Ask which agent thread should be designated as the Job Applier Lead and follow INBOX-WORKFLOW.md. Use bun lead.mjs instead of bun run lead.\n\n# Run the app from the main thread\n\n' +
+    mainThreadGuide(),
 )
 // macOS renders PDFs with its own WebKit and PDFKit. See mac-pdf.ts.
 if (process.platform !== 'darwin') {
