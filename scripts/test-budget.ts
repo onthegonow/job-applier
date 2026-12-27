@@ -14,13 +14,16 @@ export const budget = read(new URL('../test-budget.json', import.meta.url)) as B
 
 // A shorter file's time is mostly chance.
 const steadyMs = 300
+// The slowest machine seen took 1.3 times the recorded times. More than this is not the machine: a
+// shared fixture that slows every file would look the same.
+const slowest = 1.5
 /** How many times slower than the recording this machine was. */
 export function slowness(times: Times, recorded: Times) {
   const ratios = Object.entries(recorded)
     .filter(([file, ms]) => ms >= steadyMs && times[file] !== undefined)
     .map(([file, ms]) => times[file] / ms)
     .sort((a, b) => a - b)
-  return ratios.length ? ratios[Math.floor(ratios.length / 2)] : 1
+  return ratios.length ? Math.min(ratios[Math.floor(ratios.length / 2)], slowest) : 1
 }
 
 /** What is over the budget, one line each. Times are in milliseconds, by test file. */
@@ -41,15 +44,14 @@ if (import.meta.main) {
   const times = Object.fromEntries(
     Object.entries(measured).map(([file, ms]) => [file, ms / slower]),
   )
-  const slowest = Object.entries(times).sort(([, a], [, b]) => b - a)
-  const total = slowest.reduce((sum, [, ms]) => sum + ms, 0)
+  const ranked = Object.entries(times).sort(([, a], [, b]) => b - a)
+  const total = ranked.reduce((sum, [, ms]) => sum + ms, 0)
   console.log(`This machine took ${slower.toFixed(2)} times the recorded times. Adjusted for that,`)
-  console.log(`${slowest.length} test files took ${(total / 1000).toFixed(1)}s together. Slowest:`)
-  for (const [file, ms] of slowest.slice(0, 15))
-    console.log(`  ${(ms / 1000).toFixed(1)}s  ${file}`)
+  console.log(`${ranked.length} test files took ${(total / 1000).toFixed(1)}s together. Slowest:`)
+  for (const [file, ms] of ranked.slice(0, 15)) console.log(`  ${(ms / 1000).toFixed(1)}s  ${file}`)
   const over = overBudget(times, budget)
   // No times at all means the measuring broke, which must not pass for a fast suite.
-  if (!slowest.length) over.push('Bun wrote no times')
+  if (!ranked.length) over.push('Bun wrote no times')
   if (over.length) {
     console.error(`\nOver the test budget:\n  ${over.join('\n  ')}`)
     console.error('Make the tests faster. See "When the test budget fails" in AGENTS.md.')

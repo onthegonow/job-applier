@@ -96,4 +96,5 @@ void test('the test suite stays within its budget', () => {
   // A slow machine slows every file, and one slow file does not make a slow machine.
   const recorded = { a: 1000, b: 1000, c: 1000, tiny: 1 }
   assert.equal(slowness({ a: 1500, b: 1500, c: 9000, tiny: 90, added: 5000 }, recorded), 1.5)
+  assert.equal(slowness({ a: 4000, b: 4000, c: 4000 }, recorded), 1.5)
 })
