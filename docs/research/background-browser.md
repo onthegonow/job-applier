@@ -230,7 +230,7 @@ Small pieces, each mergeable alone. Old paths stay until the last piece.
 7. **Move form fill** (row 5), then the take-over click and notices (rows 11, 13).
 8. **Move approved sends** (row 10) last, with the checkpoint unchanged.
 9. **Move job search** into a workflow task (rows 1, 2).
-   - Before or with this piece: let postings be saved from any source (see "Decided by the owner"), starting with the posting ID and the capture check.
+   - Before or with this piece: let postings be saved from any source (see "Decided by the owner"), by removing the LinkedIn-only checks.
 10. **Remove the old paths.** Chrome tools from the Claude worker and its guard, `cua_repl` and the pinned-tab rules from the Codex turn, `fileAccess`. Lower the baselines the removal allows.
 
 ## 10. What this study did not settle
@@ -264,8 +264,8 @@ Small pieces, each mergeable alone. Old paths stay until the last piece.
   - A job with no address is given a LinkedIn one built from its ID, and a listing download builds its address the same way [code `job-applier/tracker.ts`, `job-applier/download.ts`].
   - The saved page is headed "LinkedIn Jobs", and the download prompt and the search skill name LinkedIn only [code `job-applier/scout.ts`, `job-applier/download.ts`, `SKILL.md`].
   - The tracker table is described as "One editable record per LinkedIn job" [code `db/sqlite/0013-job-applier-tracker.sql`].
-- What that change needs [inference]: an ID made from the source and the posting's own address rather than a LinkedIn number, with existing LinkedIn IDs kept as they are; a capture check that asks for a title, an employer and a complete description instead of LinkedIn's heading; the source shown beside each posting; and a rule for the same job found on two sites, so it is not listed twice. Outreach stays LinkedIn-only, since it is LinkedIn messaging.
-- Not checked: each other site's own rules on automated reading.
+- **The only test for a captured listing is its shape and content** (owner's decision): it has an address, a title, an employer and a description. Where it came from is not checked. Leads may come from Google, job boards, employer sites or anywhere else.
+- What that change needs [inference]: remove the LinkedIn address and "About the job" checks listed above, and let a posting's ID be something other than a LinkedIn number, with existing LinkedIn IDs kept as they are. Nothing else is added. Outreach stays on LinkedIn, since it is LinkedIn messaging.
 
 ## Sources
 
