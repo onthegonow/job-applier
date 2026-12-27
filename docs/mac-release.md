@@ -78,6 +78,30 @@ bun run notarize:mac
 
 This uploads the DMG to Apple, waits for the answer and attaches it to the DMG. Without the profile it stops and says so. If Apple refuses, `xcrun notarytool log <submission id> --keychain-profile job-applier-notary` gives the reasons.
 
+## Dev and release candidate
+
+One Mac runs two copies of Job Applier at once, with one plugin for both:
+
+| | Dev | Release candidate |
+|---|---|---|
+| Start it with | `bun run dev:live` | The app, `Job Applier RC` |
+| Data | `~/Library/Application Support/Job Applier/Data`, the real data | `~/Library/Application Support/Job Applier RC/Data`, empty at first |
+
+### Which app a chat uses
+
+Every chat uses dev until something says otherwise, so the owner's chats need no set-up. Each chat can have its own app, and chats on different apps work at the same time:
+
+- In the chat: ask it to use the release candidate. It calls the plugin's `use_app` tool.
+- From outside, before a test chat starts its work: `bun run plugin:target rc --session <id>`. The ID is the Claude session or the ChatGPT thread. `dev` in place of `rc` takes it back.
+- `bun run plugin:target rc` changes every chat with no choice of its own. Avoid it while the owner's chats are open.
+- `bun run plugin:target status` lists the choices.
+
+The plugin looks in this order at each call: `JOB_APPLIER_ROOT`, the chat's own choice, the choice for every chat, then dev. The choices are small files beside the real `Data` folder, `plugin-targets/<id>.json` and `plugin-target.json`. The newest 200 chats are kept. A choice that cannot be read stops the call, so it never ends at the real data by mistake.
+
+Every answer from the release candidate says so. Each app has its own main thread, and work in one app never wakes a chat that uses the other. A fork or a cleared chat has a new ID, so it starts on dev again: choose the app again there.
+
+Both apps must be built with the same plugin version, because each refuses any other. After a change to the plugin, cut a new release candidate.
+
 ## Release through the update server
 
 GitHub compiles the app without signing it. This Mac signs it, because the keys are here. Versions only move forward: a bad release is fixed by the next one.

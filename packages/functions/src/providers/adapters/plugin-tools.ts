@@ -8,12 +8,24 @@ import {
   writePrivate,
 } from '../../job-applier/storage.js'
 import type { AppTools } from '../contract.js'
+import { homeFolder } from '../detect.js'
 import type { AssistantApp } from './apps.js'
-import type { PluginSource } from './plugin-files.js'
+import { appFolders, type PluginSource } from './plugin-files.js'
 
 type Files = Record<string, string>
-/** What a plugin has to know of this Mac: the app's own program and its data folder. */
-export type ThisCopy = { program: string; root: string }
+/**
+ * What a plugin has to know of this Mac: the app's own program, and its data folder unless that is
+ * one the plugin finds itself. Naming a usual folder would hold every chat to one app.
+ */
+export type ThisCopy = { program: string; root: string | null }
+
+/** The data folder to write into the plugin, or null for one it finds itself. */
+export function unusualFolder(root: string, home = homeFolder()): string | null {
+  const support = join(home, 'Library/Application Support')
+  return Object.values(appFolders).some((name) => join(support, name, 'Data') === root)
+    ? null
+    : root
+}
 
 /** What is different about each assistant's plugin. The rest is `pluginTools`. */
 export type AssistantPlugin = {
@@ -41,7 +53,7 @@ export function pluginContents({ source, fit }: AssistantPlugin): Files | null {
     source.files,
     new URL('../../../../../', import.meta.url),
   )
-  return files && fit(files, { program, root: jobApplierPaths().root })
+  return files && fit(files, { program, root: unusualFolder(jobApplierPaths().root) })
 }
 
 /**

@@ -1,16 +1,37 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { setMachineForTests } from '../../src/providers/detect.js'
 import { ourServer } from '../../src/providers/adapters/codex-servers.js'
 import { claudePlugin, downloadedPrograms } from '../../src/providers/adapters/claude-plugin.js'
 import { codexPlugin } from '../../src/providers/adapters/codex-plugin.js'
-import { carriedFiles, pluginSources } from '../../src/providers/adapters/plugin-files.js'
-import { pluginContents, type AssistantPlugin } from '../../src/providers/adapters/plugin-tools.js'
+import {
+  appFolders,
+  carriedFiles,
+  pluginSources,
+} from '../../src/providers/adapters/plugin-files.js'
+import {
+  pluginContents,
+  unusualFolder,
+  type AssistantPlugin,
+} from '../../src/providers/adapters/plugin-tools.js'
+// @ts-expect-error The plugin ships plain JavaScript.
+import * as shipped from '../../../../integrations/claude-desktop/scripts/job-applier.mjs'
 import { generated, pluginVersion, sharedRules } from '../../../../integrations/main-thread.js'
 import {
   assistantServer,
@@ -21,6 +42,7 @@ import {
   pluginFiles,
 } from './assistant-server.test.js'
 
+const { appOf, apps, chooseApp } = shipped
 const thread = '11111111-2222-4333-8444-555555555555'
 const read = (file: string) => readFileSync(join(plugin, file), 'utf8')
 const json = (file: string) => JSON.parse(read(file))
@@ -138,6 +160,7 @@ void test('the MCP server offers five task tools, and for the main thread its ch
       'read_main_thread',
       'bind_main_thread',
       'release_main_thread',
+      'use_app',
       'list_app_tools',
       'call_app_tool',
     ],
@@ -205,6 +228,7 @@ void test('the ChatGPT plugin gives a main thread the app’s tools and its upda
       ['read_main_thread', true, undefined],
       ['bind_main_thread', false, true],
       ['release_main_thread', false, true],
+      ['use_app', false, false],
       ['list_app_tools', true, undefined],
       ['call_app_tool', false, true],
     ],
@@ -344,6 +368,131 @@ void test('Claude uses the same tools and needs no schedule', async (t) => {
   assert.equal(answer(await here('read_main_thread')).mainThread.state, 'waiting')
   await queue.listening()
   assert.equal(answer(await here('read_main_thread')).mainThread.state, 'checking')
+})
+
+/** A home folder where the usual app and the release candidate both run. */
+async function twoApps(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), 'job-applier-two-apps-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const asked: Record<string, string[]> = { dev: [], rc: [] }
+  const folder = (app: keyof typeof appFolders) =>
+    join(home, 'Library/Application Support', appFolders[app], 'Data')
+  for (const app of ['dev', 'rc'] as const) {
+    const server = createServer((req, res) => {
+      asked[app].push(req.url!)
+      res.end(JSON.stringify({ app, chosen: true, waiting: 1 }))
+    })
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+    t.after(() => server.close())
+    const { port } = server.address() as AddressInfo
+    mkdirSync(join(folder(app), 'local'), { recursive: true })
+    const access = { url: `http://127.0.0.1:${port}/api`, token: app }
+    writeFileSync(join(folder(app), 'local/assistant-access.json'), JSON.stringify(access))
+  }
+  return { home, asked, folder }
+}
+
+void test('a chat’s own choice of app comes before the one for the Mac, and a named folder before both', async (t) => {
+  const { home, folder } = await twoApps(t)
+  const root = (chats: string[], env = {}) => appOf(chats, { env, home }).root
+  assert.deepEqual(apps, appFolders)
+  assert.equal(root([thread]), folder('dev'))
+  chooseApp('rc', other, { home })
+  assert.deepEqual([root([thread]), root([other])], [folder('dev'), folder('rc')])
+  assert.equal(root([thread, other]), folder('rc'), 'a helper follows the chat that started it')
+  chooseApp('rc', undefined, { home })
+  chooseApp('dev', other, { home })
+  assert.deepEqual([root([thread]), root([other])], [folder('rc'), folder('dev')])
+  assert.equal(root([thread], { JOB_APPLIER_ROOT: '/named' }), '/named')
+
+  // A choice that cannot be read never falls back to the real data.
+  const choices = join(folder('dev'), '../plugin-targets')
+  for (const damaged of ['', '{"target":"real"}']) {
+    writeFileSync(join(choices, thread + '.json'), damaged)
+    assert.throws(() => root([thread]), /does not name an app/)
+  }
+  assert.throws(() => chooseApp('rc', '../escape', { home }), /which chat/)
+  for (let i = 0; i < 205; i++) chooseApp('rc', `chat-${i}`, { home })
+  assert.equal(readdirSync(choices).length, 200)
+
+  // An installed plugin is only held to a folder that it could not find itself.
+  assert.equal(unusualFolder(folder('dev'), home), null)
+  assert.equal(unusualFolder(folder('rc'), home), null)
+  assert.equal(unusualFolder('/elsewhere', home), '/elsewhere')
+})
+
+void test('two chats of either assistant use different apps at the same time', async (t) => {
+  const { home, asked, folder } = await twoApps(t)
+  const free = { JOB_APPLIER_ROOT: '' }
+  const from = async (client: ReturnType<typeof mcpClient>, meta?: object) => {
+    const { result } = await client.request('tools/call', { name: 'read_main_thread', _meta: meta })
+    const [answer, note] = (result as { content: { text: string }[] }).content
+    return [JSON.parse(answer.text).app, /release candidate/.test(note?.text ?? '')]
+  }
+  // Both plugins as the usual app installs them, which leaves the choice to each chat.
+  const before = process.env.JOB_APPLIER_ROOT
+  process.env.JOB_APPLIER_ROOT = folder('dev')
+  setMachineForTests({ env: {}, home, exists: () => false })
+  const { server: command } = installedPlugin(home)
+  const claude = installedFolder(home, claudePlugin())
+  setMachineForTests(null)
+  if (before === undefined) delete process.env.JOB_APPLIER_ROOT
+  else process.env.JOB_APPLIER_ROOT = before
+  // ChatGPT: one server and two threads.
+  const chatGpt = mcpClient(home, { ...command, env: { ...command.env, ...free } })
+  t.after(chatGpt.close)
+  const as = (thread_id: string, turn = {}) => ({
+    'x-codex-turn-metadata': { thread_id, ...turn },
+  })
+  const scheduled = as(other, { turn_trigger: 'automation' })
+  assert.ok((await chatGpt.tool('use_app', { target: 'rc' }, scheduled)).isError)
+  assert.ok((await chatGpt.tool('use_app', { target: 'rc' })).isError)
+  assert.match((await chatGpt.tool('use_app', { target: 'rc' }, as(other))).text, /candidate/)
+  assert.deepEqual(
+    await Promise.all([
+      from(chatGpt, as(thread)),
+      from(chatGpt, as(other)),
+      from(chatGpt, as('helper', { parent_thread_id: other })),
+    ]),
+    [
+      ['dev', false],
+      ['rc', true],
+      ['rc', true],
+    ],
+  )
+  // Claude: a server for each session, and hooks that say the session themselves.
+  const args = [join(claude, 'scripts/run.sh'), 'tasks-server']
+  const session = (id: string) => {
+    const client = mcpClient(home, {
+      command: 'sh',
+      args,
+      env: { ...free, CLAUDE_CODE_SESSION_ID: id },
+    })
+    t.after(client.close)
+    return client
+  }
+  const [real, candidate] = [session(thread), session('candidate')]
+  await candidate.tool('use_app', { target: 'rc' })
+  assert.deepEqual(await Promise.all([from(real), from(candidate)]), [
+    ['dev', false],
+    ['rc', true],
+  ])
+  const waited = () =>
+    ['dev', 'rc'].map((app) => asked[app].filter((url) => /wait$/.test(url)).length)
+  const hook = (session_id: string) =>
+    new Promise<string>((done) => {
+      const child = spawn('sh', ['-c', hookOf('Stop', claude).command], {
+        env: { HOME: home, PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: claude },
+      })
+      let said = ''
+      child.stderr.on('data', (chunk) => (said += chunk))
+      child.on('close', () => done(said))
+      child.stdin.end(JSON.stringify({ hook_event_name: 'Stop', session_id }))
+    })
+  assert.match(await hook('candidate'), /^Job Applier RC \(release candidate\): 1 task/)
+  assert.deepEqual(waited(), [0, 1])
+  assert.match(await hook(thread), /^Job Applier: 1 task/)
+  assert.deepEqual(waited(), [1, 1])
 })
 
 void test('the Mac app carries both whole plugins, and every file that their programs import', () => {

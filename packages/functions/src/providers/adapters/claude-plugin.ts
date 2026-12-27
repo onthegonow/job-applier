@@ -105,7 +105,7 @@ export function claudePlugin(home?: string): AssistantPlugin {
       const name = pluginSources.claude.folder + 'scripts/run.sh'
       const script = files[name]
         .replace(/^app=''$/m, () => 'app=' + quoted(program))
-        .replace(/^root=''$/m, () => 'root=' + quoted(root))
+        .replace(/^root=''$/m, () => 'root=' + quoted(root ?? ''))
       return { ...files, [name]: script }
     },
     installed(staged) {
