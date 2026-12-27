@@ -1,5 +1,6 @@
-// The one test that kills the real server. A LinkedIn message, a form fill and a Sheets write are
-// all under way at that moment, and none of them may happen again. The other moments a crash can
+// The one test that kills the real server. A LinkedIn message and a Sheets write are under way at
+// that moment, and a form fill waits for the one browser seat that the message has. Neither of the
+// first two may happen again, and the fill must still happen, once. The other moments a crash can
 // strike are covered in this process by outreach-crash, recover and sheet-sync.
 import assert from 'node:assert/strict'
 import { rmSync, writeFileSync } from 'node:fs'
@@ -80,7 +81,10 @@ void test(
     const { root, db, paths } = app
     const put = (name: string, value: unknown) =>
       writeFileSync(join(root, name), JSON.stringify(value))
-    put('local/outreach/queue.json', { boards: { '43': { account, leads: [alex] } }, deadline: 1 })
+    put('local/outreach/queue.json', {
+      boards: { '43': { account, leads: [alex] } },
+      deadline: 1,
+    })
     put('local/sheet.json', { spreadsheet: 'synthetic-sheet' })
     put('google.json', {
       'Job Requirements': [
@@ -104,37 +108,81 @@ void test(
       where record_id='synthetic-requirement' and cells_json is not baseline_json`.execute(db)
       return [lead?.state, (await lookup(db, ticket))?.state, rows[0].open]
     }
-    const busy = async () =>
+    const running = async () =>
       (
         await db
           .selectFrom('workflowRuns')
           .select('workflow')
           .where('status', '=', 'running')
           .execute()
-      ).length
+      ).map(({ workflow }) => workflow)
+    // The fill's run asks for the seat every 15 seconds. This is the wait before its next look.
+    const wait = () =>
+      db
+        .selectFrom('workflowStep')
+        .select('workflowStepId')
+        .where('stepName', 'like', 'Wait for this job%')
+        .where('status', '=', 'scheduled')
+    /** Kills the server, and has the fill's wait count from `ms` after now. A start re-arms it. */
+    const kill = async (ms: number) => {
+      await app.kill()
+      await app.lapse()
+      await db
+        .updateTable('workflowStep')
+        .set({ updatedAt: new Date(Date.now() + ms).toISOString() })
+        .where('workflowStepId', 'in', wait())
+        .execute()
+    }
+    const fills = () =>
+      db
+        .selectFrom('workflowRuns')
+        .select('status')
+        .where('workflow', '=', 'dispatchCodex')
+        .execute()
 
-    await due()
     await app.start()
     app.check()
     await app.post('/job-applier/sheet-sync', {})
-    await until('all three effects', () => effects().every(Boolean), 10_000)
-    assert.deepEqual(await state(), ['sending', 'running', 1])
-    await app.kill()
-    await app.lapse()
+    await until('the message and the Sheets write', () => effects()[0] && effects()[2], 10_000)
+    await due()
+    app.check()
+    await until('the fill to wait for the browser', () => wait().executeTakeFirst(), 10_000)
+    assert.deepEqual(await state(), ['sending', 'queued', 1])
+    // The fill must not look again before the schedules have settled the rest, however slow
+    // this machine is.
+    await kill(3_600_000)
     rmSync(join(root, 'hang'))
     await app.start()
-    await until('the lost runs', async () => !(await busy()), 10_000)
-    // Pikku failed the runs. The schedules settle what they left.
-    for (let round = 0; round < 2; round++) {
-      await due()
-      app.check()
-      await until(
-        'the schedules',
-        async () =>
-          JSON.stringify(await state()) === '["uncertain","blocked",0]' && !(await busy()),
-        10_000,
-      )
+    // Runs the schedules twice, until they have left this and nothing but `live` is running.
+    const settle = async (expected: unknown[], live: string) => {
+      await until('the lost runs', async () => (await running()).join() === live, 10_000)
+      for (let round = 0; round < 2; round++) {
+        await due()
+        app.check()
+        await until(
+          'the schedules',
+          async () =>
+            JSON.stringify(await state()) === JSON.stringify(expected) &&
+            (await running()).join() === live,
+          10_000,
+        )
+      }
     }
+    // Pikku fails the two runs that were inside a step. The fill's run lives, but the dead
+    // message's run still had the seat when it looked. The schedules settle what was left.
+    await settle(['uncertain', 'queued', 0], 'dispatchCodex')
+    assert.deepEqual(effects(), [1, 0, 1])
+    // Its wait is over at the next start. The seat that died with the server is free, so the
+    // fill is entered now, once, by the run that waited for it.
+    await kill(-3_600_000)
+    await app.start()
+    await until('the fill', () => effects()[1], 10_000)
+    assert.deepEqual(await state(), ['uncertain', 'running', 0])
+    assert.deepEqual(await fills(), [{ status: 'running' }])
+    // Killed inside the form, it is not entered again.
+    await kill(0)
+    await app.start()
+    await settle(['uncertain', 'blocked', 0], '')
     assert.deepEqual(effects(), [1, 1, 1])
     assert.equal(app.log('turns.log').length, 2)
   },
