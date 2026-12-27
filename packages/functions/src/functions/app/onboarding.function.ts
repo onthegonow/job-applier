@@ -36,7 +36,7 @@ const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[
 export const readOnboarding = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `guide` is not null, do what it says. Afterwards use this résumé and search, and never assume a profession or a place. `suggested` holds ideas from the résumé that the person has not confirmed: never search for them.',
+    'Read this first in a conversation. It gives the person’s setup: the assistant, their main résumé and their job search with its LinkedIn searches. While `guide` is not null, do what it says. `resumes` says how their résumés are kept as a tree of forks, and holds at any time. Afterwards use this résumé and search, and never assume a profession or a place. `suggested` holds ideas from the résumé that the person has not confirmed: never search for them.',
   auth: false,
   readonly: true,
   input: OnboardingInput,
@@ -47,7 +47,7 @@ export const readOnboarding = pikkuSessionlessFunc({
 export const findResumes = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'List likely résumé files in the person’s Documents, Desktop and Downloads folders, newest first. No file is opened. Ask which one is current before saving it.',
+    'List likely résumé files in the person’s Documents, Desktop and Downloads folders, newest first. No file is opened. `note` names folders macOS keeps closed: pass it on, and use the files that are listed. Ask which one is current before saving it.',
   auth: false,
   readonly: true,
   input: OnboardingInput,
@@ -66,7 +66,7 @@ export const requestResumeUpload = pikkuSessionlessFunc({
 export const saveMainResume = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Store a copy of the résumé the person confirmed as their main one, from its path or pasted text. It replaces the copy before it and never changes their file. Job Applier then reads it into its editable form, which the person checks. Until a job search is saved, it also reads what the résumé suggests to search for.',
+    'Store a copy of the résumé the person confirmed as their main one, from its path or pasted text. It replaces the copy before it, so use it for the first main résumé or a newer version of it. For one more main, or a version for a kind of role or a job, use forkResume. It never changes their file. Job Applier then reads it into its editable form, which the person checks. Until a job search is saved, it also reads what the résumé suggests to search for.',
   auth: false,
   input: SaveMainResumeInput,
   output: Onboarding,

@@ -33,13 +33,15 @@ import { context, resumeContext } from '../../job-applier/document-context.js'
 import { readDraft } from '../../job-applier/letters.js'
 export const readResumePlan = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Identify the active résumé revision and the regional main used for generation.',
+  description:
+    'Identify the active résumé revision and the résumé it is generated from: the job’s own fork and its parent, or else the main for this region. To start from another one, call forkResume for the job first.',
   auth: false,
   readonly: true,
   input: OutlineKey,
   output: ResumePlan,
-  func: async ({ catalogSheets, kysely }, data) =>
-    (await resumeContext({ catalogSheets, kysely }, data)).view,
+  func: async ({ catalogSheets, kysely, content }, data) => {
+    return (await resumeContext({ catalogSheets, kysely, content }, data)).view
+  },
 })
 export const readLetterOutline = pikkuSessionlessFunc({
   mcp: true,
@@ -48,19 +50,19 @@ export const readLetterOutline = pikkuSessionlessFunc({
   readonly: true,
   input: OutlineKey,
   output: OutlineView,
-  func: async ({ catalogSheets, kysely }, data) =>
-    (await context({ catalogSheets, kysely }, data)).view,
+  func: async ({ catalogSheets, kysely, content }, data) =>
+    (await context({ catalogSheets, kysely, content }, data)).view,
 })
 export const changeLetterOutline = pikkuSessionlessFunc({
   description: 'Save a reusable or job-specific outline without changing any letter.',
   auth: false,
   input: OutlineSave,
   output: OutlineView,
-  func: async ({ catalogSheets, kysely }, data) => {
+  func: async ({ catalogSheets, kysely, content }, data) => {
     if (!(await permitsLetter(catalogSheets, data.id)))
       throw new ConflictError('Capture the cover letter field first.')
     await editApplication(kysely, data.id, () => saveOutline(data))
-    return (await context({ catalogSheets, kysely }, data)).view
+    return (await context({ catalogSheets, kysely, content }, data)).view
   },
 })
 export const startDocumentGeneration = pikkuSessionlessFunc({
@@ -70,11 +72,11 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
   auth: false,
   input: StartGeneration,
   output: WorkflowRunOutput,
-  func: async ({ catalogSheets, kysely, workflowService }, data, { rpc }) => {
+  func: async ({ catalogSheets, kysely, content, workflowService }, data, { rpc }) => {
     await assertOpen(kysely, data.id)
     requireText()
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
-    const services = { catalogSheets, kysely }
+    const services = { catalogSheets, kysely, content }
     const resume = data.document === 'resume' ? await resumeContext(services, data) : null
     const snapshot = resume?.snapshot ?? lockedPlan(await context(services, data), data)
     const previousDocument = resume ? null : readDraft(data.id, jobApplierPaths())
