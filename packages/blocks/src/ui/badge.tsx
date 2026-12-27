@@ -16,6 +16,10 @@ const badgeVariants = cva(
           'border-border text-foreground [a&]:hover:bg-accent [a&]:hover:text-accent-foreground',
         ghost: '[a&]:hover:bg-accent [a&]:hover:text-accent-foreground',
         link: 'text-primary underline-offset-4 [a&]:hover:underline',
+        'score-high': 'bg-score-high text-score-ink',
+        'score-good': 'bg-score-good text-score-ink',
+        'score-fair': 'bg-score-fair text-score-ink',
+        'score-low': 'bg-score-low text-score-ink',
       },
     },
     defaultVariants: {

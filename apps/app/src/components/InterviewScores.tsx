@@ -12,19 +12,15 @@ import { problem } from '@/lib/preview'
 
 // What each score means is in the rubric in `packages/functions/src/interviews/scoring.ts`.
 const levels = {
-  4: { label: m.interview__score4, tone: 'bg-score-high text-score-ink' },
-  3: { label: m.interview__score3, tone: 'bg-score-good text-score-ink' },
-  2: { label: m.interview__score2, tone: 'bg-score-fair text-score-ink' },
-  1: { label: m.interview__score1, tone: 'bg-score-low text-score-ink' },
-}
+  4: { label: m.interview__score4, variant: 'score-high' },
+  3: { label: m.interview__score3, variant: 'score-good' },
+  2: { label: m.interview__score2, variant: 'score-fair' },
+  1: { label: m.interview__score1, variant: 'score-low' },
+} as const
 
 function ScoreBadge({ score }: { score: ItemScore['score'] }) {
-  const { label, tone } = levels[score]
-  return (
-    <Badge variant="secondary" className={tone}>
-      {label({ score })}
-    </Badge>
-  )
+  const { label, variant } = levels[score]
+  return <Badge variant={variant}>{label({ score })}</Badge>
 }
 
 function Point({ title, children }: { title: I18nString; children: React.ReactNode }) {
