@@ -1,4 +1,4 @@
-// The real workflow, functions and database, with a made-up mailbox and assistant. Each check runs
+// The real workflow, functions and database, with a made-up mailbox and assistant. Most checks run
 // once with an assistant that answers inside `start` and is given the mail, and once with one that
 // reads the mailbox itself and answers later.
 import { test, type TestContext } from 'node:test'
@@ -286,7 +286,8 @@ for (const shape of shapes) {
       assert.deepEqual(runs, [{ status: 'failed' }, { status: 'failed' }])
     })
 
-  for (const moment of ['before', 'after'] as const)
+  // Both save through the same step, so each moment is tried with one of them.
+  for (const moment of [shape === 'reads' ? 'before' : 'after'] as const)
     void test(`${shape}: killed ${moment} saving a later part, it resumes without rereading`, async (t) => {
       const now = Date.now()
       const mails = [

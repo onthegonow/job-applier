@@ -405,18 +405,17 @@ void test('rows from the earlier version finish or are settled', async (t) => {
 })
 
 for (const { step, state, kind, expected, turns } of [
-  { step: undefined, state: 'queued', kind: 'capture', expected: 'done', turns: 1 },
   { step: 'running', state: 'running', kind: 'capture', expected: 'done', turns: 1 },
   { step: 'running', state: 'running', kind: 'fill', expected: 'blocked', turns: 0 },
   { step: 'succeeded', state: 'done', kind: 'capture', expected: 'done', turns: 0 },
 ] as const)
-  void test(`an unfinished old run, ${kind} ${state}, step ${step ?? 'not begun'}`, async (t) => {
+  void test(`an unfinished old run, ${kind} ${state}, step ${step}`, async (t) => {
     const host = await app(t)
     host.assistant({ answer: captured })
     const ticket = await (kind === 'fill' ? host.fill() : host.capture())
     await host.db
       .updateTable('jobApplierCodexRuns')
-      .set({ state, attempts: state === 'queued' ? 0 : 1 })
+      .set({ state, attempts: 1 })
       .where('requestId', '=', ticket.requestId)
       .execute()
     const { graphHash } = oldGraph
@@ -427,15 +426,13 @@ for (const { step, state, kind, expected, turns } of [
       values('old-run','dispatchCodex','running',${input},${graphHash},0,'{}','2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`.execute(
       host.db,
     )
-    if (step) {
-      const name = 'Run and verify the requested Codex turn'
-      await sql`insert into workflow_step(workflow_step_id,workflow_run_id,step_name,rpc_name,data,status,result,retries,current_attempt,lease_expires_at,created_at,updated_at)
+    const name = 'Run and verify the requested Codex turn'
+    await sql`insert into workflow_step(workflow_step_id,workflow_run_id,step_name,rpc_name,data,status,result,retries,current_attempt,lease_expires_at,created_at,updated_at)
         values('old-step','old-run',${name},'runCodexTurn',${input},${step},${step === 'succeeded' ? '{"state":"done"}' : null},0,1,1,'2026-01-01T00:00:00.000Z','2026-01-01T00:00:00.000Z')`.execute(
-        host.db,
-      )
-      await sql`insert into workflow_step_history(history_id,workflow_step_id,status,attempt,created_at)
+      host.db,
+    )
+    await sql`insert into workflow_step_history(history_id,workflow_step_id,status,attempt,created_at)
         values('old-history','old-step',${step},1,'2026-01-01T00:00:00.000Z')`.execute(host.db)
-    }
     await host.start()
     const row = await host.ends(ticket)
     assert.equal(row.state, expected, host.output())

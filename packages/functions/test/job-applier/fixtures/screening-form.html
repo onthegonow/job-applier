@@ -6,7 +6,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; style-src 'unsafe-inline'"
     />
-    <title>Rematiq application test fixture</title>
+    <title>Application test fixture</title>
     <style>
       body {
         font: 16px/1.5 system-ui;
@@ -34,13 +34,13 @@
   </head>
   <body>
     <h1>Head of Product</h1>
-    <p>Rematiq test fixture · Use synthetic data only. Files stay in this browser.</p>
+    <p>Test fixture · Use synthetic data only. Files stay in this browser.</p>
     <form autocomplete="off"></form>
     <output role="status"></output>
     <script type="module">
       // Simulate employer HTML, independent of the Job Applier frontend.
       const form = document.querySelector('form')
-      const data = await (await fetch('./rematiq-page-one.json')).json()
+      const data = await (await fetch('./screening-page-one.json')).json()
       function add(parent, tag, props = {}) {
         const el = Object.assign(document.createElement(tag), props)
         parent.append(el)

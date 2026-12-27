@@ -12,6 +12,7 @@ import { setMachineForTests } from '../../src/providers/detect.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 import { fakeProvider, type FakeReply } from './fake-provider.js'
+import { parseAnswer } from '../../src/providers/parse-answer.js'
 
 const db = await database()
 after(() => db.destroy())
@@ -101,4 +102,31 @@ void test('no other failure is attempted again', async (t) => {
     await assert.rejects(runTask(request()), { name: 'ProviderError', code, error })
     assert.equal(provider.calls.length, 1, code)
   }
+})
+
+const unreliable: [string, z.ZodType<unknown>][] = [
+  [
+    'a transform that throws',
+    z.string().transform((value) => {
+      throw new Error(`could not read ${value}`)
+    }),
+  ],
+  ['an async refinement', z.string().refine(async () => true)],
+]
+
+for (const [label, schema] of unreliable) {
+  void test(`${label} is invalid output and the answer is not quoted`, () => {
+    const parsed = parseAnswer('"private-value"', schema)
+    assert.ok(!parsed.ok)
+    assert.doesNotMatch(parsed.message, /private/)
+  })
+}
+
+void test('a validation message names the field and never the keys an answer chose', () => {
+  const schema = z.object({ scores: z.record(z.string(), z.number()) }).strict()
+  const parsed = parseAnswer('{"scores":{"private-key":"private-value"},"private-extra":1}', schema)
+  assert.ok(!parsed.ok)
+  assert.match(parsed.message, /scores/)
+  assert.match(parsed.message, /number/)
+  assert.doesNotMatch(parsed.message, /private/)
 })

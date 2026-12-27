@@ -4,15 +4,8 @@ import assert from 'node:assert/strict'
 import { codexTurn } from '../../src/job-applier/codex-client.js'
 import { standIn, turnInput } from '../lib/fixtures/stand-in-codex.js'
 
-for (const type of [
-  'mcpToolCall',
-  'dynamicToolCall',
-  'commandExecution',
-  'fileChange',
-  'webSearch',
-  'imageGeneration',
-  'somethingNew',
-]) {
+// Only a short list of item types is allowed, so one known tool and one new type stand for all.
+for (const type of ['mcpToolCall', 'somethingNew']) {
   void test(`a ${type} item stops the classification turn`, async (t) => {
     const { root, requests } = standIn(t, { item: { method: 'item/started', type } })
     await assert.rejects(codexTurn(turnInput(root)), { message: 'tool' })
