@@ -69,6 +69,10 @@ function tidy(resume: ResumeDocument): ResumeDocument {
   }
 }
 
+/** The headings that `summary` stands without, as the task asks. Another line is never one of them. */
+const summaryHeading =
+  /^(?:(?:professional|executive|career|personal|qualifications?) )?(?:summary|profile|statement|overview|objective|about(?: me)?|introduction|profil|kurzprofil|zusammenfassung|über mich|à propos|résumé|resumen|perfil|resumo|profilo|samenvatting|profiel)\s*:?$/iu
+
 /** Compares the reading with the file both ways, so an invented or a lost line is pointed out. */
 export function checkReading(
   answer: ResumeDocument,
@@ -78,13 +82,22 @@ export function checkReading(
   const source = squash([text, ...links].join(' '))
   const all = strings(resume)
   const kept = squash(all.join(' '))
+  const summary = squash(resume.summary.join(' '))
+  const lines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  /** Whether this line only names the summary, which starts right below it and was read. */
+  const namesSummary = (line: string, below: string) =>
+    summaryHeading.test(line) && !!below && summary.includes(below)
   return {
     resume,
     unmatched: all.filter((each) => !source.includes(squash(each))),
-    leftOut: text
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.split(/[^\p{L}\p{N}]+/u).some((word) => !kept.includes(squash(word)))),
+    leftOut: lines.filter(
+      (line, i) =>
+        line.split(/[^\p{L}\p{N}]+/u).some((word) => !kept.includes(squash(word))) &&
+        !namesSummary(line.replace(/^#+\s*/, ''), squash(lines[i + 1] ?? '')),
+    ),
   }
 }
 

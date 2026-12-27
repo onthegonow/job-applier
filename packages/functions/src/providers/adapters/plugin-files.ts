@@ -12,7 +12,7 @@ export const pluginId = `${pluginName}@${pluginName}`
  * Of both plugins, their server and the script that calls the app. Raise it with every change to
  * any of them, then run `integrations/main-thread.ts`.
  */
-export const pluginVersion = '0.6.8'
+export const pluginVersion = '0.6.9'
 /** The header in which a plugin says which version is calling. */
 export const pluginHeader = 'x-job-applier-plugin'
 
@@ -22,15 +22,20 @@ export const threadHeader = 'x-job-applier-thread'
 /**
  * What a chat is told when its plugin is not the one this copy of the app installs: an older copy
  * the assistant still holds, or a chat that began before the update. The same for both assistants.
+ * `app` is the one that refuses, because a chat can use either.
  */
-export const updateStep = (sent: string | null | undefined) =>
-  `This chat runs ${sent ? `version ${sent} of the Job Applier plugin` : 'an older Job Applier plugin'}, and the app needs version ${pluginVersion}. Tell the person to update the Job Applier plugin: press “Update the plugin” in Job Applier's setup, or update it in this assistant's own plugin settings. Then start a new chat.`
+export const updateStep = (sent: string | null | undefined, app: string) =>
+  `This chat runs ${sent ? `version ${sent} of the Job Applier plugin` : 'an older Job Applier plugin'}, and ${app} needs version ${pluginVersion}. Tell the person to update the Job Applier plugin: press “Update the plugin” in ${app}'s setup, or update it in this assistant's own plugin settings. Then start a new chat.`
 
 /**
  * The apps a chat can use, by the folder each keeps in Application Support. The plugin finds these
  * itself, chat by chat. `job-applier.mjs` holds the same list, and a test compares them.
  */
 export const appFolders = { dev: 'Job Applier', rc: 'Job Applier RC' }
+
+/** What the app with this data folder is called. */
+export const appName = (root: string) =>
+  root.split('/').includes(appFolders.rc) ? appFolders.rc : appFolders.dev
 
 export type PluginSource = {
   /** Where the plugin's own folder is among the files. */

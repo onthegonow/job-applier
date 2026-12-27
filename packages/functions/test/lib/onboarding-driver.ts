@@ -188,8 +188,6 @@ export async function setUpPerson({
 
   let search: Partial<Search> = {}
   const texts = <T extends string>(ideas: { text: T }[] = []) => ideas.map(({ text }) => text)
-  const guideHas = (state: State, topic: string) =>
-    (state.guide ?? '').split('\n').some((line) => topicOf(line)?.name === topic)
 
   const topics: Topic[] = [
     {
@@ -292,8 +290,8 @@ export async function setUpPerson({
     },
     {
       name: 'resume',
-      line: /findResumes|importResumes|no résumé, offer|^Call saveMainResume/,
-      asks: /latest version|text pasted here|draft one|which one is the main/,
+      line: /where their résumé is|findResumes|importResumes|no résumé, offer|^Call saveMainResume/,
+      asks: /where their résumé is|latest version|text pasted here|draft one|which one is the main/,
       tools: ['findResumes', 'importResumes', 'saveMainResume'],
       act: chooseResume,
     },
@@ -346,12 +344,14 @@ export async function setUpPerson({
       name: 'finish',
       line: /finishOnboarding/,
       tools: ['saveMainResume', 'saveJobSearch', 'saveResumePreferences', 'finishOnboarding'],
-      act: async (state) => {
-        same('the résumé at the end of setup', state.resume?.reading, 'ready')
+      act: async ({ resume }) => {
+        same('the résumé at the end of setup', resume?.reading, 'ready')
         ask('finish', 'Is there anything to change, or shall I finish the setup?')
-        await tool('finishOnboarding')
-        if (guideHas(state, 'firstSearch'))
-          ask('firstSearch', 'Setup is complete. Shall I start the first search now?')
+        const { guide } = await tool('finishOnboarding')
+        // Both are open for a new person, and readActionItems lists the same two.
+        for (const offer of [/start the first search now/, /connecting mail is optional/])
+          if (!offer.test(guide ?? '')) throw new Deviation(`The end of setup lacks ${offer}.`)
+        ask('firstSearch', 'Setup is complete. Shall I start the first search now?')
       },
     },
     {
@@ -403,12 +403,6 @@ export async function setUpPerson({
       asks: /is enough/,
       act: async () => void ask('moreResumes', 'Is one main résumé enough, or do you need more?'),
     },
-    {
-      name: 'firstSearch',
-      line: /first search/,
-      asks: /first search/,
-      tools: ['readActionItems'],
-    },
   ]
   const topicOf = (line: string) => topics.find((each) => each.line.test(line))
 
@@ -425,6 +419,7 @@ export async function setUpPerson({
   }
 
   async function chooseResume() {
+    ask('lookForResume', 'Where is your résumé? Or may Job Applier look for it?')
     const mine = persona.files.map(({ path }) => basename(path))
     const { files } = await tool<z.infer<typeof ResumeCandidates>>('findResumes', {}, (found) => {
       // Against a running app these can be the real files of whoever runs this.

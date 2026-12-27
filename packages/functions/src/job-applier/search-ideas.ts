@@ -48,18 +48,18 @@ export async function saveIdeas(db: Db, fileKey: string, ideas: SearchIdeas) {
 export async function searchSuggestion({
   kysely,
   workflowService,
-}: Runs): Promise<SearchSuggestion & { readyMs: number }> {
+}: Runs): Promise<SearchSuggestion & { readyMs: number; runId: string | null }> {
   const at = (
     state: SearchSuggestion['state'],
-    rest: Partial<SearchSuggestion & { readyMs: number }> = {},
-  ) => ({ state, problem: null, ideas: null, readyMs: 0, ...rest })
+    rest: Partial<SearchSuggestion & { readyMs: number; runId: string }> = {},
+  ) => ({ state, problem: null, ideas: null, readyMs: 0, runId: null, ...rest })
   const fileKey = await mainResumeKey(kysely)
   if (!fileKey) return at('none')
   const next =
     workflowService &&
     (await nextRun({ kysely, workflowService }, { ...ideasWork(fileKey), again: 'never' }))
   const run = next && (await workflowService.getRun(next.runId))
-  if (run && !hasEnded(run.status)) return at('reading')
+  if (run && !hasEnded(run.status)) return at('reading', { runId: run.id })
   const row = await kysely
     .selectFrom('jobApplierSearchIdeas')
     .select('dataJson')

@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { Readable } from 'node:stream'
 import type { ContentService } from '@pikku/core/services'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { load } from 'cheerio'
 import type { Insertable, Kysely, Selectable, Transaction } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
 import { previewMode } from '../lib/preview.js'
-import { appFolders } from '../providers/adapters/plugin-files.js'
+import { appName } from '../providers/adapters/plugin-files.js'
 import { homeFolder } from '../providers/detect.js'
 import {
   editorSnapshot,
@@ -29,6 +29,7 @@ import {
   slotFolder,
   slotInUse,
   slots,
+  soleRegion,
   withBullets,
   retireJobCopy,
   setEnterpriseParent,
@@ -82,6 +83,8 @@ const slotNames = {
   eu: 'EU main',
   'eu-enterprise': 'EU - Enterprise Life Sciences',
 } as const
+/** The one main résumé of a person who has no other and named no market for it. */
+const onlyMain = 'Main résumé'
 const rootOf = () => jobApplierPaths().root
 /** Names are compared the way a person reads them. */
 const alike = (name: string) =>
@@ -125,10 +128,28 @@ const jobName = async (
 }
 
 /**
+ * The rows with the plain name for a main résumé made from the person's file, while it is the only
+ * one and they have neither renamed nor placed it. The saved name returns with a second one.
+ */
+function plainly(rows: Row[]) {
+  const sole = soleRegion(rootOf())
+  const mains = rows.filter((row) => row.label === 'main' && (!!row.fileKey || !!slotOf(row)))
+  const [main] = mains
+  return sole &&
+    mains.length === 1 &&
+    main.id === sole &&
+    main.name === slotNames[sole] &&
+    main.location === sole.toUpperCase()
+    ? rows.map((row) => (row === main ? { ...row, name: onlyMain } : row))
+    : rows
+}
+
+/**
  * What to call each résumé. Names that several share get the job's title, or else the kind of role
  * or label, then the job's ID, and at last its own ID. The saved names stay as they are.
  */
-async function displayNames(db: Db, rows: Row[]) {
+async function displayNames(db: Db, saved: Row[]) {
+  const rows = plainly(saved)
   const jobs = await trackedJobs(db).execute()
   const titles = new Map(jobs.map(({ jobId, title }) => [jobId, title]))
   const options = rows.map(({ id, name, jobId, role, label }) => {
@@ -146,13 +167,20 @@ async function displayNames(db: Db, rows: Row[]) {
   )
 }
 
-/** What the tree calls the main résumé that was made from the saved file. */
-export async function savedMainName(db: Db) {
+/**
+ * What the tree calls the main résumé that was made from the saved file. Until the person chose a
+ * paper size it is made in both, which is still one résumé.
+ */
+export async function savedMainName(db: Db, paper: string | null) {
   const rows = await allRows(db)
   const names = await displayNames(db, rows)
-  return (['us', 'eu'] as const)
-    .filter((slot) => slotInUse(rootOf(), slot))
-    .map((slot) => names.get(slot) ?? slotNames[slot])
+  const used = (['us', 'eu'] as const).filter((slot) => slotInUse(rootOf(), slot))
+  const untouched = rows
+    .filter((row) => row.label === 'main')
+    .every((row) => row.id in slotNames && row.name === slotNames[row.id as Paper])
+  if (used.length > 1 && !paper && untouched) return onlyMain
+  return used
+    .map((slot) => names.get(slot) ?? (used.length > 1 ? slotNames[slot] : onlyMain))
     .join(' and ')
 }
 
@@ -163,8 +191,7 @@ const exported = (folder: string) =>
 
 /** Named after the app that keeps the data, so the release candidate stays out of the real folder. */
 const defaultExports = () => {
-  const app = rootOf().split(sep).includes(appFolders.rc) ? appFolders.rc : appFolders.dev
-  return join(homeFolder(), 'Documents', app, 'Résumés')
+  return join(homeFolder(), 'Documents', appName(rootOf()), 'Résumés')
 }
 async function exportRoot(db: Db | Transaction<DB>) {
   const row = await db.selectFrom('jobApplierResumeFolder').select('path').executeTakeFirst()
@@ -260,11 +287,15 @@ async function sync(db: Db): Promise<Row[]> {
       const region = slot === 'us' ? slot : 'eu'
       const parent =
         slot === 'eu-enterprise' ? (await allRows(tx)).find((row) => row.id === 'eu') : undefined
+      const only = slot === soleRegion(root) && !before.some((row) => row.label === 'main')
       await addRow(
         tx,
         {
           id: slot,
           name: slotNames[slot],
+          ...(only && {
+            exportFolder: await placeFor(tx, before, { id: slot, name: onlyMain, label: 'main' }),
+          }),
           label: slot === 'eu-enterprise' ? 'role' : 'main',
           parentId: parent?.id,
           location: region.toUpperCase(),
@@ -377,7 +408,7 @@ async function view(
   }
 }
 const viewOf = async ({ kysely, content }: Services, id: string) => {
-  const rows = await allRows(kysely)
+  const rows = plainly(await allRows(kysely))
   return view(content, find(rows, id), await displayNames(kysely, rows))
 }
 
@@ -385,7 +416,7 @@ export async function listResumes({
   kysely: db,
   content,
 }: Services): Promise<z.infer<typeof ResumeTree>> {
-  const rows = await current(db)
+  const rows = plainly(await current(db))
   const below = (parent: string | null): Row[] =>
     rows
       .filter((row) => row.parentId === parent)

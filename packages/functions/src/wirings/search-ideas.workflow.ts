@@ -23,13 +23,22 @@ export const suggestSearch = pikkuWorkflowFunc({
       retryDelay: '5s',
     })
     try {
-      await workflow.waitFor('Wait for the ideas', {
+      // Most answers come while the person is in the chat, so the first minutes are looked at closely.
+      const soon = await workflow.waitFor('Wait a few minutes for the ideas', {
         check: 'checkTextTask',
         input: started,
         until: (task) => task.done,
-        every: '15s',
-        timeout: '12h',
+        every: '3s',
+        timeout: '5min',
       })
+      if (soon.timedOut)
+        await workflow.waitFor('Wait for the ideas', {
+          check: 'checkTextTask',
+          input: started,
+          until: (task) => task.done,
+          every: '15s',
+          timeout: '12h',
+        })
       const limit = await workflow.do('Check for a usage limit', 'checkUsageLimit', started, {
         retries: 2,
         retryDelay: '2s',

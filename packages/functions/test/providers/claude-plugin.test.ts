@@ -22,6 +22,7 @@ import { claudePlugin, downloadedPrograms } from '../../src/providers/adapters/c
 import { codexPlugin } from '../../src/providers/adapters/codex-plugin.js'
 import {
   appFolders,
+  updateStep,
   carriedFiles,
   pluginSources,
 } from '../../src/providers/adapters/plugin-files.js'
@@ -387,11 +388,17 @@ async function twoApps(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'job-applier-two-apps-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const asked: Record<string, string[]> = { dev: [], rc: [] }
+  /** The apps that want another version of the plugin. */
+  const refusing = new Set<string>()
   const folder = (app: keyof typeof appFolders) =>
     join(home, 'Library/Application Support', appFolders[app], 'Data')
   for (const app of ['dev', 'rc'] as const) {
     const server = createServer((req, res) => {
       asked[app].push(req.url!)
+      if (refusing.has(app)) {
+        res.statusCode = 426
+        return res.end(JSON.stringify({ message: updateStep('0.4.0', appFolders[app]) }))
+      }
       res.end(JSON.stringify({ app, chosen: true, waiting: 1 }))
     })
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
@@ -401,7 +408,7 @@ async function twoApps(t: TestContext) {
     const access = { url: `http://127.0.0.1:${port}/api`, token: app }
     writeFileSync(join(folder(app), 'local/assistant-access.json'), JSON.stringify(access))
   }
-  return { home, asked, folder }
+  return { home, asked, folder, refusing }
 }
 
 void test('a chat’s own choice of app comes before the one for the Mac, and a named folder before both', async (t) => {
@@ -434,7 +441,7 @@ void test('a chat’s own choice of app comes before the one for the Mac, and a 
 })
 
 void test('two chats of either assistant use different apps at the same time', async (t) => {
-  const { home, asked, folder } = await twoApps(t)
+  const { home, asked, folder, refusing } = await twoApps(t)
   const free = { JOB_APPLIER_ROOT: '' }
   const from = async (client: ReturnType<typeof mcpClient>, meta?: object) => {
     const { result } = await client.request('tools/call', { name: 'read_main_thread', _meta: meta })
@@ -484,7 +491,15 @@ void test('two chats of either assistant use different apps at the same time', a
     return client
   }
   const [real, candidate] = [session(thread), session('candidate')]
-  await candidate.tool('use_app', { target: 'rc' })
+  refusing.add('rc')
+  const warned = JSON.parse((await candidate.tool('use_app', { target: 'rc' })).text)
+  assert.match(
+    warned.warning,
+    /^The choice is saved, but Job Applier RC .*in Job Applier RC's setup/,
+  )
+  refusing.clear()
+  const taken = JSON.parse((await candidate.tool('use_app', { target: 'rc' })).text)
+  assert.deepEqual([taken.target, taken.warning], ['rc', undefined])
   const { text } = await candidate.tool('read_main_thread')
   assert.match(text, /"target":"rc","appName":"Job Applier RC"/)
   const step = await candidate.request('tools/call', { name: 'task_step' })

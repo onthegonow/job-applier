@@ -2,6 +2,7 @@ import type { z } from 'zod'
 import type { SingletonServices } from '#pikku/function'
 import { JobId } from '../functions/applications/application-cli.schemas.js'
 import type { QuestionTableRow } from '../functions/forms/forms.schemas.js'
+import { appName } from '../providers/adapters/plugin-files.js'
 import { fixWords } from '../providers/fix-words.js'
 import type { SetupView } from '../functions/providers/provider.schemas.js'
 import { repliesForPerson } from '../interviews/interview-reply.js'
@@ -73,7 +74,7 @@ export type Sources = {
   /** Job Applier's own browser is in use and LinkedIn signed it out. */
   signedOut?: boolean
   /** What a person who finished setup has not done yet. */
-  firstSteps?: { search: boolean; mail: boolean }
+  firstSteps?: Awaited<ReturnType<typeof firstSteps>>
 }
 
 /** What the Working section is computed from. A request whose status is null could not be read. */
@@ -356,8 +357,7 @@ export function listItems(s: Sources): Draft[] {
       item('connectMail', null, 'setup', '', {
         urgency: 'low',
         focus: 'assistant',
-        reason:
-          'No mail is connected. If the person wants replies to their applications tracked, they enter the mail address in Settings in the Job Applier window. It is optional.',
+        reason: `No mail is connected. If the person wants replies to their applications tracked, they enter the mail address in Settings in the ${s.firstSteps.app} window. It is optional.`,
       }),
     )
 
@@ -612,6 +612,20 @@ export async function writtenDrafts(
 /** Connecting mail is optional, so it is offered only for a while after setup. */
 const offerMail = 7 * day
 
+/** What a person who finished setup has not done yet, or null before that. */
+export async function firstSteps(db: Services['kysely'], jobs: number, now = Date.now()) {
+  const finished = await db
+    .selectFrom('jobApplierOnboarding')
+    .select('completedMs')
+    .executeTakeFirst()
+  if (!finished) return null
+  return {
+    app: appName(jobApplierPaths().root),
+    search: !jobs,
+    mail: !settings().mailbox && now - finished.completedMs < offerMail,
+  }
+}
+
 async function sources(services: Services, now: number): Promise<Sources> {
   const { kysely: db, catalogSheets, workflowRunService: runs, logger } = services
   const paths = jobApplierPaths()
@@ -620,10 +634,6 @@ async function sources(services: Services, now: number): Promise<Sources> {
   const { mailbox } = settings()
   const browser = await browserChoice(db)
   const stopped = await stoppedRequests(db)
-  const finished = await db
-    .selectFrom('jobApplierOnboarding')
-    .select('completedMs')
-    .executeTakeFirst()
   const reading = await mainResumeReading({
     kysely: db,
     workflowService: services.workflowService,
@@ -687,10 +697,7 @@ async function sources(services: Services, now: number): Promise<Sources> {
     setup: await readSetup(services),
     inbox: mailbox ? { mailbox, failed: !!inbox?.lastError } : null,
     signedOut: browser.use === 'background' && browser.linkedin === 'signed_out',
-    firstSteps: finished && {
-      search: !tracker.jobs.length,
-      mail: !mailbox && now - finished.completedMs < offerMail,
-    },
+    firstSteps: await firstSteps(db, tracker.jobs.length, now),
   }
 }
 

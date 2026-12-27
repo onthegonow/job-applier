@@ -11,13 +11,13 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { codexTurn } from '../../src/job-applier/codex-client.js'
 import { strToU8, zipSync } from 'fflate'
 import { z } from 'zod'
 import { letterInputs } from '../../src/job-applier/letters.js'
-import { prioritiesGuide } from '../../src/job-applier/onboarding-guide.js'
+import { onboardingGuide, prioritiesGuide } from '../../src/job-applier/onboarding-guide.js'
 import { linkedInSearches } from '../../src/job-applier/job-search.js'
 import { findResumes } from '../../src/job-applier/onboarding.js'
 import type { ActionList } from '../../src/job-applier/action-items.schemas.js'
@@ -35,6 +35,7 @@ import type {
   MainResumeReading,
   ResumeDocument,
 } from '../../src/job-applier/resume-reading.schemas.js'
+import type { ResumeTree } from '../../src/job-applier/resume-tree.schemas.js'
 import { assembleResume, resumeFileStem } from '../../src/job-applier/resumes.js'
 import { postingSnapshot } from '../../src/job-applier/requirements.js'
 import { refreshOpportunities } from '../../src/job-applier/scout.js'
@@ -202,7 +203,7 @@ void test('setup refuses what is wrong, and every answer can be changed', async 
   await db.insertInto('jobApplierOnboarding').values({ id: 1, completedMs: 1 }).execute()
   const tracked = await tool('readOnboarding')
   assert.deepEqual([tracked.next, tracked.complete], ['resume', false])
-  assert.match(tracked.guide!, /findResumes[^]*more than one main/)
+  assert.match(tracked.guide!, /Search only after a yes[^]*findResumes[^]*more than one main/)
   await db.deleteFrom('jobApplierOnboarding').execute()
 
   assert.match((await call('finishOnboarding')).message!, /main résumé first/)
@@ -275,6 +276,14 @@ void test('setup refuses what is wrong, and every answer can be changed', async 
   assert.match((await call('finishOnboarding')).message!, /read and approved first/)
   await db.updateTable('jobApplierResumeReading').set({ approvedMs: 1 }).execute()
 
+  // Once the workers have answered, nobody is sent to look for tasks. The words name this app.
+  const reading = { ...state, resume: { ...state.resume!, reading: 'reading' as const } }
+  const told = (answered: boolean) =>
+    onboardingGuide({ ...reading, app: 'Job Applier RC', answered })
+  assert.match(told(false)!, /List your waiting tasks/)
+  assert.match(told(true)!, /Job Applier RC is checking them[^]*Read this again now/)
+  assert.doesNotMatch(told(true)!, /List your waiting tasks/)
+
   // The ranking is asked for only after the search, and not again once it is saved.
   for (const no of [
     { ...state, priorities: { saved: true, skipped: false } },
@@ -338,6 +347,8 @@ void test('setup refuses what is wrong, and every answer can be changed', async 
 
   state = await tool('finishOnboarding')
   assert.equal(state.complete, true)
+  assert.match(state.guide!, /first search now[^]*in the Job Applier window/)
+  assert.equal((await tool('readOnboarding')).guide, null, 'it is said once')
 })
 
 /** A Word file with one paragraph for each line, and one linked word. */
@@ -364,7 +375,7 @@ void test('two jobs in a résumé are asked for, reviewed and edited as two entr
   const provider = fakeProvider([
     {
       answer: JSON.stringify({
-        ...{ name: 'Sam Example', headline: '', contacts: [], summary: [] },
+        ...{ name: 'Sam Example', headline: '', contacts: [], summary: ['Leads wards.'] },
         sections: [{ heading: 'Experience', text: [], bullets: [], entries }],
       }),
     },
@@ -377,7 +388,9 @@ void test('two jobs in a résumé are asked for, reviewed and edited as two entr
     `${e.title}, ${e.organization}, ${e.dates}`,
     '- ' + e.bullets[0],
   ])
-  writeFileSync(file, ['Sam Example', 'Experience', ...lines].join('\n'))
+  // The heading of the summary is no loss, but a heading without its text is.
+  const top = ['Sam Example', 'SUMMARY', '', 'Leads wards.', 'PROFILE', 'Experience']
+  writeFileSync(file, [...top, ...lines].join('\n'))
   await run('saveMainResume', { path: file })
   const { revision, review } = await until('the review', async () => {
     const now = (await run('getResumeReading', {})) as z.infer<typeof MainResumeReading>
@@ -387,7 +400,7 @@ void test('two jobs in a résumé are asked for, reviewed and edited as two entr
   assert.match(prompt, /Every job is an entry of its own, never a bullet/)
   assert.match(JSON.stringify(z.toJSONSchema(schema)), /Two jobs are always two entries/)
   assert.deepEqual(review!.resume.sections[0].entries, entries)
-  assert.deepEqual([review!.unmatched, review!.leftOut], [[], []])
+  assert.deepEqual([review!.unmatched, review!.leftOut], [[], ['PROFILE']])
   await run('approveMainResume', { revision })
   const { html } = await until('the résumé', () => resume('us', undefined, root).catch(() => null))
   assert.equal(html.match(/<article>/g)?.length, 2)
@@ -398,6 +411,20 @@ void test('two jobs in a résumé are asked for, reviewed and edited as two entr
       .filter(({ kind }) => kind === 'firstSearch' || kind === 'connectMail')
       .map(({ kind, reason }) => [kind, !!reason])
       .sort()
+  // One résumé has a plain name, also while it is there in both paper sizes.
+  const named = async () => ((await run('readOnboarding', {})) as State).resume?.name
+  const mains = async () =>
+    ((await run('listResumes', {})) as z.infer<typeof ResumeTree>).resumes
+      .filter(({ editable }) => editable)
+      .map((each) => [each.name, each.displayName, basename(each.exportFolder)])
+  assert.equal(await named(), 'Main résumé')
+  await run('saveResumePreferences', { paper: 'a4' })
+  assert.deepEqual(await mains(), [['Main résumé', 'Main résumé', 'Main résumé']])
+  assert.equal(await named(), 'Main résumé')
+  await run('saveResumePreferences', { paper: 'both' })
+  assert.deepEqual((await mains()).map(([name]) => name).sort(), ['EU main', 'US main'])
+  assert.equal(await named(), 'US main and EU main')
+
   await run('saveJobSearch', { roles: ['Ward Lead'] })
   assert.deepEqual(await steps(), [])
   assert.equal(((await run('finishOnboarding', {})) as State).complete, true)
@@ -720,6 +747,15 @@ void test('the first résumé suggests a job search, and only the person’s yes
     saved.search?.linkedin.map(({ keywords }) => keywords),
     ['"Registered Nurse" NOT "Nurse Recruiter"', '"School Nurse" NOT "Nurse Recruiter"'],
   )
+
+  // Ideas that came after a search are offered until an answer is saved, also when it is a no.
+  await db.updateTable('jobApplierJobSearch').set({ savedMs: 1 }).execute()
+  assert.match((await read()).guide!, /came after the job search[^]*after a no, exactly as it is/)
+  const { roles, locations, workplaces, keywords, exclude, queries } = saved.search!
+  const same = { roles, locations, workplaces, keywords, exclude, queries }
+  const declined = (await run('saveJobSearch', same)) as State
+  assert.doesNotMatch(declined.guide!, /came after the job search/)
+  assert.deepEqual(declined.search?.roles, roles)
 
   // A failure says why and leaves the saved search alone. Ideas of a replaced résumé are gone.
   await run('saveMainResume', { text: 'Electrician Example\nJourneyman electrician' })

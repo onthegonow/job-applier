@@ -224,7 +224,7 @@ void test('the routes refuse a caller without the token and any preview copy', a
   assert.equal(await call('wrong'), 401)
   // A chat with another plugin version, or one too old to name its version, is told to update.
   for (const [version, words] of [
-    ['0.4.0', /runs version 0\.4\.0 .*Update the plugin.* new chat/],
+    ['0.4.0', /runs version 0\.4\.0 .*Job Applier needs .*Update the plugin.* new chat/],
     ['', /an older Job Applier plugin/],
   ] as const) {
     const old = await send(access.token, version)

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { addError, PikkuError, UnauthorizedError } from '#pikku/error'
 import { pikkuMiddleware } from '#pikku/middleware'
 import {
+  appName,
   pluginHeader,
   pluginVersion,
   threadHeader,
@@ -10,6 +11,7 @@ import {
 import { allowsAssistant } from '../providers/task-access.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { readBinding } from '../job-applier/lead-feed.js'
+import { jobApplierPaths } from '../job-applier/storage.js'
 
 /** Its own status, so the plugin can pass on these words and no other refusal's. */
 export class OldPluginError extends PikkuError {}
@@ -36,7 +38,7 @@ export const assistantOnly = pikkuMiddleware({
       const thread = data?.session ?? data?.thread ?? data?.caller?.thread
       const main = thread ? await readBinding(kysely) : null
       if (main && main.thread === thread) await taskQueue(kysely).refusedOld(main.assistant)
-      throw new OldPluginError(updateStep(sent))
+      throw new OldPluginError(updateStep(sent, appName(jobApplierPaths().root)))
     }
     await next()
   },
@@ -66,7 +68,8 @@ export const currentPlugin = pikkuMiddleware({
     'Tells a plugin of another version to update, on the routes that the lead command also calls without a plugin.',
   func: async (_services, { http }, next) => {
     const sent = http?.request?.header(pluginHeader)
-    if (sent && sent !== pluginVersion) throw new OldPluginError(updateStep(sent))
+    if (sent && sent !== pluginVersion)
+      throw new OldPluginError(updateStep(sent, appName(jobApplierPaths().root)))
     await next()
   },
 })

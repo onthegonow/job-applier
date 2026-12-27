@@ -1,6 +1,9 @@
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { firstSteps } from '../../job-applier/action-items.js'
+import { finishedGuide } from '../../job-applier/onboarding-guide.js'
 import { jobApplierPaths } from '../../job-applier/storage.js'
+import { readTracker } from '../../job-applier/tracker.js'
 import {
   finishOnboarding as finish,
   findResumes as find,
@@ -31,6 +34,7 @@ import { ResumePreferencesInput } from '../../job-applier/resume-reading.schemas
 import { ideasWork, mainResumeKey } from '../../job-applier/search-ideas.js'
 import { nextRun } from '../../lib/start-once.js'
 import { assistantApps } from '../../providers/adapters/apps.js'
+import { appName } from '../../providers/adapters/plugin-files.js'
 
 const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[0]) =>
   readSetup(kysely, jobApplierPaths(), workflowService)
@@ -63,7 +67,7 @@ export const chooseAssistant = pikkuSessionlessFunc({
 export const findResumes = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'List likely résumé files in the person’s Documents, Desktop and Downloads folders, newest first. No file is opened. `note` names folders macOS keeps closed: pass it on, and use the files that are listed. Ask which one is current before saving it.',
+    'List likely résumé files in the person’s Documents, Desktop and Downloads folders, newest first. Ask whether they want this search before you call it: a path or text they give needs none. No file is opened. `note` names folders macOS keeps closed: pass it on, and use the files that are listed. Ask which one is current before saving it.',
   auth: false,
   readonly: true,
   input: OnboardingInput,
@@ -158,12 +162,17 @@ export const saveResumePreferences = pikkuSessionlessFunc({
 export const finishOnboarding = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Mark setup as complete, after the person confirmed the saved résumé and job search.',
+    'Mark setup as complete, after the person confirmed the saved résumé and job search. Its `guide` says what to offer next.',
   auth: false,
   input: OnboardingInput,
   output: Onboarding,
-  func: async ({ kysely, workflowService }) => {
-    await finish(kysely)
-    return read({ kysely, workflowService })
+  func: async ({ kysely, catalogSheets, workflowService }) => {
+    await finish(kysely, workflowService)
+    const { jobs } = await readTracker(kysely, catalogSheets, jobApplierPaths())
+    const steps = await firstSteps(kysely, jobs.length)
+    return {
+      ...(await read({ kysely, workflowService })),
+      guide: finishedGuide(appName(jobApplierPaths().root), steps),
+    }
   },
 })
