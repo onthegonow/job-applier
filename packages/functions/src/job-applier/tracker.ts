@@ -4,7 +4,7 @@ import { previewMode } from '../lib/preview.js'
 import { ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
 import { readJobSearch } from './onboarding.js'
-import { readScoringProfile } from './scout.js'
+import { jobIdFor, readScoringProfile } from './scout.js'
 import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
 import { confirmRun, enqueue, stopRun } from './codex-queue.js'
@@ -574,7 +574,9 @@ async function commitTracker(
     !change.request &&
     !submitting &&
     !isSubmitted(current) &&
-    current.source === 'LinkedIn'
+    // Any site's listing, as long as this job's ID is the one its address gives.
+    URL.canParse(current.url) &&
+    jobIdFor(current.url) === current.id
       ? { jobId: current.id, requestId: randomUUID() }
       : undefined
   // The person's own choice beats any mail sent before it.
