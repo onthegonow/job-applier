@@ -18,7 +18,6 @@ import { saveOutline, runPath, lockedPlan } from '../../job-applier/outline.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 
 import {
-  assertPosting,
   jobApplierPaths,
   lockedApplication,
   readJson,
@@ -77,7 +76,6 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
   output: WorkflowRunOutput,
   func: async ({ catalogSheets, kysely, content, workflowService }, data, { rpc }) => {
     await assertOpen(kysely, data.id)
-    assertPosting(data.id)
     requireText()
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
     const services = { catalogSheets, kysely, content }
