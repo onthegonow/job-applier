@@ -1,7 +1,15 @@
 // Shared by the setup tests; it has none of its own. Lint lets only `*.test.ts` files use
 // processes, files and the environment. A temporary Mac: stand-ins for the assistants' programs
 // that log every start, and the compiled workflows on an empty database.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -54,7 +62,8 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
   if (method === 'thread/queue/list') return emit({ id, result: { data: queued() } })
   if (method === 'thread/queue/add') {
     if (plan.noQueue) return emit({ id, error: { message: 'unknown method' } })
-    fs.writeFileSync(here('queue.json'), JSON.stringify([...queued(), params]))
+    fs.writeFileSync(here('next-queue.json'), JSON.stringify([...queued(), params]))
+    fs.renameSync(here('next-queue.json'), here('queue.json'))
     return emit({ id, result: {} })
   }
   // Installs as the real one does: a copy in its cache, and one entry each in its settings.
@@ -152,11 +161,18 @@ export function mac(t: TestContext, installed: Installed) {
     if (two) writeFileSync(join(root, 'claude'), pluginProgram, { mode: 0o755 })
   }
   const lines = (name: string) =>
-    existsSync(join(root, name)) ? readFileSync(join(root, name), 'utf8').trim().split('\n') : []
+    // The last line may still be on its way.
+    existsSync(join(root, name))
+      ? readFileSync(join(root, name), 'utf8').split('\n').slice(0, -1)
+      : []
   const settings = join(root, 'local/settings.json')
   install(installed)
   mkdirSync(join(root, 'assistant'))
-  const plan = (value: Plan) => writeFileSync(join(root, 'plan.json'), JSON.stringify(value))
+  // The program may be reading it: a rename never shows it half a file.
+  const plan = (value: Plan) => {
+    writeFileSync(join(root, 'next-plan.json'), JSON.stringify(value))
+    renameSync(join(root, 'next-plan.json'), join(root, 'plan.json'))
+  }
   plan({})
   return {
     root,
