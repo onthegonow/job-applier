@@ -20,7 +20,11 @@ import {
   SaveJobSearchInput,
   SaveMainResumeInput,
 } from '../../job-applier/onboarding.schemas.js'
-import type { mainResumeReading } from '../../job-applier/resume-reading.js'
+import {
+  saveResumePreferences as savePreferences,
+  type mainResumeReading,
+} from '../../job-applier/resume-reading.js'
+import { ResumePreferencesInput } from '../../job-applier/resume-reading.schemas.js'
 
 const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[0]) =>
   readSetup(kysely, jobApplierPaths(), workflowService)
@@ -88,6 +92,19 @@ export const saveJobSearch = pikkuSessionlessFunc({
   output: Onboarding,
   func: async ({ kysely, workflowService }, input) => {
     await saveSearch(kysely, input)
+    return read({ kysely, workflowService })
+  },
+})
+
+export const saveResumePreferences = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Save the paper size the person chose for their résumés (letter, a4 or both), and a length only if they stated one. Only the chosen sizes are made. The length guides tailoring and is never enforced. Either can be changed at any time.',
+  auth: false,
+  input: ResumePreferencesInput,
+  output: Onboarding,
+  func: async ({ kysely, workflowService }, input) => {
+    await savePreferences(kysely, input)
     return read({ kysely, workflowService })
   },
 })

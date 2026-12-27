@@ -1,5 +1,5 @@
 import type { z } from 'zod'
-import { flowingPage } from './drafts.js'
+import { flowingPage, paperOf } from './drafts.js'
 import type { ResumeDocument, SavedReading } from './resume-reading.schemas.js'
 import type { FileText } from './resume-text.js'
 
@@ -152,9 +152,8 @@ export function resumeBase(resume: ResumeDocument, region: 'us' | 'eu') {
       ].join(''),
     ),
   ].join('')
-  const size = region === 'eu' ? 'A4' : 'Letter'
   return {
-    template: `<!doctype html><html><head><meta charset="utf-8"><title>Résumé</title><style>@page{size:${size};margin:.6in .7in}${style}</style></head><body>${flowingPage}${body}</main></body></html>`,
+    template: `<!doctype html><html><head><meta charset="utf-8"><title>Résumé</title><style>@page{size:${paperOf(region)};margin:.6in .7in}${style}</style></head><body>${flowingPage}${body}</main></body></html>`,
     fields,
   }
 }

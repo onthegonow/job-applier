@@ -2,16 +2,18 @@ import type { Kysely, Transaction } from 'kysely'
 import type { ContentService } from '@pikku/core/services'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
-import { ConflictError, NotFoundError } from '#pikku/error'
+import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
 import { hasEnded, nextRun } from '../lib/start-once.js'
-import { hasOwnTemplates, replaceMain } from './drafts.js'
+import { hasOwnTemplates, keepSizes, replaceMain } from './drafts.js'
 import { checkReading, resumeBase } from './resume-base.js'
 import {
+  PaperSize,
   resumeApproval,
   SavedReading,
   type MainResumeReading,
   type ResumeDocument,
+  type ResumePreferencesInput,
 } from './resume-reading.schemas.js'
 import { resumeText } from './resume-text.js'
 import { jobApplierPaths } from './storage.js'
@@ -127,15 +129,44 @@ export async function approveReading(services: Runs, revision: number) {
   await services.workflowService!.approveStep(runId, resumeApproval, { approve: true })
 }
 
-/** Makes the approved reading the main résumé, for US and EU paper. It can be repeated. */
+const sizes = { letter: ['us'], a4: ['eu'], both: ['us', 'eu'] } as const
+/** What the person said about paper and length. Null for what they did not say. */
+export async function resumePreferences(db: Db) {
+  const row = await db
+    .selectFrom('jobApplierMainResume')
+    .select(['paper', 'maxPages'])
+    .executeTakeFirst()
+  return {
+    paper: PaperSize.nullable().parse(row?.paper ?? null),
+    maxPages: row?.maxPages ?? null,
+  }
+}
+const chosenSizes = async (db: Db) => sizes[(await resumePreferences(db)).paper ?? 'both']
+
+/** Saves what is given and makes the main résumé in the chosen sizes. It can be repeated. */
+export async function saveResumePreferences(db: Db, input: z.infer<typeof ResumePreferencesInput>) {
+  const { paper, maxPages } = input
+  if (paper === undefined && maxPages === undefined)
+    throw new BadRequestError('Give a paper size or a length.')
+  const { numUpdatedRows } = await db
+    .updateTable('jobApplierMainResume')
+    .set({ ...(paper && { paper }), ...(maxPages !== undefined && { maxPages }) })
+    .where('id', '=', 1)
+    .executeTakeFirst()
+  if (!numUpdatedRows) throw new NotFoundError('Save the main résumé first.')
+  if (paper) await keepSizes(await chosenSizes(db))
+}
+
+/** Makes the approved reading the main résumé, in the chosen paper sizes. It can be repeated. */
 export async function applyReading(db: Db, revision: number) {
   const row = await readingAt(db, revision)
   // Templates added by hand while this waited are never replaced.
   if (!row?.dataJson || hasOwnTemplates(jobApplierPaths())) return false
   if (row.approvedMs) return true
   const { resume } = SavedReading.parse(JSON.parse(row.dataJson))
-  for (const region of ['us', 'eu'] as const)
+  for (const region of await chosenSizes(db))
     await replaceMain(region, resumeBase(resume, region), jobApplierPaths().root)
+  await keepSizes(await chosenSizes(db))
   await db
     .updateTable('jobApplierResumeReading')
     .set({ approvedMs: Date.now() })

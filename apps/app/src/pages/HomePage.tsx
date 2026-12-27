@@ -21,6 +21,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
+import { onlyPaper, useOnboarding } from '@/lib/onboarding'
+import { printedPages } from '@/lib/pages'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 
 const getPair = (jobId?: string) => desktop.post('/editor/getComparison', { jobId })
@@ -49,6 +51,7 @@ function Editor({ id, company }: { id: string; company: string }) {
     queryFn: () => getPair(jobId),
     refetchOnWindowFocus: false,
   })
+  const only = onlyPaper(useOnboarding().data?.resume)
   const requested = useSearch({ from: '/app/resume', select: (s) => s.review })
   const [review, setReview] = useState<ReviewState | undefined>(() =>
     requested && id ? { kind: requested, ids: [] } : undefined,
@@ -61,10 +64,13 @@ function Editor({ id, company }: { id: string; company: string }) {
       ? { left: 'posting', right: requested, mode: 'right' }
       : data && { ...data, mode: initialMode(data) })
   const pair = savedPair && (previewPosting ? withPosting(savedPair) : savedPair)
+  const mainTitle = (r: Region) =>
+    only ? m.setup__resume() : r === 'us' ? m.job__us() : m.job__eu()
   const options = new Map<Pair['left'], string>()
   if (id) options.set('posting', m.job__description())
   for (const r of ['us', 'eu'] as const) {
-    const title = r === 'us' ? m.job__us() : m.job__eu()
+    if (only && r !== only && !data?.branches.includes(r)) continue
+    const title = mainTitle(r)
     if (data?.branches.includes(r)) {
       options.set((r + '-main') as Pair['left'], title)
       options.set(r, m.job__branch({ region: r.toUpperCase(), company }))
@@ -122,6 +128,7 @@ function Editor({ id, company }: { id: string; company: string }) {
         togglePosting={id ? togglePosting : undefined}
         busy={busy}
         mode={pair.mode}
+        single={!id && !!only}
         actions={
           requirementsError ? (
             <span role="alert">{m.run__requirementsError()}</span>
@@ -170,11 +177,9 @@ function Editor({ id, company }: { id: string; company: string }) {
             key === 'eu-enterprise'
               ? [m.job__eu()]
               : key === region && data.branches.includes(region)
-                ? region === 'us'
-                  ? [m.job__us()]
-                  : data.enterprise
-                    ? [m.job__eu(), m.job__enterprise()]
-                    : [m.job__eu()]
+                ? region === 'eu' && data.enterprise
+                  ? [m.job__eu(), m.job__enterprise()]
+                  : [mainTitle(region)]
                 : []
           const picker = (
             <>
@@ -281,6 +286,8 @@ function Draft({
   const [busy, setBusy] = useState(false)
   const [epoch, reset] = useState(0)
   const [overflow, setOverflow] = useState(false)
+  const [pages, setPages] = useState<number | null>(null)
+  const wanted = useOnboarding().data?.resume?.maxPages
   const [conflict, setConflict] = useState(false)
   const source = useQuery({
     queryKey: ['plate-resume', request],
@@ -356,6 +363,7 @@ function Draft({
       el.style.transform = 'scale(' + scale + ')'
       markPrompts(doc)
       callbacks.current.onText(page.innerText, data.version)
+      setPages(printedPages(doc, data.html))
       setOverflow(
         // A résumé made from the person's own file may run to more pages.
         (!page.matches('[data-flow]') &&
@@ -447,6 +455,11 @@ function Draft({
                     : m.job__loading()}
           </span>
           {overflow && <span className="text-sm text-destructive">{m.job__overflow()}</span>}
+          {!!wanted && !!pages && pages > wanted && (
+            <span role="status" className="text-sm text-destructive">
+              {m.resume__overPages({ pages, wanted })}
+            </span>
+          )}
           {conflict && <Button onClick={() => window.location.reload()}>{m.job__theirs()}</Button>}
           {source.error && <Button onClick={() => void source.refetch()}>{m.job__retry()}</Button>}
         </>

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { load } from 'cheerio'
 import type { z } from 'zod'
-import { editorSnapshot, hasEditor } from '../job-applier/drafts.js'
+import { editorSnapshot, hasEditor, soleRegion } from '../job-applier/drafts.js'
 import { jobApplierPaths, loadCatalog } from '../job-applier/storage.js'
 import { countOutcomes } from './evaluate.js'
 import { idsOf, lastDecisions, type Db, type ResumeId } from './learning-store.js'
@@ -15,8 +15,10 @@ type RuleRow = z.infer<typeof Rule>
 export const ruleLimit = 12
 const day = 86_400_000
 
-export const mainResumes = (paths: Paths) =>
-  Resume.options.filter((resume) => hasEditor(resume, paths.root))
+export const mainResumes = (paths: Paths) => {
+  const sole = soleRegion(paths.root)
+  return Resume.options.filter((resume) => (sole ? resume === sole : hasEditor(resume, paths.root)))
+}
 
 /** Everything a learned rule must not contain, from this computer's own records. */
 export async function knownNames(db: Db, resume: ResumeId | null, paths = jobApplierPaths()) {

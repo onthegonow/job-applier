@@ -1,4 +1,11 @@
-import { parentSnapshot, renderDraft, hasEditor, hasMadeEditor } from './drafts.js'
+import {
+  hasEditor,
+  hasMadeEditor,
+  jobRegion,
+  parentSnapshot,
+  renderDraft,
+  soleRegion,
+} from './drafts.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { load } from 'cheerio'
@@ -11,7 +18,6 @@ import {
   realPath,
   applicationFolder,
   archivePath,
-  defaultRegion,
   digest,
   fingerprint,
   jobApplierPaths,
@@ -185,7 +191,12 @@ function sources(id: string, job: JobRecord, region: Region, paths: JobApplierPa
   return letterInputs(id, job, region, paths).draft
 }
 
-function info(id: string, job: JobRecord, paths: JobApplierPaths): LetterInfo {
+function info(
+  id: string,
+  job: JobRecord,
+  paths: JobApplierPaths,
+  sole = soleRegion(paths.root),
+): LetterInfo {
   const folder = applicationFolder(id, paths)
   const draftFile = join(folder, 'cover-letter.json')
   const draft = readJson<Partial<LetterDraft>>(draftFile, {})
@@ -194,16 +205,17 @@ function info(id: string, job: JobRecord, paths: JobApplierPaths): LetterInfo {
     id,
     company: job.company,
     title: job.title,
-    region: draft.region || review.region || defaultRegion(job),
+    region: draft.region || review.region || jobRegion(id, job, paths, sole),
     market: job.review?.market,
     drafted: !!draft.text?.trim(),
   }
 }
 
 export async function listLetters(paths = jobApplierPaths()): Promise<LetterInfo[]> {
+  const sole = soleRegion(paths.root)
   return Object.entries(loadCatalog(paths))
     .filter(([, job]) => job.versions?.length)
-    .map(([id, job]) => info(id, job, paths))
+    .map(([id, job]) => info(id, job, paths, sole))
 }
 
 export async function readArchive(id: string, paths = jobApplierPaths()): Promise<string> {
@@ -387,7 +399,12 @@ export async function letters(
     ) {
       throw new Error('Sources changed. Review and refresh the draft before export.')
     }
-    const data = await render(current, action === 'preview')
+    // The letter goes with the résumé, so it is on the same paper.
+    const sole = soleRegion(paths.root)
+    const printed: LetterDraft = sole
+      ? { ...current, region: sole === 'eu' ? 'EU' : 'US' }
+      : current
+    const data = await render(printed, action === 'preview')
     if (action === 'export') publish(id, current, previous.version, data, paths)
     return data
   })

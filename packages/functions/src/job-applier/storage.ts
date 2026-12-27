@@ -125,6 +125,12 @@ export function openLockFile(path: string): number {
   return openSync(path, 'a')
 }
 
+/** Moves one of the app's own files, such as into a history folder. */
+export function movePrivate(path: string, to: string): void {
+  mkdirSync(dirname(to), { recursive: true, mode: 0o700 })
+  renameSync(path, to)
+}
+
 export function archiveLetterPdf(folder: string, file: string, version: string): void {
   const history = join(folder, 'letter-history')
   mkdirSync(history, { recursive: true, mode: 0o700 })

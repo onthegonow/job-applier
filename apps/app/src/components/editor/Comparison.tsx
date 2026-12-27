@@ -29,6 +29,7 @@ export function Comparison({
   onMode,
   onSwap,
   coverage,
+  single = false,
   children,
 }: {
   actions?: ReactNode
@@ -39,6 +40,8 @@ export function Comparison({
   onMode: (mode: ComparisonMode) => void
   onSwap: () => void
   coverage?: ReactNode
+  /** There is nothing to compare with, so the layout controls are left out. */
+  single?: boolean
   children: ReactNode
 }) {
   const { job } = useJob()
@@ -97,7 +100,7 @@ export function Comparison({
             })}
           </div>
           {job && <SheetReview paneKey={paneKey} />}
-          <div className="flex items-center gap-1">
+          <div className={single ? 'hidden' : 'flex items-center gap-1'}>
             <Button
               size="icon-sm"
               variant="outline"

@@ -22,6 +22,20 @@ function readingGuide(resume: State['resume']): string {
   }
 }
 
+/** Paper and length. A résumé set up by hand has its own, so nothing is said about them. */
+function preferences(resume: State['resume']): string {
+  if (!resume || resume.reading === 'none') return ''
+  const { paper, maxPages } = resume
+  return [
+    paper
+      ? `Résumé paper: ${paper === 'both' ? 'Letter and A4' : paper === 'a4' ? 'A4' : 'Letter'}.`
+      : 'In the same message, suggest a paper size for their résumés from these locations: Letter for the US and Canada, A4 for anywhere else, both when they are mixed or unclear. Ask them to confirm it or choose, and save their answer with saveResumePreferences.',
+    maxPages
+      ? `Résumé length: at most ${maxPages} ${maxPages === 1 ? 'page' : 'pages'}.`
+      : 'Do not ask about the résumé’s length. If they state one, such as “keep it to one page”, save it with saveResumePreferences.',
+  ].join(' ')
+}
+
 const list = (items: string[]) => items.join(', ')
 
 /**
@@ -61,9 +75,12 @@ function setupGuide({ next, assistant, resume, search }: State): string | null {
     case 'finish':
       return [
         `Sum up what is saved and ask whether it is right. Main résumé: ${resume?.name}. Role types: ${list(search?.roles ?? [])}. Locations: ${list(search?.locations ?? []) || 'anywhere'}. Workplace: ${list(search?.workplaces ?? []) || 'any'}.${search?.queries.length ? ` Their own searches: ${search.queries.length}.` : ''}`,
-        'Change what they correct with saveMainResume or saveJobSearch. After their yes, call finishOnboarding.',
-        'Then say what happens next: with their go-ahead you look through these LinkedIn searches and save the postings that fit to the tracker, where they star the ones they want. Nothing is applied for or sent without their yes. Both answers can be changed any time, here or in Settings. Offer to start the first search now.',
-      ].join('\n')
+        preferences(resume),
+        'Change what they correct with saveMainResume, saveJobSearch or saveResumePreferences. After their yes, call finishOnboarding.',
+        'Then say what happens next: with their go-ahead you look through these LinkedIn searches and save the postings that fit to the tracker, where they star the ones they want. Nothing is applied for or sent without their yes. All of this can be changed any time, here or in Settings. Offer to start the first search now.',
+      ]
+        .filter(Boolean)
+        .join('\n')
     case 'done':
       return null
   }

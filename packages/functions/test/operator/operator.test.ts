@@ -21,6 +21,7 @@ const tools: Record<string, string | null> = {
   getResumeReading: '/onboarding/resume/reading',
   approveMainResume: '/onboarding/resume/approve',
   readResumeAgain: '/onboarding/resume/again',
+  saveResumePreferences: '/onboarding/resume/preferences',
   saveJobSearch: '/onboarding/search/save',
   finishOnboarding: '/onboarding/finish',
   readActionItems: '/editor/actions',
