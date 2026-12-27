@@ -199,7 +199,7 @@ void test('rank is job-specific, survives reopening, preserves shared evidence a
       '<article><h2>Qualifications</h2><ul><li>Own delivery.</li><li>Must manage two PMs.</li></ul></article>',
     )
   const offline = await editorRequirements(gateway, '42', paths)
-  assert.equal(offline.requirements[0].text, 'Must manage two PMs.')
+  assert.equal(offline.requirements[0].text, 'Own delivery.')
   const order = offline.requirements.map((r) => r.id)
   const first = {
     jobId: '42',
@@ -208,7 +208,7 @@ void test('rank is job-specific, survives reopening, preserves shared evidence a
     order: order.slice().reverse(),
   }
   const updated = await rankRequirements(gateway, first, paths)
-  assert.equal(updated.requirements[0].text, 'Own delivery.')
+  assert.equal(updated.requirements[0].text, 'Must manage two PMs.')
   await rankRequirements(gateway, first, paths)
   await assert.rejects(
     rankRequirements(gateway, { ...first, previous: order, order }, paths),
@@ -246,24 +246,33 @@ void test('rank is job-specific, survives reopening, preserves shared evidence a
   await assert.rejects(rankRequirements(gateway, { ...first, sourceHash: 'bad' }, paths), /changed/)
 })
 
-void test('offline extraction ranks strategy, distinctive skills and then generic gates', async (t) => {
+const nurse = {
+  roles: ['Registered Nurse', 'Nurse Educator'],
+  locations: [],
+  workplaces: [],
+  keywords: ['Intensive care'],
+  exclude: [],
+  queries: [],
+}
+
+void test('offline extraction puts what names the job or a saved keyword first', async (t) => {
   const { root, paths } = syntheticJobs()
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const { gateway } = syntheticSheets()
   const { editorRequirements } = await import('../../src/job-applier/requirements.js')
+  const jobs = loadCatalog(paths)
+  jobs['42'].title = 'Senior Registered Nurse'
+  writeJson(join(paths.opportunities, 'jobs.json'), jobs)
   writePrivate(
     join(paths.opportunities, 'archive', '42', 'job.html'),
-    '<article><h2>Qualifications</h2><ul><li>Must have five years of experience.</li><li>Build clinical workflows.</li><li>Set the product strategy.</li></ul></article>',
+    '<article><h2>Qualifications</h2><ul><li>Must have five years of experience.</li><li>Active nurse licence.</li><li>Worked in intensive care.</li></ul></article>',
   )
-  const view = await editorRequirements(gateway, '42', paths)
-  assert.deepEqual(
-    view.requirements.map((r) => r.text),
-    [
-      'Set the product strategy.',
-      'Build clinical workflows.',
-      'Must have five years of experience.',
-    ],
-  )
+  const order = async (search?: typeof nurse) =>
+    (await editorRequirements(gateway, '42', paths, search)).requirements.map((r) =>
+      r.text.split(' ').at(-1),
+    )
+  assert.deepEqual(await order(nurse), ['licence.', 'care.', 'experience.'])
+  assert.deepEqual(await order(), ['licence.', 'experience.', 'care.'])
 })
 
 void test('the first manual ordering supplies one private example to both extraction paths', async (t) => {
@@ -334,65 +343,47 @@ void test('the first manual ordering supplies one private example to both extrac
   assert.deepEqual(sent, expected)
 })
 
-void test('ranking examples match title variants and stay isolated by product role and level', async (t) => {
-  assert.equal(rankingRole('Product Director, AI'), rankingRole('Director of Product Management'))
-  const levels = [
-    'Product Intern',
-    'Product Design Intern',
-    'Director of Product Marketing',
-    'Associate PM',
-    'Product Manager',
-    'Senior Product Manager',
-    'Staff AI Product Manager',
-    'Principal PM',
-    'Lead PM',
-    'Director of Product',
-    'Senior Product Director',
-    'Head of Product',
-    'VP of Product',
-    'Software Engineer',
+void test('ranking examples follow the person’s role types and stay apart by level', async (t) => {
+  const role = (title: string) => rankingRole(title, nurse.roles)
+  assert.equal(role('Sr. Registered Nurse, ICU'), role('Registered Nurse (Senior) – Nights'))
+  const titles = [
+    'Registered Nurse',
+    'Senior Registered Nurse',
+    'Registered Nurse Manager',
+    'Registered Nurse Intern',
+    'Nurse Educator',
+    'Electrician',
     'Sales Manager',
   ]
-  assert.equal(new Set(levels.map(rankingRole)).size, levels.length)
+  assert.equal(new Set(titles.map(role)).size, titles.length)
+  assert.equal(role('Manager, Sales'), role('Sales Manager'))
+  assert.notEqual(role('Regional Sales Manager'), role('Sales Manager'))
+
   const { root, paths } = syntheticJobs()
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const { gateway } = syntheticSheets()
   const { editorRequirements, rankRequirements, extractionContext } =
     await import('../../src/job-applier/requirements.js')
   const jobs = loadCatalog(paths)
-  jobs['42'].title = 'Director of Product'
-  jobs['43'].title = 'Product Director, AI'
-  jobs['44'].title = 'Product Intern'
-  jobs['45'] = {
-    ...jobs['44'],
-    title: 'Product Management Internship',
-    versions: [{ path: 'archive/45/job.html', saved: '2026-10-25' }],
-  }
+  jobs['42'].title = 'Registered Nurse'
+  jobs['43'].title = 'Registered Nurse, Nights'
+  jobs['44'].title = 'Registered Nurse Manager'
   writeJson(join(paths.opportunities, 'jobs.json'), jobs)
-  for (const id of Object.keys(jobs))
-    writePrivate(
-      join(paths.opportunities, 'archive', id, 'job.html'),
-      '<article><h2>Qualifications</h2><ul><li>Own the roadmap.</li><li>Write clearly.</li></ul></article>',
-    )
-  async function pin(jobId: string) {
-    const view = await editorRequirements(gateway, jobId, paths)
-    const previous = view.requirements.map((r) => r.id)
-    await rankRequirements(
-      gateway,
-      { jobId, sourceHash: view.sourceHash, previous, order: previous.slice().reverse() },
-      paths,
-    )
-  }
+  writePrivate(
+    join(paths.opportunities, 'archive', '42', 'job.html'),
+    '<article><h2>Qualifications</h2><ul><li>Chart care.</li><li>Write clearly.</li></ul></article>',
+  )
+  const view = await editorRequirements(gateway, '42', paths, nurse)
+  const previous = view.requirements.map((r) => r.id)
+  const order = previous.slice().reverse()
+  const { sourceHash } = view
+  await rankRequirements(gateway, { jobId: '42', sourceHash, previous, order }, paths, nurse)
   const example = async (id: string) =>
-    (await extractionContext(gateway, id, paths)).rankingExample?.title
-  await pin('42')
-  assert.equal(await example('43'), 'Director of Product')
+    (await extractionContext(gateway, id, paths, nurse)).rankingExample?.title
+  assert.equal(await example('43'), 'Registered Nurse')
   assert.equal(await example('44'), undefined)
   assert.doesNotMatch(
-    JSON.stringify(await extractionContext(gateway, '44', paths)),
+    JSON.stringify(await extractionContext(gateway, '44', paths, nurse)),
     /rankingExample|single demonstration/,
   )
-  await pin('44')
-  assert.equal(await example('45'), 'Product Intern')
-  assert.equal(await example('43'), 'Director of Product')
 })

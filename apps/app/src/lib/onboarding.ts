@@ -22,7 +22,11 @@ export const useOnboarding = () =>
     queryKey: onboardingKey,
     queryFn: read,
     refetchInterval: ({ state }) =>
-      state.data?.complete === false || state.data?.resume?.reading === 'reading' ? 5000 : false,
+      state.data?.complete === false ||
+      state.data?.resume?.reading === 'reading' ||
+      state.data?.suggested.state === 'reading'
+        ? 5000
+        : false,
   })
 
 function useSave<Input>(mutationFn: (input: Input) => Promise<Onboarding>) {
@@ -68,4 +72,6 @@ type Preferences = Parameters<typeof desktop.post<'/onboarding/resume/preference
 export const useSavePreferences = () =>
   useSave((input: Preferences) => desktop.post('/onboarding/resume/preferences', input))
 export const useSaveSearch = () => useSave<Search>(saveSearch)
+export const useSuggestSearch = () =>
+  useSave<void>(() => desktop.post('/onboarding/search/suggest', {}))
 export const useFinish = () => useSave<void>(() => desktop.post('/onboarding/finish', {}))

@@ -6,19 +6,19 @@ const { analyze } = coverage
 const heading = (text) => ({ text, list: false })
 const bullet = (text) => ({ text, list: true })
 const match = (req, text) => analyze([bullet(req)], text)[0]
-const managed = 'Have directly managed at least 2 Product Managers.'
-const squads = 'Have owned product delivery across multiple squads or product areas.'
+const managed = 'Have directly managed at least 2 electricians.'
+const rewiring = 'Experience rewiring hospitals.'
 const evidence =
-  'I directly managed and coached two product managers while leading three products across two engineering teams.'
+  'I directly managed and coached two electricians while rewiring three hospitals on schedule.'
 
 void test('qualification lists are distinct from duties, perks and preferred criteria', () => {
   const result = extract([
     heading('Responsibilities'),
-    bullet('Ship software.'),
+    bullet('Wire homes.'),
     heading('What we’re looking for'),
     heading('You may be a strong fit if you:'),
     bullet(managed),
-    bullet(squads),
+    bullet(rewiring),
     bullet(managed),
     heading('We’ll be especially excited if you'),
     bullet('Experience leading a startup.'),
@@ -29,7 +29,7 @@ void test('qualification lists are distinct from duties, perks and preferred cri
     result.map((r) => [r.number, r.group, r.text]),
     [
       [1, 'core', managed],
-      [2, 'core', squads],
+      [2, 'core', rewiring],
       [3, 'preferred', 'Experience leading a startup.'],
     ],
   )
@@ -65,7 +65,7 @@ void test('line break headings and nested emphasis preserve the original source 
 })
 void test('one sentence can support two requirements, and offsets survive Unicode', () => {
   const letter = 'Dear team,\n\n🌱 Background. ' + evidence + ' I grew revenue.'
-  for (const r of analyze([bullet(managed), bullet(squads)], letter)) {
+  for (const r of analyze([bullet(managed), bullet(rewiring)], letter)) {
     assert.equal(r.status, 'covered')
     assert.equal(r.refs.length, 1)
     const ref = r.refs[0]
@@ -75,36 +75,29 @@ void test('one sentence can support two requirements, and offsets survive Unicod
 })
 void test('no full credit for a smaller team, an aspiration, a denial or copied requirements', () => {
   for (const text of [
-    'I directly managed one product manager.',
-    'I managed five product managers.',
-    'I would love to have directly managed two product managers.',
-    'I never directly managed two product managers.',
-    'I have not directly managed two product managers.',
+    'I directly managed one electrician.',
+    'I managed five electricians.',
+    'I would love to have directly managed two electricians.',
+    'I never directly managed two electricians.',
+    'I have not directly managed two electricians.',
     managed,
     '',
   ]) {
     assert.notEqual(match(managed, text).status, 'covered', text)
   }
-  assert.equal(match(managed, 'I directly managed 3 PMs.').status, 'covered')
-})
-void test('AI product work is distinct from using AI for product work', () => {
-  const req = 'Are genuinely AI-forward and actively use AI in your work.'
-  const sentence = 'I wrote requirements and worked on AI agents with engineers.'
-  assert.equal(match(req, sentence).status, 'partial')
-  assert.equal(match(req, sentence + ' I used AI to prototype a new workflow.').status, 'covered')
+  assert.equal(match(managed, 'I directly managed 3 electricians.').status, 'covered')
 })
 void test('experience and credentials cannot be inferred from unrelated numbers', () => {
-  const req = '8+ years of product management experience'
-  assert.equal(match(req, 'I have 9 years of product management experience.').status, 'covered')
-  assert.notEqual(
-    match(req, 'I have 9 years in sales and led product for two years.').status,
-    'covered',
-  )
-  assert.notEqual(match(req, 'I launched 12 products in eight months.').status, 'covered')
-  assert.equal(
-    match('Bachelor’s degree in engineering', 'I led two engineering teams.').status,
-    'missing',
-  )
+  const req = '8+ years of acute nursing experience'
+  assert.equal(match(req, 'I have 9 years of acute nursing experience.').status, 'covered')
+  for (const text of [
+    'I have 9 years in sales and led nursing for two years.',
+    'I have 9 years of nursing experience.',
+    'I treated 12 patients in eight months.',
+  ])
+    assert.notEqual(match(req, text).status, 'covered', text)
+  assert.equal(match('Active nursing license', 'I treated patients.').status, 'missing')
+  assert.equal(match('Active nursing license', 'I am a licensed nurse.').status, 'partial')
 })
 void test('alternative headings and optional bullet', () => {
   const result = extract([
@@ -125,4 +118,5 @@ void test('alternative headings and optional bullet', () => {
     ).status,
     'covered',
   )
+  assert.equal(match('Fluent in Spanish', 'I speak fluent French.').status, 'missing')
 })

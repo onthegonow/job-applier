@@ -10,6 +10,7 @@ import { resume } from '../../src/job-applier/drafts.js'
 import { jobApplierPaths, writeJson, writePrivate } from '../../src/job-applier/storage.js'
 import { recordEdit, recordSuggestions } from '../../src/learning/learning-store.js'
 import type { DecisionDetails } from '../../src/learning/learning.schemas.js'
+import { saveJobSearch } from '../../src/job-applier/onboarding.js'
 import { database } from '../providers/assistant-server.test.js'
 
 export const template =
@@ -25,13 +26,13 @@ export const fields = {
   t6: 'Wrote the handbook.',
 }
 export const titles: Record<string, string> = {
-  1: 'Product Manager',
-  2: 'Senior Product Manager',
-  3: 'Product Manager',
-  4: 'Head of Product',
-  5: 'Product Manager',
-  6: 'Product Manager',
-  7: 'Senior Product Manager',
+  1: 'Registered Nurse',
+  2: 'School Nurse',
+  3: 'Registered Nurse',
+  4: 'Nurse Educator',
+  5: 'Registered Nurse',
+  6: 'Registered Nurse',
+  7: 'School Nurse',
 }
 export type Change = z.infer<typeof Proposal>['changes'][number]
 type Details = z.infer<typeof DecisionDetails> & { field: string; reopen?: boolean }
@@ -50,6 +51,7 @@ export async function setup(t: TestContext) {
   const before = process.env.JOB_APPLIER_ROOT
   process.env.JOB_APPLIER_ROOT = paths.root
   const db = await database()
+  await saveJobSearch(db, { roles: ['Registered Nurse', 'School Nurse', 'Nurse Educator'] })
   t.after(async () => {
     await db.destroy()
     if (before === undefined) delete process.env.JOB_APPLIER_ROOT

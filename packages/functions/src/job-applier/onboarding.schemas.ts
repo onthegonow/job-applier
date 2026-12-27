@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { ReadingState, ResumePreferences } from './resume-reading.schemas.js'
+import { SearchSuggestion, Workplace } from './search-ideas.schemas.js'
 
-export const Workplace = z.enum(['onsite', 'hybrid', 'remote'])
 const term = z.string().max(100)
 
 /** What the person looks for. */
@@ -10,6 +10,10 @@ export const JobSearch = z.object({
   locations: z.array(term),
   /** Empty means all of them. */
   workplaces: z.array(Workplace),
+  /** Skills, industries or other words that count for a posting. They narrow no search. */
+  keywords: z.array(term),
+  /** Titles to leave out. */
+  exclude: z.array(term),
   queries: z.array(z.string()),
 })
 export type JobSearch = z.infer<typeof JobSearch>
@@ -20,15 +24,27 @@ export const SaveJobSearchInput = z
       .array(term)
       .min(1)
       .max(10)
-      .describe('Role types as the person says them, such as "Chief of Staff".'),
+      .describe('Role types to search for, of any profession, such as "Registered Nurse".'),
     locations: z
       .array(term)
       .max(10)
       .optional()
       .describe(
-        'Places to search, such as "Pennsylvania". Leave out only when `workplaces` is just remote.',
+        'Places to search, such as "Pennsylvania". Leave out only when the person said that anywhere is fine.',
       ),
     workplaces: z.array(Workplace).max(3).optional().describe('Leave out when any is fine.'),
+    keywords: z
+      .array(term)
+      .max(20)
+      .optional()
+      .describe(
+        'Skills, industries or other words the person wants in a job. They count for a posting and never narrow the searches.',
+      ),
+    exclude: z
+      .array(term)
+      .max(20)
+      .optional()
+      .describe('Titles to leave out, such as "Nurse Manager". Whole words are compared.'),
     queries: z
       .array(z.string().max(500))
       .max(20)
@@ -66,6 +82,8 @@ export const Onboarding = z.object({
   assistant: z.string().nullable(),
   resume: MainResume.extend({ reading: ReadingState, ...ResumePreferences.shape }).nullable(),
   search: JobSearchView.nullable(),
+  /** What the main résumé suggests to search for. Only the person makes it the job search. */
+  suggested: SearchSuggestion,
 })
 
 export const ResumeCandidates = z.object({

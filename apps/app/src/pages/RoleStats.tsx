@@ -13,7 +13,8 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { Card, CardContent, CardHeader, CardTitle } from '@project/blocks/ui/card'
 import { cn } from '@project/blocks/lib/utils'
 import { asI18n, m } from '@/i18n/messages'
-import { classify, roles, summarize, type Role } from '@/lib/role-stats'
+import { useOnboarding } from '@/lib/onboarding'
+import { classify, otherRole, summarize } from '@/lib/role-stats'
 import type { Job } from '@/lib/tracker'
 
 type Summary = ReturnType<typeof summarize>
@@ -32,6 +33,7 @@ const date = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', tim
 const compact = (n: number) => number.format(n)
 const marketName = (market: string) =>
   market === 'sf-bay-area' ? m.stats__bayArea() : market ? asI18n(market) : m.stats__unknown()
+const roleName = (role: string) => (role === otherRole ? m.stats__other() : asI18n(role))
 const tones = {
   remote: 'bg-chart-5',
   hybrid: 'bg-score-good',
@@ -100,7 +102,7 @@ function PayBands({ bands }: Pick<Summary, 'bands'>) {
                     >
                       <div>
                         <div className="text-sm font-medium">
-                          {m[`stats__${b.role}`]()} {asI18n(b.level)}
+                          {roleName(b.role)} {asI18n(b.level)}
                         </div>
                         <p className="text-xs text-muted-foreground">
                           {m.stats__marketPay({
@@ -243,8 +245,11 @@ function Locations({ markets, total }: Pick<Summary, 'markets' | 'total'>) {
 }
 
 export function RoleStats({ jobs }: { jobs: Job[] }) {
-  const listings = useMemo(() => jobs.map(classify), [jobs])
-  const [role, chooseRole] = useState<Role | 'all'>('all')
+  const roles = useOnboarding().data?.search?.roles
+  const listings = useMemo(() => jobs.map((job) => classify(job, roles ?? [])), [jobs, roles])
+  const [chosen, chooseRole] = useState('all')
+  // A role type can be renamed or dropped while it is chosen.
+  const role = listings.some((j) => j.role === chosen) ? chosen : 'all'
   const [market, chooseMarket] = useState('all')
   const choices = [...new Set(listings.map((j) => j.market))].sort()
   const scope = listings.filter((j) => market === 'all' || j.market === market)
@@ -255,7 +260,7 @@ export function RoleStats({ jobs }: { jobs: Job[] }) {
     <div className="space-y-4 pt-2 tabular-nums">
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label={m.stats__role()} className="me-auto flex flex-wrap gap-1.5">
-          {(['all', ...roles] as const).map((key) => {
+          {['all', ...(roles ?? []), otherRole].map((key) => {
             if (key !== 'all' && !listings.some((j) => j.role === key)) return null
             const count = key === 'all' ? scope.length : scope.filter((j) => j.role === key).length
             return (
@@ -266,7 +271,7 @@ export function RoleStats({ jobs }: { jobs: Job[] }) {
                 aria-pressed={role === key}
                 onClick={() => chooseRole(key)}
               >
-                {key === 'all' ? m.stats__allRoles() : m[`stats__${key}`]()}
+                {key === 'all' ? m.stats__allRoles() : roleName(key)}
                 <span className="opacity-80">{count}</span>
               </Button>
             )

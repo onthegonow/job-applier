@@ -4,6 +4,7 @@ import type { OutlineKey } from './outline.schemas.js'
 import { planLetter, planResume } from './outline.js'
 import { savedNotes } from './document-evidence.js'
 import { listApprovedFormEvidence } from './forms.js'
+import { readJobSearch } from './onboarding.js'
 import { editorRequirements } from './requirements.js'
 import { resumePreferences } from './resume-reading.js'
 import { permitsLetter } from './tracker.js'
@@ -18,7 +19,9 @@ async function companyInfo({ kysely }: Services, { id }: Key) {
 }
 async function evidence(services: Services, input: Key) {
   const [{ requirements, sourceHash }, company, answers] = await Promise.all([
-    editorRequirements(services.catalogSheets, input.id),
+    readJobSearch(services.kysely).then((search) =>
+      editorRequirements(services.catalogSheets, input.id, undefined, search),
+    ),
     companyInfo(services, input),
     listApprovedFormEvidence(services.catalogSheets),
   ])

@@ -16,7 +16,7 @@ export const prepareMainResume = pikkuWorkflowFunc({
     const opened = await workflow.do(
       'Open the résumé',
       'openMainResume',
-      { revision: data.revision },
+      {},
       { retries: 2, retryDelay: '2s' },
     )
     if (!opened.readable) return { outcome: 'no_text' as const }

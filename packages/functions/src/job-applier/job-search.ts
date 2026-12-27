@@ -10,11 +10,14 @@ export function linkedInSearches({
   roles,
   locations,
   workplaces,
+  exclude,
   queries,
 }: JobSearch): JobSearchView['linkedin'] {
   const places = locations.length ? locations : [null]
-  // Quoted, LinkedIn looks for the words of a role together.
-  const words = queries.length ? queries : roles.map((role) => `"${role.replaceAll('"', '')}"`)
+  // Quoted, LinkedIn looks for the words of a title together.
+  const quoted = (title: string) => `"${title.replaceAll('"', '')}"`
+  const without = exclude.map((title) => ' NOT ' + quoted(title)).join('')
+  const words = queries.length ? queries : roles.map((role) => quoted(role) + without)
   return words.flatMap((keywords) => {
     if (keywords.startsWith('https://www.linkedin.com/jobs/'))
       return [{ keywords, location: null, url: keywords }]
@@ -29,20 +32,30 @@ export function linkedInSearches({
 }
 
 const small = new Set(['of', 'the', 'and', 'for', 'de', 'du', 'des'])
-const wordsOf = (text: string) =>
+export const titleWords = (text: string) =>
   text
     .toLowerCase()
     .split(/[^\p{L}\p{N}+#]+/u)
     .filter((word) => word && !small.has(word))
 
-/** Whether a title has every word of a role type. "Product" also finds "Productmanager". */
-export function matchesRole(title: string, roles: string[]) {
-  const found = wordsOf(title)
-  return roles.some((role) => {
-    const wanted = wordsOf(role)
-    return wanted.length > 0 && wanted.every((word) => found.some((each) => each.startsWith(word)))
-  })
+const everyWord = (
+  text: string,
+  term: string,
+  same: (found: string, wanted: string) => boolean,
+) => {
+  const found = titleWords(text)
+  const wanted = titleWords(term)
+  return wanted.length > 0 && wanted.every((word) => found.some((each) => same(each, word)))
 }
+
+/** Whether a text has every word of one of these terms, exactly: "Intern" is not in "Internal". */
+export const hasTerm = (text: string, terms: string[]) =>
+  terms.some((term) => everyWord(text, term, (found, wanted) => found === wanted))
+
+/** Whether a title has every word of a role type. "Electric" also finds "Electrician". */
+export const matchesRole = (title: string, roles: string[], exclude: string[] = []) =>
+  roles.some((role) => everyWord(title, role, (found, wanted) => found.startsWith(wanted))) &&
+  !hasTerm(title, exclude)
 
 const states =
   'Alabama AL,Alaska AK,Arizona AZ,Arkansas AR,California CA,Colorado CO,Connecticut CT,Delaware DE,Florida FL,Georgia GA,Hawaii HI,Idaho ID,Illinois IL,Indiana IN,Iowa IA,Kansas KS,Kentucky KY,Louisiana LA,Maine ME,Maryland MD,Massachusetts MA,Michigan MI,Minnesota MN,Mississippi MS,Missouri MO,Montana MT,Nebraska NE,Nevada NV,New Hampshire NH,New Jersey NJ,New Mexico NM,New York NY,North Carolina NC,North Dakota ND,Ohio OH,Oklahoma OK,Oregon OR,Pennsylvania PA,Rhode Island RI,South Carolina SC,South Dakota SD,Tennessee TN,Texas TX,Utah UT,Vermont VT,Virginia VA,Washington WA,West Virginia WV,Wisconsin WI,Wyoming WY'
@@ -71,7 +84,8 @@ export function searchProfile({ locations, workplaces }: JobSearch): ScoringProf
     markets: {
       ...Object.fromEntries(locations.map((place) => [place, 1])),
       [anywhere]: !workplaces.length || workplaces.includes('remote') ? 1 : 0,
-      [elsewhere]: 0,
+      // Without a place, anywhere is fine, unless the person wants only remote work.
+      [elsewhere]: !locations.length && workplaces.join() !== 'remote' ? 1 : 0,
     },
   }
 }
