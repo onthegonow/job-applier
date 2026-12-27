@@ -47,6 +47,7 @@ security-framework = "3"
 
 [profile.release]
 panic = "abort"
-codegen-units = 1
-lto = true
+# Whole-program optimization took two minutes on every build, for a shell that only opens a window.
+codegen-units = 16
+lto = false
 strip = true
