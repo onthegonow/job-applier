@@ -15,6 +15,9 @@ type Access = { url: string; token: string }
 
 export const accessFile = () => join(jobApplierPaths().local, 'assistant-access.json')
 
+/** What the running app last shared, or null when it never ran here. */
+export const sharedAccess = () => readJson<Access | null>(accessFile(), null)
+
 /**
  * Where an assistant's tools find this server, and the token they must present. The file is
  * readable by this user only. The token stays the same when the address changes.
@@ -24,7 +27,7 @@ export const accessFile = () => join(jobApplierPaths().local, 'assistant-access.
  */
 export function assistantAccess(): Access {
   const url = localIntakeUrl('/api')
-  const current = readJson<Access | null>(accessFile(), null)
+  const current = sharedAccess()
   if (current?.url === url) return current
   const access = { url, token: current?.token ?? randomBytes(32).toString('base64url') }
   saveLocal(accessFile(), access)
@@ -45,7 +48,7 @@ export function saveLocal(file: string, value: unknown): void {
 }
 
 export function allowsAssistant(authorization: string | null | undefined): boolean {
-  const current = previewCopy() ? null : readJson<Access | null>(accessFile(), null)
+  const current = previewCopy() ? null : sharedAccess()
   if (!current || !authorization) return false
   // Digests have one length, which the comparison needs.
   return timingSafeEqual(

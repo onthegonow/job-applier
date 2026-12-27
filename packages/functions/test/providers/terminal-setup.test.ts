@@ -8,7 +8,7 @@ const thread = '00000000-0000-4000-8000-0000000000bb'
 async function terminal(t: Parameters<typeof mac>[0], installed: Parameters<typeof mac>[1]) {
   const computer = mac(t, installed)
   const running = await app(t, { plugin: false })
-  const bound: string[][] = []
+  const bound: object[] = []
   const run = async (
     input: Parameters<typeof setUpFromTerminal>[0] = {},
     environment: Record<string, string> = {},
@@ -16,9 +16,9 @@ async function terminal(t: Parameters<typeof mac>[0], installed: Parameters<type
     const result = await setUpFromTerminal(input, {
       post: running.setup,
       environment,
-      bind: async (id: string, automation: string) => {
-        bound.push([id, automation])
-        computer.bind(automation, id)
+      bind: async ({ assistant, ...choice }) => {
+        bound.push(choice)
+        await running.bind(assistant as 'codex' | 'claude', choice)
       },
     })
     await running.settled()
@@ -44,7 +44,7 @@ void test('an agent can set up ChatGPT from the first question to the last', asy
   assert.deepEqual(bound, [])
   const done = await run({ answer: 'Yes', automation: 'hb-1' }, environment)
   assert.deepEqual([done.next, done.chosen], ['done', 'ChatGPT'])
-  assert.deepEqual(bound, [[thread, 'hb-1']])
+  assert.deepEqual(bound, [{ thread, automation: 'hb-1' }])
   // The plugin is offered all along, and installed only on this answer.
   assert.match(done.assistants[0].state, /answer “Connect tools”/)
   assert.deepEqual(installs(), [])
@@ -59,7 +59,7 @@ void test('Claude is bound without a heartbeat, before its test task', async (t)
   await queue.seen('plugin')
   assert.match((await run()).question, /main job application manager/)
   const after = await run({ answer: 'yes' }, { CLAUDE_CODE_SESSION_ID: thread })
-  assert.deepEqual(bound, [[thread, 'desktop-plugin']])
+  assert.deepEqual(bound, [{ thread, automation: undefined }])
   assert.match(after.question, /Send it any message/)
   assert.deepEqual(started(), [])
 })

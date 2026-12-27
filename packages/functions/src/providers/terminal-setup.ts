@@ -7,7 +7,7 @@ import type {
   TerminalSetup,
   TerminalSetupInput,
 } from '../functions/providers/provider.schemas.js'
-import { isThread, pluginWake } from '../job-applier/lead-feed.js'
+import { isThread } from '../job-applier/lead-feed.js'
 
 // Setup for an agent that asks its user. It talks to the running app, which owns the data, and
 // binds the main thread as the lead command does.
@@ -16,7 +16,7 @@ type Setup = z.infer<typeof SetupView>
 
 type Deps = {
   post: (body: z.infer<typeof SetupInput>) => Promise<Setup>
-  bind: (thread: string, automation: string) => Promise<void>
+  bind: (choice: { assistant: string; thread: string; automation?: string }) => Promise<void>
   environment: Record<string, string | undefined>
 }
 
@@ -137,9 +137,10 @@ async function bindAsked(
   const id = thread ?? environment[app.threadVariable]
   if (!isThread(id))
     return `This command cannot tell which ${app.name} thread it runs in. Repeat the answer with --thread and that thread's ID.`
-  if (app.wokenBy === 'heartbeat' && !automation?.trim())
+  const heartbeat = app.wokenBy === 'heartbeat' ? automation?.trim() : undefined
+  if (app.wokenBy === 'heartbeat' && !heartbeat)
     return `Create a 15-minute heartbeat for thread ${id} as INBOX-WORKFLOW.md describes, then repeat the answer with --automation and the heartbeat's ID.`
-  await bind(id, app.wokenBy === 'heartbeat' ? automation!.trim() : pluginWake)
+  await bind({ assistant: app.id, thread: id, automation: heartbeat })
   return null
 }
 

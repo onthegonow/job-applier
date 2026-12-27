@@ -13,7 +13,7 @@ import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { setUpAssistant } from '../../src/functions/providers/provider.function.js'
 import type { SetupInput, SetupView } from '../../src/functions/providers/provider.schemas.js'
 import { taskQueue, type TaskQueue } from '../../src/providers/task-queue.js'
-import { database } from './assistant-server.test.js'
+import { bindTo, database } from './assistant-server.test.js'
 
 const quiet = () => {}
 const logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet }
@@ -146,13 +146,6 @@ export function mac(t: TestContext, installed: Installed) {
       mkdirSync(join(root, 'local'), { recursive: true })
       writeFileSync(settings, text)
     },
-    bind(automation: string, thread: string = crypto.randomUUID()) {
-      mkdirSync(join(root, 'local/lead'), { recursive: true })
-      writeFileSync(
-        join(root, 'local/lead/binding.json'),
-        JSON.stringify({ thread, automation, cursor: 'synthetic' }),
-      )
-    },
   }
 }
 
@@ -213,6 +206,8 @@ export async function app(t: TestContext, { plugin = true } = {}) {
     db,
     workflows,
     queue: taskQueue(db),
+    bind: (...choice: Parameters<typeof bindTo> extends [unknown, ...infer Rest] ? Rest : never) =>
+      bindTo(db, ...choice),
     start: startWorkflow,
     /** Calls one function as its route or schedule does. */
     run,

@@ -6,7 +6,7 @@ import {
   type AssistantView,
   type SetupView,
 } from '../functions/providers/provider.schemas.js'
-import { isWokenBy, readBinding, type Binding } from '../job-applier/lead-feed.js'
+import { readBinding, type Binding } from '../job-applier/lead-feed.js'
 import { nextRun } from '../lib/start-once.js'
 import { textProviders } from './adapters/index.js'
 import { assistantApps, type AssistantApp } from './adapters/apps.js'
@@ -99,7 +99,7 @@ async function look(
     // An assistant that is not installed is never asked anything.
     ...(installed ? await readiness(services, app) : problem('not_installed')),
     tools: installed ? (providerOf(services, id)?.appTools?.state() ?? null) : null,
-    thread: isWokenBy(binding, wokenBy) ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
+    thread: binding?.assistant === id ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
   }
 }
 
@@ -128,7 +128,7 @@ export function nextStepOf(
 export async function readSetup(services: Services): Promise<Setup> {
   shareAccess()
   const settings = readSettings()
-  const binding = readBinding()
+  const binding = await readBinding(services.kysely)
   const assistants = await Promise.all(
     assistantApps.map((app) => look(services, app, settings?.withoutThread ?? [], binding)),
   )

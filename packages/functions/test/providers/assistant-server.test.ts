@@ -1,6 +1,7 @@
 // Shared by the assistant tests; it has none of its own. Lint lets only `*.test.ts` files use
 // processes, files and the environment.
 import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -9,10 +10,12 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
+import type { Insertable } from 'kysely'
 import { fetch as route } from '@pikku/core/http'
 import { LocalContent } from '@pikku/core/services/local-content'
 import { setSingletonServices } from '@pikku/core/state'
 import '../../.pikku/pikku-bootstrap.gen.js'
+import type { DB } from '#job-db/schema.gen.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { assistantAccess } from '../../src/providers/task-access.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
@@ -25,6 +28,28 @@ export const chatGptPlugin = integration('chatgpt-desktop/plugins/job-applier/')
 
 /** A database with every migration of the app. */
 export const database = (filename?: string) => freshDatabase(filename)
+
+/** Chooses the main thread, as the app keeps it. */
+export const bindTo = (
+  db: Awaited<ReturnType<typeof database>>,
+  assistant: 'codex' | 'claude',
+  more: Partial<Insertable<DB['jobApplierMainThread']>> = {},
+) => {
+  const row = {
+    assistant,
+    thread: randomUUID(),
+    automation: assistant === 'codex' ? 'heartbeat-1' : null,
+    wake: assistant === 'codex' ? ('message' as const) : ('plugin' as const),
+    boundMs: null,
+    polledMs: null,
+    ...more,
+  }
+  return db
+    .insertInto('jobApplierMainThread')
+    .values({ id: 1, cursor: 'synthetic', ...row })
+    .onConflict((c) => c.column('id').doUpdateSet(row))
+    .execute()
+}
 
 /** The app's own routes and middleware over a temporary folder and database. */
 export async function assistantServer() {

@@ -32,7 +32,8 @@ const { lead } = await import('../../../../../scripts/lead.js')
 const { writeJson } = storage
 
 const thread = '00000000-0000-4000-8000-000000000000'
-writeJson(join(root, 'local/lead/binding.json'), { thread, automation: 'test', cursor: 'test' })
+const access = { url: 'http://127.0.0.1:9/api', token: 'synthetic' }
+writeJson(join(root, 'local/assistant-access.json'), access)
 const sheets = googleSheetsGateway('synthetic-token', 'synthetic-spreadsheet')
 const named = await import('node:child_process')
 const socketError = (socket: EventEmitter) =>
@@ -64,7 +65,7 @@ const routes: Record<string, () => unknown> = {
   requirementsModel: () =>
     requirementExtractor('https://example.com/v1', 'synthetic').extract('text', []),
   companyPage: () => fetchCompanyPage('https://example.com/'),
-  leadPoll: () => lead(['poll'], thread, join(root, 'local/lead')),
+  leadPoll: () => lead(['poll'], thread),
   spawn: () => named.spawn('/usr/bin/true'),
   exec: () => named.exec('true'),
   execFile: () => named.execFile('/usr/bin/true'),

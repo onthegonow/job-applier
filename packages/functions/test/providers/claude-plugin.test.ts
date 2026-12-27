@@ -12,6 +12,7 @@ import { pluginFiles as carried, pluginFolder } from '../../src/providers/adapte
 import { mainThreadSkill, sharedRules } from '../../../../integrations/main-thread.js'
 import {
   assistantServer,
+  bindTo,
   chatGptPlugin,
   mcpClient,
   plugin,
@@ -28,11 +29,7 @@ const hookOf = (event: string, folder = plugin): HookEntry =>
 
 async function setup(t: TestContext) {
   const server = await assistantServer()
-  mkdirSync(join(server.root, 'local/lead'), { recursive: true })
-  writeFileSync(
-    join(server.root, 'local/lead/binding.json'),
-    JSON.stringify({ thread, cursor: 'synthetic' }),
-  )
+  await bindTo(server.db, 'claude', { thread })
   const quick = join(server.root, 'quick.mjs')
   const paused = join(server.root, 'pauses.log')
   writeFileSync(paused, '')
@@ -209,8 +206,7 @@ void test('the ChatGPT plugin gives a main thread the app’s tools and its upda
 /** One call of a main-thread tool, with what the assistant itself says of the turn. */
 async function threads(t: TestContext) {
   const server = await setup(t)
-  const file = join(server.root, 'local/lead/binding.json')
-  rmSync(file)
+  await server.db.deleteFrom('jobApplierMainThread').execute()
   const chatGpt = mcpClient(server.root, installedPlugin(server.root).server)
   t.after(chatGpt.close)
   await chatGpt.ready
@@ -228,7 +224,8 @@ async function threads(t: TestContext) {
     (thread_id?: string, turn: object = {}) =>
     (name: string, input = {}) =>
       chatGpt.tool(name, input, { 'x-codex-turn-metadata': { thread_id, ...turn } })
-  const saved = () => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null)
+  const saved = async () =>
+    (await server.db.selectFrom('jobApplierMainThread').selectAll().executeTakeFirst()) ?? null
   return { ...server, as, claude, saved, client: chatGpt }
 }
 const other = '22222222-3333-4444-8555-666666666666'
@@ -244,7 +241,7 @@ void test('a ChatGPT thread becomes the main one on a yes, names its check and g
   assert.deepEqual([unbound.mainThread, unbound.isThisThread], [null, false])
   assert.match(unbound.next, /Should this thread be your main job application manager\?/)
   assert.match((await here('poll_updates')).text, /Should this thread be your main/)
-  assert.equal(saved(), null, 'asking binds nothing')
+  assert.equal(await saved(), null, 'asking binds nothing')
 
   const bound = answer(await here('bind_main_thread'))
   assert.equal(bound.schedule.everyMinutes, 15)
@@ -262,14 +259,16 @@ void test('a ChatGPT thread becomes the main one on a yes, names its check and g
   const there = as(other)
   assert.match((await there('bind_main_thread')).text, /whether this thread should replace it/)
   assert.match((await there('release_main_thread')).text, /not the main thread/)
-  assert.equal(saved().thread, thread)
-  const { cursor } = saved()
+  const { cursor, thread: kept } = (await saved())!
+  assert.equal(kept, thread)
   const taken = answer(await there('bind_main_thread', { replace: true }))
   assert.deepEqual(taken.replaced, { assistant: 'ChatGPT', automation: 'job-applier-check' })
-  assert.deepEqual([saved().thread, saved().cursor], [other, cursor])
+  const taken2 = (await saved())!
+  assert.deepEqual([taken2.thread, taken2.cursor], [other, cursor])
   assert.match((await here('poll_updates')).text, /not the designated/)
   answer(await there('release_main_thread'))
-  assert.deepEqual(saved(), { cursor }, 'the next thread goes on where this one stopped')
+  const left = (await saved())!
+  assert.deepEqual([left.thread, left.cursor], [null, cursor], 'the next one goes on from here')
 })
 
 void test('no one but a person’s own thread can become the main one', async (t) => {
@@ -290,10 +289,13 @@ void test('no one but a person’s own thread can become the main one', async (t
       /scheduled check cannot/,
       () => as(thread, { turn_trigger: 'automation_heartbeat_scheduled' })('bind_main_thread'),
     ],
-    [/not the ID/, () => as(thread)('bind_main_thread', { automation: 'desktop-plugin' })],
+    [
+      /not the ID/,
+      async () => (await claude(thread))('bind_main_thread', { automation: 'job-applier-check' }),
+    ],
   ].map(([why, call]) => [why, call] as never)
   for (const [why, call] of refused) assert.match((await call()).text, why)
-  assert.equal(saved(), null)
+  assert.equal(await saved(), null)
 })
 
 void test('Claude uses the same tools and needs no schedule', async (t) => {
@@ -303,7 +305,8 @@ void test('Claude uses the same tools and needs no schedule', async (t) => {
   const bound = answer(await here('bind_main_thread', { replace: true }))
   assert.deepEqual([bound.schedule, bound.automation], [null, null])
   assert.match(bound.next, /scheduled task job-applier-check/)
-  assert.deepEqual([saved().thread, saved().automation], [thread, 'desktop-plugin'])
+  const { thread: main, automation, wake } = (await saved())!
+  assert.deepEqual([main, automation, wake], [thread, null, 'plugin'])
   assert.equal(answer(await here('read_main_thread')).mainThread.state, 'waiting')
   await queue.seen('thread')
   assert.equal(answer(await here('read_main_thread')).mainThread.state, 'checking')
@@ -343,11 +346,12 @@ void test('both hooks run the waiter in the background with one timeout', () => 
 })
 
 void test('the hook ignores other sessions and subagents at once', async (t) => {
-  const { hook, queue, waits } = await setup(t)
+  const { root, hook, queue, waits } = await setup(t)
   await queue.offer(task('one'))
   for (const input of [{ session_id: 'another' }, { agent_id: 'worker' }])
     assert.deepEqual(await hook('Stop', input).done, { code: 0, output: '' })
-  assert.equal(waits(), 0)
+  assert.equal(waits(), 1, 'only the app knows which thread is the main one')
+  assert.ok(!existsSync(join(root, 'local/assistant')), 'and nothing is left behind')
 })
 
 void test(
@@ -393,8 +397,12 @@ void test(
   'a stopped server is waited for quietly, without a busy loop',
   { timeout: 30_000 },
   async (t) => {
-    const { hook, queue, stop, start, waits, pauses } = await setup(t)
+    const { root, hook, queue, stop, start, waits, pauses } = await setup(t)
     await stop()
+    // A thread that never waited does not start to while the app is closed.
+    assert.equal((await hook().done).code, 0)
+    mkdirSync(join(root, 'local/assistant'), { recursive: true })
+    writeFileSync(join(root, 'local/assistant/waiter-' + thread), 'an earlier turn')
     const waiter = hook()
     // It asked, found nobody and paused, twice, without giving up or hurrying.
     while (waiter.state.running && pauses() < 2) await sleep(10)

@@ -17,15 +17,6 @@ export const localFile = (...parts) => join(local, ...parts)
 export const guardFile = (taskId) =>
   localFile('assistant', 'guard-' + createHash('sha256').update(taskId).digest('hex'))
 
-/** The thread chosen in Job Applier, or undefined. */
-export function chosenThread() {
-  try {
-    return JSON.parse(readFileSync(localFile('lead', 'binding.json'), 'utf8')).thread
-  } catch {
-    return undefined
-  }
-}
-
 /** Throws when the server cannot be reached or refuses. No error holds the token or a body. */
 export const call = (path, body, timeoutMs) => post('tasks/' + path, body, timeoutMs)
 

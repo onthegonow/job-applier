@@ -1,7 +1,7 @@
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
-import { chosenThread } from '../../job-applier/lead-feed.js'
+import { readBinding } from '../../job-applier/lead-feed.js'
 import { macAppVersion, pathExists, previewCopy } from '../../job-applier/storage.js'
 import {
   changesOutside,
@@ -120,7 +120,7 @@ export function claudeDesktopProvider({
     if (previewCopy()) return 'preview'
     const { plugin, thread } = await queue.lastSeen()
     if (plugin === null) return 'no_plugin'
-    if (!chosenThread(claudeApp.wokenBy)) return 'no_thread'
+    if ((await readBinding(kysely))?.assistant !== id) return 'no_thread'
     const silent = thread === null || Date.now() - thread > listeningMs
     // A thread that was woken stops waiting until its workers are done.
     return silent && !(await queue.working(id)) ? 'not_listening' : null

@@ -1,5 +1,6 @@
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { readBinding } from '../../job-applier/lead-feed.js'
 import { isPaused } from '../../job-applier/pause.js'
 import { kindsFor } from '../../providers/worker-kinds.js'
 import { Blocked } from '../../providers/contract.js'
@@ -103,10 +104,15 @@ export const waitForAssistantTasks = pikkuSessionlessFunc({
   auth: false,
   input: WaitForTasksInput,
   output: WaitForTasksOutput,
-  func: async ({ kysely }, { repeat }) => {
+  func: async ({ kysely }, { session, repeat }) => {
+    const main = await readBinding(kysely)
+    if (main?.thread !== session) return { chosen: false, waiting: 0 }
     const queue = taskQueue(kysely)
     await queue.seen('plugin')
     await queue.seen('thread')
-    return { waiting: (await isPaused({ kysely })) ? 0 : await queue.announce(repeat) }
+    return {
+      chosen: true,
+      waiting: (await isPaused({ kysely })) ? 0 : await queue.announce(repeat),
+    }
   },
 })

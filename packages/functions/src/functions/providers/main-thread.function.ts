@@ -6,7 +6,6 @@ import {
   heartbeatMinutes,
   heartbeatPrompt,
   isThread,
-  pluginWake,
   readBinding,
   releaseThread,
   type Binding,
@@ -55,10 +54,8 @@ export const BindMainThreadOutput = z.object({
 export const ReleaseMainThreadInput = z.object({ caller: Caller })
 export const ReleaseMainThreadOutput = z.object({ released: Former, next: z.string() })
 
-const heartbeatOf = ({ automation }: Binding) =>
-  automation && automation !== pluginWake ? automation : null
 const former = (binding: Binding | null) =>
-  binding && { assistant: mainThreadOf(binding).name, automation: heartbeatOf(binding) }
+  binding && { assistant: mainThreadOf(binding).name, automation: binding.automation }
 
 /** The assistant and thread that may change the main thread, or a refusal. */
 function person({ assistant, thread, helper, scheduled }: z.infer<typeof Caller>) {
@@ -85,7 +82,7 @@ export const readMainThread = pikkuSessionlessFunc({
   input: ReadMainThreadInput,
   output: ReadMainThreadOutput,
   func: async ({ kysely }, { caller }) => {
-    const binding = readBinding()
+    const binding = await readBinding(kysely)
     if (!binding) {
       const declined = readSettings()?.withoutThread?.includes(caller.assistant)
       return { mainThread: null, isThisThread: false, next: declined ? leaveIt : askThem }
@@ -111,28 +108,24 @@ export const bindMainThread = pikkuSessionlessFunc({
   auth: false,
   input: BindMainThreadInput,
   output: BindMainThreadOutput,
-  func: async (_services, { caller, automation = '', replace = false }) => {
+  func: async ({ kysely }, { caller, automation: given = '', replace = false }) => {
     const { app, thread } = person(caller)
     const heartbeat = app.wokenBy === 'heartbeat'
-    if (automation.trim() === pluginWake || (automation.trim() && !heartbeat))
+    const automation = given.trim()
+    if (automation && !heartbeat)
       throw new ConflictError('That is not the ID of a scheduled check of this thread.')
-    const replaced = await bindThread({
-      thread,
-      automation: heartbeat ? automation.trim() : pluginWake,
-      replace,
-    })
-    const named = heartbeatOf(readBinding()!)
-    const old = heartbeatOf(replaced ?? ({} as Binding))
+    const replaced = await bindThread(kysely, { assistant: app.id, thread, automation, replace })
+    const old = replaced?.automation
     return {
       bound: true as const,
       schedule:
-        heartbeat && !automation.trim()
+        heartbeat && !automation
           ? { everyMinutes: heartbeatMinutes, prompt: heartbeatPrompt }
           : null,
-      automation: named,
+      automation: (await readBinding(kysely))!.automation,
       replaced: former(replaced),
       next: [
-        heartbeat && !automation.trim()
+        heartbeat && !automation
           ? 'Now schedule a task inside this thread, not in a new one, with this prompt and interval. If this thread has such a task, reuse it and turn it on. Then call bind_main_thread again with its ID as automation, and poll_updates once. If you cannot schedule it, tell the person that the check is missing.'
           : heartbeat
             ? 'Call poll_updates once to check that it works.'
@@ -152,9 +145,9 @@ export const releaseMainThread = pikkuSessionlessFunc({
   auth: false,
   input: ReleaseMainThreadInput,
   output: ReleaseMainThreadOutput,
-  func: async (_services, { caller }) => {
-    const released = await releaseThread(person(caller).thread)
-    const old = released && heartbeatOf(released)
+  func: async ({ kysely }, { caller }) => {
+    const released = await releaseThread(kysely, person(caller).thread)
+    const old = released?.automation
     return {
       released: former(released),
       next: !released

@@ -68,7 +68,9 @@ const workerTools = [
 // when nobody is there. So only the check can run on a schedule.
 const reads = { annotations: { readOnlyHint: true, openWorldHint: false } }
 const acts = { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } }
-const changes = { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } }
+const changes = {
+  annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+}
 const notes = { annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false } }
 const threadTools = [
   tool(

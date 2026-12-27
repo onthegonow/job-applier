@@ -52,9 +52,15 @@ export const ReleaseTaskInput = z.object({
 })
 export const ReleaseTaskOutput = z.object({ released: z.boolean() })
 export const WaitForTasksInput = z.object({
+  /** The thread that waits, as its assistant names it. */
+  session: z.string().max(100),
   /** Announce waiting tasks again: a restarted thread has lost the notice. */
   repeat: z.boolean(),
   /** The longest the waiter would wait for a reply. The reply comes at once. */
   waitMs: z.number().int().min(0).max(8000),
 })
-export const WaitForTasksOutput = z.object({ waiting: z.number() })
+export const WaitForTasksOutput = z.object({
+  /** False when this is not the main thread, so the waiter leaves. */
+  chosen: z.boolean(),
+  waiting: z.number(),
+})

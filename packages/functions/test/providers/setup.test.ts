@@ -20,8 +20,8 @@ void test('neither installed: says what to install and starts nothing', async (t
 })
 
 void test('only ChatGPT: it is checked, then picked, then the thread question', async (t) => {
-  const { started, settings, prompts, bind } = mac(t, { chatGpt: true })
-  const { setup, settled } = await app(t, { plugin: false })
+  const { started, settings, prompts } = mac(t, { chatGpt: true })
+  const { bind, setup, settled } = await app(t, { plugin: false })
   assert.deepEqual([(await setup()).next, started()], ['check', []])
   await setup({ check: 'codex' })
   await settled()
@@ -36,13 +36,13 @@ void test('only ChatGPT: it is checked, then picked, then the thread question', 
     started().every((line) => /codex app-server|codex archive/.test(line)),
     String(started()),
   )
-  bind('heartbeat-1')
+  await bind('codex')
   assert.equal((await setup()).next, 'done')
 })
 
 void test('only Claude: no other program ever starts, and it needs a thread first', async (t) => {
-  const { started, bind, settings } = mac(t, { claude: true })
-  const { setup, settled, queue } = await app(t, { plugin: false })
+  const { started, settings } = mac(t, { claude: true })
+  const { bind, setup, settled, queue } = await app(t, { plugin: false })
   let view = await setup()
   assert.deepEqual([view.next, of(view.assistants, 'claude').problem], ['fix', 'no_plugin'])
   await assert.rejects(setup({ check: 'codex' }), /not installed/)
@@ -58,9 +58,9 @@ void test('only Claude: no other program ever starts, and it needs a thread firs
   view = await setup()
   assert.deepEqual([view.next, view.about], ['thread', 'claude'])
   // A thread of the other assistant does not count.
-  bind('heartbeat-1')
+  await bind('codex')
   assert.equal(of((await setup()).assistants, 'claude').problem, 'no_thread')
-  bind('desktop-plugin')
+  await bind('claude')
   assert.equal(of((await setup()).assistants, 'claude').problem, 'not_listening')
   await queue.seen('thread')
   assert.equal((await setup()).next, 'check')
@@ -83,8 +83,8 @@ void test('only Claude: no other program ever starts, and it needs a thread firs
 })
 
 void test('both: asks, whatever state they are in, and keeps the answer', async (t) => {
-  const { started, bind } = mac(t, { chatGpt: true, claude: true })
-  const { setup, settled } = await app(t, { plugin: false })
+  const { started } = mac(t, { chatGpt: true, claude: true })
+  const { bind, setup, settled } = await app(t, { plugin: false })
   assert.deepEqual([(await setup()).next, started()], ['choose', []])
   await setup({ check: 'all' })
   await settled()
@@ -95,7 +95,7 @@ void test('both: asks, whatever state they are in, and keeps the answer', async 
   view = await setup({ choose: 'claude' })
   assert.deepEqual([view.chosen, view.next], ['claude', 'fix'])
   assert.equal(started().length, count, 'choosing Claude starts nothing')
-  bind('heartbeat-1')
+  await bind('codex')
   view = await setup({ choose: 'codex' })
   assert.deepEqual([view.chosen, view.next], ['codex', 'done'])
 })
@@ -243,32 +243,26 @@ void test('the plugin is installed only when asked, once, again after an update,
 })
 
 void test('settings show the main thread, how its check goes, and release it', async (t) => {
-  const { bind, root } = mac(t, { chatGpt: true, claude: true })
-  const { setup, queue } = await app(t)
+  mac(t, { chatGpt: true, claude: true })
+  const { setup, queue, bind, db } = await app(t)
   assert.equal((await setup()).mainThread, null)
-  bind('hb')
-  const file = join(root, 'local/lead/binding.json')
-  const saved = JSON.parse(readFileSync(file, 'utf8'))
   const long = Date.now() - 60 * 60_000
   const states = []
   for (const more of [
     {},
-    { bound: long },
-    { bound: long, polled: long },
-    { polled: Date.now() },
-    { automation: '' },
+    { boundMs: long },
+    { boundMs: long, polledMs: long },
+    { polledMs: Date.now() },
+    { automation: null },
   ]) {
-    writeFileSync(file, JSON.stringify({ ...saved, ...more }))
+    await bind('codex', more)
     states.push((await setup()).mainThread?.state)
   }
   assert.deepEqual(states, ['waiting', 'stale', 'stale', 'checking', 'no_heartbeat'])
 
   // Hours of silence from another Claude thread say nothing about the one chosen since.
   await queue.seen('thread')
-  writeFileSync(
-    file,
-    JSON.stringify({ ...saved, automation: 'desktop-plugin', bound: Date.now() + 1000 }),
-  )
+  await bind('claude', { boundMs: Date.now() + 1000 })
   const { mainThread, assistants } = await setup()
   assert.deepEqual([mainThread?.assistant, mainThread?.state], ['claude', 'waiting'])
   assert.deepEqual(
@@ -279,5 +273,9 @@ void test('settings show the main thread, how its check goes, and release it', a
   const released = await setup({ releaseThread: true })
   assert.equal(released.mainThread, null)
   assert.equal(of(released.assistants, 'claude').thread, 'open')
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { cursor: 'synthetic' })
+  const { cursor } = await db
+    .selectFrom('jobApplierMainThread')
+    .select('cursor')
+    .executeTakeFirstOrThrow()
+  assert.equal(cursor, 'synthetic', 'the next thread goes on where this one stopped')
 })

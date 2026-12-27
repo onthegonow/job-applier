@@ -148,8 +148,10 @@ export const pollMainThread = pikkuSessionlessFunc({
   auth: false,
   input: PollInput,
   output: FeedView,
-  func: async (_services, { thread }, { rpc }) =>
-    FeedView.parse(await checkFeed({ thread }, (input) => rpc.invoke('readAgentUpdates', input))),
+  func: async ({ kysely }, { thread }, { rpc }) =>
+    FeedView.parse(
+      await checkFeed(kysely, { thread }, (input) => rpc.invoke('readAgentUpdates', input)),
+    ),
 })
 
 export const acknowledgeMainThread = pikkuSessionlessFunc({
@@ -157,8 +159,8 @@ export const acknowledgeMainThread = pikkuSessionlessFunc({
   auth: false,
   input: AcknowledgeInput,
   output: Acknowledged,
-  func: async (_services, { thread, sequence: ack }, { rpc }) =>
+  func: async ({ kysely }, { thread, sequence: ack }, { rpc }) =>
     Acknowledged.parse(
-      await checkFeed({ thread, ack }, (input) => rpc.invoke('readAgentUpdates', input)),
+      await checkFeed(kysely, { thread, ack }, (input) => rpc.invoke('readAgentUpdates', input)),
     ),
 })

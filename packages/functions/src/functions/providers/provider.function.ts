@@ -60,7 +60,7 @@ export const setUpAssistant = pikkuSessionlessFunc({
       await connectTools(services, id, id === connect)
     }
     if (choose) chooseAssistant(choose)
-    if (release) await releaseThread()
+    if (release) await releaseThread(kysely)
     if (withoutThread) declineThread(withoutThread)
     if (check) {
       const app = assistantById(check)
@@ -88,13 +88,13 @@ export const setUpInTerminal = pikkuSessionlessFunc({
   description: 'Return the next setup question from the running app, or answer it.',
   input: TerminalSetupInput,
   output: TerminalSetup,
-  func: async (_services, input) => {
+  func: async ({ kysely }, input) => {
     const { api, environment } = leadHost()
     return setUpFromTerminal(input, {
       post: postSetup(api),
       // The person just said yes to the question about this thread.
-      bind: async (thread, automation) => {
-        await bindThread({ thread, automation, replace: true })
+      bind: async (choice) => {
+        await bindThread(kysely, { ...choice, replace: true })
       },
       environment,
     })

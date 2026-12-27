@@ -1,6 +1,6 @@
 import type { z } from 'zod'
 import type { MainThreadView } from '../functions/providers/provider.schemas.js'
-import { checkState, isWokenBy, type Binding } from '../job-applier/lead-feed.js'
+import { checkState, type Binding } from '../job-applier/lead-feed.js'
 import { assistantApps } from './adapters/apps.js'
 
 /**
@@ -11,11 +11,11 @@ export function mainThreadOf(
   binding: Binding,
   listened: number | null = null,
 ): z.infer<typeof MainThreadView> {
-  const { id, name, wokenBy } = assistantApps.find((app) => isWokenBy(binding, app.wokenBy))!
-  const boundAt = binding.bound ?? null
+  const { id, name, wokenBy } = assistantApps.find(({ id }) => id === binding.assistant)!
+  const boundAt = binding.boundMs
   const about = { assistant: id, name, wokenBy, boundAt }
   if (wokenBy === 'heartbeat')
-    return { ...about, lastCheck: binding.polled ?? null, state: checkState(binding) }
+    return { ...about, lastCheck: binding.polledMs, state: checkState(binding) }
   // A call from before this thread was chosen came from another one.
   const lastCheck = listened && listened >= (boundAt ?? 0) ? listened : null
   return { ...about, lastCheck, state: lastCheck ? 'checking' : 'waiting' }

@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { claudeDesktopProvider } from '../../src/providers/adapters/claude-desktop.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
 import { accessFile } from '../../src/providers/task-access.js'
-import { assistantServer, claimNext, mcpClient } from './assistant-server.test.js'
+import { assistantServer, bindTo, claimNext, mcpClient } from './assistant-server.test.js'
 import { outreachSteps } from '../../src/job-applier/outreach-steps.js'
 import { bindSteps, type StepHandler } from '../../src/providers/task-steps.js'
 import { complete, contractCases } from './contract-cases.js'
@@ -269,8 +269,7 @@ void test(
     while (!(await queue.lastSeen()).plugin) await sleep(10)
     assert.match((await provider.status(signal)).collector?.problem ?? '', /Choose/)
 
-    mkdirSync(join(root, 'local/lead'), { recursive: true })
-    writeFileSync(join(root, 'local/lead/binding.json'), JSON.stringify({ thread: 'synthetic' }))
+    await bindTo(db, 'claude')
     assert.match((await provider.status(signal)).collector?.problem ?? '', /not listening/)
     await queue.seen('thread')
     const run = complete(provider, request())
