@@ -232,8 +232,8 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
   const workplaces = [...new Set(input.workplaces)]
   const queries = tidy(input.queries)
   if (!roles.length) throw new BadRequestError('Name at least one role type.')
-  if (!locations.length && !workplaces.includes('remote'))
-    throw new BadRequestError('Name a location, or choose remote work.')
+  if (!locations.length && workplaces.join() !== 'remote')
+    throw new BadRequestError('Name a location, or choose only remote work.')
   const row = {
     rolesJson: JSON.stringify(roles),
     locationsJson: JSON.stringify(locations),

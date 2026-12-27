@@ -16,7 +16,7 @@ export function linkedInSearches({
   // Quoted, LinkedIn looks for the words of a role together.
   const words = queries.length ? queries : roles.map((role) => `"${role.replaceAll('"', '')}"`)
   return words.flatMap((keywords) => {
-    if (/^https:\/\/www\.linkedin\.com\/jobs\//.test(keywords))
+    if (keywords.startsWith('https://www.linkedin.com/jobs/'))
       return [{ keywords, location: null, url: keywords }]
     return places.map((location) => {
       const query = new URLSearchParams({ keywords })

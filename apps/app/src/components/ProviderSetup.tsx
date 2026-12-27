@@ -26,6 +26,7 @@ import {
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { useLanding } from '@/lib/landing'
+import { onboardingKey } from '@/lib/onboarding'
 import { problem } from '@/lib/preview'
 import {
   assistantKey,
@@ -35,6 +36,7 @@ import {
   type Setup,
 } from '@/lib/provider'
 import { CopyButton } from './editor/BrowserRequest'
+import { SearchSettings } from './Onboarding'
 
 const dismissed = 'job-applier:setup-later'
 
@@ -54,7 +56,11 @@ function useSetup(open: boolean) {
   const change = useMutation({
     mutationFn: (input: Change) => desktop.post('/assistant/setup', input),
     onMutate: () => client.cancelQueries({ queryKey: assistantKey }),
-    onSuccess: (data) => client.setQueryData<Setup>(assistantKey, data),
+    onSuccess: (data) => {
+      client.setQueryData<Setup>(assistantKey, data)
+      // The first-run steps name the chosen assistant.
+      void client.invalidateQueries({ queryKey: onboardingKey })
+    },
   })
   return { data: query.data, query, change }
 }
@@ -349,6 +355,7 @@ export function ProviderSetup() {
             <p role="status">{m.provider__loading()}</p>
           )}
           {change.isError && <p role="alert">{problem(change.error, m.provider__failed())}</p>}
+          <SearchSettings />
           {preview.data?.preview === false && <MailSetting />}
           <SheetClose asChild>
             <Button size="sm" variant={data?.next === 'done' ? 'default' : 'outline'}>

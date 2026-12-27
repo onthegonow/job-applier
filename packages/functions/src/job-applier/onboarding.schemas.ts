@@ -24,7 +24,9 @@ export const SaveJobSearchInput = z
       .array(term)
       .max(10)
       .optional()
-      .describe('Places to search, such as "Pennsylvania". Leave out only for remote work.'),
+      .describe(
+        'Places to search, such as "Pennsylvania". Leave out only when `workplaces` is just remote.',
+      ),
     workplaces: z.array(Workplace).max(3).optional().describe('Leave out when any is fine.'),
     queries: z
       .array(z.string().max(500))

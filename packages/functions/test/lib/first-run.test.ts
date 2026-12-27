@@ -139,7 +139,7 @@ void test('an assistant sets up a new person who is no product manager', async (
   }
   const tool = async <T = State>(name: string, input?: unknown) => {
     const { result, message } = await call(name, input)
-    assert.ok(result, message)
+    assert.ok(result, message ?? name)
     return result as T
   }
 

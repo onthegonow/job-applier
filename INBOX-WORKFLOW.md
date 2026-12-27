@@ -21,6 +21,12 @@ At install and startup run `bun run lead status`. If unbound, ask “Which agent
 
 Verify a poll from the chosen thread. Status shows the last observed poll, not proof the scheduler is enabled. For stale or pending bindings check the host automation before repairing it. The private binding retains a single installation cursor across switches. Delivery is at least once until acknowledgment. For standalone servers set JOB_APPLIER_API to the loopback origin without /api. The app cannot create a desktop heartbeat without the hosting agent. A missing host must be reported as pending.
 
+## Set up a new person
+
+Once the assistant and main thread are chosen, the main agent calls the app's tool `readOnboarding`. Until setup is complete it returns the first open step and a `guide` with what to ask, the same for every assistant: greet, find the résumé and ask whether it is the latest, ask for role types and locations, sum up. The words live in `packages/functions/src/job-applier/onboarding-guide.ts`. The person can do the same steps in the window. Both save to the same rows, so either can carry on where the other stopped. A copy that already tracked jobs before this step existed counts as set up.
+
+The résumé is stored as a copy and the original file is never changed. It is what the assistant reads to judge fit. The résumé editor keeps its own regional versions and does not use it yet.
+
 ## Local session hook
 
 POST JSON to `http://127.0.0.1:7104/api/editor/events` with the matching Origin header and a stable session key. For example, from a local Codex thread run
