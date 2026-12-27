@@ -80,6 +80,7 @@ Made on 27 December 2026 by `install-server.sh`. Nothing of any other site was c
 | Folder | `/srv/job-applier-updates`: `bin/receive`, `releases/` with `current` pointing at the running build, `data/` with the database `pikku.db` and the release files in `content/`, `updates.env`, `.ssh/authorized_keys` |
 | Service | `/etc/systemd/system/job-applier-updates.service`, enabled, listening on `127.0.0.1:3510` |
 | nginx site | `/etc/nginx/sites-available/updates-benpollack-tech`, linked in `sites-enabled` |
+| sshd file | `/etc/ssh/sshd_config.d/20-job-applier-updates.conf`, one line: `AllowUsers job-applier-updates`. The server names who may log in, and had only `root`. The owner approved adding the deploy user. `10-prod.conf` is unchanged, root logs in as before, and ssh was reloaded, not restarted |
 
 Not added yet, and left to the owner:
 
@@ -87,7 +88,6 @@ Not added yet, and left to the owner:
 | --- | --- |
 | The DNS record | It is made at Porkbun |
 | The certificate, and the HTTPS part of the nginx site | They need the DNS record. Until then nginx answers this name on port 80 only: the health route, and a redirect for everything else |
-| `/etc/ssh/sshd_config.d/20-job-applier-updates.conf` | The server's sshd lets only `root` log in (`AllowUsers root`). GitHub cannot deploy until the deploy user is allowed too |
 
 ### Finish the setup
 
@@ -97,13 +97,11 @@ Not added yet, and left to the owner:
    | --- | --- | --- |
    | A | `updates` | `46.224.196.252` |
 
-2. When `dig +short updates.benpollack.tech` prints that address, run this. It asks Let's Encrypt for the certificate the same way the other sites do, turns on HTTPS for the site, and lets the deploy user log in with its one command:
+2. When `dig +short updates.benpollack.tech` prints that address, run this. It asks Let's Encrypt for the certificate the same way the other sites do, and turns on HTTPS for the site:
 
    ```bash
-   ALLOW_DEPLOY_LOGIN=yes apps/updates/deploy/install-server.sh
+   apps/updates/deploy/install-server.sh
    ```
-
-   Leave out `ALLOW_DEPLOY_LOGIN=yes` to keep SSH as it is. GitHub's deploy then fails at its login step, and you deploy by hand with `deploy.sh --as-owner`.
 
 3. Check it. The first must print `{"ok":true}` and the second `401`:
 
@@ -116,7 +114,7 @@ The certificate renews with the others, through certbot's own timer.
 
 ### Undo it
 
-Run as root on the server. The first block removes the service and the site; the second removes all release files, invites and both secrets.
+Run as root on the server. The first block removes the service, the site and the sshd file, which leaves SSH as it was: only `root` may log in. The second removes all release files, invites and both secrets.
 
 ```bash
 systemctl disable --now job-applier-updates
@@ -155,6 +153,6 @@ rm /tmp/updates-deploy /tmp/updates-deploy.pub
 | --- | --- |
 | The release script says the owner token is not in the Keychain | Run the Keychain command under [The two secrets](#the-two-secrets) |
 | The release script says the update server refused | The reason follows it. A version that was offered is never replaced: raise the version |
-| GitHub's deploy stops at “Permission denied” | sshd does not let the deploy user in. See step 2 above |
+| GitHub's deploy stops at “Permission denied” | sshd does not let the deploy user in, or the key was replaced. On a new server run `ALLOW_DEPLOY_LOGIN=yes apps/updates/deploy/install-server.sh`; for the key see [Replace the deploy key](#replace-the-deploy-key) |
 | GitHub's deploy says the new build did not answer | The earlier build is running again. On the server: `journalctl -u job-applier-updates -n 50` |
 | The health route does not answer | `systemctl status job-applier-updates`, then the same log |

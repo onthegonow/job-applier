@@ -145,10 +145,10 @@ The update server is `apps/updates` in this repository. It runs on your own serv
 Installed copies only ever ask the address they were built with. To use another, change `release/settings.json`, the endpoint in `tauri.macos.conf.json`, and the name in `apps/updates/deploy/server`, **before the first release**.
 
 1. At Porkbun, add an `A` record for `updates` in `benpollack.tech`, with the answer `46.224.196.252`.
-2. When `dig +short updates.benpollack.tech` prints that address, get the certificate and let GitHub deploy:
+2. When `dig +short updates.benpollack.tech` prints that address, get the certificate and turn on HTTPS:
 
    ```bash
-   ALLOW_DEPLOY_LOGIN=yes apps/updates/deploy/install-server.sh
+   apps/updates/deploy/install-server.sh
    ```
 
 3. Check that it refuses. This must print `401`:
