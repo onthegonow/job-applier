@@ -1,0 +1,22 @@
+{
+  "typeAcquisition": { "enable": false },
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "rootDir": "../..",
+    "paths": {
+      "#updates-db/*.js": ["./.pikku/db/*.ts"],
+      "#pikku/*.js": ["./.pikku/*.ts"],
+      "#pikku/*": ["./.pikku/*/index.ts"]
+    },
+    "types": ["node"]
+  },
+  "include": ["src", "db", "test", "deploy", "../../release/*.ts"]
+}

@@ -1,0 +1,62 @@
+# updates.benpollack.tech: Job Applier's update server (Pikku on Bun) on 127.0.0.1:3510.
+# Installed by apps/updates/deploy/server/setup.sh as sites-available/updates-benpollack-tech.
+# Change it in the repository, then run install-server.sh. The part between the two TLS
+# marks is left out until the certificate exists.
+
+# Port 80: the certificate's challenge and a health answer. Everything else needs HTTPS,
+# because it carries an invite code or the owner token.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name updates.benpollack.tech;
+    location ^~ /.well-known/acme-challenge/ { root /var/www/acme; default_type text/plain; }
+    location = /health {
+        proxy_pass http://127.0.0.1:3510;
+        include snippets/proxy-app.conf;
+    }
+    location / { return 301 https://$host$request_uri; }
+}
+
+# TLS-BEGIN
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name updates.benpollack.tech;
+    ssl_certificate /etc/letsencrypt/live/updates.benpollack.tech/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/updates.benpollack.tech/privkey.pem;
+    include snippets/tls.conf;
+    # Nothing here may be kept by a browser or a cache in between.
+    add_header Cache-Control "private, no-store" always;
+    add_header Referrer-Policy "no-referrer" always;
+    add_header X-Content-Type-Options "nosniff" always;
+
+    # A person's install link holds their invite code, so it is not logged.
+    location ^~ /install/ {
+        access_log off;
+        proxy_pass http://127.0.0.1:3510;
+        include snippets/proxy-app.conf;
+    }
+    # A release file from the owner's Mac, sent straight through to a signed address.
+    location ^~ /upload/ {
+        proxy_pass http://127.0.0.1:3510;
+        include snippets/proxy-app.conf;
+        client_max_body_size 1g;
+        proxy_request_buffering off;
+        proxy_read_timeout 900s;
+        proxy_send_timeout 900s;
+    }
+    # A release file on its way to a person, through a signed address that expires.
+    location ^~ /content/ {
+        proxy_pass http://127.0.0.1:3510;
+        include snippets/proxy-app.conf;
+        proxy_buffering off;
+        proxy_read_timeout 900s;
+        proxy_send_timeout 900s;
+    }
+    location / {
+        proxy_pass http://127.0.0.1:3510;
+        include snippets/proxy-app.conf;
+    }
+}
+# TLS-END

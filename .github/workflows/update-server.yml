@@ -1,0 +1,64 @@
+name: Update server
+
+# Job Applier's update server (apps/updates) runs on the owner's own server. A push to `main`
+# that touches it is tested, built and put there, and its health route is asked.
+#
+# The deploy key in UPDATES_DEPLOY_KEY logs in as the unprivileged user job-applier-updates
+# and can do one thing: hand over a build. See docs/update-server.md.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/updates/**
+      - release/layout.ts
+      - release/version.ts
+      - scripts/release/bucket.ts
+      - .github/workflows/update-server.yml
+  workflow_dispatch:
+
+# One deploy at a time, and a newer push waits for the one that is running.
+concurrency:
+  group: update-server
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - run: bun install --frozen-lockfile
+
+      - name: Generate and type-check
+        working-directory: apps/updates
+        run: bunx --bun pikku all --tsc-summary
+
+      - name: Test
+        working-directory: apps/updates
+        run: bun run test:updates
+
+      - name: Build and deploy
+        env:
+          UPDATES_DEPLOY_KEY: ${{ secrets.UPDATES_DEPLOY_KEY }}
+          UPDATES_DEPLOY_KNOWN_HOSTS: ${{ secrets.UPDATES_DEPLOY_KNOWN_HOSTS }}
+        run: apps/updates/deploy/deploy.sh
+
+      # The deploy itself only succeeds once the new build answers on the server. This asks
+      # from outside as well, through nginx and the certificate.
+      - name: Check the health route
+        run: |
+          if ! getent hosts updates.benpollack.tech >/dev/null; then
+            echo "::warning::updates.benpollack.tech has no DNS record yet, so it was only checked on the server."
+            exit 0
+          fi
+          curl --fail --silent --show-error --retry 5 --retry-delay 3 --retry-all-errors \
+            https://updates.benpollack.tech/health
