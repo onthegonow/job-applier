@@ -26,6 +26,7 @@ import {
   syntheticDatabase,
   syntheticFiles,
 } from '../packages/functions/test/lib/fixtures/synthetic.js'
+import { previewData } from './preview-data.js'
 import { previewMarker } from '../packages/functions/src/lib/preview.js'
 
 const script = join(import.meta.dirname, 'preview-data.ts')
@@ -355,26 +356,29 @@ void test('refuses unsafe destinations without touching them', { timeout: 60_000
   const link = join(base, 'link')
   symlinkSync(from, link)
   const before = snapshot(base)
-  const refused: [string, string[], RegExp][] = [
-    ['source itself', ['--from', from, '--to', from], /same folder/],
-    ['source through a link', ['--from', from, '--to', link], /same folder|link/],
-    ['inside the source', ['--from', from, '--to', join(from, 'copy')], /inside a source checkout/],
-    [
-      'inside it through a link',
-      ['--from', from, '--to', join(link, 'copy')],
-      /inside a source checkout/,
-    ],
-    ['another checkout', ['--from', from, '--to', join(other, 'copy')], /inside a source checkout/],
-    ['around the source', ['--from', from, '--to', base], /contains the source|not empty/],
-    ['someone else’s folder', ['--from', from, '--to', occupied], /not empty/],
-    ['no source', ['--from', join(base, 'missing'), '--to', to], /source/i],
-    ['no destination', ['--from', from], /--to/],
-    ['a database that is absent', ['--from', other, '--to', to], /database/i],
+  const refused: [string, string, string, RegExp][] = [
+    ['source itself', from, from, /same folder/],
+    ['source through a link', from, link, /same folder|link/],
+    ['inside the source', from, join(from, 'copy'), /inside a source checkout/],
+    ['inside it through a link', from, join(link, 'copy'), /inside a source checkout/],
+    ['another checkout', from, join(other, 'copy'), /inside a source checkout/],
+    ['around the source', from, base, /contains the source|not empty/],
+    ['no source', join(base, 'missing'), to, /source/i],
+    ['a database that is absent', other, to, /database/i],
   ]
-  for (const [name, args, message] of refused) {
+  // The copy sets the umask of its process, which this one shares.
+  const umask = process.umask()
+  t.after(() => process.umask(umask))
+  for (const [name, source, target, message] of refused)
+    await assert.rejects(previewData(source, target), { message }, name)
+  // The command itself says why and fails.
+  for (const [args, message] of [
+    [['--from', from, '--to', occupied], /not empty/],
+    [['--from', from], /--to/],
+  ] as const) {
     const result = copy(...args)
-    assert.notEqual(result.status, 0, name)
-    assert.match(result.stderr, message, name)
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, message)
   }
   assert.deepEqual(snapshot(base), before)
   assert.equal(existsSync(to), false)

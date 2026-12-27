@@ -107,6 +107,18 @@ export async function applyMigrations(file: string, from = migrations) {
     db.close()
   }
 }
+// Read once in each process: migrations never change while tests run.
+const versions = new Map<string, string>()
+function versionOf(folder: string) {
+  let version = versions.get(folder)
+  if (!version) {
+    const hash = createHash('sha256').update(migrator.version)
+    for (const name of readdirSync(folder).sort())
+      hash.update(`\0${name}\0`).update(readFileSync(join(folder, name)))
+    versions.set(folder, (version = hash.digest('hex')))
+  }
+  return version
+}
 /**
  * Writes a database that takes long to build and is the same for every test. Every test file runs in
  * a process or realm of its own, so the result is kept in the temporary folder of the machine, under
@@ -119,9 +131,7 @@ export async function keptDatabase(
   from = migrations,
 ) {
   mkdirSync(dirname(file), { recursive: true })
-  const hash = createHash('sha256').update(migrator.version)
-  for (const name of readdirSync(from).sort())
-    hash.update(`\0${name}\0`).update(readFileSync(join(from, name)))
+  const hash = createHash('sha256').update(versionOf(from))
   for (const part of also) hash.update('\0').update(part)
   const name = hash.digest('hex') + '.db'
   const kept = join(process.env.JOB_APPLIER_TEST_CACHE ?? tmpdir(), name)

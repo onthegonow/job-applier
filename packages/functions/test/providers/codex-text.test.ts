@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { z } from 'zod'
 import { ActionError, codexTurn, type Turn } from '../../src/job-applier/codex-client.js'
+import { failureOf } from '../../src/providers/adapters/app-server-errors.js'
 import { codexProvider as codexProviderWith } from '../../src/providers/adapters/codex-text.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
@@ -159,7 +160,7 @@ void test('a reset time is passed on only when one is supplied', async () => {
   assert.ok(!('resumeAt' in unknown))
 })
 
-const failureOf = (root: string) =>
+const failedTurn = (root: string) =>
   codexTurn(turnInput(root)).then(
     () => assert.fail('expected a failure'),
     (error: unknown) => {
@@ -168,35 +169,17 @@ const failureOf = (root: string) =>
     },
   )
 
-for (const info of [
-  'usageLimitExceeded',
-  'projectSpendLimitExceeded',
-  'organizationSpendLimitExceeded',
-]) {
-  void test(`a failed turn reporting ${info} is a quota failure`, async (t) => {
-    const { root } = standIn(t, { info })
-    assert.deepEqual(await failureOf(root), {
-      message: 'connection',
-      code: 'quota',
-      resumeAt: undefined,
-    })
-  })
-}
-
-for (const info of ['unauthorized', { responseStreamDisconnected: { httpStatusCode: 401 } }]) {
-  void test(`a failed turn reporting ${JSON.stringify(info)} is signed out`, async (t) => {
-    const { root } = standIn(t, { info })
-    assert.equal((await failureOf(root)).code, 'signed_out')
-  })
-}
-
-void test('other failures carry no code', async (t) => {
-  const { root } = standIn(t, { info: 'serverOverloaded' })
-  assert.deepEqual(await failureOf(root), {
-    message: 'connection',
-    code: undefined,
-    resumeAt: undefined,
-  })
+void test('the reason a turn failed is read from its code alone', () => {
+  const read = (codexErrorInfo: unknown) => failureOf({ codexErrorInfo, message: 'private' })
+  for (const info of [
+    'usageLimitExceeded',
+    'projectSpendLimitExceeded',
+    'organizationSpendLimitExceeded',
+  ])
+    assert.deepEqual(read(info), { code: 'quota' }, info)
+  for (const info of ['unauthorized', { responseStreamDisconnected: { httpStatusCode: 401 } }])
+    assert.equal(read(info).code, 'signed_out')
+  assert.equal(read('serverOverloaded').code, undefined)
 })
 
 void test('a quota failure resumes when the last used-up window resets', async (t) => {
@@ -207,7 +190,11 @@ void test('a quota failure resumes when the last used-up window resets', async (
       secondary: { usedPercent: 40, resetsAt: 1_999_999_999 },
     },
   })
-  assert.equal((await failureOf(root)).resumeAt, 1_900_000_000_000)
+  assert.deepEqual(await failedTurn(root), {
+    message: 'connection',
+    code: 'quota',
+    resumeAt: 1_900_000_000_000,
+  })
 })
 
 void test('the text adapter reports quota through the real turn', async (t) => {
@@ -245,7 +232,7 @@ void test('an isolation the server does not confirm starts no turn', async (t) =
   assert.ok(!requests().some((r) => r.method === 'turn/start'))
 })
 
-// mail-isolation.test.ts has every kind of tool item, on the same turn.
+// mail-isolation.test.ts has the other tool items, on the same turn.
 void test('a tool item stops a text task, which may have had effects', async (t) => {
   standIn(t, { item: { method: 'item/started', type: 'mcpToolCall' } })
   const result = await complete(codexProvider(), request())

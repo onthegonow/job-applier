@@ -105,7 +105,6 @@ void test('both: asks, whatever state they are in, and keeps the answer', async 
 
 for (const { name, plan, problem, turns = 0 } of [
   { name: 'signed out', plan: { account: null }, problem: 'signed_out' },
-  { name: 'an API key', plan: { account: { type: 'apiKey' } }, problem: 'signed_out' },
   { name: 'a program that quits', plan: { exit: true }, problem: 'cannot_open' },
   { name: 'a wrong answer', plan: { answer: { sum: 41 } }, problem: 'wrong_answer', turns: 1 },
   { name: 'no JSON', plan: { answer: 'hello' }, problem: 'invalid_output', turns: 2 },

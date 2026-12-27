@@ -47,6 +47,16 @@ Run these and fix failures and missing translations:
 
 Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verify changed interactions, keyboard access and focus in the app.
 
+### Tests
+
+- Extend an existing scenario before adding one, and keep one scenario per flow. Plain logic gets a plain unit test, without a server.
+- Load data from `packages/functions/test/lib/fixtures`. `const db = await workspace(t)` gives a filled tracker in milliseconds. The files in `fixtures/areas/` export its records and the assistant's canned answers.
+- To add a fixture, put the rows or answers in the file of their area and call them from its `seed…` function. `workspace.ts` rebuilds its copy by itself.
+- Invent every name, address and text. `scripts/pikku-native.test.ts` refuses email addresses and links that are not made up, but it cannot recognise a real name or a copied text.
+- A new test file must stay under 3 seconds.
+- Keep one fast test each for a workflow's retries, waits, repeated steps and uncertain outside effects.
+- Real Chrome runs only with `bun run test:browser` and in the Mac build. Chrome can stall there when the machine is busy, so the Mac build can still fail on it.
+
 ### When the test budget fails
 
 `test-budget.json` caps the number of test files and, in CI only, the seconds per file and for all files. Extend an existing test file, share a fixture, fake the wait or the program, or remove a case that another test covers. Raise a cap only with the owner's agreement, and lower it after a cut. `test-timings.json` only tells CI how fast its machine is, so leave it alone.
