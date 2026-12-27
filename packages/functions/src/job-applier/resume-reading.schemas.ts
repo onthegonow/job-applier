@@ -87,3 +87,24 @@ export const ResumeReadingResult = z.object({
 export const ResumeDecision = z.object({ approve: z.boolean() })
 /** The gate's name. The workflow repeats it as a literal, and a test keeps the two equal. */
 export const resumeApproval = 'Review the main résumé'
+
+export const PaperSize = z.enum(['letter', 'a4', 'both'])
+export const ResumePreferences = z.object({
+  /** The paper sizes that résumés are made in. Null until chosen, which makes both. */
+  paper: PaperSize.nullable(),
+  /** The most pages the person wants. Null when they stated none. Nothing enforces it. */
+  maxPages: z.number().int().nullable(),
+})
+export const ResumePreferencesInput = z
+  .object({
+    paper: PaperSize.optional(),
+    maxPages: z
+      .number()
+      .int()
+      .min(1)
+      .max(10)
+      .nullable()
+      .optional()
+      .describe('Only a length the person stated themselves. Null takes it back.'),
+  })
+  .describe('What is left out stays as it is.')

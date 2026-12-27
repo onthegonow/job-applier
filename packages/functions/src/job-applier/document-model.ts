@@ -29,12 +29,16 @@ const timeLimit = 300000
 const noYears =
   'The résumé states no years of experience, so none are supplied. State no number of years, and judge the opening without them.'
 const block = (preferences: string) => (preferences ? [preferences] : [])
+/** Only what the person asked for. The app counts pages and says so, but refuses nothing. */
+const length = (pages: number) =>
+  `The applicant wants the whole résumé on at most ${pages} ${pages === 1 ? 'page' : 'pages'}. Follow this as an instruction: where the text is likely to run over, make edits that shorten it, and add no length. Never drop a fact that a top priority needs.`
 const stageRequest = (stage: Stage, data: Context, prompt: string, preferences: string) => ({
   effort: stage === 'Review and amend' ? ('high' as const) : ('medium' as const),
   prompt: [
     rules,
     prompts[data.document],
     ...(data.document === 'letter' && !data.years ? [noYears] : []),
+    ...(data.maxPages ? [length(data.maxPages)] : []),
     ...block(preferences),
     prompt,
     JSON.stringify(data),

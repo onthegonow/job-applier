@@ -10,8 +10,10 @@ import {
   writePrivate,
   readJson,
   lockedApplication,
+  movePrivate,
   writeJson,
   type JobApplierPaths,
+  type JobRecord,
 } from './storage.js'
 
 type Region = 'eu' | 'us' | 'eu-enterprise'
@@ -21,12 +23,28 @@ type DraftName = 'posting' | Region | 'us-main' | 'eu-main'
 type Pair = { left: DraftName; right: DraftName; mode: 'both' | 'left' | 'right' }
 const base = (root: string) => resolve(root, 'local/cv-editor')
 const read = (path: string) => readPrivate(path).toString('utf8')
-function mainFolder(root: string, region: Region) {
+const regions = ['us', 'eu'] as const
+type Paper = (typeof regions)[number]
+const otherThan = (region: Paper): Paper => (region === 'us' ? 'eu' : 'us')
+function ownFolder(root: string, region: Region) {
   const dir = base(root)
   if (region === 'eu-enterprise') return resolve(dir, region)
   if (region === 'eu') return dir
   const current = resolve(dir, 'us-main')
   return pathExists(current) ? current : resolve(dir, 'us-v2')
+}
+const ownTemplate = (root: string, region: Region) =>
+  resolve(ownFolder(root, region), 'template.html')
+/** The only paper size in use, when the app made the main résumé and the person chose one size. */
+export function soleRegion(root: string): Paper | null {
+  const [region, second] = regions.filter((each) => pathExists(ownTemplate(root, each)))
+  return region && !second && madeByApp(read(ownTemplate(root, region))) ? region : null
+}
+/** A résumé in one paper size serves every region. */
+function mainFolder(root: string, region: Region) {
+  if (region !== 'eu-enterprise' && !pathExists(ownTemplate(root, region)))
+    return ownFolder(root, soleRegion(root) ?? region)
+  return ownFolder(root, region)
 }
 function branchFolder(root: string, region: Region, jobId: string) {
   return resolve(applicationFolder(jobId, jobApplierPaths(root)), 'resumes', region)
@@ -52,27 +70,46 @@ export function parentSnapshot(region: Region, root: string, jobId: string) {
 export function branches(root: string, jobId?: string) {
   if (jobId === undefined) return []
   loadJob(jobId, jobApplierPaths(root))
-  return (['us', 'eu'] as const).filter((region) =>
-    pathExists(resolve(branchFolder(root, region, jobId), 'draft.json')),
-  )
+  return regions.filter((region) => hasCopy(root, region, jobId))
+}
+const hasCopy = (root: string, region: Region, jobId: string) =>
+  pathExists(resolve(branchFolder(root, region, jobId), 'draft.json'))
+
+/** The résumé a job uses by default. With one paper size, only an earlier copy goes before it. */
+export function jobRegion(
+  id: string,
+  job: JobRecord,
+  { root }: JobApplierPaths,
+  sole = soleRegion(root),
+) {
+  if (!sole) return defaultRegion(job)
+  const other = otherThan(sole)
+  const used = !hasCopy(root, sole, id) && hasCopy(root, other, id) ? other : sole
+  return used === 'eu' ? 'EU' : 'US'
 }
 
 export function comparison(next?: Pair, root = jobApplierPaths().root, jobId?: string): Pair {
   const available = branches(root, jobId)
+  const sole = soleRegion(root)
   const global = resolve(base(root), 'comparison.json')
   const path = jobId ? resolve(base(root), 'comparisons', jobId + '.json') : global
   const fallback: Pair = jobId
     ? {
         left: 'posting',
-        right: defaultRegion(loadJob(jobId, jobApplierPaths(root))) === 'EU' ? 'eu' : 'us',
+        right:
+          jobRegion(jobId, loadJob(jobId, jobApplierPaths(root)), jobApplierPaths(root), sole) ===
+          'EU'
+            ? 'eu'
+            : 'us',
         mode: 'right',
       }
-    : { left: 'us', right: 'eu', mode: 'both' }
+    : sole
+      ? { left: sole, right: otherThan(sole), mode: 'left' }
+      : { left: 'us', right: 'eu', mode: 'both' }
   const valid = (key: DraftName) =>
     (key === 'posting' && !!jobId) ||
     (key === 'eu-enterprise' && enterpriseAvailable(root, jobId)) ||
-    key === 'us' ||
-    key === 'eu' ||
+    ((key === 'us' || key === 'eu') && (!sole || key === sole || available.includes(key))) ||
     available.some((r) => key === r + '-main')
   if (next) {
     if (next.left === next.right || !valid(next.left) || !valid(next.right))
@@ -81,6 +118,7 @@ export function comparison(next?: Pair, root = jobApplierPaths().root, jobId?: s
     return next
   }
   const old = readJson<Pair>(path, fallback)
+  if (sole && !(valid(old.left) && valid(old.right))) return fallback
   const left = valid(old.left) ? old.left : old.right === 'us' ? 'eu' : 'us'
   const right = valid(old.right) && old.right !== left ? old.right : left === 'us' ? 'eu' : 'us'
   return { left, right, mode: old.mode }
@@ -97,7 +135,12 @@ export function editorSnapshot(region: Region, root: string, jobId?: string) {
     : jobId
       ? mainFolder(root, parentRegion(region, root, jobId))
       : main
-  const template = read(resolve(source, 'template.html'))
+  const kept = read(resolve(source, 'template.html'))
+  // A job's copy follows a later change of paper size.
+  const template =
+    branched && region !== 'eu-enterprise' && madeByApp(kept)
+      ? onPaper(kept, soleRegion(root) ?? region)
+      : kept
   const raw = read(
     resolve(source, pathExists(resolve(source, 'draft.json')) ? 'draft.json' : 'start.json'),
   )
@@ -110,6 +153,10 @@ export function hasEditor(region: Region, root: string) {
 /** How a template that the app made from the person's résumé begins. It may run to more pages. */
 export const flowingPage = '<main class="page" data-flow>'
 export const madeByApp = (template: string) => template.includes(flowingPage)
+export const paperOf = (region: Paper) => (region === 'eu' ? 'A4' : 'Letter')
+/** The same template for the other paper size. Only for one that the app made. */
+const onPaper = (template: string, region: Paper) =>
+  template.replace(/@page\{size:(?:A4|Letter)/, '@page{size:' + paperOf(region))
 /** Whether this region's main résumé came from the file the person saved. */
 export const hasMadeEditor = (region: Region, root: string) =>
   hasEditor(region, root) && madeByApp(read(resolve(mainFolder(root, region), 'template.html')))
@@ -143,6 +190,28 @@ export async function replaceMain(
     }
     for (const [name, text] of files) writePrivate(resolve(folder, name), text)
   })
+}
+
+/** Leaves the made main résumé in just these sizes. A size that goes away stays in its history. */
+export async function keepSizes(wanted: readonly Paper[], paths = jobApplierPaths()) {
+  const { root } = paths
+  const made = regions.filter((region) => pathExists(ownTemplate(root, region)))
+  if (!made.length || hasOwnTemplates(paths)) return
+  const { template, fields } = editorSnapshot(made[0], root)
+  for (const region of wanted)
+    if (!made.includes(region))
+      await replaceMain(region, { template: onPaper(template, region), fields }, root)
+  for (const region of made) {
+    if (wanted.includes(region)) continue
+    const folder = ownFolder(root, region)
+    await lockedApplication(folder, () => {
+      const at = Date.now()
+      // Without its template a size is out of use, so that goes first.
+      for (const name of ['template.html', 'draft.json'])
+        if (pathExists(resolve(folder, name)))
+          movePrivate(resolve(folder, name), resolve(folder, 'history', at + '-replaced-' + name))
+    })
+  }
 }
 // A fractional suffix orders inserted siblings without renumbering existing evidence.
 const inserted = /^(t\d+)b\d{0,79}[1-9]$/

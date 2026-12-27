@@ -19,7 +19,7 @@ import {
   type SaveJobSearchInput,
   type SaveMainResumeInput,
 } from './onboarding.schemas.js'
-import { mainResumeReading, queueReading } from './resume-reading.js'
+import { mainResumeReading, queueReading, resumePreferences } from './resume-reading.js'
 import { readScoringProfile } from './scout.js'
 import {
   jobApplierPaths,
@@ -55,12 +55,13 @@ export async function readOnboarding(
   paths = jobApplierPaths(),
   workflowService?: SingletonServices['workflowService'],
 ): Promise<z.infer<typeof Onboarding>> {
-  const [resume, saved, search, finished, reading] = await Promise.all([
+  const [resume, saved, search, finished, reading, preferences] = await Promise.all([
     db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
     db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
     readJobSearch(db),
     db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
     mainResumeReading({ kysely: db, workflowService }),
+    resumePreferences(db),
   ])
   const assistant = activeAssistant()?.name ?? null
   const state = {
@@ -74,7 +75,9 @@ export async function readOnboarding(
           : !search
             ? ('search' as const)
             : ('finish' as const),
-    resume: resume ? { name: resume.name, savedAt: resume.savedMs, reading: reading.state } : null,
+    resume: resume
+      ? { name: resume.name, savedAt: resume.savedMs, reading: reading.state, ...preferences }
+      : null,
     search:
       search && saved
         ? {

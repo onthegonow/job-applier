@@ -1,6 +1,6 @@
 import { postingSnapshot } from './requirements.js'
 import { load } from 'cheerio'
-import { editorSnapshot, parentSnapshot, withBullets } from './drafts.js'
+import { editorSnapshot, madeByApp, parentSnapshot, withBullets } from './drafts.js'
 import { join } from 'node:path'
 import { type z } from 'zod'
 import {
@@ -193,7 +193,14 @@ export function lockedPlan(
 
 export async function planResume(
   input: z.infer<typeof OutlineKey>,
-  { companyInfo, requirements, sourceHash, notes, answers }: Evidence,
+  {
+    companyInfo,
+    requirements,
+    sourceHash,
+    notes,
+    answers,
+    maxPages,
+  }: Evidence & { maxPages?: number | null },
   paths = jobApplierPaths(),
 ) {
   const { id, region } = input
@@ -236,6 +243,8 @@ export async function planResume(
     sourceHash,
     notes: JSON.stringify({ notes }),
     years: '',
+    // A résumé set up by hand keeps its own one-page rule.
+    ...(maxPages && madeByApp(template) && { maxPages }),
   }
   const contextHash = hash(facts)
   const key = { id, region, document: 'resume' as const }

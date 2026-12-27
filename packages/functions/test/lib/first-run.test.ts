@@ -19,13 +19,15 @@ import type { z } from 'zod'
 import { letterInputs } from '../../src/job-applier/letters.js'
 import { findResumes, readOnboarding } from '../../src/job-applier/onboarding.js'
 import type { Onboarding, ResumeCandidates } from '../../src/job-applier/onboarding.schemas.js'
-import { resume } from '../../src/job-applier/drafts.js'
-import { lockedPlan, planLetter } from '../../src/job-applier/outline.js'
+import { comparison, jobRegion, resume, soleRegion } from '../../src/job-applier/drafts.js'
+import { draftTask, reviewTask } from '../../src/job-applier/document-model.js'
+import { lockedPlan, planLetter, planResume } from '../../src/job-applier/outline.js'
 import type {
   MainResumeReading,
   ResumeDocument,
 } from '../../src/job-applier/resume-reading.schemas.js'
 import { assembleResume, resumeFileStem } from '../../src/job-applier/resumes.js'
+import { postingSnapshot } from '../../src/job-applier/requirements.js'
 import { refreshOpportunities } from '../../src/job-applier/scout.js'
 import { digest, jobApplierPaths, loadJob } from '../../src/job-applier/storage.js'
 import { setupState } from '../../src/lib/setup-state.js'
@@ -227,6 +229,17 @@ void test('an assistant sets up a new person who is no product manager', async (
     ],
   )
 
+  // Paper is suggested from the places and theirs to choose. Length is never asked about.
+  assert.match(state.guide!, /suggest a paper size[^]*US and Canada[^]*Do not ask about/)
+  assert.deepEqual([state.resume?.paper, state.resume?.maxPages], [null, null])
+  assert.match((await call('saveResumePreferences')).message!, /paper size or a length/)
+  await tool('saveResumePreferences', { paper: 'letter' })
+  state = await tool('saveResumePreferences', { maxPages: 1 })
+  assert.deepEqual([state.resume?.paper, state.resume?.maxPages], ['letter', 1])
+  assert.match(state.guide!, /paper: Letter\. Résumé length: at most 1 page\./)
+  state = await tool('saveResumePreferences', { maxPages: null })
+  assert.deepEqual([state.resume?.paper, state.resume?.maxPages], ['letter', null])
+
   state = await tool('finishOnboarding')
   assert.deepEqual([state.complete, state.next], [true, 'done'])
   assert.match(state.guide!, /not been read[^]*readResumeAgain/)
@@ -416,12 +429,50 @@ void test('the résumé file alone gives an editable résumé, tailored copies a
       version: 'synthetic',
     } as never),
   )
+  // A length reaches the writer and the reviewer only when the person stated one.
+  const { sourceHash } = postingSnapshot('42', paths)
+  const evidence = {
+    companyInfo: '',
+    requirements: [requirement],
+    sourceHash,
+    notes: [],
+    answers: [],
+  }
+  const tailoring = async (maxPages: number | null) => {
+    const { snapshot } = await planResume(
+      { id: '42', region: 'US' },
+      { ...evidence, maxPages } as never,
+      paths,
+    )
+    return [draftTask(snapshot), reviewTask({ ...snapshot, text: 'Synthetic', changes: [] })]
+  }
+  for (const { prompt } of await tailoring(1)) assert.match(prompt, /on at most 1 page\./)
+  for (const { prompt } of await tailoring(null)) assert.doesNotMatch(prompt, /at most|maxPages/)
+
   const { draft } = letterInputs('42', loadJob('42', paths), 'US', paths)
   assert.deepEqual(draft.contact, {
     name: 'Sam Example',
     email: 'sam@example.org',
     website: 'linkedin.com/in/sam-example',
   })
+
+  // One paper size serves every job, wherever it is, and the other goes to the history.
+  const berlin = { ...loadJob('42', paths), review: { market: 'Berlin' } }
+  assert.equal(jobRegion('43', berlin, paths), 'EU')
+  await run('saveResumePreferences', { paper: 'letter' })
+  assert.deepEqual([soleRegion(root), jobRegion('43', berlin, paths)], ['us', 'US'])
+  assert.match((await resume('eu', undefined, root)).html, /size:Letter/)
+  assert.deepEqual(comparison(undefined, root), { left: 'us', right: 'eu', mode: 'left' })
+  await run('saveResumePreferences', { paper: 'a4' })
+  assert.deepEqual([soleRegion(root), jobRegion('43', berlin, paths)], ['eu', 'EU'])
+  const onA4 = await resume('us', undefined, root, '42')
+  assert.match(onA4.html, /size:A4[^]*budget of millions/, 'the tailored copy follows')
+  assert.equal(jobRegion('42', berlin, paths), 'US', 'and stays the one in use')
+  await run('saveResumePreferences', { paper: 'both' })
+  assert.equal(soleRegion(root), null)
+  assert.equal((await resume('us', undefined, root)).version, main.version)
+  await run('saveResumePreferences', { paper: 'letter' })
+  const replacements = readdirSync(join(paths.local, 'cv-editor/us-main/history')).length
 
   // A newer file is read and reviewed the same way. The one in use stays until then.
   await run('saveMainResume', { text: lines.filter((line) => line !== right.headline).join('\n') })
@@ -431,7 +482,8 @@ void test('the résumé file alone gives an editable résumé, tailored copies a
   await reach('ready')
   const fresh = await resume('us', undefined, root)
   assert.ok(!Object.values(fresh.fields).includes(right.headline))
-  assert.equal(readdirSync(join(paths.local, 'cv-editor/us-main/history')).length, 2)
+  assert.equal(readdirSync(join(paths.local, 'cv-editor/us-main/history')).length, replacements + 2)
+  assert.equal(soleRegion(root), 'us', 'the new one is made in the chosen size only')
   // The job's copy keeps its text until it is tailored again, and then takes the new slots.
   assert.match((await resume('us', undefined, root, '42')).html, /budget of millions/)
   const moved = await tailor('t1', 'Sam Q. Example')

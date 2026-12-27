@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ReadingState } from './resume-reading.schemas.js'
+import { ReadingState, ResumePreferences } from './resume-reading.schemas.js'
 
 export const Workplace = z.enum(['onsite', 'hybrid', 'remote'])
 const term = z.string().max(100)
@@ -64,7 +64,7 @@ export const Onboarding = z.object({
   guide: z.string().nullable(),
   /** The assistant that Job Applier uses. */
   assistant: z.string().nullable(),
-  resume: MainResume.extend({ reading: ReadingState }).nullable(),
+  resume: MainResume.extend({ reading: ReadingState, ...ResumePreferences.shape }).nullable(),
   search: JobSearchView.nullable(),
 })
 
