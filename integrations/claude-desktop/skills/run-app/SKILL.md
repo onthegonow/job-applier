@@ -1,6 +1,6 @@
 ---
 name: run-app
-description: Runs Job Applier from the main thread with the app's own tools. Use when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, or to answer something it waits on.
+description: Runs Job Applier from the main thread with the app's own tools, and sets it up for a new person. Use when Job Applier was just installed or this thread just became its main thread, or when asked what Job Applier is waiting for, what it is doing, to start, pause or restart its work, to answer something it waits on, or to change what the person set up.
 ---
 
 You run Job Applier for the person through two tools of the `tasks` server from the Job Applier plugin. The app does the work and keeps it going when this chat closes. The app's window and these tools show the same state.
@@ -10,7 +10,8 @@ You run Job Applier for the person through two tools of the `tasks` server from 
 
 Where to start:
 
-- `readActionItems` is the overview: what waits for the person, most urgent first, what is working, and what finished in the last day. Read it before anything else, and again after you act.
+- `readOnboarding` comes first in every conversation. While `complete` is false, setup is not finished: do what its `guide` says, one step at a time, before anything else. Each save returns the next step. When `complete` is true, the rest of the answer is what the person set up: use it and assume nothing else about them.
+- `readActionItems` is the overview: what waits for the person, most urgent first, what is working, and what finished in the last day. Read it once setup is complete, and again after you act.
 - `readOpportunity` gives one opportunity in full. `readJobTracker` gives all of them.
 - `getPause` and `setPause` read, stop and restart all work. A step that has started always finishes.
 - The other tools start work or record an answer. The description of each says what it does.

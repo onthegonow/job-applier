@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
+import { useOnboarding } from '@/lib/onboarding'
 
 const read = () => desktop.post('/editor/setup', {})
 type Setup = Awaited<ReturnType<typeof read>>
@@ -12,7 +13,7 @@ type Need = Exclude<keyof Setup, 'folder'>
 const useSetup = () => useQuery({ queryKey: ['setup'], queryFn: read, staleTime: 5000 })
 
 const wording: Record<Need, (folder: string) => string> = {
-  scoringProfile: (folder) => m.mac__needsScoring({ file: folder + '/profile.json' }),
+  scoringProfile: () => m.mac__needsScoring(),
   resume: (folder) =>
     m.mac__needsResume({ us: folder + '/cv-editor/us-main', eu: folder + '/cv-editor' }),
   letterProfile: (folder) => m.mac__needsLetterProfile({ file: folder + '/letter-profile.json' }),
@@ -29,9 +30,11 @@ function Missing({ setup, needs }: { setup: Setup; needs: Need[] }) {
   )
 }
 
-/** Shown above an empty tracker: the first step, and what other screens will need. */
+/** Shown above an empty tracker after first-run setup: how to fill it, and what other screens need. */
 export function GetStarted() {
   const { data } = useSetup()
+  const onboarding = useOnboarding()
+  if (onboarding.data?.complete === false) return null
   const needs = data ? (Object.keys(wording) as Need[]).filter((need) => !data[need]) : []
   return (
     <section

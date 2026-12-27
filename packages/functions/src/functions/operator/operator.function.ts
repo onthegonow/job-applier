@@ -103,6 +103,12 @@ export const callOperatorTool = pikkuSessionlessFunc({
     // Each function checks its own input, so nothing is known about it here.
     const data = input as never
     const tools = {
+      readOnboarding: () => rpc.invoke('readOnboarding', data),
+      findResumes: () => rpc.invoke('findResumes', data),
+      saveMainResume: () => rpc.invoke('saveMainResume', data),
+      readMainResume: () => rpc.invoke('readMainResume', data),
+      saveJobSearch: () => rpc.invoke('saveJobSearch', data),
+      finishOnboarding: () => rpc.invoke('finishOnboarding', data),
       readActionItems: () => rpc.invoke('readActionItems', data),
       readOpportunity: () => rpc.invoke('readOpportunity', data),
       readJobTracker: () => rpc.invoke('readJobTracker', data),

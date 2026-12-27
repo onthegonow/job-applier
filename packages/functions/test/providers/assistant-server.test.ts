@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { fetch as route } from '@pikku/core/http'
+import { LocalContent } from '@pikku/core/services/local-content'
 import { setSingletonServices } from '@pikku/core/state'
 import '../../.pikku/pikku-bootstrap.gen.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
@@ -32,8 +33,18 @@ export async function assistantServer() {
   const log = (...parts: unknown[]) => void logged.push(parts.map(String).join(' '))
   const logger = { info: log, warn: log, error: log, debug: log, trace: log, setLevel() {} }
   const variables = { get: async () => undefined }
+  const content = new LocalContent(
+    {
+      localFileUploadPath: join(root, 'content'),
+      uploadUrlPrefix: '/upload',
+      assetUrlPrefix: '/content',
+    },
+    logger as never,
+    'test-signing-key',
+  )
   setSingletonServices({
     kysely: db,
+    content,
     catalogSheets: localSheetStore(db),
     logger,
     variables,
@@ -72,6 +83,7 @@ export async function assistantServer() {
   return {
     root,
     db,
+    content,
     queue: taskQueue(db),
     access,
     logged,

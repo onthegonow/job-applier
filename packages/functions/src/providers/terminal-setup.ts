@@ -116,7 +116,10 @@ function question(setup: Setup): Pick<z.infer<typeof TerminalSetup>, 'question' 
         answers: ['Yes', 'No'],
       }
     case 'done':
-      return { question: `Job Applier uses ${app!.name}. Setup is complete.`, answers: names }
+      return {
+        question: `Job Applier uses ${app!.name}. Next, call the app’s tool readOnboarding and follow its guide until it is complete.`,
+        answers: names,
+      }
   }
 }
 

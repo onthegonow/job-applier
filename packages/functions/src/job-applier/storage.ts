@@ -7,6 +7,7 @@ import { programOf } from '../providers/detect.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
 import { execFile, spawn } from 'node:child_process'
+import { readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { promisify } from 'node:util'
 import { createHash, randomUUID } from 'node:crypto'
@@ -227,6 +228,55 @@ export function selectRegion(job: JobRecord, explicit?: Region): Region {
 export const pathExists = existsSync
 export const realPath = realpathSync
 export const readPrivate = (path: string): Buffer => readFileSync(path)
+
+const packaged = /^\.|^node_modules$|^Library$|\.(?:app|bundle|framework|photoslibrary)$/i
+
+/**
+ * The person's own files in `folders` and three levels below, by name. It opens no file, follows
+ * no link and leaves out the app's own folder. Folders macOS keeps closed are named.
+ */
+export async function personalFiles(
+  folders: string[],
+  wanted: (name: string) => boolean,
+  own: string,
+) {
+  const files: { path: string; modifiedMs: number }[] = []
+  const unreadable: string[] = []
+  const waiting = folders.map((path) => ({ path, depth: 0 }))
+  // A large disk must not keep the person waiting. The nearest folders are looked at first.
+  for (let looked = 0; waiting.length && looked < 4000; looked++) {
+    const { path, depth } = waiting.shift()!
+    const entries = await readdir(path, { withFileTypes: true }).catch(
+      (error: { code?: string }) => {
+        if (!depth && error.code !== 'ENOENT') unreadable.push(path)
+        return []
+      },
+    )
+    for (const entry of entries) {
+      const each = join(path, entry.name)
+      if (entry.isDirectory()) {
+        if (depth < 3 && each !== own && !packaged.test(entry.name))
+          waiting.push({ path: each, depth: depth + 1 })
+      } else if (entry.isFile() && !entry.name.startsWith('.') && wanted(entry.name)) {
+        const seen = await stat(each).catch(() => null)
+        if (seen) files.push({ path: each, modifiedMs: seen.mtimeMs })
+      }
+    }
+  }
+  return { files, unreadable }
+}
+
+/** Reads one file the person named by its full path, or null. `~` is their home folder. */
+export async function readPersonalFile(path: string, home: string, maxBytes: number) {
+  const full = path.replace(/^~(?=\/)/, home)
+  if (!isAbsolute(full)) return null
+  try {
+    const seen = await stat(full)
+    return seen.isFile() && seen.size <= maxBytes ? await readFile(full) : null
+  } catch {
+    return null
+  }
+}
 
 export const chromiumOverride = () => process.env.PRINT_CHROMIUM
 // Set only for the renderer a preview starts. Pages are always printed offline;

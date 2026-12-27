@@ -1,0 +1,259 @@
+import { Check, CircleDashed } from 'lucide-react'
+import { useId, useRef, useState, type ReactNode } from 'react'
+import type { I18nString } from '@pikku/react'
+import { Button } from '@project/blocks/ui/button'
+import { Checkbox } from '@project/blocks/ui/checkbox'
+import { Input } from '@project/blocks/ui/input'
+import { Label } from '@project/blocks/ui/label'
+import { Textarea } from '@project/blocks/ui/textarea'
+import { asI18n, m } from '@/i18n/messages'
+import {
+  resumeFiles,
+  useFinish,
+  useOnboarding,
+  useSaveResume,
+  useSaveSearch,
+  type Onboarding,
+} from '@/lib/onboarding'
+import { problem } from '@/lib/preview'
+
+function ResumeForm({ resume }: { resume: Onboarding['resume'] }) {
+  const field = useId()
+  const input = useRef<HTMLInputElement>(null)
+  const [file, choose] = useState<File>()
+  const save = useSaveResume()
+  return (
+    <form
+      className="space-y-2"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!file) return
+        save.mutate(file, {
+          onSuccess: () => {
+            choose(undefined)
+            if (input.current) input.current.value = ''
+          },
+        })
+      }}
+    >
+      {resume && (
+        <p className="wrap-anywhere">
+          {m.setup__resumeSaved({
+            name: resume.name,
+            date: new Date(resume.savedAt).toLocaleDateString(),
+          })}
+        </p>
+      )}
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="min-w-0 flex-1 space-y-1">
+          <Label htmlFor={field}>
+            {resume ? m.setup__resumeReplace() : m.setup__resumeChoose()}
+          </Label>
+          <Input
+            id={field}
+            ref={input}
+            type="file"
+            accept={resumeFiles}
+            onChange={(event) => choose(event.target.files?.[0])}
+          />
+        </div>
+        <Button type="submit" size="sm" disabled={!file || save.isPending}>
+          {m.setup__resumeSave()}
+        </Button>
+      </div>
+      {save.isSuccess && <p role="status">{m.setup__saved()}</p>}
+      {save.isError && <p role="alert">{problem(save.error, m.setup__failed())}</p>}
+    </form>
+  )
+}
+
+const workplaces = {
+  onsite: () => m.setup__onsite(),
+  hybrid: () => m.setup__hybrid(),
+  remote: () => m.setup__remote(),
+}
+type Workplace = keyof typeof workplaces
+const everyWorkplace = Object.keys(workplaces) as Workplace[]
+
+const lines = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+const written = (search: Onboarding['search']) => ({
+  roles: search?.roles.join('\n') ?? '',
+  locations: search?.locations.join('\n') ?? '',
+  queries: search?.queries.join('\n') ?? '',
+  workplaces: search?.workplaces.length ? search.workplaces : everyWorkplace,
+})
+
+function SearchForm({ search }: { search: Onboarding['search'] }) {
+  const id = useId()
+  const [draft, edit] = useState<ReturnType<typeof written>>()
+  const save = useSaveSearch()
+  const shown = draft ?? written(search)
+  const area = (name: 'roles' | 'locations' | 'queries', label: I18nString, hint: I18nString) => (
+    <div className="space-y-1">
+      <Label htmlFor={id + name}>{label}</Label>
+      <Textarea
+        id={id + name}
+        rows={2}
+        aria-describedby={id + name + 'hint'}
+        value={shown[name]}
+        onChange={(event) => edit({ ...shown, [name]: event.target.value })}
+      />
+      <p id={id + name + 'hint'} className="text-xs text-muted-foreground">
+        {hint}
+      </p>
+    </div>
+  )
+  return (
+    <form
+      className="space-y-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        save.mutate(
+          {
+            roles: lines(shown.roles),
+            locations: lines(shown.locations),
+            queries: lines(shown.queries),
+            // Every box ticked is no preference.
+            workplaces:
+              shown.workplaces.length === everyWorkplace.length ? [] : [...shown.workplaces],
+          },
+          { onSuccess: () => edit(undefined) },
+        )
+      }}
+    >
+      {area('roles', m.setup__roles(), m.setup__rolesHint())}
+      {area('locations', m.setup__locations(), m.setup__locationsHint())}
+      <div role="group" aria-label={m.setup__workplaces()} className="flex flex-wrap gap-4">
+        {everyWorkplace.map((each) => (
+          <Label key={each}>
+            <Checkbox
+              checked={shown.workplaces.includes(each)}
+              onCheckedChange={(on) =>
+                edit({
+                  ...shown,
+                  workplaces: everyWorkplace.filter((one) =>
+                    one === each ? on === true : shown.workplaces.includes(one),
+                  ),
+                })
+              }
+            />
+            {workplaces[each]()}
+          </Label>
+        ))}
+      </div>
+      {area('queries', m.setup__queries(), m.setup__queriesHint())}
+      <Button
+        type="submit"
+        size="sm"
+        disabled={save.isPending || !draft || !lines(shown.roles).length}
+      >
+        {m.setup__searchSave()}
+      </Button>
+      {save.isSuccess && !draft && <p role="status">{m.setup__saved()}</p>}
+      {save.isError && <p role="alert">{problem(save.error, m.setup__failed())}</p>}
+    </form>
+  )
+}
+
+function Step({
+  done,
+  title,
+  children,
+}: {
+  done: boolean
+  title: I18nString
+  children: ReactNode
+}) {
+  const Icon = done ? Check : CircleDashed
+  return (
+    <li className="flex items-start gap-2">
+      <Icon aria-hidden className="mt-0.5 size-4 shrink-0" />
+      <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex flex-wrap gap-x-2">
+          <h3 className="font-medium">{title}</h3>
+          <span className="text-muted-foreground">{done ? m.setup__done() : m.setup__open()}</span>
+        </div>
+        {children}
+      </div>
+    </li>
+  )
+}
+
+const takeFocus = (button: HTMLButtonElement | null) => button?.focus()
+
+/** The first-run steps. The person does them here or with their assistant; both save the same. */
+export function FirstRun() {
+  const { data } = useOnboarding()
+  const finish = useFinish()
+  // The button goes away with the steps, so focus moves to the one that replaces it.
+  if (data?.complete && finish.isSuccess)
+    return (
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+        <p role="status">{m.setup__complete()}</p>
+        <Button size="sm" variant="ghost" ref={takeFocus} onClick={() => finish.reset()}>
+          {m.setup__dismiss()}
+        </Button>
+      </div>
+    )
+  if (!data || data.complete) return null
+  const { assistant, resume, search } = data
+  return (
+    <section
+      aria-labelledby="first-run"
+      className="mb-3 space-y-4 rounded-xl border bg-background p-4 text-sm shadow-sm"
+    >
+      <div className="space-y-1">
+        <h2 id="first-run" className="font-semibold">
+          {m.setup__title()}
+        </h2>
+        <p>{assistant ? m.setup__intro({ name: asI18n(assistant) }) : m.setup__introAlone()}</p>
+      </div>
+      <ol className="space-y-4">
+        <Step done={!!assistant} title={m.setup__assistant()}>
+          <p>
+            {assistant
+              ? m.setup__assistantChosen({ name: asI18n(assistant) })
+              : m.setup__assistantOpen()}
+          </p>
+        </Step>
+        <Step done={!!resume} title={m.setup__resume()}>
+          <ResumeForm resume={resume} />
+        </Step>
+        <Step done={!!search} title={m.setup__search()}>
+          <SearchForm search={search} />
+        </Step>
+      </ol>
+      <Button
+        size="sm"
+        disabled={!resume || !search || finish.isPending}
+        onClick={() => finish.mutate()}
+      >
+        {m.setup__finish()}
+      </Button>
+      {finish.isError && <p role="alert">{problem(finish.error, m.setup__failed())}</p>}
+    </section>
+  )
+}
+
+/** The stored résumé and search in Settings. Until setup is done, the tracker shows them. */
+export function SearchSettings() {
+  const { data, isError } = useOnboarding()
+  if (!data) return isError ? <p role="alert">{m.flow__error()}</p> : null
+  if (!data.complete) return null
+  return (
+    <>
+      <section className="space-y-2">
+        <h3 className="font-semibold">{m.setup__resume()}</h3>
+        <ResumeForm resume={data.resume} />
+      </section>
+      <section className="space-y-2">
+        <h3 className="font-semibold">{m.setup__search()}</h3>
+        <SearchForm search={data.search} />
+      </section>
+    </>
+  )
+}

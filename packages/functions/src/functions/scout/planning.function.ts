@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { BadRequestError } from '#pikku/error'
+import { readJobSearch } from '../../job-applier/onboarding.js'
 import { listScoutJobs, reviewArchivedBatch } from '../../job-applier/scout.js'
 import { planTrackerSync } from '../../job-applier/sheets-plan.js'
 import { reviewMapSchema, trackerPlanSchema } from '../../job-applier/scout.schemas.js'
@@ -54,9 +55,14 @@ export const reviewScoutBatch = pikkuSessionlessFunc({
   input: reviewScoutBatchInput,
   errors: [BadRequestError],
   output: reviewScoutBatchOutput,
-  func: async ({ logger }, { batchId, reviews }, { rpc }) => {
+  func: async ({ kysely, logger }, { batchId, reviews }, { rpc }) => {
     try {
-      const reviewed = await reviewArchivedBatch(batchId, reviews)
+      const reviewed = await reviewArchivedBatch(
+        batchId,
+        reviews,
+        undefined,
+        await readJobSearch(kysely),
+      )
       await rpc
         .startWorkflow('reconcileApplications', {})
         .catch(() => logger.warn('Reviewed jobs queued for recovery.'))

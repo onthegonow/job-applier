@@ -2,6 +2,7 @@ import { join } from 'node:path'
 import { normalizedName } from './companies.js'
 import { ActionError } from './codex-client.js'
 import { edit, lookup, type OwnedTurn, type Store, type Ticket } from './codex-queue.js'
+import { readJobSearch } from './onboarding.js'
 import { archiveIntake, newIntake, postingId, readIntake } from './scout.js'
 import { digest, readJson, localIntakeUrl, loadCatalog, type JobApplierPaths } from './storage.js'
 
@@ -91,7 +92,7 @@ export async function archiveListing(
     .executeTakeFirstOrThrow()
   // Without a receipt the listing was already archived, so there is nothing to add.
   if (!run.progressJson) return
-  await archiveIntake(JSON.parse(run.progressJson).batchId, paths)
+  await archiveIntake(JSON.parse(run.progressJson).batchId, paths, await readJobSearch(db))
   const saved = loadCatalog(paths)[jobId]!
   const archivePath = saved.versions.at(-1)?.path
   if (!archivePath) throw new ActionError('response')

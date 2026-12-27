@@ -2,6 +2,7 @@ import { editApplication } from '../../job-applier/submission.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 import { z } from 'zod'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { readJobSearch } from '../../job-applier/onboarding.js'
 import { archiveIntake } from '../../job-applier/scout.js'
 import { planTrackerSync } from '../../job-applier/sheets-plan.js'
 import { verifyLetterRevision } from '../../job-applier/letters.js'
@@ -22,7 +23,8 @@ export const archiveCapturedJobs = pikkuSessionlessFunc({
     'Archive an immutable capture batch. Replayed captures reuse their archive fingerprint.',
   input: ArchiveBatchInput,
   output: ArchiveBatchOutput,
-  func: async (_services, { batchId }) => archiveIntake(batchId),
+  func: async ({ kysely }, { batchId }) =>
+    archiveIntake(batchId, undefined, await readJobSearch(kysely)),
 })
 
 export const planDiscoveryTracker = pikkuSessionlessFunc({

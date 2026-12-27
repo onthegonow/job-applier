@@ -1,0 +1,261 @@
+import { randomUUID } from 'node:crypto'
+import { basename, join } from 'node:path'
+import { Readable } from 'node:stream'
+import type { Kysely } from 'kysely'
+import type { ContentService } from '@pikku/core/services'
+import type { z } from 'zod'
+import type { DB } from '#job-db/schema.gen.js'
+import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
+import { homeFolder } from '../providers/detect.js'
+import { activeAssistant } from '../providers/settings.js'
+import { linkedInSearches } from './job-search.js'
+import { onboardingGuide } from './onboarding-guide.js'
+import {
+  JobSearch,
+  type MainResumeLink,
+  type Onboarding,
+  type ResumeCandidates,
+  type SaveJobSearchInput,
+  type SaveMainResumeInput,
+} from './onboarding.schemas.js'
+import { readScoringProfile } from './scout.js'
+import {
+  jobApplierPaths,
+  localIntakeUrl,
+  personalFiles,
+  readPersonalFile,
+  type JobApplierPaths,
+} from './storage.js'
+
+type Db = Kysely<DB>
+type Services = { kysely: Db; content: ContentService }
+
+const bucket = 'files'
+const extension = /\.(?:pdf|docx|md|txt)$/i
+const uploaded = /^resumes\/[0-9a-f-]{36}\.(?:pdf|docx|md|txt)$/
+const maxBytes = 10 * 1024 * 1024
+const wrongType = 'Choose a PDF, Word (.docx), .md or .txt file. Export any other format as PDF.'
+
+/** The person's saved search, or null before they set one. */
+export async function readJobSearch(db: Db): Promise<JobSearch | null> {
+  const row = await db.selectFrom('jobApplierJobSearch').selectAll().executeTakeFirst()
+  if (!row) return null
+  return JobSearch.parse({
+    roles: JSON.parse(row.rolesJson),
+    locations: JSON.parse(row.locationsJson),
+    workplaces: JSON.parse(row.workplacesJson),
+    queries: JSON.parse(row.queriesJson),
+  })
+}
+
+export async function readOnboarding(
+  db: Db,
+  paths = jobApplierPaths(),
+): Promise<z.infer<typeof Onboarding>> {
+  const [resume, saved, search, finished] = await Promise.all([
+    db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
+    db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
+    readJobSearch(db),
+    db.selectFrom('jobApplierOnboarding').select('completedMs').executeTakeFirst(),
+  ])
+  const assistant = activeAssistant()?.name ?? null
+  const state = {
+    assistant,
+    next: finished
+      ? ('done' as const)
+      : !assistant
+        ? ('assistant' as const)
+        : !resume
+          ? ('resume' as const)
+          : !search
+            ? ('search' as const)
+            : ('finish' as const),
+    resume: resume ? { name: resume.name, savedAt: resume.savedMs } : null,
+    search:
+      search && saved
+        ? {
+            ...search,
+            savedAt: saved.savedMs,
+            linkedin: linkedInSearches(search),
+            markets: Object.keys(readScoringProfile(paths, search).markets ?? {}),
+          }
+        : null,
+  }
+  return { ...state, complete: !!finished, guide: onboardingGuide(state) }
+}
+
+const resumeName = /r[eé]sum[eé]|(?<!\p{L})cv(?!\p{L})|curriculum/iu
+
+/** The folders where a person usually keeps a résumé. */
+export const usualFolders = () =>
+  ['Documents', 'Desktop', 'Downloads'].map((name) => join(homeFolder(), name))
+
+/** Likely résumés in these folders, newest first. No file is opened. */
+export async function findResumes(
+  folders: string[],
+  paths: JobApplierPaths = jobApplierPaths(),
+): Promise<z.infer<typeof ResumeCandidates>> {
+  const { files, unreadable } = await personalFiles(
+    folders,
+    // macOS can store é as two characters.
+    (name) => /\.(?:pdf|docx|md)$/i.test(name) && resumeName.test(name.normalize('NFC')),
+    paths.root,
+  )
+  return {
+    files: files
+      .sort((a, b) => b.modifiedMs - a.modifiedMs)
+      .slice(0, 8)
+      .map(({ path, modifiedMs }) => ({
+        path,
+        name: basename(path),
+        modifiedAt: new Date(modifiedMs).toISOString(),
+      })),
+    unreadable,
+  }
+}
+
+/** Refuses a file that is not what its name says, so nothing unreadable is kept as a résumé. */
+function check(name: string, bytes: Uint8Array) {
+  const type = extension.exec(name)?.[0].toLowerCase()
+  if (!type) throw new BadRequestError(wrongType)
+  if (!bytes.length) throw new BadRequestError('This file is empty.')
+  if (bytes.length > maxBytes) throw new BadRequestError('Choose a file of at most 10 MB.')
+  const start = Buffer.from(bytes.subarray(0, 1024)).toString('latin1')
+  const matches =
+    type === '.pdf'
+      ? start.includes('%PDF-')
+      : type === '.docx'
+        ? start.startsWith('PK')
+        : !Buffer.from(bytes).toString('utf8').includes('\ufffd') && !bytes.includes(0)
+  if (!matches) throw new BadRequestError(`This is not a readable ${type} file.`)
+}
+
+const newKey = (name: string) =>
+  `resumes/${randomUUID()}${extension.exec(name)?.[0].toLowerCase() ?? ''}`
+
+export async function resumeUpload(content: ContentService, name: string, contentType: string) {
+  if (!extension.test(name)) throw new BadRequestError(wrongType)
+  // Storage logs its keys, and a résumé's file name often holds a person's name.
+  return content.getUploadURL({ bucket, fileKey: newKey(name), contentType })
+}
+
+const stored = async (content: ContentService, key: string) =>
+  (await content.listFilesByPrefix(bucket, key)).includes(key)
+
+async function received(
+  content: ContentService,
+  { path, text, upload }: z.infer<typeof SaveMainResumeInput>,
+) {
+  if ([path, text, upload].filter((each) => each !== undefined).length !== 1)
+    throw new BadRequestError('Give a path, the text or an upload, and only one of them.')
+  if (upload) {
+    const { fileKey, name } = upload
+    if (!uploaded.test(fileKey) || !(await stored(content, fileKey)))
+      throw new BadRequestError('Upload the résumé first.')
+    try {
+      const bytes = await content.readFileAsBuffer({ bucket, key: fileKey })
+      check(name, bytes)
+      check(fileKey, bytes)
+    } catch (error) {
+      await content.deleteFile({ bucket, key: fileKey })
+      throw error
+    }
+    return { fileKey, name }
+  }
+  const name = path === undefined ? 'Résumé.md' : basename(path)
+  // Before anything is read, so that this opens nothing but documents.
+  if (!extension.test(name)) throw new BadRequestError(wrongType)
+  const bytes =
+    path === undefined
+      ? Buffer.from(text!.trim())
+      : await readPersonalFile(path, homeFolder(), maxBytes)
+  if (!bytes) throw new BadRequestError('No readable file of at most 10 MB is at this path.')
+  check(name, bytes)
+  const fileKey = newKey(name)
+  if (!(await content.writeFile({ bucket, key: fileKey, stream: Readable.from([bytes]) })))
+    throw new ConflictError('The résumé could not be stored. Try again.')
+  return { fileKey, name }
+}
+
+/** Keeps a copy of the chosen résumé as the main one, in place of the copy before it. */
+export async function saveMainResume(
+  { kysely, content }: Services,
+  input: z.infer<typeof SaveMainResumeInput>,
+) {
+  const { fileKey, name } = await received(content, input)
+  const row = { fileKey, name, savedMs: Date.now() }
+  try {
+    const before = await kysely.transaction().execute(async (tx) => {
+      const old = await tx.selectFrom('jobApplierMainResume').select('fileKey').executeTakeFirst()
+      await tx
+        .insertInto('jobApplierMainResume')
+        .values({ id: 1, ...row })
+        .onConflict((c) => c.column('id').doUpdateSet(row))
+        .execute()
+      return old?.fileKey
+    })
+    if (before && before !== fileKey) await content.deleteFile({ bucket, key: before })
+  } catch (error) {
+    const kept = await kysely
+      .selectFrom('jobApplierMainResume')
+      .select('fileKey')
+      .where('fileKey', '=', fileKey)
+      .executeTakeFirst()
+    if (!kept) await content.deleteFile({ bucket, key: fileKey })
+    throw error
+  }
+}
+
+export async function mainResumeLink({
+  kysely,
+  content,
+}: Services): Promise<z.infer<typeof MainResumeLink>> {
+  const row = await kysely
+    .selectFrom('jobApplierMainResume')
+    .selectAll()
+    .executeTakeFirstOrThrow(() => new NotFoundError('No main résumé is saved yet.'))
+  const url = await content.getDownloadURL({ bucket, key: row.fileKey, expiresInSeconds: 300 })
+  return {
+    name: row.name,
+    savedAt: row.savedMs,
+    url: url.startsWith('/') ? localIntakeUrl('/api' + url) : url,
+  }
+}
+
+const tidy = (items: string[] = []) => [
+  ...new Set(items.map((item) => item.trim()).filter(Boolean)),
+]
+
+export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchInput>) {
+  const roles = tidy(input.roles)
+  const locations = tidy(input.locations)
+  const workplaces = [...new Set(input.workplaces)]
+  const queries = tidy(input.queries)
+  if (!roles.length) throw new BadRequestError('Name at least one role type.')
+  if (!locations.length && workplaces.join() !== 'remote')
+    throw new BadRequestError('Name a location, or choose only remote work.')
+  const row = {
+    rolesJson: JSON.stringify(roles),
+    locationsJson: JSON.stringify(locations),
+    workplacesJson: JSON.stringify(workplaces),
+    queriesJson: JSON.stringify(queries),
+    savedMs: Date.now(),
+  }
+  await db
+    .insertInto('jobApplierJobSearch')
+    .values({ id: 1, ...row })
+    .onConflict((c) => c.column('id').doUpdateSet(row))
+    .execute()
+}
+
+export async function finishOnboarding(db: Db) {
+  const { resume, search, complete } = await readOnboarding(db)
+  if (complete) return
+  if (!resume) throw new ConflictError('Save the main résumé first.')
+  if (!search) throw new ConflictError('Save the job search first.')
+  await db
+    .insertInto('jobApplierOnboarding')
+    .values({ id: 1, completedMs: Date.now() })
+    .onConflict((c) => c.column('id').doNothing())
+    .execute()
+}

@@ -2,6 +2,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { load } from 'cheerio'
 import { z } from 'zod'
+import { searchProfile } from './job-search.js'
+import type { JobSearch } from './onboarding.schemas.js'
 import {
   archivePath,
   jobApplierPaths,
@@ -213,8 +215,15 @@ function validateBatch(input: unknown) {
   return byId
 }
 
-export function readScoringProfile(paths = jobApplierPaths()): ScoringProfile {
-  return readJson<ScoringProfile>(join(paths.local, 'profile.json'))
+/** The person's own weights if they keep any in `profile.json`, or the ones their search gives. */
+export function readScoringProfile(
+  paths = jobApplierPaths(),
+  search: JobSearch | null = null,
+): ScoringProfile {
+  const own = readJson<ScoringProfile | null>(join(paths.local, 'profile.json'), null)
+  if (own) return own
+  if (!search) throw new Error('Save the job search first: the role types and locations.')
+  return searchProfile(search)
 }
 
 export function refreshOpportunities(
@@ -223,13 +232,19 @@ export function refreshOpportunities(
   paths = jobApplierPaths(),
   now = new Date(),
   batchId?: string,
+  search: JobSearch | null = null,
 ): ScoutJob[] {
   const batch = validateBatch(items)
   const assessment = reviewMapSchema.parse(reviews)
   // Only a review is scored, so a new install can save postings before it has a profile.
   let profile: ScoringProfile | undefined
   const score = (review: PostingReview) =>
-    rankOpportunity(review, (profile ??= readScoringProfile(paths)))
+    rankOpportunity(review, (profile ??= readScoringProfile(paths, search)))
+  // The person may have changed their locations since a posting was reviewed.
+  const rescore = (review: PostingReview) => {
+    const now = (profile ??= readScoringProfile(paths, search))
+    return rankOpportunity(review, { ...now, markets: { [review.market]: 0, ...now.markets } })
+  }
   for (const [id, review] of Object.entries(assessment)) {
     const item = batch.get(id)
     if (!item) throw new Error('Reviews must refer to this capture batch.')
@@ -283,7 +298,7 @@ export function refreshOpportunities(
   }
 
   for (const row of Object.values(rows)) {
-    row.score = row.review && row.review.track !== false ? score(row.review) : null
+    row.score = row.review && row.review.track !== false ? rescore(row.review) : null
     for (const version of row.versions) {
       const path = resolveArchive(row.id, version.path, paths)
       if (!pathsToWrite.has(path)) archivePath(row.id, { ...row, versions: [version] }, paths)
@@ -410,10 +425,14 @@ export function readIntake(batchId: string, paths = jobApplierPaths()) {
   ]
 }
 
-export async function archiveIntake(batchId: string, paths = jobApplierPaths()) {
+export async function archiveIntake(
+  batchId: string,
+  paths = jobApplierPaths(),
+  search: JobSearch | null = null,
+) {
   const items = readIntake(batchId, paths)
   await lockedApplication(paths.opportunities, () =>
-    refreshOpportunities(items, {}, paths, new Date(), batchId),
+    refreshOpportunities(items, {}, paths, new Date(), batchId, search),
   )
   return { jobIds: items.map(postingId) }
 }
@@ -422,6 +441,7 @@ export async function reviewArchivedBatch(
   batchId: string,
   reviews: Record<string, PostingReview>,
   paths = jobApplierPaths(),
+  search: JobSearch | null = null,
 ) {
   const items = readIntake(batchId, paths)
   return lockedApplication(paths.opportunities, () => {
@@ -433,7 +453,7 @@ export async function reviewArchivedBatch(
         throw new Error('Archive this batch and review the current posting before scoring.')
       }
     }
-    refreshOpportunities(items, reviews, paths)
+    refreshOpportunities(items, reviews, paths, new Date(), undefined, search)
     return { reviewedIds: Object.keys(reviews) }
   })
 }

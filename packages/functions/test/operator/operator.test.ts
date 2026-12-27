@@ -12,8 +12,14 @@ import { assistantServer, mcpClient } from '../providers/assistant-server.test.j
 const generated = (file: string) =>
   JSON.parse(readFileSync(fileURLToPath(new URL('../../.pikku/' + file, import.meta.url)), 'utf8'))
 
-/** The page route of each tool. `readOpportunity` has none: it joins two of the others. */
+/** The page route of each tool. `readOpportunity` joins two others, and the page has a file picker. */
 const tools: Record<string, string | null> = {
+  readOnboarding: '/onboarding/read',
+  findResumes: null,
+  saveMainResume: '/onboarding/resume/save',
+  readMainResume: '/onboarding/resume/open',
+  saveJobSearch: '/onboarding/search/save',
+  finishOnboarding: '/onboarding/finish',
   readActionItems: '/editor/actions',
   readOpportunity: null,
   readJobTracker: '/editor/tracker',
@@ -61,6 +67,7 @@ const withoutTool: Record<string, string> = {
   'sheet-sync.http.ts': 'Google Sheets sync is unsupported.',
   'codex.http.ts': 'The tracker row and the overview carry each browser request’s state.',
   'company.http.ts': 'Read on its own page. Nothing waits on it.',
+  requestResumeUpload: 'The main agent gives a path or text. Only the window uploads a file.',
   startInterviewReading: 'Transcripts are added and read on the Interviews page.',
   getInterviews: 'Transcripts are added and read on the Interviews page.',
   getInterview: 'Transcripts are added and read on the Interviews page.',

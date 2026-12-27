@@ -1,10 +1,10 @@
 # Job Applier
 
-A local Pikku app for finding product roles, reviewing US and EU résumé drafts, composing cited cover letters and preparing applications. Codex operates the browser and the connected Google Sheet on demand. No background agent submits jobs.
+A local Pikku app for finding jobs, reviewing US and EU résumé drafts, composing cited cover letters and preparing applications. Codex operates the browser and the connected Google Sheet on demand. No background agent submits jobs.
 
 [Frontend rules and agent instructions](AGENTS.md#frontend-rules)
 
-See [first-run Lead thread setup](INBOX-WORKFLOW.md#designate-the-job-applier-lead) to connect recruiting and workflow alerts. For a standalone install use `bun lead.mjs` with the server’s JOB_APPLIER_ROOT and JOB_APPLIER_API.
+On a new copy the app and its assistant ask for a main résumé and for the role types and locations to search. [Setup](INBOX-WORKFLOW.md#set-up-a-new-person) says how. See [first-run Lead thread setup](INBOX-WORKFLOW.md#designate-the-job-applier-lead) to connect recruiting and workflow alerts. For a standalone install use `bun lead.mjs` with the server’s JOB_APPLIER_ROOT and JOB_APPLIER_API.
 
 ## Run locally
 

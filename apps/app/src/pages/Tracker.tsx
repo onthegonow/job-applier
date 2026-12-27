@@ -21,6 +21,7 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
 import { AssistantNotice } from '@/components/AssistantNotice'
+import { FirstRun } from '@/components/Onboarding'
 import { GetStarted } from '@/components/SetupNotice'
 import { CopyButton } from '@/components/editor/BrowserRequest'
 import {
@@ -439,6 +440,7 @@ export function Tracker() {
           <JobBoards />
         </TabsContent>
         <TabsContent value="jobs" className="min-w-0">
+          <FirstRun />
           {!data.jobs.length && (
             <div className="mb-3">
               <GetStarted />
