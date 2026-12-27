@@ -84,7 +84,7 @@ One Mac runs two copies of Job Applier at once, with one plugin for both:
 
 | | Dev | Release candidate |
 |---|---|---|
-| Start it with | `bun run dev:live` | The app, `Job Applier RC` |
+| Start it with | `bun run dev:live` | The app, `Job Applier RC`, or `bun run rc:refresh --fast` |
 | Data | `~/Library/Application Support/Job Applier/Data`, the real data | `~/Library/Application Support/Job Applier RC/Data`, empty at first |
 | PDFs, unless a folder was chosen | `~/Documents/Job Applier/Résumés` | `~/Documents/Job Applier RC/Résumés` |
 | Address | `127.0.0.1:7204`, and 7205 for its API | `127.0.0.1:7304`, or a free port when that is taken |
@@ -109,6 +109,43 @@ Run it from a checkout that is on the newest `origin/main`; it refuses any other
 If signing fails, there is no need to build again. The error gives the command that repeats it, `bun run release:mac <run> --rc`. Open the DMG it makes and drag **Job Applier RC** to Applications.
 
 Without `--rc`, `release:mac` refuses such a run, so a release candidate cannot become a release by mistake. The one switch is `JOB_APPLIER_CHANNEL=rc`, which the workflow sets. It adds `tauri.rc.conf.json` to the build. To build here instead, use `JOB_APPLIER_CHANNEL=rc bun run package:dmg`, then `JOB_APPLIER_CHANNEL=rc bun run notarize:mac`.
+
+### Refresh it in under a minute
+
+```bash
+bun run rc:refresh --fast
+```
+
+This is for testing new work in chats. It builds only the server and its pages, here, with the steps of the full build, and starts that server **in place of the app, without the app's window**. The port, data, export folder, log and name stay the same, so chats that use `rc` notice nothing. Open it in a browser at `http://127.0.0.1:7304/app`. The old one keeps running during the build and is away for a few seconds.
+
+- The checkout must be on the newest `origin/main` and have no uncommitted changes, because the build uses its files.
+- `--empty` works as above.
+- If anything the window is made from changed since the installed app's commit (`apps/app/src-tauri` and the recovery page), or that commit is unknown, it says so and does the full build instead, about 8 minutes.
+- The server and its `build-commit` are in `~/Library/Application Support/Job Applier RC/Server`, beside `Data`. The installed app is not changed.
+- The server keeps running until the next refresh or a restart of the Mac. Until then Job Applier RC does not open: it says that its data folder is in use. `bun run rc:refresh` without `--fast` goes back to the app. To only stop the server:
+
+  ```bash
+  pkill -xf "$HOME/Library/Application Support/Job Applier RC/Server/pikku-server"
+  ```
+
+It does **not** exercise:
+
+- the packaged app: its window, menu-bar icon, notifications, how it starts and supervises the server, and its safety copy before a migration (`--fast` migrates without one)
+- signing, the hardened runtime, its entitlements and notarization
+- the checks and tests that GitHub runs before a build
+- macOS permissions as the app has them: the server has those of the program you ran the command from
+
+The setup screen may say that the plugin needs an update, because the server is at another path than the app. The installed plugin keeps working.
+
+So test a release with the full build, never with this.
+
+To try a commit that is not on `main`, or to test this command, give it a home folder and a port of its own. It then leaves the real release candidate alone:
+
+```bash
+bun run rc:refresh --fast --home /tmp/rc-trial --port 47311
+```
+
+The data is in `Library/Application Support/Job Applier RC/Data` in that folder. A plugin started with that `HOME` finds it as `rc`. Stop its server with the command above and that folder in place of `$HOME`.
 
 ### Empty the release candidate's data
 
