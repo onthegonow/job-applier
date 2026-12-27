@@ -245,9 +245,9 @@ void test('an assistant sets up a new person who is no product manager', async (
   ])
   assert.deepEqual(state.search?.markets, ['Pennsylvania', 'Remote', 'Other'])
 
-  // The ranking comes after the search, is asked for once it can be saved, and holds nothing up.
-  assert.equal(state.priorities, null)
-  assert.match(prioritiesGuide({ ...state, priorities: { saved: false } })!, /saveSearchPriorities/)
+  // The ranking comes after the search and holds nothing up.
+  assert.equal(state.priorities?.saved, false)
+  assert.match(state.guide!, /saveSearchPriorities/)
   for (const no of [
     { ...state, priorities: { saved: true } },
     { ...state, search: null, priorities: { saved: false } },

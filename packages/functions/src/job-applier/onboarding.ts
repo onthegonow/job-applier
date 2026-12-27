@@ -24,6 +24,7 @@ import {
 import { mainResumeReading, queueReading, resumePreferences } from './resume-reading.js'
 import { readScoringProfile } from './scout.js'
 import { searchSuggestion } from './search-ideas.js'
+import { readSearchPrioritiesState } from './search-priorities.js'
 import {
   jobApplierPaths,
   localIntakeUrl,
@@ -55,11 +56,8 @@ export async function readJobSearch(db: Db): Promise<JobSearch | null> {
   })
 }
 
-/**
- * Whether the person ranked what matters most in a job, or null while this version cannot save it.
- * MERGE feat/search-weights: replace the body with `readSearchPrioritiesState(db)`.
- */
-const searchPriorities = async (_db: Db): Promise<{ saved: boolean } | null> => null
+/** Whether the person ranked what matters most in a job. */
+const searchPriorities = (db: Db) => readSearchPrioritiesState(db)
 
 /** Whether the person has a main résumé that did not come from a file saved here. */
 const hasMainResume = async (db: Db, { root }: JobApplierPaths) =>
