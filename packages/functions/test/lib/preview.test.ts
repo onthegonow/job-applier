@@ -275,6 +275,7 @@ const known = {
   'scripts/update-e2e/build.ts': 'test only',
   'scripts/update-trial.ts': 'test only',
   'scripts/verify.ts': 'developer command, run by hand',
+  'scripts/dev-data.ts': 'developer command, run by hand',
 }
 const outbound =
   /child_process|\bBun\.(?:spawn|spawnSync|\$|connect|udpSocket|listen|dns|fetch|FetchSession|SQL|sql|postgres|RedisClient|redis|S3Client|s3|WebView|openInEditor|cron)|from 'bun'|\bBun\[|(?<![-.\w])fetch\b|globalThis\.|node:(?:https?|http2|net|tls|dgram|dns|worker_threads|cluster)\b|\bWebSocket\b|\bEventSource\b|new Worker\b|\bbun:ffi\b|playwright|undici|axios|\bexeca\b|createRequire|process\.binding/

@@ -1,0 +1,70 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  applyMigrations,
+  migrations,
+  migrationsBefore,
+} from '../packages/functions/test/lib/fixtures/synthetic.js'
+import { freePort, written } from './dev-data.js'
+
+const script = join(import.meta.dirname, 'dev-data.ts')
+const lock = join(import.meta.dirname, '../packages/functions/src/lib/data-lock.ts')
+
+void test('ports are free ones, and never those of the older tracker', async (t) => {
+  const other = createServer().listen(0, '127.0.0.1')
+  t.after(() => other.close())
+  await once(other, 'listening')
+  const { port: taken } = other.address() as { port: number }
+  const free = await freePort()
+  assert.equal(await freePort(free), free)
+  for (const refused of [taken, 3000, 7104]) assert.notEqual(await freePort(refused), refused)
+  assert.notEqual(await freePort(free, [free]), free)
+})
+
+void test('only files a person writes restart the server', () => {
+  for (const file of ['lib/preview.ts', 'sqlite/0047-new.sql', 'reset-password.tsx'])
+    assert.equal(written(file), true, file)
+  for (const file of ['paraglide', 'paraglide/messages.js', 'scaffold/rpc.gen.ts', 'lib/.a.ts.swp'])
+    assert.equal(written(file), false, file)
+})
+
+void test('live data is refused while a server holds it, then copied and migrated once', async (t) => {
+  const data = mkdtempSync(join(tmpdir(), "job applier's data "))
+  t.after(() => rmSync(data, { recursive: true, force: true }))
+  const last = readdirSync(migrations).toSorted().at(-1)!
+  await applyMigrations(join(data, 'pikku.db'), migrationsBefore(last))
+  writeFileSync(join(data, 'secrets.json'), '{}')
+  const dev = (...args: string[]) =>
+    spawnSync(process.execPath, ['--no-env-file', script, ...args], { encoding: 'utf8' })
+
+  const hold = `await (await import(${JSON.stringify(lock)})).lockDataFolder(${JSON.stringify(data)})
+    console.log('held'); setInterval(() => {}, 1000)`
+  const app = spawn(process.execPath, ['-e', hold], { stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => app.kill())
+  await once(app.stdout, 'data')
+  const refused = dev('prepare', data, '--backup')
+  assert.equal(refused.status, 75)
+  assert.match(refused.stderr, /already using/)
+  assert.equal(readdirSync(data).includes('backups'), false)
+  app.kill()
+  await once(app, 'exit')
+
+  const day = 'dev-' + new Date().toLocaleDateString('sv')
+  const copies = [`${day}-before-${last.replace('.sql', '')}.db`, `${day}.db`]
+  const prepared = dev('prepare', data, '--backup')
+  assert.equal(prepared.status, 0, prepared.stderr)
+  assert.ok(prepared.stdout.includes('Migrations applied: ' + last))
+  assert.deepEqual(readdirSync(join(data, 'backups')).toSorted(), copies)
+  assert.equal(dev('prepare', data, '--backup').stdout, '')
+  // Without its database or keys there is nothing to open, and nothing is made in its place.
+  const empty = join(data, 'empty')
+  mkdirSync(empty)
+  assert.match(dev('live', '--data', empty).stderr, /Open the installed Job Applier once/)
+  assert.deepEqual(readdirSync(empty), [])
+})

@@ -10,6 +10,30 @@ On a new copy the app and its assistant ask for a main résumé and for the role
 
 Use Bun 1.5 or later and a current Node 24 installation. The existing private checkout contains the configured workspace. A code-only checkout needs the private inputs described in [the plan](PLAN.md) to display real jobs or résumés.
 
+### Work on the app with hot reload
+
+After `bun install --frozen-lockfile`, two commands run the app with hot reload beside any other copy. They need no `.env` or database setup, never use ports 7104 and 3000, and print the address when the app is ready. The address is also in `.pikku-runtime/dev-live.url` or `dev-copy.url` while the server runs. Each checkout runs one dev server at a time, so give every branch its own worktree.
+
+```sh
+bun run dev:copy   # a private preview copy: sending, form filling and syncing are off
+bun run dev:live   # the installed app's own data: everything is on
+```
+
+- `dev:copy` picks free ports. It makes its copy once, with `preview:data`, from the installed app's data and keeps it in `~/Library/Caches/job-applier-dev/<worktree>`. Add `--fresh` to copy again, or `--from <folder>` to copy another data folder or checkout.
+- `dev:live` opens the data in `~/Library/Application Support/Job Applier/Data`, on port 7204 when it is free. Quit the installed app first: only one server can hold the data, and the second one refuses to start. Before the first start of each day, and before a migration, it saves a copy of `pikku.db` in the data folder's `backups`. Pending migrations are then applied, which leaves the installed app older than its data until you update it. `--data <folder>` uses another folder of the same shape.
+
+| You change | What happens |
+| --- | --- |
+| Pages, components, styles, translations | The browser updates at once (Vite) |
+| The inside of a function, or a helper | The API server restarts by itself, in about 4 seconds |
+| A new function, route, schema, workflow or email | Pikku generates, then the server restarts, in about 20 seconds |
+| A migration in `db/sqlite` | `dev:copy` applies it and restarts. `dev:live` waits until you run it again |
+| `package.json`, `pikku.config.json`, `.env` | Stop the command and run it again |
+
+A restart ends background work that is running, as quitting the app does.
+
+### Set up a checkout with its own data
+
 ```sh
 bun install --frozen-lockfile
 # Once per installation, store a private signing key in the ignored environment file.
