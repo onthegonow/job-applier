@@ -55,11 +55,7 @@ function sealed(html: string) {
 }
 
 const words = (text: string) =>
-  text
-    .toUpperCase()
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/\p{M}/gu, '')
+  text.toUpperCase().toLowerCase().normalize('NFKD').replace(/\p{M}/gu, '')
 
 /**
  * Refuses a PDF that lacks words of the résumé, as an applicant system would read it. Other scripts

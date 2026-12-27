@@ -14,7 +14,8 @@ export function misfit(doc: Document, fields: Record<string, string>) {
     return { kind, text: line.length > 60 ? line.slice(0, 60).trimEnd() + '…' : line }
   }
   for (const [id, text] of Object.entries(fields))
-    if (text.trim() && slots.get(id)?.textContent !== text.replace(/\r\n?/g, '\n')) return found('missing', text)
+    if (text.trim() && slots.get(id)?.textContent !== text.replace(/\r\n?/g, '\n'))
+      return found('missing', text)
   const wide = Array.from(
     page.querySelectorAll('li,.heading,.details,.links,article,header,section,p'),
   ).find((el) => el.scrollWidth > el.clientWidth + 1)

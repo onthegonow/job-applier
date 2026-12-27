@@ -39,7 +39,9 @@ Object.assign(fields, {
   t8: '',
   t10: 'Beispielstraße 1,',
   t11: '10000 Example City',
-  t20: 'Ran the back-office for “Smith & Søn” – 40\u00a0% less effort · 3 → 1 hours, <checked> by the finance office and '.repeat(2),
+  t20: 'Ran the back-office for “Smith & Søn” – 40\u00a0% less effort · 3 → 1 hours, <checked> by the finance office and '.repeat(
+    2,
+  ),
   t22: '',
   t20b5: 'An added bullet\nwith a second line',
 })

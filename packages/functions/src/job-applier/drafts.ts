@@ -325,25 +325,27 @@ export function renderDraft(template: string, fields: Fields) {
       .replaceAll('>', '&gt;')
       .replaceAll('"', '&quot;')
 
-  return withBullets(template, fields)
-    .replace('</style>', slotRule + '</style>')
-    .replace(
-      /(<span data-field="(t\d+(?:b\d+)?)">)<\/span>/g,
-      (_, start, id) => start + escape(fields[id] ?? '') + '</span>',
-    )
-    // A bullet whose text the person removed leaves no dot behind.
-    .replace(/<li>((?:(?!<\/li>)[^])*)<\/li>/g, (whole, text) =>
-      hasText(text) ? whole : '<li style="display:none">' + text + '</li>',
-    )
-    .replace(/<a href="([^"]*)">(<span data-field="(t\d+)">)/g, (_, href, tag, id) => {
-      const text = (fields[id] ?? '').trim()
-      let url = ''
-      if (!text) return '<a>' + tag
-      if (href.startsWith('tel:')) url = 'tel:' + text.replace(/[^+\d]/g, '')
-      else if (href.startsWith('mailto:')) url = 'mailto:' + text
-      else url = 'https://' + text.replace(/^https?:\/\//i, '')
-      return '<a href="' + escape(url) + '">' + tag
-    })
+  return (
+    withBullets(template, fields)
+      .replace('</style>', slotRule + '</style>')
+      .replace(
+        /(<span data-field="(t\d+(?:b\d+)?)">)<\/span>/g,
+        (_, start, id) => start + escape(fields[id] ?? '') + '</span>',
+      )
+      // A bullet whose text the person removed leaves no dot behind.
+      .replace(/<li>((?:(?!<\/li>)[^])*)<\/li>/g, (whole, text) =>
+        hasText(text) ? whole : '<li style="display:none">' + text + '</li>',
+      )
+      .replace(/<a href="([^"]*)">(<span data-field="(t\d+)">)/g, (_, href, tag, id) => {
+        const text = (fields[id] ?? '').trim()
+        let url = ''
+        if (!text) return '<a>' + tag
+        if (href.startsWith('tel:')) url = 'tel:' + text.replace(/[^+\d]/g, '')
+        else if (href.startsWith('mailto:')) url = 'mailto:' + text
+        else url = 'https://' + text.replace(/^https?:\/\//i, '')
+        return '<a href="' + escape(url) + '">' + tag
+      })
+  )
 }
 
 export function ensureResumeReady(root: string, jobId: string, region: string) {

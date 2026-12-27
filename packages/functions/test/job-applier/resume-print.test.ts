@@ -61,7 +61,10 @@ void test('a print that would lose text is refused, and names the text', mac, as
     /overflows at “Last words Last words/,
   )
   await assert.rejects(print({ t11: 'City\n'.repeat(5) }), /overflows at “City/)
-  assert.throws(() => assertPrinted(renderDraft(template, fields), 'Zoë Exämple'), /does not show “Invented/)
+  assert.throws(
+    () => assertPrinted(renderDraft(template, fields), 'Zoë Exämple'),
+    /does not show “Invented/,
+  )
   const paths = jobApplierPaths(mkdtempSync(join(tmpdir(), 'resume-print-')))
   t.after(() => rmSync(paths.root, { recursive: true, force: true }))
   writePrivate(join(paths.local, 'cv-editor/template.html'), template)
