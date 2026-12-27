@@ -11,7 +11,7 @@ function ResumePage() {
     <>
       <ResumeReview />
       {!reviewing && (
-        <Requires needs={['resume']}>
+        <Requires needs={['resume']} quiet={!!data && !['none', 'ready'].includes(data.state)}>
           <HomePage />
         </Requires>
       )}
