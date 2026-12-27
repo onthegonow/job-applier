@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { test, type Mock } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -85,7 +85,9 @@ void test('a report that cannot be sent is kept, sent again by its workflow, and
   await app.start('15min')
   const arrived: { url: string; body: unknown }[] = []
   let answer = async () => new Response('', { status: 502 })
-  t.mock.method(globalThis, 'fetch', (async (url: URL, init: RequestInit) => {
+  // The fixture has replaced it already. A second mock would outlive this test.
+  const network = globalThis.fetch as unknown as Mock<typeof fetch>
+  network.mock.mockImplementation((async (url: URL, init: RequestInit) => {
     arrived.push({ url: String(url), body: JSON.parse(String(init.body)) })
     return answer()
   }) as never)

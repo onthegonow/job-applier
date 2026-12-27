@@ -252,6 +252,8 @@ const known = {
   'packages/functions/src/job-applier/google-sheets.ts': 'Google Sheets',
   'packages/functions/src/job-applier/requirements.ts': 'requirements model',
   'packages/functions/src/job-applier/company-research.ts': 'company pages',
+  'packages/functions/src/job-applier/bug-report.ts':
+    'the update server, after the person pressed Send',
   'packages/functions/src/job-applier/pdf.ts': 'offline Chromium in the PDF worker',
   'packages/functions/src/job-applier/form-capture.js': 'run by an assistant in its own browser',
   'packages/functions/src/job-applier/browser-capture.js': 'run by an assistant in its own browser',

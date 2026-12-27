@@ -2,6 +2,7 @@ import { constants } from 'node:os'
 import * as pikkuErrors from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
 import settings from '../../../../release/settings.json' with { type: 'json' }
+import { refuseInPreview } from '../lib/preview.js'
 import { readSetup } from '../providers/setup.js'
 import { macVersion, serverLog } from './storage.js'
 import { installedVersion } from './updates.js'
@@ -146,6 +147,7 @@ export async function deliverReport(
     .where('sentMs', 'is', null)
     .executeTakeFirst()
   if (!report?.body) return true
+  refuseInPreview()
   try {
     const answer = await fetch(new URL('/v1/bug-reports', settings.updateOrigin), {
       method: 'POST',
