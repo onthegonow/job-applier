@@ -51,7 +51,12 @@ enum Reason {
     Interview,
     /// The assistant cannot work while work waits for it.
     Assistant,
+    Offer,
+    /// A prepared application, with its résumé and letter, waits at its gate.
     Review,
+    /// Suggestions or a letter written on their own, outside a prepared application.
+    Resume,
+    Letter,
     Form,
 }
 
@@ -64,8 +69,11 @@ fn reason(item: &Item, work_waits: bool) -> Option<Reason> {
         "submit" => Some(Reason::Submit),
         "outreachReply" => Some(Reason::Reply),
         "interviewReply" => Some(Reason::Interview),
-        // The prepared résumé and letter wait at this gate. The list has no item for each alone.
+        "offer" => Some(Reason::Offer),
+        // While this waits, the list names neither of the two documents alone.
         "approval" => Some(Reason::Review),
+        "resumeDraft" => Some(Reason::Resume),
+        "letterDraft" => Some(Reason::Letter),
         "answers" | "nextPage" => Some(Reason::Form),
         "browserBlocked" if item.route == "/app/forms" => Some(Reason::Form),
         "assistantInstall" | "assistantChoose" | "assistantCheck" | "assistantFix"
@@ -86,6 +94,9 @@ fn sentence(reason: Reason) -> &'static str {
         Reason::Reply => "A contact replied on LinkedIn.",
         Reason::Interview => "An interview was requested. Review the reply.",
         Reason::Assistant => "The assistant cannot work, and work is waiting for it.",
+        Reason::Offer => "An email brings an offer.",
+        Reason::Resume => "Résumé suggestions are ready for your review.",
+        Reason::Letter => "A cover letter draft is ready for your review.",
         Reason::Review => "A prepared application waits for your review.",
         Reason::Form => "An application form needs your attention.",
     }
@@ -290,6 +301,9 @@ mod tests {
             ("interviewReply", Reason::Interview),
             ("interviewReplyUncertain", Reason::Unknown),
             ("approval", Reason::Review),
+            ("offer", Reason::Offer),
+            ("resumeDraft", Reason::Resume),
+            ("letterDraft", Reason::Letter),
             ("answers", Reason::Form),
             ("nextPage", Reason::Form),
             ("browserBlocked", Reason::Form),

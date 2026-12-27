@@ -11,7 +11,7 @@ CREATE TABLE job_applier_bug_reports_new (
   sent_ms INTEGER
 );
 INSERT INTO job_applier_bug_reports_new (report_id, report_key, body, created_ms, sent_ms)
-  SELECT 'before-0049:' || report_key, report_key, NULL, sent_ms, sent_ms FROM job_applier_bug_reports;
+  SELECT 'before:' || report_key, report_key, NULL, sent_ms, sent_ms FROM job_applier_bug_reports;
 DROP TABLE job_applier_bug_reports;
 ALTER TABLE job_applier_bug_reports_new RENAME TO job_applier_bug_reports;
 CREATE INDEX job_applier_bug_reports_key ON job_applier_bug_reports (report_key);

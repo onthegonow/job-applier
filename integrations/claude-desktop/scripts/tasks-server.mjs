@@ -143,13 +143,14 @@ const checkTools = [
 const tools = [...(mainThreadOnly ? checkTools : workerTools), ...threadTools, ...appTools]
 
 // A finished answer should survive a restart of Job Applier, so an unreachable server gets
-// about a minute. A refusal is final.
+// about a minute. A refusal is final, and so is what the app said itself.
+const final = (error) => error.cause === 'refused' || error.cause === 'tool'
 async function patiently(path, body, again = () => true) {
   for (let pause = 500; ; pause *= 2) {
     try {
       return await call(path, body)
     } catch (error) {
-      if (error.cause === 'refused' || pause > 32_000 || !again(error)) throw error
+      if (final(error) || pause > 32_000 || !again(error)) throw error
       await new Promise((resolve) => setTimeout(resolve, pause))
     }
   }
@@ -211,7 +212,7 @@ const run = {
   },
   async task_step(input) {
     const { live, answer } = await patiently('step', input, neverArrived).catch((error) => {
-      throw error.cause === 'refused' || neverArrived(error) ? error : new Error('lost')
+      throw final(error) || neverArrived(error) ? error : new Error('lost')
     })
     if (!live) throw new Error('over')
     return answer ?? {}

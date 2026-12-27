@@ -13,11 +13,17 @@ export const localFile = (...parts) => join(local, ...parts)
 /** Sent with every call, so the app can say when this plugin needs an update. */
 const plugin = { version: '0.6.3' }
 
+/** The status of the refusal that says how to update this plugin. */
+const UPDATE_PLUGIN = 426
+
 /** Where the guard says which of the plugin's agents is about to claim a task. */
 export const guardFile = (taskId) =>
   localFile('assistant', 'guard-' + createHash('sha256').update(taskId).digest('hex'))
 
-/** Throws when the server cannot be reached or refuses. No error holds the token or a body. */
+/**
+ * Throws when the server cannot be reached or refuses. No error holds the token or a body. Only how
+ * to update an old plugin is passed on in the app's words.
+ */
 export const call = (path, body, timeoutMs) => post('tasks/' + path, body, timeoutMs)
 
 /**
@@ -50,7 +56,8 @@ async function post(path, body, timeoutMs = 30_000, explain = false) {
     signal: AbortSignal.timeout(timeoutMs),
   })
   if (!response.ok) {
-    const said = explain ? (await response.json().catch(() => null))?.message : undefined
+    // Only this refusal is about the plugin itself, so its words are passed on from every route.
+    const said = explain || response.status === UPDATE_PLUGIN ? (await response.json().catch(() => null))?.message : undefined
     if (typeof said === 'string') throw new Error(said, { cause: 'tool' })
     throw new Error(`Refused with ${response.status}`, { cause: 'refused' })
   }
