@@ -12,7 +12,6 @@ fn main() {
         "update_state",
         "update_check",
         "update_install",
-        "update_invite",
         "update_unsaved",
         "update_by_hand",
         "server_retry",

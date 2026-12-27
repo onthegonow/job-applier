@@ -10,7 +10,7 @@ import {
 import { dirname, join } from 'node:path'
 import settings from '../../release/settings.json' with { type: 'json' }
 
-/** Where releases and invites are kept. */
+/** Where releases are kept. */
 export type Bucket = {
   /** The text stored under `key`, or null when nothing is. Any other trouble throws. */
   read: (key: string) => string | null
@@ -66,7 +66,6 @@ export function ownerToken() {
 const places: [RegExp, (name: string) => string][] = [
   [/^channels\/(\w+)\.json$/, (channel) => `/v1/owner/channels/${channel}`],
   [/^releases\/([\d.]+)\/release\.json$/, (version) => `/v1/owner/releases/${version}`],
-  [/^invites\/([0-9a-f]+)\.json$/, (hash) => `/v1/owner/invites/${hash}`],
 ]
 const files = /^releases\/([\d.]+)\/app\.(tar\.gz|dmg)$/
 

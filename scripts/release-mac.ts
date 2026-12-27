@@ -1,7 +1,7 @@
 // bun run release:mac <run> [--notes <file>] [--replace-key] [--dry-run <folder>]
 //
 // Takes the unsigned app that GitHub built in <run>, signs and notarizes it with the
-// keys on this Mac, and offers it to Early. `--dry-run` signs with no certificate and
+// keys on this Mac, and offers it to Early, which is what every installed copy gets. `--dry-run` signs with no certificate and
 // with a throwaway key, skips Apple, and keeps the result in a folder. `--replace-key` is for
 // a lost or stolen updater key: copies people have now cannot install such a release.
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
@@ -133,7 +133,7 @@ try {
     },
     { archive, image },
   )
-  say(`${version} is offered to Early. For everyone: bun run release:promote ${version}`)
+  say(`${version} is out: installed copies update to it by themselves.`)
 } finally {
   rmSync(work, { recursive: true, force: true })
 }

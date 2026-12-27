@@ -14,7 +14,6 @@ import { setSingletonServices } from '@pikku/core/state'
 import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { sql } from 'kysely'
 import type { DB } from '#updates-db/schema.gen.js'
-import { codeHash } from '../../../release/layout.ts'
 import { serverBucket, type Curl } from '../../../scripts/release/bucket.ts'
 import { createSingletonServices } from '../src/services.js'
 import '../.pikku/pikku-bootstrap.gen.js'
@@ -105,62 +104,33 @@ async function release(version: string) {
   assert.equal((await owner(`/releases/${version}`, details(version))).status, 200)
   return (await owner('/channels/early', { version })).status
 }
-let invites = 0
-async function invite(channel: 'early' | 'everyone') {
-  const code = `synthetic${String(invites++).padStart(3, '0')}invitecode`
-  const saved = await owner(`/invites/${await codeHash(code)}`, { channel, active: true })
-  assert.equal(saved.status, 200)
-  return code
-}
-const offer = async (code: string, current = '1.0.0') => {
-  const found = await ask(`/v1/updates/darwin/aarch64/${current}`, code)
+const offer = async (current = '1.0.0') => {
+  const found = await ask(`/v1/updates/darwin/aarch64/${current}`)
   return found.status === 200 ? ((await found.json()) as { version: string }).version : found.status
 }
 
-void test('nothing is given without an invite that is on, or changed without the owner token', async () => {
-  const code = await invite('early')
-  const paths = ['/v1/invite', '/v1/updates/darwin/aarch64/1.0.0']
-  for (const path of paths)
-    for (const wrong of [undefined, 'short', 'synthetic999invitecode', token])
-      assert.equal((await ask(path, wrong)).status, 401, `${path} with ${wrong}`)
-  assert.equal((await ask('/v1/invite', code)).status, 204)
+void test('anyone may ask for an update, and nothing changes without the owner token', async () => {
   assert.equal((await ask('/health')).status, 200)
-
-  // An invite code is not the owner, and neither is nobody.
-  for (const wrong of [undefined, code, 'x'.repeat(44)]) {
+  assert.equal(await offer(), 204)
+  assert.equal((await ask('/download')).status, 404)
+  for (const wrong of [undefined, 'x'.repeat(44)]) {
     assert.equal((await ask('/v1/owner/channels/early', wrong)).status, 401)
-    const made = { channel: 'early', active: true }
-    assert.equal(
-      (await ask(`/v1/owner/invites/${'a'.repeat(64)}`, wrong, 'POST', made)).status,
-      401,
-    )
+    const moved = { version: '1.0.1' }
+    assert.equal((await ask('/v1/owner/channels/early', wrong, 'POST', moved)).status, 401)
   }
-  // Only the hash is kept.
-  const stored = await kysely.selectFrom('invite').select('codeHash').execute()
-  assert.ok(stored.every((row) => /^[0-9a-f]{64}$/.test(row.codeHash) && row.codeHash !== code))
-
-  const hash = await codeHash(code)
-  assert.equal((await owner(`/invites/${hash}`, { channel: 'early', active: false })).status, 200)
-  for (const path of [...paths, `/install/${code}`])
-    assert.equal((await ask(path, code)).status, 401, path)
 })
 
-void test('each channel is offered its own version, forward only, in the form the updater reads', async () => {
-  const early = await invite('early')
-  const everyone = await invite('everyone')
-  assert.equal(await offer(early), 204)
-  assert.equal((await ask(`/install/${everyone}`)).status, 404)
-
+void test('every copy is offered what Early has, forward only, in the form the updater reads', async () => {
   // Nothing is offered until both files have arrived whole.
   assert.equal((await owner('/releases/1.0.1', details('1.0.1'))).status, 422)
   assert.equal(await upload('1.0.1', 'archive', 'cut off'), 200)
   assert.equal(await upload('1.0.1', 'image', 'synthetic image'), 200)
   assert.equal((await owner('/releases/1.0.1', details('1.0.1'))).status, 422)
   assert.equal((await owner('/channels/early', { version: '1.0.1' })).status, 404)
-  assert.equal(await offer(early), 204)
+  assert.equal(await offer(), 204)
   assert.equal(await release('1.0.1'), 200)
 
-  const found = await ask('/v1/updates/darwin/aarch64/1.0.0', early)
+  const found = await ask('/v1/updates/darwin/aarch64/1.0.0')
   const body = (await found.json()) as Record<string, string>
   const { url, ...rest } = body
   assert.deepEqual(rest, {
@@ -173,22 +143,18 @@ void test('each channel is offered its own version, forward only, in the form th
   assert.equal(new URL(url!).origin, origin)
   const download = await send(new Request(url!))
   assert.equal(await download.text(), archive('1.0.1'))
-  // The link is the permission: without its signature the file is private.
+  // Without the link's signature the file is not served.
   assert.equal((await send(new Request(url!.split('?')[0]!))).status, 403)
-  const image = await ask(`/install/${early}`)
+  const image = await ask('/download')
   assert.equal(image.status, 302)
   const link = new URL(image.headers.get('location')!, origin)
   assert.match(link.pathname, /Job-Applier-1\.0\.1\.dmg$/)
   assert.equal(await (await send(new Request(link))).text(), 'synthetic image')
 
-  // Everyone gets nothing that only Early has.
-  assert.equal(await offer(everyone), 204)
-  assert.equal((await ask(`/install/${everyone}`)).status, 404)
   assert.equal((await owner('/channels/everyone', { version: '1.0.1' })).status, 200)
-  assert.equal(await offer(everyone), '1.0.1')
-  for (const current of ['1.0.1', '1.1.0', '2.0.0']) assert.equal(await offer(early, current), 204)
-  assert.equal((await ask('/v1/updates/darwin/aarch64/nonsense', early)).status, 422)
-  assert.equal((await ask('/v1/updates/windows/x86_64/1.0.0', early)).status, 204)
+  for (const current of ['1.0.1', '1.1.0', '2.0.0']) assert.equal(await offer(current), 204)
+  assert.equal((await ask('/v1/updates/darwin/aarch64/nonsense')).status, 422)
+  assert.equal((await ask('/v1/updates/windows/x86_64/1.0.0')).status, 204)
 
   // A version that was offered is never replaced, and no channel goes back.
   assert.equal(await upload('1.0.1', 'archive', 'another archive'), 409)
@@ -203,8 +169,7 @@ void test('each channel is offered its own version, forward only, in the form th
   assert.equal((await owner('/releases/1.1.0', details('1.1.0', 'b'.repeat(40)))).status, 409)
   assert.equal((await owner('/channels/everyone', { version: '1.1.0' })).status, 409)
   assert.equal((await owner('/channels/everyone', { version: '1.0.10' })).status, 200)
-  assert.equal(await offer(everyone, '1.0.1'), '1.0.10')
-  assert.equal(await offer(early, '1.0.1'), '1.0.10')
+  assert.equal(await offer('1.0.1'), '1.0.10')
 })
 
 void test('the release scripts reach the server as the owner, and take no lost connection for “not there”', async () => {

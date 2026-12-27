@@ -7,7 +7,6 @@ import { isOwner } from '../updates.security.js'
 import {
   ChannelInput,
   ChannelOutput,
-  InviteInput,
   MoveChannelInput,
   ReleaseInput,
   ReleaseOutput,
@@ -128,24 +127,5 @@ export const moveChannel = pikkuFunc({
         .onConflict((conflict) => conflict.column('name').doUpdateSet(row))
         .execute()
     })
-  },
-})
-
-export const saveInvite = pikkuFunc({
-  description:
-    'Turn one invite on or off. Only the hash of its code arrives: names stay on the owner’s Mac.',
-  input: InviteInput,
-  permissions: { owner: isOwner },
-  func: async ({ kysely }, { hash, channel, active }) => {
-    const now = new Date().toISOString()
-    await kysely
-      .insertInto('invite')
-      .values({ codeHash: hash, channel, active, createdAt: now, revokedAt: active ? null : now })
-      .onConflict((conflict) =>
-        conflict
-          .column('codeHash')
-          .doUpdateSet({ channel, active, revokedAt: active ? null : now }),
-      )
-      .execute()
   },
 })

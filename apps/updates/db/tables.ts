@@ -1,7 +1,7 @@
 import { defineTables } from '#pikku/db'
 
 export const tables = defineTables({
-  // One person's invite, kept under the hash of their code. Neither the code nor a name is stored.
+  // Not used any more: updates are open to every copy. It stays so that no deploy drops a table.
   invite: {
     columns: {
       codeHash: { type: 'string(64)', primaryKey: true },

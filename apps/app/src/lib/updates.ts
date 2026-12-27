@@ -6,9 +6,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 type Off = 'preview' | 'no-key' | 'not-an-app' | 'move-to-applications'
 type Problem =
   | 'offline'
-  | 'invite-missing'
-  | 'invite-refused'
-  | 'invite-not-saved'
   | 'signature'
   | 'download'
   | 'busy'
@@ -36,9 +33,7 @@ export type AppUpdate = Phase & {
   page: 'starting' | 'ready' | 'failed' | 'updating'
   message: { code: string; text: string } | null
 }
-type Ask =
-  | ['update_check' | 'update_install' | 'update_by_hand' | 'server_retry']
-  | ['update_invite', { code: string }]
+type Ask = ['update_check' | 'update_install' | 'update_by_hand' | 'server_retry']
 
 export const inMacApp = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
@@ -61,7 +56,7 @@ export function useAppUpdate() {
       state.data && state.data.phase === 'idle' && state.data.page === 'ready' ? 15_000 : 1000,
   })
   const { mutate: ask } = useMutation({
-    mutationFn: ([command, args]: Ask) => invoke<AppUpdate | null>(command, args),
+    mutationFn: ([command]: Ask) => invoke<AppUpdate | null>(command),
     networkMode: 'always',
     onSuccess: (state) => (state ? client.setQueryData(key, state) : undefined),
   })

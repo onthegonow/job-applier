@@ -10,6 +10,9 @@ export const LINK_SECONDS = 7 * 24 * 60 * 60
 export const fileKey = (version: string, file: 'archive' | 'image') =>
   file === 'archive' ? `${version}/app.tar.gz` : `${version}/Job-Applier-${version}.dmg`
 
+/** What every copy is offered. Anyone may ask: a release is public once it is here. */
+export const OPEN: Channel = 'early'
+
 type Database = Pick<Kysely<DB>, 'selectFrom'>
 
 /** The version a channel offers now. */

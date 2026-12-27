@@ -1,7 +1,4 @@
-import { useState, type FormEvent } from 'react'
 import { Button } from '@project/blocks/ui/button'
-import { Input } from '@project/blocks/ui/input'
-import { Label } from '@project/blocks/ui/label'
 import { asI18n, m } from '@/i18n/messages'
 import type { AppUpdate, useAppUpdate } from '@/lib/updates'
 
@@ -15,9 +12,6 @@ const off = {
 }
 const problems = {
   offline: () => m.update__problem_offline(),
-  'invite-missing': () => m.update__problem_invite_missing(),
-  'invite-refused': () => m.update__problem_invite_refused(),
-  'invite-not-saved': () => m.update__problem_invite_saved(),
   signature: () => m.update__problem_signature(),
   download: () => m.update__problem_download(),
   busy: () => m.update__problem_busy(),
@@ -64,7 +58,6 @@ export function UpdatePanel({
 }) {
   const { problem, latest, notes, ready } = update
   const idle = update.phase === 'idle'
-  const invite = problem?.startsWith('invite-') ?? false
   if (update.off)
     return (
       <div className="space-y-4">
@@ -80,7 +73,6 @@ export function UpdatePanel({
           {problems[problem]()}
         </p>
       )}
-      {idle && invite && <Invite ask={ask} />}
       {idle && latest && notes && (
         <div className="space-y-1">
           <h3 className="font-semibold">{m.update__notes()}</h3>
@@ -97,7 +89,7 @@ export function UpdatePanel({
         <Button variant="outline" size="sm" disabled={!idle} onClick={() => ask(['update_check'])}>
           {m.update__check()}
         </Button>
-        {idle && problem && !invite && problem !== 'offline' && <ByHand ask={ask} />}
+        {idle && problem && problem !== 'offline' && <ByHand ask={ask} />}
       </div>
     </div>
   )
@@ -108,30 +100,5 @@ function ByHand({ ask }: { ask: Ask }) {
     <Button variant="ghost" size="sm" onClick={() => ask(['update_by_hand'])}>
       {m.update__by_hand()}
     </Button>
-  )
-}
-
-function Invite({ ask }: { ask: Ask }) {
-  const [code, setCode] = useState('')
-  const save = (event: FormEvent) => {
-    event.preventDefault()
-    ask(['update_invite', { code }])
-  }
-  return (
-    <form onSubmit={save} className="space-y-2">
-      <Label htmlFor="invite-code">{m.update__invite()}</Label>
-      <div className="flex gap-2">
-        <Input
-          id="invite-code"
-          value={code}
-          autoComplete="off"
-          spellCheck={false}
-          onChange={(event) => setCode(event.target.value)}
-        />
-        <Button type="submit" disabled={!code.trim()}>
-          {m.update__invite_save()}
-        </Button>
-      </div>
-    </form>
   )
 }

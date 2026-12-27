@@ -14,6 +14,6 @@ Versions only move forward. A bad release is fixed by the next one, and there is
 
 An update never interrupts work. It pauses new work, waits for running steps, and asks the server to stop without forcing it. If that takes too long, the update is given up and not the work.
 
-Downloads are private. Each person has an invite code, which decides whether they get a version Early or with Everyone. GitHub compiles, and only the owner's Mac holds the keys that sign. The signature check cannot be switched off in a released app.
+Downloads are open: any copy may ask for the newest version, and there are no invite codes (dropped on 27 December 2026 as more than the app needs for now). GitHub compiles, and only the owner's Mac holds the keys that sign. The signature check cannot be switched off in a released app.
 
 Pause is one switch for work that runs by itself: the person's is stored, and the update's lapses by itself. Both stop schedules and workflow steps before they start, and never a step in progress. Something the person does by hand, such as a sheet sync they start, still runs.

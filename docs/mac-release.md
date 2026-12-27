@@ -151,23 +151,9 @@ Installed copies only ever ask the address they were built with. To use another,
    apps/updates/deploy/install-server.sh
    ```
 
-3. Check that it refuses. This must print `401`:
-
-   ```bash
-   curl -s -o /dev/null -w '%{http_code}\n' https://updates.benpollack.tech/v1/invite
-   ```
-
-4. Make your own invite, on Early:
-
-   ```bash
-   bun run invite:add "Your name" --early
-   ```
-
-   It shows an install link and a code, once. Names stay in `~/Library/Application Support/Job Applier Releases/invites.json` on this Mac. The server keeps only a hash of the code.
-
 #### 4. Make the bug-report address work
 
-Reports go to the address in `release/settings.json`. Send yourself a message there before you invite anyone.
+Reports go to the address in `release/settings.json`. Send yourself a message there before you share the download page.
 
 #### 5. Put the build workflow on `main`
 
@@ -177,18 +163,15 @@ GitHub only shows **Run workflow** for a file that is on the default branch, whi
 
 1. Raise `version` in `package.json` and commit it. It is the only place a version is written.
 2. On GitHub, open Actions, **Build Mac app**, **Run workflow**, and choose the branch. Note the run's number from its address.
-3. Sign it, have Apple check it, and offer it to Early. Write what changed in a text file first:
+3. Sign it, have Apple check it, and release it. Write what changed in a text file first:
 
    ```bash
    bun run release:mac 123456789 --notes notes.txt
    ```
 
-4. Use it yourself. Install it through the app, not by hand.
-5. Offer the same files to everyone:
+4. Update your own copy through the app, not by hand.
 
-   ```bash
-   bun run release:promote 1.2.3
-   ```
+The script says it offers the version to Early. That is what every installed copy gets and what the download page, `https://updates.benpollack.tech/download`, serves. `bun run release:promote` currently changes nothing people see.
 
 If step 3 stops half-way, run it again. Nothing is offered until both files have arrived whole. The update server refuses to replace a version that was offered: raise the number.
 
@@ -198,27 +181,13 @@ To try step 3 without Apple, the update server or your updater key, add `--dry-r
 bun run release:mac 123456789 --dry-run /tmp/job-applier-dry-run
 ```
 
-### Invites
-
-```bash
-bun run invite:list
-```
-
-```bash
-bun run invite:off "Their name"
-```
-
-Turning a code off stops that person's downloads and updates. A copy they already have keeps working. A lost code cannot be shown again: turn it off and add a new one.
-
-### The first release and the first promotion
+### The first release
 
 After the five set-up steps:
 
-1. Release a version and install it from your own invite link. Drag it to Applications and open it. macOS must not warn you.
-2. Enter your code under **App updates**. It must say you are up to date.
+1. Release a version and download it from `https://updates.benpollack.tech/download`. Drag it to Applications and open it. macOS must not warn you.
+2. Open **App updates** and choose **Check now**. It must say you are up to date.
 3. Release the next version. In the app, choose **Check now**, wait for the download, then choose **Quit and install**. The app must come back with the new version and all your data.
-4. Make a second invite without `--early`. Its link must say that there is no release yet.
-5. Promote the version. The link must now download it.
 
 ### When something goes wrong
 
@@ -228,16 +197,16 @@ After the five set-up steps:
 | “The signed server does not run” | The hardened runtime blocked it. See `release/server.entitlements` |
 | “signed with another key” | The Keychain key is not the one in that commit. Do not publish. Find the right key |
 | A bad version is out | Fix it, raise the version, release again. The app can update even when its server does not start |
-| The updater key may be stolen | Turn off every invite, so nobody is offered anything. Make a new key, then release and promote with `--replace-key`. Then give everyone a new invite and have them install by hand: their old copies trust the stolen key |
-| The updater key is lost | Make a new one, then release and promote with `--replace-key`. Send everyone their install link again: old copies cannot install it |
+| The updater key may be stolen | Make a new key and release with it, using `--replace-key`. Then have everyone install by hand from `https://updates.benpollack.tech/download`: their old copies trust the stolen key |
+| The updater key is lost | Make a new one and release with it, using `--replace-key`. Have everyone install by hand from `https://updates.benpollack.tech/download`: old copies cannot install it |
 
 #### Changing the updater key
 
 An installed copy trusts the key it was built with, so the change takes one release:
 
 1. Make a new key as in set-up step 2, but keep the old one in the Keychain and only commit the new public key.
-2. Release and promote that version. It is signed with the old key and carries the new one. The script checks it against the key of the version people have now.
-3. Wait until everyone has it. A copy that skips this version can only be updated by hand. The promote command refuses to go further before this version has gone to everyone, but it cannot see who has installed it.
+2. Release that version. It is signed with the old key and carries the new one. The script checks it against the key of the version people have now.
+3. Wait until everyone has it. A copy that skips this version can only be updated by hand. No script checks this or can see who has installed it.
 4. Replace the old key and password in the Keychain with the new ones.
 
 ### Safety copies
@@ -259,7 +228,6 @@ If the data folder cannot be written, the app says so and does not start. A `lau
 | Downloading a file from the window            | May ask for access to the Downloads folder                                      |
 | Bringing an application's browser tab forward | Would need Automation access to the browser. Not available in this build, below |
 | Work done by the ChatGPT app                  | Asked by that app, under its own name                                           |
-| Saving an invite code for updates | The code goes in the Keychain. macOS may ask to use it after an update |
 
 The app adds no login item and listens only on `127.0.0.1`.
 

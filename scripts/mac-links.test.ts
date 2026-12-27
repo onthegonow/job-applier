@@ -46,7 +46,6 @@ test('the page may only see and start an update', async () => {
     'allow-update-state',
     'allow-update-check',
     'allow-update-install',
-    'allow-update-invite',
     'allow-update-unsaved',
     'allow-update-by-hand',
     'allow-server-retry',

@@ -19,7 +19,7 @@ use tauri_plugin_updater::{Error, Update, UpdaterExt};
 use crate::host::{self, Host, WindowOwned, Work};
 use crate::location::{self, Place};
 use crate::window::{self, Now};
-use crate::{invite, menu, settings};
+use crate::{menu, settings};
 
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 /// Room kept free besides the safety copy: the download, both apps and some slack.
@@ -31,10 +31,6 @@ const PLACEHOLDER: &str = "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY";
 #[serde(rename_all = "kebab-case")]
 pub enum Problem {
     Offline,
-    InviteMissing,
-    InviteRefused,
-    /// The Keychain would not keep the code.
-    InviteNotSaved,
     Signature,
     Download,
     /// Work did not finish in time, or the page has unsaved changes.
@@ -159,8 +155,7 @@ fn off(app: &AppHandle) -> Option<Off> {
     location::refused(&executable).map(Off::Place)
 }
 
-/// The update server. Every address used must be on it, because each request
-/// carries the invite code.
+/// The update server. The app only downloads from this address.
 fn gate(app: &AppHandle) -> Option<Url> {
     setting(app)["endpoints"][0].as_str()?.parse().ok()
 }
@@ -173,7 +168,8 @@ pub fn tls() {
     }
 }
 
-/// A stalled connection ends. A slow one does not. The code never follows a redirect.
+/// A stalled connection ends. A slow one does not. A redirect is never followed,
+/// because the app only downloads from the update server.
 fn client(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
     builder
         .connect_timeout(Duration::from_secs(20))
@@ -181,34 +177,12 @@ fn client(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
         .redirect(reqwest::redirect::Policy::none())
 }
 
-/// Asks whether the code works. The updater reports every refusal as "no release",
-/// so this has to come first.
-async fn invited(gate: &Url, code: &str) -> Result<(), Problem> {
-    tls();
-    let ask = async {
-        client(reqwest::Client::builder())
-            .build()?
-            .get(gate.join("/v1/invite").expect("a path"))
-            .bearer_auth(code)
-            .send()
-            .await
-    };
-    match ask.await.map(|answer| answer.status().as_u16()) {
-        Ok(204) => Ok(()),
-        Ok(401 | 403) => Err(Problem::InviteRefused),
-        _ => Err(Problem::Offline),
-    }
-}
-
 async fn ask(app: &AppHandle) -> Result<Option<Update>, Problem> {
     let gate = gate(app).ok_or(Problem::Offline)?;
-    let code = invite::read(app).ok_or(Problem::InviteMissing)?;
-    invited(&gate, &code).await?;
     let updater = app
         .updater_builder()
-        .header("Authorization", format!("Bearer {code}"))
-        .map(|builder| builder.configure_client(client))
-        .and_then(|builder| builder.build())
+        .configure_client(client)
+        .build()
         .map_err(problem)?;
     let found = updater
         .check()
@@ -218,7 +192,7 @@ async fn ask(app: &AppHandle) -> Result<Option<Update>, Problem> {
             _ => Problem::Offline,
         })?;
     match found {
-        // The download would carry the code to whatever address the answer names.
+        // The app only downloads from the update server.
         Some(update) if update.download_url.origin() != gate.origin() => Err(Problem::Signature),
         found => Ok(found),
     }
@@ -233,9 +207,6 @@ fn problem(error: Error) -> Problem {
         | Error::SignedVersionMismatch { .. }
         | Error::MissingSignedVersion => Problem::Signature,
         Error::PreviousAppNotRestored(_) => Problem::Reinstall,
-        Error::Network(ref why) if why.contains("401") || why.contains("403") => {
-            Problem::InviteRefused
-        }
         Error::Network(_) | Error::Reqwest(_) | Error::ReleaseNotFound => Problem::Download,
         _ => Problem::Install,
     }
@@ -620,39 +591,15 @@ pub fn update_install(app: AppHandle) -> Value {
     state(&app)
 }
 
-/// Keeps a code only once the update server has accepted it.
-#[tauri::command]
-pub async fn update_invite(app: AppHandle, code: String) -> Value {
-    let code = code.trim();
-    let kept = match gate(&app) {
-        _ if off(&app).is_some() => return state(&app),
-        _ if !invite::valid(code) => Err(Problem::InviteRefused),
-        None => Err(Problem::Offline),
-        Some(gate) => invited(&gate, code).await.and_then(|()| {
-            invite::save(&app, code).map_err(|error| {
-                eprintln!("invite: {error}");
-                Problem::InviteNotSaved
-            })
-        }),
-    };
-    match kept {
-        Ok(()) => check(&app).await,
-        Err(problem) => with(&app, |inner| inner.problem = Some(problem)),
-    }
-    state(&app)
-}
-
 #[tauri::command]
 pub fn update_unsaved(app: AppHandle, unsaved: bool) {
     with(&app, |inner| inner.unsaved = unsaved);
 }
 
-/// Opens the person's own download page in the browser, for an update by hand.
+/// Opens the download page in the browser, for an update by hand.
 #[tauri::command]
 pub fn update_by_hand(app: AppHandle) {
-    let page = gate(&app)
-        .zip(invite::read(&app))
-        .and_then(|(gate, code)| gate.join(&format!("/install/{code}")).ok());
+    let page = gate(&app).and_then(|gate| gate.join("/download").ok());
     if let (None, Some(page)) = (off(&app).filter(|off| !matches!(off, Off::Place(_))), page) {
         window::browse(&page);
     }
@@ -670,7 +617,7 @@ pub fn server_retry(app: AppHandle) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     /// Records what an update does, in order. `work` is what each look at the
     /// running work finds; the last answer repeats.
@@ -777,11 +724,7 @@ mod tests {
         assert_eq!(fake.list(), "fits download fits hold stop swap");
 
         // A download that fails leaves the app as it was.
-        for problem in [
-            Problem::Signature,
-            Problem::Download,
-            Problem::InviteRefused,
-        ] {
+        for problem in [Problem::Signature, Problem::Download] {
             let fake = Fake {
                 download: Some(problem),
                 ..Fake::default()
@@ -838,14 +781,10 @@ mod tests {
     #[test]
     fn unsaved_changes_are_waited_for() {
         assert_eq!(update(&Fake::default(), || true), Err(Problem::Busy));
-        let saved = Arc::new(AtomicBool::new(false));
-        let later = saved.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(30));
-            later.store(true, Ordering::SeqCst);
-        });
-        let fake = Fake::default();
-        assert_eq!(update(&fake, || !saved.load(Ordering::SeqCst)), Ok(()));
+        // Saved by the second look, which always comes, however slow the machine is.
+        let looks = AtomicU32::new(0);
+        let unsaved = || looks.fetch_add(1, Ordering::SeqCst) < 1;
+        assert_eq!(update(&Fake::default(), unsaved), Ok(()));
     }
 
     #[test]
@@ -878,73 +817,10 @@ mod tests {
         assert_eq!(failed(swap, Problem::Install), "fits hold stop swap start");
     }
 
-    /// Answers one request with `reply` and gives back what was asked.
-    fn answer(reply: &'static str) -> (Url, std::thread::JoinHandle<String>) {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let url = format!("http://{}/v1/updates/x", listener.local_addr().unwrap());
-        let asked = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0u8; 4096];
-            let read = stream.read(&mut request).unwrap();
-            stream.write_all(reply.as_bytes()).unwrap();
-            String::from_utf8_lossy(&request[..read]).into_owned()
-        });
-        (url.parse().unwrap(), asked)
-    }
-
-    #[test]
-    fn the_code_goes_in_the_header_and_a_refusal_is_told_from_being_offline() {
-        for (reply, expected) in [
-            (
-                "HTTP/1.1 204 No Content
-
-",
-                Ok(()),
-            ),
-            (
-                "HTTP/1.1 401 Unauthorized
-Content-Length: 0
-
-",
-                Err(Problem::InviteRefused),
-            ),
-            (
-                "HTTP/1.1 500 Oops
-Content-Length: 0
-
-",
-                Err(Problem::Offline),
-            ),
-            // A redirect would take the code somewhere else.
-            (
-                "HTTP/1.1 302 Found
-Location: http://127.0.0.1:9/
-Content-Length: 0
-
-",
-                Err(Problem::Offline),
-            ),
-        ] {
-            let (url, asked) = answer(reply);
-            let got = tauri::async_runtime::block_on(invited(&url, "k7q2m9x4b8n3v6c1z5t0"));
-            assert_eq!(got, expected, "{reply}");
-            let asked = asked.join().unwrap().to_lowercase();
-            assert!(asked.starts_with("get /v1/invite http"), "{asked}");
-            assert!(
-                asked.contains("authorization: bearer k7q2m9x4b8n3v6c1z5t0"),
-                "{asked}"
-            );
-        }
-        let nobody = "http://127.0.0.1:9/".parse().unwrap();
-        let got = tauri::async_runtime::block_on(invited(&nobody, "k7q2m9x4b8n3v6c1z5t0"));
-        assert_eq!(got, Err(Problem::Offline));
-    }
-
     #[test]
     fn the_page_gets_plain_names() {
         let text = |value: Value| value.to_string();
-        assert_eq!(text(json!(Problem::InviteRefused)), r#""invite-refused""#);
+        assert_eq!(text(json!(Problem::Offline)), r#""offline""#);
         assert_eq!(text(json!(Off::NoKey)), r#""no-key""#);
         assert_eq!(
             text(json!(Off::Place(Place::MoveToApplications))),

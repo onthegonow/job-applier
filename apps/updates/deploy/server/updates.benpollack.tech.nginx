@@ -3,8 +3,8 @@
 # Change it in the repository, then run install-server.sh. The part between the two TLS
 # marks is left out until the certificate exists.
 
-# Port 80: the certificate's challenge and a health answer. Everything else needs HTTPS,
-# because it carries an invite code or the owner token.
+# Port 80: the certificate's challenge and a health answer. Everything else needs HTTPS:
+# the owner's requests carry the owner token.
 server {
     listen 80;
     listen [::]:80;
@@ -31,12 +31,6 @@ server {
     add_header Referrer-Policy "no-referrer" always;
     add_header X-Content-Type-Options "nosniff" always;
 
-    # A person's install link holds their invite code, so it is not logged.
-    location ^~ /install/ {
-        access_log off;
-        proxy_pass http://127.0.0.1:3510;
-        include snippets/proxy-app.conf;
-    }
     # A release file from the owner's Mac, sent straight through to a signed address.
     location ^~ /upload/ {
         proxy_pass http://127.0.0.1:3510;

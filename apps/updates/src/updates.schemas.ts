@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { channels, codePattern } from '../../../release/layout.ts'
+import { channels } from '../../../release/layout.ts'
 import { versionPattern } from '../../../release/version.ts'
 
 const version = z.string().regex(versionPattern)
@@ -24,8 +24,6 @@ export const CheckUpdateOutput = z
   })
   .optional()
 
-export const InstallLinkInput = z.object({ code: z.string().regex(codePattern) })
-
 export const ChannelInput = z.object({ channel })
 export const ChannelOutput = z.object({ version })
 export const MoveChannelInput = z.object({ channel, version })
@@ -43,9 +41,3 @@ export const ReleaseOutput = z.object({
 
 export const UploadInput = z.object({ version, file: z.enum(['archive', 'image']) })
 export const UploadOutput = z.object({ uploadUrl: z.string(), uploadMethod: z.string() })
-
-export const InviteInput = z.object({
-  hash: z.string().regex(/^[0-9a-f]{64}$/),
-  channel,
-  active: z.boolean(),
-})

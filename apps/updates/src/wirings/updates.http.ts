@@ -4,24 +4,22 @@ import {
   getRelease,
   moveChannel,
   requestReleaseUpload,
-  saveInvite,
   saveRelease,
 } from '../functions/owner.function.js'
-import { checkInvite, checkUpdate, health, installLink } from '../functions/public.function.js'
-import { inviteCode, ownerToken } from '../updates.security.js'
+import { checkUpdate, download, health } from '../functions/public.function.js'
+import { ownerToken } from '../updates.security.js'
 
 wireHTTP({ method: 'get', route: '/health', func: health, auth: false })
 
-// What an installed copy asks, with its invite code as the bearer token.
-wireHTTP({ method: 'get', route: '/v1/invite', func: checkInvite, middleware: [inviteCode] })
+// What an installed copy asks. Nothing here is private: the app checks each update's signature.
 wireHTTP({
   method: 'get',
   route: '/v1/updates/:target/:arch/:current',
   func: checkUpdate,
-  middleware: [inviteCode],
+  auth: false,
 })
-// A browser cannot send a header, so this link holds the code.
-wireHTTP({ method: 'get', route: '/install/:code', func: installLink, auth: false })
+// The page a person downloads the app from.
+wireHTTP({ method: 'get', route: '/download', func: download, auth: false })
 
 // What the release scripts on the owner's Mac ask, with the owner token.
 const owner = [ownerToken]
@@ -55,4 +53,3 @@ wireHTTP({
   func: requestReleaseUpload,
   middleware: owner,
 })
-wireHTTP({ method: 'post', route: '/v1/owner/invites/:hash', func: saveInvite, middleware: owner })

@@ -14,10 +14,9 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import app from '../package.json' with { type: 'json' }
 import config from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
-import { codePattern, type Release } from '../release/layout.ts'
+import type { Release } from '../release/layout.ts'
 import { folderBucket } from './release/bucket.ts'
 import { checkBuild, placeholderKey, run, sourceOf, tryServer, workflow } from './release/build.ts'
-import { addInvite, listInvites, newCode, turnOff } from './release/invites.ts'
 import { checkNext, commitInUse, promote, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
 
@@ -36,7 +35,6 @@ let count = 0
 function setUp() {
   const place = join(folder, String(count++))
   const bucket = folderBucket(place)
-  const names = join(place, 'private/names.json')
   const archive = join(folder, 'archive')
   const image = join(folder, 'image')
   writeFileSync(archive, 'synthetic archive')
@@ -54,7 +52,7 @@ function setUp() {
       },
       { archive, image },
     )
-  return { bucket, names, place, release }
+  return { bucket, place, release }
 }
 
 describe('a release', () => {
@@ -107,33 +105,6 @@ describe('a release', () => {
     expect(bucket.read('channels/early.json')).toBe('{"version":"1.0.2"}')
   })
 
-})
-
-describe('an invite', () => {
-  test('leaves only a hash, a channel and on or off in the bucket', async () => {
-    const { bucket, names, place } = setUp()
-    const code = await addInvite(bucket, names, 'Robin Example', 'early')
-    expect(code).toMatch(codePattern)
-    const [stored, ...more] = [...new Bun.Glob('invites/*').scanSync(place)]
-    expect(more).toEqual([])
-    expect(stored).toContain(createHash('sha256').update(code).digest('hex'))
-    expect(bucket.read(stored!)).toBe('{"channel":"early","active":true}')
-    const kept = readFileSync(names, 'utf8')
-    expect(kept).toContain('Robin Example')
-    expect(kept).not.toContain(code)
-    expect(statSync(names).mode & 0o777).toBe(0o600)
-  })
-
-  test('is one for each name until it is turned off', async () => {
-    const { bucket, names } = setUp()
-    await addInvite(bucket, names, 'Robin', 'early')
-    expect(addInvite(bucket, names, 'Robin', 'early')).rejects.toThrow('already has')
-    turnOff(bucket, names, 'Robin')
-    expect(listInvites(names)[0]).toMatch(/^off {2}early .*Robin$/)
-    await addInvite(bucket, names, 'Robin', 'everyone')
-    expect(listInvites(names)).toHaveLength(2)
-    expect(() => turnOff(bucket, names, 'Sam')).toThrow('Nobody here')
-  })
 })
 
 describe('a new updater key', () => {

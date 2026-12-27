@@ -2,21 +2,20 @@
 
 Installed copies of Job Applier ask `https://updates.benpollack.tech` for updates. That address is a small Pikku server in this repository, `apps/updates`, which runs on the owner's own server. It costs nothing: no hosting, storage or other service is bought or borrowed. It is not part of the Mac app. People who install Job Applier get only the updater inside the app.
 
-The rules it keeps are in [the decision](../knowledge/decisions/updates.md): updates only move forward, nothing is given without an invite, each invite decides Early or Everyone, downloads are private, and only the owner's Mac signs.
+The rules it keeps are in [the decision](../knowledge/decisions/updates.md): updates only move forward, and only the owner's Mac signs.
 
 ## What it does
 
 | Who asks | Address | Answer |
 | --- | --- | --- |
 | Anyone | `GET /health` | `{"ok":true}` when the server runs and reads its database |
-| The app, with its invite code | `GET /v1/invite` | 204 when the code is on, 401 when not |
-| The app, with its invite code | `GET /v1/updates/{target}/{arch}/{current_version}` | 204, or the newer version its invite offers with a signed download link |
-| A person's browser | `GET /install/{code}` | Sends them to the disk image their invite offers |
-| The release scripts, with the owner token | `/v1/owner/…` | Store a version's two files, offer it on a channel, turn an invite on or off |
+| The app | `GET /v1/updates/{target}/{arch}/{current_version}` | 204, or the newest version with a signed download link |
+| A person's browser | `GET /download` | Sends them to the disk image of the newest version |
+| The release scripts, with the owner token | `/v1/owner/…` | Store a version's two files, offer it on a channel |
 
-Release files are kept by Pikku's `content` service on the server's disk and are private. A download link is signed, works for one file, and expires: after 7 days for an update and after 5 minutes for a disk image. Turning an invite off stops new links at once. A link the app already holds keeps working until it expires, for the version that person had been offered.
+Release files are kept by Pikku's `content` service on the server's disk. Anyone can download the version offered to Early, which is what the app and the download page give out. A download link is signed, works for one file, and expires: after 7 days for an update and after 5 minutes for a disk image.
 
-The server holds no names. An invite is stored as the hash of its code, a channel, and on or off. Names stay in `~/Library/Application Support/Job Applier Releases/invites.json` on the owner's Mac.
+The server holds no names and does not know who asks.
 
 ## The two secrets
 
@@ -103,18 +102,17 @@ Not added yet, and left to the owner:
    apps/updates/deploy/install-server.sh
    ```
 
-3. Check it. The first must print `{"ok":true}` and the second `401`:
+3. Check it. This must print `{"ok":true}`:
 
    ```bash
    curl -s https://updates.benpollack.tech/health
-   curl -s -o /dev/null -w '%{http_code}\n' https://updates.benpollack.tech/v1/invite
    ```
 
 The certificate renews with the others, through certbot's own timer.
 
 ### Undo it
 
-Run as root on the server. The first block removes the service, the site and the sshd file, which leaves SSH as it was: only `root` may log in. The second removes all release files, invites and both secrets.
+Run as root on the server. The first block removes the service, the site and the sshd file, which leaves SSH as it was: only `root` may log in. The second removes all release files and both secrets.
 
 ```bash
 systemctl disable --now job-applier-updates

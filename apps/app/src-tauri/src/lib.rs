@@ -20,7 +20,6 @@ compile_error!(
 #[cfg(debug_assertions)]
 mod drive;
 mod host;
-mod invite;
 mod location;
 mod menu;
 mod notify;
@@ -66,7 +65,6 @@ pub fn run() {
             update::update_state,
             update::update_check,
             update::update_install,
-            update::update_invite,
             update::update_unsaved,
             update::update_by_hand,
             update::server_retry,

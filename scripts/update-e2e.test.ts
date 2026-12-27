@@ -157,26 +157,18 @@ describe.skipIf(!wanted)('an update', () => {
         return trouble(request) ?? fetch(new Request(url, request))
       },
     })
-    const names = join(store, 'names.json')
     /** The release scripts, in a program of their own: this process has to answer them. */
     const owner = async (...words: string[]) => {
       const script = join(root, 'scripts/update-e2e/offer.ts')
-      const ran = Bun.spawn(['bun', script, address, names, ...words], { env, stderr: 'pipe' })
-      const [said, problem] = await Promise.all([ran.stdout.text(), ran.stderr.text()])
+      const ran = Bun.spawn(['bun', script, address, ...words], { env, stderr: 'pipe' })
+      const problem = await ran.stderr.text()
       if ((await ran.exited) !== 0) throw new Error('The owner was refused: ' + problem)
-      return said.trim()
     }
-    const code = await owner('release', versions.next, signature, built.archive, image)
-    return { code, off: () => owner('off') }
+    await owner('release', versions.next, signature, built.archive, image)
   }
 
   /** Installs the old version in a folder of its own and opens it on made-up data. */
-  function open(options: {
-    code: string
-    app?: string
-    data?: string
-    env?: Record<string, string>
-  }) {
+  function open(options: { app?: string; data?: string; env?: Record<string, string> } = {}) {
     const place = folder()
     const app = options.app ?? join(place, `${productName}.app`)
     if (!options.app) {
@@ -201,7 +193,6 @@ describe.skipIf(!wanted)('an update', () => {
         HOME: home,
         ...display,
         JOB_APPLIER_TEST_NO_WINDOW: '1',
-        JOB_APPLIER_UPDATETEST_INVITE: options.code,
         JOB_APPLIER_ROOT: data,
         PIKKU_DATA_DIR: data,
         JOB_APPLIER_PORT: String(appPort),
@@ -317,8 +308,8 @@ describe.skipIf(!wanted)('an update', () => {
   test.skipIf(!mac)(
     'waits for a message, installs, migrates and sends the next one once',
     async () => {
-      const { code } = await offer()
-      const app = open({ code })
+      await offer()
+      const app = open()
       await app.found()
       await sending(app, 'a')
       app.go('a-2')
@@ -358,12 +349,9 @@ describe.skipIf(!wanted)('an update', () => {
   test.skipIf(!mac)(
     'replaces a version whose server cannot start',
     async () => {
-      const { code } = await offer()
-      const app = open({ code, env: { PIKKU_DATABASE_FILE: damaged() } })
-      const failed = await app.reaches(
-        'the failure',
-        (now) => now.page === 'failed' && now.ready,
-      )
+      await offer()
+      const app = open({ env: { PIKKU_DATABASE_FILE: damaged() } })
+      const failed = await app.reaches('the failure', (now) => now.page === 'failed' && now.ready)
       expect(failed.message?.code).toBe('MIGRATION_FAILED')
       app.tell('install')
       const plist = join(app.app, 'Contents/Info')
@@ -384,8 +372,8 @@ describe.skipIf(!wanted)('an update', () => {
   }
 
   test('a server that cannot start leaves the window able to find an update and to try again', async () => {
-    const { code } = await offer()
-    const app = open({ code, env: { PIKKU_DATABASE_FILE: damaged() } })
+    await offer()
+    const app = open({ env: { PIKKU_DATABASE_FILE: damaged() } })
     const failed = await app.reaches(
       'the failure',
       (now) => now.page === 'failed' && now.latest !== null,
@@ -397,7 +385,7 @@ describe.skipIf(!wanted)('an update', () => {
   }, 120_000)
 
   test('a download that breaks off installs nothing', async () => {
-    const { code } = await offer()
+    await offer()
     trouble = (request) => {
       if (!request.url.includes('/releases/')) return undefined
       let part = 0
@@ -409,7 +397,7 @@ describe.skipIf(!wanted)('an update', () => {
       })
       return new Response(body, { headers: { 'Content-Length': '1000000' } })
     }
-    const app = open({ code })
+    const app = open()
     await app.ready()
     await app.reaches('the problem', (now) => now.phase === 'idle' && now.problem === 'download')
     app.tell('install')
@@ -420,8 +408,8 @@ describe.skipIf(!wanted)('an update', () => {
   test.each(['signatureByOther', 'signatureForOther'] as const)(
     'an update with a wrong signature is refused (%s)',
     async (wrong) => {
-      const { code } = await offer(built[wrong])
-      const app = open({ code })
+      await offer(built[wrong])
+      const app = open()
       await app.ready()
       const server = app.server()
       await app.reaches('the refusal', (now) => now.phase === 'idle' && now.problem === 'signature')
@@ -435,8 +423,8 @@ describe.skipIf(!wanted)('an update', () => {
     120_000,
   )
 
-  test('an update that names another address is refused, and the code does not go there', async () => {
-    const { code } = await offer()
+  test('an update that names another address is refused, and nothing is asked there', async () => {
+    await offer()
     const elsewhere: string[] = []
     const other = Bun.serve({
       hostname: '127.0.0.1',
@@ -451,7 +439,7 @@ describe.skipIf(!wanted)('an update', () => {
             signature: built.signature,
           })
         : undefined
-    const app = open({ code })
+    const app = open()
     const now = await app.reaches('the refusal', (state) => state.problem !== null)
     expect(now).toMatchObject({ problem: 'signature', latest: null })
     app.tell('install')
@@ -460,20 +448,8 @@ describe.skipIf(!wanted)('an update', () => {
     await other.stop(true)
   }, 120_000)
 
-  test('an invite that is wrong or off is said, and the app keeps running', async () => {
-    const { code, off } = await offer()
-    await off()
-    const app = open({ code })
-    const now = await app.reaches(
-      'the answer',
-      (state) => state.page === 'ready' && state.problem !== null,
-    )
-    expect(now).toMatchObject({ problem: 'invite-refused', latest: null })
-    expect((await post('/editor/updates')).latest).toBe(null)
-  }, 120_000)
-
   test('being offline is said and nothing else happens', async () => {
-    const app = open({ code: 'k7q2m9x4b8n3v6c5z5t0' })
+    const app = open()
     const now = await app.reaches(
       'the answer',
       (state) => state.page === 'ready' && state.problem !== null,
@@ -482,8 +458,8 @@ describe.skipIf(!wanted)('an update', () => {
   }, 120_000)
 
   test('a preview copy never asks for an update', async () => {
-    const { code } = await offer()
-    const app = open({ code, env: { JOB_APPLIER_PREVIEW: '1' } })
+    await offer()
+    const app = open({ env: { JOB_APPLIER_PREVIEW: '1' } })
     await app.reaches('the app', (now) => now.off === 'preview')
     app.tell('check')
     app.tell('install')
@@ -493,8 +469,8 @@ describe.skipIf(!wanted)('an update', () => {
   }, 120_000)
 
   test('unsaved changes hold the update back', async () => {
-    const { code } = await offer()
-    const app = open({ code })
+    await offer()
+    const app = open()
     await app.found()
     app.tell('unsaved')
     app.tell('install')
@@ -505,8 +481,8 @@ describe.skipIf(!wanted)('an update', () => {
   }, 120_000)
 
   test('a server that does not stop is not forced, and the update is given up', async () => {
-    const { code } = await offer()
-    const app = open({ code })
+    await offer()
+    const app = open()
     await app.found()
     // Only steps are waited for. The server itself waits for an open request before it ends.
     const slow = post('/editor/update-test', { send: 'slow' }).catch(() => null)
@@ -530,8 +506,8 @@ describe.skipIf(!wanted)('an update', () => {
   }, 180_000)
 
   test('losing power while an update waits loses nothing and sends nothing twice', async () => {
-    const { code } = await offer()
-    const app = open({ code })
+    await offer()
+    const app = open()
     await app.found()
     await sending(app, 'e')
     app.tell('install')
@@ -547,7 +523,7 @@ describe.skipIf(!wanted)('an update', () => {
     running.delete(app.shell)
 
     await server_gone()
-    const again = open({ code, app: app.app, data: app.data })
+    const again = open({ app: app.app, data: app.data })
     await again.ready()
     await until('the second message', async () => again.sent().length === 2, 90)
     await Bun.sleep(500)
@@ -563,8 +539,8 @@ describe.skipIf(!wanted)('an update', () => {
   test.skipIf(mac)(
     'a swap that fails brings the old server back and work goes on',
     async () => {
-      const { code } = await offer()
-      const app = open({ code })
+      await offer()
+      const app = open()
       await app.found()
       const server = app.server()
       app.tell('install')
@@ -593,9 +569,8 @@ describe.skipIf(!wanted)('an update', () => {
     }
 
     test('an app opened from its disk image does not update', async () => {
-      const { code } = await offer()
+      await offer()
       const app = open({
-        code,
         app: join(disk('', dirname(built.app)), `${productName}.app`),
         data: emptyData(),
       })
@@ -604,13 +579,13 @@ describe.skipIf(!wanted)('an update', () => {
     }, 180_000)
 
     test('a full disk stops the update before the swap', async () => {
-      const { code } = await offer()
+      await offer()
       const data = join(disk('300m'), 'data')
       mkdirSync(data)
       const db = new Database(join(data, 'pikku.db'))
       db.run('CREATE TABLE synthetic_person (name TEXT)')
       db.close()
-      const app = open({ code, data })
+      const app = open({ data })
       await app.ready()
       await app.reaches('the reason', (now) => now.phase === 'idle' && now.problem === 'disk')
       expect((await post('/editor/updates')).installed).toBe(versions.old)

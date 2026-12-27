@@ -230,7 +230,7 @@
     {
       "files": [
         "scripts/check-text-isolation.ts",
-        "scripts/{invite,release-*,update-trial}.ts",
+        "scripts/{release-*,update-trial}.ts",
         "scripts/{release,update-e2e}/*.ts",
         "apps/updates/deploy/*.ts"
       ],
