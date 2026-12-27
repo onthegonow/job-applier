@@ -62,7 +62,18 @@ export function useGeneration(
       )
     },
   })
+  const decide = useMutation({
+    mutationFn: ({ approve, runId }: { approve: boolean; runId: string; version: string }) =>
+      desktop.post('/editor/generation/decide', { jobId: id, document, runId, approve }),
+    // The status says what became of it, also when the answer was refused.
+    onSettled: () =>
+      Promise.all([
+        client.invalidateQueries({ queryKey: ['generation', id, document] }),
+        client.invalidateQueries({ queryKey: ['tracker'] }),
+      ]),
+  })
   const result = status.data?.proposal
+  const waiting = !!status.data?.waiting && !!result
   const appliedVersion = document === 'letter' ? result?.appliedVersion : undefined
   useEffect(() => {
     if (!appliedVersion) return
@@ -71,10 +82,13 @@ export function useGeneration(
     })
     void client.invalidateQueries({ queryKey: ['outline', id] })
   }, [appliedVersion, client, id, document, region])
-  // A completed run can reach the client before its new document does.
-  const applying = !!appliedVersion && result?.version === version && appliedVersion !== version
+  // An accepted letter reaches the client before the page has opened it. Here, or in the chat.
+  const accepted = decide.variables?.runId === runId && decide.data?.state === 'accepted'
+  const replaced = accepted ? decide.variables?.version : result?.version
+  const applying = !!appliedVersion && replaced === version && appliedVersion !== version
   const running =
     generate.isPending ||
+    decide.isPending ||
     applying ||
     (!!runId && (status.isPending || status.isError || status.data?.status === 'running'))
   return {
@@ -83,6 +97,9 @@ export function useGeneration(
     generate,
     status,
     result,
+    waiting,
+    decide,
+    runId,
     applying,
     locked: running || (!!id && !!version && query.isPending),
     running,
@@ -154,6 +171,40 @@ export function GenerateButton({
     </Dialog>
   )
 }
+/** The written letter, with the person's yes or no. Nothing uses it before the yes. */
+function LetterProposal({
+  state: { decide, runId },
+  text,
+  version,
+}: {
+  state: State
+  text: string
+  version?: string
+}) {
+  const answer = (approve: boolean) =>
+    runId && version !== undefined && decide.mutate({ approve, runId, version })
+  return (
+    <div className="space-y-3 rounded-md border p-4">
+      <div className="whitespace-pre-wrap text-base leading-relaxed">{asI18n(text)}</div>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" disabled={decide.isPending || !version} onClick={() => answer(true)}>
+          {m.outline__use()}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={decide.isPending || !version}
+          onClick={() => answer(false)}
+        >
+          {m.outline__decline()}
+        </Button>
+      </div>
+      {decide.isError && decide.variables.runId === runId && (
+        <p role="alert">{problem(decide.error, m.outline__decideError())}</p>
+      )}
+    </div>
+  )
+}
 export function ReviewReport({ state, version }: { state: State; version?: string }) {
   const { status, result, running, generate } = state
   const assistants = useAssistants().data
@@ -188,11 +239,14 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
           : state.document === 'resume'
             ? m.gen__proposed()
             : !result.appliedVersion
-              ? m.outline__stale()
+              ? state.waiting
+                ? m.outline__waiting()
+                : m.outline__stale()
               : result.appliedVersion === version
                 ? m.outline__applied()
                 : m.gen__changed()}
       </p>
+      {state.waiting && <LetterProposal state={state} text={result.text} version={version} />}
       <p>
         {m.outline__score({
           matched: result.validation.findings.filter((f) => f.status === 'covered').length,

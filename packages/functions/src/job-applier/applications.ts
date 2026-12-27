@@ -1,6 +1,6 @@
 import { canWriteLetters, ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { basename, join } from 'node:path'
-import { openLetterLocked } from './letters.js'
+import { letterSource, openLetterLocked, readDraft } from './letters.js'
 import { assembleResume, buildResume, resumeFileStem, type Tailoring } from './resumes.js'
 import {
   pathExists,
@@ -225,6 +225,33 @@ export async function reviewApplicationPacket(
       true,
     ),
   )
+}
+
+/** The letter that prepareApplication would put in this packet now. */
+function letterFor(id: string, region: Region, paths: ReturnType<typeof jobApplierPaths>) {
+  const { current, version } = readDraft(id, paths)
+  return current?.region === region && current.source === letterSource(id, region, paths)
+    ? version
+    : undefined
+}
+
+/** Whether a prepared packet still holds exactly the job's documents. One that cannot be checked does not. */
+export async function packetIsCurrent(
+  packet: { jobId: string; resumeSha256: string; letterVersion?: string },
+  letterAllowed: boolean,
+  region?: Region,
+  paths = jobApplierPaths(),
+) {
+  try {
+    const checked = await reviewApplicationPacket(packet.jobId, packet.resumeSha256, paths)
+    const letter =
+      letterAllowed && canWriteLetters(paths)
+        ? letterFor(packet.jobId, checked.region, paths)
+        : undefined
+    return (!region || region === checked.region) && letter === packet.letterVersion
+  } catch {
+    return false
+  }
 }
 
 export async function readPreparedResume(

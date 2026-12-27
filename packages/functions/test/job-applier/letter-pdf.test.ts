@@ -7,6 +7,7 @@ import { replaceMain, resume as editorResume } from '../../src/job-applier/draft
 import { captureSubmissionForm } from '../../src/job-applier/forms.js'
 import { letterPdfStates } from '../../src/job-applier/letter-pdf.js'
 import { letterPdfStatus, letters } from '../../src/job-applier/letters.js'
+import { letterDate } from '../../src/job-applier/pdf.js'
 import { resumeBase } from '../../src/job-applier/resume-base.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { archiveOpportunity } from '../../src/job-applier/scout.js'
@@ -215,6 +216,12 @@ void test('the tracker still loads when the run history cannot be read', async (
   assert.match(String(warnings), /history could not be read.*locked/)
 })
 
+void test('a letter is dated as its region writes it', () => {
+  const date = new Date('2026-12-07T12:00:00Z')
+  assert.equal(letterDate(date, 'US'), 'December 7, 2026')
+  assert.equal(letterDate(date, 'EU'), '07 December 2026')
+})
+
 void test('a job told in the chat gets its résumé, letter, PDFs and review', async (t) => {
   const app = await localApp(t)
   const { root, paths, db, runs } = app
@@ -241,7 +248,10 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   )
   const main = {
     ...{ name: 'Sam Example', headline: 'Baker', summary: ['Bakes bread for hospitals.'] },
-    contacts: [{ kind: 'email' as const, text: 'sam@example.org' }],
+    contacts: [
+      { kind: 'email' as const, text: 'sam@example.org' },
+      { kind: 'phone' as const, text: '+1 555 0100' },
+    ],
     sections: [
       {
         heading: 'Skills',
@@ -307,11 +317,27 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   const { resume } = await tool('forkResume', { jobId })
   assert.deepEqual([resume.region, resume.inEditor], ['EU', true])
   const key = { id: jobId, region: 'EU' }
+  const review = { jobId, source: 'manual' }
+  const prepared = async () => {
+    const { runId, ...rest } = await tool('startApplicationReview', review)
+    const run = await until('the review', async () => {
+      const now = await tool('getJobApplierRun', { runId })
+      assert.notEqual(now.status, 'failed', JSON.stringify(now))
+      return now.waitingForReview && now
+    })
+    return { runId, run, ...rest }
+  }
+  const approvals = async () =>
+    (await tool('readActionItems', {})).items
+      .filter(({ kind }: { kind: string }) => kind === 'approval')
+      .map(({ focus }: { focus: string }) => focus)
+  // One prepared application for each job. The same documents keep it, and others replace it.
+  const plain = await prepared()
+  assert.match(plain.note, /untailored/)
   const { version: revision, contextHash } = await tool('readResumePlan', key)
   const start = { ...key, version: revision, contextHash, document: 'resume', replace: true }
   const tailoring = await tool('startDocumentGeneration', start)
   // Nothing is prepared, exported as finished or decided while a document is being written.
-  const review = { jobId, source: 'manual' }
   await refused('startApplicationReview', review, /résumé .* still being written.*getDocumentGen/)
   const progress = (document: string, runId: string) =>
     tool('getDocumentGeneration', { ...key, document, runId })
@@ -363,10 +389,18 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   assert.match(readFileSync(resume.pdf.path, 'utf8'), new RegExp(bread))
   assert.deepEqual(await waiting(), [])
 
+  const early = await prepared()
+  assert.deepEqual([early.existing, early.note], [false, null])
+  assert.notEqual(early.runId, plain.runId)
+  assert.deepEqual(await approvals(), ['run:' + early.runId])
+  const repeated = await tool('startApplicationReview', review)
+  assert.deepEqual(repeated, { runId: early.runId, existing: true, note: null })
+
   // A letter needs the form's field, or the person's own request. A form that is read then decides.
   await refused('readLetterOutline', key, /cover letter field/)
   assert.equal((await tool('addJob', { ...told, coverLetter: true })).coverLetter, true)
   assert.equal((await row()).cover, 'allowed')
+  await refused('startApplicationReview', review, /needs a cover letter.*readLetterOutline/)
   const outline = await tool('readLetterOutline', key)
   // Each sentence counts, as a few sentences have no list of requirements.
   assert.equal(outline.sections[1].criteria[0], 'We need a head baker for our <new> shop.')
@@ -378,23 +412,28 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
     const { version, contextHash } = await tool('readLetterOutline', key)
     const ask = { ...key, version, contextHash, document: 'letter', replace: true }
     const { runId } = await tool('startDocumentGeneration', ask)
-    await refused('exportLetterPdf', { jobId }, /letter .* still being written/)
-    // Something else opens the empty letter meanwhile, so the new one is not saved by itself.
-    const empty = await letters('open', jobId, { region: 'EU' }, paths)
-    await letters('save', jobId, { version: empty.version, text: empty.text + ' ' }, paths)
+    await refused('startApplicationReview', review, /letter .* still being written/)
     await write({ text })
+    // Nothing uses it before the person's yes.
     assert.equal((await reach('letter', runId)).appliedVersion, undefined)
+    assert.equal((await progress('letter', runId)).waiting, true)
     return runId
   }
   const first = await letter('Dear team,\n\nI bake, and I would like to bake for you.')
   assert.deepEqual(await waiting(), ['letterDraft'])
+  await refused('startApplicationReview', review, /cover letter .* waits for the person/)
+  await refused('exportLetterPdf', { jobId }, /waits for the person.*decideDocumentProposal/)
+  // Someone only opens the empty letter meanwhile, which is no answer.
+  const { contact } = await letters('open', jobId, { region: 'EU' }, paths)
+  assert.equal(contact.phone, '+1 555 0100')
   assert.equal((await decide('letter', first, false)).state, 'declined')
   assert.deepEqual(await waiting(), [])
+  await refused('exportLetterPdf', { jobId }, /said no to the last cover letter/)
   const text = 'Dear team,\n\nI lead a team that bakes bread for hospitals.'
   const second = await letter(text)
-  await refused('exportLetterPdf', { jobId }, /waits for the person.*decideDocumentProposal/)
-  await refused('startApplicationReview', review, /cover letter .* waits for the person/)
   assert.equal((await decide('letter', second)).state, 'accepted')
+  const done = await progress('letter', second)
+  assert.deepEqual([!!done.proposal.appliedVersion, done.waiting], [true, false])
   assert.equal((await decide('letter', second)).state, 'already')
   const pdf = await tool('exportLetterPdf', { jobId })
   assert.deepEqual(pdf, {
@@ -405,14 +444,24 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   assert.equal(readFileSync(pdf.path, 'utf8'), '%PDF-' + text)
   assert.equal((await tool('exportLetterPdf', { jobId })).state, 'kept')
 
-  const { runId } = await tool('startApplicationReview', review)
-  const run = await until('the review', async () => {
-    const now = await tool('getJobApplierRun', { runId })
-    assert.notEqual(now.status, 'failed', JSON.stringify(now))
-    return now.waitingForReview && now
-  })
+  // The saved letter goes into a new prepared application, and the one without it is over.
+  // Two calls at one moment make one.
+  const [{ runId, run }, twin] = await Promise.all([prepared(), prepared()])
+  assert.equal(twin.runId, runId)
+  assert.notEqual(runId, early.runId)
   assert.equal(run.review.jobId, jobId)
   assert.ok(existsSync(resume.pdf.path))
+  assert.deepEqual(await approvals(), ['run:' + runId])
+  const { resumeSha256 } = early.run.review
+  const late = { runId: early.runId, approve: true, resumeSha256 }
+  await refused('decideApplicationReview', late, /not awaiting/)
+  assert.equal((await tool('getJobApplierRun', { runId: early.runId })).status, 'cancelled')
+  // A newer letter beside the saved one is listed, and the export says that it waits.
+  const third = await letter('Dear team,\n\nI bake bread, and I would run your shop.')
+  assert.deepEqual(await waiting(), ['letterDraft'])
+  assert.match((await tool('exportLetterPdf', { jobId })).note, /without the newer one.*waits for/)
+  assert.equal((await decide('letter', third, false)).state, 'declined')
+  assert.equal((await tool('startApplicationReview', review)).runId, runId)
 
   const fields = [{ label: 'Portfolio', kind: 'file', required: false }]
   await captureSubmissionForm(

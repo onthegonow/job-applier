@@ -1,21 +1,27 @@
 import { ConflictError, NotFoundError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import {
+  applicationReviewGate,
+  applicationReviewReason,
+  preparedPacket,
+  waitingReview,
+} from '../../job-applier/application-review.js'
 import { assertDocumentsSettled } from '../../job-applier/document-proposals.js'
+import { resumeForReview } from '../../job-applier/document-context.js'
+import { nextRun } from '../../lib/start-once.js'
 import { stepTitle } from '../../lib/step-name.js'
 import { assertPosting } from '../../job-applier/storage.js'
 import {
   ApplicationStatus,
   DiscoveryResult,
   ApplicationResult,
-  ResumeCheckpoint,
   ReviewInput,
   StartApplicationInput,
   StartDiscoveryInput,
+  StartedReview,
   WorkflowRunInput,
   WorkflowRunOutput,
 } from './workflow.schemas.js'
-
-const reviewReason = 'Review the prepared application'
 
 export const startDiscovery = pikkuSessionlessFunc({
   description: 'Start a durable local discovery batch.',
@@ -27,13 +33,38 @@ export const startDiscovery = pikkuSessionlessFunc({
 export const startApplicationReview = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Call this last, after the job’s posting is saved (addJob, or the browser), its résumé is forked, and the person has answered every résumé and cover letter proposal (decideDocumentProposal): it prepares the application and waits for decideApplicationReview, which getJobApplierRun shows. It is refused while a document is being written or a proposal waits, and says what to do first. It takes no `version` or `contextHash`. Give `region` when the job’s location does not settle it.',
+    'Call this last, after the job’s posting is saved (addJob, or the browser), its résumé is forked, and the person has answered every résumé and cover letter proposal (decideDocumentProposal): it prepares the application and waits for decideApplicationReview, which getJobApplierRun shows. It is refused while a document is being written, a proposal waits or a cover letter that was asked for is missing, and says what to do first. A job has one prepared application: a repeated call returns the one that is there (`existing`), and once a document changed it replaces it. Tell the person what `note` says. It takes no `version` or `contextHash`. Give `region` when the job’s location does not settle it.',
   input: StartApplicationInput,
-  output: WorkflowRunOutput,
-  func: async ({ kysely, workflowService }, data, { rpc }) => {
-    assertPosting(data.jobId)
-    await assertDocumentsSettled({ kysely, workflowService }, data.jobId)
-    return rpc.startWorkflow('reviewApplication', data)
+  output: StartedReview,
+  func: async (
+    { kysely, content, catalogSheets, workflowService, workflowRunService },
+    data,
+    { rpc },
+  ) => {
+    if (!workflowService || !workflowRunService)
+      throw new ServiceUnavailableError('Workflow storage unavailable')
+    const { jobId } = data
+    assertPosting(jobId)
+    await assertDocumentsSettled({ kysely, catalogSheets, workflowService }, jobId)
+    const { note } = await resumeForReview({ kysely, content }, jobId, data.region)
+    const waiting = await waitingReview(
+      { catalogSheets, workflowService, workflowRunService },
+      jobId,
+      data.region,
+    )
+    if (waiting) return { runId: waiting, existing: true, note }
+    // Also one that is still being prepared. Calls at the same moment get the same run.
+    const { runId, start } = await nextRun(
+      { kysely, workflowService },
+      { workflow: 'reviewApplication', key: 'review:' + jobId, again: 'when-finished' },
+    )
+    if (start)
+      try {
+        await rpc.startWorkflow('reviewApplication', data, start)
+      } catch (error) {
+        if (!(await workflowService.getRun(runId))) throw error
+      }
+    return { runId, existing: !start, note }
   },
 })
 
@@ -58,15 +89,11 @@ export const getJobApplierRun = pikkuSessionlessFunc({
       status.status === 'suspended' &&
       status.steps.some(
         (step) =>
-          step.name.includes(reviewReason) &&
+          step.name.includes(applicationReviewReason) &&
           (step.status === 'suspended' || step.status === 'running'),
       )
     const history = waitingForReview ? await workflowService.getRunHistory(runId) : []
-    const checkpoint = ResumeCheckpoint.safeParse(
-      history.find(
-        (step) => step.stepName === 'Prepare local application' && step.status === 'succeeded',
-      )?.result,
-    )
+    const packet = preparedPacket(history)
     const result =
       run.workflow === 'reviewApplication'
         ? ApplicationResult.safeParse(status.output)
@@ -91,7 +118,7 @@ export const getJobApplierRun = pikkuSessionlessFunc({
           ? 'A workflow step failed. Open the local Pikku run timeline for details.'
           : undefined,
       waitingForReview,
-      review: checkpoint.data,
+      review: packet,
     }
   },
 })
@@ -108,23 +135,16 @@ export const decideApplicationReview = pikkuSessionlessFunc({
       throw new ConflictError('This run is not awaiting application review')
     }
     const history = await workflowService.getRunHistory(runId)
-    const checkpoint = ResumeCheckpoint.safeParse(
-      history.find(
-        (step) => step.stepName === 'Prepare local application' && step.status === 'succeeded',
-      )?.result,
-    )
-    if (!checkpoint.success || checkpoint.data.resumeSha256 !== resumeSha256) {
+    const packet = preparedPacket(history)
+    if (packet?.resumeSha256 !== resumeSha256) {
       throw new ConflictError('Review the exact résumé version prepared for this run')
     }
     if (
-      !history.some(
-        (step) =>
-          step.stepName === '__workflow_approval:' + reviewReason && step.status === 'running',
-      )
+      !history.some((step) => step.stepName === applicationReviewGate && step.status === 'running')
     ) {
       throw new ConflictError('This run is not at the application review checkpoint')
     }
-    await workflowService.approveStep(runId, reviewReason, { approve, resumeSha256 })
+    await workflowService.approveStep(runId, applicationReviewReason, { approve, resumeSha256 })
     return { runId }
   },
 })

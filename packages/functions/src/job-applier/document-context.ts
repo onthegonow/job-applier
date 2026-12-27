@@ -2,14 +2,15 @@ import { ConflictError } from '#pikku/error'
 import type { SingletonServices } from '../application-types.js'
 import type { z } from 'zod'
 import type { OutlineKey } from './outline.schemas.js'
-import { planLetter, planResume } from './outline.js'
+import { editorSnapshot, hasEditor, hasPrompts, jobRegion, parentSnapshot } from './drafts.js'
+import { planLetter, planResume, tailored } from './outline.js'
 import { savedNotes } from './document-evidence.js'
 import { listApprovedFormEvidence } from './forms.js'
 import { readJobSearch } from './onboarding.js'
 import { editorRequirements } from './requirements.js'
 import { treeParent } from './resume-tree.js'
 import { resumePreferences } from './resume-reading.js'
-import { assertPosting } from './storage.js'
+import { assertPosting, jobApplierPaths, loadJob, type Region } from './storage.js'
 import { permitsLetter } from './tracker.js'
 import { trackedJobs } from './tracked-jobs.js'
 
@@ -47,6 +48,31 @@ async function evidence(services: Services, input: Key) {
 }
 type Found = Awaited<ReturnType<typeof evidence>>
 export type Evidence = Omit<Found, 'parent'> & Partial<Pick<Found, 'parent'>>
+/**
+ * Refuses a résumé that cannot be sent yet, and says when it is not tailored to the job. A job whose
+ * region is not settled is left to the preparation, which asks for it.
+ */
+export async function resumeForReview(
+  services: Pick<Services, 'kysely' | 'content'>,
+  id: string,
+  given?: Region,
+  paths = jobApplierPaths(),
+) {
+  const region = given ?? jobRegion(id, loadJob(id, paths), paths)
+  const side = region === 'EU' ? 'eu' : 'us'
+  if (!region || !hasEditor(side, paths.root)) return { note: null }
+  const copy = editorSnapshot(side, paths.root, id)
+  if (hasPrompts(copy.fields))
+    throw new ConflictError(
+      'The résumé has unresolved [[placeholders]]. The person fills them in or removes them on the Résumé page first.',
+    )
+  const parent = (await treeParent(services, id, side)) ?? parentSnapshot(side, paths.root, id)
+  return {
+    note: tailored(copy, parent)
+      ? null
+      : 'The résumé in it is the untailored one: nothing in it was changed for this job.',
+  }
+}
 export async function context(services: Services, input: Key) {
   assertPosting(input.id)
   if (!(await permitsLetter(services.catalogSheets, input.id)))

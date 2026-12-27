@@ -28,7 +28,12 @@ export const LetterDraft = z.object({
   region: LetterRegion,
   source: z.string(),
   checked: z.string(),
-  contact: z.object({ name: z.string(), email: z.string(), website: z.string() }),
+  contact: z.object({
+    name: z.string(),
+    email: z.string(),
+    website: z.string(),
+    phone: z.string().optional(),
+  }),
   company: z.string(),
   title: z.string(),
   saved: z.string(),

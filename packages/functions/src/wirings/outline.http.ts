@@ -5,6 +5,7 @@ import {
   changeLetterOutline,
   startDocumentGeneration,
   getDocumentGeneration,
+  decideDocumentProposal,
   readResumePlan,
 } from '../functions/editor/outline.function.js'
 wireHTTP({
@@ -39,6 +40,13 @@ wireHTTP({
   method: 'post',
   route: '/editor/generation/resume',
   func: readResumePlan,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/editor/generation/decide',
+  func: decideDocumentProposal,
   auth: false,
   middleware: [localOperator],
 })

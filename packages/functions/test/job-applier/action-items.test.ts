@@ -310,16 +310,12 @@ void test('a written résumé or letter waits until its step is done, and a new 
     ['letterDraft'],
   )
   assert.deepEqual(drafts({ applied: '2026-12-01', status: 'Applied' }), [])
-  // A gate asks only for the letter that its application holds, and never hides another document.
+  // A prepared application that waits hides neither.
   const gate = { runId: 'run-1', step: '__workflow_approval:Review', jobId: '7' }
-  const kinds = (letter?: string) =>
-    drafts({}, { gates: [{ ...gate, letter }] }).map(({ kind }) => kind)
-  assert.deepEqual(kinds(), ['resumeDraft', 'letterDraft'])
-  assert.deepEqual(kinds('older'), ['resumeDraft', 'letterDraft'])
-  assert.deepEqual(kinds('one'), ['resumeDraft'])
+  assert.deepEqual(drafts({}, { gates: [gate] }), first)
 })
 
-void test('undecided suggestions and an untouched letter are found in saved state', async (t) => {
+void test('undecided suggestions wait, and a saved letter waits for nobody', async (t) => {
   const kysely = await appDatabase(t)
   const root = mkdtempSync(join(tmpdir(), 'job-applier-drafts-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -358,16 +354,12 @@ void test('undecided suggestions and an untouched letter are found in saved stat
     return drafts.map(({ jobId, document }) => [jobId, document])
   }
   letter({})
-  assert.deepEqual(await found(), [
-    ['7', 'resume'],
-    ['7', 'letter'],
-  ])
+  assert.deepEqual(await found(), [['7', 'resume']])
   const decide = (kind: 'accept' | 'undo' | 'reject') =>
     kysely
       .insertInto('jobApplierLearningEvents')
       .values({ kind, suggestionId: 's-open', runId: 'open', jobId: '7', resume: 'us', atMs: 2 })
       .execute()
-  letter({ edited: true })
   await decide('accept')
   assert.deepEqual(await found(), [])
   await decide('undo')
@@ -395,7 +387,7 @@ void test('a run that Pause holds at a gate is not an item, and no input is copi
     getRunSteps: async (id: string) => (id === 'sleeping' ? steps.slice(0, 1) : steps),
   } as unknown as Parameters<typeof openGates>[0]
   assert.deepEqual(await openGates(runs), [
-    { runId: 'waiting', step: '__workflow_approval:Review', jobId: '7', letter: 'v1' },
+    { runId: 'waiting', step: '__workflow_approval:Review', jobId: '7' },
   ])
 })
 
@@ -427,19 +419,19 @@ void test('first-seen and acted times are kept once, and the list comes back in 
       ['sendUncertain', 2000],
       ['submit', 2000],
       ['assistantFix', 2000],
-      ['outreachDraft', 1000],
       ['mail', 2000],
+      ['outreachDraft', 1000],
     ],
   )
   // A deadline goes ahead of everything but an unknown outcome, soonest first.
   const due = (deadline: number, key: string) => ({
-    ...listed[4],
+    ...listed[3],
     deadline,
     key,
   })
   assert.deepEqual(
     inOrder([...listed, due(900, 'late'), due(500, 'soon')]).map((each) => each.key),
-    [unsure.key, 'soon', 'late', submit.key, fix.key, draft.key, mail.key],
+    [unsure.key, 'soon', 'late', submit.key, fix.key, mail.key, draft.key],
   )
 
   // Leaving the list records when. Coming back opens a new row and keeps the old one.

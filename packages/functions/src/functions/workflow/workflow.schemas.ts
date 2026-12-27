@@ -24,6 +24,12 @@ export const StartApplicationInput = z.object({
 })
 export const WorkflowRunInput = z.object({ runId: RunId })
 export const WorkflowRunOutput = z.object({ runId: RunId })
+export const StartedReview = WorkflowRunOutput.extend({
+  /** True when this job's prepared application was there already, with the same documents. */
+  existing: z.boolean(),
+  /** What the person should know about it. */
+  note: z.string().nullable(),
+})
 export const ReviewDecision = z.object({ approve: z.boolean(), resumeSha256: Sha256 })
 export const ReviewInput = WorkflowRunInput.extend(ReviewDecision.shape)
 export const ArchiveBatchOutput = z.object({ jobIds: z.array(JobId) })

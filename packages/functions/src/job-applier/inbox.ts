@@ -182,6 +182,8 @@ export async function collectOutcomes(
       if (occurredAt < since || !['completed', 'failed', 'cancelled'].includes(r.status)) continue
       // Setup shows its own checks where the person started them, and a wake is about other updates.
       if (r.workflow === 'checkAssistant' || r.workflow === 'wakeMainThread') continue
+      // Only a newer prepared application cancels one, and that one has its own item.
+      if (r.workflow === 'reviewApplication' && r.status === 'cancelled') continue
       const own = ownOutcome[r.workflow]?.(r.input ?? {}, r.id)
       const quiet = ['reviewApplicationInbox', 'linkedinOutreach', 'reconcileApplications']
       if (r.status === 'completed' && (own || quiet.includes(r.workflow))) continue

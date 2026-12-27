@@ -1011,13 +1011,15 @@ export async function exportLetterPdf(
 ): Promise<z.infer<typeof ExportLetterPdfOutput>> {
   if (!(await trackedJob(db, jobId))) throw noSuchJob()
   const { current: letter, version } = readDraft(jobId, jobApplierPaths())
+  const proposals = await documentProposals({ kysely: db, workflowService }, jobId, 'letter')
   if (!letter?.text.trim())
     throw new ConflictError(
-      nextForProposal(
-        mostUrgent(await documentProposals({ kysely: db, workflowService }, jobId, 'letter')),
-      ) ??
-        'This job has no cover letter yet. Read readLetterOutline, then call startDocumentGeneration.',
+      nextForProposal(mostUrgent(proposals)) ??
+        (proposals.length
+          ? 'The person said no to the last cover letter for this job, and no other one is saved. Ask what they want changed, read readLetterOutline, then call startDocumentGeneration for a new one.'
+          : 'This job has no cover letter yet. Read readLetterOutline, then call startDocumentGeneration.'),
     )
+  const newer = proposals.filter(({ state }) => state === 'waiting' || state === 'generating')
   const row = usedFor(await current(db), jobId, letter.region)
   if (!row)
     throw new ConflictError(
@@ -1031,9 +1033,16 @@ export async function exportLetterPdf(
     const made = finishedLetterPdf(jobId)
     if (!made) return { path, state: 'skipped', note: 'The letter just changed. Call this again.' }
     const pdf = readPrivate(made.pdf)
-    const note = hasPrompts({ letter: letter.text })
-      ? 'It has unresolved [[placeholders]], so it is not ready to send.'
-      : null
+    const note =
+      [
+        hasPrompts({ letter: letter.text }) &&
+          'It has unresolved [[placeholders]], so it is not ready to send.',
+        newer.length &&
+          'This PDF has the saved letter, without the newer one. ' +
+            nextForProposal(mostUrgent(newer)),
+      ]
+        .filter(Boolean)
+        .join(' ') || null
     if (pathExists(path) && readPrivate(path).equals(pdf)) return { path, state: 'kept', note }
     writePrivate(path, pdf)
     return { path, state: 'written', note }
