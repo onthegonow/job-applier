@@ -117,10 +117,11 @@ void test(
   'saved work that a normal start resumes stays still in a preview, where local edits still save',
   { timeout: 60_000 },
   async (t) => {
-    const app = await start('1')
+    // The same data with and without the flag, started together: each start takes about a second.
+    // Both are ready before the first look, and the unflagged one then gets time to resume its
+    // work, so the preview has had at least as long.
+    const [app, live] = await Promise.all([start('1'), start('')])
     t.after(app.close)
-    // The same data without the flag. The preview, started first, gets at least as long.
-    const live = await start('')
     t.after(live.close)
     await until('the unflagged app to resume everything', () => live.resumed().length === 4, 20_000)
     await until('a way out', () => live.calls().length, 20_000)
