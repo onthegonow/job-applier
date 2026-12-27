@@ -14,6 +14,7 @@ import {
   saveTextCheck,
   startTextCheck,
 } from '../../src/functions/assistant/text-task.function.js'
+import { claudeHasPlugin } from './assistant-server.test.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { database } from './assistant-server.test.js'
@@ -51,7 +52,7 @@ async function inProcess(t: TestContext) {
   folder(t)
   const db = await database()
   t.after(() => db.destroy())
-  await taskQueue(db).seen('plugin')
+  claudeHasPlugin()
   const workflows = new InMemoryWorkflowService()
   await pikkuServices(async () => ({}))(
     {} as never,
@@ -198,7 +199,7 @@ void test('a task is withdrawn when its run was cancelled, failed or deleted', a
 void test('a run survives a killed app while it waits, and offers its task once', async (t) => {
   const app = await localApp(t, { env: { JOB_APPLIER_CLAUDE_APP: tmpdir() } })
   await app.start('30s')
-  await taskQueue(app.db).seen('plugin')
+  claudeHasPlugin()
   const { runId } = await app.rpc().startWorkflow('checkText', { provider: 'claude' })
   const steps = app.db.selectFrom('workflowStep').where('workflowRunId', '=', runId)
   await until('the wait', () =>

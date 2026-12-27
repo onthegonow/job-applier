@@ -28,6 +28,7 @@ const { googleSheetsGateway } = await import(src + 'job-applier/google-sheets.js
 const { requirementExtractor } = await import(src + 'job-applier/requirements.js')
 const { fetchCompanyPage } = await import(src + 'job-applier/company-research.js')
 const { codexTurn } = await import(src + 'job-applier/codex-client.js')
+const { openCodex, archiveCodexThread } = await import(src + 'providers/adapters/codex-program.js')
 const { lead } = await import('../../../../../scripts/lead.js')
 const { writeJson } = storage
 
@@ -56,9 +57,10 @@ const listener = serve({
   },
 })
 const routes: Record<string, () => unknown> = {
-  assistant: () => storage.openCodex(root),
+  assistant: () => openCodex(root),
   assistantTurn: () => codexTurn({ root, instruction: 'synthetic', data: {} }),
-  assistantArchive: () => storage.archiveCodexThread(root, thread),
+  assistantArchive: () => archiveCodexThread(root, thread),
+  assistantPlugin: () => storage.runProgram({ binary: 'x', args: [], cwd: root, env: {} }, 1000),
   browserFocus: () => storage.focusApplicationTab('https://example.com/form'),
   sheetsRead: () => sheets.read('A1:B2'),
   sheetsWrite: () => sheets.write([{ range: 'A1', values: [['x']] }]),

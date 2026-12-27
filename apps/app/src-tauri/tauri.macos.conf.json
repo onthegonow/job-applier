@@ -26,12 +26,27 @@
     },
     "resources": {
       "../../../db/sqlite/": "db/sqlite/",
-      "../../../integrations/chatgpt-desktop/.agents/plugins/marketplace.json": "assistant-plugin/.agents/plugins/marketplace.json",
-      "../../../integrations/chatgpt-desktop/plugins/job-applier/plugin.json": "assistant-plugin/plugins/job-applier/plugin.json",
-      "../../../integrations/chatgpt-desktop/plugins/job-applier/mcp.json": "assistant-plugin/plugins/job-applier/mcp.json",
-      "../../../integrations/chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md": "assistant-plugin/plugins/job-applier/skills/run-app/SKILL.md",
-      "../../../integrations/claude-desktop/scripts/tasks-server.mjs": "assistant-plugin/plugins/job-applier/server/tasks-server.mjs",
-      "../../../integrations/claude-desktop/scripts/job-applier.mjs": "assistant-plugin/plugins/job-applier/server/job-applier.mjs"
+      "../../../integrations/chatgpt-desktop/.agents/plugins/marketplace.json": "integrations/chatgpt-desktop/.agents/plugins/marketplace.json",
+      "../../../integrations/chatgpt-desktop/plugins/job-applier/plugin.json": "integrations/chatgpt-desktop/plugins/job-applier/plugin.json",
+      "../../../integrations/chatgpt-desktop/plugins/job-applier/mcp.json": "integrations/chatgpt-desktop/plugins/job-applier/mcp.json",
+      "../../../integrations/chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md": "integrations/chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md",
+      "../../../integrations/claude-desktop/scripts/tasks-server.mjs": "integrations/claude-desktop/scripts/tasks-server.mjs",
+      "../../../integrations/claude-desktop/scripts/job-applier.mjs": "integrations/claude-desktop/scripts/job-applier.mjs",
+      "../../../integrations/claude-desktop/marketplace.json": "integrations/claude-desktop/marketplace.json",
+      "../../../integrations/claude-desktop/.claude-plugin/plugin.json": "integrations/claude-desktop/.claude-plugin/plugin.json",
+      "../../../integrations/claude-desktop/.mcp.json": "integrations/claude-desktop/.mcp.json",
+      "../../../integrations/claude-desktop/agents/browser-worker.md": "integrations/claude-desktop/agents/browser-worker.md",
+      "../../../integrations/claude-desktop/agents/mail-reader.md": "integrations/claude-desktop/agents/mail-reader.md",
+      "../../../integrations/claude-desktop/agents/mail-sender.md": "integrations/claude-desktop/agents/mail-sender.md",
+      "../../../integrations/claude-desktop/agents/scheduler.md": "integrations/claude-desktop/agents/scheduler.md",
+      "../../../integrations/claude-desktop/agents/worker.md": "integrations/claude-desktop/agents/worker.md",
+      "../../../integrations/claude-desktop/hooks/hooks.json": "integrations/claude-desktop/hooks/hooks.json",
+      "../../../integrations/claude-desktop/scripts/guard.mjs": "integrations/claude-desktop/scripts/guard.mjs",
+      "../../../integrations/claude-desktop/scripts/guard.sh": "integrations/claude-desktop/scripts/guard.sh",
+      "../../../integrations/claude-desktop/scripts/run.sh": "integrations/claude-desktop/scripts/run.sh",
+      "../../../integrations/claude-desktop/scripts/wait-for-work.mjs": "integrations/claude-desktop/scripts/wait-for-work.mjs",
+      "../../../integrations/claude-desktop/skills/run-app/SKILL.md": "integrations/claude-desktop/skills/run-app/SKILL.md",
+      "../../../integrations/claude-desktop/skills/run-tasks/SKILL.md": "integrations/claude-desktop/skills/run-tasks/SKILL.md"
     }
   },
   "plugins": {

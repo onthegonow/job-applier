@@ -2,7 +2,7 @@
 // processes, files and the environment.
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -28,6 +28,14 @@ export const chatGptPlugin = integration('chatgpt-desktop/plugins/job-applier/')
 
 /** A database with every migration of the app. */
 export const database = (filename?: string) => freshDatabase(filename)
+
+/** What the Claude app's settings on this temporary Mac say of the plugin. */
+export function claudeHasPlugin(there = true) {
+  const folder = process.env.CLAUDE_CONFIG_DIR!
+  mkdirSync(folder, { recursive: true })
+  const enabledPlugins = there ? { 'job-applier@job-applier': true } : {}
+  writeFileSync(join(folder, 'settings.json'), JSON.stringify({ enabledPlugins }))
+}
 
 /** Chooses the main thread, as the app keeps it. */
 export const bindTo = (

@@ -31,7 +31,6 @@ export const listAssistantTasks = pikkuSessionlessFunc({
   output: ListTasksOutput,
   func: async ({ kysely }) => {
     const queue = taskQueue(kysely)
-    await queue.seen('plugin')
     return { tasks: (await isPaused({ kysely })) ? [] : await queue.waiting() }
   },
 })
@@ -109,8 +108,7 @@ export const waitForAssistantTasks = pikkuSessionlessFunc({
     const main = await readBinding(kysely)
     if (main?.thread !== session) return { chosen: false, waiting: 0 }
     const queue = taskQueue(kysely)
-    await queue.seen('plugin')
-    await queue.seen('thread')
+    await queue.listening()
     return { chosen: true, waiting: (await whatWaits(kysely, main, repeat)).tasks }
   },
 })

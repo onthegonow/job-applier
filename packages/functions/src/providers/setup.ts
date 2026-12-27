@@ -76,7 +76,7 @@ const providerOf = (services: Services, id: string) =>
 /** Gives the main thread of this assistant the app's tools, or takes them away. */
 export async function connectTools(services: Services, id: string, on: boolean) {
   const tools = providerOf(services, id)?.appTools
-  if (!tools) throw new ConflictError('This assistant gets the tools from its plugin.')
+  if (!tools) throw new ConflictError('This assistant has no plugin.')
   await (on ? tools.connect() : tools.disconnect())
 }
 
@@ -143,7 +143,7 @@ export async function readSetup(services: Services): Promise<Setup> {
     assistants,
     chosen,
     mainThread: binding
-      ? mainThreadOf(binding, (await taskQueue(services.kysely).lastSeen()).thread)
+      ? mainThreadOf(binding, await taskQueue(services.kysely).threadSeen())
       : null,
     active: activeAssistant()?.id ?? null,
     unreadable: settings === null,

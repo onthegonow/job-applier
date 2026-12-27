@@ -13,7 +13,7 @@ import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { setUpAssistant } from '../../src/functions/providers/provider.function.js'
 import type { SetupInput, SetupView } from '../../src/functions/providers/provider.schemas.js'
 import { taskQueue, type TaskQueue } from '../../src/providers/task-queue.js'
-import { bindTo, database } from './assistant-server.test.js'
+import { bindTo, claudeHasPlugin, database } from './assistant-server.test.js'
 
 const quiet = () => {}
 const logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet }
@@ -89,12 +89,39 @@ require('node:readline').createInterface({ input: process.stdin }).on('close', (
   emit({ method: 'turn/completed', params: { threadId: thread.id, turn: { id: 'turn', status: plan.error ? 'failed' : 'completed', error: plan.error } } })
 })
 `
+// Changes the settings as the real one was seen to do, and logs each call.
+const pluginProgram = String.raw`#!/usr/bin/env node
+const fs = require('node:fs')
+const path = require('node:path')
+const [, , ...args] = process.argv
+if (args.shift() !== 'plugin') process.exit(1)
+fs.appendFileSync(path.join(__dirname, 'installs.log'), args.join(' ') + '\n')
+const file = path.join(process.env.CLAUDE_CONFIG_DIR, 'settings.json')
+const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
+const plugins = (all.enabledPlugins ??= {})
+const markets = (all.extraKnownMarketplaces ??= {})
+const [what, name, source] = args
+if (what === 'uninstall' && name in plugins) delete plugins[name]
+else if (what === 'install' && markets[name.split('@')[1]]) plugins[name] = true
+else if (what === 'marketplace' && name === 'add') {
+  const { name } = JSON.parse(fs.readFileSync(path.join(source, '.claude-plugin/marketplace.json'), 'utf8'))
+  if (markets[name] && markets[name].source.path !== source) process.exit(1)
+  markets[name] = { source: { source: 'directory', path: source } }
+} else if (what === 'marketplace' && name === 'remove' && markets[source]) {
+  delete markets[source]
+  for (const key of Object.keys(plugins)) if (key.endsWith('@' + source)) delete plugins[key]
+} else process.exit(1)
+fs.mkdirSync(path.dirname(file), { recursive: true })
+fs.writeFileSync(file, JSON.stringify(all, null, 2))
+`
 const names = [
   'JOB_APPLIER_ROOT',
   'FRONTEND_URL',
   'JOB_APPLIER_CODEX_BIN',
   'JOB_APPLIER_CLAUDE_APP',
   'CODEX_HOME',
+  'JOB_APPLIER_CLAUDE_BIN',
+  'CLAUDE_CONFIG_DIR',
 ]
 
 export type Installed = { chatGpt?: boolean; claude?: boolean }
@@ -120,6 +147,8 @@ export function mac(t: TestContext, installed: Installed) {
   process.env.JOB_APPLIER_CODEX_BIN = chatGpt
   process.env.JOB_APPLIER_CLAUDE_APP = claude
   process.env.CODEX_HOME = join(root, 'assistant')
+  process.env.JOB_APPLIER_CLAUDE_BIN = join(root, 'claude')
+  process.env.CLAUDE_CONFIG_DIR = join(root, 'claude-settings')
   t.after(() => {
     for (const [name, value] of before)
       if (value === undefined) delete process.env[name]
@@ -131,6 +160,7 @@ export function mac(t: TestContext, installed: Installed) {
     if (one) writeFileSync(chatGpt, program, { mode: 0o755 })
     if (two === false) rmSync(claude, { recursive: true, force: true })
     if (two) mkdirSync(claude, { recursive: true })
+    if (two) writeFileSync(join(root, 'claude'), pluginProgram, { mode: 0o755 })
   }
   const lines = (name: string) =>
     existsSync(join(root, name)) ? readFileSync(join(root, name), 'utf8').trim().split('\n') : []
@@ -147,7 +177,9 @@ export function mac(t: TestContext, installed: Installed) {
     started: () => lines('started.log'),
     /** The assistant's own settings, in the temporary folder. */
     config: join(root, 'assistant/config.toml'),
-    /** What was asked of its plugin installer. */
+    /** And Claude's. */
+    claudeConfig: join(root, 'claude-settings/settings.json'),
+    /** What was asked of either plugin installer. */
     installs: () => lines('installs.log'),
     /** The messages that wait in the assistant's threads. */
     queued: () => {
@@ -173,7 +205,7 @@ export function mac(t: TestContext, installed: Installed) {
  */
 export async function app(t: TestContext, { plugin = true } = {}) {
   const db = await database()
-  if (plugin) await taskQueue(db).seen('plugin')
+  if (plugin) claudeHasPlugin()
   t.after(() => db.destroy())
   const workflows = new InMemoryWorkflowService()
   // Waits keep their place in the workflow but not their length.

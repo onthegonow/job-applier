@@ -261,7 +261,7 @@ async function answer({ method, params }) {
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: {} },
-      serverInfo: { name: 'job-applier', version: '0.4.0' },
+      serverInfo: { name: 'job-applier', version: '0.6.0' },
     }
   if (method === 'ping') return {}
   if (method === 'tools/list') return { tools }
@@ -280,9 +280,6 @@ createInterface({ input: process.stdin })
     } catch {
       return send({ id: null, error: { code: -32700, message: 'Parse error' } })
     }
-    // Job Applier shows that the plugin has connected.
-    if (message.method === 'notifications/initialized' && !mainThreadOnly)
-      await call('list', {}).catch(() => {})
     if (message.id === undefined) return
     const result = await answer(message)
     send(

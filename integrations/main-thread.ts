@@ -37,9 +37,21 @@ description: Runs Job Applier from the main thread with the app's own tools, and
 
 ${mainThreadGuide()}`
 
-const file = new URL(
-  './chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md',
-  import.meta.url,
-)
-// Run this file after a change to the run-app skill. A test fails until it was.
-if (import.meta.main) writeFileSync(file, mainThreadSkill())
+/** Of both plugins and their server. Raise it with every change to either, then run this file. */
+export const pluginVersion = '0.6.0'
+const version = /(?<="?version"?: ['"])\d+\.\d+\.\d+/
+
+const at = (path: string) => new URL(path, import.meta.url)
+/** What this file writes. A test fails until it was run. */
+export const generated = (): [file: URL, text: string][] => [
+  [at('./chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md'), mainThreadSkill()],
+  ...[
+    './chatgpt-desktop/plugins/job-applier/plugin.json',
+    './claude-desktop/.claude-plugin/plugin.json',
+    './claude-desktop/scripts/tasks-server.mjs',
+  ].map((path): [URL, string] => [
+    at(path),
+    readFileSync(at(path), 'utf8').replace(version, pluginVersion),
+  ]),
+]
+if (import.meta.main) for (const [file, text] of generated()) writeFileSync(file, text)

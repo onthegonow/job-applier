@@ -25,7 +25,7 @@ export const AssistantView = z.object({
   missing: z.object({ browser: z.boolean(), mail: z.boolean() }),
   wokenBy: z.enum(['heartbeat', 'plugin']),
   threadVariable: z.string(),
-  /** Whether its main thread has the app's tools. Null where a plugin brings them. */
+  /** Whether it has the app's plugin. Null while the assistant is not installed. */
   tools: Connection.nullable(),
   thread: z.enum(['chosen', 'declined', 'open']),
 })

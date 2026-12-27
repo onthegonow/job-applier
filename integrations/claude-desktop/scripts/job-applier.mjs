@@ -4,10 +4,8 @@ import { readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 
-const { JOB_APPLIER_ROOT, CLAUDE_PLUGIN_OPTION_DATA_FOLDER } = process.env
 const local = join(
-  JOB_APPLIER_ROOT ||
-    CLAUDE_PLUGIN_OPTION_DATA_FOLDER ||
+  process.env.JOB_APPLIER_ROOT ||
     join(homedir(), 'Library/Application Support/Job Applier/Data'),
   'local',
 )

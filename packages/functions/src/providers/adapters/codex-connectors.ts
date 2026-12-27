@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline'
-import { jobApplierPaths, openCodex } from '../../job-applier/storage.js'
+import { jobApplierPaths } from '../../job-applier/storage.js'
 import type { ConnectorSession } from '../contract.js'
+import { openCodex } from './codex-program.js'
 import { serversOff, withoutOurTools } from './codex-servers.js'
 import { closeWorker } from './codex-turn.js'
 

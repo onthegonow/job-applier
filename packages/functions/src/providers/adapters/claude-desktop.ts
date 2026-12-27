@@ -17,6 +17,8 @@ import { taskQueue } from '../task-queue.js'
 import { workerKinds } from '../worker-kinds.js'
 import type { BoundSteps } from '../task-steps.js'
 import { claudeApp } from './apps.js'
+import { claudePlugin } from './claude-plugin.js'
+import { pluginTools } from './plugin-tools.js'
 
 const { id } = claudeApp
 
@@ -25,7 +27,7 @@ const problems: Partial<Record<z.infer<typeof Blocker>, string>> = {
   preview: 'This is a preview copy, which is cut off from the assistant.',
   not_installed: 'The Claude app is not installed.',
   no_plugin:
-    'The Job Applier plugin is missing from Claude. Install or turn it on, then open a new thread.',
+    'Claude does not have the Job Applier plugin. Connect Claude in Settings, then open a new thread.',
   no_thread: 'Choose the main Claude thread for Job Applier.',
   not_listening:
     'The main Claude thread is busy or not listening. Send it a message to start it again.',
@@ -106,21 +108,25 @@ type Deps = {
   kysely: Kysely<DB>
   /** The desktop app's bundle. */
   app?: string
+  /** The settings folder. Left out, it is the person's own. */
+  home?: string
 }
 
 export function claudeDesktopProvider({
   kysely,
   app = programOf(claudeApp) ?? claudeApp.paths[0],
+  home,
 }: Deps): Provider {
   const queue = taskQueue(kysely)
+  const appTools = pluginTools(claudePlugin(home))
 
   async function blocker(): Promise<z.infer<typeof Blocker> | null> {
     if (!pathExists(app)) return 'not_installed'
-    // A preview copy refuses the plugin, so it would never be seen here.
+    // A preview copy refuses the plugin's calls.
     if (previewCopy()) return 'preview'
-    const { plugin, thread } = await queue.lastSeen()
-    if (plugin === null) return 'no_plugin'
+    if (appTools.state() === 'not_connected') return 'no_plugin'
     if ((await readBinding(kysely))?.assistant !== id) return 'no_thread'
+    const thread = await queue.threadSeen()
     const silent = thread === null || Date.now() - thread > listeningMs
     // A thread that was woken stops waiting until its workers are done.
     return silent && !(await queue.working(id)) ? 'not_listening' : null
@@ -129,13 +135,13 @@ export function claudeDesktopProvider({
   return {
     id,
     blocker,
+    appTools,
     ...storedTask(queue, id, messages),
 
     async status(): Promise<ProviderStatus> {
       const version = await macAppVersion(app)
       const installed = pathExists(app)
       const signedIn = await queue.signInConfirmed(id)
-      const { plugin, thread } = await queue.lastSeen()
       const missing = await blocker()
       return {
         installed,
@@ -146,8 +152,7 @@ export function claudeDesktopProvider({
         capabilities: installed ? workerKinds : [],
         collector: {
           signIn: signedIn ? 'confirmed' : 'not confirmed',
-          pluginSeenAt: plugin,
-          threadSeenAt: thread,
+          threadSeenAt: await queue.threadSeen(),
           problem: missing && (problems[missing] ?? null),
         },
       }

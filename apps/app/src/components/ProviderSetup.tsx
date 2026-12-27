@@ -304,11 +304,12 @@ function MainThreadTools({
     <section className="space-y-2">
       <h3 className="font-semibold">{m.provider__toolsTitle({ name })}</h3>
       <p role="status">
-        {connected
-          ? m.provider__toolsConnected({ name })
-          : tools === 'needs_ok'
-            ? m.provider__toolsChanged({ name })
-            : m.provider__toolsHelp({ name })}
+        {{
+          connected: m.provider__toolsConnected,
+          not_connected: m.provider__toolsHelp,
+          out_of_date: m.provider__toolsOutOfDate,
+          needs_ok: m.provider__toolsChanged,
+        }[tools]({ name })}
       </p>
       {/* One button that changes its label. It is never disabled, which would drop focus from it. */}
       <Button
@@ -319,7 +320,11 @@ function MainThreadTools({
           if (!change.isPending) change.mutate(connected ? { disconnect: id } : { connect: id })
         }}
       >
-        {connected ? m.provider__toolsDisconnect() : m.provider__toolsConnect({ name })}
+        {connected
+          ? m.provider__toolsDisconnect()
+          : tools === 'out_of_date'
+            ? m.provider__toolsUpdate()
+            : m.provider__toolsConnect({ name })}
       </Button>
     </section>
   )
@@ -424,7 +429,11 @@ function SetupSteps({
       {assistants.map((assistant) => (
         <AssistantCard key={assistant.id} assistant={assistant} setup={setup} change={change} />
       ))}
-      {about?.installed && <MainThreadTools assistant={about} change={change} />}
+      {installed
+        .filter((each) => each === about || each.problem === 'no_plugin')
+        .map((each) => (
+          <MainThreadTools key={each.id} assistant={each} change={change} />
+        ))}
       <MainThread setup={setup} assistant={about} change={change} />
     </>
   )

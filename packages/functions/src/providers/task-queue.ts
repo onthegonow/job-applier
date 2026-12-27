@@ -641,19 +641,23 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       await db.updateTable(tasks).set(noText).where('taskId', '=', taskId).execute()
     },
 
-    async seen(caller: 'plugin' | 'thread') {
+    /** The main thread asked for work just now, so it listens. */
+    async listening() {
       const seenMs = now()
       await db
         .insertInto('jobApplierAssistantSeen')
-        .values({ caller, seenMs })
+        .values({ caller: 'thread', seenMs })
         .onConflict((c) => c.column('caller').doUpdateSet({ seenMs }))
         .execute()
     },
 
-    async lastSeen() {
-      const rows = await db.selectFrom('jobApplierAssistantSeen').selectAll().execute()
-      const at = (caller: string) => rows.find((row) => row.caller === caller)?.seenMs ?? null
-      return { plugin: at('plugin'), thread: at('thread') }
+    async threadSeen() {
+      const row = await db
+        .selectFrom('jobApplierAssistantSeen')
+        .select('seenMs')
+        .where('caller', '=', 'thread')
+        .executeTakeFirst()
+      return row?.seenMs ?? null
     },
 
     /** True while a worker has one of this provider's tasks. */

@@ -90,7 +90,7 @@ export const readMainThread = pikkuSessionlessFunc({
       const declined = readSettings()?.withoutThread?.includes(caller.assistant)
       return { mainThread: null, isThisThread: false, next: declined ? leaveIt : askThem }
     }
-    const { thread: seen } = await taskQueue(kysely).lastSeen()
+    const seen = await taskQueue(kysely).threadSeen()
     const mainThread = mainThreadOf(binding, seen)
     const isThisThread = caller.thread === binding.thread
     const repair = isThisThread && ['no_heartbeat', 'stale'].includes(mainThread.state)

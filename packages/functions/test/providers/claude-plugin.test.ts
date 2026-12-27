@@ -7,9 +7,11 @@ import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { ourServer } from '../../src/providers/adapters/codex-servers.js'
-import { pluginContents } from '../../src/providers/adapters/codex-tools.js'
-import { pluginFiles as carried, pluginFolder } from '../../src/providers/adapters/plugin-files.js'
-import { mainThreadSkill, sharedRules } from '../../../../integrations/main-thread.js'
+import { claudePlugin } from '../../src/providers/adapters/claude-plugin.js'
+import { codexPlugin } from '../../src/providers/adapters/codex-plugin.js'
+import { carriedFiles, pluginSources } from '../../src/providers/adapters/plugin-files.js'
+import { pluginContents, type AssistantPlugin } from '../../src/providers/adapters/plugin-tools.js'
+import { generated, pluginVersion, sharedRules } from '../../../../integrations/main-thread.js'
 import {
   assistantServer,
   bindTo,
@@ -48,15 +50,21 @@ async function setup(t: TestContext) {
     await server.close()
   })
   /** Runs the shipped hook command as the desktop app does. */
-  const hook = (event = 'Stop', input: Record<string, unknown> = {}, folder = plugin) => {
+  const hook = (
+    event = 'Stop',
+    input: Record<string, unknown> = {},
+    folder = plugin,
+    env: Record<string, string> = {},
+  ) => {
     const child = spawn('sh', ['-c', hookOf(event, folder).command], {
       env: {
         HOME: server.root,
         PATH: process.env.PATH,
         CLAUDE_PLUGIN_ROOT: folder,
-        CLAUDE_PLUGIN_OPTION_DATA_FOLDER: server.root,
+        JOB_APPLIER_ROOT: server.root,
         // The waiter's own pauses pass ten times faster. Its clock and requests do not.
         BUN_OPTIONS: '--preload ' + quick,
+        ...env,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
     })
@@ -132,13 +140,18 @@ void test('the MCP server offers five task tools, and for the main thread its ch
   assert.ok((await client.tool('read_file')).isError)
 })
 
-/** The ChatGPT plugin as the app installs it, and its server's command as that app starts it. */
-function installedPlugin(root: string) {
-  for (const [name, text] of Object.entries(pluginContents()!)) {
+/** Writes a plugin's files as the app installs them, and returns the plugin's own folder. */
+function installedFolder(root: string, from: AssistantPlugin) {
+  for (const [name, text] of Object.entries(pluginContents(from)!)) {
     mkdirSync(join(root, 'installed', name, '..'), { recursive: true })
     writeFileSync(join(root, 'installed', name), text)
   }
-  const folder = join(root, 'installed', pluginFolder)
+  return join(root, 'installed', from.source.folder)
+}
+
+/** The ChatGPT plugin, and its server's command as that app starts it. */
+function installedPlugin(root: string) {
+  const folder = installedFolder(root, codexPlugin())
   const { mcpServers } = JSON.parse(readFileSync(join(folder, 'mcp.json'), 'utf8'))
   const [[name, server]] = Object.entries(mcpServers) as [
     string,
@@ -182,7 +195,6 @@ void test('the ChatGPT plugin gives a main thread the app’s tools and its upda
   )
   for (const name of ['list_tasks', 'claim_task', 'task_step', 'submit_result', 'release_task'])
     assert.match((await client.tool(name)).text, /unknown/i)
-  assert.equal((await queue.lastSeen()).plugin, null, 'it is not taken for the plugin')
 
   await db
     .insertInto('jobApplierEvents')
@@ -314,28 +326,48 @@ void test('Claude uses the same tools and needs no schedule', async (t) => {
   const { thread: main, automation, wake } = (await saved())!
   assert.deepEqual([main, automation, wake], [thread, null, 'plugin'])
   assert.equal(answer(await here('read_main_thread')).mainThread.state, 'waiting')
-  await queue.seen('thread')
+  await queue.listening()
   assert.equal(answer(await here('read_main_thread')).mainThread.state, 'checking')
 })
 
-void test('the Mac app carries the whole ChatGPT plugin, and its server every file it imports', () => {
+void test('the Mac app carries both whole plugins, and every file that their programs import', () => {
   const repo = join(plugin, '../..')
   const { resources } = JSON.parse(
     readFileSync(join(repo, 'apps/app/src-tauri/tauri.macos.conf.json'), 'utf8'),
   ).bundle
-  for (const [name, source] of Object.entries(carried))
-    assert.equal(resources['../../../' + source], 'assistant-plugin/' + name)
-  for (const file of pluginFiles(chatGptPlugin))
-    assert.ok(Object.values(carried).includes(relative(repo, file)), file)
-  for (const [name, source] of Object.entries(carried).filter(([name]) => name.endsWith('.mjs')))
-    for (const [, file] of readFileSync(join(repo, source), 'utf8').matchAll(/from '\.\/([^']+)'/g))
-      assert.ok(join(name, '..', file) in carried, file)
+  for (const file of carriedFiles) assert.equal(resources['../../../' + file], file)
+  for (const file of [...pluginFiles(), ...pluginFiles(chatGptPlugin)])
+    assert.ok(carriedFiles.includes(relative(repo, file)), file)
+  for (const { files } of Object.values(pluginSources))
+    for (const [name, source] of Object.entries(files).filter(([name]) => name.endsWith('.mjs')))
+      for (const [, file] of readFileSync(join(repo, source), 'utf8').matchAll(
+        /from '\.\/([^']+)'/g,
+      ))
+        assert.ok(join(name, '..', file) in files, file)
+})
+
+void test('Claude’s plugin runs on the app’s own program and data folder, with neither on the Mac', async (t) => {
+  const { root, hook, queue } = await setup(t)
+  const folder = installedFolder(root, claudePlugin())
+  await queue.offer(task('one'))
+  // No runtime can be found here, and the shell names another folder.
+  const { code, output } = await hook('SessionStart', { source: 'startup' }, folder, {
+    PATH: '/usr/bin:/bin',
+    JOB_APPLIER_ROOT: '/nowhere',
+  }).done
+  assert.deepEqual([code, output.slice(0, 27)], [2, 'Job Applier: 1 task is wait'])
 })
 
 void test('both plugins tell the main thread the same steps and safety rules', () => {
   const skill = read('skills/run-app/SKILL.md')
   const shipped = readFileSync(join(chatGptPlugin, 'skills/run-app/SKILL.md'), 'utf8')
-  assert.equal(shipped, mainThreadSkill(), 'Run bun integrations/main-thread.ts')
+  for (const [file, text] of generated())
+    assert.equal(readFileSync(file, 'utf8'), text, 'Run bun integrations/main-thread.ts')
+  for (const file of [
+    join(plugin, '.claude-plugin/plugin.json'),
+    join(chatGptPlugin, 'plugin.json'),
+  ])
+    assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, pluginVersion)
   for (const rule of skill.split('\n').filter((line) => /^(-|\d\.) /.test(line)))
     assert.ok(shipped.includes(rule), rule)
   assert.throws(() => sharedRules(skill.replace('1. Call', 'Call')), /lost its steps/)
@@ -373,7 +405,7 @@ void test(
       code: 2,
       output: 'Job Applier: 1 task is waiting. Use the run-tasks skill. This is not an error.\n',
     })
-    assert.ok((await queue.lastSeen()).thread)
+    assert.ok(await queue.threadSeen())
     // The same task does not wake the thread again when that turn ends.
     const next = hook()
     await listening(3)

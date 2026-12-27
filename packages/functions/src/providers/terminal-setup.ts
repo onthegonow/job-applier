@@ -51,7 +51,7 @@ function fix(app: View, code: z.infer<typeof AssistantProblem>): string {
     case 'preview':
       return `This is a preview copy of Job Applier, which is cut off from ${name}. Open the installed app instead.`
     case 'no_plugin':
-      return `Install the Job Applier plugin in the ${name} app and restart the app, then check again.`
+      return `${name} works for Job Applier only with its plugin. Should Job Applier install it there?`
     case 'no_thread':
       return `Choose a main thread in the ${name} app first.`
     case 'not_listening':
@@ -76,7 +76,7 @@ const lacks = ({ name, missing, tools }: View) => [
   ...(missing.mail
     ? [`${name} could not read mail in its last mail task. Connect Gmail in the ${name} app.`]
     : []),
-  ...(tools === 'not_connected' || tools === 'needs_ok'
+  ...(tools && tools !== 'connected'
     ? [
         `${name} does not have this copy's plugin, which gives the main thread Job Applier's tools. Ask your user whether to install it in ${name}, and on a yes repeat this with the answer “${connect}”.`,
       ]
@@ -113,7 +113,10 @@ function question(setup: Setup): Pick<z.infer<typeof TerminalSetup>, 'question' 
         answers: names,
       }
     case 'fix':
-      return { question: fix(app!, app!.problem ?? 'check_failed'), answers: [check, ...names] }
+      return {
+        question: fix(app!, app!.problem ?? 'check_failed'),
+        answers: [app!.problem === 'no_plugin' ? connect : check, ...names],
+      }
     case 'thread':
       return {
         question: 'Should this thread be your main job application manager?',

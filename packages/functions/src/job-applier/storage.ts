@@ -3,7 +3,6 @@ import { previewMode, refuseInPreview } from '../lib/preview.js'
 import { focusScript } from './focus-application.js'
 import { macPdfScript } from './mac-pdf-script.js'
 import { chatGptApp } from '../providers/adapters/apps.js'
-import { programOf } from '../providers/detect.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
 // compatible with files on this Mac and resolves the workspace before services start.
 import { execFile, spawn } from 'node:child_process'
@@ -348,25 +347,25 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
 }
 
 /**
- * This app's own program, and the files it carries for an assistant: beside it in a packaged copy,
- * or at the paths in `files` in a source checkout. No files in a copy that was built without them.
+ * This app's own program, and the files it carries for an assistant, each at its path in the
+ * repository: beside the program in a packaged copy, or in a source checkout. No files in a copy
+ * that was built without them.
  */
 export function assistantTools(files: Record<string, string>, checkout: URL) {
   const program = process.execPath
-  const read = (path: (name: string) => string) => {
-    const names = Object.keys(files)
-    return names.every((name) => existsSync(path(name)))
-      ? Object.fromEntries(names.map((name) => [name, readFileSync(path(name), 'utf8')]))
-      : null
-  }
-  const beside = (folder: string) =>
-    read((name) => join(dirname(program), folder, 'assistant-plugin', name))
+  const all = Object.entries(files)
+  const root = [
+    join(dirname(program), '../Resources'),
+    dirname(program),
+    fileURLToPath(checkout),
+  ].find((folder) => all.every(([, path]) => existsSync(join(folder, path))))
   return {
     program,
-    files:
-      beside('../Resources') ??
-      beside('.') ??
-      read((name) => join(fileURLToPath(checkout), files[name])),
+    files: root
+      ? Object.fromEntries(
+          all.map(([name, path]) => [name, readFileSync(join(root, path), 'utf8')]),
+        )
+      : null,
   }
 }
 
@@ -397,25 +396,28 @@ export function runMacPdf(input: string, program = '/usr/bin/osascript') {
   })
 }
 
-// Only the desktop app's own program. A missing one fails to start and is reported as absent.
-function codexCommand(root: string, home?: string) {
+/** One start of an assistant's own program. `env` is all it gets beside the basics. */
+export type ProgramCall = {
+  binary: string
+  args: string[]
+  cwd: string
+  env: Record<string, string | undefined>
+}
+function programOptions({ cwd, env }: ProgramCall) {
   refuseInPreview()
-  const { override, paths } = chatGptApp
-  const binary = process.env[override] || (programOf(chatGptApp) ?? paths[0])
-  const { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME } = process.env
-  return {
-    binary,
-    options: { cwd: root, env: { HOME, USER, PATH, LANG, TMPDIR, CODEX_HOME: home ?? CODEX_HOME } },
-  }
+  const { HOME, USER, PATH, LANG, TMPDIR } = process.env
+  return { cwd, env: { HOME, USER, PATH, LANG, TMPDIR, ...env } }
 }
 
-export function openCodex(root: string, home?: string) {
-  const { binary, options } = codexCommand(root, home)
-  return spawn(binary, ['app-server', '--listen', 'stdio://'], {
-    ...options,
-    stdio: ['pipe', 'pipe', 'pipe'],
-  })
+export const openProgram = (call: ProgramCall) =>
+  spawn(call.binary, call.args, { ...programOptions(call), stdio: ['pipe', 'pipe', 'pipe'] })
+
+/** Runs it to its end. Throws when it fails or takes too long. */
+export async function runProgram(call: ProgramCall, timeout: number) {
+  await promisify(execFile)(call.binary, call.args, { ...programOptions(call), timeout })
 }
+
+export const warn = (message: string) => process.emitWarning(message)
 
 export async function focusApplicationTab(target: string) {
   refuseInPreview()
@@ -446,23 +448,6 @@ export const trackerWindow = () => localOrigin() + '/app#job-applier-window'
 
 export function localIntakeUrl(path: string) {
   return localOrigin() + (process.env.PIKKU_DATABASE_FILE ? path.slice(4) : path)
-}
-
-// A cancelled or timed-out turn may already have killed the stdio connection.
-// Cleanup must never replay a browser action or mask its original result.
-export async function archiveCodexThread(root: string, threadId: string) {
-  const { binary, options } = codexCommand(root)
-  for (const delay of [0, 400, 1200]) {
-    // pikku-allow-timer: Wait briefly for the local thread lock before the next archive attempt.
-    if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
-    try {
-      await promisify(execFile)(binary, ['archive', threadId], { ...options, timeout: 5000 })
-      return
-    } catch {
-      // The app server can briefly hold the thread lock after shutting down.
-    }
-  }
-  process.emitWarning('Job Applier could not archive its background thread ' + threadId)
 }
 
 // CLI host settings stay at the local adapter boundary.

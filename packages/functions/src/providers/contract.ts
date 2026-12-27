@@ -108,7 +108,6 @@ export type ProviderStatus = {
   /** Only for a provider that collects its tasks instead of being started. */
   collector?: {
     signIn: 'confirmed' | 'not confirmed'
-    pluginSeenAt: number | null
     threadSeenAt: number | null
     /** Why a waiting task may not be collected yet, for a person to read. */
     problem: string | null
@@ -118,10 +117,12 @@ export type ProviderStatus = {
 export const Connection = z.enum([
   'connected',
   'not_connected',
-  /** There is an entry, but not the one this copy of the app would write. */
+  /** Installed by this copy of the app before it changed. */
+  'out_of_date',
+  /** It is turned off, or another copy's, or the assistant's settings cannot be read. */
   'needs_ok',
 ])
-/** The app's own tools in the person's main thread, where the assistant has to be told of them. */
+/** The plugin that gives the person's main thread the app's own tools. */
 export type AppTools = {
   /** Read from the assistant's settings, without starting it. */
   state(): z.infer<typeof Connection>
@@ -141,7 +142,6 @@ export interface Provider {
   blocker?(): Promise<z.infer<typeof Blocker> | null>
   /** Only where the app itself can call the person's connectors, without a model turn. */
   connectors?: <T>(use: (session: ConnectorSession) => Promise<T>) => Promise<T>
-  /** Absent where a plugin brings the tools. */
   appTools?: AppTools
   /**
    * Leaves a message in the person's main thread, which starts a turn there when the thread is

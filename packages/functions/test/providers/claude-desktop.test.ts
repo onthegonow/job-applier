@@ -7,7 +7,13 @@ import { z } from 'zod'
 import { claudeDesktopProvider } from '../../src/providers/adapters/claude-desktop.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
 import { accessFile } from '../../src/providers/task-access.js'
-import { assistantServer, bindTo, claimNext, mcpClient } from './assistant-server.test.js'
+import {
+  assistantServer,
+  bindTo,
+  claudeHasPlugin,
+  claimNext,
+  mcpClient,
+} from './assistant-server.test.js'
 import { outreachSteps } from '../../src/job-applier/outreach-steps.js'
 import { bindSteps, type StepHandler } from '../../src/providers/task-steps.js'
 import { complete, contractCases } from './contract-cases.js'
@@ -42,7 +48,7 @@ contractCases('claude', async (reply) => {
   const client = mcpClient(server.root)
   open.push(() => server.close(), client.close)
   await client.ready
-  await server.queue.seen('plugin')
+  claudeHasPlugin()
   standIn(client, reply).catch(() => {})
   return claudeDesktopProvider({ kysely: server.db, app: server.root })
 })
@@ -68,7 +74,7 @@ async function setup(t: TestContext, { plugin = true } = {}) {
     await server.close()
   })
   await client.ready
-  if (plugin) await server.queue.seen('plugin')
+  claudeHasPlugin(plugin)
   const provider = claudeDesktopProvider({ kysely: server.db, app: server.root })
   return { ...server, client, provider }
 }
@@ -222,10 +228,10 @@ void test('each start looks for the plugin, and names it when it is missing', as
   await provider.start(request())
   const state = await provider.check('synthetic-task')
   assert.ok(state.state === 'failed' && state.error.code === 'unavailable')
-  assert.match(state.error.message, /plugin is missing/)
+  assert.match(state.error.message, /does not have the Job Applier plugin/)
   assert.deepEqual(await queue.waiting(), [])
   // The same task works as soon as the plugin is there.
-  await queue.seen('plugin')
+  claudeHasPlugin()
   await provider.start(request())
   assert.deepEqual(await provider.check('synthetic-task'), { state: 'waiting' })
 })
@@ -265,13 +271,12 @@ void test(
     assert.equal(before.collector?.signIn, 'not confirmed')
     assert.match(before.collector?.problem ?? '', /plugin/)
 
-    client.notify('notifications/initialized')
-    while (!(await queue.lastSeen()).plugin) await sleep(10)
+    claudeHasPlugin()
     assert.match((await provider.status(signal)).collector?.problem ?? '', /Choose/)
 
     await bindTo(db, 'claude')
     assert.match((await provider.status(signal)).collector?.problem ?? '', /not listening/)
-    await queue.seen('thread')
+    await queue.listening()
     const run = complete(provider, request())
     const { taskId, claimToken } = await claimNext(client)
     await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })

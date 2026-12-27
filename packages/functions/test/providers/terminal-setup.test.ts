@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setUpFromTerminal, postSetup } from '../../src/providers/terminal-setup.js'
+import { claudeHasPlugin } from './assistant-server.test.js'
 import { app, mac } from './setup-machine.test.js'
 
 const thread = '00000000-0000-4000-8000-0000000000bb'
@@ -56,7 +57,7 @@ void test('an agent can set up ChatGPT from the first question to the last', asy
 void test('Claude is bound without a heartbeat, before its test task', async (t) => {
   const { run, bound, queue, started } = await terminal(t, { claude: true })
   assert.match((await run()).question, /plugin/)
-  await queue.seen('plugin')
+  claudeHasPlugin()
   assert.match((await run()).question, /main job application manager/)
   const after = await run({ answer: 'yes' }, { CLAUDE_CODE_SESSION_ID: thread })
   assert.deepEqual(bound, [{ thread, automation: undefined }])
