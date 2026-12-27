@@ -205,7 +205,7 @@ export function Tracker() {
     const cols: ColumnDef<Job>[] = [
       {
         id: 'selected',
-        size: 118,
+        size: 110,
         minSize: 54,
         header: m.flow__prioritized(),
         accessorFn: (j) => j.selected,
@@ -325,7 +325,7 @@ export function Tracker() {
       },
       {
         id: 'applied',
-        size: 132,
+        size: 118,
         minSize: 85,
         header: m.flow__date(),
         accessorFn: (j) => j.applied,
@@ -394,7 +394,7 @@ export function Tracker() {
             {m.job__masters()}
           </Link>
         </Button>
-        <Button variant="outline" size="sm" onClick={() => showShare(!share)}>
+        <Button variant="outline" size="sm" aria-expanded={share} onClick={() => showShare(!share)}>
           <Share2 />
           {m.flow__sheets()}
         </Button>

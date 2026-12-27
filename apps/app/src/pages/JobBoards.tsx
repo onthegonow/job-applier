@@ -13,6 +13,12 @@ export function JobBoards() {
   if (query.isError) return <Button onClick={() => void query.refetch()}>{m.job__retry()}</Button>
   if (!query.data) return m.job__loading()
   const rows = query.data.boards
+  if (!rows.length)
+    return (
+      <p className="rounded-xl border bg-background p-3 text-sm shadow-sm">
+        {m.flow__boardsEmpty()}
+      </p>
+    )
   // Keep the original sheet indexes for saved column layouts. Source includes the link.
   const fields = [
     [0, m.flow__boardName(), 216],

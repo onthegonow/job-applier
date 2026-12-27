@@ -295,17 +295,19 @@ export function RoleStats({ jobs }: { jobs: Job[] }) {
         <Card>
           <CardContent>
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-              {m.stats__noJobs()}
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => {
-                  chooseRole('all')
-                  chooseMarket('all')
-                }}
-              >
-                {m.stats__reset()}
-              </Button>
+              {jobs.length ? m.stats__noJobs() : m.stats__empty()}
+              {jobs.length > 0 && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    chooseRole('all')
+                    chooseMarket('all')
+                  }}
+                >
+                  {m.stats__reset()}
+                </Button>
+              )}
             </div>
           </CardContent>
         </Card>

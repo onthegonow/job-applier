@@ -18,8 +18,18 @@ export function misfit(doc: Document, fields: Record<string, string>) {
       return found('missing', text)
   const wide = Array.from(
     page.querySelectorAll('li,.heading,.details,.links,article,header,section,p'),
-  ).find((el) => el.scrollWidth > el.clientWidth + 1)
-  if (wide) return found('overflow', wide.textContent)
+  )
+    .filter((el) => el.scrollWidth > el.clientWidth + 1)
+    .find((el, i, all) => !el.contains(all[i + 1] ?? null))
+  if (wide) {
+    // The blocks around a long line grow with it and move their other text, so the block's widest
+    // text is the one to name.
+    const width = (el: Element) => el.getBoundingClientRect().width
+    const [line] = Array.from(slots.values())
+      .filter((el) => wide.contains(el))
+      .sort((a, b) => width(b) - width(a))
+    return found('overflow', (line ?? wide).textContent)
+  }
   const box = page.getBoundingClientRect()
   const top = header.getBoundingClientRect()
   for (const el of slots.values()) {

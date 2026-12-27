@@ -151,7 +151,7 @@ const LetterCoverage = (() => {
       !best.shared.length ||
       (best.shared.length === 1 && (best.shared[0].length < 6 || expected.size > 5))
     )
-      return some('No specific example found in the letter.')
+      return some('No specific example found.')
     const constrained =
       /\b(?:years?|degree|bachelor|master|phd|certification|citizenship|fluency|required)\b|\d/.test(
         t,

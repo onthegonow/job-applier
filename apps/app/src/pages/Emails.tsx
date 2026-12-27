@@ -61,7 +61,7 @@ export function Emails({ jobs }: { jobs: Job[] }) {
   }
   return (
     <div className="min-w-0 space-y-3 rounded-xl border bg-background p-3 shadow-sm">
-      <p className="text-sm text-muted-foreground">{m.mail__intro()}</p>
+      {mail.length > 0 && <p className="text-sm text-muted-foreground">{m.mail__intro()}</p>}
       {(stale || (asked && !mail.some((each) => each.messageId === asked))) && (
         <p role="status" className="text-sm font-medium">
           {m.mail__done()}
