@@ -39,8 +39,9 @@ function simulate(groups: string[][], name = 'com.brave.Browser') {
       Object.assign(this.windows, windows)
     },
   }
-  const focused = runInNewContext(focusScript + '\nrun([target])', {
+  const focused = runInNewContext(focusScript + '\nrun([target, marker])', {
     target,
+    marker,
     Application: () => app,
     ObjC: { import: () => {}, unwrap: (v: unknown) => v },
     $: { NSWorkspace: { sharedWorkspace: { runningApplications: [{ bundleIdentifier: name }] } } },

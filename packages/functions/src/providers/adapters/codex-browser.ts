@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { Issue } from '../../job-applier/fill-progress.js'
-import { jobApplierPaths } from '../../job-applier/storage.js'
+import { jobApplierPaths, trackerWindow } from '../../job-applier/storage.js'
 import type { TaskRequest } from '../contract.js'
 import { stepTools } from '../task-steps.js'
 import { ActionError, runTurn, type BrowserHalf, type ToolItem } from './codex-turn.js'
@@ -14,12 +14,14 @@ const instructions = [
 
 // The part of the work that is about this assistant's own browser tools. It goes before the prompt,
 // because a resumed thread keeps the instructions it was started with.
-const toolRules = [
-  'Use cua_repl for the browser. Read a page, a field’s full value or its markup with read-only DOM evaluation. Keep a capture in the same REPL.',
-  'Only when the task reads or fills in an employer’s application form, the user requests one dedicated Brave window for all jobs. Other browsers can help find listings only. Prefer the Brave extension. If unavailable, use native Brave Browser with cua.getApp. With the extension, use the browser management capability to locate the window by tab URL and windowId. With native Brave, use the accessibility window/tab list and pinned Job Applier tab.',
-  'Only when the task fills in fields, use ONE field per cua_repl call. Never loop over fields in a browser tool. Limit native tool calls to at most 3 interactions each. Read file-uploads guidance before uploads. For native upload verify the exact file path selection, then separately confirm the picker selection and Open button. Cancel a failed picker before continuing.',
-  'Only when the task asks for a portrait, for each missing portrait including mutuals, match the visible profile img src in the rendered HTML against the current tab pageAssets.list inventory. Use pageAssets.bundle with just that matched asset ID and return its local asset path as photo. Never invoke downloadMedia. Skip if unavailable.',
-].join('\n')
+const toolRules = () =>
+  [
+    'Use cua_repl for the browser. Read a page, a field’s full value or its markup with read-only DOM evaluation. Keep a capture in the same REPL.',
+    'Only when the task reads or fills in an employer’s application form, the user requests one dedicated Brave window for all jobs. Other browsers can help find listings only. Prefer the Brave extension. If unavailable, use native Brave Browser with cua.getApp. With the extension, use the browser management capability to locate the window by tab URL and windowId. With native Brave, use the accessibility window/tab list and pinned Job Applier tab.',
+    `That window is the one with the pinned Job Applier tracker at ${trackerWindow()}. Never read or edit the tracker through the browser. If absent, the user authorizes creating one new normal browser window for applications with that tracker tab pinned. Reuse an existing exact application tab there. Open new application tabs in that window only. Do not disturb other windows or duplicate an application with answers. If the window cannot be identified safely, return {"blocked":"workspace"}. Keep application tabs open for user review.`,
+    'Only when the task fills in fields, use ONE field per cua_repl call. Never loop over fields in a browser tool. Limit native tool calls to at most 3 interactions each. Read file-uploads guidance before uploads. For native upload verify the exact file path selection, then separately confirm the picker selection and Open button. Cancel a failed picker before continuing.',
+    'Only when the task asks for a portrait, for each missing portrait including mutuals, match the visible profile img src in the rendered HTML against the current tab pageAssets.list inventory. Use pageAssets.bundle with just that matched asset ID and return its local asset path as photo. Never invoke downloadMedia. Skip if unavailable.',
+  ].join('\n')
 
 // Only an empty Computer Use browser access request belongs to a browser task.
 // Reject unrelated apps, form input, and requests from other turns.
@@ -105,7 +107,7 @@ export function browserTurn(request: TaskRequest<unknown>, asked: () => void) {
     name: thread?.title ?? 'Job Applier task',
     threadId: thread?.id,
     requestId: request.taskId,
-    prompt: toolRules + '\n\n' + request.prompt,
+    prompt: toolRules() + '\n\n' + request.prompt,
     effort: request.effort,
     timeoutMs: request.deadlineMs,
     ready: async (id) => {
