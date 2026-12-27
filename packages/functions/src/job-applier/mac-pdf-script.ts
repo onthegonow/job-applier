@@ -2,7 +2,8 @@
 
 /**
  * Evaluated in the page, by Chromium in development and WebKit in the Mac app. The first words that
- * are cut off or hidden, or null. The editor's `misfit` in the app checks the same.
+ * are cut off or hidden, or null. The words are measured without the spaces between them, because the
+ * space at the end of a full line hangs over the edge and shows nothing.
  */
 export const resumeMisfit = `(() => {
   const sheet = document.querySelector('.page')
@@ -17,13 +18,25 @@ export const resumeMisfit = `(() => {
   const wide = [...sheet.querySelectorAll('li,.heading,.details,.links,article,header,section,p')]
     .filter((el) => el.scrollWidth > el.clientWidth + 1)
     .find((el, i, all) => !el.contains(all[i + 1] ?? null))
+  const lines = (el) => {
+    const found = []
+    const range = document.createRange()
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let text; (text = texts.nextNode());)
+      for (const { 0: word, index } of text.data.matchAll(/\\S+/g)) {
+        range.setStart(text, index)
+        range.setEnd(text, index + word.length)
+        found.push(...range.getClientRects())
+      }
+    return found
+  }
   const width = (el) => el.getBoundingClientRect().width
   const line = wide && fields.filter((el) => wide.contains(el)).sort((a, b) => width(b) - width(a))[0]
   const found = line ?? wide ?? fields.find((el) => {
     if (!el.textContent.trim()) return false
-    const lines = [...el.getClientRects()]
+    const shown = lines(el)
     const end = header.contains(el) ? top.bottom : flows ? Infinity : box.bottom
-    return !lines.length || lines.some((line) =>
+    return !shown.length || shown.some((line) =>
       line.left < box.left - 1 || line.right > box.right + 1 || line.top < box.top - 1 || line.bottom > end + 1)
   }) ?? (header.scrollHeight > header.clientHeight + 1 ? header : null)
   if (!found) return null
@@ -56,22 +69,26 @@ const pageBox = `(() => {
 })()`
 
 /**
- * Where each page begins, and where the last one ends. Only a résumé made from the person's own
- * file runs over pages. A page starts at a whole paragraph or bullet, with the headings above it.
+ * Where each page begins and ends. The space between two pages is on neither. Only a résumé that may
+ * flow runs over pages. A page starts at a whole paragraph or bullet, with the headings above it.
  */
 const pageStarts = `((height) => {
-  const starts = [0]
-  if (!document.querySelector('.page[data-flow]')) return [0, document.documentElement.scrollHeight]
+  const pages = [{ start: 0 }]
+  if (!document.querySelector('.page[data-flow]')) return [{ start: 0, end: document.documentElement.scrollHeight }]
   const blocks = [...document.querySelectorAll('header,h2,.heading,p,li')].map((el) => {
     const { top, bottom } = el.getBoundingClientRect()
     return { top: Math.floor(top), bottom: Math.ceil(bottom), leads: el.matches('h2,.heading') }
   })
   blocks.forEach(({ bottom }, i) => {
-    if (bottom - starts.at(-1) <= height) return
+    const { start } = pages.at(-1)
+    if (bottom - start <= height) return
     while (i > 0 && blocks[i - 1].leads) i--
-    if (blocks[i].top > starts.at(-1)) starts.push(blocks[i].top)
+    if (blocks[i].top <= start) return
+    pages.at(-1).end = i > 0 ? blocks[i - 1].bottom : blocks[i].top
+    pages.push({ start: blocks[i].top })
   })
-  return [...starts, blocks.at(-1).bottom]
+  pages.at(-1).end = blocks.at(-1).bottom
+  return pages
 })`
 
 // JavaScript for Automation. It never uses a print operation, so nothing can
@@ -117,14 +134,13 @@ function resume(html) {
   until(() => evaluate(view, 'innerWidth === ' + width + ' && innerHeight === ' + height))
   const misfit = evaluate(view, ${JSON.stringify(resumeMisfit)})
   if (misfit) throw new Error('overflow: ' + misfit)
-  const starts = evaluate(view, ${JSON.stringify(pageStarts)} + '(' + height + ')')
-  const end = starts.pop()
-  const heights = starts.map((start, i) => (starts[i + 1] ?? end) - start)
+  const pages = evaluate(view, ${JSON.stringify(pageStarts)} + '(' + height + ')')
+  const heights = pages.map(({ start, end }) => end - start)
   if (heights.some((each) => each > height + 1)) throw new Error('pages')
-  const sources = starts.map((start, i) => {
+  const sources = pages.map(({ start }, i) => {
     let drawn
     const options = $.WKPDFConfiguration.alloc.init
-    options.rect = $.CGRectMake(0, start, width, i < starts.length - 1 ? heights[i] : height)
+    options.rect = $.CGRectMake(0, start, width, i < pages.length - 1 ? heights[i] : height)
     view.createPDFWithConfigurationCompletionHandler(options, (data, error) => { drawn = { data } })
     const { data } = until(() => drawn)
     return $.PDFDocument.alloc.initWithData(data)

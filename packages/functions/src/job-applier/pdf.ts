@@ -2,7 +2,7 @@ import { join } from 'node:path'
 import PDFDocument from 'pdfkit'
 import type { Canvas } from '@napi-rs/canvas'
 import { UnprocessableContentError } from '#pikku/error'
-import { flowingPage } from './drafts.js'
+import { flows } from './drafts.js'
 import { resumeMisfit } from './mac-pdf-script.js'
 import { assertPrinted, overflows, previewMacPdf, printMacResume } from './mac-pdf.js'
 import { chromiumArgs, chromiumOverride, pathExists, type Region } from './storage.js'
@@ -213,8 +213,8 @@ export async function printResume(html: string): Promise<Buffer> {
     const loading = await openPdf(pdf)
     try {
       const printed = await loading.promise
-      if (printed.numPages !== 1 && !html.includes(flowingPage))
-        throw new UnprocessableContentError('Tailored résumé exceeds one page.')
+      if (printed.numPages !== 1 && !flows(html))
+        throw new UnprocessableContentError('The résumé exceeds one page.')
       let text = ''
       for (let n = 1; n <= printed.numPages; n++) {
         const { items } = await (await printed.getPage(n)).getTextContent()

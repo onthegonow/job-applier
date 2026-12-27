@@ -1,4 +1,5 @@
 import { join, relative, resolve } from 'node:path'
+import { load } from 'cheerio'
 import { UnprocessableContentError } from '#pikku/error'
 import {
   applicationFolder,
@@ -157,6 +158,26 @@ export function hasEditor(region: Region, root: string) {
 /** How a template that the app made from the person's résumé begins. It may run to more pages. */
 export const flowingPage = '<main class="page" data-flow>'
 export const madeByApp = (template: string) => template.includes(flowingPage)
+/** Whether a page to print may run over more than one, also after its markup was written anew. */
+export const flows = (html: string) => /<[^>]*\sdata-flow[\s=>]/.test(html)
+/** The pages of a PDF that the app printed itself. Both renderers write their page list as plain text. */
+export const pageCount = (pdf: Buffer) =>
+  pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length ?? 1
+/** A page of fixed height, such as one set up by hand, that runs over as many as its text needs. */
+export function flowing(html: string) {
+  const $ = load(html)
+  $('.page').attr('data-flow', '')
+  // The sheet's own padding would leave no margin where one page ends and the next begins.
+  const margins = $('style')
+    .first()
+    .text()
+    .replace(/@page\s*\{([^}]*)\}/, '@page{$1;margin-top:.4in;margin-bottom:.4in}')
+  $('style').first().text(margins)
+  $('head').append(
+    '<style>html,body,.page,header{height:auto!important;max-height:none!important;overflow:visible!important}.page{padding-top:0!important;padding-bottom:0!important}</style>',
+  )
+  return $.html()
+}
 export const paperOf = (region: Paper) => (region === 'eu' ? 'A4' : 'Letter')
 /** The same template for the other paper size. Only for one that the app made. */
 export const onPaper = (template: string, region: Paper) =>

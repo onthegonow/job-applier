@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { flowingPage, renderDraft } from '../../src/job-applier/drafts.js'
+import { flowing, flowingPage, pageCount, renderDraft } from '../../src/job-applier/drafts.js'
 import { macPdfText, previewMacPdf, printMacResume } from '../../src/job-applier/mac-pdf.js'
 import { resumeBase } from '../../src/job-applier/resume-base.js'
 
@@ -46,6 +46,74 @@ void test(
     assert.deepEqual(await macPdfText(Buffer.from('%PDF-1.4 damaged')), { text: '', links: [] })
   },
 )
+
+void test(
+  'a one-page résumé fits its page, also with a space at the edge of a full line',
+  mac,
+  async () => {
+    const job = (title: string, organization: string, dates: string, bullets: string[]) => ({
+      ...{ title, organization, place: 'Exampleton, OR', dates, text: [], bullets },
+    })
+    const { template, fields } = resumeBase(
+      {
+        name: 'Example Nurse',
+        headline: 'Registered Nurse, Emergency Department',
+        contacts: [
+          { kind: 'email', text: 'nurse@example.org' },
+          { kind: 'phone', text: '+1 555 0100' },
+          { kind: 'other', text: 'Exampleton, OR' },
+        ],
+        summary: [
+          'Registered nurse with nine years in busy emergency departments. Calm in triage, careful with medication, and trusted to lead a shift and to teach new colleagues. Looking for a senior role in a trauma centre that invests in its nurses and in safer handovers.',
+        ],
+        sections: [
+          {
+            ...{ heading: 'Experience', text: [], bullets: [] },
+            entries: [
+              job('Charge Nurse', 'Invented General Hospital', '2020 – Present', [
+                'Lead a team of twelve nurses on night shifts in a department that sees about 180 patients a day, and assign beds, breaks and trauma roles.',
+                // Its first line leaves less room than the space after it needs.
+                'Redesigned the triage documentation flowsheet with the informmatics that nurses record allergies and pain scores once and reach the first set of vital signs sooner during busy evening shifts',
+                'Trained 24 new graduates in triage, sepsis screening and safe handover, and wrote the checklist that the department still uses today.',
+              ]),
+              job('Staff Nurse', 'Synthetic Community Hospital', '2016 – 2020', [
+                'Cared for up to five patients at a time, from chest pain and stroke to minor injuries, and kept families informed at every step.',
+                'Started a weekly review of medication errors with the pharmacy, and shared what was learned with every shift in a short written note.',
+                'Joined the disaster response group and helped to run two hospital drills a year with the fire service and the local ambulance crews.',
+              ]),
+            ],
+          },
+          ...[
+            ['Education', 'Bachelor of Science in Nursing, Example State University, 2016'],
+            [
+              'Licences',
+              'Registered Nurse, Oregon. Certified Emergency Nurse. ACLS, PALS and TNCC, all current.',
+            ],
+            [
+              'Skills',
+              'Triage, trauma care, sepsis screening, IV access, ventilator support, electronic charting, conflict resolution, teaching, conversational Spanish',
+            ],
+          ].map(([heading, line]) => ({ heading, text: [line], bullets: [], entries: [] })),
+        ],
+      },
+      'us',
+    )
+    const pdf = await printMacResume(renderDraft(template, fields))
+    assert.equal(pageCount(pdf), 1)
+  },
+)
+
+void test('a sheet of fixed height that is too full runs over pages when it may', mac, async () => {
+  const lines = Array.from({ length: 80 }, (_, i) => `Synthetic line ${i} end`)
+  const full = page(
+    '<style>.page{height:297mm;overflow:hidden}</style>' +
+      lines.map((line) => `<p>${line}</p>`).join(''),
+  )
+  await assert.rejects(printMacResume(full), /The résumé exceeds one page/)
+  const pdf = await printMacResume(flowing(full))
+  assert.ok(pageCount(pdf) > 1)
+  assert.deepEqual((await macPdfText(pdf)).text.match(/Synthetic line \d+ end/g), lines)
+})
 
 void test('macOS prints without running scripts or loading anything', mac, async (t) => {
   const { createServer } = await import('node:http')

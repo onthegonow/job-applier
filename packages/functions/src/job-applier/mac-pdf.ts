@@ -8,10 +8,10 @@ import { runMacPdf } from './storage.js'
 // without a window, so the app carries no browser and no extra program to sign.
 
 export const overflows = (text: string) =>
-  `Tailored résumé overflows at “${text}”. Shorten the text and retry.`
+  `The résumé overflows at “${text}”. Shorten the text and retry.`
 
 const reasons: Record<string, string> = {
-  pages: 'Tailored résumé exceeds one page.',
+  pages: 'The résumé exceeds one page.',
   layout: 'Invalid résumé layout.',
   preview: 'Letter preview requires a one-page PDF.',
 }
