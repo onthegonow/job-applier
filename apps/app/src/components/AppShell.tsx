@@ -47,7 +47,7 @@ export function AppShell() {
             <div className="mx-auto flex max-w-screen-2xl flex-wrap items-center gap-2 px-3 py-3 md:gap-4 md:px-6">
               <Logo className="h-5 2xl:hidden" />
               <Logo wordmark className="hidden h-7 2xl:block" />
-              <div className="flex items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1">
                 {(
                   [
                     { tab: undefined, Icon: Table2, label: m.nav__tracker() },
