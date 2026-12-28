@@ -11,10 +11,12 @@ import { listSubmissionQuestionTable } from '../../src/job-applier/forms.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { queue } from '../../src/job-applier/outreach.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
+import { listStudies, readStudy, studiesForPerson } from '../../src/job-applier/peer-study.js'
 import { readTracker } from '../../src/job-applier/tracker.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { jobIds } from './fixtures/areas/applications.js'
 import { formFields } from './fixtures/areas/forms.js'
+import { sessionIdeas } from './fixtures/areas/peers.js'
 import { workspace } from './fixtures/workspace.js'
 
 async function filled(t: TestContext) {
@@ -67,4 +69,28 @@ void test('mail, outreach, tasks and the interview read back whole', async (t) =
     [segments.length, items.length, jobId, state],
     [109, 12, jobIds.interview, 'done'],
   )
+})
+
+void test('the role examples study reads back with its votes and suggestions', async (t) => {
+  const { db } = await filled(t)
+  const [{ id }] = await listStudies(db)
+  const { study, profiles, suggestions, ownProfile } = await readStudy(db, id)
+  assert.deepEqual(study.counts, { found: 13, read: 13, up: 5, down: 2 })
+  assert.deepEqual(
+    [study.state, study.learnState, study.canLearn, ownProfile],
+    ['ready', 'done', true, true],
+  )
+  // Picks come first and what was left out last, and the note stays with its pick.
+  assert.deepEqual(tally(profiles.map(({ vote }) => String(vote)).slice(0, 5)), { 1: 5 })
+  assert.deepEqual(tally(profiles.map(({ vote }) => String(vote)).slice(-2)), { '-1': 2 })
+  assert.equal(profiles.filter(({ note }) => note).length, 1)
+  assert.equal(profiles.filter(({ about }) => about).length, 7)
+  // Where the person's own documents disagree is shown before what the picks teach.
+  assert.equal(suggestions.length, sessionIdeas.length)
+  assert.deepEqual(
+    suggestions.slice(0, 4).map(({ support }) => support),
+    [0, 0, 0, 0],
+  )
+  // Once the person voted, nothing waits for them.
+  assert.deepEqual(await studiesForPerson(db), [])
 })

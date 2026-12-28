@@ -13,6 +13,7 @@ import { seedForms } from './areas/forms.js'
 import { seedInterviews } from './areas/interviews.js'
 import { seedMail } from './areas/mail.js'
 import { seedOutreach } from './areas/outreach.js'
+import { seedPeers } from './areas/peers.js'
 import {
   applyMigrations,
   keptDatabase,
@@ -33,7 +34,7 @@ async function build(file: string) {
   await applyMigrations(file, migrations)
   const db = openDatabase(file)
   await seedApplications(db)
-  for (const seed of [seedForms, seedMail, seedInterviews, seedOutreach, seedAssistant])
+  for (const seed of [seedForms, seedMail, seedInterviews, seedOutreach, seedAssistant, seedPeers])
     await seed(db)
   await db.destroy()
 }
