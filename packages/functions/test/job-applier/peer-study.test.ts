@@ -50,6 +50,7 @@ const read = (n: number): PeerRead => ({
   skills: ['Triage'],
   education: [],
   unreadable: ['education'],
+  extras: { featured: true, recommendations: null },
 })
 const start = { role: 'Ward Lead', industries: ['Health care'], origin: 'page' as const }
 
@@ -102,8 +103,8 @@ void test('a save that runs twice changes nothing, and never touches a vote', as
   assert.deepEqual(study.counts, { found: 15, read: 1, up: 1, down: 0 })
   const [top] = after.profiles
   assert.deepEqual(
-    [top.headline, top.about, top.readState, top.note, top.unreadable],
-    ['Ward Lead', read(0).about, 'read', 'Clear scale', ['education']],
+    [top.headline, top.about, top.readState, top.note, top.unreadable, top.extras],
+    ['Ward Lead', read(0).about, 'read', 'Clear scale', ['education'], read(0).extras],
   )
   assert.equal((await readOwnProfile(db, id))!.name, 'Synthetic Person 50')
 })

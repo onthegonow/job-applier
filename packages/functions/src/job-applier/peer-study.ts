@@ -86,6 +86,7 @@ const toProfile = (row: Selectable<DB['jobApplierPeerProfiles']>): PeerProfile =
     skills: JSON.parse(row.skillsJson),
     education: JSON.parse(row.educationJson),
     unreadable: JSON.parse(row.unreadableJson),
+    extras: JSON.parse(row.extrasJson),
   })
 
 /** Every study, newest first. */
@@ -330,6 +331,7 @@ export async function saveRead(db: Db, studyId: string, read: PeerRead[]): Promi
           skillsJson: JSON.stringify(each.skills),
           educationJson: JSON.stringify(each.education),
           unreadableJson: JSON.stringify(each.unreadable),
+          extrasJson: JSON.stringify(each.extras),
           readState: 'read',
           readMs: Date.now(),
         })

@@ -77,6 +77,8 @@ void test('each pause and wait lasts as long as it should', () => {
     'reviewApplicationInbox: tpl,Wait out the usage limit ,item,turn, ,item,again,': 'wait',
     'scoreInterviewAnswers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'scoreJobs: tpl,Wait out the usage limit ,item,again,': 'wait',
+    'studyRolePeers: Wait for the browser': '30s for 24h',
+    'studyRolePeers: tpl,Wait out the usage limit on ,item,part, ,item,again,': 'wait',
     'suggestSearch: tpl,Wait out the usage limit ,item,again,': 'wait',
     'waitForTextTask: The task ended': '',
     'wakeMainThread: Wait for the thread to read it': '15s for 5min',

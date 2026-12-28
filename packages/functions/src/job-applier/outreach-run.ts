@@ -196,7 +196,8 @@ Before entering text call outreach_checkpoint action claim with revision, profil
 
 /** The step that starts a task. Its ID is the same if the step runs again. */
 export type TaskStep = { invocationId: string; runId: string }
-const linkedInTask = (step: TaskStep) => ({
+/** What every LinkedIn task has in common. */
+export const linkedInTask = (step: TaskStep) => ({
   taskId: step.invocationId,
   runId: step.runId,
   effort: 'medium' as const,

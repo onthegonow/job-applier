@@ -31,6 +31,11 @@ export const PeerFound = z.object({
   industry: z.string(),
 })
 export type PeerFound = z.infer<typeof PeerFound>
+/** Two facts beside the text. Null means that it was not seen. */
+export const PeerExtras = z.object({
+  featured: z.boolean().nullable().default(null),
+  recommendations: z.number().nullable().default(null),
+})
 /** A profile as it was read. The person's own is kept in the same shape. */
 export const PeerRead = PeerFound.extend({
   about: z.string(),
@@ -39,6 +44,7 @@ export const PeerRead = PeerFound.extend({
   education: z.array(z.string()),
   /** The parts that could not be read, such as "skills". */
   unreadable: z.array(z.string()),
+  extras: PeerExtras,
 })
 export type PeerRead = z.infer<typeof PeerRead>
 export const PeerProfile = PeerRead.extend({
