@@ -159,6 +159,13 @@ export const callOperatorTool = pikkuSessionlessFunc({
       readInterviewPrep: () => rpc.invoke('readInterviewPrep', data),
       readInterviewScores: () => rpc.invoke('readInterviewScores', data),
       startInterviewScoring: () => rpc.invoke('startInterviewScoring', data),
+      listPeerStudies: () => rpc.invoke('listPeerStudies', data),
+      readPeerStudy: () => rpc.invoke('readPeerStudy', data),
+      startPeerStudy: () => rpc.invoke('startPeerStudy', data),
+      votePeerProfile: () => rpc.invoke('votePeerProfile', data),
+      decidePeerSuggestion: () => rpc.invoke('decidePeerSuggestion', data),
+      deletePeerStudy: () => rpc.invoke('deletePeerStudy', data),
+      learnFromPeerPicks: () => rpc.invoke('learnFromPeerPicks', data),
     }
     if (!Object.hasOwn(tools, name) || !Object.hasOwn(getMCPToolsMeta(), name))
       throw new NotFoundError('No such tool.')

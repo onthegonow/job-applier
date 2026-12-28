@@ -137,6 +137,7 @@ const everything = (): Sources => ({
   ],
   resume: { runId: 'run-5', revision: 1 },
   readings: [],
+  studies: [],
   setup: { next: 'fix', about: 'claude', assistants: [assistant] },
   inbox: { mailbox: 'test@example.org', failed: true },
   signedOut: true,
@@ -314,6 +315,24 @@ void test('a written résumé or letter waits until its step is done, and a new 
   // A prepared application that waits hides neither.
   const gate = { runId: 'run-1', step: '__workflow_approval:Review', jobId: '7' }
   assert.deepEqual(drafts({}, { gates: [gate] }), first)
+})
+
+void test('role examples wait for a first vote, or for what stopped their run', () => {
+  const studies = [
+    { id: 'one', state: 'ready' as const, runId: 'run-1' },
+    { id: 'two', state: 'needs_person' as const, runId: null },
+  ]
+  const items = (s: Partial<Sources>) =>
+    listItems({ ...everything(), ...s }).filter(({ route }) => route === '/app/peers')
+  assert.deepEqual(
+    items({ studies }).map(({ kind, focus, jobId }) => [kind, focus, jobId]),
+    [
+      ['peersReady', 'study:one', null],
+      ['peersBlocked', 'study:two', null],
+    ],
+  )
+  const again = items({ studies: [{ ...studies[1], runId: 'run-2' }] })
+  assert.notEqual(again[0].key, items({ studies })[1].key, 'a run that stops again is news')
 })
 
 void test('an outdated prepared application is never listed as ready', () => {

@@ -73,6 +73,13 @@ const tools: Record<string, string | null> = {
   readInterviewPrep: '/interviews/prep',
   readInterviewScores: null,
   startInterviewScoring: '/interviews/score',
+  listPeerStudies: '/peers/list',
+  readPeerStudy: '/peers/read',
+  startPeerStudy: '/peers/start',
+  votePeerProfile: '/peers/vote',
+  decidePeerSuggestion: '/peers/decide',
+  deletePeerStudy: '/peers/delete',
+  learnFromPeerPicks: '/peers/learn',
 }
 
 /** Why the main agent has no tool for a function a page calls: by wiring file, or by name. */

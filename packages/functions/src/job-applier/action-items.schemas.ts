@@ -38,6 +38,8 @@ export const ActionKind = z.enum([
   'mailCheck',
   'firstSearch',
   'connectMail',
+  'peersReady',
+  'peersBlocked',
 ])
 export const ActionRoute = z.enum([
   '/app',
@@ -47,6 +49,7 @@ export const ActionRoute = z.enum([
   '/app/resume',
   '/app/letters',
   '/app/workflows',
+  '/app/peers',
 ])
 /** One thing that waits for the person. It holds no private text. */
 export const ActionItem = z.object({

@@ -22,6 +22,7 @@ import { letterPdfStates } from './letter-pdf.js'
 import { documentProposals } from './document-proposals.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
 import { pauseState } from './pause.js'
+import { studiesForPerson } from './peer-study.js'
 import { digest, jobApplierPaths } from './storage.js'
 import { approvalGate, openGates } from './open-gates.js'
 import { mainResumeReading } from './resume-reading.js'
@@ -73,6 +74,8 @@ export type Sources = {
   resume: { runId: string; revision: number } | null
   /** The opportunities that have an earlier round's questions and requirements saved. */
   readings: string[]
+  /** Role examples that wait for a first vote, or whose run stopped for the person. */
+  studies: Awaited<ReturnType<typeof studiesForPerson>>
   setup: Pick<z.infer<typeof SetupView>, 'next' | 'about' | 'assistants'> | null
   inbox: { mailbox: string; failed: boolean } | null
   /** Job Applier's own browser is in use and LinkedIn signed it out. */
@@ -317,6 +320,15 @@ export function listItems(s: Sources): Draft[] {
   }
   // Its retry is the tray's own Check email button, so it names no place to land.
   if (s.inbox?.failed) out.push(item('mailCheck', null, s.inbox.mailbox, ''))
+
+  // A study that ran again and stopped again is a new item.
+  for (const { id, state, runId } of s.studies)
+    out.push(
+      item(state === 'ready' ? 'peersReady' : 'peersBlocked', null, id, runId ?? '', {
+        route: '/app/peers',
+        focus: 'study:' + id,
+      }),
+    )
 
   if (s.signedOut)
     out.push(
@@ -679,6 +691,7 @@ async function sources(services: Services, now: number): Promise<Sources> {
         ? { runId: reading.runId, revision: reading.revision }
         : null,
     readings: await jobsWithReading(db),
+    studies: await studiesForPerson(db),
     setup: await readSetup(services),
     inbox: mailbox ? { mailbox, failed: !!inbox?.lastError } : null,
     signedOut: browser.use === 'background' && browser.linkedin === 'signed_out',

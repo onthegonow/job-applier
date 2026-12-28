@@ -63,7 +63,8 @@ export function itemLink<T extends Target>({ route, jobId, focus, tab }: T) {
     to: route as T['route'],
     search: {
       ...(jobId && { jobId }),
-      ...(focus && { focus }),
+      // A study has its own search value, because its page can also be opened without the list.
+      ...(focus && (focus.startsWith('study:') ? { study: focus.slice(6) } : { focus })),
       ...(tab && { tab }),
     },
   }
