@@ -48,7 +48,6 @@ export const generated = (): [file: URL, text: string][] => [
   ...[
     './chatgpt-desktop/plugins/job-applier/plugin.json',
     './claude-desktop/.claude-plugin/plugin.json',
-    './claude-desktop/scripts/tasks-server.mjs',
     './claude-desktop/scripts/job-applier.mjs',
   ].map((path): [URL, string] => [
     at(path),

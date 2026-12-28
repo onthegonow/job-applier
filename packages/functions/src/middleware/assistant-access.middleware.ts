@@ -27,11 +27,12 @@ const Calling = z.object({
 export const assistantOnly = pikkuMiddleware({
   name: 'assistantOnly',
   description:
-    "Requires this installation's assistant token and the plugin version this copy installs. Refuses everything in a preview copy.",
+    "Requires this installation's assistant token and the plugin code this copy publishes. Refuses everything in a preview copy.",
   func: async ({ kysely }, { http }, next) => {
     if (!allowsAssistant(http?.request?.header('authorization')))
       throw new UnauthorizedError('Use the Job Applier plugin.')
     const sent = http?.request?.header(pluginHeader)
+    // An open chat loads this app's code by itself, so another version could not.
     if (sent !== pluginVersion) {
       // Kept for the main thread only, so that Settings can say why nothing is heard from it.
       const { data } = Calling.safeParse(await http?.request?.data().catch(() => null))

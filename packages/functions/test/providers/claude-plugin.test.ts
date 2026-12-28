@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
@@ -24,6 +25,7 @@ import {
   appFolders,
   updateStep,
   carriedFiles,
+  liveFiles,
   pluginSources,
 } from '../../src/providers/adapters/plugin-files.js'
 import {
@@ -31,6 +33,7 @@ import {
   unusualFolder,
   type AssistantPlugin,
 } from '../../src/providers/adapters/plugin-tools.js'
+import { assistantAccess } from '../../src/providers/task-access.js'
 // @ts-expect-error The plugin ships plain JavaScript.
 import * as shipped from '../../../../integrations/claude-desktop/scripts/job-applier.mjs'
 import { generated, pluginVersion, sharedRules } from '../../../../integrations/main-thread.js'
@@ -383,6 +386,129 @@ void test('Claude uses the same tools and needs no schedule', async (t) => {
   assert.equal(await heard(() => another('list_app_tools')), false, 'another chat is not this one')
 })
 
+/** An app of any version that publishes its code, as `assistantAccess` does. */
+async function publishingApp(t: TestContext) {
+  const root = mkdtempSync(join(tmpdir(), 'job-applier-live-'))
+  const app = { wants: '', asked: [] as string[], during: null as (() => void) | null }
+  const server = createServer((req, res) => {
+    const sent = String(req.headers['x-job-applier-plugin'])
+    app.asked.push(sent)
+    app.during?.()
+    app.during = null
+    if (sent === app.wants) return res.end(JSON.stringify({ from: sent, tasks: [] }))
+    res.statusCode = 426
+    res.end(JSON.stringify({ message: updateStep(sent, 'Job Applier') }))
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  t.after(() => {
+    server.close()
+    rmSync(root, { recursive: true, force: true })
+  })
+  const { port } = server.address() as AddressInfo
+  const live = (version: string) => join(root, 'local/assistant-plugin/live', version)
+  const publish = (version: string, edit = (text: string) => text) => {
+    mkdirSync(live(version), { recursive: true })
+    const files: Record<string, string> = {}
+    for (const [name, source] of Object.entries(liveFiles)) {
+      const from = readFileSync(join(plugin, '../..', source), 'utf8')
+      const text = edit(from.replace(`version: '${pluginVersion}'`, `version: '${version}'`))
+      writeFileSync(join(live(version), name), text)
+      files[name] = createHash('sha256').update(text).digest('hex')
+    }
+    const access = { url: `http://127.0.0.1:${port}/api`, token: 'synthetic' }
+    const named = { ...access, plugin: { folder: version, files } }
+    writeFileSync(join(root, 'local/assistant-access.json'), JSON.stringify(named))
+  }
+  return { root, app, live, publish }
+}
+
+void test('an open chat of either assistant goes on across updates of the app', async (t) => {
+  for (const chatGpt of [false, true]) {
+    const { root, app, live, publish } = await publishingApp(t)
+    const [a, b, c, d, e] = ['8.0.0', '8.0.1', '8.0.2', '8.0.3', '8.0.4']
+    app.wants = a
+    publish(a)
+    // The plugin's own files are of another version than every app here.
+    const server = join(plugin, 'scripts/tasks-server.mjs')
+    const client = mcpClient(
+      root,
+      chatGpt ? { command: process.execPath, args: [server, '--main-thread'] } : undefined,
+    )
+    t.after(client.close)
+    const { result } = await client.ready
+    assert.equal((result?.serverInfo as { version: string }).version, a)
+    await client.request('tools/list')
+    const from = async () => answer(await client.tool('list_app_tools')).from
+    assert.equal(await from(), a)
+
+    app.wants = b
+    publish(b)
+    rmSync(live(a), { recursive: true })
+    assert.equal(await from(), b)
+    assert.deepEqual(app.asked, [a, b], 'nothing was refused on the way')
+
+    // The app is replaced while it is being asked.
+    app.during = () => {
+      app.wants = c
+      publish(c)
+    }
+    assert.equal(await from(), c)
+    assert.deepEqual(app.asked.slice(2), [b, c])
+
+    // Half of the next files: the last good code answers, and says what to do if it is refused.
+    app.wants = d
+    publish(d)
+    const file = join(live(d), 'job-applier.mjs')
+    const whole = readFileSync(file)
+    for (const spoil of [() => writeFileSync(file, whole.subarray(0, 900)), () => rmSync(file)]) {
+      spoil()
+      const { result: refused } = await client.request('tools/call', { name: 'list_app_tools' })
+      assert.equal(refused?.isError, true)
+      assert.match(JSON.stringify(refused), /missing or damaged.* version 8\.0\.2 .*open it again/)
+      app.wants = c
+      assert.equal(await from(), c)
+      app.wants = d
+    }
+    writeFileSync(file, whole)
+    assert.equal(await from(), d, 'and it goes on once they are whole')
+    assert.deepEqual(client.notices, [])
+
+    // A changed tool is named to the assistant, and called only once it was read again.
+    app.wants = e
+    publish(e, (text) => text.replace("text('The name of the tool, as", "text('Its name, as"))
+    assert.equal(await from(), e, 'a tool that stayed the same still works')
+    assert.deepEqual(client.notices, ['notifications/tools/list_changed'])
+    const before = app.asked.length
+    const changed = await client.tool('call_app_tool', { name: 'x' })
+    assert.match(changed.text, /changed this tool.*start a new chat/)
+    assert.equal(app.asked.length, before)
+    await client.request('tools/list')
+    assert.equal((await client.tool('call_app_tool', { name: 'x' })).isError, false)
+    assert.equal(client.notices.length, 1)
+  }
+})
+
+void test('the app publishes the code of its own version, once, and repairs it', async (t) => {
+  const { root, access } = await setup(t)
+  const live = join(root, 'local/assistant-plugin/live')
+  const { folder, files } = access.plugin!
+  assert.ok(folder.startsWith(pluginVersion + '-'))
+  assert.deepEqual(Object.keys(files), Object.keys(liveFiles))
+  for (const [name, source] of Object.entries(liveFiles)) {
+    const text = readFileSync(join(plugin, '../..', source), 'utf8')
+    assert.equal(readFileSync(join(live, folder, name), 'utf8'), text)
+    // It is loaded alone, so it may import nothing else of the plugin.
+    for (const [, file] of text.matchAll(/from '\.\/([^']+)'/g)) assert.ok(file in liveFiles, file)
+  }
+  mkdirSync(join(live, '0.1.0-old'))
+  rmSync(join(live, folder, 'tasks.mjs'))
+  const file = join(root, 'local/assistant-access.json')
+  writeFileSync(file, JSON.stringify({ ...access, plugin: undefined }))
+  assert.deepEqual(assistantAccess(), access, 'the token stays')
+  assert.deepEqual(readdirSync(live), [folder])
+  assert.ok(existsSync(join(live, folder, 'tasks.mjs')))
+})
+
 /** A home folder where the usual app and the release candidate both run. */
 async function twoApps(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'job-applier-two-apps-'))
@@ -650,6 +776,26 @@ void test(
     assert.ok(waits() <= 2)
   },
 )
+
+void test('an idle thread’s waiter goes on across an update of the app', async (t) => {
+  const { root, app, publish } = await publishingApp(t)
+  app.wants = '8.0.0'
+  publish('8.0.0')
+  mkdirSync(join(root, 'local/assistant'), { recursive: true })
+  writeFileSync(join(root, 'local/assistant/waiter-' + thread), 'an earlier turn')
+  const child = spawn('sh', ['-c', hookOf('Stop').command], {
+    env: { HOME: root, PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: plugin, JOB_APPLIER_ROOT: root },
+  })
+  t.after(() => child.kill())
+  // The first question is still open when the app is replaced.
+  app.during = () => {
+    app.wants = '8.0.1'
+    publish('8.0.1')
+  }
+  child.stdin.end(JSON.stringify({ hook_event_name: 'Stop', session_id: thread }))
+  await new Promise((done) => child.on('close', done))
+  assert.deepEqual(app.asked, ['8.0.0', '8.0.1'])
+})
 
 void test(
   'out of time, the main thread’s waiter asks for one more turn, and no other does',

@@ -250,6 +250,9 @@ export const pathExists = existsSync
 export const realPath = realpathSync
 export const readPrivate = (path: string): Buffer => readFileSync(path)
 
+/** Removes one of the app's own files or folders, if it is there. */
+export const removePrivate = (path: string) => rmSync(path, { recursive: true, force: true })
+
 const packaged = /^\.|^node_modules$|^Library$|\.(?:app|bundle|framework|photoslibrary)$/i
 
 /**

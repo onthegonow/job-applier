@@ -5,7 +5,8 @@
 // listening. Any other end is a quiet 0.
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { apps, call, currentApp, inChat, localFile } from './job-applier.mjs'
+import { apps, currentApp, inChat, localFile } from './job-applier.mjs'
+import { current as currentCode } from './live.mjs'
 
 const started = Date.now()
 const holdMs = 8000 // The packaged server drops a request that is silent for 10 seconds.
@@ -49,7 +50,11 @@ async function wait({ hook_event_name: event, session_id: session, agent_id: age
     const asked = Date.now()
     try {
       const waitMs = Math.max(0, Math.min(holdMs, end - asked))
-      const { chosen, waiting } = await call('wait', { session, repeat, waitMs }, waitMs + 10_000)
+      // Looked up each time, because an idle thread's waiter can outlast an update of the app.
+      const { code } = await currentCode([session])
+      const { chosen, waiting } = await code.inChat([session], () =>
+        code.call('wait', { session, repeat, waitMs }, waitMs + 10_000),
+      )
       if (!chosen) return 0
       if (!mine) take()
       mine = chosenNow = true

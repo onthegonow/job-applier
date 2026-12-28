@@ -272,7 +272,9 @@ void test('a main thread on an old plugin is named as such until it is heard aga
 })
 
 void test('an old plugin is told how to update by every tool of both assistants', async (t) => {
-  const { root, requests } = await setup(t)
+  const { root, requests, access } = await setup(t)
+  // An app without code to publish leaves the plugin with its own.
+  writeFileSync(accessFile(), JSON.stringify({ url: access.url, token: access.token }))
   // Both plugins ship these scripts. ChatGPT's server is started with --main-thread.
   for (const args of [[], ['--main-thread']]) {
     const to = join(root, 'old' + args.length)

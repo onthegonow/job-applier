@@ -1,7 +1,7 @@
 {
   "name": "job-applier",
   "displayName": "Job Applier",
-  "version": "0.6.10",
+  "version": "0.6.11",
   "description": "Lets Claude do the tasks that Job Applier on this Mac has waiting, and run the app from the main thread.",
   "author": { "name": "Job Applier" }
 }

@@ -107,10 +107,11 @@ export function notice({ target, root }) {
 }
 
 export const localFile = (...parts) => join(currentApp().root, 'local', ...parts)
-/** Sent with every call, so the app can say when this plugin needs an update. */
-const plugin = { version: '0.6.10' }
+/** Sent with every call, so the app can refuse code that is not its own. */
+const plugin = { version: '0.6.11' }
+export const { version } = plugin
 
-/** The status of the refusal that says how to update this plugin. */
+/** The status of the refusal that says how to update this plugin. Its error has the cause `version`. */
 const UPDATE_PLUGIN = 426
 
 /** Where the guard says which of the plugin's agents is about to claim a task. */
@@ -137,19 +138,26 @@ export const mainThread = (path, body) => post('thread/' + path, body, 30_000, t
 
 /**
  * What the app of these chats says against this plugin's version, or null when it takes it or cannot
- * be asked now. No other refusal is told apart here.
+ * be asked now. An app that publishes its own code is not asked: the next call runs that code.
  */
 export const versionProblem = (ids, caller) =>
-  inChat(ids, () =>
-    post('thread/read', { caller }, 3000).then(
-      () => null,
-      (error) => (error.cause === 'tool' ? error.message : null),
-    ),
-  )
+  inChat(ids, async () => {
+    try {
+      if (access(currentApp().root).plugin) return null
+      await post('thread/read', { caller }, 3000)
+      return null
+    } catch (error) {
+      return error.cause === 'version' ? error.message : null
+    }
+  })
+
+/** Where the app with this data folder is, its token, and the code it publishes for this plugin. */
+export const access = (root) =>
+  JSON.parse(readFileSync(join(root, 'local', 'assistant-access.json'), 'utf8'))
 
 async function post(path, body, timeoutMs = 30_000, explain = false) {
   // Read every time: the address changes when the app restarts on another port.
-  const { url, token } = JSON.parse(readFileSync(localFile('assistant-access.json'), 'utf8'))
+  const { url, token } = access(currentApp().root)
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/api)?$/.test(url))
     throw new Error('Expected a local address')
   const [thread] = chat.getStore() ?? []
@@ -169,8 +177,9 @@ async function post(path, body, timeoutMs = 30_000, explain = false) {
   })
   if (!response.ok) {
     // Only this refusal is about the plugin itself, so its words are passed on from every route.
-    const said = explain || response.status === UPDATE_PLUGIN ? (await response.json().catch(() => null))?.message : undefined
-    if (typeof said === 'string') throw new Error(said, { cause: 'tool' })
+    const old = response.status === UPDATE_PLUGIN
+    const said = explain || old ? (await response.json().catch(() => null))?.message : undefined
+    if (typeof said === 'string') throw new Error(said, { cause: old ? 'version' : 'tool' })
     throw new Error(`Refused with ${response.status}`, { cause: 'refused' })
   }
   return response.json()

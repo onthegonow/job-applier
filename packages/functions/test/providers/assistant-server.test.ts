@@ -142,7 +142,7 @@ export async function assistantServer() {
   }
 }
 
-type Reply = { id?: number; result?: Record<string, unknown>; error?: unknown }
+type Reply = { id?: number; method?: string; result?: Record<string, unknown>; error?: unknown }
 
 /** Speaks to the shipped MCP server over stdio, as the desktop app does. */
 export function mcpClient(
@@ -158,9 +158,12 @@ export function mcpClient(
   })
   const transcript: string[] = []
   child.stderr.on('data', (chunk) => transcript.push(String(chunk)))
+  /** What the server said without being asked. */
+  const notices: string[] = []
   const pending = new Map<number, (reply: Reply) => void>()
   createInterface({ input: child.stdout }).on('line', (line) => {
     const reply = JSON.parse(line) as Reply
+    if (reply.method) return void notices.push(reply.method)
     pending.get(reply.id ?? -1)?.(reply)
   })
   let next = 0
@@ -174,6 +177,7 @@ export function mcpClient(
   return {
     ready,
     request,
+    notices,
     stderr: () => transcript.join(''),
     commandLine: [config.command, ...args].join(' '),
     notify: (method: string) =>

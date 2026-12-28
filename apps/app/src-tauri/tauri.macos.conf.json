@@ -31,6 +31,8 @@
       "../../../integrations/chatgpt-desktop/plugins/job-applier/mcp.json": "integrations/chatgpt-desktop/plugins/job-applier/mcp.json",
       "../../../integrations/chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md": "integrations/chatgpt-desktop/plugins/job-applier/skills/run-app/SKILL.md",
       "../../../integrations/claude-desktop/scripts/tasks-server.mjs": "integrations/claude-desktop/scripts/tasks-server.mjs",
+      "../../../integrations/claude-desktop/scripts/live.mjs": "integrations/claude-desktop/scripts/live.mjs",
+      "../../../integrations/claude-desktop/scripts/tasks.mjs": "integrations/claude-desktop/scripts/tasks.mjs",
       "../../../integrations/claude-desktop/scripts/job-applier.mjs": "integrations/claude-desktop/scripts/job-applier.mjs",
       "../../../integrations/claude-desktop/marketplace.json": "integrations/claude-desktop/marketplace.json",
       "../../../integrations/claude-desktop/.claude-plugin/plugin.json": "integrations/claude-desktop/.claude-plugin/plugin.json",

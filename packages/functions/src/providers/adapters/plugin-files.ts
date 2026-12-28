@@ -9,10 +9,10 @@ export const pluginName = 'job-applier'
 export const pluginId = `${pluginName}@${pluginName}`
 
 /**
- * Of both plugins, their server and the script that calls the app. Raise it with every change to
- * any of them, then run `integrations/main-thread.ts`.
+ * Of both plugins and the code they load from the app. Raise it with every change to any of them,
+ * then run `integrations/main-thread.ts`.
  */
-export const pluginVersion = '0.6.10'
+export const pluginVersion = '0.6.11'
 /** The header in which a plugin says which version is calling. */
 export const pluginHeader = 'x-job-applier-plugin'
 
@@ -20,8 +20,9 @@ export const pluginHeader = 'x-job-applier-plugin'
 export const threadHeader = 'x-job-applier-thread'
 
 /**
- * What a chat is told when its plugin is not the one this copy of the app installs: an older copy
- * the assistant still holds, or a chat that began before the update. The same for both assistants.
+ * What a chat is told when the code that calls is not this app's. An open chat loads the code that
+ * the app publishes, so it is a plugin too old to do that, or one that could not load it. The same
+ * for both assistants.
  * `app` is the one that refuses, because a chat can use either.
  */
 export const updateStep = (sent: string | null | undefined, app: string) =>
@@ -36,6 +37,15 @@ export const appFolders = { dev: 'Job Applier', rc: 'Job Applier RC' }
 /** What the app with this data folder is called. */
 export const appName = (root: string) =>
   root.split('/').includes(appFolders.rc) ? appFolders.rc : appFolders.dev
+
+/**
+ * What the app publishes for the plugins to load, so an open chat follows an update. `live.mjs`
+ * loads `tasks.mjs`, which may import only the others.
+ */
+export const liveFiles = {
+  'tasks.mjs': claude + 'scripts/tasks.mjs',
+  'job-applier.mjs': claude + 'scripts/job-applier.mjs',
+}
 
 export type PluginSource = {
   /** Where the plugin's own folder is among the files. */
@@ -57,6 +67,8 @@ export const pluginSources = {
       ]),
       ...under('plugins/job-applier/server/', claude + 'scripts/', [
         'tasks-server.mjs',
+        'live.mjs',
+        'tasks.mjs',
         'job-applier.mjs',
       ]),
     },
@@ -77,8 +89,10 @@ export const pluginSources = {
         'scripts/guard.mjs',
         'scripts/guard.sh',
         'scripts/job-applier.mjs',
+        'scripts/live.mjs',
         'scripts/run.sh',
         'scripts/tasks-server.mjs',
+        'scripts/tasks.mjs',
         'scripts/wait-for-work.mjs',
         'skills/run-app/SKILL.md',
         'skills/run-tasks/SKILL.md',

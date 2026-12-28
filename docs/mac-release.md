@@ -170,16 +170,16 @@ The plugin looks in this order at each call: `JOB_APPLIER_ROOT`, the chat's own 
 
 Every answer to the main thread from the release candidate says so, and `read_main_thread` names the app as `target` and `appName`. Workers' answers say nothing of it. Each app has its own main thread, and work in one app never wakes a chat that uses the other. A fork or a cleared chat has a new ID, so it starts on dev again: choose the app again there.
 
-Both apps must be built with the same plugin version, because each refuses any other. After a change to the plugin, cut a new release candidate.
+The two apps may be of different plugin versions. Each publishes the plugin's code of its own version, and a chat loads that of the app it uses.
 
 ### After a change to the plugin's version
 
-A Claude chat on this Mac can load the plugin from two places, and both have to match the apps:
+An open chat needs nothing. When it starts, the app writes the plugin's code to `local/assistant-plugin/live` in its data folder and names it in `assistant-access.json`. The plugin's tools and its waiter load it from there at the next call, in ChatGPT and in Claude. If a tool's input changed and the assistant does not read its tools again, that call tells the person to start a new chat. A chat whose plugin is older than 0.6.11 cannot do this and has to be replaced once.
+
+The installed copies still matter for the skills, agents, hooks and guard. They reach new chats only. A Claude chat on this Mac can load them from two places:
 
 1. The local copy, which the app installs. Open dev's setup screen and connect Claude and ChatGPT again.
-2. The copy saved to the owner's claude.ai account (My Uploads). New Claude desktop chats load this one. Save the staged folder `~/Library/Application Support/Job Applier/Data/local/assistant-plugin/claude/job-applier` to the account again, from a Claude chat. The Claude app then takes 10 to 25 minutes to pick it up. Until it has, a new chat loads the old version and both apps refuse it.
-
-Then refresh the release candidate, and start new chats: a chat keeps the plugin it started with.
+2. The copy saved to the owner's claude.ai account (My Uploads). New Claude desktop chats load this one. Save the staged folder `~/Library/Application Support/Job Applier/Data/local/assistant-plugin/claude/job-applier` to the account again, from a Claude chat. The Claude app then takes 10 to 25 minutes to pick it up. Until it has, a new chat has the older skills, agents and hooks, with the app's own tools.
 
 ## Release through the update server
 
