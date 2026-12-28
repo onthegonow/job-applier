@@ -80,7 +80,8 @@ export function build(port: number): Built {
       sh(['bunx', '--bun', 'pikku', 'deploy', 'plan', '-p', 'standalone'], copy)
       sh(['bun', 'scripts/hide-build-paths.mjs'], copy)
       const apply = ['deploy', 'apply', '-p', 'standalone', '--runtime', 'bun', '--from-plan']
-      sh(['bunx', '--bun', 'pikku', ...apply], copy)
+      // As scripts/package-mac.mjs builds it.
+      sh(['env', 'PIKKU_COMPILE_AOT=0', 'bunx', '--bun', 'pikku', ...apply], copy)
       const shell = join(copy, 'apps/app/src-tauri')
       const settings = {
         plugins: {

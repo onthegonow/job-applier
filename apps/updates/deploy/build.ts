@@ -11,7 +11,12 @@ const app = resolve(import.meta.dirname, '..')
 const built = join(app, '.deploy/standalone/updates-dist')
 const out = join(app, '.deploy/updates')
 const host = process.argv.includes('--host')
-const env = { ...process.env, ...(host ? {} : { PIKKU_COMPILE_TARGET: 'bun-linux-x64' }) }
+const env = {
+  ...process.env,
+  // Compiling ahead of time is experimental in Bun and does not build for another kind of computer.
+  PIKKU_COMPILE_AOT: '0',
+  ...(host ? {} : { PIKKU_COMPILE_TARGET: 'bun-linux-x64' }),
+}
 const pikku = (...words: string[]) =>
   execFileSync('bunx', ['--bun', 'pikku', ...words], { cwd: app, env, stdio: 'inherit' })
 

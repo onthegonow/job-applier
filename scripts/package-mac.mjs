@@ -26,7 +26,8 @@ await $`rm -rf ${resolve('.deploy/standalone/root-dist')}`
 await $`bunx --bun pikku deploy plan -p standalone`
 await $`bun scripts/hide-build-paths.mjs`
 if (process.argv.includes('--signed')) await $`bun scripts/sign-mac.mjs libraries`
-await $`bunx --bun pikku deploy apply -p standalone --runtime bun --from-plan`
+// The app and its plugins run this program as Bun (BUN_BE_BUN). One compiled ahead of time cannot be.
+await $`PIKKU_COMPILE_AOT=0 bunx --bun pikku deploy apply -p standalone --runtime bun --from-plan`
 if (!serverOnly) {
   await $`bunx tauri build --bundles app ${channel.config}`.cwd('apps/app')
   console.log(builtApp)
