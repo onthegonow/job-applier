@@ -42,7 +42,8 @@ export function misfit(doc: Document, fields: Record<string, string>) {
       for (const word of text.data.matchAll(/\S+/g)) {
         range.setStart(text, word.index)
         range.setEnd(text, word.index + word[0].length)
-        lines.push(...range.getClientRects())
+        // WebKit on macOS 15 also gives an empty box at the end of the line before the word.
+        lines.push(...[...range.getClientRects()].filter((box) => box.width > 0))
       }
     if (!lines.length) return found('missing', el.textContent)
     const end = header.contains(el)

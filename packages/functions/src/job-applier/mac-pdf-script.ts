@@ -26,7 +26,8 @@ export const resumeMisfit = `(() => {
       for (const { 0: word, index } of text.data.matchAll(/\\S+/g)) {
         range.setStart(text, index)
         range.setEnd(text, index + word.length)
-        found.push(...range.getClientRects())
+        // WebKit on macOS 15 also gives an empty box at the end of the line before the word.
+        found.push(...[...range.getClientRects()].filter((box) => box.width > 0))
       }
     return found
   }
