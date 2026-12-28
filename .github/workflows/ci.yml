@@ -1,7 +1,7 @@
 name: CI
 
 # The pikku checks (bootstrap, all, app build, validate, audit, test, tsc) live in checks.yml, a call to the
-# reusable pikku-checks workflow. This file keeps what that workflow does not do: lint, format, unit tests and
+# reusable pikku-checks workflow. This file keeps what that workflow does not do: lint, format, unit tests, flows and
 # the standalone build + boot smoke test.
 
 on:
@@ -63,6 +63,9 @@ jobs:
 
       - name: Unit test budget
         run: bun scripts/verify.ts --budget "$RUNNER_TEMP/unit-timings.json"
+
+      - name: Flows
+        run: bun run flows
 
       - name: Package the standalone app with the built frontend
         run: |

@@ -42,6 +42,7 @@ Test only the files that cover your change. Never test untouched code or the ré
 Run these and fix failures and missing translations:
 
 - `bun run verify`: generates, builds, type-checks, lints, checks formatting and runs only the tests your change affects. `--list` shows its choices. Never run it inside the `heavy` lock.
+- `bun run flows`: runs whole flows of the app against a throwaway server, with a stand-in assistant. `--flow <name>` runs only those your change touches, `--list` names them.
 - `pikku i18n list`
 - `pikku validate`
 
@@ -60,6 +61,11 @@ Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verif
 ### When the test budget fails
 
 `test-budget.json` caps the number of test files and, in CI only, the seconds per file and for all files. Extend an existing test file, share a fixture, fake the wait or the program, or remove a case that another test covers. Raise a cap only with the owner's agreement, and lower it after a cut. `test-timings.json` only tells CI how fast its machine is, so leave it alone.
+
+### Flows
+
+- When you add something a person can do from start to end, add a flow for it or extend one. [The flows README](packages/functions/test/flows/README.md) says how.
+- A flow is not a test file, so it does not count toward the test budget. CI runs every flow on each push.
 
 ## Development
 
