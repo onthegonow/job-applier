@@ -1,4 +1,4 @@
-# Opportunity Scout
+# Job Applier
 
 ## Discovery, available on demand
 

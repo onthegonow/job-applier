@@ -66,7 +66,7 @@ bunx --bun pikku db migrate
 bun run dev
 ```
 
-Open [the editor](http://127.0.0.1:7104/app). Keep the UI and backend on loopback. Vite proxies /api to the local Pikku API on port 3000. Use [Opportunity Scout](SKILL.md) for discovery. To queue a role, check **Start application** in the tracker, then ask Codex to prepare checked applications using [Job Applier](job-applier/SKILL.md).
+Open [the editor](http://127.0.0.1:7104/app). Keep the UI and backend on loopback. Vite proxies /api to the local Pikku API on port 3000. Use the [discovery skill](SKILL.md) for discovery. To queue a role, check **Start application** in the tracker, then ask Codex to prepare checked applications using [Job Applier](job-applier/SKILL.md).
 
 - [Local storage and optional sharing](SHEETS.md) explains the five imported grids, SQLite records and private files. Tracker combines imported opportunities with downloaded listings. Star a LinkedIn lead to prioritize it and download its HTML through the browser. Unstar and star again to retry a failed download. **Archive** hides a row and keeps it available for deduplication. Click a title to resume work. Check off résumé, submission form and LinkedIn outreach in any order. Only forms with a cover letter field add a fourth required step.
 - **Job boards** displays the separate reference directory from the original template. **Columns** controls which fields are visible. Opportunities and job boards each remember their own choices. Job listing source is derived from the download source or listing domain.

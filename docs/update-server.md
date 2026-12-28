@@ -160,8 +160,8 @@ Then, on the Mac and on GitHub:
 
 ```bash
 security delete-generic-password -s job-applier-updates-owner
-gh secret delete UPDATES_DEPLOY_KEY -R onthegonow/opportunity-scout
-gh secret delete UPDATES_DEPLOY_KNOWN_HOSTS -R onthegonow/opportunity-scout
+gh secret delete UPDATES_DEPLOY_KEY -R onthegonow/job-applier
+gh secret delete UPDATES_DEPLOY_KNOWN_HOSTS -R onthegonow/job-applier
 ```
 
 ### Replace the deploy key
@@ -169,7 +169,7 @@ gh secret delete UPDATES_DEPLOY_KNOWN_HOSTS -R onthegonow/opportunity-scout
 ```bash
 ssh-keygen -q -t ed25519 -N '' -C 'job-applier-updates deploy' -f /tmp/updates-deploy
 DEPLOY_PUBLIC_KEY="$(cat /tmp/updates-deploy.pub)" apps/updates/deploy/install-server.sh
-gh secret set UPDATES_DEPLOY_KEY -R onthegonow/opportunity-scout < /tmp/updates-deploy
+gh secret set UPDATES_DEPLOY_KEY -R onthegonow/job-applier < /tmp/updates-deploy
 rm /tmp/updates-deploy /tmp/updates-deploy.pub
 ```
 

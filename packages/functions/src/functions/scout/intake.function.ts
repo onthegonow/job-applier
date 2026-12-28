@@ -15,7 +15,7 @@ export const scoutIntakeSubmitInput = scoutIntakePageInput.extend({
 })
 
 const title =
-  '<!doctype html><meta charset="utf-8"><title>Opportunity Scout</title><h1>Local job downloads</h1>'
+  '<!doctype html><meta charset="utf-8"><title>Job Applier</title><h1>Local job downloads</h1>'
 const form =
   '<form method="post"><label>Expanded postings<textarea name="jobs" rows="12" cols="72"></textarea></label><p><button>Save locally</button></p></form>'
 const headers = {
