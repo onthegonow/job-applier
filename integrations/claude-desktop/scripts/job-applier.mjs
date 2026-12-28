@@ -108,7 +108,7 @@ export function notice({ target, root }) {
 
 export const localFile = (...parts) => join(currentApp().root, 'local', ...parts)
 /** Sent with every call, so the app can say when this plugin needs an update. */
-const plugin = { version: '0.6.9' }
+const plugin = { version: '0.6.10' }
 
 /** The status of the refusal that says how to update this plugin. */
 const UPDATE_PLUGIN = 426

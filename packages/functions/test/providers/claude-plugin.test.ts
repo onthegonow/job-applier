@@ -652,7 +652,7 @@ void test(
 )
 
 void test(
-  'the waiter leaves before its own timeout, server up or down',
+  'out of time, the main thread’s waiter asks for one more turn, and no other does',
   { timeout: 30_000 },
   async (t) => {
     const { root, hook, stop } = await setup(t)
@@ -662,8 +662,18 @@ void test(
     const timeout = hookOf('Stop').timeout
     writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '60.4'))
     const started = Date.now()
-    assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })
+    // That turn's end starts the next waiter, so the thread goes on listening.
+    assert.deepEqual(await hook('Stop', {}, copy).done, {
+      code: 2,
+      output:
+        'Job Applier: still listening. Nothing waits. End this turn without a reply. This is not an error.\n',
+    })
     assert.ok(Date.now() - started >= 300)
+    assert.deepEqual(await hook('Stop', { session_id: 'another' }, copy).done, {
+      code: 0,
+      output: '',
+    })
+    // With the app closed nobody can say that this is still the main thread.
     await stop()
     assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })
   },

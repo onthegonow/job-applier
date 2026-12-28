@@ -1,5 +1,8 @@
 // Waits beside the chosen thread and exits 2 when tasks wait, which wakes it. The server
-// holds each request, so an idle thread costs no model use. Any other end is a quiet 0.
+// holds each request, so an idle thread costs no model use. A waiter cannot outlive its hook's
+// timeout, and only the end of a turn starts the next one. So the chosen thread's waiter also
+// exits 2 when its time is up: that short turn starts a new waiter, and the thread never stops
+// listening. Any other end is a quiet 0.
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { apps, call, currentApp, inChat, localFile } from './job-applier.mjs'
@@ -36,6 +39,12 @@ async function wait({ hook_event_name: event, session_id: session, agent_id: age
 
   let repeat = event === 'SessionStart'
   let pause = 1000
+  // Whether the app's last answer said that this is the main thread.
+  let chosenNow = false
+  const said = () => {
+    const { target } = currentApp()
+    return target === 'rc' ? apps.rc + ' (release candidate)' : apps.dev
+  }
   while (current()) {
     const asked = Date.now()
     try {
@@ -43,13 +52,10 @@ async function wait({ hook_event_name: event, session_id: session, agent_id: age
       const { chosen, waiting } = await call('wait', { session, repeat, waitMs }, waitMs + 10_000)
       if (!chosen) return 0
       if (!mine) take()
-      mine = true
+      mine = chosenNow = true
       if (waiting) {
         const tasks = waiting === 1 ? '1 task is' : `${waiting} tasks are`
-        const { target } = currentApp()
-        console.error(
-          `${target === 'rc' ? apps.rc + ' (release candidate)' : apps.dev}: ${tasks} waiting. Use the run-tasks skill. This is not an error.`,
-        )
+        console.error(`${said()}: ${tasks} waiting. Use the run-tasks skill. This is not an error.`)
         return 2
       }
       repeat = false
@@ -57,10 +63,18 @@ async function wait({ hook_event_name: event, session_id: session, agent_id: age
       // Never spin if a server answers without holding the request.
       if (Date.now() - asked < 1000) await sleep(1000)
     } catch {
+      chosenNow = false
       if (!mine) return 0
       await sleep(Math.max(0, Math.min(pause, end - Date.now())))
       pause = Math.min(pause * 2, 60_000)
     }
+  }
+  // Out of time, still the newest waiter of the main thread, and the app is there to ask.
+  if (chosenNow && process.ppid === parent && readFileSync(lock, 'utf8') === id) {
+    console.error(
+      `${said()}: still listening. Nothing waits. End this turn without a reply. This is not an error.`,
+    )
+    return 2
   }
   return 0
 }
