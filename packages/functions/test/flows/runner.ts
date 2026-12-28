@@ -26,7 +26,8 @@
 //
 // What `run` gets (`Ctx`):
 //   api.post(path, body)    A call of the app's own page, with the route's types. Stops if refused.
-//   api.request(method, path, body?)   The same without types or a stop: { status, body }.
+//   api.request(method, path, body?)   The same without types or a stop: { status, body }. A body of
+//                           `URLSearchParams` is sent as a page's own form sends it.
 //   api.tool(name, input)   One of the tools the main thread has.
 //   assistant               The stand-in. `on(fixture)` adds an answer for one kind of task,
 //                           `names()` lists the fixtures that answered, `answered` has the prompts.
@@ -188,11 +189,13 @@ export async function runFlow(flow: Flow, keep = false): Promise<Result> {
     const { origin, access } = running
 
     const request: Api['request'] = async (method, path, body) => {
+      const form = body instanceof URLSearchParams
+      const type = form ? 'application/x-www-form-urlencoded' : 'application/json'
       const answer = await guardedFetch(
         new Request(origin + path, {
           method,
-          headers: { Origin: origin, 'Content-Type': 'application/json' },
-          ...(body !== undefined && { body: JSON.stringify(body) }),
+          headers: { Origin: origin, 'Content-Type': type },
+          ...(body !== undefined && { body: form ? body.toString() : JSON.stringify(body) }),
         }),
       )
       const text = await answer.text()

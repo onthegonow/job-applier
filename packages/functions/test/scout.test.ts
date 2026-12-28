@@ -89,6 +89,7 @@ void test('saves a posting from any site under an ID made from its address', () 
   assert.equal(job!.id, jobIdFor(url + '#apply'))
   assert.notEqual(job!.id, jobIdFor('https://jobs.example.com/openings/product-lead?gh_jid=78'))
   assert.equal(job!.url, url)
+  assert.equal(job!.location, 'City')
   const html = readFileSync(join(paths.opportunities, job!.versions[0]!.path), 'utf8')
   assert.ok(html.includes('jobs.example.com &nbsp; / &nbsp; ' + job!.id))
   // LinkedIn's own number stays the ID, however the address is written.

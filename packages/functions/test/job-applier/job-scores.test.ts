@@ -6,24 +6,13 @@ import { setMachineForTests } from '../../src/providers/detect.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { saveJobSearch } from '../../src/job-applier/onboarding.js'
 import { rankingWeights, triage } from '../../src/job-applier/search-priorities.js'
-import type { Factor, SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
+import type { SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
 import type { TrackerData } from '../../src/job-applier/tracker.schemas.js'
 import type { z } from 'zod'
+import { order, scores } from '../lib/fixtures/areas/discovery.js'
 import { until } from '../lib/fixtures/until.js'
 import { fakeProvider } from '../providers/fake-provider.js'
 import { app, mac } from '../providers/setup-machine.test.js'
-
-const order: Factor[][] = [['role'], ['salary'], ['experienceFit'], ['location'], ['industry']]
-const scores = (role: number | null, salary: number | null, rest: number | null = 50) => {
-  const of = (score: number | null) => ({ score, reason: 'Synthetic reason.' })
-  return {
-    location: of(rest),
-    role: of(role),
-    experienceFit: of(rest),
-    salary: of(salary),
-    industry: of(rest),
-  }
-}
 
 void test('a ranking gives weights that add up to 100', () => {
   assert.deepEqual(rankingWeights({ order, doesNotMatter: [] }), {

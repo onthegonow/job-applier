@@ -56,7 +56,7 @@ export interface ScoutJob {
   score: number | null
   /** The person described it, so no page was saved. A page saved later takes its place. */
   told?: boolean
-  /** Where it is, in the person's words. A review says it better. */
+  /** Where it is, as its page or the person says it. A review says it better. */
   location?: string
   /** The person asked for a cover letter before any application form was read. */
   coverLetter?: boolean
@@ -333,7 +333,12 @@ export function savePostings(
       row.url = item.url || row.url
       if (item.location) row.location = item.location
       if (item.coverLetter) row.coverLetter = true
-    } else delete row.told
+    } else {
+      delete row.told
+      // A captured header has the place first after the title, such as "Berlin, Germany · 2 days ago".
+      const place = details[0]?.split(' · ')[0]!.trim()
+      if (place) row.location = place
+    }
     if (batchId) (row.archivedBatches ??= []).push(batchId)
     row.last = saved.slice(0, 10)
     if (assessment[id]) row.review = assessment[id]

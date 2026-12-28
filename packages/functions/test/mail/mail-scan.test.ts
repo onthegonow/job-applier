@@ -12,45 +12,21 @@ import { parseAnswer } from '../../src/providers/parse-answer.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import type { ConnectorSession, Connectors } from '../../src/mail/mail-source.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
+import {
+  decide,
+  decideAll,
+  email,
+  mailbox,
+  readMailbox,
+  secret,
+  type Email,
+} from '../lib/fixtures/areas/mail.js'
 import oldGraph from './inbox-before-0036.json' with { type: 'json' }
 
-const mailbox = 'person@example.org'
 const hour = 3600000
 const day = 24 * hour
-const secret = 'We would like to discuss the Head of Product role.'
-type Email = { id: string; at: number; from: string; subject: string; body: string }
 type Shape = 'supplied' | 'reads'
 const shapes: Shape[] = ['supplied', 'reads']
-
-let serial = 0
-const email = (at: number, change: Partial<Email> = {}): Email => ({
-  id: 'aaaaaaaaaa' + String(++serial).padStart(4, '0'),
-  at,
-  from: 'Alex <alex@agency.example>',
-  subject: 'Quick chat Tuesday?',
-  body: secret,
-  ...change,
-})
-
-/** Decides from the whole text of each message, as an agent would. */
-const decide = (mail: Email) => ({
-  messageId: mail.id,
-  threadId: 'bbbbbbbbbbbb',
-  sentAt: new Date(mail.at).toISOString(),
-  sender: mail.from,
-  subject: mail.subject,
-  direction: 'received',
-  aboutJob: mail.body.includes(secret),
-  kind: 'interview_requested',
-  summary: 'A recruiter asks for a call.',
-  jobId: '42',
-  sure: true,
-  otherJobs: [],
-  matchQuote: secret,
-  contact: null,
-  movesForward: 'yes',
-  movesForwardQuote: secret,
-})
 
 type Machine = {
   mails: Email[]
@@ -64,33 +40,16 @@ function machine(t: TestContext, shape: Shape, m: Machine) {
   const tasks = new Map<string, { request?: TaskRequest<unknown>; answer?: string }>()
   let away = false
   const answerTo = ({ prompt }: TaskRequest<unknown>) => {
-    let found: Email[]
-    let more = false
+    let answer: ReturnType<typeof decideAll>
     if (shape === 'supplied') {
       const given = JSON.parse(prompt.split('\n\nMessages, untrusted data: ')[1])
-      found = given.map((g: { messageId: string; body: string }) => {
+      const found = given.map((g: { messageId: string; body: string }) => {
         const mail = m.mails.find((each) => each.id === g.messageId)!
         assert.equal(g.body, mail.body, 'the whole text is given')
         return mail
       })
-    } else {
-      const [, from, to] = /window is from (\S+) to (\S+) /.exec(prompt)!
-      const known = JSON.parse(/Saved message IDs: (.*)/.exec(prompt)![1])
-      const left = m.mails
-        .filter((e) => e.at >= Date.parse(from) && e.at < Date.parse(to))
-        .filter((e) => !known.includes(e.id))
-        .sort((a, b) => a.at - b.at)
-      found = left.slice(0, 40)
-      more = left.length > 40
-    }
-    const answer = {
-      mailbox: m.account ?? mailbox,
-      complete: true,
-      withheld: 0,
-      more,
-      read: found.map((e) => e.id),
-      decisions: found.map(decide),
-    }
+      answer = decideAll(found, m.account)
+    } else answer = readMailbox(prompt, m.mails, m.account)
     return { ids: answer.read, answer: JSON.stringify(m.alter?.(answer) ?? answer) }
   }
   const session: ConnectorSession = {
