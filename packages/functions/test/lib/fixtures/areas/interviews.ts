@@ -6,7 +6,8 @@ import type { InterviewItem } from '../../../../src/interviews/interview.schemas
 import { importTranscript, mapInterview } from '../../../../src/interviews/interview-store.js'
 import { saveReading } from '../../../../src/interviews/read-transcript.js'
 import { parseTranscriptText } from '../../../../src/interviews/transcript-text.js'
-import { jobIds } from './applications.js'
+import { day, jobIds } from './applications.js'
+import { bakerReading } from './documents.js'
 
 type State = InterviewItem['parts'][number]['state']
 /** One question or requirement, with a part for each state. */
@@ -55,6 +56,49 @@ export const reading = {
           },
     speakerInferred: false,
   })),
+}
+
+/** One score, as the assistant gives it. The example is kept only when its quote is on record. */
+export const point = (itemId: string, score: number, text: string, quote: string) => ({
+  itemId,
+  score,
+  reason: 'Synthetic reason',
+  missing: 'Synthetic gap',
+  example: { text, quotes: [quote] },
+  prepare: 'Synthetic homework',
+})
+
+/** The scores of `reading`, whose last item has no answer. Only the first example has a quote that
+ * the résumé in `documents.ts` backs up. */
+export const readingScores = {
+  scores: reading.items
+    .slice(0, -1)
+    .map((_, i) =>
+      point(
+        String(i + 1),
+        1 + (i % 4),
+        'I run a bakery.',
+        i ? 'Ran a bank' : bakerReading.sections[0].bullets[0],
+      ),
+    ),
+  followUps: [{ itemId: '2', question: 'Synthetic follow-up?' }],
+  prepare: ['1', '2', '12'].map((itemId) => ({ itemId, text: 'Do ' + itemId })),
+}
+
+/** What an assistant answers for a reply to an interview request, in the order it is asked. */
+export const replyAnswers = {
+  /** One free time, two days from now. */
+  proposal: (mailbox: string) => {
+    const start = Date.now() + 2 * day
+    const times = [start, start + 45 * 60_000].map((at) => new Date(at).toISOString())
+    return {
+      mailbox,
+      times: [{ start: times[0], end: times[1] }],
+      draft: 'PRIVATE first draft',
+    }
+  },
+  sent: { sent: true },
+  inSentMail: (mailbox: string, found: boolean) => ({ mailbox, found }),
 }
 
 export async function seedInterviews(db: Kysely<DB>) {

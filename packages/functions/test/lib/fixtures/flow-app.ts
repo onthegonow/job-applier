@@ -44,6 +44,12 @@ export function guardFolder(folder: string) {
     throw new Error(`Refused: ${folder} is not a temporary folder.`)
 }
 
+/** A file the app wrote for the person, such as an exported PDF, as text. */
+export function writtenText(path: string) {
+  guardFolder(path)
+  return readFileSync(path, 'utf8')
+}
+
 /** A request that can only reach a flow's own app. */
 export const guardedFetch = async (request: Request) => {
   guardAddress(request.url)

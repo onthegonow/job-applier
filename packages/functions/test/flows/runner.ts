@@ -203,7 +203,15 @@ export async function runFlow(flow: Flow, keep = false): Promise<Result> {
     const thread = flow.data === 'empty' ? undefined : mainThread
     const plugin = asPlugin(access, guardedFetch, thread)
     const assistant = standIn(plugin, thread)
-    const fromPage: Post = (path, body) => request('POST', path, body)
+    // As the page's own client does: `:runId` in a path is the `runId` of the body.
+    const fromPage: Post = (path, body) =>
+      request(
+        'POST',
+        path.replace(/:(\w+)/g, (_, key: string) =>
+          encodeURIComponent(String((body as Record<string, unknown>)[key])),
+        ),
+        body,
+      )
 
     await flow.run({
       api: {

@@ -15,7 +15,14 @@ import { digest, writeJson, writePrivate } from '../../src/job-applier/storage.j
 import { importJobs, readTracker } from '../../src/job-applier/tracker.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
-import { documentAnswers } from '../lib/fixtures/areas/documents.js'
+import {
+  bakerJob,
+  bakerLetter,
+  bakerLine,
+  bakerReading,
+  judgedMissing,
+  plainRenderer,
+} from '../lib/fixtures/areas/documents.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
 
@@ -241,28 +248,9 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
       ...{ wake: 'plugin', boundMs: now, polledMs: now },
     })
     .execute()
-  writePrivate(
-    join(root, 'packages/functions/src/job-applier/pdf-renderer.ts'),
-    `const { html, draft } = await Bun.stdin.json()
-process.stdout.write('%PDF-' + (html ?? draft.text))`,
-  )
-  const main = {
-    ...{ name: 'Sam Example', headline: 'Baker', summary: ['Bakes bread for hospitals.'] },
-    contacts: [
-      { kind: 'email' as const, text: 'sam@example.org' },
-      { kind: 'phone' as const, text: '+1 555 0100' },
-    ],
-    sections: [
-      {
-        heading: 'Skills',
-        text: [],
-        bullets: ['Runs a bakery', 'HACCP', 'Speaks Spanish'],
-        entries: [],
-      },
-    ],
-  }
+  writePrivate(join(root, plainRenderer.path), plainRenderer.code)
   for (const region of ['us', 'eu'] as const)
-    await replaceMain(region, resumeBase(main, region), root)
+    await replaceMain(region, resumeBase(bakerReading, region), root)
   await app.start()
   const call = (name: string, input: unknown) =>
     app.request('POST', '/assistant/tools/call', { name, input })
@@ -286,11 +274,7 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   await refused('exportLetterPdf', { jobId: '43' }, /addJob/)
   assert.deepEqual(await runs.listRuns({ workflowName: 'reviewApplication' }), [])
 
-  const told = {
-    ...{ title: 'Head Baker', company: 'Zorblatt & Co', location: 'Berlin, Germany' },
-    posting:
-      'We need a head baker for our <new> shop. You lead a team of five.\n- Early shifts\n- Spanish and a HACCP certificate',
-  }
+  const told = bakerJob
   const { jobId, ...added } = await tool('addJob', told)
   assert.deepEqual(added, { created: true, posting: 'saved', region: 'EU', coverLetter: false })
   const again = { ...told, title: ' head  baker', company: 'zorblatt & co' }
@@ -348,13 +332,7 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
     for (const reviews of [false, true]) {
       const task = await until('a task', async () => (await queue.waiting())[0])
       const { prompt, claimToken } = (await queue.claim(task.taskId, 'worker'))!
-      const { requirements } = JSON.parse(prompt.split('\n').at(-1)!)
-      const findings = requirements.map((_: unknown, i: number) => ({
-        ...{ number: i + 1, status: 'missing', reason: 'Not said', quotes: [] },
-      }))
-      const { critique, validation } = documentAnswers.review
-      const judged = { critique, validation: { ...validation, findings } }
-      const reply = JSON.stringify({ ...answer, ...(reviews && judged) })
+      const reply = JSON.stringify({ ...answer, ...(reviews && judgedMissing(prompt)) })
       await queue.submit(task.taskId, claimToken, reply)
     }
   }
@@ -372,8 +350,8 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
     tool('decideDocumentProposal', { jobId, document, runId, approve })
 
   const { fields: before } = await editorResume('eu', undefined, root, jobId)
-  const field = Object.keys(before).find((id) => before[id] === 'Bakes bread for hospitals.')!
-  const bread = 'Leads a team that bakes bread for hospitals.'
+  const field = Object.keys(before).find((id) => before[id] === bakerLine.before)!
+  const bread = bakerLine.after
   await write({ changes: [{ field, text: bread, reason: 'Shows the lead.', requirementIds: [] }] })
   await reach('resume', tailoring.runId)
   assert.deepEqual(await waiting(), ['resumeDraft'])
@@ -381,10 +359,7 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   const pdfs = async () => (await tool('exportResumePdfs', { resume: resume.id })).pdfs[0]
   assert.match((await pdfs()).note, /without its proposal.*decideDocumentProposal/)
   const accepted = await decide('resume', tailoring.runId)
-  assert.deepEqual(
-    [accepted.state, accepted.changes],
-    ['accepted', [{ before: 'Bakes bread for hospitals.', after: bread }]],
-  )
+  assert.deepEqual([accepted.state, accepted.changes], ['accepted', [bakerLine]])
   assert.equal((await decide('resume', tailoring.runId)).state, 'already')
   assert.equal((await pdfs()).note, null)
   assert.match(readFileSync(resume.pdf.path, 'utf8'), new RegExp(bread))
@@ -430,7 +405,7 @@ process.stdout.write('%PDF-' + (html ?? draft.text))`,
   assert.equal((await decide('letter', first, false)).state, 'declined')
   assert.deepEqual(await waiting(), [])
   await refused('exportLetterPdf', { jobId }, /said no to the last cover letter/)
-  const text = 'Dear team,\n\nI lead a team that bakes bread for hospitals.'
+  const text = bakerLetter
   const second = await letter(text)
   assert.equal((await decide('letter', second)).state, 'accepted')
   const done = await progress('letter', second)

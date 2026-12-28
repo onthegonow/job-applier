@@ -33,3 +33,53 @@ export const documentAnswers = {
     },
   },
 }
+
+/** A main résumé as an assistant read it, and a job somebody tells about in the chat. */
+export const bakerReading = {
+  ...{ name: 'Sam Example', headline: 'Baker', summary: ['Bakes bread for hospitals.'] },
+  contacts: [
+    { kind: 'email' as const, text: 'sam@example.org' },
+    { kind: 'phone' as const, text: '+1 555 0100' },
+  ],
+  sections: [
+    {
+      heading: 'Skills',
+      text: [],
+      bullets: ['Runs a bakery', 'HACCP', 'Speaks Spanish'],
+      entries: [],
+    },
+  ],
+}
+export const bakerJob = {
+  ...{ title: 'Head Baker', company: 'Zorblatt & Co', location: 'Berlin, Germany' },
+  posting:
+    'We need a head baker for our <new> shop. You lead a team of five.\n- Early shifts\n- Spanish and a HACCP certificate',
+}
+/** What the assistant writes for that job: one line of the résumé, and the letter. */
+export const bakerLine = {
+  before: bakerReading.summary[0],
+  after: 'Leads a team that bakes bread for hospitals.',
+}
+export const bakerLetter = 'Dear team,\n\nI lead a team that bakes bread for hospitals.'
+
+/** What the task's prompt says about the document, which is its last line. */
+export const documentAsked = (prompt: string) =>
+  JSON.parse(prompt.split('\n').at(-1)!) as {
+    editable: { field: string; text: string }[]
+    requirements: { id: string }[]
+  }
+/** The reviewer's judgement of a document that says nothing about any requirement. */
+export function judgedMissing(prompt: string) {
+  const { critique, validation } = documentAnswers.review
+  const findings = documentAsked(prompt).requirements.map((_, i) => ({
+    ...{ number: i + 1, status: 'missing', reason: 'Not said', quotes: [] },
+  }))
+  return { critique, validation: { ...validation, findings } }
+}
+
+/** Stands in for the PDF renderer, at its path in the data folder. It prints what it is given. */
+export const plainRenderer = {
+  path: 'packages/functions/src/job-applier/pdf-renderer.ts',
+  code: `const { html, draft } = await Bun.stdin.json()
+process.stdout.write('%PDF-' + (html ?? draft.text))`,
+}

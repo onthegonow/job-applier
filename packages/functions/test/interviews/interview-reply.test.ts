@@ -17,6 +17,7 @@ import { MailItem } from '../../src/mail/mail.schemas.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { interviewReplyGate } from '../../src/wirings/interview-reply.workflow.js'
 import { addApplication } from '../lib/fixtures/areas/applications.js'
+import { replyAnswers } from '../lib/fixtures/areas/interviews.js'
 import { appDatabase } from '../lib/fixtures/synthetic.js'
 import { fakeProvider, type FakeReply } from '../providers/fake-provider.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
@@ -24,17 +25,10 @@ import '../../.pikku/pikku-bootstrap.gen.js'
 const mailbox = 'test@example.org'
 const quiet = () => {}
 const logger = { info: quiet, warn: quiet, error: quiet, debug: quiet, trace: quiet }
-const soon = new Date(Date.now() + 2 * 24 * 3600_000).toISOString()
-const later = new Date(Date.now() + 2 * 24 * 3600_000 + 45 * 60_000).toISOString()
-const proposal: FakeReply = {
-  answer: JSON.stringify({
-    mailbox,
-    times: [{ start: soon, end: later }],
-    draft: 'PRIVATE first draft',
-  }),
-}
-const sent: FakeReply = { answer: '{"sent":true}' }
-const inSentMail = (found: boolean): FakeReply => ({ answer: JSON.stringify({ mailbox, found }) })
+const reply = (answer: object): FakeReply => ({ answer: JSON.stringify(answer) })
+const proposal = reply(replyAnswers.proposal(mailbox))
+const sent = reply(replyAnswers.sent)
+const inSentMail = (found: boolean) => reply(replyAnswers.inSentMail(mailbox, found))
 const limit: FakeReply = {
   error: { code: 'quota', message: 'Synthetic.', effects: 'none', resumeAt: Date.now() + 1000 },
 }

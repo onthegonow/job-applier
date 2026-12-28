@@ -9,6 +9,7 @@ import { checkScores, nextRound } from '../../src/interviews/scoring.js'
 import { parseTranscriptText } from '../../src/interviews/transcript-text.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
+import { point } from '../lib/fixtures/areas/interviews.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { answerAsWorker, app, mac, type Installed } from '../providers/setup-machine.test.js'
 
@@ -35,14 +36,6 @@ const answer = {
 }
 
 // The reading leaves question 1 and requirement 2. The second example is on nobody's résumé.
-const point = (itemId: string, score: number, text: string, quote: string) => ({
-  itemId,
-  score,
-  reason: 'Synthetic reason',
-  missing: 'Synthetic gap',
-  example: { text, quotes: [quote] },
-  prepare: 'Synthetic homework',
-})
 const scores = {
   scores: [
     point('1', 3, 'I rebuilt it and 40% more people stayed.', 'raised retention  by 40%'),
