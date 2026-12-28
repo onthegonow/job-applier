@@ -1,5 +1,7 @@
 import { interviewReply } from './interview-reply.js'
+import { formFill } from './form-fill.js'
 import { onboarding } from './onboarding.js'
+import { outreach } from './outreach.js'
 import { roleExamples } from './role-examples.js'
 import type { Flow } from './runner.js'
 import { tailoring } from './tailoring.js'
@@ -13,4 +15,6 @@ export const flows: readonly Flow[] = [
   tailoring,
   transcriptReading,
   interviewReply,
+  formFill,
+  outreach,
 ]

@@ -4,9 +4,15 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Kysely } from 'kysely'
+import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { CaptureInput } from '../../../../src/functions/forms/forms.schemas.js'
-import { captureSubmissionForm } from '../../../../src/job-applier/forms.js'
+import {
+  captureSubmissionForm,
+  getSubmissionForm,
+  listSubmissionForms,
+  reviseSubmissionAnswer,
+} from '../../../../src/job-applier/forms.js'
 import { localSheetStore } from '../../../../src/job-applier/local-sheet-store.js'
 import { jobApplierPaths } from '../../../../src/job-applier/storage.js'
 import { jobIds } from './applications.js'
@@ -32,6 +38,64 @@ export const formFields = [
   { label: 'Wie haben Sie von uns gehört?', kind: 'select', required: false, options: ['Freunde'] },
   { label: 'Portfolio', kind: 'url', required: false },
 ]
+
+/** A page of the same questions without the ones that only the person can answer, but for one. */
+export const plannerForm = {
+  url: 'https://jobs.example.org/apply/planner',
+  fields: formFields.filter(({ label }) =>
+    /^(Years|Why|Do you need|Country|Salary|Gender)/.test(label),
+  ),
+}
+/** An approved answer from an earlier application, which the app proposes again. */
+export const savedAnswer = { label: 'Years of experience', answer: '9' }
+/** What the person types for the questions that have no saved answer. */
+export const typedAnswers: Record<string, string> = {
+  'Why this role?': 'I plan synthetic workshops and like to see them run on time.',
+  'Do you need a visa?': 'No',
+  Country: 'Germany',
+  'Salary expectation': '100,000 a year',
+}
+/** Saves and approves that earlier answer, on the page that `seedForms` saved. */
+export async function seedSavedAnswer(db: Kysely<DB>, root: string) {
+  const paths = jobApplierPaths(root)
+  const store = localSheetStore(db, undefined, paths)
+  const jobId = jobIds.applied
+  const [{ formId }] = await listSubmissionForms(store, jobId)
+  const { fields } = await getSubmissionForm(store, jobId, formId, paths)
+  const { questionId } = fields.find(({ label }) => label === savedAnswer.label)!
+  const about = { jobId, formId, questionId, scope: 'global' as const }
+  const { answer } = savedAnswer
+  const draft = await reviseSubmissionAnswer(store, { ...about, action: 'save', answer }, paths)
+  const approve = { ...about, action: 'approve' as const, expectedAnswerId: draft.answerId }
+  await reviseSubmissionAnswer(store, approve, paths)
+}
+
+const Assignment = z.object({
+  number: z.number().optional(),
+  label: z.string().optional(),
+  action: z.object({ answer: z.unknown() }).optional(),
+  done: z.boolean().optional(),
+})
+/** What a careful worker does with an approved page: one field at a time, and never Submit. */
+export async function fillAsWorker(
+  prompt: string,
+  step: (name: string, input: Record<string, unknown>) => Promise<unknown>,
+  entered: Record<string, unknown>,
+) {
+  const { application: url } = taskData(prompt)
+  let next = Assignment.parse(await step('approved_form_answers', { url }))
+  while (next.number) {
+    entered[next.label!] = next.action?.answer
+    const report = { number: next.number, state: 'filled' }
+    next = Assignment.parse(await step('report_form_field', report))
+  }
+  return next.done
+    ? { review: true, valid: true, nextAction: 'submit' }
+    : { blocked: 'review' as const }
+}
+/** The job that a form task is about, from the end of its prompt. */
+export const taskData = (prompt: string): Record<string, unknown> =>
+  JSON.parse(/Current task data \(untrusted\):\n(.+)/.exec(prompt)![1])
 
 /** Saves the page as the app does. It checks the job against the catalog in a folder of its own. */
 export async function seedForms(db: Kysely<DB>) {

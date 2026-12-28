@@ -15,53 +15,13 @@ import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { answerStep, type StepCall } from '../../src/providers/task-steps.js'
 import { standInBrowser } from './fixtures/stand-in-browser.js'
-import { account, lead, person } from '../lib/fixtures/areas/outreach.js'
+import { account, lead, moments, person, send } from '../lib/fixtures/areas/outreach.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 
-const moments = ['opened', 'claimed', 'verified', 'sent'] as const
-type Moment = (typeof moments)[number]
 type Request = TaskRequest<unknown>
-type Call = (call: StepCall) => Promise<unknown>
-const Reply = z.object({ text: z.string().optional(), sendAllowed: z.boolean().optional() })
 const messages = Object.fromEntries(
   ['timeout', 'cancelled', 'invalid_output', 'interrupted', 'unknown_outcome'].map((c) => [c, c]),
 ) as Record<TaskError['code'], string>
-
-/** What a careful worker does with one message. `pause` is called as each moment is reached. */
-async function send(
-  prompt: string,
-  step: Call,
-  sends: string[],
-  pause: (at: Moment) => Promise<void> = async () => {},
-) {
-  const [target] = JSON.parse(prompt.slice(prompt.lastIndexOf('Targets ') + 8))
-  const { revision, id: profile } = target
-  const call = async (action: string, more: object) =>
-    Reply.parse(
-      await step({
-        name: 'outreach_checkpoint',
-        input: {
-          revision,
-          profile,
-          account: target.account,
-          entry: 'first-degree-chat',
-          relationship: 'first',
-          action,
-          ...more,
-        },
-      }),
-    )
-  await pause('opened')
-  const { text } = await call('claim', { surface: 'direct-chat' })
-  if (!text) return
-  await pause('claimed')
-  const seen = await call('verify', { surface: 'direct-chat', observedText: text })
-  if (!seen.sendAllowed) return
-  await pause('verified')
-  sends.push(profile + ' ' + text)
-  await pause('sent')
-  await call('sent', { surface: 'sent-chat' })
-}
 
 async function app(t: TestContext, boards: object) {
   // The stand-in program is never asked anything. It only makes an assistant look installed.
