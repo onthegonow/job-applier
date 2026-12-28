@@ -27,6 +27,8 @@ A flow does not prove that a page renders, that a real assistant understands a p
 
 | Flow                 | Covers                                                                           |
 | -------------------- | -------------------------------------------------------------------------------- |
+| `discovery-scoring`  | found postings, their scores and the list of jobs                                |
+| `mail-check`         | new mail and the applications it moves                                           |
 | `onboarding`         | a new person sets up the app: main thread, résumé and job search                 |
 | `role-examples`      | a study of people who hold a role, the votes and what the app suggests from them |
 | `tailoring`          | a job’s résumé, cover letter, PDFs and prepared application                      |
