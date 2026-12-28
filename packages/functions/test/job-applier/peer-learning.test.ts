@@ -26,10 +26,10 @@ import {
   saveRead,
   voteProfile,
 } from '../../src/job-applier/peer-study.js'
-import type { PeerRead } from '../../src/job-applier/peer-study.schemas.js'
 import { preferencesFor } from '../../src/learning/preferences.js'
 import { listRules, switchRule } from '../../src/learning/rules.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
+import { ownFound, peerRead, peersFound } from '../lib/fixtures/areas/peers.js'
 import { fields, logger, setup, titles } from '../learning/fixture.test.js'
 import { fakeProvider, type FakeReply } from '../providers/fake-provider.js'
 
@@ -43,34 +43,17 @@ const steps = {
   clearTextTask,
   settlePeerLearning,
 }
-const person = (n: number, extra: Partial<PeerRead> = {}): PeerRead => ({
-  url: `https://www.linkedin.com/in/p${n}/`,
-  name: `Quillon Testperson${n}`,
-  headline: 'Ward Lead at Zorblatt Clinic',
-  location: '',
-  company: 'Zorblatt Clinic',
-  companySize: '10,001+',
-  industry: 'Health care',
-  about: 'I turn a noisy ward into a calm one, every single shift.',
-  experience: [],
-  skills: ['Triage'],
-  education: [],
-  unreadable: [],
-  ...extra,
-})
+const about = 'I turn a noisy ward into a calm one, every single shift.'
+const people = peersFound.slice(0, 4).map((found) => ({ ...peerRead(found), about }))
+const own = { ...peerRead(ownFound), headline: 'Nurse since 2015', about: '' }
 
 async function learning(t: TestContext, script: FakeReply[]) {
   const kit = await setup(t)
   const { db } = kit
   const studyId = await openStudy(db, { role: 'Ward Lead', industries: [], origin: 'page' })
-  const people = [1, 2, 3, 4].map((n) => person(n))
   await saveFound(db, studyId, people)
   await saveRead(db, studyId, people)
-  await saveOwnProfile(
-    db,
-    studyId,
-    person(9, { company: '', headline: 'Nurse since 2015', about: '' }),
-  )
+  await saveOwnProfile(db, studyId, own)
   for (const { url } of people.slice(0, 3)) await voteProfile(db, { studyId, url, vote: 1 })
   await voteProfile(db, { studyId, url: people[3].url, vote: -1, note: 'Too vague' })
   // Skips the pauses between attempts.
@@ -163,18 +146,19 @@ void test('picks give suggestions and a rule that is off until the person switch
   assert.equal(await switchRule(db, { ruleId: rule.ruleId, on: true }), null)
   const after = await block('after')
   assert.match(after, /Lead bullets with the scale/)
-  assert.doesNotMatch(after, /noisy ward|Zorblatt|Quillon/)
+  assert.doesNotMatch(after, /noisy ward|Zorblatt|Alba/)
 
   const [{ prompt, taskId }] = provider.calls
   assert.match(prompt, /noisy ward/)
   assert.ok(prompt.includes(fields.t5), 'the main résumé is there to compare')
-  assert.doesNotMatch(prompt, /Quillon|linkedin\.com/)
+  assert.match(prompt, /"featured":true/)
+  assert.doesNotMatch(prompt, /Alba|linkedin\.com/)
   assert.equal((await provider.check(taskId)).state, 'failed', 'its text is cleared')
   const history = JSON.stringify([
     await workflows.getRun('one'),
     await workflows.getRunHistory('one'),
   ])
-  assert.doesNotMatch(history, /noisy ward|Zorblatt|Quillon|Lead bullets/)
+  assert.doesNotMatch(history, /noisy ward|Zorblatt|Alba|Lead bullets/)
 })
 
 void test('a replay writes nothing twice, and a new run replaces only what is undecided', async (t) => {
@@ -221,7 +205,7 @@ void test('a failure is kept as a code, and a deleted study ends quietly', async
     return [learnState, problem]
   }
   assert.deepEqual(await ended(), ['failed', 'signed_out'])
-  await voteProfile(db, { studyId, url: person(1).url, vote: 0 })
+  await voteProfile(db, { studyId, url: people[0].url, vote: 0 })
   assert.deepEqual(await run('two'), { outcome: 'failed' })
   assert.deepEqual(await ended(), ['failed', 'too_few_picks'])
   await deleteStudy(db, studyId)
