@@ -1364,7 +1364,7 @@
   "peers__rulesOpen": "Open résumé rules",
   "peers__delete": "Delete study",
   "peers__deleteTitle": "Delete this study?",
-  "peers__deleteNote": "This deletes its examples, your votes and notes, and the suggestions you have not decided on. Résumé rules you switched on stay. This cannot be undone.",
+  "peers__deleteNote": "This deletes its examples, your votes and notes, and its suggestions. Résumé rules you switched on stay. This cannot be undone.",
   "peers__deleteFailed": "The study could not be deleted. Try again.",
   "peers__onboardTitle": "See how people in this role present themselves",
   "peers__onboardNote": "Optional. Your assistant reads LinkedIn profiles of people who are already {role} at large companies, and you pick the good examples.",
