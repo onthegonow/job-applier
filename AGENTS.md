@@ -42,7 +42,7 @@ Test only the files that cover your change. Never test untouched code or the ré
 Run these and fix failures and missing translations:
 
 - `bun run verify`: generates, builds, type-checks, lints, checks formatting and runs only the tests your change affects. `--list` shows its choices. Never run it inside the `heavy` lock.
-- `bun run scenarios`: runs whole flows of the app as Pikku scenarios, on made-up data in a temporary folder, with a stand-in assistant. `bun run scenarios:filled --flows <name>Scenario` runs one.
+- `bun run scenarios`: runs whole flows of the app as Pikku scenarios, on made-up data in a temporary folder, with a stand-in assistant. `bun run scenarios --flows <name>Scenario` runs one. It starts the server with a flag that Pikku calls internal (pikkujs/pikku#3000). If that breaks, `bun run scenarios:spawn` is the public way.
 - `pikku i18n list`
 - `pikku validate`
 
