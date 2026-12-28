@@ -3,6 +3,7 @@ import { pikkuSessionlessFunc } from '#pikku/function'
 import { BadRequestError } from '#pikku/error'
 import { readJobSearch } from '../../job-applier/onboarding.js'
 import { listScoutJobs, reviewArchivedBatch } from '../../job-applier/scout.js'
+import { archiveOutOfScope } from '../../job-applier/tracker.js'
 import { planTrackerSync } from '../../job-applier/sheets-plan.js'
 import { reviewMapSchema, trackerPlanSchema } from '../../job-applier/scout.schemas.js'
 
@@ -51,7 +52,7 @@ export const listScoutPostings = pikkuSessionlessFunc({
 export const reviewScoutBatch = pikkuSessionlessFunc({
   auth: false,
   description:
-    'Saves reviewed qualifications, connection counts and ranking inputs for archived postings.',
+    'Saves reviewed qualifications, connection counts and ranking inputs for archived postings. A new job whose review has `track: false` goes to the tracker’s archive, where the person can restore it.',
   input: reviewScoutBatchInput,
   errors: [BadRequestError],
   output: reviewScoutBatchOutput,
@@ -62,6 +63,10 @@ export const reviewScoutBatch = pikkuSessionlessFunc({
         reviews,
         undefined,
         await readJobSearch(kysely),
+      )
+      await archiveOutOfScope(
+        kysely,
+        reviewed.reviewedIds.filter((id) => reviews[id].track === false),
       )
       await rpc
         .startWorkflow('reconcileApplications', {})

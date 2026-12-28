@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Kysely } from 'kysely'
+import type { Kysely, Selectable } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { readJobSearch } from './onboarding.js'
@@ -56,6 +56,7 @@ async function openJobs(db: Db) {
         facts,
         archivePath,
         entered: details.entered ?? '',
+        factsHash: digest(JSON.stringify([facts, archivePath])),
         // The weights are not in it: a change of weights is only arithmetic.
         inputHash: digest(JSON.stringify([facts, archivePath, resume, wanted, preferences])),
       }
@@ -74,13 +75,22 @@ export async function batchesToScore(db: Db): Promise<string[]> {
   return db.transaction().execute(async (tx) => {
     const rows = await tx
       .selectFrom('jobApplierJobScores')
-      .select(['jobId', 'batch', 'inputHash', 'scoredHash'])
+      .select(['jobId', 'batch', 'inputHash', 'scoredHash', 'factsHash'])
       .execute()
     const saved = new Map(rows.map((row) => [row.jobId, row]))
     const waiting = new Set<string>()
-    for (const { jobId, inputHash } of jobs) {
+    for (const { jobId, inputHash, factsHash } of jobs) {
       const row = saved.get(jobId)
-      if (row?.inputHash === inputHash && row.scoredHash !== inputHash) waiting.add(row.batch)
+      if (row?.inputHash !== inputHash) continue
+      const scored = row.scoredHash === inputHash
+      if (!scored) waiting.add(row.batch)
+      // A row from before the facts had a hash of their own.
+      if (!row.factsHash)
+        await tx
+          .updateTable('jobApplierJobScores')
+          .set({ factsHash, ...(scored && { scoredFactsHash: factsHash }) })
+          .where('jobId', '=', jobId)
+          .execute()
     }
     const fresh = jobs
       .filter(({ jobId, inputHash }) => saved.get(jobId)?.inputHash !== inputHash)
@@ -93,13 +103,14 @@ export async function batchesToScore(db: Db): Promise<string[]> {
         .values(
           fresh
             .slice(at, at + batchSize)
-            .map(({ jobId, inputHash }) => ({ jobId, inputHash, batch })),
+            .map(({ jobId, inputHash, factsHash }) => ({ jobId, inputHash, factsHash, batch })),
         )
         .onConflict((c) =>
           // The scores before it stay until the new ones are there.
           c.column('jobId').doUpdateSet((eb) => ({
             batch: eb.ref('excluded.batch'),
             inputHash: eb.ref('excluded.inputHash'),
+            factsHash: eb.ref('excluded.factsHash'),
           })),
         )
         .execute()
@@ -160,6 +171,33 @@ export async function jobScoresPrompt(db: Db, batch: string, resume: string | nu
   ].join('\n')
 }
 
+/** Takes a job out of the queue for scores. The score it has stays. */
+export async function unqueueScores(tx: Db, jobId: string) {
+  const row = () => tx.updateTable('jobApplierJobScores').where('jobId', '=', jobId)
+  await tx
+    .deleteFrom('jobApplierJobScores')
+    .where('jobId', '=', jobId)
+    .where('scoredHash', 'is', null)
+    .execute()
+  await row()
+    .set((eb) => ({ inputHash: eb.ref('scoredHash').$notNull() }))
+    .execute()
+}
+
+type Scored = Pick<
+  Selectable<DB['jobApplierJobScores']>,
+  'total' | 'previousTotal' | 'factsHash' | 'scoredFactsHash'
+>
+/**
+ * The total to show as the one before, once this total replaces the row's. Only a real score that
+ * other facts about the job changed has one. The same total again leaves it as it was.
+ */
+function totalBefore(row: Scored, total: number | null) {
+  if (total === row.total) return row.previousTotal
+  const newFacts = !!row.scoredFactsHash && row.scoredFactsHash !== row.factsHash
+  return newFacts && total !== null ? row.total : null
+}
+
 /** Keeps the scores of the jobs that are still in this batch. It can be repeated. */
 export async function saveJobScores(
   db: Db,
@@ -169,15 +207,26 @@ export async function saveJobScores(
   const asked = (await jobsOf(db, batch)).jobs
   return db.transaction().execute(async (tx) => {
     const { weights } = await readSearchPrioritiesState(tx)
+    const rows = await tx
+      .selectFrom('jobApplierJobScores')
+      .select(['jobId', 'total', 'previousTotal', 'factsHash', 'scoredFactsHash'])
+      .where('batch', '=', batch)
+      .execute()
+    const before = new Map(rows.map((row) => [row.jobId, row]))
     let saved = 0
     for (const { jobId, ...answer } of answers) {
+      const row = before.get(jobId)
+      if (!row) continue
       const scores = FactorScores.parse(answer)
+      const total = weights && triage(scores, weights).total
       const { numUpdatedRows } = await tx
         .updateTable('jobApplierJobScores')
         .set((eb) => ({
           scoredHash: eb.ref('inputHash'),
           factorsJson: JSON.stringify(scores),
-          total: weights && triage(scores, weights).total,
+          scoredFactsHash: eb.ref('factsHash'),
+          total,
+          previousTotal: totalBefore(row, total),
           scoredMs: Date.now(),
         }))
         .where('jobId', '=', jobId)
@@ -196,15 +245,19 @@ export async function readTriage(db: Db): Promise<Map<string, z.infer<typeof Tri
     readSearchPrioritiesState(db),
     db
       .selectFrom('jobApplierJobScores')
-      .select(['jobId', 'factorsJson', 'total'])
+      .select(['jobId', 'factorsJson', 'total', 'previousTotal'])
       .where('factorsJson', 'is not', null)
       .execute(),
   ])
   if (!weights) return new Map()
   return new Map(
-    rows.map(({ jobId, factorsJson, total }) => [
+    rows.map(({ jobId, factorsJson, total, previousTotal }) => [
       jobId,
-      { ...triage(FactorScores.parse(JSON.parse(factorsJson!)), weights), total },
+      {
+        ...triage(FactorScores.parse(JSON.parse(factorsJson!)), weights),
+        total,
+        previousTotal: previousTotal ?? undefined,
+      },
     ]),
   )
 }

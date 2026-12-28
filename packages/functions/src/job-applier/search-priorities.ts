@@ -142,14 +142,17 @@ export async function saveSearchPriorities(
       .execute()
     const scored = await tx
       .selectFrom('jobApplierJobScores')
-      .select(['jobId', 'factorsJson'])
+      .select(['jobId', 'factorsJson', 'total'])
       .where('factorsJson', 'is not', null)
       .execute()
-    for (const { jobId, factorsJson } of scored)
+    for (const { jobId, factorsJson, total: before } of scored) {
+      const { total } = triage(FactorScores.parse(JSON.parse(factorsJson!)), weights)
+      if (total === before) continue
       await tx
         .updateTable('jobApplierJobScores')
-        .set({ total: triage(FactorScores.parse(JSON.parse(factorsJson!)), weights).total })
+        .set({ total, previousTotal: null })
         .where('jobId', '=', jobId)
         .execute()
+    }
   })
 }

@@ -13,11 +13,18 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tab
 import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
 import { Emails } from './Emails'
+import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@project/blocks/ui/tooltip'
 import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
 import { AssistantNotice } from '@/components/AssistantNotice'
@@ -191,6 +198,21 @@ function band(score: number | null) {
   if (score >= 50) return 'bg-score-fair text-score-ink'
   return 'bg-score-low text-score-ink'
 }
+/** New facts about the job changed its score. It stays until the score changes again. */
+function Updated({ previous }: { previous: number }) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <Badge asChild variant="outline">
+          <TooltipTrigger>{m.flow__scoreUpdated()}</TooltipTrigger>
+        </Badge>
+        <TooltipContent side="bottom" className="max-w-64">
+          {m.flow__scoreUpdatedWhy({ previous })}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
 export function Tracker() {
   const { data, isError, refetch, isFetching } = useTracker()
   const { tab = 'jobs' } = useSearch({ from: '/app/' })
@@ -254,18 +276,21 @@ export function Tracker() {
         sortingFn: 'basic',
         cell: ({
           row: {
-            original: { score, preliminary },
+            original: { score, preliminary, triage },
           },
         }) => (
-          <strong
-            className={cn(
-              'inline-flex min-w-14 justify-center rounded-md px-2 py-1 font-semibold tabular-nums',
-              band(score),
-            )}
-          >
-            {preliminary && '~'}
-            {score ?? '—'}
-          </strong>
+          <div className="flex flex-wrap items-center gap-1">
+            <strong
+              className={cn(
+                'inline-flex min-w-14 justify-center rounded-md px-2 py-1 font-semibold tabular-nums',
+                band(score),
+              )}
+            >
+              {preliminary && '~'}
+              {score ?? '—'}
+            </strong>
+            {triage?.previousTotal !== undefined && <Updated previous={triage.previousTotal} />}
+          </div>
         ),
       },
       {

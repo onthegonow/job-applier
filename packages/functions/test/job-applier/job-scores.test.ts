@@ -63,6 +63,7 @@ void test('new jobs are scored once, and new weights only change the totals', as
     answer(first, { jobId: '102', ...scores(0, null) }, { jobId: '999', ...scores(1, 1) }),
     answer(first),
     answer({ jobId: '102', ...scores(20, null) }),
+    answer({ jobId: '101', ...scores(100, 60) }),
   ])
   setProviderForTests(provider)
 
@@ -152,4 +153,20 @@ void test('new jobs are scored once, and new weights only change the totals', as
   await scored(2)
   assert.equal(provider.calls.length, 3)
   assert.doesNotMatch(provider.calls[2].prompt, /"jobId":"101"/)
+
+  // Neither a first score nor another wish is news about the job. A new fact is.
+  const previous = async () => (await jobs())['101'].triage?.previousTotal
+  assert.deepEqual([(await jobs())['101'].score, await previous()], [25, undefined])
+  await db
+    .updateTable('jobApplierJobs')
+    .set({ location: 'Remote, Ohio' })
+    .where('jobId', '=', '101')
+    .execute()
+  await run('startJobScoring', {})
+  await scored(2)
+  assert.deepEqual([(await jobs())['101'].score, await previous()], [55, 25])
+  assert.deepEqual(await run('startJobScoring', {}), { started: 0 })
+  assert.equal(await previous(), 25, 'it stays until the score changes again')
+  await save({ weights: { ...only, industry: 0 } })
+  assert.deepEqual([(await jobs())['101'].score, await previous()], [60, undefined])
 })

@@ -36,6 +36,7 @@ import {
 import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
 import { TrackerChange } from '../../src/job-applier/tracker.schemas.js'
 import {
+  archiveOutOfScope,
   archiveTrackerJobs,
   readTracker,
   importJobs,
@@ -1039,6 +1040,39 @@ void test('archived opportunities stay discoverable by ID and restore with their
   assert.equal(restored.selected, true)
   assert.deepEqual(restored.completed, ['form'])
   assert.equal(restored.notes, 'Follow up')
+})
+
+void test('a review that finds a job out of scope archives it once, and only while it is undecided', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const file = join(paths.opportunities, 'jobs.json')
+  const catalog = loadCatalog(paths)
+  const out = { ...catalog['42'], review: { ...catalog['42'].review, track: false } }
+  writeJson(file, { '42': out, '43': out, '44': out, '45': out })
+  await updateTracker(db, store, { jobId: '43', version: 0, patch: { selected: true } }, paths)
+  await db
+    .insertInto('jobApplierJobScores')
+    .values({ jobId: '42', batch: 'b', inputHash: 'waits' })
+    .execute()
+  const review = () => archiveOutOfScope(db, ['42', '43'])
+  const hidden = async () =>
+    (await readTracker(db, store, paths)).jobs.filter((j) => j.hiddenFromTracker).map((j) => j.id)
+
+  assert.equal((await review()).changed, 1)
+  assert.deepEqual(await hidden(), ['42'], 'the starred job stays')
+  assert.deepEqual(await db.selectFrom('jobApplierJobScores').selectAll().execute(), [])
+  // The review can come before the job is listed.
+  await importJobs(db, paths)
+  assert.deepEqual((await hidden()).sort(), ['42', '44', '45'])
+  const jobs = (await readTracker(db, store, paths)).jobs
+  assert.ok(jobs.every((j) => j.status === 'New'))
+
+  const { version } = jobs.find((j) => j.id === '42')!
+  await archiveTrackerJobs(db, { jobs: [{ jobId: '42', version }], hidden: false })
+  assert.equal((await review()).changed, 0)
+  writeJson(file, { '42': { ...out, title: 'VP of Product' }, '43': out, '44': out, '45': out })
+  await importJobs(db, paths)
+  assert.deepEqual((await hidden()).sort(), ['44', '45'], 'the restored job stays')
 })
 
 void test('bulk archive rolls back if another tab changes any selected job', async (t) => {

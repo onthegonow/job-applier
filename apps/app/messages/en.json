@@ -563,6 +563,8 @@
   "flow__unspecified": "Unspecified",
   "flow__status": "Status",
   "flow__score": "Score",
+  "flow__scoreUpdated": "Updated",
+  "flow__scoreUpdatedWhy": "This score was recalculated after new details about the job were added. It was {previous} before.",
   "flow__location": "Location",
   "flow__progress": "Workflow",
   "flow__stage": "Stage",

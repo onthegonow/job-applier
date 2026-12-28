@@ -65,6 +65,21 @@ export const statusFromMail = (
   return move.from.includes(status) && move.to !== status ? move.to : null
 }
 
+/**
+ * Whether a review that finds the job out of scope may still archive it. A job that was ever
+ * archived has `hiddenFromTracker` set, so one that the person restored is left alone.
+ */
+export const undecided = (state: {
+  status: string
+  applied: string
+  selected: boolean
+  hiddenFromTracker?: boolean
+}) =>
+  state.status === 'New' &&
+  !state.applied &&
+  !state.selected &&
+  state.hiddenFromTracker === undefined
+
 /** Statuses an application is at or past once an employer has answered or it has ended. */
 const answered = (status: string) =>
   interviewing.includes(status) || status === 'Rejected' || status === 'Closed'

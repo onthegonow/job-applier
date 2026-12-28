@@ -82,6 +82,8 @@ export const Triage = z.object({
   factors: FactorScores,
   /** The factors that the total leaves out because nothing is known about them. */
   unknown: z.array(Factor),
+  /** The total before new facts about the job changed it. Left out when nothing did. */
+  previousTotal: z.number().optional(),
 })
 
 export const JobScoresAnswer = z.object({

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { recordOutcomes } from '../learning/outcomes.js'
 import { digest, jobApplierPaths, loadCatalog, readJson } from './storage.js'
 import { JobState, type TrackerRow } from './tracker.schemas.js'
-import { markSubmitted, startBaseline } from './application-status.js'
+import { markSubmitted, startBaseline, undecided } from './application-status.js'
 import { applyMail } from '../mail/mail-store.js'
 import {
   CompanySources,
@@ -32,7 +32,11 @@ export function companySources(name: string, paths = jobApplierPaths()) {
 export type ImportedJob = Omit<
   Row,
   'application' | 'pages' | 'cover' | 'done' | 'total' | 'version'
-> & { captureHash: string }
+> & {
+  captureHash: string
+  /** Its review said so before it was listed. */
+  outOfScope?: boolean
+}
 async function linkJob(tx: Db, row: ImportedJob, paths = jobApplierPaths()) {
   const { companyId, company: name } = row
   const site = companySources(name, paths)
@@ -153,6 +157,7 @@ export async function indexRecords(db: Db, rows: ImportedJob[], paths = jobAppli
           state.applied = receipt.slice(0, 10)
           markSubmitted(state)
         }
+        if (!old && row.outOfScope && undecided(state)) state.hiddenFromTracker = true
         const dataJson = JSON.stringify(state)
         await tx
           .insertInto('jobApplierApplications')

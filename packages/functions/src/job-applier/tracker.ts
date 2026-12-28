@@ -4,7 +4,7 @@ import { previewMode } from '../lib/preview.js'
 import { ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
 import { readJobSearch } from './onboarding.js'
-import { readTriage } from './job-scores.js'
+import { readTriage, unqueueScores } from './job-scores.js'
 import { addedByPerson, jobIdFor, readScoringProfile } from './scout.js'
 import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
@@ -42,7 +42,7 @@ import {
   type TrackerRow,
   type BrowserWorkInput,
 } from './tracker.schemas.js'
-import { markSubmitted } from './application-status.js'
+import { markSubmitted, undecided } from './application-status.js'
 import { applyMail } from '../mail/mail-store.js'
 import { recordOutcomes } from '../learning/outcomes.js'
 
@@ -103,7 +103,7 @@ function localCells(id: string, job: ArchiveJob) {
     job.title,
     job.company,
     job.score,
-    r?.track === false ? 'Untracked' : 'New',
+    'New',
     r?.direct,
     r?.fit,
     r?.tags?.join(', '),
@@ -181,6 +181,7 @@ export async function importJobs(db: DBConnection, paths = jobApplierPaths()) {
       url,
       source,
       captureHash: digest(JSON.stringify(job ?? original)),
+      outOfScope: job?.review?.track === false,
       title: cells[0],
       company: cells[1],
       companyId: companyIdFor(cells[1]),
@@ -388,33 +389,50 @@ export function verifiedAnswers(fields: Questions, formId: string, ids: string[]
 // One transaction prevents partial bulk actions when another tab edits a selected job.
 export async function archiveTrackerJobs(
   db: DBConnection,
-  { jobs, hidden }: z.infer<typeof TrackerArchiveInput>,
+  input: z.infer<typeof TrackerArchiveInput>,
 ) {
+  return db.transaction().execute((tx) => setHidden(tx, input))
+}
+async function setHidden(tx: DBConnection, { jobs, hidden }: z.infer<typeof TrackerArchiveInput>) {
+  let changed = 0
+  for (const { jobId, version } of jobs) {
+    const row = await tx
+      .selectFrom('jobApplierApplications')
+      .select(['dataJson', 'version'])
+      .where('jobId', '=', jobId)
+      .executeTakeFirstOrThrow(() => new ConflictError('Job not found. Refresh the tracker.'))
+    const state = JobState.parse(JSON.parse(row.dataJson))
+    if (!!state.hiddenFromTracker === hidden) continue
+    if (version !== row.version) throw new ConflictError('The tracker changed. Refresh and retry.')
+    await tx
+      .updateTable('jobApplierApplications')
+      .set({
+        version: version + 1,
+        dataJson: JSON.stringify({ ...state, hiddenFromTracker: hidden }),
+      })
+      .where('jobId', '=', jobId)
+      .where('version', '=', version)
+      .returning('jobId')
+      .executeTakeFirstOrThrow(() => new ConflictError('A newer tracker change was saved.'))
+    changed++
+  }
+  return { changed }
+}
+/**
+ * Archives the jobs that a review just found out of scope, unless the person has acted on them.
+ * Call it when the review arrives. A job that is not listed yet is archived when it is.
+ */
+export async function archiveOutOfScope(db: DBConnection, jobIds: string[]) {
+  if (!jobIds.length) return { changed: 0 }
   return db.transaction().execute(async (tx) => {
-    let changed = 0
-    for (const { jobId, version } of jobs) {
-      const row = await tx
-        .selectFrom('jobApplierApplications')
-        .select(['dataJson', 'version'])
-        .where('jobId', '=', jobId)
-        .executeTakeFirstOrThrow(() => new ConflictError('Job not found. Refresh the tracker.'))
-      const state = JobState.parse(JSON.parse(row.dataJson))
-      if (!!state.hiddenFromTracker === hidden) continue
-      if (version !== row.version)
-        throw new ConflictError('The tracker changed. Refresh and retry.')
-      await tx
-        .updateTable('jobApplierApplications')
-        .set({
-          version: version + 1,
-          dataJson: JSON.stringify({ ...state, hiddenFromTracker: hidden }),
-        })
-        .where('jobId', '=', jobId)
-        .where('version', '=', version)
-        .returning('jobId')
-        .executeTakeFirstOrThrow(() => new ConflictError('A newer tracker change was saved.'))
-      changed++
-    }
-    return { changed }
+    const rows = await tx
+      .selectFrom('jobApplierApplications')
+      .select(['jobId', 'version', 'dataJson'])
+      .where('jobId', 'in', jobIds)
+      .execute()
+    const jobs = rows.filter(({ dataJson }) => undecided(JobState.parse(JSON.parse(dataJson))))
+    for (const { jobId } of jobs) await unqueueScores(tx, jobId)
+    return setHidden(tx, { jobs, hidden: true })
   })
 }
 
