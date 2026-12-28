@@ -12,7 +12,7 @@ import { postingMissing } from '@/lib/preview'
 import { ProviderSetup } from './ProviderSetup'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
-import { ChartPie, MessagesSquare, Table2, Workflow } from 'lucide-react'
+import { ChartPie, MessagesSquare, Table2, Users, Workflow } from 'lucide-react'
 import { m } from '@/i18n/messages'
 import { Steps } from './layout/nav'
 import { isSubmitted, DocumentBusy, useJob, useTracker, jobName } from '@/lib/tracker'
@@ -28,7 +28,9 @@ export function AppShell() {
   const home = path === '/app' || path === '/app/'
   const stats = useRouterState({ select: (s) => s.location.search.tab === 'stats' })
   const interviews = path === '/app/interviews'
-  const workflow = !home && !interviews && path !== '/app/workflows' && path !== '/app/rules'
+  const peers = path === '/app/peers'
+  const workflow =
+    !home && !interviews && !peers && path !== '/app/workflows' && path !== '/app/rules'
   const current = job?.downloaded ? job : undefined
   // These pages are all about the posting, so without it none of them can show anything.
   // One that was read stays open, with any edits in it.
@@ -75,6 +77,12 @@ export function AppShell() {
                   <Link to="/app/interviews" aria-current={interviews ? 'page' : undefined}>
                     <MessagesSquare aria-hidden className="size-4" />
                     {m.nav__interviews()}
+                  </Link>
+                </Button>
+                <Button asChild variant={peers ? 'default' : 'secondary'}>
+                  <Link to="/app/peers" aria-current={peers ? 'page' : undefined}>
+                    <Users aria-hidden className="size-4" />
+                    {m.nav__peers()}
                   </Link>
                 </Button>
               </div>

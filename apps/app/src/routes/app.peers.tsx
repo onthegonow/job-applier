@@ -1,9 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
-// A placeholder until the Role examples page is built.
+import { RoleExamples } from '@/pages/RoleExamples'
+
 export const Route = createFileRoute('/app/peers')({
-  component: () => <main />,
+  // `study` opens one study, and `role` fills in the role of a new one.
   validateSearch: (s: Record<string, unknown>): { study?: string; role?: string } => ({
-    ...(typeof s.study === 'string' && { study: s.study }),
-    ...(typeof s.role === 'string' && { role: s.role }),
+    ...(typeof s.study === 'string' && s.study && { study: s.study }),
+    ...(typeof s.role === 'string' && s.role.trim() && { role: s.role.trim() }),
   }),
+  component: RoleExamples,
 })

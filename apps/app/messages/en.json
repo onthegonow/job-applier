@@ -1291,5 +1291,20 @@
   "interview__prepPartly": "Partly addressed",
   "interview__prepAddressed": "Addressed",
   "interview__prepFrom": "From: {round}",
-  "interview__replyFailed": "That did not work. Try again."
+  "interview__replyFailed": "That did not work. Try again.",
+  "nav__peers": "Role examples",
+  "peers__stripTitle": "What you’re looking for",
+  "peers__stripRoles": "Roles",
+  "peers__stripPlaces": "Places",
+  "peers__stripWorkplaces": "Workplace",
+  "peers__stripAnyPlace": "Anywhere",
+  "peers__stripAnyWorkplace": "Any workplace",
+  "peers__stripEmpty": "No job search is saved yet.",
+  "peers__stripSteps": "Add your role types under Job search in the setup steps above.",
+  "peers__stripSetup": "Set up your job search",
+  "peers__stripFailed": "Your job search could not be read.",
+  "peers__see": "See role examples",
+  "peers__seeFor": "See role examples: {role}",
+  "peers__title": "Role examples",
+  "peers__intro": "Read how people who already have the job present themselves, vote for the ones you like, and turn them into suggestions for your own LinkedIn profile and résumé. Nobody is contacted, nothing changes on LinkedIn, and their profiles stay on this Mac."
 }

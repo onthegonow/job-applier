@@ -157,7 +157,7 @@ function PreferencesForm({ resume }: { resume: NonNullable<Onboarding['resume']>
   )
 }
 
-const workplaces = {
+export const workplaces = {
   onsite: () => m.setup__onsite(),
   hybrid: () => m.setup__hybrid(),
   remote: () => m.setup__remote(),

@@ -22,6 +22,7 @@ import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
 import { AssistantNotice } from '@/components/AssistantNotice'
 import { FirstRun } from '@/components/Onboarding'
+import { SearchStrip } from '@/components/SearchStrip'
 import { GetStarted } from '@/components/SetupNotice'
 import { CopyButton } from '@/components/editor/BrowserRequest'
 import {
@@ -446,6 +447,7 @@ export function Tracker() {
               <GetStarted />
             </div>
           )}
+          <SearchStrip />
           <div className="rounded-xl border bg-background p-3 shadow-sm">
             <div className="mb-3 flex flex-wrap items-center gap-3">
               <Label htmlFor="group-by">{m.flow__groupBy()}</Label>
