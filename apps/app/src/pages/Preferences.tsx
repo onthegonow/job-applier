@@ -54,7 +54,12 @@ const sections = {
 }
 const groupName = (role: string) => (role === otherRole ? m.stats__other() : asI18n(role))
 const states = { suggested: m.rules__suggested, on: m.rules__on, off: m.rules__off }
-const origins = { learned: m.rules__learned, starter: m.rules__starter, typed: m.rules__typed }
+const origins = {
+  learned: m.rules__learned,
+  starter: m.rules__starter,
+  typed: m.rules__typed,
+  peers: m.rules__peers,
+}
 const problems: Record<NonNullable<Problem>, typeof m.rules__problemLength> = {
   length: m.rules__problemLength,
   number: m.rules__problemNumber,
