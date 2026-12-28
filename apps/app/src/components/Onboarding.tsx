@@ -1,6 +1,6 @@
 import { Check, CircleDashed } from 'lucide-react'
 import { useId, useRef, useState, type ReactNode } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import type { I18nString } from '@pikku/react'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
@@ -19,7 +19,10 @@ import {
   useSuggestSearch,
   type Onboarding,
 } from '@/lib/onboarding'
+import { usePaneChoice } from '@/lib/pane'
+import { studyOf, usePeerStudies, useStartStudy, type Started } from '@/lib/peers'
 import { problem } from '@/lib/preview'
+import { useAutomationRefusal } from '@/lib/provider'
 import { BrowserSetup } from './BrowserSetup'
 
 type Waiting = 'unread' | 'reading' | 'review' | 'failed' | 'no_text'
@@ -351,10 +354,13 @@ function SearchForm({ search, resume, suggested }: Onboarding) {
 
 function Step({
   done,
+  open = m.setup__open(),
   title,
   children,
 }: {
   done: boolean
+  /** What to call it while it is not done. */
+  open?: I18nString
   title: I18nString
   children: ReactNode
 }) {
@@ -365,11 +371,77 @@ function Step({
       <div className="min-w-0 flex-1 space-y-2">
         <div className="flex flex-wrap gap-x-2">
           <h3 className="font-medium">{title}</h3>
-          <span className="text-muted-foreground">{done ? m.setup__done() : m.setup__open()}</span>
+          <span className="text-muted-foreground">{done ? m.setup__done() : open}</span>
         </div>
         {children}
       </div>
     </li>
+  )
+}
+
+/** Offers a study of the first role. It is optional, so it never holds up the setup. */
+function PeersStep({ role }: { role: string }) {
+  const navigate = useNavigate()
+  const refusal = useAutomationRefusal()
+  const { data } = usePeerStudies()
+  const start = useStartStudy()
+  const [offer, remember] = usePaneChoice('peers-offer', 'open', ['open', 'skipped'])
+  const button = useRef<HTMLButtonElement>(null)
+  const skipped = offer === 'skipped'
+  const study = studyOf(data?.studies, role)
+  return (
+    <Step
+      done={!!study}
+      open={skipped ? m.peers__onboardSkipped() : m.peers__onboardOptional()}
+      title={m.peers__onboardTitle()}
+    >
+      {!skipped && !study && <p>{m.peers__onboardNote({ role })}</p>}
+      <div className="flex flex-wrap gap-2">
+        {study ? (
+          <Button asChild size="sm" variant="outline">
+            <Link to="/app/peers" search={{ study: study.id }}>
+              {m.peers__onboardOpen()}
+            </Link>
+          </Button>
+        ) : (
+          <>
+            <Button
+              ref={button}
+              size="sm"
+              variant="outline"
+              aria-disabled={refusal || start.isPending}
+              onClick={() =>
+                !refusal &&
+                !start.isPending &&
+                start.mutate(
+                  { role, origin: 'onboarding' },
+                  {
+                    onSuccess: (result: Started) =>
+                      void navigate({ to: '/app/peers', search: { study: result.study.id } }),
+                  },
+                )
+              }
+            >
+              {m.peers__onboardStart()}
+            </Button>
+            {!skipped && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  remember('skipped')
+                  // This button goes away, so focus moves to the one beside it.
+                  button.current?.focus()
+                }}
+              >
+                {m.peers__onboardSkip()}
+              </Button>
+            )}
+          </>
+        )}
+      </div>
+      {start.isError && <p role="alert">{problem(start.error, m.peers__startFailed())}</p>}
+    </Step>
   )
 }
 
@@ -417,6 +489,7 @@ export function FirstRun() {
         <Step done={!!search} title={m.setup__search()}>
           <SearchForm {...data} />
         </Step>
+        {search?.roles[0] && <PeersStep role={search.roles[0]} />}
         <Step done={signedIn} title={m.browser__title()}>
           <BrowserSetup />
         </Step>

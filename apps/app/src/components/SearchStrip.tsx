@@ -5,6 +5,7 @@ import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { asI18n, m } from '@/i18n/messages'
 import { useOnboarding } from '@/lib/onboarding'
+import { studyLabel, studyOf, usePeerStudies } from '@/lib/peers'
 import { workplaces } from './Onboarding'
 
 function Group({ label, children }: { label: I18nString; children: ReactNode }) {
@@ -21,6 +22,7 @@ function Group({ label, children }: { label: I18nString; children: ReactNode }) 
 /** What the saved job search looks for, with the way to each role's examples. */
 export function SearchStrip() {
   const { data, isError, refetch } = useOnboarding()
+  const studies = usePeerStudies().data?.studies
   if (!data && !isError) return null
   const search = data?.search
   return (
@@ -54,21 +56,27 @@ export function SearchStrip() {
       ) : (
         <>
           <Group label={m.peers__stripRoles()}>
-            {search.roles.map((role) => (
-              <span key={role} className="inline-flex max-w-full flex-wrap items-center gap-1.5">
-                <Badge className="max-w-full whitespace-normal">{asI18n(role)}</Badge>
-                <Button asChild size="inline" variant="link">
-                  <Link
-                    to="/app/peers"
-                    search={{ role }}
-                    aria-label={m.peers__seeFor({ role })}
-                    className="text-xs"
-                  >
-                    {m.peers__see()}
-                  </Link>
-                </Button>
-              </span>
-            ))}
+            {search.roles.map((role) => {
+              const study = studyOf(studies, role)
+              const state = study && studyLabel(study)
+              return (
+                <span key={role} className="inline-flex max-w-full flex-wrap items-center gap-1.5">
+                  <Badge className="max-w-full whitespace-normal">{asI18n(role)}</Badge>
+                  <Button asChild size="inline" variant="link">
+                    <Link
+                      to="/app/peers"
+                      search={{ role }}
+                      aria-label={
+                        state ? m.peers__seeForState({ role, state }) : m.peers__seeFor({ role })
+                      }
+                      className="text-xs"
+                    >
+                      {state ? m.peers__seeState({ state }) : m.peers__see()}
+                    </Link>
+                  </Button>
+                </span>
+              )
+            })}
           </Group>
           <Group label={m.peers__stripPlaces()}>
             {(search.locations.length ? search.locations : [m.peers__stripAnyPlace()]).map(
