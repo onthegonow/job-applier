@@ -3,7 +3,7 @@ import { test, type TestContext } from 'node:test'
 import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow'
 import { pikkuServices } from '#pikku/setup'
 import '../../.pikku/pikku-bootstrap.gen.js'
-import { checkTextTask, clearTextTask } from '../../src/functions/assistant/text-task.function.js'
+import { watchTextTask, clearTextTask } from '../../src/functions/assistant/text-task.function.js'
 import {
   chooseRuleEvidence,
   readRuleSuggestions,
@@ -26,7 +26,7 @@ import { fields, logger, setup, titles } from './fixture.test.js'
 const steps = {
   chooseRuleEvidence,
   startRuleTask,
-  checkTextTask,
+  watchTextTask,
   saveRuleSuggestions,
   clearTextTask,
 }

@@ -9,7 +9,10 @@ export type Gate = { runId: string; step: string; jobId: string | null }
 export const approvalGate = '__workflow_approval:'
 const page = 100
 
-/** Runs waiting at an approval gate. A run that Pause holds is not waiting for an answer. */
+/**
+ * Runs waiting at an approval gate for the person. A run that Pause holds, or that waits for an
+ * assistant's task, is not.
+ */
 export async function openGates(runs?: Runs): Promise<Gate[]> {
   const gates: Gate[] = []
   if (!runs) return gates
@@ -20,7 +23,7 @@ export async function openGates(runs?: Runs): Promise<Gate[]> {
       offset,
     })
     for (const run of suspended) {
-      if (run.error?.code === HELD) continue
+      if (run.error?.code === HELD || run.workflow === 'waitForTextTask') continue
       const steps = await runs.getRunSteps(run.id)
       const open = steps.find(
         (step) =>

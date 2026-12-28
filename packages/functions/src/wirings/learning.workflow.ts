@@ -23,12 +23,10 @@ export const suggestRules = pikkuWorkflowFunc({
       { retries: 2, retryDelay: '5s' },
     )
     try {
-      await workflow.waitFor('Wait for the rules', {
-        check: 'checkTextTask',
-        input: started,
-        until: (task) => task.done,
-        every: '30s',
-        timeout: '12h',
+      await workflow.do('Wait for the rules', 'waitForTextTask', started, {
+        retries: 2,
+        retryDelay: '2s',
+        compensate: false,
       })
       // Throws the task's own reason, or a timeout when it is still open.
       const result = await workflow.do(

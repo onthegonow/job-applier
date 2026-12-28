@@ -7,6 +7,7 @@ import { Blocked } from '../../providers/contract.js'
 import { answerStep, StepHandlerName } from '../../providers/task-steps.js'
 import { whatWaits } from '../../providers/main-thread.js'
 import { taskQueue } from '../../providers/task-queue.js'
+import { tellWaiters } from '../../providers/task-waiters.js'
 import {
   ClaimTaskInput,
   ClaimTaskOutput,
@@ -88,8 +89,11 @@ export const submitAssistantTask = pikkuSessionlessFunc({
   auth: false,
   input: SubmitTaskInput,
   output: SubmitTaskOutput,
-  func: async ({ kysely }, { taskId, claimToken, answer }) =>
-    taskQueue(kysely).submit(taskId, claimToken, answer),
+  func: async ({ kysely, workflowService, logger }, { taskId, claimToken, answer }) => {
+    const outcome = await taskQueue(kysely).submit(taskId, claimToken, answer)
+    await tellWaiters({ kysely, workflowService, logger })
+    return outcome
+  },
 })
 
 export const releaseAssistantTask = pikkuSessionlessFunc({
@@ -97,9 +101,11 @@ export const releaseAssistantTask = pikkuSessionlessFunc({
   auth: false,
   input: ReleaseTaskInput,
   output: ReleaseTaskOutput,
-  func: async ({ kysely }, { taskId, claimToken, reason }) => ({
-    released: await taskQueue(kysely).release(taskId, claimToken, reason),
-  }),
+  func: async ({ kysely, workflowService, logger }, { taskId, claimToken, reason }) => {
+    const released = await taskQueue(kysely).release(taskId, claimToken, reason)
+    await tellWaiters({ kysely, workflowService, logger })
+    return { released }
+  },
 })
 
 export const waitForAssistantTasks = pikkuSessionlessFunc({
@@ -107,11 +113,14 @@ export const waitForAssistantTasks = pikkuSessionlessFunc({
   auth: false,
   input: WaitForTasksInput,
   output: WaitForTasksOutput,
-  func: async ({ kysely }, { session, repeat }) => {
+  func: async ({ kysely, workflowService, logger }, { session, repeat }) => {
     const main = await readBinding(kysely)
     if (main?.thread !== session) return { chosen: false, waiting: 0 }
     const queue = taskQueue(kysely)
     await queue.listening()
-    return { chosen: true, waiting: (await whatWaits(kysely, main, repeat)).tasks }
+    const { tasks: waiting } = await whatWaits(kysely, main, repeat)
+    // Looking also ends tasks whose worker went silent.
+    await tellWaiters({ kysely, workflowService, logger })
+    return { chosen: true, waiting }
   },
 })

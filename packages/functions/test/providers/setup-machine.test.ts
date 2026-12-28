@@ -14,12 +14,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow'
-import { pikkuState } from '@pikku/core/state'
+import { pikkuState, setSingletonServices } from '@pikku/core/state'
 import type { z } from 'zod'
 import { pikkuServices } from '#pikku/setup'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { setUpAssistant } from '../../src/functions/providers/provider.function.js'
 import type { SetupInput, SetupView } from '../../src/functions/providers/provider.schemas.js'
+import { QuickQueue } from '../lib/fixtures/local-app.js'
 import { skipRetryDelays } from '../lib/fixtures/quick-retries.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
 import { taskQueue, type TaskQueue } from '../../src/providers/task-queue.js'
@@ -228,8 +229,12 @@ export async function app(t: TestContext, { plugin = true } = {}) {
     catalogSheets,
     workflowService: workflows,
     workflowRunService: workflows,
+    // The app has Pikku's queue too. Without one a run does not wait for a child run at a gate.
+    queueService: new QuickQueue(),
   }
   await pikkuServices(async () => ({}))({} as never, services as never)
+  setSingletonServices(services as never)
+  workflows.wireQueueWorkers()
   const functions = pikkuState(null, 'function', 'functions')
   const run = (name: string, data: unknown, wire: object = {}) =>
     (functions.get(name) as { func: (...args: unknown[]) => Promise<unknown> }).func(
@@ -240,24 +245,40 @@ export async function app(t: TestContext, { plugin = true } = {}) {
         rpc: { startWorkflow, invoke: (other: string, input: unknown) => run(other, input) },
       },
     )
-  const rpc = { rpcWithWire: run }
-  const ended: Promise<unknown>[] = []
+  const rpc = { rpcWithWire: run, startWorkflow }
+  const begun: string[] = []
+  // This service keeps runs in memory. A task looks for its run in the database.
+  const begin = workflows.startWorkflow.bind(workflows)
+  workflows.startWorkflow = async (...args: Parameters<typeof begin>) => {
+    const [workflow, , , , options] = args
+    const runId = options?.runId ?? crypto.randomUUID()
+    // Pikku joins a child's ID to its parent's with `~`. Tasks belong to the parent.
+    if (!runId.includes('~'))
+      await db
+        .insertInto('workflowRuns')
+        .values({ workflowRunId: runId, workflow, status: 'running', input: '{}' } as never)
+        .onConflict((conflict) => conflict.doNothing())
+        .execute()
+    args[4] = { ...options, runId }
+    return begin(...args)
+  }
   async function startWorkflow(name: string, input: unknown, options?: { runId: string }) {
     const runId = options?.runId ?? crypto.randomUUID()
-    // This service keeps runs in memory. A task looks for its run in the database.
-    await db
-      .insertInto('workflowRuns')
-      .values({ workflowRunId: runId, workflow: name, status: 'running', input: '{}' } as never)
-      .execute()
-    ended.push(
-      workflows
-        .startWorkflow(name, input as never, { type: 'internal' }, rpc as never, {
-          inline: true,
-          runId,
-        })
-        .catch(() => {}),
-    )
+    await workflows
+      .startWorkflow(name, input as never, { type: 'internal' }, rpc as never, { runId })
+      .catch(() => {})
+    begun.push(runId)
     return { runId }
+  }
+  /** The run ended, or it pauses or waits for a task. */
+  async function rests(runId: string) {
+    const all = (await workflows.listRuns()).filter(({ id }) => id.startsWith(runId))
+    if (all.find(({ id }) => id === runId)?.status !== 'running') return true
+    if (all.some(({ status }) => status === 'suspended')) return true
+    return (await workflows.getRunSteps(runId)).some(
+      // A step that waits for a worker names its function. A pause has none.
+      ({ status, rpcName }) => status === 'scheduled' && !rpcName,
+    )
   }
   return {
     db,
@@ -269,7 +290,10 @@ export async function app(t: TestContext, { plugin = true } = {}) {
     /** Calls one function as its route or schedule does. */
     run,
     /** Waits for every started run that does not pause. */
-    settled: () => Promise.all(ended),
+    async settled() {
+      for (const runId of begun)
+        while (!(await rests(runId))) await new Promise((r) => setTimeout(r, 1))
+    },
     /** Waits for a run that pauses, and returns it. */
     async over(runId: string) {
       let run

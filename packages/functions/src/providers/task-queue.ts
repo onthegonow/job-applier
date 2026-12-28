@@ -77,6 +77,7 @@ const newTask = {
   resumeMs: null,
   singleClaim: 0,
   toolMissing: 0,
+  waiterRunId: null,
 }
 
 /** The caller checks its own schema too, so a rule JSON Schema cannot carry is not lost. */
@@ -628,6 +629,35 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     async read(taskId: string) {
       await expire()
       return db.selectFrom(tasks).selectAll().where('taskId', '=', taskId).executeTakeFirst()
+    },
+
+    /** Names the workflow run to tell when this task ends. One that has ended keeps none. */
+    async watch(taskId: string, waiterRunId: string) {
+      await db
+        .updateTable(tasks)
+        .set({ waiterRunId })
+        .where('taskId', '=', taskId)
+        .where('state', 'in', ['waiting', 'claimed'])
+        .execute()
+    },
+
+    /** The tasks that ended and whose waiting runs were not told yet. */
+    async untold() {
+      const rows = await db
+        .selectFrom(tasks)
+        .select(['taskId', 'waiterRunId'])
+        .where('waiterRunId', 'is not', null)
+        .where('state', 'not in', ['waiting', 'claimed'])
+        .execute()
+      return rows.map(({ taskId, waiterRunId }) => ({ taskId, waiterRunId: waiterRunId! }))
+    },
+    async told(taskId: string, waiterRunId: string) {
+      await db
+        .updateTable(tasks)
+        .set({ waiterRunId: null })
+        .where('taskId', '=', taskId)
+        .where('waiterRunId', '=', waiterRunId)
+        .execute()
     },
 
     /** Ends a task that nobody finished in time. */

@@ -29,7 +29,7 @@ export { until }
 const origin = 'http://127.0.0.1:4999'
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-class QuickQueue extends InMemoryQueueService {
+export class QuickQueue extends InMemoryQueueService {
   stopped = false
   names = new Set<string>()
   override async add(...[name, data, options]: Parameters<InMemoryQueueService['add']>) {

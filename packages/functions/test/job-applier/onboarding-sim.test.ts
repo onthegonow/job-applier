@@ -128,6 +128,8 @@ for (const persona of personas)
         db
           .selectFrom('workflowRuns')
           .select(['workflow', 'status'])
+          // How those two wait for their tasks.
+          .where('workflow', 'not in', ['waitForTextTask', 'backUpTextTask'])
           .$if(atLaunch.length > 0, (q) => q.where('workflowRunId', 'not in', atLaunch))
           .execute()
       let runs = await readRuns()

@@ -60,13 +60,16 @@ export const linkedinOutreach = pikkuWorkflowFunc({
             { retries: 0 },
           )
           if (sending.task) {
-            await workflow.waitFor(`Wait for the message to ${message.id}`, {
-              check: 'checkTextTask',
-              input: sending.task,
-              until: (r) => r.done,
-              every: '15s',
-              timeout: '12h',
-            })
+            await workflow.do(
+              `Wait for the message to ${message.id}`,
+              'waitForTextTask',
+              sending.task,
+              {
+                retries: 2,
+                retryDelay: '2s',
+                compensate: false,
+              },
+            )
             await workflow.do(
               `Record the message to ${message.id}`,
               'saveOutreachSend',
@@ -95,12 +98,10 @@ export const linkedinOutreach = pikkuWorkflowFunc({
           { retries: 0 },
         )
         if (finding.task) {
-          await workflow.waitFor('Wait for the people found', {
-            check: 'checkTextTask',
-            input: finding.task,
-            until: (r) => r.done,
-            every: '15s',
-            timeout: '12h',
+          await workflow.do('Wait for the people found', 'waitForTextTask', finding.task, {
+            retries: 2,
+            retryDelay: '2s',
+            compensate: false,
           })
           const found = await workflow.do(
             'Save the people found',
@@ -130,13 +131,16 @@ export const linkedinOutreach = pikkuWorkflowFunc({
             { retries: 0 },
           )
           if (checking.task) {
-            await workflow.waitFor(`Wait for the replies for ${jobId}`, {
-              check: 'checkTextTask',
-              input: checking.task,
-              until: (r) => r.done,
-              every: '15s',
-              timeout: '12h',
-            })
+            await workflow.do(
+              `Wait for the replies for ${jobId}`,
+              'waitForTextTask',
+              checking.task,
+              {
+                retries: 2,
+                retryDelay: '2s',
+                compensate: false,
+              },
+            )
             await workflow.do(
               `Save the replies for ${jobId}`,
               'saveOutreachSearch',

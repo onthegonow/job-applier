@@ -37,12 +37,10 @@ export const interviewReply = pikkuWorkflowFunc({
           retryDelay: '5s',
         },
       )
-      await workflow.waitFor('Wait for the proposal', {
-        check: 'checkTextTask',
-        input: proposing,
-        until: (task) => task.done,
-        every: '15s',
-        timeout: '12h',
+      await workflow.do('Wait for the proposal', 'waitForTextTask', proposing, {
+        retries: 2,
+        retryDelay: '2s',
+        compensate: false,
       })
       const proposalLimit = await workflow.do(
         'Check the proposal for a usage limit',
@@ -61,12 +59,10 @@ export const interviewReply = pikkuWorkflowFunc({
             ask,
             { retries: 2, retryDelay: '5s' },
           )
-          await workflow.waitFor(`Wait for the proposal again ${again}`, {
-            check: 'checkTextTask',
-            input: proposing,
-            until: (task) => task.done,
-            every: '15s',
-            timeout: '12h',
+          await workflow.do(`Wait for the proposal again ${again}`, 'waitForTextTask', proposing, {
+            retries: 2,
+            retryDelay: '2s',
+            compensate: false,
           })
           const proposalNext = await workflow.do(
             `Check the proposal for a usage limit again ${again}`,
@@ -111,12 +107,10 @@ export const interviewReply = pikkuWorkflowFunc({
       let sending = await workflow.do('Send the approved reply', 'sendInterviewReply', send, {
         retries: 0,
       })
-      await workflow.waitFor('Wait for the send', {
-        check: 'checkTextTask',
-        input: sending,
-        until: (task) => task.done,
-        every: '15s',
-        timeout: '12h',
+      await workflow.do('Wait for the send', 'waitForTextTask', sending, {
+        retries: 2,
+        retryDelay: '2s',
+        compensate: false,
       })
       // Only a limit that stopped the task before any worker had it counts here.
       const sendLimit = await workflow.do(
@@ -136,13 +130,16 @@ export const interviewReply = pikkuWorkflowFunc({
             send,
             { retries: 0 },
           )
-          await workflow.waitFor(`Wait for the send after the limit ${again}`, {
-            check: 'checkTextTask',
-            input: sending,
-            until: (task) => task.done,
-            every: '15s',
-            timeout: '12h',
-          })
+          await workflow.do(
+            `Wait for the send after the limit ${again}`,
+            'waitForTextTask',
+            sending,
+            {
+              retries: 2,
+              retryDelay: '2s',
+              compensate: false,
+            },
+          )
           const sendNext = await workflow.do(
             `Check the send for a usage limit again ${again}`,
             'checkUsageLimit',
@@ -174,12 +171,10 @@ export const interviewReply = pikkuWorkflowFunc({
           retryDelay: '5s',
         },
       )
-      await workflow.waitFor('Wait for the look at the sent mail', {
-        check: 'checkTextTask',
-        input: checking,
-        until: (task) => task.done,
-        every: '15s',
-        timeout: '12h',
+      await workflow.do('Wait for the look at the sent mail', 'waitForTextTask', checking, {
+        retries: 2,
+        retryDelay: '2s',
+        compensate: false,
       })
       const checkLimit = await workflow.do(
         'Check the look for a usage limit',
@@ -198,13 +193,16 @@ export const interviewReply = pikkuWorkflowFunc({
             ask,
             { retries: 2, retryDelay: '5s' },
           )
-          await workflow.waitFor(`Wait for the look at the sent mail again ${again}`, {
-            check: 'checkTextTask',
-            input: checking,
-            until: (task) => task.done,
-            every: '15s',
-            timeout: '12h',
-          })
+          await workflow.do(
+            `Wait for the look at the sent mail again ${again}`,
+            'waitForTextTask',
+            checking,
+            {
+              retries: 2,
+              retryDelay: '2s',
+              compensate: false,
+            },
+          )
           const checkNext = await workflow.do(
             `Check the look for a usage limit again ${again}`,
             'checkUsageLimit',

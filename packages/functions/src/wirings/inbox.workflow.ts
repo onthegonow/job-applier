@@ -29,13 +29,16 @@ export const reviewApplicationInbox = pikkuWorkflowFunc({
           },
         )
         if (asked.asked) {
-          await workflow.waitFor(`Wait for the decisions ${turn}`, {
-            check: 'checkTextTask',
-            input: { taskId: asked.taskId, provider: asked.provider },
-            until: (task) => task.done,
-            every: '30s',
-            timeout: '12h',
-          })
+          await workflow.do(
+            `Wait for the decisions ${turn}`,
+            'waitForTextTask',
+            { taskId: asked.taskId, provider: asked.provider },
+            {
+              retries: 2,
+              retryDelay: '2s',
+              compensate: false,
+            },
+          )
           // A usage limit is waited out, then the same mail is given again under a new key.
           const limit = await workflow.do(
             `Check for a usage limit ${turn}`,
@@ -56,13 +59,16 @@ export const reviewApplicationInbox = pikkuWorkflowFunc({
               )
               limited = false
               if (asked.asked) {
-                await workflow.waitFor(`Wait for the decisions again ${turn} ${again}`, {
-                  check: 'checkTextTask',
-                  input: { taskId: asked.taskId, provider: asked.provider },
-                  until: (task) => task.done,
-                  every: '30s',
-                  timeout: '12h',
-                })
+                await workflow.do(
+                  `Wait for the decisions again ${turn} ${again}`,
+                  'waitForTextTask',
+                  { taskId: asked.taskId, provider: asked.provider },
+                  {
+                    retries: 2,
+                    retryDelay: '2s',
+                    compensate: false,
+                  },
+                )
                 const next = await workflow.do(
                   `Check for a usage limit again ${turn} ${again}`,
                   'checkUsageLimit',

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { pikkuState } from '@pikku/core/state'
 import { parseDurationString } from '@pikku/core/utils'
+import { longestWait } from '../../src/functions/assistant/text-task.function.js'
 import { usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
 
@@ -16,6 +17,8 @@ type Node = {
   everyExpr?: string
   timeoutExpr?: string
   expiryExpr?: string
+  rpcName?: string
+  compensate?: boolean
   options?: { retryDelay?: string }
 }
 const workflows = Object.entries(pikkuState(null, 'workflows', 'meta')).map(
@@ -48,68 +51,48 @@ void test('each pause and wait lasts as long as it should', () => {
       ]),
   )
   assert.deepEqual(Object.fromEntries(waits), {
-    'checkAssistant: Wait for the answer': '3s for 10min',
-    'checkText: Wait for the answer': '30s for 12h',
+    'backUpTextTask: Look at the task': '30s for data,within',
     'connectorCatalogPlan: The connector confirms the planned rows': '15min',
     'dispatchCodex: Wait for this job': '15s for 1h',
     'dispatchCodex: Wait for the answer': '15s for 12h',
     'dispatchCodex: tpl,Wait for the answer again ,item,again,': '15s for 12h',
     'dispatchCodex: tpl,Wait out the usage limit ,item,again,': 'wait',
-    'generateReviewedDocument: Wait for the draft': '15s for 12h',
-    'generateReviewedDocument: Wait for the review': '15s for 12h',
-    'generateReviewedDocument: tpl,Wait for the draft again ,item,again,': '15s for 12h',
-    'generateReviewedDocument: tpl,Wait for the review again ,item,again,': '15s for 12h',
     'generateReviewedDocument: tpl,Wait out the usage limit on the draft ,item,again,': 'draftWait',
     'generateReviewedDocument: tpl,Wait out the usage limit on the review ,item,again,':
       'reviewWait',
     'interviewReply: Approve the interview reply': '',
-    'interviewReply: Wait for the look at the sent mail': '15s for 12h',
-    'interviewReply: Wait for the proposal': '15s for 12h',
-    'interviewReply: Wait for the send': '15s for 12h',
-    'interviewReply: tpl,Wait for the look at the sent mail again ,item,again,': '15s for 12h',
-    'interviewReply: tpl,Wait for the proposal again ,item,again,': '15s for 12h',
-    'interviewReply: tpl,Wait for the send after the limit ,item,again,': '15s for 12h',
     'interviewReply: tpl,Wait out the usage limit on the look ,item,again,': 'checkWait',
     'interviewReply: tpl,Wait out the usage limit on the proposal ,item,again,': 'proposalWait',
     'interviewReply: tpl,Wait out the usage limit on the send ,item,again,': 'sendWait',
     'linkedinOutreach: Collect simultaneous approvals': '15s',
     'linkedinOutreach: Wait for the browser': '30s for 24h',
     'linkedinOutreach: Wait for the last approval': '2s for 5min',
-    'linkedinOutreach: Wait for the people found': '15s for 12h',
-    'linkedinOutreach: tpl,Wait for the message to ,item,message,id,': '15s for 12h',
-    'linkedinOutreach: tpl,Wait for the replies for ,item,jobId,': '15s for 12h',
     'prepareMainResume: Review the main résumé': '',
-    'prepareMainResume: Wait a few minutes for the reading': '3s for 5min',
-    'prepareMainResume: Wait for the reading': '15s for 12h',
-    'prepareMainResume: tpl,Wait for the reading again ,item,again,': '15s for 12h',
     'prepareMainResume: tpl,Wait out the usage limit ,item,again,': 'wait',
-    'readInterviewTranscript: Wait for the reading': '15s for 12h',
-    'readInterviewTranscript: tpl,Wait for the reading again ,item,again,': '15s for 12h',
     'readInterviewTranscript: tpl,Wait out the usage limit ,item,again,': 'wait',
     'refreshLetterPdf: Let consecutive autosaves settle': '1s',
     'researchCompany: Give the website an hour to recover': '1h',
     'resendBugReport: Send it until it arrives': '15min for 1d',
     'reviewApplication: Review the prepared application': '7d',
-    'reviewApplicationInbox: tpl,Wait for the decisions ,item,turn,': '30s for 12h',
-    'reviewApplicationInbox: tpl,Wait for the decisions again ,item,turn, ,item,again,':
-      '30s for 12h',
     'reviewApplicationInbox: tpl,Wait out the usage limit ,item,turn, ,item,again,': 'wait',
-    'scoreInterviewAnswers: Wait for the scores': '15s for 12h',
-    'scoreInterviewAnswers: tpl,Wait for the scores again ,item,again,': '15s for 12h',
     'scoreInterviewAnswers: tpl,Wait out the usage limit ,item,again,': 'wait',
-    'suggestRules: Wait for the rules': '30s for 12h',
-    'scoreJobs: Wait for the scores': '15s for 12h',
-    'scoreJobs: tpl,Wait for the scores again ,item,again,': '15s for 12h',
     'scoreJobs: tpl,Wait out the usage limit ,item,again,': 'wait',
-    'suggestSearch: Wait a few minutes for the ideas': '3s for 5min',
-    'suggestSearch: Wait for the ideas': '15s for 12h',
-    'suggestSearch: tpl,Wait for the ideas again ,item,again,': '15s for 12h',
     'suggestSearch: tpl,Wait out the usage limit ,item,again,': 'wait',
+    'waitForTextTask: The task ended': '',
     'wakeMainThread: Wait for the thread to read it': '15s for 5min',
   })
+  assert.equal(longestWait, '12h')
   // A wait named after a variable lasts as `checkUsageLimit` says: until the assistant's reset
   // time and a minute, or this long when it gives none.
   assert.equal(usageLimitBackoffMs, 60 * 60_000)
+})
+
+void test('a run that fails after a wait for a task ends as failed, not as compensated', () => {
+  const waits = workflows.flatMap(([, nodes]) =>
+    nodes.filter(({ rpcName }) => rpcName === 'waitForTextTask'),
+  )
+  assert.ok(waits.length > 0)
+  assert.ok(waits.every(({ compensate }) => compensate === false))
 })
 
 void test('a step that failed is tried again within ten seconds', () => {
