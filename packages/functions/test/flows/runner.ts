@@ -40,7 +40,9 @@
 //   log(text)               A line in the log, which is kept when the flow fails.
 //
 // Pauses of the app's workflows last at most 0.1 seconds here. A wait that gives up after a number
-// of looks therefore gives up much sooner.
+// of looks therefore gives up much sooner: `env.LIVE_SERVER_PAUSE_MS` in `prepare` makes them longer.
+// Whatever the app compares with the clock still takes its real time, such as the 15 seconds that
+// an outreach approval can be taken back. Give `until` a longer limit there.
 import type {
   HTTPWiringHandlerOf,
   HTTPWiringsWithMethod,
@@ -86,8 +88,14 @@ export type Ctx = {
   log: (text: string) => void
 }
 
-/** Before the server starts. `env` and `programs` change what the server gets and may start. */
-export type Setup = Pick<Folders, 'base' | 'home' | 'root' | 'env' | 'programs' | 'program'> & {
+/**
+ * Before the server starts. `put` writes a file by its path from `base`, and `program` one the
+ * server may start. `env` and `programs` change what the server gets and may start.
+ */
+export type Setup = Pick<
+  Folders,
+  'base' | 'home' | 'root' | 'env' | 'programs' | 'program' | 'put'
+> & {
   /** Adds rows to the database. */
   seed: (fill: (db: ReturnType<Folders['database']>) => Promise<unknown>) => Promise<void>
 }

@@ -76,6 +76,11 @@ export async function flowFolders(name: string, data: 'empty' | 'filled') {
     // This tracker's main thread is in the same assistant.
     writeFileSync(join(root, 'local/settings.json'), JSON.stringify({ provider: claudeApp.id }))
   } else await migratedFile(file)
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(at(path)), { recursive: true })
+    writeFileSync(at(path), text)
+    return at(path)
+  }
   // Both assistants and a browser look installed. None of them can start: these are not programs.
   const chatGpt = at('no-program')
   writeFileSync(chatGpt, '')
@@ -100,10 +105,11 @@ export async function flowFolders(name: string, data: 'empty' | 'filled') {
     } as Record<string, string>,
     /** Stand-in programs the server may start. Everything else is refused. */
     programs: [] as string[],
+    /** Writes a file, such as `app/local/profile.json` in the data folder, and gives its path. */
+    put,
     /** Writes a program of a few lines of JavaScript and lets the server start it. */
     program(file: string, code: string) {
-      const path = at(file)
-      writeFileSync(path, `#!${process.execPath} --no-env-file\n${code}`)
+      const path = put(file, `#!${process.execPath} --no-env-file\n${code}`)
       chmodSync(path, 0o700)
       this.programs.push(path)
       return path
