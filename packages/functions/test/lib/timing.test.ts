@@ -64,6 +64,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'interviewReply: tpl,Wait out the usage limit on the look ,item,again,': 'checkWait',
     'interviewReply: tpl,Wait out the usage limit on the proposal ,item,again,': 'proposalWait',
     'interviewReply: tpl,Wait out the usage limit on the send ,item,again,': 'sendWait',
+    'learnFromPeers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'linkedinOutreach: Collect simultaneous approvals': '15s',
     'linkedinOutreach: Wait for the browser': '30s for 24h',
     'linkedinOutreach: Wait for the last approval': '2s for 5min',

@@ -18,7 +18,7 @@ export type Evidence = {
 }
 
 /** The main résumé in use, or the text of the saved file until it is approved. */
-async function resumeOf({ kysely, content }: Services) {
+export async function resumeOf({ kysely, content }: Pick<Services, 'kysely' | 'content'>) {
   const { root } = jobApplierPaths()
   const region = (['us', 'eu'] as const).find((each) => hasEditor(each, root))
   if (region) {

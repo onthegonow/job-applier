@@ -1,6 +1,12 @@
 import { z } from 'zod'
 import { digest, jobApplierPaths } from '../job-applier/storage.js'
-import { TitleGroup, RuleKind, RuleSection, type RejectReason } from './learning.schemas.js'
+import {
+  TitleGroup,
+  RuleKind,
+  RuleSection,
+  type RejectReason,
+  type Rule,
+} from './learning.schemas.js'
 import {
   acceptedText,
   idsOf,
@@ -261,4 +267,36 @@ async function add(
     .onConflict((c) => c.doNothing())
     .execute()
 }
+
+/**
+ * Keeps a checked preference from Role examples as a suggestion for every résumé, switched off, and
+ * returns its rule. One with the same words that is there already is used instead.
+ */
+export async function suggestPeerRule(
+  tx: Db,
+  rule: Pick<z.infer<typeof Rule>, 'text' | 'kind' | 'section'>,
+  ruleId: string,
+) {
+  const known = await tx
+    .selectFrom('jobApplierLearningRules')
+    .select(['ruleId', 'text'])
+    .where('resume', 'is', null)
+    .execute()
+  const same = known.find(({ text }) => text.toLowerCase() === rule.text.toLowerCase())
+  if (same) return same.ruleId
+  await insertRule(tx)
+    .values({
+      ...rule,
+      ruleId,
+      resume: null,
+      pattern: 1,
+      titleGroup: null,
+      status: 'suggested',
+      origin: 'peers',
+      createdMs: Date.now(),
+    })
+    .execute()
+  return ruleId
+}
+
 const insertRule = (tx: Db) => tx.insertInto('jobApplierLearningRules')

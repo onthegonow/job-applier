@@ -53,7 +53,8 @@ export const Rule = z.object({
   section: RuleSection,
   titleGroup: TitleGroup.nullable(),
   status: z.enum(['suggested', 'on', 'off']),
-  origin: z.enum(['learned', 'starter', 'typed']),
+  /** `peers`: suggested by Role examples, from profiles the person voted up. */
+  origin: z.enum(['learned', 'starter', 'typed', 'peers']),
   contested: z.boolean(),
 })
 export const RuleView = Rule.extend({

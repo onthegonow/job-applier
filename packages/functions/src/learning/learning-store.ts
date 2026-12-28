@@ -9,6 +9,7 @@ import { readJobSearch } from '../job-applier/onboarding.js'
 import { digest, jobApplierPaths } from '../job-applier/storage.js'
 import { roleOf } from '../job-applier/title-groups.js'
 import type { LearningSection, Resume, SavedEdit } from './learning.schemas.js'
+import { isLearned } from './rule-check.js'
 
 export type Db = Kysely<DB>
 export type ResumeId = z.infer<typeof Resume>
@@ -60,7 +61,7 @@ async function rulesInForce(tx: Db, resume: ResumeId, titleGroup: string, baseli
     .execute()
   const rank = (r: (typeof rules)[number]) => r.pattern * 2 + Number(r.origin !== 'typed')
   return rules
-    .filter((rule) => !baseline || rule.origin !== 'learned')
+    .filter((rule) => !baseline || !isLearned(rule.origin))
     .sort((a, b) => rank(a) - rank(b))
 }
 
@@ -95,7 +96,7 @@ export async function ensureRun(
         titleGroup,
         baseline,
         rulesJson: JSON.stringify(rules.map((rule) => rule.ruleId)),
-        learnedRules: rules.filter((rule) => rule.origin === 'learned').length,
+        learnedRules: rules.filter((rule) => isLearned(rule.origin)).length,
         provider: null,
         model: null,
         createdMs: Date.now(),

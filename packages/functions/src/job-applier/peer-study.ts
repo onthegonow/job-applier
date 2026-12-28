@@ -3,6 +3,8 @@ import { sql, type Kysely, type Selectable } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError, NotFoundError } from '#pikku/error'
+import type { Rule } from '../learning/learning.schemas.js'
+import { suggestPeerRule } from '../learning/suggest-rules.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { readJobSearch } from './onboarding.js'
 import {
@@ -114,6 +116,8 @@ export async function readStudy(db: Db, studyId: string): Promise<z.infer<typeof
       .selectFrom(suggestions)
       .selectAll()
       .where('studyId', '=', studyId)
+      // Where the person's own two documents disagree comes first.
+      .orderBy(sql`support > 0`)
       .orderBy('support', 'desc')
       .orderBy('createdMs')
       .orderBy('id')
@@ -430,4 +434,96 @@ export async function studiesForPerson(db: Db) {
       ? [{ id, state: state as 'ready' | 'needs_person', runId }]
       : [],
   )
+}
+
+type NewSuggestion = { id: string; text: string; support: number } & (
+  | { target: 'linkedin'; section: string; wording: string | null }
+  | {
+      target: 'resume'
+      section: z.infer<typeof Rule>['section']
+      kind: z.infer<typeof Rule>['kind']
+    }
+)
+
+/**
+ * Keeps what a learning run found, in place of what earlier runs suggested and the person has not
+ * decided. A résumé preference also becomes a rule, switched off, and is decided once that rule was
+ * switched on or off. Every ID comes from the run, so saving again changes nothing. False when the
+ * study was deleted.
+ */
+export async function saveSuggestions(
+  db: Db,
+  studyId: string,
+  ideas: NewSuggestion[],
+  refusedRules: number,
+): Promise<boolean> {
+  const mine = new Set(ideas.map(({ id }) => id))
+  return db.transaction().execute(async (tx) => {
+    if (!(await setLearnState(tx, studyId, 'running', { refusedRules }))) return false
+    const rows = await tx
+      .selectFrom('jobApplierPeerSuggestions as s')
+      .leftJoin('jobApplierLearningRules as r', 'r.ruleId', 's.ruleId')
+      .select(['s.id', 's.target', 's.section', 's.text', 's.state', 's.ruleId', 'r.status'])
+      .where('s.studyId', '=', studyId)
+      .execute()
+    const old = rows.filter(
+      ({ id, state, status }) =>
+        !mine.has(id) && state === 'suggested' && (status ?? 'suggested') === 'suggested',
+    )
+    if (old.length)
+      await tx
+        .deleteFrom(suggestions)
+        .where(
+          'id',
+          'in',
+          old.map(({ id }) => id),
+        )
+        .execute()
+    const words = (each: { target: string; section: string; text: string }) =>
+      JSON.stringify([each.target, each.section, each.text.toLowerCase()])
+    const kept = rows.filter((row) => !old.includes(row))
+    const known = new Set(kept.flatMap((row) => [row.id, words(row)]))
+    for (const idea of ideas) {
+      if (known.has(idea.id) || known.has(words(idea))) continue
+      known.add(words(idea))
+      const { id, target, section, text, support } = idea
+      const resume = target === 'resume'
+      await tx
+        .insertInto(suggestions)
+        .values({
+          id,
+          studyId,
+          target,
+          section,
+          text,
+          support,
+          wording: resume ? null : idea.wording,
+          ruleId: resume
+            ? await suggestPeerRule(tx, { text, kind: idea.kind, section: idea.section }, id)
+            : null,
+          createdMs: Date.now(),
+        })
+        .execute()
+    }
+    // A rule nobody decided goes with its suggestion, unless another one still names it.
+    const rules = old.flatMap(({ ruleId }) => ruleId ?? [])
+    if (rules.length)
+      await tx
+        .deleteFrom('jobApplierLearningRules')
+        .where('ruleId', 'in', rules)
+        .where('origin', '=', 'peers')
+        .where('status', '=', 'suggested')
+        .where((e) =>
+          e.not(
+            e.exists(
+              e
+                .selectFrom('jobApplierPeerSuggestions as s')
+                .select('s.id')
+                .whereRef('s.ruleId', '=', 'jobApplierLearningRules.ruleId'),
+            ),
+          ),
+        )
+        .execute()
+    return true
+  })
 }

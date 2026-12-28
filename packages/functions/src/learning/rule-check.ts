@@ -73,6 +73,10 @@ export function namesIn(heading: string) {
     .filter((part) => /\p{L}{2}/u.test(part) && !/^(?:remote|present|today|and|the)$/i.test(part))
 }
 
+/** Whether an assistant wrote the rule, from the person's decisions or from Role examples. */
+export const isLearned = (origin: z.infer<typeof Rule>['origin']) =>
+  origin === 'learned' || origin === 'peers'
+
 /**
  * Why a rule cannot be kept, or nothing. The person may type what they like, except that a “keep”
  * rule may quote only words already in the résumé. A learned rule must also be free of numbers,
@@ -89,7 +93,7 @@ export function ruleProblem(
   const inResume = (quote: string) =>
     known.resumes.length > 0 && known.resumes.every((resume) => says(resume, quote))
   if (kind === 'keep' && !quotes.every(inResume)) return 'quote'
-  if (origin !== 'learned') return
+  if (!isLearned(origin)) return
   if (numbers.test(text)) return 'number'
   if (known.employers.some((name) => names(text, name))) return 'employer'
   if (titles.test(text) || known.titles.some((title) => names(text, title))) return 'title'

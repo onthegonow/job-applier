@@ -75,12 +75,16 @@ export const PeerStudy = z.object({
 })
 export type PeerStudy = z.infer<typeof PeerStudy>
 
-export const LinkedInSection = z.enum(['headline', 'about', 'experience', 'skills'])
+/** `profile` is about the whole profile, such as a missing Featured section. */
+export const LinkedInSection = z.enum(['headline', 'about', 'experience', 'skills', 'profile'])
 export const PeerSuggestionState = z.enum(['suggested', 'done', 'dismissed'])
 const suggestion = {
   id: z.string(),
   text: z.string(),
-  /** How many of the voted-up examples show it. */
+  /**
+   * How many of the voted-up examples show it. 0 when it is about no example: the person's own
+   * LinkedIn profile and résumé disagree.
+   */
   support: z.number(),
   state: PeerSuggestionState,
 }
