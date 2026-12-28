@@ -21,12 +21,10 @@ export const readInterviewTranscript = pikkuWorkflowFunc({
       retryDelay: '5s',
     })
     try {
-      await workflow.waitFor('Wait for the reading', {
-        check: 'checkTextTask',
-        input: started,
-        until: (task) => task.done,
-        every: '15s',
-        timeout: '12h',
+      await workflow.do('Wait for the reading', 'waitForTextTask', started, {
+        retries: 2,
+        retryDelay: '2s',
+        compensate: false,
       })
       // A usage limit is waited out, then the same work is asked again under a new key.
       const limit = await workflow.do('Check for a usage limit', 'checkUsageLimit', started, {
@@ -42,12 +40,10 @@ export const readInterviewTranscript = pikkuWorkflowFunc({
             retries: 2,
             retryDelay: '5s',
           })
-          await workflow.waitFor(`Wait for the reading again ${again}`, {
-            check: 'checkTextTask',
-            input: started,
-            until: (task) => task.done,
-            every: '15s',
-            timeout: '12h',
+          await workflow.do(`Wait for the reading again ${again}`, 'waitForTextTask', started, {
+            retries: 2,
+            retryDelay: '2s',
+            compensate: false,
           })
           const next = await workflow.do(
             `Check for a usage limit again ${again}`,
@@ -107,12 +103,10 @@ export const scoreInterviewAnswers = pikkuWorkflowFunc({
       retryDelay: '5s',
     })
     try {
-      await workflow.waitFor('Wait for the scores', {
-        check: 'checkTextTask',
-        input: started,
-        until: (task) => task.done,
-        every: '15s',
-        timeout: '12h',
+      await workflow.do('Wait for the scores', 'waitForTextTask', started, {
+        retries: 2,
+        retryDelay: '2s',
+        compensate: false,
       })
       // A usage limit is waited out, then the same work is asked again under a new key.
       const limit = await workflow.do('Check for a usage limit', 'checkUsageLimit', started, {
@@ -128,12 +122,10 @@ export const scoreInterviewAnswers = pikkuWorkflowFunc({
             retries: 2,
             retryDelay: '5s',
           })
-          await workflow.waitFor(`Wait for the scores again ${again}`, {
-            check: 'checkTextTask',
-            input: started,
-            until: (task) => task.done,
-            every: '15s',
-            timeout: '12h',
+          await workflow.do(`Wait for the scores again ${again}`, 'waitForTextTask', started, {
+            retries: 2,
+            retryDelay: '2s',
+            compensate: false,
           })
           const next = await workflow.do(
             `Check for a usage limit again ${again}`,

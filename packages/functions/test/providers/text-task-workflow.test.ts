@@ -9,13 +9,14 @@ import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow
 import { pikkuState } from '@pikku/core/state'
 import { pikkuServices } from '#pikku/setup'
 import {
-  checkTextTask,
   clearTextTask,
   saveTextCheck,
   startTextCheck,
+  watchTextTask,
 } from '../../src/functions/assistant/text-task.function.js'
 import { claudeHasPlugin } from './assistant-server.test.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
+import { openGates } from '../../src/job-applier/open-gates.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { database } from './assistant-server.test.js'
 import { fakeProvider, type FakeReply } from './fake-provider.js'
@@ -48,7 +49,12 @@ async function inProcess(t: TestContext) {
     {} as never,
     { logger, kysely: db, workflowService: workflows } as never,
   )
-  const steps = { startTextCheck, checkTextTask, saveTextCheck, clearTextTask }
+  const steps = {
+    startTextCheck,
+    watchTextTask,
+    saveTextCheck,
+    clearTextTask,
+  }
   const rpc = {
     rpcWithWire: (name: keyof typeof steps, data: never, wire: never) =>
       steps[name].func({ kysely: db, logger } as never, data, wire),
@@ -118,24 +124,27 @@ void test('Pikku repeats an interrupted start under the same key, and no other f
 })
 
 void test('a task nobody answers ends the run as a timeout and is withdrawn', async (t) => {
-  const { db, workflows, run } = await inProcess(t)
-  // The wait is long. Two and a half minutes of it are enough to see it end.
-  const { nodes } = pikkuState(null, 'workflows', 'meta').checkText
-  const wait = Object.values(nodes!).find((node) => 'timeoutExpr' in node) as {
-    timeoutExpr: unknown
-  }
-  assert.equal(wait.timeoutExpr, '12h')
-  wait.timeoutExpr = '150s'
-  t.after(() => (wait.timeoutExpr = '12h'))
-  // The service resumes a run after its pause by itself.
-  await run('claude').catch(() => {})
-  while ((await workflows.getRun('run'))?.status === 'running') await sleep(5)
-  const { status, error } = (await workflows.getRun('run'))!
-  assert.deepEqual([status, error?.message], ['failed', 'The task took too long.'])
-  assert.equal(await codeOf(workflows, 'Save the answer'), 'timeout')
-  const task = await db.selectFrom('jobApplierAssistantTasks').selectAll().executeTakeFirstOrThrow()
+  const app = await localApp(t, { env: { JOB_APPLIER_CLAUDE_APP: tmpdir() } })
+  // Three looks in the twelve hours are enough to see them end.
+  const { nodes } = pikkuState(null, 'workflows', 'meta').backUpTextTask
+  const wait = Object.values(nodes!).find((node) => 'everyExpr' in node) as { everyExpr: unknown }
+  const { everyExpr } = wait
+  wait.everyExpr = '6h'
+  t.after(() => (wait.everyExpr = everyExpr))
+  await app.start()
+  claudeHasPlugin()
+  const { runId } = await app.rpc().startWorkflow('checkText', { provider: 'claude' })
+  const run = await until('the end', async () => {
+    const found = await app.runs.getRun(runId)
+    return found?.status !== 'running' && found
+  })
+  assert.deepEqual([run.status, run.error?.message], ['failed', 'The task took too long.'])
+  const task = await app.db
+    .selectFrom('jobApplierAssistantTasks')
+    .selectAll()
+    .executeTakeFirstOrThrow()
   assert.deepEqual([task.state, task.errorCode, task.prompt], ['failed', 'timeout', null])
-  assert.equal(await taskQueue(db).claim(task.taskId, 'late'), null)
+  assert.equal(await taskQueue(app.db).claim(task.taskId, 'late'), null)
 })
 
 void test('an answer that cannot be saved fails the run and leaves no text behind', async (t) => {
@@ -220,6 +229,43 @@ void test('a run survives a killed app while it waits, and offers its task once'
     tasks.map((task) => [task.state, task.claims, task.prompt, task.answer]),
     [['answered', 1, null, null]],
   )
+})
+
+void test('a run goes on at once when a worker ends its task, without the next look', async (t) => {
+  const app = await localApp(t, { env: { JOB_APPLIER_CLAUDE_APP: tmpdir() } })
+  // The pause between two looks lasts for the whole test, so only the worker can end the wait.
+  await app.start('30s')
+  claudeHasPlugin()
+  const queue = taskQueue(app.db)
+  const ending = async (
+    end: (task: { taskId: string; claimToken: string }) => Promise<unknown>,
+  ) => {
+    const { runId } = await app.rpc().startWorkflow('checkText', { provider: 'claude' })
+    const [{ taskId }] = await until('the task', async () => {
+      const waiting = await queue.waiting()
+      return waiting.length > 0 && waiting
+    })
+    const gate = await until('the watch', async () => (await queue.read(taskId))?.waiterRunId)
+    await until('the gate', async () => (await app.runs.getRun(gate))?.status === 'suspended')
+    assert.deepEqual(await openGates(app.runs), [], 'the person is not asked')
+    const { claimToken } = (await queue.claim(taskId, 'worker'))!
+    const startedAt = performance.now()
+    await end({ taskId, claimToken })
+    const run = await until('the end', async () => {
+      const found = await app.runs.getRun(runId)
+      return found?.status !== 'running' && found
+    })
+    assert.ok(performance.now() - startedAt < 2000)
+    assert.equal((await queue.read(taskId))?.waiterRunId, null)
+    return run.status
+  }
+  const rpc = app.rpc()
+  const answer = '{"sum":42}'
+  const submitted = await ending((task) => rpc.invoke('submitAssistantTask', { ...task, answer }))
+  assert.equal(submitted, 'completed')
+  const reason = 'needs_user'
+  const released = await ending((task) => rpc.invoke('releaseAssistantTask', { ...task, reason }))
+  assert.equal(released, 'failed')
 })
 
 // Answers no turn until three have been asked, so work done one after another would never end.

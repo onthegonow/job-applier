@@ -4,11 +4,23 @@ import { ErrorCode } from '../../providers/contract.js'
 /** All that a workflow keeps of a text task between its steps. */
 export const StartedTextTask = z.object({ taskId: z.string(), provider: z.string() })
 
+/** `within` is a Pikku duration, such as `10min`. Left out, the wait outlasts a closed assistant. */
+export const WaitedTextTask = StartedTextTask.extend({ within: z.string().optional() })
+export const TextTaskBackup = z.object({
+  task: StartedTextTask,
+  /** The run that waits at the gate. */
+  runId: z.string(),
+  within: z.string(),
+})
+
 export const TextTaskProgress = z.object({
   done: z.boolean(),
   state: z.enum(['waiting', 'running', 'ready', 'failed']),
   code: ErrorCode.nullable(),
 })
+
+/** Says only that the task ended. How it ended is in the task. */
+export const TaskEnded = z.object({ ended: z.literal(true) })
 
 /** `wait` is a Pikku duration, such as `3660s`. `rounds` numbers the times to ask again. */
 export const UsageLimit = z.object({

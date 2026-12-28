@@ -1,32 +1,93 @@
+import { WorkflowApprovalResolvedError } from '@pikku/core/workflow'
 import { z } from 'zod'
-import { ConflictError } from '#pikku/error'
+import { ConflictError, MissingServiceError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { hasEnded } from '../../lib/start-once.js'
 import { checkTask, clearTask, collectTask, startTask } from '../../providers/registry.js'
+import { taskQueue } from '../../providers/task-queue.js'
 import { limitWait } from '../../providers/usage-limit.js'
+import { taskEnded } from '../../wirings/text-task.workflow.js'
 import {
   StartedTextTask,
   TextCheckInput,
   TextCheckResult,
   TextCheckRun,
+  TextTaskBackup,
   TextTaskProgress,
   UsageLimit,
+  WaitedTextTask,
 } from './text-task.schemas.js'
 
 // Every text task has the workflow in `text-task.workflow.ts`. A feature writes its own start
 // step, which builds the prompt from IDs, and its own save step. The other two are shared.
+
+async function progress(
+  kysely: Parameters<typeof checkTask>[0],
+  started: z.infer<typeof StartedTextTask>,
+) {
+  const task = await checkTask(kysely, started)
+  return {
+    done: task.state === 'ready' || task.state === 'failed',
+    state: task.state,
+    code: task.state === 'failed' ? task.error.code : null,
+  }
+}
 
 export const checkTextTask = pikkuSessionlessFunc({
   description: 'Say where a started text task is, without its prompt or answer.',
   auth: false,
   input: StartedTextTask,
   output: TextTaskProgress,
-  func: async ({ kysely }, started) => {
-    const task = await checkTask(kysely, started)
-    return {
-      done: task.state === 'ready' || task.state === 'failed',
-      state: task.state,
-      code: task.state === 'failed' ? task.error.code : null,
+  func: async ({ kysely }, started) => progress(kysely, started),
+})
+
+/** Long, because a desktop assistant may be closed or busy. */
+export const longestWait = '12h'
+
+export const watchTextTask = pikkuSessionlessFunc({
+  description: 'Ask to be told when a started text task ends, then say where it is.',
+  auth: false,
+  input: WaitedTextTask,
+  output: TextTaskProgress,
+  func: async (
+    { kysely, workflowService },
+    { within = longestWait, ...task },
+    { workflowStep, rpc },
+  ) => {
+    if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
+    const { runId } = workflowStep
+    // Asked first, so a task that ends after the look still tells this run.
+    await taskQueue(kysely).watch(task.taskId, runId)
+    const now = await progress(kysely, task)
+    if (now.done) return now
+    // The same on every attempt of this step, so there is one backup.
+    const backup = { runId: runId + '~backup', startNode: undefined }
+    try {
+      await rpc.startWorkflow('backUpTextTask', { task, runId, within }, backup)
+    } catch (error) {
+      if (!(await workflowService?.getRun(backup.runId))) throw error
     }
+    return now
+  },
+})
+
+export const releaseTextTaskWait = pikkuSessionlessFunc({
+  description: 'Let a run that still waits for a text task go on.',
+  auth: false,
+  input: TextTaskBackup,
+  output: StartedTextTask,
+  func: async ({ workflowService }, { task, runId }) => {
+    if (!workflowService) throw new MissingServiceError('workflowService is required')
+    const run = await workflowService.getRun(runId)
+    if (!run || hasEnded(run.status)) return task
+    try {
+      await workflowService.approveStep(runId, taskEnded, { ended: true })
+    } catch (error) {
+      if (!(error instanceof WorkflowApprovalResolvedError)) throw error
+      // It was answered, but the app died before the run went on.
+      await workflowService.resumeWorkflow(runId)
+    }
+    return task
   },
 })
 

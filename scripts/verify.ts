@@ -425,7 +425,8 @@ export function plan(
       heavy: true,
       skip: unless(database || staleTypes, 'no migration changed'),
     },
-    { name: 'pikku all', run: [...pikku, 'all'], heavy: true, skip: unless(built, nothing) },
+    // The build's `prebuild` script runs `pikku all` first, so that is no step of its own: it
+    // would only do the same half minute of generating twice inside the lock.
     { name: 'build', run: ['bun', 'run', 'build'], heavy: true, skip: unless(built, nothing) },
     {
       name: 'tsc',

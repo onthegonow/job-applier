@@ -4,9 +4,9 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow'
 import { pikkuServices } from '#pikku/setup'
 import {
-  checkTextTask,
   checkUsageLimit,
   clearTextTask,
+  watchTextTask,
 } from '../../src/functions/assistant/text-task.function.js'
 import * as steps from '../../src/functions/interviews/schedule.function.js'
 import { pickTextProvider } from '../../src/functions/providers/provider.function.js'
@@ -48,7 +48,7 @@ async function prepared(t: TestContext, script: FakeReply[]) {
   const workflows = new InMemoryWorkflowService()
   const services = { kysely: db, logger, workflowService: workflows } as never
   await pikkuServices(async () => ({}))({} as never, services)
-  const all = { ...steps, pickTextProvider, checkTextTask, checkUsageLimit, clearTextTask }
+  const all = { ...steps, pickTextProvider, watchTextTask, checkUsageLimit, clearTextTask }
   const rpc = {
     rpcWithWire: (name: keyof typeof all, data: never, wire: never) =>
       (all[name].func as (...args: never[]) => unknown)(services, data, wire),

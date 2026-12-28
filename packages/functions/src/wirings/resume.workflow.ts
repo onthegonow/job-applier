@@ -27,22 +27,11 @@ export const prepareMainResume = pikkuWorkflowFunc({
       retryDelay: '5s',
     })
     try {
-      // Most answers come while the person is in the chat, so the first minutes are looked at closely.
-      const soon = await workflow.waitFor('Wait a few minutes for the reading', {
-        check: 'checkTextTask',
-        input: started,
-        until: (task) => task.done,
-        every: '3s',
-        timeout: '5min',
+      await workflow.do('Wait for the reading', 'waitForTextTask', started, {
+        retries: 2,
+        retryDelay: '2s',
+        compensate: false,
       })
-      if (soon.timedOut)
-        await workflow.waitFor('Wait for the reading', {
-          check: 'checkTextTask',
-          input: started,
-          until: (task) => task.done,
-          every: '15s',
-          timeout: '12h',
-        })
       const limit = await workflow.do('Check for a usage limit', 'checkUsageLimit', started, {
         retries: 2,
         retryDelay: '2s',
@@ -56,12 +45,10 @@ export const prepareMainResume = pikkuWorkflowFunc({
             retries: 2,
             retryDelay: '5s',
           })
-          await workflow.waitFor(`Wait for the reading again ${again}`, {
-            check: 'checkTextTask',
-            input: started,
-            until: (task) => task.done,
-            every: '15s',
-            timeout: '12h',
+          await workflow.do(`Wait for the reading again ${again}`, 'waitForTextTask', started, {
+            retries: 2,
+            retryDelay: '2s',
+            compensate: false,
           })
           const next = await workflow.do(
             `Check for a usage limit again ${again}`,

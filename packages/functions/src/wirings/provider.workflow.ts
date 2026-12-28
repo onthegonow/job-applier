@@ -19,12 +19,11 @@ export const checkAssistant = pikkuWorkflowFunc({
       retryDelay: '2s',
     })
     try {
-      await workflow.waitFor('Wait for the answer', {
-        check: 'checkTextTask',
-        input: started,
-        until: (task) => task.done,
-        every: '3s',
-        timeout: '10min',
+      const waited = { taskId: started.taskId, provider: started.provider, within: '10min' }
+      await workflow.do('Wait for the answer', 'waitForTextTask', waited, {
+        retries: 2,
+        retryDelay: '2s',
+        compensate: false,
       })
       const result = await workflow.do('Read the answer', 'saveTextCheck', started, {
         retries: 1,

@@ -180,6 +180,8 @@ export async function collectOutcomes(
     for (const r of page) {
       const occurredAt = new Date(r.updatedAt).getTime()
       if (occurredAt < since || !['completed', 'failed', 'cancelled'].includes(r.status)) continue
+      // Part of another run, which reports the outcome.
+      if (r.workflow === 'waitForTextTask' || r.workflow === 'backUpTextTask') continue
       // Setup shows its own checks where the person started them, and a wake is about other updates.
       if (r.workflow === 'checkAssistant' || r.workflow === 'wakeMainThread') continue
       // Only a newer prepared application cancels one, and that one has its own item.

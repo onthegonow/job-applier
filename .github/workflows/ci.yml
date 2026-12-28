@@ -33,10 +33,10 @@ jobs:
         run: echo "PIKKU_CONTENT_SIGNING_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
 
       - name: Prepare database and generated types
+        # The build step runs `pikku all` through its `prebuild` script, so it is not run here as well.
         run: |
           bunx --bun pikku bootstrap
-          bunx --bun pikku all
-          if [ ! -d db/sqlite ]; then bunx --bun pikku db generate; fi
+          if [ ! -d db/sqlite ]; then bunx --bun pikku all && bunx --bun pikku db generate; fi
           bunx --bun pikku db migrate
 
       - name: Build

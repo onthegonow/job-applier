@@ -17,12 +17,10 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
       retryDelay: '5s',
     })
     try {
-      await workflow.waitFor('Wait for the draft', {
-        check: 'checkTextTask',
-        input: drafting,
-        until: (task) => task.done,
-        every: '15s',
-        timeout: '12h',
+      await workflow.do('Wait for the draft', 'waitForTextTask', drafting, {
+        retries: 2,
+        retryDelay: '2s',
+        compensate: false,
       })
       const draftLimit = await workflow.do(
         'Check the draft for a limit',
@@ -42,12 +40,10 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
             retries: 1,
             retryDelay: '5s',
           })
-          await workflow.waitFor(`Wait for the draft again ${again}`, {
-            check: 'checkTextTask',
-            input: drafting,
-            until: (task) => task.done,
-            every: '15s',
-            timeout: '12h',
+          await workflow.do(`Wait for the draft again ${again}`, 'waitForTextTask', drafting, {
+            retries: 2,
+            retryDelay: '2s',
+            compensate: false,
           })
           const draftNext = await workflow.do(
             `Check the draft for a limit again ${again}`,
@@ -78,12 +74,10 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
         retryDelay: '5s',
       })
       try {
-        await workflow.waitFor('Wait for the review', {
-          check: 'checkTextTask',
-          input: reviewing,
-          until: (task) => task.done,
-          every: '15s',
-          timeout: '12h',
+        await workflow.do('Wait for the review', 'waitForTextTask', reviewing, {
+          retries: 2,
+          retryDelay: '2s',
+          compensate: false,
         })
         const reviewLimit = await workflow.do(
           'Check the review for a limit',
@@ -103,12 +97,10 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
               retries: 1,
               retryDelay: '5s',
             })
-            await workflow.waitFor(`Wait for the review again ${again}`, {
-              check: 'checkTextTask',
-              input: reviewing,
-              until: (task) => task.done,
-              every: '15s',
-              timeout: '12h',
+            await workflow.do(`Wait for the review again ${again}`, 'waitForTextTask', reviewing, {
+              retries: 2,
+              retryDelay: '2s',
+              compensate: false,
             })
             const reviewNext = await workflow.do(
               `Check the review for a limit again ${again}`,
