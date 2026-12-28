@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict'
+import { pikkuScenarioStep } from '#pikku/scenarios'
+import { replaceMain } from '../../src/job-applier/drafts.js'
+import { resumeBase } from '../../src/job-applier/resume-base.js'
+import { bakerJob, bakerLetter, bakerLine, bakerReading } from '../lib/fixtures/areas/documents.js'
+import { writtenText } from '../lib/fixtures/flows/folders.js'
+import { eventually, dataFolder, page, plugin } from '../lib/fixtures/flows/calls.js'
+
+export type JobRef = { jobId: string }
+export type DocumentKind = 'resume' | 'letter'
+type Page = ReturnType<typeof page>
+const region = 'EU'
+
+const readJob = async ({ post }: Page, jobId: string) =>
+  (await post('/editor/tracker', {})).jobs.find(({ id }) => id === jobId)!
+const actionsOf = async ({ post }: Page, jobId: string) =>
+  (await post('/editor/actions', {})).items.filter((item) => item.jobId === jobId)
+
+export const hasMainResumes = pikkuScenarioStep<void, { regions: string[] }>({
+  name: 'hasMainResumes',
+  description: 'has a main résumé for the US and one for the EU',
+  default: async () => {
+    const regions = ['us', 'eu'] as const
+    for (const each of regions)
+      await replaceMain(each, resumeBase(bakerReading, each), dataFolder())
+    return { regions: [...regions] }
+  },
+})
+
+export const addsTheJob = pikkuScenarioStep<void, JobRef & { resumeId: string; pdf: string }>({
+  name: 'addsTheJob',
+  description: 'adds the job it was told about and forks the résumé for it',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    // The app has no button for these: the person tells the assistant, which has these tools.
+    const { tool } = plugin()
+    const told = { ...bakerJob, coverLetter: true }
+    const { jobId, created } = await tool<JobRef & { created: boolean }>('addJob', told)
+    assert.equal(created, true)
+    type Fork = { id: string; region: string; pdf: { path: string } }
+    const { resume } = await tool<{ resume: Fork }>('forkResume', { jobId })
+    assert.equal(resume.region, region)
+    const { title, company, cover } = await readJob(page(scenarioStep), jobId)
+    assert.deepEqual([title, company, cover], [bakerJob.title, bakerJob.company, 'allowed'])
+    return { jobId, resumeId: resume.id, pdf: resume.pdf.path }
+  },
+})
+
+export type DocumentRun = JobRef & { document: DocumentKind; runId: string }
+
+/** What the Generate button does. */
+export const asksForADocument = pikkuScenarioStep<JobRef & { document: DocumentKind }, DocumentRun>(
+  {
+    name: 'asksForADocument',
+    description: 'asks for a document for the job',
+    template: 'asks for the {document}',
+    virtualUser: true,
+    default: async (_services, { jobId, document }, { scenarioStep }) => {
+      const { post } = page(scenarioStep)
+      const key = { id: jobId, region } as const
+      const { version, contextHash } =
+        document === 'resume'
+          ? await post('/editor/generation/resume', key)
+          : await post('/editor/outline/read', key)
+      const ask = { ...key, document, version, contextHash, replace: true }
+      const { runId } = await post('/editor/generation/start', ask)
+      return { jobId, document, runId }
+    },
+  },
+)
+
+export const isAskedToApprove = pikkuScenarioStep<DocumentRun, { eligible: boolean }>({
+  name: 'isAskedToApprove',
+  description: 'is asked to approve the document, and nothing is prepared before that',
+  template: 'is asked to approve the {document}',
+  virtualUser: true,
+  default: async (_services, { jobId, document, runId }, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    const proposal = await eventually('the proposal', async () => {
+      const ask = { id: jobId, region, document, runId } as const
+      const now = await app.post('/editor/generation/status', ask)
+      assert.notEqual(now.status, 'failed', now.step)
+      return now.status === 'ready' && now.proposal
+    })
+    assert.equal(proposal.eligible, true)
+    const waiting = (await actionsOf(app, jobId)).map(({ kind }) => kind)
+    assert.deepEqual(waiting, [document + 'Draft'])
+    const prepare = { jobId, source: 'tracker' }
+    const early = await app.request('POST', '/job-applier/runs/application', prepare)
+    assert.equal(early.status, 409, 'nothing is prepared before the answer')
+    return { eligible: true }
+  },
+})
+
+export const approvesTheDocument = pikkuScenarioStep<DocumentRun, { state: string }>({
+  name: 'approvesTheDocument',
+  description: 'approves the document',
+  template: 'approves the {document}',
+  virtualUser: true,
+  default: async (_services, { jobId, document, runId }, { scenarioStep }) => {
+    const answer = { jobId, document, runId, approve: true }
+    const { state } = await page(scenarioStep).post('/editor/generation/decide', answer)
+    assert.equal(state, 'accepted')
+    return { state }
+  },
+})
+
+export const findsTheDocumentsSaved = pikkuScenarioStep<JobRef, { letter: string }>({
+  name: 'findsTheDocumentsSaved',
+  description: 'finds the tailored résumé and the letter saved, and the main résumé unchanged',
+  virtualUser: true,
+  default: async (_services, { jobId }, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const saved = await post('/editor/getResume', { region: 'eu', jobId })
+    assert.ok(Object.values(saved.fields).includes(bakerLine.after), 'the tailored line is saved')
+    const main = await post('/editor/getResume', { region: 'eu' })
+    assert.ok(Object.values(main.fields).includes(bakerLine.before), 'the main one is as it was')
+    const open = { id: jobId, action: 'open', region } as const
+    const { text } = await post('/editor/editCoverLetter', open)
+    assert.equal(text, bakerLetter)
+    return { letter: text }
+  },
+})
+
+export type PdfFiles = { resume: string; letter: string }
+export const exportsThePdfs = pikkuScenarioStep<
+  JobRef & { resumeId: string; pdf: string },
+  PdfFiles
+>({
+  name: 'exportsThePdfs',
+  description: 'exports the résumé and the letter as PDFs',
+  virtualUser: true,
+  default: async (_services, { jobId, resumeId, pdf }) => {
+    type Pdf = { path: string; note: string | null }
+    const { tool } = plugin()
+    const { pdfs } = await tool<{ pdfs: Pdf[] }>('exportResumePdfs', { resume: resumeId })
+    const letter = await tool<Pdf>('exportLetterPdf', { jobId })
+    assert.deepEqual(
+      [...pdfs, letter].map(({ note }) => note),
+      [null, null],
+    )
+    return { resume: pdf, letter: letter.path }
+  },
+})
+
+export const pdfsHoldTheDocuments = pikkuScenarioStep<PdfFiles, { checked: number }>({
+  name: 'pdfsHoldTheDocuments',
+  description: 'the PDFs hold what was approved',
+  default: async (_services, files) => {
+    const [resume, letter] = [files.resume, files.letter].map(writtenText)
+    assert.ok(resume.startsWith('%PDF-') && resume.includes(bakerLine.after), 'the résumé')
+    assert.equal(letter, '%PDF-' + bakerLetter)
+    return { checked: 2 }
+  },
+})
+
+export const selectsTheJob = pikkuScenarioStep<JobRef, { runId: string }>({
+  name: 'selectsTheJob',
+  description: 'ticks the job in the tracker, which prepares the application',
+  virtualUser: true,
+  default: async (_services, { jobId }, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    const { version } = await readJob(app, jobId)
+    await app.post('/editor/tracker/change', { jobId, version, patch: { selected: true } })
+    const prepare = { jobId, source: 'tracker' } as const
+    const { runId } = await app.post('/job-applier/runs/application', prepare)
+    return { runId }
+  },
+})
+
+type Run = {
+  status: string
+  waitingForReview: boolean
+  review: { jobId: string; resumeSha256: string }
+  output?: { outcome?: string }
+}
+const readRun = async ({ request }: Page, runId: string) => {
+  const { status, body } = await request('GET', '/job-applier/runs/' + runId)
+  assert.equal(status, 200)
+  return body as Run
+}
+
+export const reviewsTheApplication = pikkuScenarioStep<JobRef & { runId: string }, { sha: string }>(
+  {
+    name: 'reviewsTheApplication',
+    description: 'reads the prepared application and approves it',
+    virtualUser: true,
+    default: async (_services, { jobId, runId }, { scenarioStep }) => {
+      const app = page(scenarioStep)
+      const { review } = await eventually('the review', async () => {
+        const now = await readRun(app, runId)
+        assert.notEqual(now.status, 'failed')
+        return now.waitingForReview && now
+      })
+      assert.equal(review.jobId, jobId)
+      const waiting = (await actionsOf(app, jobId)).map(({ kind, focus }) => [kind, focus])
+      assert.deepEqual(waiting, [['approval', 'run:' + runId]])
+      const shown = await app.request('GET', `/job-applier/runs/${runId}/resume`)
+      assert.ok(String(shown.body).includes(bakerLine.after), 'the tailored résumé is in it')
+      const { resumeSha256 } = review
+      await app.post('/job-applier/runs/:runId/review', { runId, approve: true, resumeSha256 })
+      return { sha: resumeSha256 }
+    },
+  },
+)
+
+export const seesTheApplicationReviewed = pikkuScenarioStep<
+  JobRef & { runId: string },
+  { outcome: string }
+>({
+  name: 'seesTheApplicationReviewed',
+  description: 'sees the application reviewed and nothing more to do for the job',
+  virtualUser: true,
+  default: async (_services, { jobId, runId }, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    const outcome = await eventually(
+      'the approval',
+      async () => (await readRun(app, runId)).output?.outcome,
+    )
+    assert.equal(outcome, 'reviewed')
+    assert.deepEqual(await actionsOf(app, jobId), [])
+    return { outcome }
+  },
+})

@@ -1,0 +1,97 @@
+import { pikkuScenario } from '#pikku/scenarios'
+
+export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
+  title: 'A person gets a job’s résumé, cover letter, PDFs and prepared application',
+  tags: ['filled'],
+  func: async (_services, _data, { scenario, virtualUsers }) => {
+    const { visitor, assistant } = virtualUsers
+    await scenario.given('main résumés', 'hasMainResumes', undefined)
+    const { jobId, resumeId, pdf } = await scenario.when('adds the job', 'addsTheJob', undefined, {
+      virtualUser: assistant,
+    })
+    const resume = await scenario.when(
+      'asks for the résumé',
+      'asksForADocument',
+      { jobId, document: 'resume' },
+      { virtualUser: visitor },
+    )
+    await scenario.when(
+      'tailors the résumé',
+      'answersTasks',
+      { tasks: ['write the résumé', 'review the résumé'] },
+      { virtualUser: assistant },
+    )
+    await scenario.then(
+      'the résumé waits',
+      'isAskedToApprove',
+      { jobId, document: 'resume', runId: resume.runId },
+      { virtualUser: visitor },
+    )
+    await scenario.when(
+      'approves the résumé',
+      'approvesTheDocument',
+      { jobId, document: 'resume', runId: resume.runId },
+      { virtualUser: visitor },
+    )
+    const letter = await scenario.when(
+      'asks for the letter',
+      'asksForADocument',
+      { jobId, document: 'letter' },
+      { virtualUser: visitor },
+    )
+    await scenario.when(
+      'writes the letter',
+      'answersTasks',
+      { tasks: ['write the letter', 'review the letter'] },
+      { virtualUser: assistant },
+    )
+    await scenario.then(
+      'the letter waits',
+      'isAskedToApprove',
+      { jobId, document: 'letter', runId: letter.runId },
+      { virtualUser: visitor },
+    )
+    await scenario.when(
+      'approves the letter',
+      'approvesTheDocument',
+      { jobId, document: 'letter', runId: letter.runId },
+      { virtualUser: visitor },
+    )
+    await scenario.then(
+      'both are saved',
+      'findsTheDocumentsSaved',
+      { jobId },
+      { virtualUser: visitor },
+    )
+    const files = await scenario.when(
+      'exports the PDFs',
+      'exportsThePdfs',
+      { jobId, resumeId, pdf },
+      { virtualUser: assistant },
+    )
+    await scenario.then('the PDFs are right', 'pdfsHoldTheDocuments', {
+      resume: files.resume,
+      letter: files.letter,
+    })
+    const { runId } = await scenario.when(
+      'prepares the application',
+      'selectsTheJob',
+      { jobId },
+      { virtualUser: visitor },
+    )
+    await scenario.when(
+      'reviews it',
+      'reviewsTheApplication',
+      { jobId, runId },
+      { virtualUser: visitor },
+    )
+    await scenario.then(
+      'it is reviewed',
+      'seesTheApplicationReviewed',
+      { jobId, runId },
+      { virtualUser: visitor },
+    )
+    await scenario.then('nothing is left', 'hasNothingToDo', undefined, { virtualUser: assistant })
+    return { jobId }
+  },
+})

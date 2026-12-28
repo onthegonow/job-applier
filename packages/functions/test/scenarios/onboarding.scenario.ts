@@ -1,0 +1,12 @@
+import { pikkuScenario } from '#pikku/scenarios'
+
+export const onboardingScenario = pikkuScenario<void, void>({
+  title: 'A new person sets up the app with their assistant',
+  tags: ['empty'],
+  func: async (_services, _data, { scenario, virtualUsers }) => {
+    const { visitor, assistant } = virtualUsers
+    await scenario.given('an empty app', 'appIsEmpty', undefined)
+    await scenario.when('sets it up', 'setsTheAppUp', undefined, { virtualUser: assistant })
+    await scenario.then('it is set up', 'findsTheAppSetUp', undefined, { virtualUser: visitor })
+  },
+})

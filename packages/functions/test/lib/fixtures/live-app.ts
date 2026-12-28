@@ -26,17 +26,6 @@ export function liveServer(root: string) {
     },
     /** Has the server run its schedules now. */
     check: () => void child!.kill('SIGUSR2'),
-    /** Has the server run one schedule now, and waits for its end. */
-    async schedule(name: string) {
-      const from = output.length
-      child!.stdin!.write(name + '\n')
-      const ended = new RegExp(`^RAN ${name} (.*)$`, 'm')
-      const [, result] = await until('the schedule ' + name, () => {
-        assert.ok(alive(), 'The server ended:\n' + output.slice(from))
-        return ended.exec(output.slice(from))
-      })
-      assert.equal(result, 'ok', name)
-    },
     /** Where the running server answers. */
     origin: () => 'http://127.0.0.1:' + /READY (\d+)/.exec(output)![1],
     async start(env: NodeJS.ProcessEnv) {

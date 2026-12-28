@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { pikkuState } from '@pikku/core/state'
 import { parseDurationString } from '@pikku/core/utils'
 import { longestWait } from '../../src/functions/assistant/text-task.function.js'
+import { defaultApprovalSeconds, outreachApprovalSeconds } from '../../src/lib/outreach-approval.js'
 import { usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
 
@@ -65,7 +66,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'interviewReply: tpl,Wait out the usage limit on the proposal ,item,again,': 'proposalWait',
     'interviewReply: tpl,Wait out the usage limit on the send ,item,again,': 'sendWait',
     'learnFromPeers: tpl,Wait out the usage limit ,item,again,': 'wait',
-    'linkedinOutreach: Collect simultaneous approvals': '15s',
+    'linkedinOutreach: Collect simultaneous approvals': '`${data.approvalSeconds ?? 15}s`',
     'linkedinOutreach: Wait for the browser': '30s for 24h',
     'linkedinOutreach: Wait for the last approval': '2s for 5min',
     'prepareMainResume: Review the main résumé': '',
@@ -84,6 +85,8 @@ void test('each pause and wait lasts as long as it should', () => {
     'waitForTextTask: The task ended': '',
     'wakeMainThread: Wait for the thread to read it': '15s for 5min',
   })
+  // Both the pause above and the check of an approval's age use this unless it is configured.
+  assert.equal(defaultApprovalSeconds, 15)
   assert.equal(longestWait, '12h')
   // A wait named after a variable lasts as `checkUsageLimit` says: until the assistant's reset
   // time and a minute, or this long when it gives none.
@@ -109,4 +112,11 @@ void test('a step that failed is tried again within ten seconds', () => {
     delays.filter(([, , delay]) => parseDurationString(delay as '1s') > 10_000),
     [],
   )
+})
+
+void test('an approval can be taken back for 15 seconds, unless whole seconds are configured', async () => {
+  const configured = (value?: string) => outreachApprovalSeconds({ get: () => value } as never)
+  assert.equal(await configured('3'), 3)
+  for (const none of [undefined, '', '0', '-5', '1.5', 'soon'])
+    assert.equal(await configured(none), 15)
 })

@@ -34,4 +34,10 @@ defineVirtualUsers({
     personality: 'Signs in and checks their own session — proves auth end to end',
     account: {},
   },
+  assistant: {
+    name: 'Assistant',
+    jobTitle: 'Stand-in for the person’s own assistant',
+    personality: 'Collects the app’s tasks as the plugin does and answers them from fixtures',
+    account: {},
+  },
 })

@@ -9,14 +9,14 @@ import type {
   ReadTaskPartOutput,
   SubmitTaskOutput,
   TaskStepOutput,
-} from '../../src/functions/assistant/tasks.schemas.js'
-import type { Capability } from '../../src/providers/contract.js'
+} from '../../../../src/functions/assistant/tasks.schemas.js'
+import type { Capability } from '../../../../src/providers/contract.js'
 import {
   pluginHeader,
   pluginVersion,
   threadHeader,
-} from '../../src/providers/adapters/plugin-files.js'
-import { kindsFor } from '../../src/providers/worker-kinds.js'
+} from '../../../../src/providers/adapters/plugin-files.js'
+import { kindsFor } from '../../../../src/providers/worker-kinds.js'
 
 export type Kind = z.infer<typeof Capability>
 

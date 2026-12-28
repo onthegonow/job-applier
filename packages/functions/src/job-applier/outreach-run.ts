@@ -3,6 +3,7 @@
 import { MissingServiceError } from '#pikku/error'
 import type { SingletonServices } from '../application-types.js'
 import { z } from 'zod'
+import { defaultApprovalSeconds } from '../lib/outreach-approval.js'
 import { hasEnded } from '../lib/start-once.js'
 import { Blocked, type TaskRequest } from '../providers/contract.js'
 import { collectTask, ProviderError, startTask, type StartedTask } from '../providers/registry.js'
@@ -24,7 +25,6 @@ import type {
 import {
   active,
   addLead,
-  approvalWindow,
   browserRun,
   contactedElsewhere,
   importQueue,
@@ -101,8 +101,8 @@ export async function releaseBrowser(db: Store, runId: string) {
     .where('browserRun', '=', runId)
     .execute()
 }
-export async function approvalsSettled(db: Store) {
-  return (await lastApproval(db)) + approvalWindow <= Date.now()
+export async function approvalsSettled(db: Store, approvalSeconds = defaultApprovalSeconds) {
+  return (await lastApproval(db)) + approvalSeconds * 1000 <= Date.now()
 }
 
 const waitingRows = (db: Store) =>
@@ -123,7 +123,12 @@ const searchingRows = (db: Store) =>
  * started is blocked. Neither is sent again, and an unfinished run keeps its messages.
  * A message over today's limit stays approved for the first check of another day.
  */
-export async function chooseMessages(db: Store, runId: string, runs?: Runs) {
+export async function chooseMessages(
+  db: Store,
+  runId: string,
+  runs?: Runs,
+  approvalSeconds = defaultApprovalSeconds,
+) {
   const [leads, searches] = await Promise.all([waitingRows(db), searchingRows(db)])
   const live = await unfinished(
     [...leads.map((l) => l.runId), ...searches.map((b) => b.searchRun)],
@@ -147,7 +152,7 @@ export async function chooseMessages(db: Store, runId: string, runs?: Runs) {
         await saveLead(tx, key.jobId, found.lead, { ...found.lead, state: 'uncertain' })
       else if (row.runId && row.runId !== runId)
         await saveLead(tx, key.jobId, found.lead, { ...found.lead, state: 'blocked' })
-      else if ((row.approvedAt ?? 0) + approvalWindow <= Date.now()) {
+      else if ((row.approvedAt ?? 0) + approvalSeconds * 1000 <= Date.now()) {
         const kind = sendKind(found.lead)
         if (left[kind] <= 0) {
           // No run holds it, so a run that fails cannot block it.

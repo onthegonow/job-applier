@@ -49,10 +49,11 @@ export const OutreachView = z.object({
   checked: z.number().optional(),
   error: z.string().optional(),
 })
-// Unfinished runs from before the update carry no jobId.
+// Unfinished runs from before an update carry no jobId or approvalSeconds.
 export const OutreachTicket = z.object({
   mode: z.enum(['find', 'send', 'recover']),
   jobId: JobId.optional(),
+  approvalSeconds: z.number().int().positive().optional(),
 })
 // Step inputs stay in Pikku's history, so they name leads and never hold message text.
 export const OutreachRun = z.object({ runId: z.string() })

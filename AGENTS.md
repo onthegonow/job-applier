@@ -42,7 +42,7 @@ Test only the files that cover your change. Never test untouched code or the ré
 Run these and fix failures and missing translations:
 
 - `bun run verify`: generates, builds, type-checks, lints, checks formatting and runs only the tests your change affects. `--list` shows its choices. Never run it inside the `heavy` lock.
-- `bun run flows`: runs whole flows of the app against a throwaway server, with a stand-in assistant. `--flow <name>` runs only those your change touches, `--list` names them.
+- `bun run scenarios`: runs whole flows of the app as Pikku scenarios, on made-up data in a temporary folder, with a stand-in assistant. `bun run scenarios:filled --flows <name>Scenario` runs one.
 - `pikku i18n list`
 - `pikku validate`
 
@@ -62,10 +62,11 @@ Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verif
 
 `test-budget.json` caps the number of test files and, in CI only, the seconds per file and for all files. Extend an existing test file, share a fixture, fake the wait or the program, or remove a case that another test covers. Raise a cap only with the owner's agreement, and lower it after a cut. `test-timings.json` only tells CI how fast its machine is, so leave it alone.
 
-### Flows
+### Scenarios
 
-- When you add something a person can do from start to end, add a flow for it or extend one. [The flows README](packages/functions/test/flows/README.md) says how.
-- A flow is not a test file, so it does not count toward the test budget. CI runs every flow on each push.
+- When you add something a person can do from start to end, extend a scenario or add one. [The scenarios README](packages/functions/test/scenarios/README.md) says how. Read the `pikku-scenario` skill first.
+- `scenario-budget.json` caps the seconds of each scenario and of each run. CI fails on a slower scenario and on a raised cap. Make the scenario faster instead, and lower the cap after a gain.
+- Scenarios are not test files, so they do not count toward the test budget. CI runs all of them on each push.
 
 ## Development
 

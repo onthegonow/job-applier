@@ -78,6 +78,14 @@
         }
       }
     },
+    "flows": {
+      "backends": {
+        "api": {
+          "signInPath": "/api/auth/sign-in/virtual-user",
+          "url": "http://127.0.0.1:4030"
+        }
+      }
+    },
     "stage": {
       "backends": {
         "api": {

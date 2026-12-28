@@ -14,6 +14,7 @@
 //   --strict       fail when the change needs the full suite, which only GitHub runs
 //   --all          run the whole unit suite (for CI, never locally)
 //   --budget <f>   only judge the test times that Bun wrote to this file (for CI, see test-budget.ts)
+//   --scenario-budget <f>  only judge the last scenario run (for CI, see scenario-budget.ts)
 import { spawnSync } from 'node:child_process'
 import {
   closeSync,
@@ -28,6 +29,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { withinScenarioBudget } from './scenario-budget.ts'
 import { withinBudget } from './test-budget.ts'
 
 /** The files of a checkout, by path from its root. `before` is a file as it was at the base. */
@@ -645,5 +647,7 @@ if (import.meta.main) {
   const args = process.argv.slice(2)
   if (args[0] === '--budget')
     process.exit(withinBudget(JSON.parse(readFileSync(args[1], 'utf8')).files) ? 0 : 1)
+  if (args[0] === '--scenario-budget')
+    process.exit((await withinScenarioBudget(JSON.parse(readFileSync(args[1], 'utf8')))) ? 0 : 1)
   process.exit(main(args))
 }

@@ -1,0 +1,21 @@
+{
+  "totalSeconds": {
+    "filled": 20,
+    "empty": 3
+  },
+  "scenarios": {
+    "updateNoticeScenario": 1,
+    "bugReportScenario": 1,
+    "pluginVersionScenario": 1,
+    "roleExamplesScenario": 3,
+    "tailoringScenario": 3,
+    "outreachScenario": 6,
+    "interviewReplyScenario": 2,
+    "mailCheckScenario": 3,
+    "transcriptReadingScenario": 2,
+    "formFillScenario": 3,
+    "discoveryScoringScenario": 3,
+    "mainThreadWakeScenario": 3,
+    "onboardingScenario": 2
+  }
+}

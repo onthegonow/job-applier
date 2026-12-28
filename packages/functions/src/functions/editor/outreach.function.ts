@@ -3,6 +3,7 @@ import { publishReplies } from '../../job-applier/inbox.js'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { refuseInPreview } from '../../lib/preview.js'
 import { automationRefusal, requireAutomation } from '../../providers/settings.js'
+import { outreachApprovalSeconds } from '../../lib/outreach-approval.js'
 import { nextRun } from '../../lib/start-once.js'
 import {
   OutreachCaps,
@@ -26,7 +27,7 @@ import {
   OutreachDue,
   OutreachFailure,
 } from '../../job-applier/outreach.schemas.js'
-import { outreach, saveCaps } from '../../job-applier/outreach.js'
+import { outreach, saveCaps, type Start } from '../../job-applier/outreach.js'
 import {
   approvalsSettled,
   checkRecipients,
@@ -57,12 +58,13 @@ export const manageOutreach = pikkuSessionlessFunc({
   auth: false,
   input: OutreachInput,
   output: OutreachView,
-  func: async ({ kysely, catalogSheets, workflowService }, input, { rpc }) => {
+  func: async ({ kysely, catalogSheets, workflowService, variables }, input, { rpc }) => {
+    const approvalSeconds = await outreachApprovalSeconds(variables)
     if (input.action === 'approve' || input.action === 'find') {
       refuseInPreview()
       requireAutomation()
     }
-    return outreach({ kysely, catalogSheets }, input, async ({ input: ticket, key }) => {
+    const start: Start = async ({ input: ticket, key }) => {
       const next = await nextRun(
         { kysely, workflowService },
         { workflow, key, again: 'when-finished' },
@@ -75,7 +77,8 @@ export const manageOutreach = pikkuSessionlessFunc({
         }
       }
       return { runId: next.runId, started: !!next.start }
-    })
+    }
+    return outreach({ kysely, catalogSheets }, input, start, approvalSeconds)
   },
 })
 export const outreachLimits = pikkuSessionlessFunc({
@@ -86,10 +89,12 @@ export const outreachLimits = pikkuSessionlessFunc({
   func: async ({ kysely }, caps) => saveCaps(kysely, caps),
 })
 export const checkOutreachApprovals = pikkuSessionlessFunc({
-  description: 'Check that nobody has approved another message in the last 15 seconds.',
+  description: 'Check that nobody has approved another message within the approval window.',
   input: OutreachRun,
   output: OutreachReady,
-  func: async ({ kysely }) => ({ ready: await approvalsSettled(kysely) }),
+  func: async ({ kysely, variables }) => ({
+    ready: await approvalsSettled(kysely, await outreachApprovalSeconds(variables)),
+  }),
 })
 export const reserveOutreachBrowser = pikkuSessionlessFunc({
   description: 'Take the one LinkedIn browser session, unless another unfinished run has it.',
@@ -105,8 +110,8 @@ export const chooseOutreachMessages = pikkuSessionlessFunc({
   description: 'Collect the approved messages that can no longer be cancelled.',
   input: OutreachRun,
   output: OutreachChosen,
-  func: async ({ kysely, workflowRunService }, { runId }) =>
-    chooseMessages(kysely, runId, workflowRunService),
+  func: async ({ kysely, workflowRunService, variables }, { runId }) =>
+    chooseMessages(kysely, runId, workflowRunService, await outreachApprovalSeconds(variables)),
 })
 export const checkOutreachRecipients = pikkuSessionlessFunc({
   description: 'Keep recipients of active, submitted applications whom nobody has contacted.',

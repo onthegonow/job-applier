@@ -313,3 +313,6 @@ export const personas: Persona[] = [
     },
   },
 ]
+
+/** Who sets the app up in the scenarios. Two résumés are on this Mac, and the newest is not theirs. */
+export const newPerson = personas.find(({ name }) => name === 'chief-of-staff')!

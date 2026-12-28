@@ -16,7 +16,7 @@ export const linkedinOutreach = pikkuWorkflowFunc({
     let processed = false
     try {
       if (data.mode === 'send') {
-        await workflow.sleep('Collect simultaneous approvals', '15s')
+        await workflow.sleep('Collect simultaneous approvals', `${data.approvalSeconds ?? 15}s`)
         await workflow.waitFor('Wait for the last approval', {
           check: 'checkOutreachApprovals',
           input: run,

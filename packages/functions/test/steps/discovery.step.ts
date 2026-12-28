@@ -1,0 +1,195 @@
+import assert from 'node:assert/strict'
+import { pikkuScenarioStep } from '#pikku/scenarios'
+import { listingOf, listings, order } from '../lib/fixtures/areas/discovery.js'
+import type { AskedJob } from '../lib/fixtures/flows/answers.js'
+import { eventually, page, plugin, put } from '../lib/fixtures/flows/calls.js'
+import { assistantFor } from './assistant.step.js'
+
+/**
+ * The posting without any known factor has no total. The search estimates it by its title:
+ * 70 × 4 / 5 for the fit and 20 for the place. The assistant's own fit of 2 then gives 48.
+ */
+const [estimate, rated] = [76, 48]
+const preferences = { salary: 'At least €100,000 a year', location: 'Germany' }
+
+type Page = ReturnType<typeof page>
+const tracked = async ({ post }: Page) => (await post('/editor/tracker', {})).jobs
+const readScores = async () =>
+  (await plugin().tool<{ jobs: { scored: number; waiting: number } }>('readSearchPriorities')).jobs
+
+export const hasNoOwnWeights = pikkuScenarioStep<void, { weights: null }>({
+  name: 'hasNoOwnWeights',
+  description: 'has no weights of their own in a file, so the search gives them',
+  default: async () => {
+    put('app/local/profile.json', 'null')
+    return { weights: null }
+  },
+})
+
+/** How many jobs the tracker has, and how many of them get a score. */
+export type JobsBefore = { jobs: number; toScore: number }
+
+export const ranksWhatMatters = pikkuScenarioStep<void, JobsBefore>({
+  name: 'ranksWhatMatters',
+  description: 'ranks what matters in a job',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    await plugin().tool('saveSearchPriorities', { ranking: order, preferences })
+    const jobs = await eventually('the posting of the data folder', async () => {
+      const jobs = await tracked(app)
+      return jobs.some(({ id }) => id === '42') && jobs
+    })
+    const { scored, waiting } = await readScores()
+    // One posting is there already, and waits for its score like the new ones.
+    assert.ok(scored + waiting >= 1)
+    return { jobs: jobs.length, toScore: scored + waiting }
+  },
+})
+
+export type Batch = { batchId: string }
+export type FoundJobs = Batch & { jobIds: string[] }
+
+export const takesInThePostings = pikkuScenarioStep<void, Batch>({
+  name: 'takesInThePostings',
+  description: 'gives the captured postings to the app’s form',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    const { batchId, path } = await app.post('/scout/intakes', {})
+    // The page opens it at the address of the API itself.
+    const link = path.replace(/^\/api\//, '/')
+    const form = await app.request('GET', link)
+    assert.equal(form.status, 200)
+    assert.match(String(form.body), /<form method="post">.*<textarea name="jobs"/s)
+    const postings = listings.map(({ posting }) => posting)
+    const saved = await app.submit(link, { jobs: JSON.stringify(postings) })
+    assert.match(saved.body, new RegExp(`Saved ${postings.length} postings to ${batchId}`))
+    return { batchId }
+  },
+})
+
+export const savesTheBatch = pikkuScenarioStep<Batch, FoundJobs>({
+  name: 'savesTheBatch',
+  description: 'has the postings saved to the list of jobs',
+  virtualUser: true,
+  default: async (_services, { batchId }, { scenarioStep }) => {
+    const { post, request } = page(scenarioStep)
+    const { runId } = await post('/job-applier/runs/discovery', { batchId })
+    type Run = { status: string; error?: string; output?: { jobIds: string[] } }
+    const run = await eventually('the discovery run', async () => {
+      const now = (await request('GET', '/job-applier/runs/' + runId)).body as Run
+      assert.notEqual(now.status, 'failed', String(now.error))
+      return now.status === 'completed' && now
+    })
+    const { jobIds } = run.output!
+    assert.equal(new Set(jobIds).size, listings.length)
+    return { batchId, jobIds }
+  },
+})
+
+/** Each question that was answered, as JSON: the jobs in it, and what matters to the person. */
+export type AskedScores = { asked: string[] }
+type AskedQuestion = { jobs: AskedJob[]; preferences: object }
+
+export const scoresTheJobs = pikkuScenarioStep<{ scored: number; again: number }, AskedScores>({
+  name: 'scoresTheJobs',
+  description: 'scores the jobs, until every one has its score',
+  virtualUser: true,
+  // How many jobs the app puts in one question depends on what is saved by then.
+  default: async (_services, { scored, again }) => {
+    const { assistant, notes } = assistantFor(['score jobs'])
+    const jobsAsked = () => notes.flatMap((note) => (JSON.parse(note) as { jobs: object[] }).jobs)
+    await eventually(`${scored} scores`, async () => {
+      await assistant.work()
+      const now = await readScores()
+      return now.scored === scored && !now.waiting && jobsAsked().length >= again
+    })
+    return { asked: notes }
+  },
+})
+
+export const findsTheJobsListed = pikkuScenarioStep<
+  FoundJobs & AskedScores & JobsBefore,
+  { listed: number }
+>({
+  name: 'findsTheJobsListed',
+  description: 'finds the new jobs in the list with their scores, each asked about once',
+  virtualUser: true,
+  default: async (_services, { jobIds, asked, jobs: before }, { scenarioStep }) => {
+    const jobs = await tracked(page(scenarioStep))
+    assert.equal(jobs.length, before + listings.length)
+    for (const [i, { posting, review, total, scores: factors }] of listings.entries()) {
+      const job = jobs.find(({ id }) => id === jobIds[i])!
+      const [company] = posting.header.split('\n')
+      assert.deepEqual([job.company, job.title, job.url], [company, posting.title, posting.url])
+      assert.deepEqual(
+        [job.status, job.downloaded, job.hiddenFromTracker],
+        ['New', true, undefined],
+      )
+      assert.deepEqual([job.triage?.total, job.triage?.factors], [total, factors], posting.title)
+      assert.deepEqual([job.score, job.preliminary], total ? [total, false] : [estimate, true])
+      assert.equal(job.location, review.location)
+    }
+    // The assistant had each posting whole, with its place, and every one once.
+    const questions = asked.map((each) => JSON.parse(each))
+    const given: AskedJob[] = []
+    for (const { jobs, ...more } of questions) {
+      assert.deepEqual(more.preferences, preferences)
+      given.push(...(jobs as AskedJob[]).filter(({ jobId }) => jobIds.includes(jobId)))
+    }
+    assert.deepEqual(given.map(({ jobId }) => jobId).sort(), [...jobIds].sort())
+    for (const { company, title, location, posting } of given) {
+      const listing = listingOf(company, title)!
+      assert.equal(location, listing.review.location)
+      assert.equal(posting?.replace(/\s+/g, ' '), listing.posting.body.replace(/\s+/g, ' ').trim())
+    }
+    return { listed: jobs.length }
+  },
+})
+
+export const sameBatchChangesNothing = pikkuScenarioStep<
+  { before: string[]; now: string[]; scored: number; listed: number },
+  { listed: number }
+>({
+  name: 'sameBatchChangesNothing',
+  description: 'the same batch again gives the same jobs and scores',
+  default: async (_services, { before, now, scored, listed }, { scenarioStep }) => {
+    assert.deepEqual(now, before)
+    assert.deepEqual(await readScores(), { scored, waiting: 0 })
+    assert.equal((await tracked(page(scenarioStep))).length, listed)
+    return { listed }
+  },
+})
+
+export const writesNotesOnThePostings = pikkuScenarioStep<FoundJobs, { reviewed: number }>({
+  name: 'writesNotesOnThePostings',
+  description: 'writes notes on each posting, with the pay and the way of working',
+  virtualUser: true,
+  default: async (_services, { batchId, jobIds }, { scenarioStep }) => {
+    const reviews = Object.fromEntries(listings.map(({ review }, i) => [jobIds[i], review]))
+    const { reviewedIds } = await page(scenarioStep).post('/scout/review', { batchId, reviews })
+    assert.deepEqual([...reviewedIds].sort(), [...jobIds].sort())
+    return { reviewed: reviewedIds.length }
+  },
+})
+
+export const findsTheNotesInTheList = pikkuScenarioStep<FoundJobs & AskedScores, { jobs: number }>({
+  name: 'findsTheNotesInTheList',
+  description: 'finds the pay and the new scores in the list, each asked about once more',
+  virtualUser: true,
+  default: async (_services, { jobIds, asked }, { scenarioStep }) => {
+    const questions = asked.map((each) => JSON.parse(each) as AskedQuestion)
+    for (const each of questions) assert.deepEqual(each.preferences, preferences)
+    const again = questions.flatMap(({ jobs }) => jobs)
+    assert.equal(again.length, listings.length)
+    const jobs = await tracked(page(scenarioStep))
+    for (const [i, { review, total }] of listings.entries()) {
+      const job = jobs.find(({ id }) => id === jobIds[i])!
+      assert.deepEqual([job.compensation, job.status], [review.pay ?? null, 'New'])
+      assert.equal(job.score, total ?? rated)
+      assert.equal(job.triage?.total, total)
+    }
+    return { jobs: again.length }
+  },
+})

@@ -25,7 +25,7 @@ import {
   type Access,
   type Post,
   type StandIn,
-} from '../flows/assistant.js'
+} from './fixtures/flows/assistant.js'
 import type { Answers, Persona } from './fixtures/onboarding/personas.js'
 
 export { asPlugin, Deviation, type Access, type Post }

@@ -103,3 +103,5 @@ export async function seedPeers(db: Kysely<DB>) {
   await setLearnState(db, studyId, 'done')
   return studyId
 }
+/** What the same session taught about how a résumé should read. */
+export const stylePreference = 'Lead bullets with the scale of the product or team.'

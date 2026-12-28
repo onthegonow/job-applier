@@ -5,6 +5,7 @@ import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, readJson } from './storage.js'
+import { defaultApprovalSeconds } from '../lib/outreach-approval.js'
 import { readTracker } from './tracker.js'
 import type { SearchResult } from './outreach-search.js'
 import { invitationLimit } from './outreach.schemas.js'
@@ -37,8 +38,8 @@ type BoardRow = Selectable<DB['jobApplierOutreachBoards']>
 const boardTable = 'jobApplierOutreachBoards'
 const leadTable = 'jobApplierOutreachLeads'
 const stateTable = 'jobApplierOutreachState'
-/** How long approvals are collected, and can be taken back, before anything is sent. */
-export const approvalWindow = 15000
+/** The file from before the database gives the end of this window instead of the approval. */
+const savedWindow = 15_000
 
 export const active = (job?: Job) =>
   job && !job.hiddenFromTracker && !/withdrawn|rejected|closed|archived/i.test(job.status)
@@ -164,8 +165,7 @@ export async function importQueue(db: Store) {
                 : l.state,
         }),
         reservedProfile: holds ? l.id : null,
-        approvedAt:
-          l.state === 'queued' ? Math.max(0, (saved.deadline ?? 0) - approvalWindow) : null,
+        approvedAt: l.state === 'queued' ? Math.max(0, (saved.deadline ?? 0) - savedWindow) : null,
       })
     }
     for (const row of rows) await tx.insertInto(leadTable).values(row).execute()
@@ -436,7 +436,12 @@ export type Start = (start: {
  * A run starts before the approval or search that names it is saved. A crash between the two
  * leaves a run with nothing to do, never an approved message that no run knows about.
  */
-export async function outreach(s: Services, input: LeadInput, start: Start) {
+export async function outreach(
+  s: Services,
+  input: LeadInput,
+  start: Start,
+  approvalSeconds = defaultApprovalSeconds,
+) {
   const db = s.kysely
   const { jobId, action } = input
   await importQueue(db)
@@ -455,7 +460,10 @@ export async function outreach(s: Services, input: LeadInput, start: Start) {
       // At today's limit no send starts. The approval waits for the scheduled check tomorrow.
       const run =
         today.sent < today.cap &&
-        (await start({ input: { mode: 'send' }, key: 'outreach-send:' + input.revision }))
+        (await start({
+          input: { mode: 'send', approvalSeconds },
+          key: 'outreach-send:' + input.revision,
+        }))
       await inTransaction(db, (tx) =>
         changeLead(tx, input, submitted(job), {
           approvedAt: Date.now(),
@@ -500,7 +508,7 @@ export async function outreach(s: Services, input: LeadInput, start: Start) {
     }),
     invitationLimit,
     busy: !!b?.search,
-    deadline: waiting ? waiting + approvalWindow : 0,
+    deadline: waiting ? waiting + approvalSeconds * 1000 : 0,
     checked: b?.checked,
     error: b?.error,
   }
