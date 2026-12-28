@@ -7,8 +7,8 @@ on:
 
 jobs:
   checks:
-    # The last version whose commands the pinned @pikku/cli has. The next one runs `pikku lint`, which 0.12.233 lacks.
-    # Move this together with @pikku/cli. ci.yml lints.
+    # The next version runs `pikku lint`, which refuses a project that still has oxlint: it wants the rules in the
+    # [lint] section of bunfig.toml. Move this once they are there. ci.yml lints.
     uses: pikkujs/pikku/.github/workflows/pikku-checks.yml@7d89452e05a486bd1709f64ab2384a1144d73f25
     with:
       # The template ships no migrations, so they are generated here. A project that has them skips this, so CI never

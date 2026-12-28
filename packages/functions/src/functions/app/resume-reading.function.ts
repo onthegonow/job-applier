@@ -30,7 +30,7 @@ import {
 import { jobApplierPaths } from '../../job-applier/storage.js'
 import { nextRun } from '../../lib/start-once.js'
 import { collectTask, startTask } from '../../providers/registry.js'
-import { StartedTextTask } from '../assistant/text-task.schemas.js'
+import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 // The steps of `resume.workflow.ts`. They carry a revision and counts. The résumé is only in the
 // task's prompt and answer, which are deleted once the reading is saved.

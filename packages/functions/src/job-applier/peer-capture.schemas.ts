@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { StartedTextTask } from '../functions/assistant/text-task.schemas.js'
+import { StartedTextTask } from '../schemas/assistant/text-task.schemas.js'
 import { StudyKey } from './peer-study.schemas.js'
 
 // What the steps of `studyRolePeers` pass on. It is kept in the run history, so it never holds a

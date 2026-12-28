@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { StartedTextTask } from '../functions/assistant/text-task.schemas.js'
+import { StartedTextTask } from '../schemas/assistant/text-task.schemas.js'
 
 export const Segment = z.object({
   id: z.number().int(),

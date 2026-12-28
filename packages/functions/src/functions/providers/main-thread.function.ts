@@ -13,7 +13,7 @@ import {
 import { assistantById } from '../../providers/detect.js'
 import { heardFrom, mainThreadOf, onOldPlugin } from '../../providers/main-thread.js'
 import { readSettings } from '../../providers/settings.js'
-import { MainThreadView } from './provider.schemas.js'
+import { MainThreadView } from '../../schemas/providers/provider.schemas.js'
 
 /**
  * Who calls, as the assistant's own program tells its tools server. The model that asks for a tool

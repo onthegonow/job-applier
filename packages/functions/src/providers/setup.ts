@@ -5,7 +5,7 @@ import {
   AssistantProblem,
   type AssistantView,
   type SetupView,
-} from '../functions/providers/provider.schemas.js'
+} from '../schemas/providers/provider.schemas.js'
 import { HELD } from '../job-applier/pause.js'
 import { readBinding, type Binding } from '../job-applier/lead-feed.js'
 import { nextRun } from '../lib/start-once.js'

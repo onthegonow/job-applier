@@ -19,7 +19,7 @@ import { recordSuggestions } from '../../learning/learning-store.js'
 import { preferencesFor } from '../../learning/preferences.js'
 import { collectTask, startTask } from '../../providers/registry.js'
 import type { TaskRequest } from '../../providers/contract.js'
-import { StartedTextTask } from '../assistant/text-task.schemas.js'
+import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 /** One text task under the step's own key, so a step that runs again finds what it started. */
 function request<T>(

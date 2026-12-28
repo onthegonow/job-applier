@@ -3,7 +3,7 @@ import { browserIssue, steeringReplies } from '../../src/job-applier/codex-clien
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
+import { CaptureInput } from '../../src/schemas/forms/forms.schemas.js'
 import {
   idleSeconds,
   pendingField,

@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
-import { CaptureInput } from '../../../../src/functions/forms/forms.schemas.js'
+import { CaptureInput } from '../../../../src/schemas/forms/forms.schemas.js'
 import {
   captureSubmissionForm,
   getSubmissionForm,

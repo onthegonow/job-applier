@@ -7,7 +7,7 @@ import type {
   SetupView,
   TerminalSetup,
   TerminalSetupInput,
-} from '../functions/providers/provider.schemas.js'
+} from '../schemas/providers/provider.schemas.js'
 import { isThread } from '../job-applier/lead-feed.js'
 
 // Setup for an agent that asks its user. It talks to the running app, which owns the data, and

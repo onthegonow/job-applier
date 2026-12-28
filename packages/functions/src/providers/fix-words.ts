@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 // The words Settings shows. Read here too, so the main thread is told the same.
 import words from '../../../../apps/app/messages/en.json' with { type: 'json' }
-import type { AssistantFix, AssistantProblem } from '../functions/providers/provider.schemas.js'
+import type { AssistantFix, AssistantProblem } from '../schemas/providers/provider.schemas.js'
 
 const fixes: Partial<Record<z.infer<typeof AssistantProblem>, z.infer<typeof AssistantFix>>> = {
   not_installed: 'provider__fixInstall',

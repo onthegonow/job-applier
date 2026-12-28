@@ -1,3 +1,4 @@
+import type { JSONValue } from '@pikku/core/utils'
 import { ConflictError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import type { GoogleSheetsGateway } from '../../job-applier/google-sheets.js'
@@ -19,7 +20,7 @@ import {
   ConnectorSnapshot,
   SheetSyncInput,
   SheetSyncStatus,
-} from './sheet-sync.schemas.js'
+} from '../../schemas/workflow/sheet-sync.schemas.js'
 
 const syncWorkflow = 'syncApplicationCatalogs'
 const planWorkflow = 'connectorCatalogPlan'
@@ -174,7 +175,7 @@ export const planConnectorCatalogSync = pikkuSessionlessFunc({
     return {
       token: runId,
       updates: plan.updates,
-      preconditions: plan.preconditions,
+      preconditions: plan.preconditions as { range: string; values: JSONValue[][] }[],
       conflicts: plan.conflicts.length,
     }
   },

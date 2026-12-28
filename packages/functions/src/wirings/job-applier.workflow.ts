@@ -6,7 +6,7 @@ import {
   ReviewDecision,
   StartApplicationInput,
   StartDiscoveryInput,
-} from '../functions/workflow/workflow.schemas.js'
+} from '../schemas/workflow/workflow.schemas.js'
 
 // Pikku reads the reason from a literal in this file. `application-review.ts` names the same gate.
 export const applicationReviewReason = 'Review the prepared application'

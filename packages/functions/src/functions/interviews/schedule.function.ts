@@ -42,7 +42,7 @@ import { settings } from '../../job-applier/inbox.js'
 import { nextRun } from '../../lib/start-once.js'
 import { collectTask, ProviderError, startTask } from '../../providers/registry.js'
 import { automationRefusal } from '../../providers/settings.js'
-import { StartedTextTask } from '../assistant/text-task.schemas.js'
+import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 // The steps of `interview-reply.workflow.ts`. They carry IDs and numbers. The request, the
 // calendar and the draft are only in the task's prompt, which is deleted once its answer is saved.

@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { JobId } from '../functions/applications/application-cli.schemas.js'
-import { StartedTextTask } from '../functions/assistant/text-task.schemas.js'
+import { JobId } from '../schemas/applications/application-cli.schemas.js'
+import { StartedTextTask } from '../schemas/assistant/text-task.schemas.js'
 
 /** The name of the gate, so the answer lands on the gate the workflow opened. */
 export const interviewReplyApproval = 'Approve the interview reply'

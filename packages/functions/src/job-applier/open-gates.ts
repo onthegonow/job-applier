@@ -1,5 +1,5 @@
 import type { SingletonServices } from '#pikku/function'
-import { JobId } from '../functions/applications/application-cli.schemas.js'
+import { JobId } from '../schemas/applications/application-cli.schemas.js'
 import { HELD } from './pause.js'
 
 type Runs = Pick<NonNullable<SingletonServices['workflowRunService']>, 'listRuns' | 'getRunSteps'>

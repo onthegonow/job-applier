@@ -22,7 +22,7 @@ import {
   StartedReview,
   WorkflowRunInput,
   WorkflowRunOutput,
-} from './workflow.schemas.js'
+} from '../../schemas/workflow/workflow.schemas.js'
 
 export const startDiscovery = pikkuSessionlessFunc({
   description: 'Start a durable local discovery batch.',

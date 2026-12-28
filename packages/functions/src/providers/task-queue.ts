@@ -1,3 +1,4 @@
+import type { JSONValue } from '@pikku/core/utils'
 import { randomUUID } from 'node:crypto'
 import type { ExpressionBuilder, Kysely, Updateable } from 'kysely'
 import { z } from 'zod'
@@ -351,7 +352,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         part: 1,
         parts: parts.length,
         prompt: parts[0],
-        schema: JSON.parse(row.answerSchema) as Record<string, unknown>,
+        schema: JSON.parse(row.answerSchema) as Record<string, JSONValue>,
         deadlineMs: row.deadlineMs,
       }
     },

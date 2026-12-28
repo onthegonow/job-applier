@@ -1,6 +1,6 @@
 import type { z } from 'zod'
 import type { SingletonServices } from '#pikku/function'
-import { ResumeCheckpoint } from '../functions/workflow/workflow.schemas.js'
+import { ResumeCheckpoint } from '../schemas/workflow/workflow.schemas.js'
 import { packetIsCurrent } from './applications.js'
 import { unsettledDocuments } from './document-proposals.js'
 import { approvalGate, openGates, type Gate } from './open-gates.js'

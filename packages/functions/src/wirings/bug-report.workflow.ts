@@ -1,10 +1,5 @@
-import { wireScheduler } from '#pikku/scheduler'
 import { pikkuWorkflowFunc } from '#pikku/workflow'
-import {
-  BugReportId,
-  BugReportSent,
-  resendBugReports,
-} from '../functions/app/bug-report.function.js'
+import { BugReportId, BugReportSent } from '../functions/app/bug-report.function.js'
 
 export const resendBugReport = pikkuWorkflowFunc({
   description:
@@ -23,5 +18,3 @@ export const resendBugReport = pikkuWorkflowFunc({
     return { sent: !arrival.timedOut }
   },
 })
-
-wireScheduler({ name: 'resendBugReports', schedule: '20 * * * *', func: resendBugReports })

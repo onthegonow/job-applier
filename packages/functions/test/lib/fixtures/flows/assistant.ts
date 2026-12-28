@@ -9,7 +9,7 @@ import type {
   ReadTaskPartOutput,
   SubmitTaskOutput,
   TaskStepOutput,
-} from '../../../../src/functions/assistant/tasks.schemas.js'
+} from '../../../../src/schemas/assistant/tasks.schemas.js'
 import type { Capability } from '../../../../src/providers/contract.js'
 import {
   pluginHeader,

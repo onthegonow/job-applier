@@ -16,7 +16,7 @@ import {
   TextTaskProgress,
   UsageLimit,
   WaitedTextTask,
-} from './text-task.schemas.js'
+} from '../../schemas/assistant/text-task.schemas.js'
 
 // Every text task has the workflow in `text-task.workflow.ts`. A feature writes its own start
 // step, which builds the prompt from IDs, and its own save step. The other two are shared.

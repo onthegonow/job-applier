@@ -7,7 +7,7 @@ import {
   StartReadingInput,
 } from '../../interviews/interview.schemas.js'
 import { readingWork } from '../../interviews/interview-view.js'
-import { StartedTextTask } from '../assistant/text-task.schemas.js'
+import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 import {
   transcriptOf,
   ReadingAnswer,

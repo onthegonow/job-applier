@@ -6,7 +6,7 @@ import {
   confirmLocalReceipt,
   inspectApplicationPreparation,
   recordLocalAttempt,
-} from '../functions/applications/application-cli.functions.js'
+} from '../functions/applications/application-cli.function.js'
 
 import { recoverResumeDecisions } from '../functions/editor/learning.function.js'
 import { setUpInTerminal } from '../functions/providers/provider.function.js'

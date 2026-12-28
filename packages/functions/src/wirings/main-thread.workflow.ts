@@ -1,10 +1,5 @@
-import { wireScheduler } from '#pikku/scheduler'
 import { pikkuWorkflowFunc } from '#pikku/workflow'
-import {
-  WakeInput,
-  WakeOutput,
-  wakeWaitingThread,
-} from '../functions/providers/wake-thread.function.js'
+import { WakeInput, WakeOutput } from '../functions/providers/wake-thread.function.js'
 
 export const wakeMainThread = pikkuWorkflowFunc({
   description: 'Tell the main thread that something is new, once for each time something is.',
@@ -34,5 +29,3 @@ export const wakeMainThread = pikkuWorkflowFunc({
     return result
   },
 })
-
-wireScheduler({ name: 'wakeWaitingThread', schedule: '* * * * *', func: wakeWaitingThread })

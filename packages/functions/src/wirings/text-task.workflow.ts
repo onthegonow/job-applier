@@ -7,7 +7,7 @@ import {
   TextCheckResult,
   TextTaskProgress,
   WaitedTextTask,
-} from '../functions/assistant/text-task.schemas.js'
+} from '../schemas/assistant/text-task.schemas.js'
 
 /** The gate that `tellWaiters` answers, or else the backup. No person does, and it is on no list. */
 export const taskEnded = 'The task ended'

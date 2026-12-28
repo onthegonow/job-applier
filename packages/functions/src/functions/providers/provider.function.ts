@@ -17,7 +17,7 @@ import {
   SetupView,
   TerminalSetup,
   TerminalSetupInput,
-} from './provider.schemas.js'
+} from '../../schemas/providers/provider.schemas.js'
 
 export const pickTextProvider = pikkuSessionlessFunc({
   description: 'Say which assistant this run belongs to. The run keeps it to the end.',

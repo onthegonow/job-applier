@@ -2,8 +2,8 @@ import { Criterion } from './assessment.schemas.js'
 import { CompanyId } from './company.schemas.js'
 import { Triage } from './search-priorities.schemas.js'
 import { z } from 'zod'
-import { JobId } from '../functions/applications/application-cli.schemas.js'
-import { FormId, EditableAnswer } from '../functions/forms/forms.schemas.js'
+import { JobId } from '../schemas/applications/application-cli.schemas.js'
+import { FormId, EditableAnswer } from '../schemas/forms/forms.schemas.js'
 export const Step = z.enum(['resume', 'form', 'letter', 'outreach'])
 const Kind = z.enum(['capture', 'fill', 'lead'])
 const Request = z.object({

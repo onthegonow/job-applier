@@ -23,6 +23,6 @@
   "packages/functions/src/job-applier/submission.ts": 1,
   "packages/functions/src/job-applier/tracker.ts": 4,
   "packages/functions/src/wirings/codex.http.ts": 3,
-  "packages/functions/src/wirings/codex.scheduler.ts": 1,
+  "packages/functions/src/wirings/codex.cron.ts": 1,
   "packages/functions/src/wirings/codex.workflow.ts": 3
 }

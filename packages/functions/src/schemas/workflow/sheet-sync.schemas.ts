@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { Json } from '../../lib/json.js'
 
 export const SheetSyncInput = z.object({})
 export const SheetSyncStatus = z.object({
@@ -18,8 +19,8 @@ export const ConnectorConfirm = ConnectorSnapshot.extend({
 })
 export const ConnectorPlan = z.object({
   token: z.string(),
-  updates: z.array(z.object({ range: z.string(), values: z.array(z.array(z.unknown())) })),
-  preconditions: z.array(z.object({ range: z.string(), values: z.array(z.array(z.unknown())) })),
+  updates: z.array(z.object({ range: z.string(), values: z.array(z.array(Json)) })),
+  preconditions: z.array(z.object({ range: z.string(), values: z.array(z.array(Json)) })),
   conflicts: z.number().int().nonnegative(),
 })
 

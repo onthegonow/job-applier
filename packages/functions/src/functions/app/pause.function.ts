@@ -1,6 +1,6 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { pauseState, setPersonPause } from '../../job-applier/pause.js'
-import { NoInput, PauseOutput, SetPauseInput } from './app.schemas.js'
+import { NoInput, PauseOutput, SetPauseInput } from '../../schemas/app/app.schemas.js'
 
 export const getPause = pikkuSessionlessFunc({
   mcp: true,

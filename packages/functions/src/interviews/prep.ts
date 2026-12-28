@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { NotFoundError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
-import { JobId } from '../functions/applications/application-cli.schemas.js'
+import { JobId } from '../schemas/applications/application-cli.schemas.js'
 import { InterviewItem, Quote } from './interview.schemas.js'
 
 export const PrepInput = z.object({ jobId: JobId })

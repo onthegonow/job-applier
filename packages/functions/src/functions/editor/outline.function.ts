@@ -15,7 +15,7 @@ import {
   DecidedProposal,
 } from '../../job-applier/outline.schemas.js'
 
-import { WorkflowRunOutput } from '../workflow/workflow.schemas.js'
+import { WorkflowRunOutput } from '../../schemas/workflow/workflow.schemas.js'
 import { saveOutline, runPath, lockedPlan } from '../../job-applier/outline.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 

@@ -1,6 +1,4 @@
-import { wireScheduler } from '#pikku/scheduler'
 import { pikkuWorkflowFunc } from '#pikku/workflow'
-import { mailKeptBugReports } from '../functions/bug-report.function.js'
 import { NoInput, UnmailedReports } from '../updates.schemas.js'
 
 export const mailBugReports = pikkuWorkflowFunc({
@@ -26,5 +24,3 @@ export const mailBugReports = pikkuWorkflowFunc({
     return found
   },
 })
-
-wireScheduler({ name: 'mailKeptBugReports', schedule: '10 * * * *', func: mailKeptBugReports })

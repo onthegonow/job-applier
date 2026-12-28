@@ -2,7 +2,7 @@ import { NotFoundError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { preparedPacket } from '../../job-applier/application-review.js'
 import { readPreparedResume } from '../../job-applier/applications.js'
-import { WorkflowRunInput } from './workflow.schemas.js'
+import { WorkflowRunInput } from '../../schemas/workflow/workflow.schemas.js'
 
 export const viewPreparedResume = pikkuSessionlessFunc({
   description: 'Open the exact prepared résumé linked to a local application workflow.',

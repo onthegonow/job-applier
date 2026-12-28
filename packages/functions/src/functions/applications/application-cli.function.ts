@@ -18,7 +18,7 @@ import {
   JobInput,
   LetterExportOutput,
   PrepareInput,
-} from './application-cli.schemas.js'
+} from '../../schemas/applications/application-cli.schemas.js'
 
 export const buildResumeSnapshot = pikkuSessionlessFunc({
   description: 'Build private résumé snapshots from verified regional masters.',

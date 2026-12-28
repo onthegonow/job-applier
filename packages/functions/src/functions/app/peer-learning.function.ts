@@ -11,7 +11,7 @@ import {
 } from '../../job-applier/peer-learning.js'
 import { PeerStudyKept, StudyKey } from '../../job-applier/peer-study.schemas.js'
 import { collectTask, startTask } from '../../providers/registry.js'
-import { StartedTextTask } from '../assistant/text-task.schemas.js'
+import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 // The steps of `peer-learning.workflow.ts`. The profiles and the résumé are only in the task's
 // prompt, which is deleted once the suggestions are saved.

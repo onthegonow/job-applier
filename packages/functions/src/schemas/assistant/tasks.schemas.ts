@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { Json } from '../../lib/json.js'
 import { ReleaseReason, SubmitOutcome } from '../../providers/task-queue.js'
 
 const TaskId = z.string().min(1).max(200)
@@ -20,7 +21,7 @@ export const ClaimTaskOutput = z.object({
     .object({
       claimToken: z.string(),
       ...Part,
-      schema: z.record(z.string(), z.unknown()),
+      schema: z.record(z.string(), Json),
       deadlineMs: z.number(),
     })
     .nullable(),
@@ -29,10 +30,10 @@ export const TaskStepInput = z.object({
   taskId: TaskId,
   claimToken: ClaimToken,
   name: z.string().min(1).max(100),
-  input: z.record(z.string(), z.unknown()),
+  input: z.record(z.string(), Json),
 })
 /** `live` is false when the claim is over, or the prompt was not all read. */
-export const TaskStepOutput = z.object({ live: z.boolean(), answer: z.unknown() })
+export const TaskStepOutput = z.object({ live: z.boolean(), answer: Json })
 export const ReadTaskPartInput = z.object({
   taskId: TaskId,
   claimToken: ClaimToken,

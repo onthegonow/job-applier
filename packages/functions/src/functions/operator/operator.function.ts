@@ -1,9 +1,11 @@
+import type { JSONValue } from '@pikku/core/utils'
 import { z } from 'zod'
+import { Json } from '../../lib/json.js'
 import { NotFoundError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { getMCPToolsMeta } from '#pikku/mcp'
 import { getSchema } from '#pikku/utils'
-import { JobId } from '../applications/application-cli.schemas.js'
+import { JobId } from '../../schemas/applications/application-cli.schemas.js'
 import { FeedView } from '../../job-applier/inbox.schemas.js'
 import { checkFeed } from '../../job-applier/lead-feed.js'
 import { ActionItem, WorkItem } from '../../job-applier/action-items.schemas.js'
@@ -24,15 +26,15 @@ export const OperatorTools = z.object({
     z.object({
       name: z.string(),
       description: z.string(),
-      inputSchema: z.record(z.string(), z.unknown()),
+      inputSchema: z.record(z.string(), Json),
     }),
   ),
 })
 export const OperatorCall = z.object({
   name: z.string().max(96),
-  input: z.record(z.string(), z.unknown()).optional(),
+  input: z.record(z.string(), Json).optional(),
 })
-export const OperatorAnswer = z.object({ result: z.unknown() })
+export const OperatorAnswer = z.object({ result: Json })
 
 /** The thread as the assistant itself reports it, never as the model writes it. */
 const MainThread = z.string().max(100).optional()
@@ -80,7 +82,10 @@ export const listOperatorTools = pikkuSessionlessFunc({
     tools: Object.entries(getMCPToolsMeta()).map(([name, { description, inputSchema }]) => ({
       name,
       description: description ?? '',
-      inputSchema: (inputSchema && getSchema(inputSchema)) || { type: 'object' },
+      inputSchema: ((inputSchema && getSchema(inputSchema)) || { type: 'object' }) as Record<
+        string,
+        JSONValue
+      >,
     })),
   }),
 })
@@ -169,7 +174,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
     }
     if (!Object.hasOwn(tools, name) || !Object.hasOwn(getMCPToolsMeta(), name))
       throw new NotFoundError('No such tool.')
-    return { result: await tools[name as keyof typeof tools]() }
+    return { result: (await tools[name as keyof typeof tools]()) as JSONValue }
   },
 })
 

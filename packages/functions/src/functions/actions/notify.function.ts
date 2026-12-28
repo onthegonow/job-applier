@@ -1,6 +1,11 @@
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { claimNotices, menuState } from '../../job-applier/notify.js'
-import { ClaimedNotices, ClaimNoticesInput, MenuState, MenuStateInput } from './notify.schemas.js'
+import {
+  ClaimedNotices,
+  ClaimNoticesInput,
+  MenuState,
+  MenuStateInput,
+} from '../../schemas/actions/notify.schemas.js'
 
 export const readMenuState = pikkuSessionlessFunc({
   description: 'Say for the menu-bar icon whether work runs, work waits or everything is paused.',

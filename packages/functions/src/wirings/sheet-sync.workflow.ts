@@ -5,7 +5,7 @@ import {
   ConnectorPlanInput,
   ConnectorPlanResult,
   SheetSyncInput,
-} from '../functions/workflow/sheet-sync.schemas.js'
+} from '../schemas/workflow/sheet-sync.schemas.js'
 
 export const CONNECTOR_ROWS = 'The connector confirms the planned rows'
 export const SYNC_STOPPED =

@@ -18,7 +18,7 @@ import {
   saveSuggestions,
 } from '../../learning/suggest-rules.js'
 import { collectTask, startTask } from '../../providers/registry.js'
-import { StartedTextTask } from '../assistant/text-task.schemas.js'
+import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 export const chooseRuleEvidence = pikkuSessionlessFunc({
   description: 'Count the recorded decisions a rule could rest on, and fix where they end.',

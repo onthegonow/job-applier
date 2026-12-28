@@ -1,7 +1,7 @@
 import type { Kysely } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
-import type { MainThreadView } from '../functions/providers/provider.schemas.js'
+import type { MainThreadView } from '../schemas/providers/provider.schemas.js'
 import { newUpdates } from '../job-applier/inbox.js'
 import { checkState, silentMs, wakeAfter, type Binding } from '../job-applier/lead-feed.js'
 import { isPaused } from '../job-applier/pause.js'

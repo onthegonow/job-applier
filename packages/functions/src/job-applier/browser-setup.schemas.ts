@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { Json } from '../lib/json.js'
 
 export const BrowserSetupInput = z.object({
   use: z
@@ -32,6 +33,6 @@ export const BrowserSetup = z.object({
 })
 export const BrowseInput = z.object({
   name: z.string().max(40).describe('Which call to make. Leave out to list the calls.').optional(),
-  input: z.record(z.string(), z.unknown()).optional().describe('The input of that call.'),
+  input: z.record(z.string(), Json).optional().describe('The input of that call.'),
 })
-export const BrowseOutput = z.object({ answer: z.unknown() })
+export const BrowseOutput = z.object({ answer: Json })

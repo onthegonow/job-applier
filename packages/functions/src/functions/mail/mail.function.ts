@@ -4,7 +4,7 @@ import { NotFoundError } from '#pikku/error'
 import { settings } from '../../job-applier/inbox.js'
 import { fileMail } from '../../mail/mail-store.js'
 import { MailItem, MovesForward } from '../../mail/mail.schemas.js'
-import { JobId } from '../applications/application-cli.schemas.js'
+import { JobId } from '../../schemas/applications/application-cli.schemas.js'
 
 export const MailToSettleInput = z.object({})
 export const MailToSettle = z.object({

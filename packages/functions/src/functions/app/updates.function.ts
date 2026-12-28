@@ -7,7 +7,7 @@ import {
   PrepareUpdateOutput,
   ReleasedOutput,
   UpdateStatusOutput,
-} from './app.schemas.js'
+} from '../../schemas/app/app.schemas.js'
 
 export const getAppUpdates = pikkuSessionlessFunc({
   description: 'Give the running version and the newest one the Mac app has found.',

@@ -14,7 +14,7 @@
     "tsc": "tsc --noEmit --incremental --tsBuildInfoFile node_modules/.cache/app-tsc.tsbuildinfo"
   },
   "dependencies": {
-    "@pikku/fetch": "0.12.16",
+    "@pikku/fetch": "0.12.18",
     "@pikku/react": "^0.12.24",
     "@platejs/comment": "^53.0.0",
     "@platejs/suggestion": "^53.6.1",

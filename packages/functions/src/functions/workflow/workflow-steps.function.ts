@@ -15,7 +15,7 @@ import {
   StartDiscoveryInput,
   TrackerProposalInput,
   TrackerProposalSummary,
-} from './workflow.schemas.js'
+} from '../../schemas/workflow/workflow.schemas.js'
 
 export const ArchiveBatchInput = StartDiscoveryInput.pick({ batchId: true })
 

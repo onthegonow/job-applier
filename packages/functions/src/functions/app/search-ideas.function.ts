@@ -9,7 +9,7 @@ import {
   StartSearchIdeasInput,
 } from '../../job-applier/search-ideas.schemas.js'
 import { collectTask, startTask } from '../../providers/registry.js'
-import { StartedTextTask } from '../assistant/text-task.schemas.js'
+import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 // The steps of `search-ideas.workflow.ts`. The résumé is only in the task's prompt, which is
 // deleted once the ideas are saved.

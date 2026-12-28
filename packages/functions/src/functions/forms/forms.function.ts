@@ -27,7 +27,7 @@ import {
   QuestionEditOutput,
   QuestionTableInput,
   QuestionTableOutput,
-} from './forms.schemas.js'
+} from '../../schemas/forms/forms.schemas.js'
 
 export const captureLocalSubmissionForm = pikkuSessionlessFunc({
   description:

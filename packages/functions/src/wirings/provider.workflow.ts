@@ -1,5 +1,5 @@
 import { pikkuWorkflowFunc } from '#pikku/workflow'
-import { AssistantCheck, ProviderKey } from '../functions/providers/provider.schemas.js'
+import { AssistantCheck, ProviderKey } from '../schemas/providers/provider.schemas.js'
 
 // A failed check ends as a failed run whose message is the reason's code. Setup reads it from
 // there, so nothing else has to remember how a check went.

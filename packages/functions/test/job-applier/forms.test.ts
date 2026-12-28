@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
+import { CaptureInput } from '../../src/schemas/forms/forms.schemas.js'
 import {
   captureSubmissionForm,
   editSubmissionQuestion,

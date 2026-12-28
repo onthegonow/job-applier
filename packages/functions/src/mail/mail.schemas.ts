@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { JobId } from '../functions/applications/application-cli.schemas.js'
+import { JobId } from '../schemas/applications/application-cli.schemas.js'
 
 export const MailItemKind = z.enum([
   'receipt',

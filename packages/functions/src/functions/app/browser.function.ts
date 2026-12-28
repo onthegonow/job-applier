@@ -1,3 +1,4 @@
+import type { JSONValue } from '@pikku/core/utils'
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { browseForMain, mainTools } from '../../job-applier/browser-steps.js'
@@ -51,9 +52,9 @@ export const browseInBackground = pikkuSessionlessFunc({
   input: BrowseInput,
   output: BrowseOutput,
   func: async ({ kysely, catalogSheets, backgroundBrowser }, { name, input = {} }) => {
-    if (!name) return { answer: { calls: mainTools } }
+    if (!name) return { answer: { calls: mainTools as JSONValue } }
     refuseInPreview()
     const services = { kysely, catalogSheets, backgroundBrowser }
-    return { answer: await browseForMain(services, { name, input }) }
+    return { answer: (await browseForMain(services, { name, input })) as JSONValue }
   },
 })

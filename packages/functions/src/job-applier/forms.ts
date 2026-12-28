@@ -13,7 +13,7 @@ import type {
   FormSummary,
   QuestionEditInput,
   QuestionTableRow,
-} from '../functions/forms/forms.schemas.js'
+} from '../schemas/forms/forms.schemas.js'
 import type { GoogleSheetsGateway, SheetUpdate } from './google-sheets.js'
 import {
   digest,

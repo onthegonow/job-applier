@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { JobId } from '../functions/applications/application-cli.schemas.js'
-import { PauseOutput } from '../functions/app/app.schemas.js'
+import { JobId } from '../schemas/applications/application-cli.schemas.js'
+import { PauseOutput } from '../schemas/app/app.schemas.js'
 import { RequestStatus } from './activity.js'
 import { FeedView } from './inbox.schemas.js'
 

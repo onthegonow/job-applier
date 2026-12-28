@@ -33,7 +33,7 @@ import {
   listSubmissionForms,
   reviseSubmissionAnswer,
 } from '../../src/job-applier/forms.js'
-import { CaptureInput } from '../../src/functions/forms/forms.schemas.js'
+import { CaptureInput } from '../../src/schemas/forms/forms.schemas.js'
 import { TrackerChange } from '../../src/job-applier/tracker.schemas.js'
 import {
   archiveOutOfScope,

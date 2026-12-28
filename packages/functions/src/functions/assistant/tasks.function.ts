@@ -1,3 +1,4 @@
+import type { JSONValue } from '@pikku/core/utils'
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { readBinding } from '../../job-applier/lead-feed.js'
@@ -23,7 +24,7 @@ import {
   TaskStepOutput,
   WaitForTasksInput,
   WaitForTasksOutput,
-} from './tasks.schemas.js'
+} from '../../schemas/assistant/tasks.schemas.js'
 
 export const listAssistantTasks = pikkuSessionlessFunc({
   description: 'List the IDs and kinds of waiting assistant tasks, never their content.',
@@ -64,7 +65,7 @@ export const answerAssistantTaskStep = pikkuSessionlessFunc({
     try {
       const services = { kysely, catalogSheets, backgroundBrowser }
       const answer = await answerStep(services, { ...step, handler }, { name, input })
-      return { live: true, answer }
+      return { live: true, answer: answer as JSONValue }
     } catch (error) {
       const { data } = Blocked.shape.blocked.safeParse((error as Error).message)
       if (data) return { live: true, answer: { stop: true, blocked: data } }
