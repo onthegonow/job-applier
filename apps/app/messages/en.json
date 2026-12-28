@@ -1379,9 +1379,8 @@
   "peers__needsNote": "What was read so far is kept. The study goes on from there when you continue.",
   "peers__problem_assistant": "No assistant could do the reading. Choose one in Settings.",
   "peers__problem_sign_in": "LinkedIn asked for a sign-in. Sign in to LinkedIn in the browser your assistant uses.",
-  "peers__problem_limit": "LinkedIn showed a check or a limit. Open LinkedIn yourself, answer the check, or wait a while.",
+  "peers__problem_limit": "LinkedIn showed a check, a limit or something else that needs you. Open LinkedIn yourself and sort it out, or wait a while.",
   "peers__problem_too_few": "Fewer than 3 profiles could be read, which is too few to learn from.",
-  "peers__problem_nothing_to_compare": "There was nothing to compare your picks with: neither your LinkedIn profile nor a résumé could be read. Add your résumé in Settings, then try again.",
   "peers__problem_other": "Something went wrong while the study ran.",
   "peers__settings": "Open Settings",
   "peers__unread": "Not read yet. It counts as a pick once it is read.",
@@ -1402,5 +1401,12 @@
   "peers__featured": "Has a Featured section",
   "peers__featuredNone": "No Featured section",
   "peers__recommendations": "Recommendations: {count}",
-  "peers__rulesNone": "Nothing here was strong enough to become a résumé preference."
+  "peers__rulesNone": "Nothing here was strong enough to become a résumé preference.",
+  "peers__learnNothing": "There was nothing to compare your picks with: neither your LinkedIn profile nor a résumé could be read. Add your résumé in Settings, then try again.",
+  "peers__problem_interrupted": "The reading stopped on an error, or waited too long for the browser. Run it again.",
+  "peers__learnTooFew": "Too few of your picks could be used. Vote up at least 3 examples that were read, then try again.",
+  "peers__learnSignedOut": "Your assistant is signed out. Sign in to it, then try again.",
+  "peers__learnQuota": "Your assistant has reached its usage limit. Try again later.",
+  "peers__disagree": "Your LinkedIn and résumé disagree",
+  "peers__rulesPaused": "Learning is switched off in your résumé rules, so no résumé preferences were made."
 }

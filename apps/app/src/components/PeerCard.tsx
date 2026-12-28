@@ -18,6 +18,12 @@ import { asI18n, m } from '@/i18n/messages'
 import { usePendingEdit } from '@/lib/desktop'
 import { useVote, type Profile } from '@/lib/peers'
 
+/** Texts of a profile on one line, without the ones it does not have. */
+function Dotted({ texts }: { texts: string[] }) {
+  const line = texts.filter(Boolean).join(' · ')
+  return asI18n(line)
+}
+
 /** One person of a study: the vote, the note, and the profile as it was read. */
 export function PeerCard({ studyId, profile }: { studyId: string; profile: Profile }) {
   const { url, name, headline, company, location, vote, readState } = profile
@@ -33,7 +39,7 @@ export function PeerCard({ studyId, profile }: { studyId: string; profile: Profi
           <h4 className="font-semibold">{asI18n(name)}</h4>
           <p>{asI18n(headline)}</p>
           <p className="text-xs text-muted-foreground">
-            {asI18n([company, location].filter(Boolean).join(' · '))}
+            <Dotted texts={[company, location]} />
           </p>
         </div>
         {votes.map(({ value, Icon, label }) => (
@@ -132,15 +138,12 @@ const parts: Record<string, () => I18nString> = {
   education: () => m.peers__education(),
 }
 
-type Extras = { featured: boolean | null; recommendations: number | null }
-function ReadProfile({ profile }: { profile: Profile & { extras?: Extras } }) {
+function ReadProfile({ profile }: { profile: Profile }) {
   const { extras, companySize } = profile
   const facts = [
     companySize && m.peers__size({ size: companySize }),
-    typeof extras?.featured === 'boolean' &&
-      (extras.featured ? m.peers__featured() : m.peers__featuredNone()),
-    typeof extras?.recommendations === 'number' &&
-      m.peers__recommendations({ count: extras.recommendations }),
+    extras.featured !== null && (extras.featured ? m.peers__featured() : m.peers__featuredNone()),
+    extras.recommendations !== null && m.peers__recommendations({ count: extras.recommendations }),
   ].filter((fact) => !!fact)
   const { name, headline, company, location, about, experience, skills, education } = profile
   const unreadable = profile.unreadable.map((part) => part.trim().toLowerCase())
@@ -166,7 +169,7 @@ function ReadProfile({ profile }: { profile: Profile & { extras?: Extras } }) {
           <SheetTitle>{asI18n(name)}</SheetTitle>
           <SheetDescription>{asI18n(headline)}</SheetDescription>
           <p className="text-xs text-muted-foreground">
-            {asI18n([company, location].filter(Boolean).join(' · '))}
+            <Dotted texts={[company, location]} />
           </p>
         </SheetHeader>
         <div className="space-y-5 px-4 pb-6 text-sm leading-6 wrap-anywhere">
@@ -195,10 +198,10 @@ function ReadProfile({ profile }: { profile: Profile & { extras?: Extras } }) {
                   // The list is only read, and two entries can say the same.
                   <li key={index}>
                     <p className="font-medium">
-                      {asI18n([each.title, each.company].filter(Boolean).join(' · '))}
+                      <Dotted texts={[each.title, each.company]} />
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {asI18n([each.dates, each.location].filter(Boolean).join(' · '))}
+                      <Dotted texts={[each.dates, each.location]} />
                     </p>
                     <p className="whitespace-pre-wrap">{asI18n(each.description)}</p>
                   </li>
@@ -206,7 +209,14 @@ function ReadProfile({ profile }: { profile: Profile & { extras?: Extras } }) {
               </ul>
             ),
           )}
-          {part('skills', skills.length > 0 && <p>{asI18n(skills.join(' · '))}</p>)}
+          {part(
+            'skills',
+            skills.length > 0 && (
+              <p>
+                <Dotted texts={skills} />
+              </p>
+            ),
+          )}
           {part(
             'education',
             education.length > 0 && (

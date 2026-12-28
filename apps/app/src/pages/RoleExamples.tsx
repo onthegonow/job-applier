@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { RotateCw, Search, Sparkles, Trash2 } from 'lucide-react'
 import {
@@ -23,6 +24,7 @@ import { AssistantNotice } from '@/components/AssistantNotice'
 import { PeerCard } from '@/components/PeerCard'
 import { CopyButton } from '@/components/editor/BrowserRequest'
 import { asI18n, m } from '@/i18n/messages'
+import { desktop } from '@/lib/desktop'
 import { useOnboarding } from '@/lib/onboarding'
 import {
   isGone,
@@ -47,9 +49,14 @@ const problems: Record<string, typeof m.peers__problem_other> = {
   sign_in: m.peers__problem_sign_in,
   limit: m.peers__problem_limit,
   too_few: m.peers__problem_too_few,
-  nothing_to_compare: m.peers__problem_nothing_to_compare,
+  interrupted: m.peers__problem_interrupted,
 }
-const problemText = (code: string | null) => ((code && problems[code]) || m.peers__problem_other)()
+const learnProblems: Record<string, typeof m.peers__learnFailed> = {
+  too_few_picks: m.peers__learnTooFew,
+  nothing_to_compare: m.peers__learnNothing,
+  signed_out: m.peers__learnSignedOut,
+  quota: m.peers__learnQuota,
+}
 
 export function RoleExamples() {
   const { study: wanted, role } = useSearch({ from: '/app/peers' })
@@ -335,7 +342,7 @@ function StudyHeader({
             <h3 className="font-semibold">
               {state === 'failed' ? m.peers__failedTitle() : m.peers__needsTitle()}
             </h3>
-            <p>{problemText(study.problem)}</p>
+            <p>{(problems[study.problem ?? ''] ?? m.peers__problem_other)()}</p>
             {state === 'needs_person' && (
               <p className="text-muted-foreground">{m.peers__needsNote()}</p>
             )}
@@ -426,9 +433,7 @@ function Learning({ detail: { study, profiles, suggestions, ownProfile } }: { de
           <p role="alert" className="text-sm text-destructive">
             {learn.isError
               ? problem(learn.error, m.peers__learnFailed())
-              : study.problem === 'nothing_to_compare'
-                ? problemText(study.problem)
-                : m.peers__learnFailed()}
+              : (learnProblems[study.problem ?? ''] ?? m.peers__learnFailed)()}
           </p>
         )}
         {done && !running && (
@@ -445,7 +450,10 @@ function Learning({ detail: { study, profiles, suggestions, ownProfile } }: { de
           </h4>
           <p className="text-sm text-muted-foreground">{m.peers__linkedinNote()}</p>
           {linkedInSections.map(([section, label]) => {
-            const items = forLinkedIn.filter((each) => each.section === section)
+            // A disagreement between the person's own texts comes before what the picks show.
+            const items = forLinkedIn
+              .filter((each) => each.section === section)
+              .sort((a, b) => Number(b.support === 0) - Number(a.support === 0))
             if (!items.length) return null
             return (
               <div key={section} className="space-y-2">
@@ -485,7 +493,7 @@ function Learning({ detail: { study, profiles, suggestions, ownProfile } }: { de
               </ul>
             </>
           ) : (
-            <p className="text-sm">{m.peers__rulesNone()}</p>
+            <NoPreferences />
           )}
           {study.refusedRules > 0 && (
             <p className="text-sm text-muted-foreground">
@@ -503,12 +511,24 @@ function Learning({ detail: { study, profiles, suggestions, ownProfile } }: { de
   )
 }
 
+/** Without learning there are no résumé preferences, which says nothing about the picks. */
+function NoPreferences() {
+  const { data } = useQuery({
+    queryKey: ['resume-rules'],
+    queryFn: () => desktop.post('/editor/rules/list', {}),
+  })
+  if (!data) return null
+  return <p className="text-sm">{data.enabled ? m.peers__rulesNone() : m.peers__rulesPaused()}</p>
+}
+
 /** Votes can change after the picks were learned from, so the total is never below the count. */
 function Support({ suggestion, picks }: { suggestion: Suggestion; picks: number }) {
   const { support } = suggestion
   return (
     <span className="text-xs text-muted-foreground">
-      {m.peers__support({ count: support, total: Math.max(picks, support) })}
+      {support
+        ? m.peers__support({ count: support, total: Math.max(picks, support) })
+        : m.peers__disagree()}
     </span>
   )
 }
