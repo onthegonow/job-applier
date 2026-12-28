@@ -279,6 +279,7 @@ const known = {
   'scripts/update-e2e/build.ts': 'test only',
   'scripts/update-trial.ts': 'test only',
   'scripts/verify.ts': 'developer command, run by hand',
+  'scripts/scenarios.ts': 'developer command, and CI: starts the scenarios’ server, this Mac only',
   'scripts/dev-data.ts': 'developer command, run by hand',
   'scripts/onboarding-sim.ts':
     'developer command, run by hand: starts dev-data.ts, calls this Mac only',

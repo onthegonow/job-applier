@@ -31,7 +31,7 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - run: bunx --bun pikku all
+      - run: bun run scenarios --generate
 
       - name: Pack what git does not track
         run: |
@@ -72,8 +72,13 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
+      - name: Finish writing the installed files
+        # Over 1 GB is still on its way to the disk. The app's database would wait for it, and a
+        # scenario would then take seconds longer than it does.
+        run: sync
+
       - name: Scenarios
-        run: bun run scenarios:${{ matrix.data }}
+        run: bun run scenarios:${{ matrix.data }} --no-generate
 
       - name: Scenario budget
         # Compared with the budget before this change, because a limit may only go down.

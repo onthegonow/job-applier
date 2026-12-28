@@ -3,12 +3,13 @@
 Each scenario is one thing a person gets done, from the first click to the end state. Pikku runs them against the real app. Only the assistant, the network and the data are made up.
 
 ```bash
-bun run scenarios                                       # all of them, about a minute
-bun run scenarios:filled --flows formFillScenario       # one, on a tracker after weeks of use
-bun run scenarios:empty                                 # those on an app nobody has set up
+bun run scenarios                              # all of them
+bun run scenarios --flows formFillScenario     # one
+bun run scenarios:empty                        # those on an app nobody has set up
+bun run scenarios:spawn                        # all of them, started the public Pikku way
 ```
 
-In a new checkout, run `bunx --bun pikku all` first.
+`scripts/scenarios.ts` runs `pikku all` once, and again after any change to the code or to what Pikku generated. Each kind of data then gets a new server that starts from that output, with `pikku dev --serve-only`. Pikku calls that flag internal. It is used because `--spawn` generates again at every start (pikkujs/pikku#3000). If Pikku changes the flag, the run fails and says so. Then use `scenarios:spawn` until the script is fixed.
 
 ## Add one
 
