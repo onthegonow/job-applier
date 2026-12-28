@@ -3,6 +3,7 @@
 // The event hub is left out because it only serves open browser pages.
 import './record-outbound.js'
 import { ConsoleLogger, InMemoryTriggerSourceStore } from '@pikku/core/services'
+import { LocalContent } from '@pikku/core/services/local-content'
 import { InMemoryQueueService } from '@pikku/core/services/in-memory-queue'
 import { InMemoryTriggerService } from '@pikku/core/services/in-memory-trigger'
 import { pikkuState } from '@pikku/core/state'
@@ -39,6 +40,16 @@ const workflowRunService = new KyselyWorkflowRunService(runtime)
 await workflowService.init()
 workflowService.wireQueueWorkers()
 
+// The packaged app always has a key. Tests about files give one.
+const signingKey = process.env.PIKKU_CONTENT_SIGNING_KEY
+const contentConfig = signingKey && {
+  localFileUploadPath: process.env.PIKKU_DATA_DIR + '/content',
+  uploadUrlPrefix: '/upload',
+  assetUrlPrefix: '/content',
+  sizeLimit: '10mb',
+}
+const content = contentConfig ? new LocalContent(contentConfig, logger, signingKey) : undefined
+
 const services = await createSingletonServices(config, {
   logger,
   kysely,
@@ -48,9 +59,20 @@ const services = await createSingletonServices(config, {
   workflowRunService,
   triggerService,
   triggerSourceStore: new InMemoryTriggerSourceStore(),
+  ...(content && { content }),
 } as unknown as Parameters<typeof createSingletonServices>[1])
 pikkuState(null, 'package', 'singletonServices', services)
-const server = new PikkuBunServer({ ...config, port: 0, hostname: '127.0.0.1' }, logger)
+const server = new PikkuBunServer(
+  {
+    ...config,
+    // Any free port, unless the caller has to know it first.
+    port: Number(process.env.API_PORT ?? 0),
+    hostname: '127.0.0.1',
+    ...(contentConfig && { content: contentConfig }),
+  },
+  logger,
+  content && { localContent: content },
+)
 await server.init()
 await services.schedulerService?.start()
 await triggerService.start()

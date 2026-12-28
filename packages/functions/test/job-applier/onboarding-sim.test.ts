@@ -1,17 +1,9 @@
 // A new person's whole setup, with an invented person and a scripted assistant, over the routes the
 // plugin calls. After a change to the guide, run this instead of setting up the app by hand.
 import assert from 'node:assert/strict'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { z } from 'zod'
 import { fetch as route } from '#pikku/http'
@@ -21,6 +13,7 @@ import { setMachineForTests } from '../../src/providers/detect.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { assistantAccess } from '../../src/providers/task-access.js'
 import { localApp } from '../lib/fixtures/local-app.js'
+import { makeHome } from '../lib/fixtures/onboarding/home.js'
 import { personas, type Persona } from '../lib/fixtures/onboarding/personas.js'
 import {
   asPlugin,
@@ -39,13 +32,7 @@ import { fakeProvider, type FakeReply } from '../providers/fake-provider.js'
 async function newMac(t: TestContext, persona: Persona, assistant: string) {
   const home = mkdtempSync(join(tmpdir(), 'job-applier-person-'))
   t.after(() => rmSync(home, { recursive: true, force: true }))
-  for (const { path, text, daysOld } of persona.files) {
-    const file = join(home, path)
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, text)
-    const at = Date.now() / 1000 - daysOld * 86_400
-    utimesSync(file, at, at)
-  }
+  makeHome(home, persona)
   const app = await localApp(t)
   await app.start()
   await app.launched()

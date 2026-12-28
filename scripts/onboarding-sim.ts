@@ -4,16 +4,7 @@
 // By default it starts `dev:copy --onboarding` with a home folder of its own, so neither the
 // person's files nor their settings are in reach. It never opens the real data.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  rmSync,
-  utimesSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -30,6 +21,7 @@ import {
   type Access,
   type Line,
 } from '../packages/functions/test/lib/onboarding-driver.js'
+import { makeHome as putResumes } from '../packages/functions/test/lib/fixtures/onboarding/home.js'
 import {
   personas,
   type Persona,
@@ -86,15 +78,9 @@ async function run(persona: Persona, assistant: string, access: Access, home?: s
 }
 
 /** The home folder of the invented person. */
-function makeHome({ files }: Persona) {
+function makeHome(persona: Persona) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'job-applier-person-')))
-  for (const { path, text, daysOld } of files) {
-    const file = join(home, path)
-    mkdirSync(dirname(file), { recursive: true })
-    writeFileSync(file, text)
-    const at = Date.now() / 1000 - daysOld * 86_400
-    utimesSync(file, at, at)
-  }
+  putResumes(home, persona)
   // So that it also runs on a Mac without the assistant's app. Nothing here is ever opened.
   for (const path of collector.paths)
     if (path.startsWith('~/')) mkdirSync(join(home, path.slice(2)), { recursive: true })

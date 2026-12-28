@@ -39,14 +39,18 @@ async function build(file: string) {
   await db.destroy()
 }
 
-/** The filled tracker, for one test. */
-export async function workspace(t: { after(done: () => Promise<void>): void }) {
-  const file = scratchFile('.db')
-  await keptDatabase(
+/** Writes the filled tracker to this file. */
+export const filledDatabase = (file: string) =>
+  keptDatabase(
     file,
     sources.map((source) => readFileSync(source)),
     build,
   )
+
+/** The filled tracker, for one test. */
+export async function workspace(t: { after(done: () => Promise<void>): void }) {
+  const file = scratchFile('.db')
+  await filledDatabase(file)
   const db = openDatabase(file)
   t.after(() => db.destroy())
   return db

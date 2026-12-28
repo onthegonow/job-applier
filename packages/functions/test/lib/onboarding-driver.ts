@@ -2,7 +2,6 @@
 // order of its own. It does what the first open line of the app's guide says, through the calls the
 // plugin makes, and stops at anything in the guide that it or the person has no words for.
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { basename } from 'node:path'
 import type { z } from 'zod'
 import type { MainResumeReading } from '../../src/job-applier/resume-reading.schemas.js'
@@ -17,53 +16,24 @@ import type {
   BindMainThreadOutput,
   ReadMainThreadOutput,
 } from '../../src/functions/providers/main-thread.function.js'
-import type {
-  ClaimTaskOutput,
-  ListTasksOutput,
-  ReadTaskPartOutput,
-  SubmitTaskOutput,
-} from '../../src/functions/assistant/tasks.schemas.js'
 import { assistantApps } from '../../src/providers/adapters/apps.js'
-import { pluginHeader, pluginVersion } from '../../src/providers/adapters/plugin-files.js'
+import {
+  accepted,
+  asPlugin,
+  Deviation,
+  standIn,
+  type Access,
+  type Post,
+  type StandIn,
+} from '../flows/assistant.js'
 import type { Answers, Persona } from './fixtures/onboarding/personas.js'
+
+export { asPlugin, Deviation, type Access, type Post }
 
 type State = z.infer<typeof Onboarding>
 type Search = z.infer<typeof SaveJobSearchInput>
 
-/** The run and the app's guide no longer agree, or the app did something else than expected. */
-export class Deviation extends Error {
-  override name = 'Deviation'
-}
-
 export type Line = { who: 'Assistant' | 'Person' | 'Call' | 'Result' | 'Note'; text: string }
-/** Calls the app as the plugin does. */
-export type Post = (path: string, body: unknown) => Promise<{ status: number; body: unknown }>
-export type Access = { url: string; token: string }
-
-/** What the plugin sends with each call. */
-export const asPlugin =
-  ({ url, token }: Access, send: (request: Request) => Promise<Response> = fetch): Post =>
-  async (path, body) => {
-    const answer = await send(
-      new Request(url + path, {
-        method: 'POST',
-        headers: {
-          Origin: new URL(url).origin,
-          'Content-Type': 'application/json',
-          Authorization: 'Bearer ' + token,
-          [pluginHeader]: pluginVersion,
-        },
-        body: JSON.stringify(body),
-      }),
-    )
-    const text = await answer.text()
-    try {
-      return { status: answer.status, body: text ? JSON.parse(text) : null }
-    } catch {
-      return { status: answer.status, body: { message: 'This is not an answer of Job Applier.' } }
-    }
-  }
-
 /** What a model would answer. Setup asks for two things, told apart by the answer they want. */
 export function modelAnswer({ name, ideas, reading }: Persona, prompt: string) {
   // The first line of every invented résumé. It is JSON in the prompt.
@@ -100,6 +70,8 @@ type Options = {
   /** The person's home folder, when the app looks there. Without it they paste their résumé. */
   home?: string
   tell?: (line: Line) => void
+  /** Who answers the app's tasks. Left out, it is one of its own. */
+  helper?: StandIn
   /** How long the app may take for one thing, and the pause between two looks. */
   patience?: { limitMs: number; everyMs: number }
 }
@@ -111,6 +83,7 @@ export async function setUpPerson({
   picks = assistant,
   home,
   tell = () => {},
+  helper = standIn(post),
   patience = { limitMs: 4000, everyMs: 5 },
 }: Options) {
   const { expected } = persona
@@ -125,12 +98,12 @@ export async function setUpPerson({
     return text.length > 300 ? text.slice(0, 300) + '…' : text
   }
 
-  async function request<T>(path: string, body: unknown) {
-    const { status, body: answer } = await post(path, body)
-    if (status === 200) return answer as T
-    const { message } = (answer ?? {}) as { message?: string }
-    throw new Deviation(`${path} was refused with ${status}: ${message ?? 'no reason given'}`)
-  }
+  helper.on({
+    name: 'setup',
+    kind: 'text',
+    answer: ({ prompt }) => modelAnswer(persona, prompt),
+  })
+  const request = <T>(path: string, body: unknown) => accepted<T>(post, path, body)
   /** Looks again until the app is done with something. */
   async function until(what: string, done: () => Promise<boolean>) {
     for (const end = Date.now() + patience.limitMs; !(await done());) {
@@ -159,7 +132,7 @@ export async function setUpPerson({
   }
 
   // The main thread, before anything else.
-  const caller = { assistant, thread: randomUUID() }
+  const caller = { assistant, thread: helper.thread }
   const thread = await request<z.infer<typeof ReadMainThreadOutput>>('/assistant/thread/read', {
     caller,
   })
@@ -450,36 +423,6 @@ export async function setUpPerson({
     await tool('saveMainResume', { path: wanted.path })
   }
 
-  /** Answers the app's waiting tasks, as the worker agents of an assistant that collects them do. */
-  async function work() {
-    const { tasks } = await request<z.infer<typeof ListTasksOutput>>('/assistant/tasks/list', {})
-    for (const { taskId, kind } of tasks) {
-      if (kind !== 'text') throw new Deviation(`Setup asks a worker for “${kind}”.`)
-      const { claim } = await request<z.infer<typeof ClaimTaskOutput>>('/assistant/tasks/claim', {
-        taskId,
-        sessionId: caller.thread,
-        worker: 'job-applier:worker',
-      })
-      if (!claim) continue
-      const { claimToken, parts } = claim
-      let { prompt } = claim
-      for (let part = 2; part <= parts; part++) {
-        const { next } = await request<z.infer<typeof ReadTaskPartOutput>>(
-          '/assistant/tasks/part',
-          { taskId, claimToken, part },
-        )
-        prompt += next?.prompt ?? ''
-      }
-      const answer = JSON.stringify(modelAnswer(persona, prompt))
-      const { result, message } = await request<z.infer<typeof SubmitTaskOutput>>(
-        '/assistant/tasks/submit',
-        { taskId, claimToken, answer },
-      )
-      if (result !== 'accepted') throw new Deviation(`A task’s answer was not taken: ${message}`)
-      say('Note', 'A worker answered a task about the résumé.')
-    }
-  }
-
   /** The topics of the guide in its own order, or a stop at whatever nobody scripted. */
   function plan({ guide, next }: State) {
     return (guide ?? '')
@@ -519,7 +462,7 @@ export async function setUpPerson({
     say('Assistant', 'Job Applier is reading your résumé. I will come back to it.')
     const { guide } = state
     await until(`“${topic.name}”`, async () => {
-      await work()
+      if (await helper.work()) say('Note', 'A worker answered a task about the résumé.')
       return (await read()).guide !== guide
     })
   }

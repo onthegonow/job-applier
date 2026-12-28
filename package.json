@@ -30,6 +30,7 @@
     "dev:live": "bun --no-env-file scripts/dev-data.ts live",
     "dev:copy": "bun --no-env-file scripts/dev-data.ts copy",
     "dev:deploy": "bun --no-env-file scripts/dev-data.ts deploy",
+    "flows": "bun --no-env-file scripts/flows.ts",
     "onboarding:sim": "bun --no-env-file scripts/onboarding-sim.ts",
     "plugin:target": "bun --no-env-file integrations/plugin-target.ts",
     "tsc": "bun run --filter '*' tsc",
