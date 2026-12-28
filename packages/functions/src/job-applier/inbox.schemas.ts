@@ -16,7 +16,10 @@ export const FeedView = z.object({
       jobId: z.string().nullable(),
       kind: z.string(),
       summary: z.string(),
+      /** When it happened. For mail, when it was sent. */
       occurredAt: z.number(),
+      /** When the app recorded it, which decides how long it is news. */
+      recordedAt: z.number(),
       url: z.string().nullable(),
     }),
   ),

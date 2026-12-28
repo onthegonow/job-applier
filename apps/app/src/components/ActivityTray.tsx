@@ -22,6 +22,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from '@project/blocks/ui/popover'
+import { ScrollArea } from '@project/blocks/ui/scroll-area'
 import { m, asI18n } from '@/i18n/messages'
 import {
   activityState,
@@ -439,142 +440,155 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
             </Button>
           </PopoverClose>
         </div>
-        <div className="max-h-96 divide-y overflow-auto text-sm">
-          {paused?.person && pauseControls}
-          <section aria-labelledby="needs-you" className="py-2">
-            <h3 id="needs-you" className="text-xs font-semibold tracking-wide uppercase">
-              {needs.length ? m.action__count({ count: needs.length }) : m.action__title()}
-            </h3>
-            {(actions.isError || update.isError) && (
-              <p role="alert">{problem(update.error, m.inbox__offline())}</p>
-            )}
-            {unread && <p role="status">{m.activity__unread()}</p>}
-            {!needs.length && <p className="py-1 text-muted-foreground">{m.action__none()}</p>}
-            {groups.map(({ jobId, items }) => {
-              const job = jobs.find((j) => j.id === jobId)
-              return (
-                <div key={jobId ?? 'app'} className="pt-2">
-                  <p className="flex flex-wrap items-baseline gap-x-2 font-medium">
-                    {job ? (
-                      <>
-                        <CompanyLink jobId={job.id} />
-                        <span>{asI18n(job.title)}</span>
-                      </>
-                    ) : (
-                      m.action__app()
-                    )}
-                  </p>
+        {/* The viewport's own wrapper is a table, which would let long lines widen the tray. */}
+        <ScrollArea className="flex max-h-96 flex-col [&>[data-slot=scroll-area-viewport]>div]:block!">
+          <div className="divide-y pe-3 text-sm">
+            {paused?.person && pauseControls}
+            <section aria-labelledby="needs-you" className="py-2">
+              <h3 id="needs-you" className="text-xs font-semibold tracking-wide uppercase">
+                {needs.length ? m.action__count({ count: needs.length }) : m.action__title()}
+              </h3>
+              {(actions.isError || update.isError) && (
+                <p role="alert">{problem(update.error, m.inbox__offline())}</p>
+              )}
+              {unread && <p role="status">{m.activity__unread()}</p>}
+              {!needs.length && <p className="py-1 text-muted-foreground">{m.action__none()}</p>}
+              {groups.map(({ jobId, items }) => {
+                const job = jobs.find((j) => j.id === jobId)
+                return (
+                  <div key={jobId ?? 'app'} className="pt-2">
+                    <p className="flex flex-wrap items-baseline gap-x-2 font-medium">
+                      {job ? (
+                        <>
+                          <CompanyLink jobId={job.id} />
+                          <span>{asI18n(job.title)}</span>
+                        </>
+                      ) : (
+                        m.action__app()
+                      )}
+                    </p>
+                    <ul>
+                      {items.map((need) => (
+                        <NeedRow key={need.key} need={need} job={job} />
+                      ))}
+                    </ul>
+                  </div>
+                )
+              })}
+            </section>
+            {working.length > 0 && (
+              <Section open title={m.action__working({ count: working.length })}>
+                {working.length > 5 ? (
                   <ul>
-                    {items.map((need) => (
-                      <NeedRow key={need.key} need={need} job={job} />
+                    {byOpportunity(
+                      working.map((entry) => ({ jobId: entry.job?.id ?? null, entry })),
+                    ).map(({ jobId, items }) => {
+                      const labels = items.map(({ entry }) => entry.label).join(' · ')
+                      return (
+                        <li key={jobId ?? 'app'} className="truncate py-1">
+                          {jobId ? <CompanyLink jobId={jobId} /> : m.action__app()} {asI18n(labels)}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                ) : (
+                  <ul className="divide-y">
+                    {working.map((entry) => (
+                      <EntryRow key={entry.id} entry={entry} />
                     ))}
                   </ul>
-                </div>
-              )
-            })}
-          </section>
-          {working.length > 0 && (
-            <Section open title={m.action__working({ count: working.length })}>
-              {working.length > 5 ? (
-                <ul>
-                  {byOpportunity(
-                    working.map((entry) => ({ jobId: entry.job?.id ?? null, entry })),
-                  ).map(({ jobId, items }) => {
-                    const labels = items.map(({ entry }) => entry.label).join(' · ')
+                )}
+              </Section>
+            )}
+            {news.length + last.length > 0 && (
+              <Section title={m.action__done({ count: news.length + last.length })}>
+                {news.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={update.isPending}
+                    onClick={() => update.mutate({ ack: news[news.length - 1].sequence })}
+                  >
+                    {m.inbox__clear()}
+                  </Button>
+                )}
+                <ul className="divide-y">
+                  {news.map((e) => {
+                    const job = jobs.find((j) => j.id === e.jobId)
+                    const page = updatePage(e.kind)
+                    const outcome = workflowOutcome(e.summary)
+                    const when = new Date(e.occurredAt).toLocaleString([], {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })
                     return (
-                      <li key={jobId ?? 'app'} className="truncate py-1">
-                        {jobId ? <CompanyLink jobId={jobId} /> : m.action__app()} {asI18n(labels)}
+                      <li key={e.sequence} className="space-y-1 py-2">
+                        <p>
+                          {outcome
+                            ? m[`done__${outcome}`]({ what: pageNames[page]() })
+                            : asI18n(e.summary)}
+                        </p>
+                        {/* An email can be read long after it was sent, so its own date shows. */}
+                        <p className="text-xs text-muted-foreground tabular-nums">
+                          {e.url && e.kind !== 'linkedinReply'
+                            ? m.inbox__sent({ when })
+                            : asI18n(when)}
+                        </p>
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          {job && (
+                            <>
+                              <CompanyLink jobId={job.id} />
+                              <PopoverClose asChild>
+                                <Button size="inline" variant="link" asChild>
+                                  <Link to={page} search={{ jobId: job.id }}>
+                                    {asI18n(job.title)}
+                                  </Link>
+                                </Button>
+                              </PopoverClose>
+                            </>
+                          )}
+                          {e.url && (
+                            <Button size="inline" variant="link" asChild>
+                              <a href={e.url} target="_blank" rel="noreferrer">
+                                {e.kind === 'linkedinReply' ? m.flow__visit() : m.inbox__open()}
+                              </a>
+                            </Button>
+                          )}
+                        </div>
                       </li>
                     )
                   })}
-                </ul>
-              ) : (
-                <ul className="divide-y">
-                  {working.map((entry) => (
+                  {last.map((entry) => (
                     <EntryRow key={entry.id} entry={entry} />
                   ))}
                 </ul>
-              )}
-            </Section>
-          )}
-          {news.length + last.length > 0 && (
-            <Section title={m.action__done({ count: news.length + last.length })}>
-              {news.length > 0 && (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={update.isPending}
-                  onClick={() => update.mutate({ ack: news[news.length - 1].sequence })}
-                >
-                  {m.inbox__clear()}
-                </Button>
-              )}
-              <ul className="divide-y">
-                {news.map((e) => {
-                  const job = jobs.find((j) => j.id === e.jobId)
-                  const page = updatePage(e.kind)
-                  const outcome = workflowOutcome(e.summary)
-                  return (
-                    <li key={e.sequence} className="space-y-1 py-2">
-                      <p>
-                        {outcome
-                          ? m[`done__${outcome}`]({ what: pageNames[page]() })
-                          : asI18n(e.summary)}
-                      </p>
-                      <div className="flex flex-wrap items-baseline gap-2">
-                        {job && (
-                          <>
-                            <CompanyLink jobId={job.id} />
-                            <PopoverClose asChild>
-                              <Button size="inline" variant="link" asChild>
-                                <Link to={page} search={{ jobId: job.id }}>
-                                  {asI18n(job.title)}
-                                </Link>
-                              </Button>
-                            </PopoverClose>
-                          </>
-                        )}
-                        {e.url && (
-                          <Button size="inline" variant="link" asChild>
-                            <a href={e.url} target="_blank" rel="noreferrer">
-                              {e.kind === 'linkedinReply' ? m.flow__visit() : m.inbox__open()}
-                            </a>
-                          </Button>
-                        )}
-                      </div>
-                    </li>
-                  )
-                })}
-                {last.map((entry) => (
-                  <EntryRow key={entry.id} entry={entry} />
-                ))}
-              </ul>
-            </Section>
-          )}
-          {feed?.mail.configured && (
-            <div className="space-y-2 py-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={busy || !!refusal}
-                  onClick={() => update.mutate({ check: true })}
-                >
-                  {busy ? m.inbox__busy() : m.inbox__check()}
-                </Button>
-                {!!feed.mail.lastCheck && (
-                  <span className="text-xs text-muted-foreground">
-                    {m.inbox__last({
-                      when: new Date(feed.mail.lastCheck).toLocaleString(),
-                    })}
-                  </span>
-                )}
+              </Section>
+            )}
+            {feed?.mail.configured && (
+              <div className="space-y-2 py-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !!refusal}
+                    onClick={() => update.mutate({ check: true })}
+                  >
+                    {busy ? m.inbox__busy() : m.inbox__check()}
+                  </Button>
+                  {!!feed.mail.lastCheck && (
+                    <span className="text-xs text-muted-foreground">
+                      {m.inbox__last({
+                        when: new Date(feed.mail.lastCheck).toLocaleString(),
+                      })}
+                    </span>
+                  )}
+                </div>
+                <AssistantNotice feature="mail" />
               </div>
-              <AssistantNotice feature="mail" />
-            </div>
-          )}
-          {!paused?.person && pauseControls}
-        </div>
+            )}
+            {!paused?.person && pauseControls}
+          </div>
+        </ScrollArea>
       </PopoverContent>
     </Popover>
   )

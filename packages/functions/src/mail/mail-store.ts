@@ -104,8 +104,16 @@ const eventRow = (
   occurredAt: mail.sentAt,
 })
 
-/** Runs in the caller's transaction when given one, so a checkpoint can commit with it. */
-export async function saveMail(db: Kysely<DB>, mailbox: string, items: MailItem[]) {
+/**
+ * Runs in the caller's transaction when given one, so a checkpoint can commit with it. Mail from
+ * the first read of a mailbox is marked, because it is no news.
+ */
+export async function saveMail(
+  db: Kysely<DB>,
+  mailbox: string,
+  items: MailItem[],
+  { backfill = false } = {},
+) {
   const save = async (tx: Kysely<DB>) => {
     const filed = items.filter((item) => item.state === 'filed')
     if (filed.some((item) => !item.jobId))
@@ -135,9 +143,10 @@ export async function saveMail(db: Kysely<DB>, mailbox: string, items: MailItem[
       await tx
         .insertInto(events)
         .values(
-          shown.map((item) =>
-            eventRow(mailbox, item, item.state === 'filed' ? item.jobId : null, item.contact),
-          ),
+          shown.map((item) => ({
+            ...eventRow(mailbox, item, item.state === 'filed' ? item.jobId : null, item.contact),
+            backfill: Number(backfill),
+          })),
         )
         .onConflict((c) => c.column('eventKey').doNothing())
         .execute()

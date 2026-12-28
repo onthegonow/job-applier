@@ -728,7 +728,11 @@ export async function actionItems(
         await read('requests', () => requestStatus(db, { jobId: job.id, requestId: token }), null),
       )
   const config = settings()
-  const news = await read('updates', () => feed(db, { session: tray }, config), null)
+  const news = await read(
+    'updates',
+    () => feed(db, { session: tray }, config, false, now - day),
+    null,
+  )
   return {
     items: (await stamp(db, listItems(saved), now)).map((each) => {
       const job = saved.jobs.find(({ id }) => id === each.jobId)
@@ -746,7 +750,7 @@ export async function actionItems(
       activity: await read('activity', () => trackerActivity(db, jobs, runs), []),
       mailCheck: await read('mail', async () => (runs ? mailCheckRun(runs) : null), null),
     }),
-    done: news?.events.filter((event) => now - event.occurredAt < day) ?? [],
+    done: news?.events ?? [],
     mail: { configured: !!config.mailbox, lastCheck: news?.lastCheck ?? 0 },
     paused: await read('pause', () => pauseState({ kysely: db }), null),
     unknown: [...new Set(unknown)],

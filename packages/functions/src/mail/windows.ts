@@ -5,18 +5,29 @@ const history = 60 * day
 /**
  * The oldest stretch of mail not checked yet, at most a day long, or null when there is none.
  * It starts an hour early, because Gmail can list a message late. Only a mailbox that was
- * never checked reaches back 60 days.
+ * never checked reaches back 60 days. A window never crosses the end of that first read, so all
+ * of its mail either belongs to it or came later.
  */
-export function nextWindow({ cursorMs }: { cursorMs: number | null }, until: number) {
+export function nextWindow(
+  { cursorMs, backfillUntil = null }: { cursorMs: number | null; backfillUntil?: number | null },
+  until: number,
+) {
   if (cursorMs !== null && cursorMs >= until) return null
   const start = cursorMs === null ? until - history : cursorMs - hour
-  return { start, end: Math.min(start + day, until) }
+  const first = backfillUntil !== null && (cursorMs ?? 0) < backfillUntil
+  return { start, end: Math.min(start + day, until, first ? backfillUntil : until) }
 }
 
 /** How many windows are left, when no day needs more than one. */
-export function windowsLeft(cursorMs: number | null, until: number) {
+export function windowsLeft(
+  cursorMs: number | null,
+  until: number,
+  backfillUntil: number | null = null,
+) {
   let count = 0
-  for (let next = nextWindow({ cursorMs }, until); next; next = nextWindow({ cursorMs }, until)) {
+  for (;;) {
+    const next = nextWindow({ cursorMs, backfillUntil }, until)
+    if (!next) break
     count++
     cursorMs = next.end
   }

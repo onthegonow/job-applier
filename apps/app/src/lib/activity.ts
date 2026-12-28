@@ -112,9 +112,9 @@ export function workflowOutcome(summary: string) {
   return status as 'completed' | 'failed' | 'cancelled' | undefined
 }
 
-/** News from the last 24 hours. */
-export const recent = <T extends { occurredAt: number }>(updates: T[], now = Date.now()) =>
-  updates.filter((update) => now - update.occurredAt < 24 * 3600_000)
+/** News the app recorded in the last 24 hours, however old the email itself is. */
+export const recent = <T extends { recordedAt: number }>(updates: T[], now = Date.now()) =>
+  updates.filter((update) => now - update.recordedAt < 24 * 3600_000)
 
 /** An item's age in the largest whole unit. */
 export function age(since: number, now = Date.now()) {

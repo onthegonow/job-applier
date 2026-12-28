@@ -56,7 +56,8 @@ export const noise = Array.from({ length: 36 }, (_, i) =>
   }),
 )
 export const seedMail = async (db: Kysely<DB>) => {
-  await saveMail(db, mailbox, [...Object.values(jobMail), ...noise])
+  // The weeks before the tracker was filled, so none of it is news.
+  await saveMail(db, mailbox, [...Object.values(jobMail), ...noise], { backfill: true })
   await db
     .insertInto('jobApplierInbox')
     .values({ mailbox, cursorMs: start + 2 * day, lastAttempt: start + 2 * day })

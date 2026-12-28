@@ -138,6 +138,11 @@ void test('windows start at the last check, and only a new mailbox reaches back 
   assert.equal(nextWindow({ cursorMs: now + day }, now), null, 'the clock moved back')
   assert.equal(windowsLeft(now - hour, now), 1)
   assert.equal(windowsLeft(now - 10 * day, now), 11)
+  // A first read that stopped half-way goes on to its own end, and later mail has its own window.
+  const first = { cursorMs: now - 3 * hour, backfillUntil: now - 2 * hour }
+  assert.equal(nextWindow(first, now)!.end, first.backfillUntil)
+  assert.equal(nextWindow({ ...first, cursorMs: first.backfillUntil }, now)!.end, now)
+  assert.equal(windowsLeft(first.cursorMs, now, first.backfillUntil), 2)
 })
 
 void test('a check is due from the last success, waits after a failure and is finished', () => {

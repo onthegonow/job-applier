@@ -126,3 +126,33 @@ void test('persisted LinkedIn replies survive missed publication without exposin
   assert.match(events[0].summary, /Alex/)
   assert.ok(!JSON.stringify(events).includes('PRIVATE'))
 })
+void test('the tray gets all its news at once, however old the emails are, and dismisses it', async (t) => {
+  const db = await appDatabase(t)
+  const day = 24 * 3600_000
+  const event = (i: number, change = {}) => ({
+    ...{ eventKey: 'e' + i, kind: 'rejection', summary: 'News ' + i, occurredAt: now - 3 * day },
+    ...change,
+  })
+  await db
+    .insertInto('jobApplierEvents')
+    .values([...Array.from({ length: 35 }, (_, i) => event(i, { recordedAt: now - 2 * day }))])
+    .execute()
+  await db
+    .insertInto('jobApplierEvents')
+    .values(event(35, { backfill: 1 }))
+    .execute()
+  for (let i = 36; i < 76; i++) await db.insertInto('jobApplierEvents').values(event(i)).execute()
+  const news = async (ack?: number) =>
+    (await feed(db, { session: 'tray', ack }, config, false, now - day)).events
+  const shown = await news()
+  assert.deepEqual(
+    shown.map((e) => e.summary),
+    Array.from({ length: 40 }, (_, i) => 'News ' + (i + 36)),
+  )
+  assert.equal(shown[0].occurredAt, now - 3 * day)
+  assert.ok(shown[0].recordedAt >= now)
+  assert.deepEqual(await news(shown.at(-1)!.sequence), [])
+  // Another subscriber still reads in pages, from the oldest.
+  const page = (await feed(db, { session: 'lead' }, config)).events
+  assert.deepEqual([page.length, page[0].summary], [30, 'News 0'])
+})

@@ -78,8 +78,9 @@ export const mailCheck: Flow = {
     }
     await step('read back what moved', async () => {
       assert.deepEqual(await statuses(), moved)
-      // The list shows a day of news. What is older moves the tracker all the same.
+      // News is what the check just read, also when it was sent more than a day ago.
       const shown = [
+        { ...scheduled, jobId: jobIds.applied },
         { ...offer, jobId: jobIds.interview },
         { ...unsure, jobId: null },
       ].map(({ id, jobId, decision }) => {

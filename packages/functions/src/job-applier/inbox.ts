@@ -90,11 +90,17 @@ export async function newUpdates(db: Store, session: string, sequence: number) {
   return { updates, newest }
 }
 
+/**
+ * One page of updates for a subscriber, who acknowledges it to read the next. With `newsSince`
+ * it is the tray's news: every update recorded after that time, without what the first read of a
+ * mailbox found.
+ */
 export async function feed(
   db: Store,
   input: z.infer<typeof FeedInput>,
   config = settings(),
   busy = false,
+  newsSince?: number,
 ) {
   const { mailbox, enabled } = config
   const sessionId = input.session
@@ -122,7 +128,10 @@ export async function feed(
   const rows = await after(db, await lastRead(db, sessionId), mailbox)
     .selectAll()
     .orderBy('sequence')
-    .limit(30)
+    .$if(newsSince === undefined, (q) => q.limit(30))
+    .$if(newsSince !== undefined, (q) =>
+      q.where('recordedAt', '>', newsSince!).where('backfill', '=', 0),
+    )
     .execute()
   return {
     configured: !!mailbox,
@@ -130,26 +139,25 @@ export async function feed(
     busy,
     lastCheck: state?.cursorMs ?? 0,
     error: state?.lastError ?? null,
-    events: rows.map(
-      ({ sequence, jobId, kind, summary, occurredAt, messageId, contact, mailbox: account }) => ({
-        sequence,
-        jobId,
-        kind,
-        summary,
-        occurredAt,
-        url:
-          messageId && account
-            ? 'https://mail.google.com/mail/u/?authuser=' +
-              encodeURIComponent(account) +
-              '#all/' +
-              messageId
-            : kind === 'linkedinReply' &&
-                contact &&
-                /^https:\/\/(www\.)?linkedin\.com\/in\/[\w%.-]+\/?$/.test(contact)
-              ? contact
-              : null,
-      }),
-    ),
+    events: rows.map(({ messageId, contact, mailbox: account, kind, ...row }) => ({
+      sequence: row.sequence,
+      jobId: row.jobId,
+      kind,
+      summary: row.summary,
+      occurredAt: row.occurredAt,
+      recordedAt: row.recordedAt,
+      url:
+        messageId && account
+          ? 'https://mail.google.com/mail/u/?authuser=' +
+            encodeURIComponent(account) +
+            '#all/' +
+            messageId
+          : kind === 'linkedinReply' &&
+              contact &&
+              /^https:\/\/(www\.)?linkedin\.com\/in\/[\w%.-]+\/?$/.test(contact)
+            ? contact
+            : null,
+    })),
   }
 }
 

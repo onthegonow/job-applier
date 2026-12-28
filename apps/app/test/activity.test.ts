@@ -120,9 +120,9 @@ test('news opens the page it is about and reads as an outcome, for a day', () =>
   expect(workflowOutcome('generateReviewedDocument · failed')).toBe('failed')
   expect(workflowOutcome('Interview invitation')).toBeUndefined()
   const hour = 3600_000
-  expect(recent([{ occurredAt: 0 }, { occurredAt: hour }], 24 * hour)).toEqual([
-    { occurredAt: hour },
-  ])
+  // An email sent long ago counts from when the app read it.
+  const read = { occurredAt: -90 * hour, recordedAt: hour }
+  expect(recent([{ occurredAt: hour, recordedAt: 0 }, read], 24 * hour)).toEqual([read])
   expect([age(0, 59_000), age(0, 2 * hour), age(0, 49 * hour)]).toEqual([
     { unit: 'minutes', count: 0 },
     { unit: 'hours', count: 2 },

@@ -123,7 +123,7 @@ export const ActionsInput = z.object({})
 export const ActionList = z.object({
   items: z.array(ActionItem),
   working: z.array(WorkItem),
-  /** News and finished work from the last 24 hours that the tray has not dismissed. */
+  /** All news and finished work recorded in the last 24 hours that the tray has not dismissed. */
   done: FeedView.shape.events,
   mail: FeedView.pick({ configured: true, lastCheck: true }),
   /** Null when it could not be read. */

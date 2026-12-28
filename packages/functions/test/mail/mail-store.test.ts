@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { sql } from 'kysely'
 import { fileMail, saveMail } from '../../src/mail/mail-store.js'
 import { MailItem } from '../../src/mail/mail.schemas.js'
+import { feed } from '../../src/job-applier/inbox.js'
 import { importJobs, updateTracker } from '../../src/job-applier/tracker.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { jobApplierPaths, writeJson } from '../../src/job-applier/storage.js'
@@ -82,6 +83,25 @@ void test('a stored message is ignored when seen again and each new one reaches 
       [item.messageId, '1', 'interview_requested', item.sentAt, mailbox],
       [review.messageId, null, 'interview_requested', review.sentAt, mailbox],
     ],
+  )
+})
+
+void test('mail sent days ago is news when it is read now, unless the first read of a mailbox found it', async (t) => {
+  const db = await setup(t)
+  await job(db, '1')
+  const now = Date.now()
+  const late = (['rejection', 'interview_requested', 'interview_cancelled'] as const).map((kind) =>
+    mail({ kind, sentAt: now - 3 * day }),
+  )
+  await saveMail(db, mailbox, [mail({ kind: 'rejection', sentAt: now - 60_000 })], {
+    backfill: true,
+  })
+  await saveMail(db, mailbox, late)
+  const config = { mailbox, enabled: true, scanIntervalHours: 8 }
+  const news = await feed(db, { session: 'tray' }, config, false, now - day)
+  assert.deepEqual(
+    news.events.map((e) => [e.kind, e.occurredAt]),
+    late.map((e) => [e.kind, e.sentAt]),
   )
 })
 
@@ -327,6 +347,10 @@ void test('the migration keeps existing rows and lets later mail move them', asy
   ])
     await db.insertInto('jobApplierApplications').values({ jobId, dataJson, version: 1 }).execute()
   await db.insertInto('jobApplierInbox').values({ mailbox, cursorMs: base }).execute()
+  await db
+    .insertInto('jobApplierEvents')
+    .values({ sequence: 7, eventKey: 'old', kind: 'offer', summary: 'Old', occurredAt: base })
+    .execute()
   const before = Date.now()
   await applyMigrations(file)
   const rows = await db.selectFrom('jobApplierApplications').selectAll().orderBy('jobId').execute()
@@ -350,6 +374,9 @@ void test('the migration keeps existing rows and lets later mail move them', asy
     ['not json', '', '{}', '[]'],
   )
   assert.equal((await db.selectFrom('jobApplierInbox').selectAll().execute())[0].cursorMs, base)
+  // An update from before stays as old as it is, so none of them becomes news again.
+  const [old] = await events(db)
+  assert.deepEqual([old.sequence, old.recordedAt, old.backfill], [7, base, 0])
 
   await saveMail(db, mailbox, [mail({ kind: 'rejection', sentAt: before - day })])
   assert.equal((await read(db, '1')).status, 'Interviewing')

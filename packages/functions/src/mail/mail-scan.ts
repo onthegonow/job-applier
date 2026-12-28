@@ -50,12 +50,17 @@ const cursorOf = (row: { cursorMs: number } | undefined) => row?.cursorMs || nul
 /** Fixes how far this check goes. Mail that arrives meanwhile waits for the next one. */
 export async function openCheck(db: Store, mailbox: string, now = Date.now()) {
   const until = Math.floor(now / 1000) * 1000
+  const row = await checkpoint(db, mailbox)
+  const cursor = cursorOf(row)
+  // Until its first window is read, a mailbox has never been checked, and this is its first read.
+  const backfillUntil = cursor === null ? until : (row?.backfillUntil ?? null)
+  const change = { lastAttempt: until, backfillUntil }
   await db
     .insertInto(inbox)
-    .values({ mailbox, lastAttempt: until })
-    .onConflict((c) => c.column('mailbox').doUpdateSet({ lastAttempt: until }))
+    .values({ mailbox, ...change })
+    .onConflict((c) => c.column('mailbox').doUpdateSet(change))
     .execute()
-  const windows = windowsLeft(cursorOf(await checkpoint(db, mailbox)), until)
+  const windows = windowsLeft(cursor, until, backfillUntil)
   const turns = windows ? Array.from({ length: windows + spareTurns }, (_, i) => i + 1) : []
   return { mailbox: mailboxKey(mailbox), until, turns }
 }
@@ -161,7 +166,11 @@ export async function askAboutMail(
   const provider = await providerFor(db, 'connector.gmail.read', await pinnedProvider(db, taskId))
   const connectors = connectorsOf(provider)
   for (;;) {
-    const next = nextWindow({ cursorMs: cursorOf(await checkpoint(db, mailbox)) }, until)
+    const row = await checkpoint(db, mailbox)
+    const next = nextWindow(
+      { cursorMs: cursorOf(row), backfillUntil: row?.backfillUntil ?? null },
+      until,
+    )
     if (!next) return { asked: false }
     const window = { mailbox, ...next }
     const { ids: known, saved } = await knownIn(db, mailbox, window)
@@ -276,7 +285,8 @@ export async function saveDecisions(
   })
   const more = asked.supplied ? !!asked.more : answer.more
   return db.transaction().execute(async (tx) => {
-    const { added } = await saveMail(tx, mailbox, items)
+    const backfill = asked.end <= ((await checkpoint(tx, mailbox))?.backfillUntil ?? 0)
+    const { added } = await saveMail(tx, mailbox, items, { backfill })
     // Asking again would not open them, so the person is told and the check goes on.
     if (!more && answer.withheld)
       await tx
@@ -286,6 +296,7 @@ export async function saveDecisions(
           mailbox,
           kind: 'inboxWithheld',
           occurredAt: asked.end,
+          backfill: Number(backfill),
           summary: `Gmail did not let the assistant open some emails (${answer.withheld}) that arrived between ${when(asked.start)} and ${when(asked.end)}. Check them in Gmail yourself.`,
         })
         .onConflict((c) => c.column('eventKey').doNothing())
