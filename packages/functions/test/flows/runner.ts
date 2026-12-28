@@ -37,6 +37,8 @@
 //   step(label, fn)         Names a part of the flow, for the reason of a failure and the log.
 //   schedule(name)          Runs one of the app's schedules now. None runs by itself.
 //   folders                 { base, home, root }: the temporary folders.
+//   file(path)              The text of a file by its path from `base`, or null. For what a stand-in
+//                           program or address was sent. What a page shows is read through `api`.
 //   log(text)               A line in the log, which is kept when the flow fails.
 //
 // Pauses of the app's workflows last at most 0.1 seconds here. A wait that gives up after a number
@@ -85,6 +87,7 @@ export type Ctx = {
   step: <T>(label: string, work: () => Promise<T>) => Promise<T>
   schedule: (name: string) => Promise<void>
   folders: Pick<Folders, 'base' | 'home' | 'root'>
+  file: Folders['file']
   log: (text: string) => void
 }
 
@@ -228,6 +231,7 @@ export async function runFlow(flow: Flow, keep = false): Promise<Result> {
       step,
       schedule: (each) => step(`run ${each}`, () => running.schedule(each)),
       folders: { base: made.base, home: made.home, root: made.root },
+      file: made.file,
       log,
       async until(what, read, limitMs = 20_000) {
         for (const end = Date.now() + limitMs; Date.now() < end && !over;) {

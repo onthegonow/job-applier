@@ -29,12 +29,16 @@ export class Deviation extends Error {
 export type Post = (path: string, body: unknown) => Promise<{ status: number; body: unknown }>
 export type Access = { url: string; token: string }
 
-/** What the plugin sends with each call. `thread` is the chat that calls, if it says so. */
+/**
+ * What the plugin sends with each call. `thread` is the chat that calls, if it says so, and
+ * `version` that of the plugin.
+ */
 export const asPlugin =
   (
     { url, token }: Access,
     send: (request: Request) => Promise<Response> = fetch,
     thread?: string,
+    version = pluginVersion,
   ): Post =>
   async (path, body) => {
     const answer = await send(
@@ -44,7 +48,7 @@ export const asPlugin =
           Origin: new URL(url).origin,
           'Content-Type': 'application/json',
           Authorization: 'Bearer ' + token,
-          [pluginHeader]: pluginVersion,
+          [pluginHeader]: version,
           ...(thread && { [threadHeader]: thread }),
         },
         body: JSON.stringify(body),

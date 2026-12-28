@@ -113,6 +113,8 @@ export async function flowFolders(name: string, data: 'empty' | 'filled') {
     programs: [] as string[],
     /** Writes a file, such as `app/local/profile.json` in the data folder, and gives its path. */
     put,
+    /** The text of a file, by the same kind of path, or null while it is not there. */
+    file: (path: string) => (existsSync(at(path)) ? readFileSync(at(path), 'utf8') : null),
     /** Writes a program of a few lines of JavaScript and lets the server start it. */
     program(file: string, code: string) {
       const path = put(file, `#!${process.execPath} --no-env-file\n${code}`)

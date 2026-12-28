@@ -1,5 +1,6 @@
 // The packaged server's start order. Every way out is recorded and refused, except the stand-in
-// assistant and a made-up Google Sheet, kept in google.json so that it outlives a killed process.
+// assistant, a made-up Google Sheet, kept in google.json so that it outlives a killed process, and
+// the addresses in replies.json, which get the JSON written there. sent.log has what they were sent.
 import childProcess from 'node:child_process'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -47,6 +48,14 @@ syncBuiltinESMExports()
 globalThis.fetch = Object.assign(
   async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input)
+    const replies = existsSync('replies.json')
+      ? (JSON.parse(readFileSync('replies.json', 'utf8')) as Record<string, unknown>)
+      : {}
+    if (url.href in replies) {
+      const { method = 'GET', body } = init ?? {}
+      appendFileSync('sent.log', JSON.stringify({ url: url.href, method, body }) + '\n')
+      return Response.json(replies[url.href])
+    }
     if (url.host !== 'sheets.googleapis.com') throw new Error('recorded ' + url.host)
     const path = decodeURIComponent(url.pathname)
     const sheet = JSON.parse(readFileSync('google.json', 'utf8')) as Record<string, unknown[][]>
