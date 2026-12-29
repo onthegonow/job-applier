@@ -87,7 +87,7 @@ export async function readRequirementsSoon(
 ) {
   try {
     await schedulerService?.scheduleRPC(1, 'askForRequirements', { jobId })
-  } catch (error) {
-    logger.warn('The requirements are read at the next check.', error as Error)
+  } catch {
+    logger.warn('The requirements are read at the next check.')
   }
 }

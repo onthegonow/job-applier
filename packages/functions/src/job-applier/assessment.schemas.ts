@@ -25,6 +25,10 @@ export const AssessmentInput = Subject.extend({
   text: z.string().min(1).max(50000).regex(/\S/),
   criteria: z.array(Criterion).min(1).max(200),
 })
+export const RequestAssessment = AssessmentInput.extend({
+  /** Leaves an assessment that is there as it is. */
+  onlyFirst: z.boolean().optional(),
+})
 export const AssessmentFinding = z.object({
   number: z.number().int().positive(),
   status: z.enum(['covered', 'partial', 'missing']),

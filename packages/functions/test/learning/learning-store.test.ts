@@ -144,7 +144,8 @@ void test('a save returns before it is recorded, and succeeds when recording can
   }
   assert.equal((await run(throwing, 'Two')).fields.t3, 'Two')
   assert.equal((await run(undefined, 'Three')).fields.t3, 'Three')
-  assert.equal(warnings.length, 3)
+  // The first save also asks for the job's requirements, which fails the same way.
+  assert.equal(warnings.length, 4)
   assert.doesNotMatch(warnings.join(), /Private/)
 
   // Pikku's own scheduler, with a database that refuses every row.
