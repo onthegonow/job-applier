@@ -46,7 +46,8 @@ function change(values: Partial<Settings>) {
 export function chooseAssistant(id: string) {
   const app = assistantById(id)
   if (!app) throw new ConflictError('This assistant is not known.')
-  if (!isInstalled(app)) throw new ConflictError(`The ${app.name} app is not installed. Install it, then try again.`)
+  if (!isInstalled(app))
+    throw new ConflictError(`The ${app.name} app is not installed. Install it, then try again.`)
   change({ provider: app.id })
 }
 

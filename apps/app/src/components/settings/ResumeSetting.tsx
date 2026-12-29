@@ -61,7 +61,7 @@ function ResumeForm({ resume }: { resume: Onboarding['resume'] }) {
         </p>
       )}
       <div className="flex flex-wrap items-end gap-2">
-        <div className="min-w-0 flex-1 space-y-1">
+        <div className="min-w-0 flex-1 space-y-2">
           <Label htmlFor={field}>
             {resume ? m.setup__resumeReplace() : m.setup__resumeChoose()}
           </Label>
@@ -112,7 +112,7 @@ function PreferencesForm({ resume }: { resume: NonNullable<Onboarding['resume']>
       }}
     >
       <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
+        <div className="space-y-2">
           <Label htmlFor={id + 'paper'}>{m.setup__paper()}</Label>
           <NativeSelect
             id={id + 'paper'}
@@ -126,7 +126,7 @@ function PreferencesForm({ resume }: { resume: NonNullable<Onboarding['resume']>
             ))}
           </NativeSelect>
         </div>
-        <div className="space-y-1">
+        <div className="space-y-2">
           <Label htmlFor={id + 'pages'}>{m.setup__pages()}</Label>
           <Input
             id={id + 'pages'}
@@ -167,7 +167,7 @@ function Analysis({ state }: { state: Onboarding['suggested']['state'] }) {
   const busy = state === 'reading' || ask.isPending
   return (
     <section className="space-y-3">
-      <div className="space-y-1">
+      <div className="space-y-2">
         <h3 className="font-semibold">{m.settings__analyzeTitle()}</h3>
         <p role="status">{analyses[state]()}</p>
       </div>

@@ -1,5 +1,14 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, Check, ChevronDown, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import {
+  ArrowUpRight,
+  Asterisk,
+  Check,
+  ChevronDown,
+  LoaderCircle,
+  MessageCircle,
+  RefreshCw,
+  X,
+} from 'lucide-react'
 import { useEffect, useId, useRef, useState, type Ref } from 'react'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
@@ -23,7 +32,6 @@ import {
   type Setup,
 } from '@/lib/provider'
 import { CopyButton } from '../editor/BrowserRequest'
-import { AssistantIcon } from './AssistantIcon'
 
 type Input = {
   choose?: string
@@ -66,6 +74,7 @@ const stateOf = (assistant: Assistant) =>
     problem: () => assistantProblem(assistant),
   })[assistant.state]()
 
+const icons = { chat: MessageCircle, asterisk: Asterisk }
 /** Each state has its own mark, so that none is told by its color alone. */
 const marks = {
   ready: { color: 'bg-filled text-white', Icon: Check },
@@ -89,6 +98,7 @@ function AssistantButton({
   const { id, name, installed, state } = assistant
   const about = chosen ? m.settings__assistantInUse({ name }) : m.provider__name({ name })
   const label = m.settings__assistantLabel({ name: about, state: stateOf(assistant) ?? '' })
+  const Mark = icons[assistant.icon]
   const { color, Icon } = marks[installed ? state : 'unchecked']
   return (
     <Tooltip>
@@ -102,7 +112,7 @@ function AssistantButton({
           className="relative"
           onClick={onPress}
         >
-          <AssistantIcon id={id} />
+          <Mark aria-hidden className="size-5" />
           <span
             aria-hidden
             className={`absolute end-0 bottom-0 flex size-3.5 items-center justify-center rounded-full ring-2 ring-background ${color}`}

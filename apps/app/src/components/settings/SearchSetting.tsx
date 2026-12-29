@@ -141,9 +141,10 @@ function SearchForm({ search, suggested }: Pick<Onboarding, 'search' | 'suggeste
   )
 }
 
-export function SearchSetting(props: Onboarding) {
+export function SearchSetting({ browserFirst, ...props }: Onboarding & { browserFirst: boolean }) {
   // The open question comes first. It keeps its place while the person answers it.
-  const [asks] = useState(props.browser.use === null && props.browser.browser !== null)
+  const [open] = useState(props.browser.use === null && props.browser.browser !== null)
+  const asks = open || browserFirst
   return (
     <div className="space-y-6 divide-y">
       {asks && (

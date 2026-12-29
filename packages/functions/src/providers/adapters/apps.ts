@@ -10,6 +10,8 @@ export type AssistantApp = {
   /** Where the program is. `~` is the person's home folder. */
   paths: readonly string[]
   download: string
+  /** A neutral mark: neither company lets an app show its logo without permission. */
+  icon: 'chat' | 'asterisk'
   /** What wakes the main thread: a scheduled heartbeat it sets up, or the desktop plugin. */
   wokenBy: 'heartbeat' | 'plugin'
   /** The variable that holds the thread's ID inside that assistant's own shell. */
@@ -25,6 +27,7 @@ export const chatGptApp: AssistantApp = {
   override: 'JOB_APPLIER_CODEX_BIN',
   paths: [`/Applications/${codexProgram}`, `~/Applications/${codexProgram}`],
   download: 'https://chatgpt.com/download',
+  icon: 'chat',
   wokenBy: 'heartbeat',
   threadVariable: 'CODEX_THREAD_ID',
 }
@@ -35,6 +38,7 @@ export const claudeApp: AssistantApp = {
   override: 'JOB_APPLIER_CLAUDE_APP',
   paths: ['/Applications/Claude.app', '~/Applications/Claude.app'],
   download: 'https://claude.com/download',
+  icon: 'asterisk',
   wokenBy: 'plugin',
   threadVariable: 'CLAUDE_CODE_SESSION_ID',
 }
