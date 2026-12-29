@@ -285,6 +285,7 @@ fn text(error: impl std::fmt::Display) -> String {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
+    use std::net::TcpStream;
     use std::process::{Command, Stdio};
 
     /// Runs `script`, which prints once it is ready, and ends it. Returns how
@@ -319,6 +320,13 @@ mod tests {
         let port = held.local_addr().unwrap().port();
         assert_ne!(free_port(Some(port)).unwrap(), port);
         drop(held);
+        // A program that another test starts at this moment shares the socket until it runs.
+        // Asked by connecting: a socket bound here to find out could be shared the same way.
+        let released = Instant::now();
+        while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(released.elapsed() < Duration::from_secs(5), "{port} is still held");
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(free_port(Some(port)).unwrap(), port);
     }
 

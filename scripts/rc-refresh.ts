@@ -1,42 +1,45 @@
-// bun run rc:refresh [--fast] [--empty | --no-install]
+// bun run rc:refresh [--empty] | --notarized [--empty | --no-install]
 //
-// Makes the installed release candidate the newest main: GitHub builds it, release-mac.ts signs it
-// on this Mac, and Job Applier RC is replaced and opened again. With --fast, only the server is
-// built, here, and it runs without the app's window. See docs/mac-release.md.
+// Makes the installed release candidate the newest main: it is built and signed on this Mac, and
+// Job Applier RC is replaced and opened again. With --notarized, GitHub builds it and Apple checks
+// it, as for a release. See docs/mac-release.md.
 // It never touches Job Applier itself and never speaks to the update server.
-import { spawnSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from 'node:fs'
 import { connect } from 'node:net'
 import { tmpdir, userInfo } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import { candidateImage, commitFile, run, sourceOf } from './release/build.ts'
 import { channels } from './release/channel.ts'
-import {
-  buildServer,
-  dataFolder,
-  native,
-  placeServer,
-  servedCommit,
-  serverProcesses,
-  startServer,
-  type Place,
-} from './rc-server.ts'
+import { buildHere, onlyOne } from './rc-build.ts'
+import { checkSignature } from './sign-mac.mjs'
 
-const usage = `bun run rc:refresh [--fast] [--empty | --no-install]
+const usage = `bun run rc:refresh [--empty] | --notarized [--empty | --no-install]
 
-Builds the newest main as Job Applier RC, signs it and installs it.
+Builds the newest main as Job Applier RC on this Mac, signs it, installs it and opens it.
   --empty       start it with no data: removes only the release candidate's own data
-  --no-install  stop when the disk image is ready
-  --fast        build only the server, here, and run it in place of the app, without its window,
-                signing or Apple. Builds the whole app if the window changed since the installed one
+  --notarized   the final check before a release: GitHub builds and tests it, and Apple checks it.
+                This takes about ten minutes
+  --no-install  with --notarized: stop when the disk image is ready
   --home <folder> --port <number>
-                with --fast: a trial of this checkout's commit, whatever branch it is on. It keeps
-                everything in that folder and leaves the real release candidate alone`
+                a trial of this checkout's commit, whatever branch it is on. The app and its data
+                are in that folder, and the real release candidate is left alone`
 
 const root = resolve(import.meta.dirname, '..')
 const { name, identifier } = channels.rc
 const app = `/Applications/${name}.app`
+/** Where one release candidate is: in the person's home folder, or in a trial's own. */
+type Place = { home: string; port: number; app: string }
+const support = (home: string) => join(home, 'Library/Application Support', name)
 /** `CANDIDATE_PORT` in apps/app/src-tauri/src/settings.rs. */
 const candidatePort = 7304
 /** The live tracker, dev:live and the release candidate. */
@@ -50,25 +53,27 @@ export function options(args: string[]) {
     options: {
       empty: { type: 'boolean', default: false },
       'no-install': { type: 'boolean', default: false },
-      fast: { type: 'boolean', default: false },
+      notarized: { type: 'boolean', default: false },
       home: { type: 'string' },
       port: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
   })
-  if (values.empty && values['no-install'])
-    throw new Error('Use --empty or --no-install, not both: only an installed app is emptied.')
-  if (values.fast && values['no-install'])
-    throw new Error('Use --fast or --no-install, not both: --fast makes no disk image.')
-  const { empty, fast, help, home } = values
+  const { empty, notarized, help, home } = values
   const install = !values['no-install']
+  if (empty && !install)
+    throw new Error('Use --empty or --no-install, not both: only an installed app is emptied.')
+  if (!install && !notarized)
+    throw new Error('--no-install needs --notarized: only that makes a disk image.')
   if (home === undefined && values.port === undefined)
-    return { empty, install, fast, help, trial: null }
+    return { empty, install, notarized, help, trial: null }
   const port = Number(values.port)
-  if (!fast || !home || !isAbsolute(home) || !Number.isInteger(port) || port < 1024 || port > 65535)
-    throw new Error('A trial needs --fast, --home with a full path, and --port, all three.')
+  if (!home || !isAbsolute(home) || !Number.isInteger(port) || port < 1024 || port > 65535)
+    throw new Error('A trial needs --home with a full path, and --port, both.')
+  if (notarized) throw new Error('A trial is built here. Leave out --notarized.')
   if (taken.includes(port)) throw new Error(`Port ${port} belongs to another Job Applier.`)
-  return { empty, install, fast, help, trial: { home, port } as Place }
+  const trial: Place = { home, port, app: join(home, `${name}.app`) }
+  return { empty, install, notarized, help, trial }
 }
 
 /** The commit an installed release candidate was built from, or null when it does not say. */
@@ -78,7 +83,7 @@ export function installedCommit(place = app) {
   return /^[0-9a-f]{40}$/.test(commit) ? commit : null
 }
 
-/** What there is to do. Throws when this checkout is not on the commit that GitHub would build. */
+/** What there is to do. Throws when this checkout is not on the newest main. */
 export function plan(now: {
   head: string
   main: string
@@ -93,18 +98,9 @@ export function plan(now: {
   return now.empty ? 'empty' : 'nothing'
 }
 
-/** Why the whole app has to be built although --fast was asked for, or null. */
-export function needsWindow(installed: string | null, changed: string[] | null) {
-  if (!installed) return `no installed ${name} says which commit its window is from`
-  if (!changed) return `the installed ${name} is from ${short(installed)}, which is not known here`
-  const [file, ...more] = native(changed)
-  if (!file) return null
-  return `the window changed since the installed one: ${file}${more.length ? ` and ${more.length} more` : ''}`
-}
-
 /** Gives `folder` back if it is exactly the candidate's own data, with no link on the way there. */
 export function checkDataFolder(folder: string, home: string) {
-  const own = join(home, 'Library/Application Support', name, 'Data')
+  const own = join(support(home), 'Data')
   if (folder !== own) throw new Error(`Only ${own} is ever emptied, not “${folder}”.`)
   let place = home
   for (const part of ['Library', 'Application Support', name, 'Data']) {
@@ -186,24 +182,36 @@ function running() {
   return stdout.trim() === 'true'
 }
 
-/** Ends the app and the server that --fast started. A trial has only its own server. */
-async function quit(place: Place, trial: boolean) {
-  const app = () => !trial && running()
-  if (app()) {
-    say(`Quitting ${name}`)
+/** The processes of exactly this program. A chat's plugin runs on the server's, with arguments. */
+const processes = (program: string) =>
+  run('/bin/ps', ['-axww', '-o', 'pid=,command='])
+    .split('\n')
+    .map((line) => /^\s*(\d+) (.*)$/.exec(line))
+    .filter((found) => found?.[2] === program)
+    .map((found) => Number(found![1]))
+
+/** A server that an earlier version of this command started without the app. It keeps the data. */
+const leftServer = ({ home }: Place) => join(support(home), 'Server/pikku-server')
+
+/** Ends what runs in `place`: the app, and a server left without one. */
+async function quit(place: Place) {
+  const trial = place.app !== app
+  const own = () => [
+    ...processes(leftServer(place)),
+    ...(trial ? processes(join(place.app, 'Contents/MacOS/job-applier')) : []),
+  ]
+  const up = () => (!trial && running()) || own().length > 0
+  if (up()) say(`Quitting ${name}`)
+  if (!trial && running())
     run('/usr/bin/osascript', ['-e', `tell application id "${identifier}" to quit`])
-  }
-  for (const pid of serverProcesses(place)) {
-    say(`Stopping the server of ${name}`)
-    process.kill(pid, 'SIGTERM')
-  }
-  const up = () => app() || serverProcesses(place).length > 0
+  for (const pid of own()) process.kill(pid, 'SIGTERM')
   if (!(await until(async () => !up() && !(await answers(place.port)), 60, 0.1)))
     throw new Error(
       up()
         ? `${name} did not quit. Quit it yourself, then try again.`
         : `Another program uses port ${place.port}. Stop it, then try again.`,
     )
+  rmSync(join(support(place.home), 'Server'), { recursive: true, force: true })
 }
 
 function checkNotarized(place: string) {
@@ -213,35 +221,48 @@ function checkNotarized(place: string) {
     throw new Error(`macOS does not see ${place} as notarized.\n${result.stderr}`)
 }
 
+/** For an app that never leaves this Mac: whole, and signed by our team. */
+function checkSigned(place: string) {
+  run('/usr/bin/codesign', ['--verify', '--deep', '--strict', place])
+  checkSignature(place)
+}
+
 /** The old app stays until the new one is copied whole and checked. */
-async function install(image: string, commit: string, place: Place) {
+async function install(from: string, commit: string, place: Place, check: typeof checkSigned) {
   say(`Installing ${name}`)
-  const mount = mkdtempSync(join(tmpdir(), 'job-applier-rc-'))
-  const next = `/Applications/.${name}.next.app`
+  const next = join(dirname(place.app), `.${name}.next.app`)
+  mkdirSync(dirname(place.app), { recursive: true })
   try {
     rmSync(next, { recursive: true, force: true })
+    run('/usr/bin/ditto', [from, next])
+    if (installedCommit(next) !== commit) throw new Error('The new app is from another commit.')
+    check(next)
+    await quit(place)
+    rmSync(place.app, { recursive: true, force: true })
+    renameSync(next, place.app)
+    check(place.app)
+  } finally {
+    rmSync(next, { recursive: true, force: true })
+  }
+}
+
+async function installImage(image: string, commit: string, place: Place) {
+  const mount = mkdtempSync(join(tmpdir(), 'job-applier-rc-'))
+  try {
     run('/usr/bin/hdiutil', [...['attach', image, '-nobrowse', '-readonly', '-mountpoint', mount]])
     try {
-      run('/usr/bin/ditto', [join(mount, `${name}.app`), next])
+      await install(join(mount, `${name}.app`), commit, place, checkNotarized)
     } finally {
       run('/usr/bin/hdiutil', ['detach', mount, '-force', '-quiet'])
     }
-    if (installedCommit(next) !== commit)
-      throw new Error('The disk image holds an app from another commit.')
-    checkNotarized(next)
-    await quit(place, false)
-    rmSync(app, { recursive: true, force: true })
-    renameSync(next, app)
-    checkNotarized(app)
   } finally {
-    rmSync(next, { recursive: true, force: true })
     // Not recursive: if the image is still attached, nothing in it is touched.
     spawnSync('/bin/rmdir', [mount])
   }
 }
 
 function emptyData(place: Place) {
-  const folder = checkDataFolder(dataFolder(place), place.home)
+  const folder = checkDataFolder(join(support(place.home), 'Data'), place.home)
   say(`Removing ${folder}`)
   rmSync(folder, { recursive: true, force: true })
 }
@@ -249,89 +270,38 @@ function emptyData(place: Place) {
 async function reopen(place: Place) {
   say(`Opening ${name}`)
   // A setting in this shell must not reach the app: it would look for its data there.
-  const env = { PATH: '/usr/bin:/bin', HOME: userInfo().homedir }
-  const opened = spawnSync('/usr/bin/open', ['-g', app], { env, encoding: 'utf8' })
-  if (opened.status !== 0) throw new Error(`${name} did not open.\n${opened.stderr}`)
-  await ready(place)
-}
-
-async function serve(place: Place) {
-  say(`Starting the server of ${name}, without the app's window`)
-  await ready(place, startServer(place))
-}
-
-/** Waits until the pages answer. `alive` throws when there is nothing left to wait for. */
-async function ready({ port }: Place, alive = () => {}) {
-  const address = `http://127.0.0.1:${port}/app`
-  const answered = () => {
-    alive()
-    return fetch(address, { signal: AbortSignal.timeout(5000) }).then(
+  const env = { PATH: '/usr/bin:/bin', HOME: place.home }
+  if (place.app === app) {
+    const opened = spawnSync('/usr/bin/open', ['-g', app], { env, encoding: 'utf8' })
+    if (opened.status !== 0) throw new Error(`${name} did not open.\n${opened.stderr}`)
+  } else {
+    // A setting in its environment makes it an app of its own. See settings.rs and window.rs.
+    const own = {
+      CFFIXED_USER_HOME: place.home,
+      TMPDIR: tmpdir(),
+      JOB_APPLIER_PORT: String(place.port),
+      JOB_APPLIER_TEST_WINDOW: process.env.JOB_APPLIER_TEST_WINDOW ?? '-1700,100',
+    }
+    const program = join(place.app, 'Contents/MacOS/job-applier')
+    spawn(program, [], { env: { ...env, ...own }, detached: true, stdio: 'ignore' }).unref()
+  }
+  const address = `http://127.0.0.1:${place.port}/app`
+  const answered = () =>
+    fetch(address, { signal: AbortSignal.timeout(5000) }).then(
       ({ status }) => status === 200,
       () => false,
     )
-  }
   if (!(await until(answered, 120, 0.2)))
     throw new Error(`${name} does not answer at ${address}. See its server-rc.log.`)
-  say(`${name} is ready at ${address}`)
+  say(`${name} is ready at ${address}, after ${Math.round(performance.now() / 1000)} seconds`)
 }
 
-/** Replaces what runs by the server of this checkout. What runs keeps running while it is built. */
-async function refreshServer(place: Place, commit: string, empty: boolean, trial: boolean) {
-  const changes = run('git', ['status', '--porcelain'])
-  if (changes) throw new Error(`This checkout has changes that are not in a commit:\n${changes}`)
-  checkDataFolder(dataFolder(place), place.home)
-  say(`Building the server of ${run('git', ['log', '-1', '--format=%h %s', commit])}`)
-  buildServer()
-  await quit(place, trial)
-  if (empty) emptyData(place)
-  placeServer(place, commit)
-  await serve(place)
-}
-
-/** The files changed since the installed app, or null when its commit is not in this repository. */
-function changedSince(installed: string, commit: string) {
-  try {
-    return run('git', ['diff', '--name-only', '--no-renames', installed, commit]).split('\n')
-  } catch {
-    return null
-  }
-}
-
-async function main() {
-  const { empty, install: wanted, fast, help, trial } = options(process.argv.slice(2))
-  if (help) return console.log(usage)
-  if (process.platform !== 'darwin') throw new Error('The release candidate is a Mac app.')
-  process.chdir(root)
-  const place = trial ?? { home: userInfo().homedir, port: candidatePort }
-  if (trial) return refreshServer(place, run('git', ['rev-parse', 'HEAD']), empty, true)
-  run('git', ['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
-  const commit = run('git', ['rev-parse', 'origin/main'])
-  const head = run('git', ['rev-parse', 'HEAD'])
-  const installed = installedCommit()
-  const served = servedCommit(place)
-  const current = fast && served ? served : installed
-  const todo = plan({ head, main: commit, installed: current, empty })
-  if (todo !== 'build') {
-    say(`${name} is already built from ${short(commit)}, the newest main`)
-    // Without --fast it must be the app that runs, not the server alone.
-    if (todo === 'nothing' && (fast || !served)) return
-    await quit(place, false)
-    if (empty) emptyData(place)
-    return fast && served ? serve(place) : reopen(place)
-  }
-
-  if (fast) {
-    const why = needsWindow(installed, installed && changedSince(installed, commit))
-    if (!why) return refreshServer(place, commit, empty, false)
-    say(`Building the whole app, which takes about 8 minutes: ${why}`)
-  }
-
-  say(`Building ${run('git', ['log', '-1', '--format=%h %s', commit])}`)
+/** GitHub builds it and release-mac.ts signs it. Gives the disk image. */
+async function buildNotarized(commit: string) {
   const { version } = sourceOf(commit)
   const build = startBuild(commit)
   say(`Waiting for GitHub: ${build.url}`)
   await waitForBuild(build)
-
   const signed = spawnSync(process.execPath, ['scripts/release-mac.ts', build.id, '--rc'], {
     stdio: 'inherit',
   })
@@ -339,8 +309,56 @@ async function main() {
     throw new Error(`Signing failed. To repeat only that: bun run release:mac ${build.id} --rc`)
   const image = join(root, candidateImage(version, commit))
   if (!existsSync(image)) throw new Error(`There is no disk image at ${image}.`)
-  if (!wanted) return
-  await install(image, commit, place)
+  return image
+}
+
+/** The installed commit, or null when that copy is not notarized and has to be. */
+function current(notarized: boolean) {
+  const commit = installedCommit()
+  if (commit && notarized)
+    try {
+      checkNotarized(app)
+    } catch {
+      return null
+    }
+  return commit
+}
+
+async function main() {
+  const { empty, install: wanted, notarized, help, trial } = options(process.argv.slice(2))
+  if (help) return console.log(usage)
+  if (process.platform !== 'darwin') throw new Error('The release candidate is a Mac app.')
+  process.chdir(root)
+  onlyOne(() => say('Another refresh is running on this Mac. Waiting for it to end'))
+  const place = trial ?? { home: userInfo().homedir, port: candidatePort, app }
+  if (empty) checkDataFolder(join(support(place.home), 'Data'), place.home)
+  const head = run('git', ['rev-parse', 'HEAD'])
+  let commit = head
+  if (!trial) {
+    run('git', ['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
+    commit = run('git', ['rev-parse', 'origin/main'])
+    const todo = plan({ head, main: commit, installed: current(notarized), empty })
+    if (todo !== 'build') {
+      say(`${name} is already built from ${short(commit)}, the newest main`)
+      // The app cannot open while a server without a window has its data.
+      if (todo === 'nothing' && !processes(leftServer(place)).length) return
+      await quit(place)
+      if (empty) emptyData(place)
+      return reopen(place)
+    }
+  }
+  const changes = run('git', ['status', '--porcelain'])
+  if (changes)
+    throw new Error(`Only commits are built, and this checkout has other changes:\n${changes}`)
+
+  say(`Building ${run('git', ['log', '-1', '--format=%h %s', commit])}`)
+  if (notarized) {
+    const image = await buildNotarized(commit)
+    if (!wanted) return
+    await installImage(image, commit, place)
+  } else {
+    await install(await buildHere(commit), commit, place, checkSigned)
+  }
   if (empty) emptyData(place)
   await reopen(place)
 }
