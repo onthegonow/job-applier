@@ -96,7 +96,7 @@ function answerSchema<T extends z.ZodRawShape>(
   data: Context,
   rest: T,
   accept: (answer: unknown) => unknown,
-) {
+): z.ZodType<object> {
   const shape =
     data.document === 'letter'
       ? z.object({ ...prose.shape, ...rest })
