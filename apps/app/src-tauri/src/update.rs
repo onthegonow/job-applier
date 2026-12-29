@@ -532,6 +532,11 @@ pub fn install(app: &AppHandle) {
     });
 }
 
+/// The page has changes that are not saved yet.
+pub fn unsaved(app: &AppHandle) -> bool {
+    with(app, |inner| inner.unsaved)
+}
+
 /// The page is gone, and any unsaved change in it with it.
 pub fn page_left(app: &AppHandle) {
     with(app, |inner| inner.unsaved = false);

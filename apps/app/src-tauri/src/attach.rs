@@ -1,6 +1,7 @@
 //! Job Applier Dev shows a dev server that someone else runs (`bun run dev:live`). It
 //! only ever asks that server for its pages: it starts and stops none, and it opens no
-//! data folder.
+//! data folder. The release candidate shows the newest pages in the same way, from the
+//! second page server of `dev:live`, and keeps its own server and data.
 
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -14,7 +15,14 @@ const EVERY: Duration = Duration::from_secs(1);
 /// How long the window waits for the server before it says that there is none.
 const PATIENCE: Duration = Duration::from_secs(3);
 
+/// How often in a row the live pages may be missing before the built-in ones return.
+const MISSES: u32 = 5;
+
 pub fn watch(app: AppHandle) {
+    if settings::is_candidate(&app) {
+        tauri::async_runtime::spawn(async move { live_pages(&app).await });
+        return;
+    }
     if !settings::is_dev(&app) {
         return;
     }
@@ -53,6 +61,34 @@ async fn follow(app: &AppHandle, port: u16) {
             Now::Failed => {
                 if host::answers(&page).await && window::starting(app) {
                     window::arrive(app, page.clone());
+                }
+            }
+        }
+        tokio::time::sleep(EVERY).await;
+    }
+}
+
+/// Moves the candidate's window to the live pages while they are served, and back.
+async fn live_pages(app: &AppHandle) {
+    let mut missed = 0;
+    loop {
+        let port = match window::now(app) {
+            Now::Ready(server) => server.port().and_then(|own| settings::live_pages_port(app, own)),
+            _ => None,
+        };
+        match port {
+            None => window::show_live(app, None),
+            Some(port) if window::is_live(app) => {
+                missed = if listens(port) { 0 } else { missed + 1 };
+                if missed >= MISSES {
+                    window::show_live(app, None);
+                }
+            }
+            Some(port) => {
+                missed = 0;
+                let page: Url = format!("http://127.0.0.1:{port}/app").parse().expect("an address");
+                if host::answers(&page).await {
+                    window::show_live(app, Some(page));
                 }
             }
         }
