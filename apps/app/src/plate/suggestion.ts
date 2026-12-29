@@ -1,5 +1,4 @@
-import type { z } from 'zod'
-import type { EditImpact } from '../../../../packages/functions/src/job-applier/outline.schemas'
+import type { Impact } from '../../../../packages/functions/src/job-applier/outline.schemas'
 
 export type Suggestion = {
   field: string
@@ -7,7 +6,7 @@ export type Suggestion = {
   reason: string
   requirementIds: string[]
   /** Null for polish. Left out for the person's own changes and in older proposals. */
-  impact?: z.infer<typeof EditImpact> | null
+  impact?: Impact | null
   placeholder?: string
   example?: string
 }

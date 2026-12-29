@@ -2,13 +2,12 @@
 // says how far a requirement is shown before and after. The label and the order follow from that.
 import type { z } from 'zod'
 import type { AssessmentFinding } from './assessment.schemas.js'
-import type { EditImpact, ResumeQuestion } from './outline.schemas.js'
+import type { Impact, ResumeQuestion } from './outline.schemas.js'
 import type { RequirementQuote } from './requirement.schemas.js'
 
 type Finding = z.infer<typeof AssessmentFinding>
 type Status = Finding['status']
 type Requirement = z.infer<typeof RequirementQuote>
-type Impact = z.infer<typeof EditImpact>
 type Asked = Omit<z.infer<typeof ResumeQuestion>, 'id'>
 type Edit = {
   field: string

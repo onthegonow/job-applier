@@ -50,6 +50,7 @@ export const EditImpact = z.object({
   /** False when it only adds evidence: nothing moved, or another edit is credited with the move. */
   moves: z.boolean(),
 })
+export type Impact = z.infer<typeof EditImpact>
 const EditText = z.string().trim().min(1).max(4000)
 const Reason = z.string().trim().min(1).max(600)
 // Labels of the preferences that shaped a change. A bad list never fails the draft.
