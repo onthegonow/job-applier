@@ -123,6 +123,7 @@ const missingKey = async (content: Setup['content']) =>
 void test('mapping a finished interview marks the application Interview Complete', async (t) => {
   const { db } = await setup(t)
   await application(db, 'Interview Scheduled', 1000)
+  const before = await state(db)
   const { id } = await importTranscript(db, transcript({ endedAt: '2026-12-01T10:00:00Z' }))
   await mapInterview(db, { interviewId: id, jobId: '42', round: ' Recruiter call ' })
   const after = await state(db)
@@ -139,6 +140,18 @@ void test('mapping a finished interview marks the application Interview Complete
   await mapInterview(db, { interviewId: id, jobId: null, round: '' })
   const unmapped = await db.selectFrom('jobApplierInterviews').selectAll().executeTakeFirstOrThrow()
   assert.deepEqual([unmapped.jobId, unmapped.mappedBy], [null, null])
+  // Taking it off again puts the earlier status back, and all that belongs to it.
+  assert.deepEqual(await state(db), { ...before, version: 3 })
+  // A status that was set again since stays, even the same one.
+  await mapInterview(db, { interviewId: id, jobId: '42', round: '' })
+  const again = { ...(await state(db)), statusSetAt: 5, baseline: { status: after.status, at: 5 } }
+  const { version: _, ...data } = again
+  await db
+    .updateTable('jobApplierApplications')
+    .set({ dataJson: JSON.stringify(data) })
+    .execute()
+  await mapInterview(db, { interviewId: id, jobId: null, round: '' })
+  assert.deepEqual(await state(db), again)
 })
 
 void test('the status only moves when the existing rule allows it', async (t) => {
