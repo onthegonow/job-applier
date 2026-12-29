@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
+import { outdated } from '../../../../apps/app/src/lib/extraction.js'
 import { pikkuScenarioStep } from '#pikku/scenarios'
+import type { z } from 'zod'
+import type { JobRequirements } from '../../src/job-applier/requirement.schemas.js'
 import { replaceMain } from '../../src/job-applier/drafts.js'
 import { resumeBase } from '../../src/job-applier/resume-base.js'
 import { bakerJob, bakerLetter, bakerLine, bakerReading } from '../lib/fixtures/areas/documents.js'
@@ -13,6 +16,10 @@ const region = 'EU'
 
 const readJob = async ({ post }: Page, jobId: string) =>
   (await post('/editor/tracker', {})).jobs.find(({ id }) => id === jobId)!
+const requirementsOf = async ({ request }: Page, jobId: string) => {
+  const { body } = await request('GET', '/job-applier/requirements/:jobId', { jobId })
+  return body as z.infer<typeof JobRequirements>
+}
 const actionsOf = async ({ post }: Page, jobId: string) =>
   (await post('/editor/actions', {})).items.filter((item) => item.jobId === jobId)
 
@@ -40,7 +47,11 @@ export const addsTheJob = pikkuScenarioStep<void, JobRef & { resumeId: string; p
     type Fork = { id: string; region: string; pdf: { path: string } }
     const { resume } = await tool<{ resume: Fork }>('forkResume', { jobId })
     assert.equal(resume.region, region)
-    const { title, company, cover } = await readJob(page(scenarioStep), jobId)
+    const app = page(scenarioStep)
+    const { state } = await app.post('/editor/requirements/extraction', { jobId })
+    const { status } = await requirementsOf(app, jobId)
+    assert.deepEqual([state, status], ['none', 'not-analyzed'], 'the page offers to extract them')
+    const { title, company, cover } = await readJob(app, jobId)
     assert.deepEqual([title, company, cover], [bakerJob.title, bakerJob.company, 'allowed'])
     return { jobId, resumeId: resume.id, pdf: resume.pdf.path }
   },
@@ -218,11 +229,15 @@ export const seesTheApplicationReviewed = pikkuScenarioStep<
       async () => (await readRun(app, runId)).output?.outcome,
     )
     assert.equal(outcome, 'reviewed')
-    const { state, count } = await eventually('the requirements', async () => {
+    // A page that was open all the time finds out by itself, and then loads them.
+    const view = await eventually('the requirements', async () => {
       const now = await app.post('/editor/requirements/extraction', { jobId })
       return now.state !== 'working' && now
     })
-    assert.deepEqual([state, count], ['done', 2])
+    assert.deepEqual([view.state, view.count], ['done', 2])
+    const { status, sourceHash, requirements } = await requirementsOf(app, jobId)
+    assert.equal(outdated(view, { status: 'not-analyzed', sourceHash }), true)
+    assert.deepEqual([status, requirements.length], ['ready', 2])
     assert.deepEqual(await actionsOf(app, jobId), [])
     return { outcome }
   },

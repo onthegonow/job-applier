@@ -6,8 +6,8 @@ import { decisionsOf } from '@/plate/decisions'
 import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
 import { GitBranch, ChevronRight } from 'lucide-react'
 import { ResumeGeneration, useResumeGeneration } from '@/components/editor/Generation'
-import { initialMode, postingSide, withPosting } from '@/lib/comparison'
-import { usePaneScroll } from '@/lib/pane'
+import { openingPair, opposite, postingSide, views, withPosting } from '@/lib/comparison'
+import { usePaneChoice, usePaneScroll } from '@/lib/pane'
 import {
   AttributionProvider,
   useAttribution,
@@ -16,6 +16,7 @@ import {
 import { useDocumentBusy, useJob } from '@/lib/tracker'
 import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
+import { useExtraction } from '@/components/editor/Extraction'
 import { type ReactNode, useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
@@ -24,6 +25,7 @@ import { asI18n, m } from '@/i18n/messages'
 import { onlyPaper, useOnboarding } from '@/lib/onboarding'
 import { misfit, printedPages } from '@/lib/pages'
 import { desktop, usePendingEdit } from '@/lib/desktop'
+import { postingMissing } from '@/lib/preview'
 
 const getPair = (jobId?: string) => desktop.post('/editor/getComparison', { jobId })
 type SavedComparison = Awaited<ReturnType<typeof getPair>>
@@ -46,7 +48,10 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
   const attribution = useAttribution()
   const jobId = id || undefined
   const client = useQueryClient()
-  const { archive, items, fromSheet, error: requirementsError } = useRequirements(id)
+  const requirements = useRequirements(id)
+  const { archive, items, fromSheet } = requirements
+  const extraction = useExtraction(id, requirements)
+  const [view, remember] = usePaneChoice(attribution.paneKey + ':view', 'default', views)
   const [texts, setTexts] = useState<Record<string, { text: string; revision: string }>>({})
   const queryKey = ['comparison', id]
   const { data, error, refetch, isFetching } = useQuery({
@@ -64,8 +69,12 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
   const savedPair: Pair | undefined =
     selection ??
     (requested && id
-      ? { left: 'posting', right: requested, mode: 'right' }
-      : data && { ...data, mode: initialMode(data) })
+      ? {
+          left: 'posting',
+          right: requested,
+          mode: ['left', 'right'].includes(view) ? 'right' : 'both',
+        }
+      : data && (id ? openingPair(data, view) : data))
   // A résumé for a kind of role is shown alone, like the only main one.
   const branch = data?.forks.find((each) => each.id === fork)
   const pair: Pair | undefined = branch
@@ -97,7 +106,10 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
   usePendingEdit(busy)
   if (!pair || !data)
     return error ? (
-      <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
+      <div role="alert" className="flex flex-wrap items-center gap-2 py-5 text-sm">
+        {postingMissing(error) && m.job__postingMissing()}
+        <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
+      </div>
     ) : (
       m.job__loading()
     )
@@ -117,6 +129,7 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
     )
   function select(next: Pair) {
     const view = { left: next.left, right: next.right, mode: next.mode }
+    if (id) remember(next.mode)
     setReview(undefined)
     setPreviewPosting(false)
     set(view)
@@ -135,13 +148,13 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
   const posting = postingSide(pair)
   const showingPosting = !!posting && sides.includes(posting)
   const togglePosting = () => {
-    if (showingPosting && !previewPosting) {
-      set({ ...pair, mode: initialMode(pair) })
-    } else {
-      setPreviewPosting(!previewPosting)
-    }
+    // A comparison of two résumés stays saved while the posting covers one of them.
+    if (previewPosting || !posting) setPreviewPosting(!previewPosting)
+    else select({ ...pair, mode: showingPosting ? opposite(posting) : 'both' })
   }
-  const drafts = sides.map((side) => pair[side]).filter((key) => key !== 'posting')
+  const shown = sides.map((side) => pair[side]).filter((key) => key !== 'posting')
+  // The requirements stay in view beside the posting alone.
+  const drafts = shown.length ? shown : [pair.left, pair.right].filter((key) => key !== 'posting')
   return (
     <ReviewLinks.Provider value={review}>
       <Comparison
@@ -150,13 +163,7 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
         busy={busy}
         mode={pair.mode}
         single={!!branch || (!id && !!only)}
-        actions={
-          requirementsError ? (
-            <span role="alert">{m.run__requirementsError()}</span>
-          ) : (
-            failed && <span role="alert">{m.job__failure()}</span>
-          )
-        }
+        actions={failed && <span role="alert">{m.job__failure()}</span>}
         onSwap={swap}
         onMode={(mode) => select({ ...pair, mode })}
         coverage={
@@ -206,6 +213,7 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
                     text={texts[key]?.text ?? ''}
                     revision={texts[key]?.revision}
                     fromSheet={fromSheet}
+                    extraction={extraction}
                   />
                 ))}
               </div>
@@ -375,11 +383,13 @@ function Draft({
     },
     [scroll],
   )
-  const callbacks = useRef({ onText, onBranch })
+  const callbacks = useRef({ onText, onBranch, report })
   useEffect(() => {
-    callbacks.current = { onText, onBranch }
-  }, [onText, onBranch])
+    callbacks.current = { onText, onBranch, report }
+  }, [onText, onBranch, report])
   useEffect(() => report(busy), [busy, report])
+  // A résumé that is taken off the page has nothing left to wait for.
+  useEffect(() => () => callbacks.current.report(false), [])
   useEffect(() => {
     if (!data || busy || locked || conflict) return
     let cancelled = false

@@ -356,13 +356,20 @@ async function reading(t: TestContext, script: FakeReply[]) {
   setProviderForTests(provider)
   t.after(() => setProviderForTests(null))
   await host.start()
-  const ask = (path: string) => host.post('/editor/requirements/' + path, { jobId: '42' })
+  const ask = (path: string, more = {}) =>
+    host.post('/editor/requirements/' + path, { jobId: '42', ...more })
   const ended = () =>
     until('the end of the reading', async () => {
       const now = await ask('extraction')
       return now.state !== 'working' && now
     })
-  return { ...host, provider, ended, start: () => ask('extract'), read: () => ask('extraction') }
+  return {
+    ...host,
+    provider,
+    ended,
+    start: (again?: boolean) => ask('extract', { again }),
+    read: () => ask('extraction'),
+  }
 }
 const found = (quote: string): FakeReply => ({
   answer: JSON.stringify({
@@ -393,12 +400,17 @@ void test('a reading waits out a limit, is asked again after a made-up quote, an
 
 void test('a reading that is wrong twice saves nothing, says why and can be started again', async (t) => {
   const wrong = found('Lead nine zeppelins.')
-  const app = await reading(t, [wrong, wrong, found('Lead two zeppelins.')])
+  const none = { answer: JSON.stringify({ requirements: [] }) }
+  const app = await reading(t, [wrong, wrong, none, none, found('Lead two zeppelins.')])
   await app.start()
   const failed = await app.ended()
   assert.deepEqual([failed.state, failed.count], ['failed', 0])
   assert.match(failed.problem, /not in the job description/)
   assert.equal(app.provider.calls.length, 2)
   assert.equal((await app.start()).started, true)
-  assert.equal((await app.ended()).state, 'done')
+  // Two answers without any mean that the posting has none. Only the person has it read again.
+  assert.deepEqual([(await app.ended()).state, (await app.read()).count], ['done', 0])
+  assert.equal((await app.start()).started, false)
+  assert.equal((await app.start(true)).started, true)
+  assert.equal((await app.ended()).count, 1)
 })

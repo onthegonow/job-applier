@@ -12,7 +12,7 @@ import { LetterOutline, useLetterOutline } from '@/components/editor/LetterOutli
 import { LiveEditor } from '@/plate/LiveEditor'
 import { useNavigate } from '@tanstack/react-router'
 import { opposite } from '@/lib/comparison'
-import { usePaneOpen, usePaneScroll } from '@/lib/pane'
+import { usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { AttributionProvider, useAttribution } from '@/components/editor/Attribution'
 import { CompanyLink } from '@/components/CompanySheet'
 import { useDocumentBusy, useJob } from '@/lib/tracker'
@@ -37,6 +37,7 @@ import {
   CoveragePanel,
   type Finding,
 } from '@/components/editor/Requirements'
+import { useExtraction } from '@/components/editor/Extraction'
 
 type Region = 'EU' | 'US'
 const open = (id: string, region: Region) =>
@@ -71,9 +72,16 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [swapped, swap] = usePaneOpen(paneKey + ':swapped', false)
   const postingSide = swapped ? 'right' : 'left'
   const documentSide = opposite(postingSide)
-  const [layout, setLayout] = useState<ComparisonMode>(documentSide)
+  // A new key: what was saved before the posting opened by default was no choice of the person.
+  const [layout, setLayout] = usePaneChoice<ComparisonMode>(paneKey + ':view', 'both', [
+    'both',
+    'left',
+    'right',
+  ])
   const panes = visibleSides(layout)
-  const { archive, items, fromSheet, error: requirementsError } = useRequirements(id)
+  const requirements = useRequirements(id)
+  const { archive, items, fromSheet } = requirements
+  const extraction = useExtraction(id, requirements)
   const [region, choose] = useState(initial as Region | '')
   const first = useQuery({
     queryKey: ['letter', id, region],
@@ -115,7 +123,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const [working, setWorking] = useState(false)
   const [failure, fail] = useState('')
   const [exported, done] = useState(false)
-  const [review, toggle] = usePaneOpen(paneKey + ':expanded', true)
+  const [review, toggle] = usePaneOpen(paneKey + ':panel', true)
   const [selectedId, setSelectedId] = useState('')
   const focus = (number: number) => setSelectedId(items.find((r) => r.number === number)?.id ?? '')
   const [needSelection, showSelection] = useState(false)
@@ -246,7 +254,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   }
   function showOutline() {
     attribution.select()
-    if (layout === postingSide) setLayout(documentSide)
+    if (layout === postingSide) setLayout('both')
     view('outline')
   }
   async function exportLetter() {
@@ -276,7 +284,6 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const chooseRow = (number: number) => {
     attribution.select()
     focus(number)
-    toggle(false)
     view('citation')
   }
   return (
@@ -371,106 +378,101 @@ function Letter({ id, initial }: { id: string; initial: string }) {
           </div>
         }
         coverage={
-          draft && (
-            <>
-              {requirementsError && <p role="alert">{m.run__requirementsError()}</p>}
-              <CoveragePanel
-                kind="letter"
-                onBegin={() => {
-                  if (layout === postingSide) setLayout(documentSide)
-                  focus(0)
-                }}
-                rows={rows}
-                fromSheet={fromSheet}
-                review={review}
-                controls={assessment.controls}
-                onSelect={chooseRow}
-                toggle={() => {
-                  toggle(!review)
-                  focus(0)
-                }}
-              >
-                {selected && (
-                  <div className="requirement-detail order-last min-w-0 basis-full max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
-                    <strong>
-                      {selected.number} · {m[`job__${selected.status}`]()}
-                    </strong>
-                    <blockquote>{selected.quote}</blockquote>
-                    <p className="text-xs text-muted-foreground">{selected.reason}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {mode !== 'edit' ? (
-                        <Button size="sm" variant="outline" onClick={() => view('edit')}>
-                          {m.job__manual()}
-                        </Button>
-                      ) : (
-                        <>
-                          <Button size="sm" onClick={() => assess('covered')}>
-                            {m.job__mark()}
-                          </Button>
-                          <Button size="sm" variant="outline" onClick={() => assess('partial')}>
-                            {m.job__some()}
-                          </Button>
-                        </>
-                      )}
-                      <Button size="sm" variant="outline" onClick={() => assess('missing')}>
-                        {m.job__miss()}
+          <>
+            <CoveragePanel
+              kind="letter"
+              onBegin={() => {
+                if (layout === postingSide) setLayout('both')
+                focus(0)
+              }}
+              rows={rows}
+              fromSheet={fromSheet}
+              extraction={extraction}
+              review={review && !selected}
+              controls={assessment.controls}
+              onSelect={chooseRow}
+              toggle={() => {
+                toggle(!(review && !selected))
+                focus(0)
+              }}
+            >
+              {selected && (
+                <div className="requirement-detail order-last min-w-0 basis-full max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
+                  <strong>
+                    {selected.number} · {m[`job__${selected.status}`]()}
+                  </strong>
+                  <blockquote>{selected.quote}</blockquote>
+                  <p className="text-xs text-muted-foreground">{selected.reason}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {mode !== 'edit' ? (
+                      <Button size="sm" variant="outline" onClick={() => view('edit')}>
+                        {m.job__manual()}
                       </Button>
-                      {manual[selected.text] && (
-                        <Button size="sm" variant="outline" onClick={() => assess()}>
-                          {m.job__clear()}
+                    ) : (
+                      <>
+                        <Button size="sm" onClick={() => assess('covered')}>
+                          {m.job__mark()}
                         </Button>
-                      )}
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => {
-                          focus(0)
-                          toggle(true)
-                        }}
-                      >
-                        {m.job__close()}
+                        <Button size="sm" variant="outline" onClick={() => assess('partial')}>
+                          {m.job__some()}
+                        </Button>
+                      </>
+                    )}
+                    <Button size="sm" variant="outline" onClick={() => assess('missing')}>
+                      {m.job__miss()}
+                    </Button>
+                    {manual[selected.text] && (
+                      <Button size="sm" variant="outline" onClick={() => assess()}>
+                        {m.job__clear()}
                       </Button>
-                    </div>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        focus(0)
+                        toggle(true)
+                      }}
+                    >
+                      {m.job__close()}
+                    </Button>
                   </div>
-                )}
-              </CoveragePanel>
-              {waiting && mode !== 'outline' && (
-                <div
-                  role="status"
-                  className="order-last flex basis-full items-center gap-2 text-sm"
-                >
-                  {m.outline__waiting()}
-                  <Button size="sm" onClick={showOutline}>
-                    {m.action__letterDraft_open()}
-                  </Button>
                 </div>
               )}
-              {draft.stale && (
-                <p className="order-last basis-full" role="status">
-                  {m.job__stale()}
-                </p>
-              )}
-              {conflict && (
-                <div role="alert" className="order-last flex basis-full items-center gap-2 text-sm">
-                  {m.job__conflict()}
-                  <Button size="sm" onClick={() => resolve(true)}>
-                    {m.job__mine()}
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => resolve(false)}>
-                    {m.job__theirs()}
-                  </Button>
-                </div>
-              )}
-              {failure && (
-                <p role="alert" className="order-last basis-full text-sm text-destructive">
-                  {failure} {dirty && m.job__unsavedLetter()}
-                  <Button size="sm" variant="outline" onClick={() => fail('')}>
-                    {m.job__retry()}
-                  </Button>
-                </p>
-              )}
-            </>
-          )
+            </CoveragePanel>
+            {waiting && mode !== 'outline' && (
+              <div role="status" className="order-last flex basis-full items-center gap-2 text-sm">
+                {m.outline__waiting()}
+                <Button size="sm" onClick={showOutline}>
+                  {m.action__letterDraft_open()}
+                </Button>
+              </div>
+            )}
+            {draft?.stale && (
+              <p className="order-last basis-full" role="status">
+                {m.job__stale()}
+              </p>
+            )}
+            {conflict && (
+              <div role="alert" className="order-last flex basis-full items-center gap-2 text-sm">
+                {m.job__conflict()}
+                <Button size="sm" onClick={() => resolve(true)}>
+                  {m.job__mine()}
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => resolve(false)}>
+                  {m.job__theirs()}
+                </Button>
+              </div>
+            )}
+            {failure && (
+              <p role="alert" className="order-last basis-full text-sm text-destructive">
+                {failure} {dirty && m.job__unsavedLetter()}
+                <Button size="sm" variant="outline" onClick={() => fail('')}>
+                  {m.job__retry()}
+                </Button>
+              </p>
+            )}
+          </>
         }
       >
         {panes.map((side) =>
