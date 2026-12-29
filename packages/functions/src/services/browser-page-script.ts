@@ -107,6 +107,31 @@ self.jobApplier = {
     watch.observe(document, { subtree: true, childList: true, characterData: true })
     arm()
   }),
+  /** A page that fills in later is still for a moment first. */
+  wait: () => new Promise((resolve) => setTimeout(resolve, 1000)).then(() => self.jobApplier.settle()),
+  /**
+   * The text under a heading, up to the next heading of its rank, without the page's own buttons.
+   * Its more is the button that shows the rest.
+   */
+  section(heading) {
+    const all = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter((el) => el.checkVisibility())
+    const start = all.find((el) => tidy(el.innerText) === heading)
+    if (!start) return null
+    const end = all.slice(all.indexOf(start) + 1).find((el) => el.nodeName <= start.nodeName && !start.contains(el))
+    const range = document.createRange()
+    range.setStartAfter(start)
+    if (end) range.setEndBefore(end)
+    else range.setEndAfter(document.body.lastChild)
+    const more = [...document.querySelectorAll('button,[role=button]')].find((el) =>
+      range.intersectsNode(el) && el.checkVisibility() && /^(?:…|\.\.\.)?\s*(?:see |show )?more$/i.test(tidy(el.innerText)))
+    const holder = document.createElement('div')
+    holder.append(range.cloneContents())
+    for (const el of holder.querySelectorAll(skipped + ',button,[role=button],[hidden]')) el.remove()
+    const text = (node) => node.nodeType === Node.TEXT_NODE ? node.data
+      : node.nodeName === 'BR' ? '\n'
+      : [...node.childNodes].map(text).join('') + (/^(?:P|DIV|LI|UL|OL|SECTION|H[1-6])$/.test(node.nodeName) ? '\n' : '')
+    return { html: holder.innerHTML, body: text(holder).replace(/\n{3,}/g, '\n\n').trim(), more: more ? refOf(more) : null }
+  },
   read(from) {
     const out = []
     if (document.body) walk(document.body, out)

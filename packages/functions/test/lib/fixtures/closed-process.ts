@@ -2,6 +2,7 @@
 // Imported for its effect by the two hosts that tests start: live-server.ts and flows/host.ts.
 import childProcess from 'node:child_process'
 import { syncBuiltinESMExports } from 'node:module'
+import net from 'node:net'
 import { promisify } from 'node:util'
 const { spawn } = childProcess
 const bun = Reflect.get(globalThis, 'Bun') as { spawn: (...all: unknown[]) => unknown }
@@ -12,7 +13,15 @@ const programs = [
   ...(JSON.parse(process.env.LIVE_SERVER_PROGRAMS ?? '[]') as string[]),
 ]
 const execFile = childProcess.execFile
+const connect = net.Socket.prototype.connect
 await import('./record-outbound.js')
+const closed = net.Socket.prototype.connect
+// A pipe to a stand-in program is a socket too. It is open already and names no address.
+net.Socket.prototype.connect = function (this: net.Socket, ...given: unknown[]) {
+  const [to] = given.flat() as [{ fd?: unknown } | undefined]
+  const pipe = typeof to?.fd === 'number' && !['host', 'port', 'path'].some((key) => key in to)
+  return Reflect.apply(pipe ? connect : closed, this, given) as net.Socket
+}
 Object.assign(childProcess, {
   spawn: (binary: string, ...rest: unknown[]) => {
     if (!programs.includes(binary)) throw new Error('recorded ' + binary)

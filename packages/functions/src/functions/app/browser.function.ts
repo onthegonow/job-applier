@@ -47,7 +47,7 @@ export const setUpBrowser = pikkuSessionlessFunc({
 export const browseInBackground = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read job listings in Job Applier’s own background browser, in a tab of the main thread’s own. Use it for every search while `setUpBrowser` says `use: background`. Call it without a name to list its calls. It only reads and saves listings: it never sends, applies or signs in.',
+    'Read job listings in Job Applier’s own background browser, in a tab of the main thread’s own. Use it to read a listing the person asks about, while `setUpBrowser` says `use: background`. To look for jobs, use startJobSearch instead. Call it without a name to list its calls. It only reads and saves listings: it never sends, applies or signs in.',
   auth: false,
   input: BrowseInput,
   output: BrowseOutput,

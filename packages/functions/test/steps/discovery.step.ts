@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import { listingOf, listings, order } from '../lib/fixtures/areas/discovery.js'
+import { found, searchPlaces } from '../lib/fixtures/areas/job-search.js'
 import type { AskedJob } from '../lib/fixtures/flows/answers.js'
 import { eventually, page, plugin, put } from '../lib/fixtures/flows/calls.js'
 import { assistantFor } from './assistant.step.js'
@@ -200,5 +201,39 @@ export const findsTheNotesInTheList = pikkuScenarioStep<FoundJobs & AskedScores,
       assert.equal(job.triage?.total, total)
     }
     return { jobs: again.length }
+  },
+})
+
+export const searchesNow = pikkuScenarioStep<void, { added: number }>({
+  name: 'searchesNow',
+  description: 'presses “Search now” twice, and finds the new jobs of one search in the list',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    await app.post('/browser/setup', { use: 'background' })
+    await app.post('/onboarding/search/save', {
+      ...{ locations: [searchPlaces.berlin], workplaces: ['hybrid', 'remote'] },
+      exclude: ['Intern'],
+    })
+    const before = (await tracked(app)).length
+    const first = await app.post('/search/run/start', {})
+    const second = await app.post('/search/run/start', {})
+    assert.deepEqual([first.started, second.started], [true, false])
+    assert.equal(second.run.runId, first.run.runId)
+    const run = await eventually('the search to end', async () => {
+      const { run } = await app.post('/search/run/read', {})
+      return run?.state !== 'running' && run
+    })
+    assert.deepEqual(
+      [run.state, run.summary],
+      ['done', 'Job search: 2 new jobs added (Berlin, Berlin, Germany: 2).'],
+    )
+    const jobs = await tracked(app)
+    assert.equal(jobs.length, before + run.added)
+    for (const { id, company } of [found.first, found.second])
+      assert.equal(jobs.find((job) => job.id === String(id))?.company, company)
+    const { done } = await app.post('/editor/actions', {})
+    assert.ok(done.some(({ summary }) => summary === run.summary))
+    return { added: run.added }
   },
 })

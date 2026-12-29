@@ -5,7 +5,9 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { chatGptApp } from '../../../../src/providers/adapters/apps.js'
 import { plainRenderer } from '../areas/documents.js'
+import { linkedInPages } from '../areas/job-search.js'
 import { chatGptProgram, claudeProgram } from '../assistant-programs.js'
+import { chromeProgram } from '../stand-in-chrome.js'
 import { makeHome } from '../onboarding/home.js'
 import { newPerson } from '../onboarding/personas.js'
 import { approvalSeconds, flowFolders } from './folders.js'
@@ -30,6 +32,7 @@ if (!process.env.LIVE_SERVER_PROGRAMS) {
     folders.put('chatgpt/plan.json', '{}')
     env[chatGptApp.override] = folders.program('chatgpt/program', chatGptProgram)
     env.JOB_APPLIER_CLAUDE_BIN = folders.program('claude-installer', claudeProgram)
+    env.JOB_APPLIER_BROWSER_BIN = folders.program('bin/browser', chromeProgram(linkedInPages()))
     // Without the message that waits in the shared files, for a job this tracker does not have.
     folders.put('app/local/outreach/queue.json', JSON.stringify({ boards: {} }))
   }

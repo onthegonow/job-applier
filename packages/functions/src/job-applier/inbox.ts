@@ -1,3 +1,4 @@
+import { searchWork } from '../job-search/job-search-run.js'
 import { join } from 'node:path'
 import { z } from 'zod'
 import type { Store } from './codex-queue.js'
@@ -192,6 +193,8 @@ export async function collectOutcomes(
       if (r.workflow === 'waitForTextTask' || r.workflow === 'backUpTextTask') continue
       // Setup shows its own checks where the person started them, and a wake is about other updates.
       if (['checkAssistant', 'lookUpMailboxes', 'wakeMainThread'].includes(r.workflow)) continue
+      // It writes its own outcome with what it found, also after it was cut off.
+      if (r.workflow === searchWork.workflow) continue
       // Only a newer prepared application cancels one, and that one has its own item.
       if (r.workflow === 'reviewApplication' && r.status === 'cancelled') continue
       const own = ownOutcome[r.workflow]?.(r.input ?? {}, r.id)

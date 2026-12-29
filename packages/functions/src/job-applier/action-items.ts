@@ -1,6 +1,8 @@
 import type { z } from 'zod'
 import type { SingletonServices } from '#pikku/function'
 import type { QuestionTableRow } from '../schemas/forms/forms.schemas.js'
+import { newestRun, readRun } from '../job-search/job-search-run.js'
+import type { JobSearchRun } from '../job-search/job-search-run.schemas.js'
 import { appName } from '../providers/adapters/plugin-files.js'
 import { fixWords } from '../providers/fix-words.js'
 import type { SetupView } from '../schemas/providers/provider.schemas.js'
@@ -35,7 +37,10 @@ type Item = Omit<z.infer<typeof ActionItem>, 'text' | 'title' | 'company'>
 /** An item before its first-seen time is known. */
 export type Draft = Omit<Item, 'firstSeen'>
 type Work = z.infer<typeof WorkItem>
-type Runs = Pick<NonNullable<SingletonServices['workflowRunService']>, 'listRuns' | 'getRunSteps'>
+type Runs = Pick<
+  NonNullable<SingletonServices['workflowRunService']>,
+  'listRuns' | 'getRun' | 'getRunSteps'
+>
 type Services = Pick<
   SingletonServices,
   'kysely' | 'catalogSheets' | 'workflowService' | 'workflowRunService' | 'logger'
@@ -80,6 +85,8 @@ export type Sources = {
   inbox: { mailbox: string; failed: boolean } | null
   /** Job Applier's own browser is in use and LinkedIn signed it out. */
   signedOut?: boolean
+  /** The newest search for jobs, while something in it waits for the person. */
+  search?: Pick<JobSearchRun, 'runId' | 'stop' | 'summary'> | null
   /** What a person who finished setup has not done yet. */
   firstSteps?: Awaited<ReturnType<typeof firstSteps>>
 }
@@ -90,6 +97,8 @@ export type Workload = Pick<Sources, 'jobs' | 'setup'> & {
   activity: z.infer<typeof TrackerActivity>[]
   /** The mail check's run, from Pikku. */
   mailCheck: Pick<Work, 'state' | 'step'> | null
+  /** The search for jobs that is running. */
+  search?: JobSearchRun | null
 }
 
 const table = 'jobApplierActionTimes'
@@ -339,11 +348,21 @@ export function listItems(s: Sources): Draft[] {
       }),
     )
 
+  // A sign-in has the item above.
+  if (s.search && !(s.search.stop === 'sign_in' && s.signedOut))
+    out.push(
+      item('jobSearch', null, 'search', s.search.runId, {
+        route: '/app/settings',
+        focus: s.search.stop ? 'browser' : 'search',
+        reason: s.search.summary,
+      }),
+    )
+
   if (s.firstSteps?.search)
     out.push(
       item('firstSearch', null, 'setup', '', {
         reason:
-          'Setup is done and no job is in the tracker yet. Offer to run the first job search now.',
+          'Setup is done and no job is in the tracker yet. Offer to run the first job search now, with startJobSearch.',
       }),
     )
   if (s.firstSteps?.mail)
@@ -525,6 +544,17 @@ export function workItems(w: Workload): Work[] {
     )
   }
   if (w.mailCheck) out.push(work('mailCheck', null, '', w.mailCheck.state, w.mailCheck))
+  if (w.search)
+    out.push(
+      work('jobSearch', null, '', w.search.waiting ? 'waiting' : 'running', {
+        step: w.search.current,
+        progress: {
+          done: w.search.places.filter(({ state }) => !['waiting', 'searching'].includes(state))
+            .length,
+          total: w.search.places.length,
+        },
+      }),
+    )
   // A usage limit with a known end is a wait. Without one it is a Needs-you item.
   for (const { id, problem, resumeAt } of w.setup?.assistants ?? [])
     if (id === w.setup?.about && problem === 'quota')
@@ -735,6 +765,9 @@ export async function actionItems(
     () => feed(db, { session: tray }, config, false, now - day),
     null,
   )
+  const newest = runs && (await read('activity', () => newestRun(runs), null))
+  const search = newest && (await read('activity', () => readRun(runs!, newest), null))
+  saved.search = search?.state === 'needs_person' ? search : null
   return {
     items: (await stamp(db, listItems(saved), now)).map((each) => {
       const job = saved.jobs.find(({ id }) => id === each.jobId)
@@ -751,6 +784,7 @@ export async function actionItems(
       requests,
       activity: await read('activity', () => trackerActivity(db, jobs, runs), []),
       mailCheck: await read('mail', async () => (runs ? mailCheckRun(runs) : null), null),
+      search: search?.state === 'running' ? search : null,
     }),
     done: news?.events ?? [],
     mail: { configured: !!config.mailbox, lastCheck: news?.lastCheck ?? 0 },

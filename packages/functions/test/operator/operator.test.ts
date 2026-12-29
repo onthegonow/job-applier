@@ -47,6 +47,8 @@ const tools: Record<string, string | null> = {
   finishOnboarding: '/onboarding/finish',
   setUpBrowser: '/browser/setup',
   browseInBackground: null,
+  startJobSearch: '/search/run/start',
+  readJobSearchRun: '/search/run/read',
   readActionItems: '/editor/actions',
   readOpportunity: null,
   addJob: null,

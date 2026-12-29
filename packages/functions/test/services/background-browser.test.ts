@@ -67,6 +67,11 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
     html(`<h1>Lead</h1><a href=/ target=_blank>Company page</a>
       <button onclick="window.open('/form')">Open a window</button><button>Follow</button>
       <button>Send message</button><main tabindex=0>The description</main>`),
+  '/job': () =>
+    html(`<h2>Assess your fit</h2><p>Not this</p><div><h2>About the job</h2></div>
+      <div><p>One &amp; <b>two</b></p><ul><li>Three</li></ul>
+      <p id=rest hidden>Four</p><button onclick="rest.hidden=false;this.remove()">… more</button></div>
+      <section><h2>About the company</h2><p>Not this either</p><button>… more</button></section>`),
   '/sent': () => (sent.push('form'), html('Sent')),
 }
 /** The same pages, as far as the stand-in needs them. */
@@ -237,6 +242,24 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
     }
     await browser.close('windows')
   })
+
+  await t.test(
+    'the text under a heading is whole and holds nothing else',
+    { skip: !real },
+    async () => {
+      const leave = anywhere('section')
+      await browser.open(leave, 'https://jobs.example.org/job')
+      const folded = await browser.section(leave, 'About the job')
+      assert.equal(folded?.body.replace(/\s+/g, ' '), 'One & two Three')
+      await browser.click(leave, folded!.more!, (await browser.describe(leave, folded!.more!))!)
+      const { html, body, more } = (await browser.section(leave, 'About the job'))!
+      assert.equal(body.replace(/\s+/g, ' '), 'One & two Three Four')
+      assert.match(html, /<b>two<\/b>/)
+      assert.equal(more, null)
+      assert.equal(await browser.section(leave, 'Elsewhere'), null)
+      await browser.close('section')
+    },
+  )
 
   await t.test('a run that is over loses its tab, and a waiting one keeps it', async () => {
     const url = 'https://jobs.example.org/listing'

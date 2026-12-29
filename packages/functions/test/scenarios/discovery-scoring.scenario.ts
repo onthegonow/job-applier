@@ -1,7 +1,7 @@
 import { pikkuScenario } from '#pikku/scenarios'
 
 export const discoveryScoringScenario = pikkuScenario<void, void>({
-  title: 'Found postings are saved, scored and listed',
+  title: 'Found postings are saved, scored and listed, also by the app’s own search',
   tags: ['filled'],
   func: async (_services, _data, { scenario, virtualUsers }) => {
     const { visitor, assistant } = virtualUsers
@@ -58,6 +58,15 @@ export const discoveryScoringScenario = pikkuScenario<void, void>({
       'findsTheNotesInTheList',
       { batchId, jobIds, asked: second.asked },
       { virtualUser: visitor },
+    )
+    const { added } = await scenario.when('searches', 'searchesNow', undefined, {
+      virtualUser: visitor,
+    })
+    await scenario.when(
+      'scores the new ones',
+      'scoresTheJobs',
+      { scored: scored + added, again: added },
+      { virtualUser: assistant },
     )
     await scenario.then('nothing is left', 'hasNothingToDo', undefined, { virtualUser: assistant })
   },

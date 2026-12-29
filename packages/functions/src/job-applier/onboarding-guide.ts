@@ -214,7 +214,7 @@ export function finishedGuide(app: string, steps: { search: boolean; mail: boole
   return [
     'Setup is complete. Say so in one line, and that all of it can be changed any time, here or in Settings.',
     steps.search &&
-      'Then say what comes next: with their go-ahead you look through their LinkedIn searches and save the postings that fit to the tracker, where they star the ones they want. Nothing is applied for or sent without their yes. Offer to start the first search now.',
+      'Then say what comes next: with their go-ahead you start the app’s own search with startJobSearch. It adds the new jobs that fit to the tracker, where they star the ones they want. Nothing is applied for or sent without their yes. Offer to start the first search now.',
     steps.mail &&
       `Say too that connecting mail is optional: whenever they want replies to their applications tracked, they enter its address in Settings in the ${app} window.`,
     'readActionItems keeps listing what is still open of this.',
