@@ -10,6 +10,7 @@ import {
   listingOf,
   placeAmong,
   placeReason,
+  titleReason,
 } from '../../src/job-search/listing-text.js'
 import { linkedInSearches } from '../../src/job-applier/job-search.js'
 import { found, linkedInPages, searchPlaces } from '../lib/fixtures/areas/job-search.js'
@@ -204,6 +205,14 @@ void test('cards, listings and places are read as LinkedIn writes them', () => {
     ...{ place: 'Berlin', workplace: 'onsite' },
   })
   assert.equal(cardOf('Next'), null)
+  const fits = (title: string, role: string, exclude: string[] = []) =>
+    titleReason(title, { roles: [role], exclude, workplaces: [] }) === null
+  assert.ok(fits('Vice President of Product Management, Stores', 'VP of Product'))
+  assert.ok(fits('SVP Product', 'Senior Vice President of Product'))
+  assert.ok(fits('Chief Product Officer', 'CPO') && fits('CPO', 'Chief Product Officer'))
+  assert.ok(!fits('VP Product', 'Senior Vice President of Product'))
+  assert.ok(!fits('Product Lead', 'VP of Product'))
+  assert.ok(!fits('VP Product', 'VP of Product', ['Vice President']))
   const text =
     'Head of Product\nBerlin, Berlin, Germany · Reposted 2 weeks ago · 9 people\n[4] link "Remote"\n# About the job\nText'
   assert.deepEqual(listingOf({ title: 'Head of Product | B2B | Quillfen | LinkedIn', text }), {
