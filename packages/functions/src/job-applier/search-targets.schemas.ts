@@ -34,6 +34,8 @@ export type SearchTargets = z.infer<typeof SearchTargets>
 export const SearchTargetsView = SearchTargets.extend({
   /** Raised by each save. */
   version: z.number(),
+  /** The person put them in order. Until then the order counts in no score. */
+  ranked: z.boolean(),
   /** Null: nothing chosen yet. */
   savedAt: z.number().nullable(),
   /** What the main résumé suggests. Only the person makes it a target. */

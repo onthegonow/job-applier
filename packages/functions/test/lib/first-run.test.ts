@@ -823,11 +823,12 @@ void test('the first résumé suggests a job search, and only the person’s yes
     industries: [{ name: 'Schools' }, { name: 'Hospitals' }, { name: 'schools ' }],
   }
   const { version } = offered
+  assert.equal(offered.ranked, false, 'typed in some order, but not ranked')
   const mine = await targets('saveSearchTargets', { ...picked, version })
   const nursing = ['Registered Nurse', 'Senior Registered Nurse', 'Director of Nursing']
   assert.deepEqual(mine.roles, [picked.roles[0], { name: 'Nursing', titles: nursing }])
   assert.deepEqual(mine.industries, picked.industries.slice(0, 2))
-  assert.equal(mine.version, version + 1)
+  assert.deepEqual([mine.version, mine.ranked], [version + 1, true])
   await assert.rejects(targets('saveSearchTargets', { ...picked, version }), /changed meanwhile/)
   await assert.rejects(
     targets('saveSearchTargets', { roles: [], industries: [], version: version + 1 }),
