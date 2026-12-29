@@ -1,10 +1,13 @@
 import { ConflictError } from '#pikku/error'
-import { pikkuSessionlessFunc } from '#pikku/function'
+import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import {
   batchesToScore,
+  changedSearchWork,
   jobScoresPrompt,
   saveJobScores as keepScores,
+  scoringNeed,
   scoringWork,
+  settlingRounds,
 } from '../../job-applier/job-scores.js'
 import { nextStep } from '../../job-applier/onboarding.js'
 import { SearchPrioritiesSaved } from '../../job-applier/onboarding.schemas.js'
@@ -20,6 +23,7 @@ import {
   JobScoringStarted,
   SaveJobScoresInput,
   SaveSearchPrioritiesInput,
+  SearchMark,
   SearchPriorities,
   SearchPrioritiesInput,
   StartJobScoresInput,
@@ -50,20 +54,47 @@ export const saveSearchPriorities = pikkuSessionlessFunc({
   auth: false,
   input: SaveSearchPrioritiesInput,
   output: SearchPrioritiesSaved,
-  func: async ({ kysely, workflowService, logger }, input, { rpc }) => {
+  func: async ({ kysely, workflowService }, input, { rpc }) => {
     const saved = async () => ({
       ...(await read(kysely)),
       ...(await nextStep(kysely, jobApplierPaths(), workflowService)),
     })
     await save(kysely, input)
-    if (input.skip) return saved()
-    try {
-      await rpc.invoke('startJobScoring', { again: true })
-    } catch (error) {
-      logger.warn('The priorities are saved. Jobs will be scored on the next check.', error)
-    }
+    if (!input.skip) await rpc.invoke('scoreAfterChanges')
     return saved()
   },
+})
+
+export const scoreAfterChanges = pikkuVoidFunc({
+  description:
+    'Score the open jobs again once the person has stopped changing what they look for. Many changes start one run.',
+  auth: false,
+  func: async ({ kysely, workflowService, logger }, _data, { rpc }) => {
+    if (!workflowService || previewMode() || automationRefusal()) return
+    try {
+      if (!(await scoringNeed(kysely)).needed) return
+      const next = await nextRun({ kysely, workflowService }, changedSearchWork)
+      if (next.start)
+        await rpc.startWorkflow('scoreChangedSearch', {}, next.start).catch(async (error) => {
+          if (!(await workflowService.getRun(next.runId))) throw error
+        })
+    } catch (error) {
+      // What they changed is saved, and that is what they asked for.
+      logger.warn('Jobs will be scored on the next check.', error)
+    }
+  },
+})
+
+export const readSearchMark = pikkuSessionlessFunc({
+  description: 'Read a mark that is another one after each change of what the person looks for.',
+  auth: false,
+  readonly: true,
+  input: SearchPrioritiesInput,
+  output: SearchMark,
+  func: async ({ kysely }) => ({
+    mark: (await scoringNeed(kysely)).mark,
+    rounds: settlingRounds,
+  }),
 })
 
 export const startJobScoring = pikkuSessionlessFunc({

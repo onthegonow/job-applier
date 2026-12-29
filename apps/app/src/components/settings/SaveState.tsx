@@ -10,9 +10,12 @@ export function SaveState({
   pending,
   error,
   saved,
+  scoring,
 }: Autosave & {
   /** Whether anything was saved before. */
   saved: boolean
+  /** Whether job scores still follow from what was saved. */
+  scoring?: boolean
 }) {
   const failed = !!error && !pending
   return (
@@ -26,7 +29,9 @@ export function SaveState({
           : pending
             ? m.targets__saving()
             : saved
-              ? m.targets__saved()
+              ? scoring
+                ? m.targets__scoring()
+                : m.targets__saved()
               : m.targets__savesItself()}
       </p>
       {failed && (

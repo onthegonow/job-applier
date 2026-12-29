@@ -103,6 +103,11 @@ export const StartJobScoringInput = z.object({
   /** Also ask again for jobs whose run failed. */
   again: z.boolean().optional(),
 })
+export const SearchMark = z.object({
+  mark: z.string(),
+  /** How often to wait at most: a workflow can only repeat over a list. */
+  rounds: z.array(z.number()),
+})
 export const JobScoringStarted = z.object({ started: z.number() })
 export const JobBatchInput = z.object({ batch: z.string() })
 export const StartJobScoresInput = JobBatchInput.extend({ provider: z.string() })

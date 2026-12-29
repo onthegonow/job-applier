@@ -1,5 +1,10 @@
 import { pikkuWorkflowFunc } from '#pikku/workflow'
-import { JobBatchInput, JobScoresSaved } from '../job-applier/search-priorities.schemas.js'
+import {
+  JobBatchInput,
+  JobScoresSaved,
+  JobScoringStarted,
+  SearchPrioritiesInput,
+} from '../job-applier/search-priorities.schemas.js'
 
 // The shape in `text-task.workflow.ts`. One run for each batch of jobs, so one that fails shows
 // there and holds up no other.
@@ -68,5 +73,52 @@ export const scoreJobs = pikkuWorkflowFunc({
       })
       throw new Error((error as Error).message)
     }
+  },
+})
+
+// Each save of what the person looks for starts this or finds it waiting. It scores by what is saved
+// when they have stopped, so a change during the wait is one more wait and never a second round.
+export const scoreChangedSearch = pikkuWorkflowFunc({
+  description: 'Score the open jobs again after the person changed what they look for.',
+  auth: false,
+  input: SearchPrioritiesInput,
+  output: JobScoringStarted,
+  func: async (_services, _data, { workflow }) => {
+    const first = await workflow.do('See what they look for', 'readSearchMark', {}, { retries: 2 })
+    let mark = first.mark
+    let settled = false
+    for (const round of first.rounds) {
+      if (!settled) {
+        await workflow.sleep(`Let their changes settle ${round}`, '30s')
+        const now = await workflow.do(
+          `See whether it changed ${round}`,
+          'readSearchMark',
+          {},
+          {
+            retries: 2,
+          },
+        )
+        settled = now.mark === mark
+        mark = now.mark
+      }
+    }
+    const started = await workflow.do(
+      'Score the jobs again',
+      'startJobScoring',
+      { again: true },
+      { retries: 2, retryDelay: '2s' },
+    )
+    // A change that came during that step found this run, and started none.
+    const last = await workflow.do('Look for a later change', 'readSearchMark', {}, { retries: 2 })
+    if (last.mark !== mark) {
+      await workflow.sleep('Let the later change settle', '30s')
+      await workflow.do(
+        'Score the jobs once more',
+        'startJobScoring',
+        { again: true },
+        { retries: 2, retryDelay: '2s' },
+      )
+    }
+    return started
   },
 })

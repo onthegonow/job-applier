@@ -126,7 +126,7 @@ void test('nothing that works with the roles ever gets one that is off or delete
 
 void test('new jobs are scored once, and new weights only change the totals', async (t) => {
   const { root } = mac(t, { claude: true })
-  const { db, run, workflows } = await app(t)
+  const { db, run, workflows, pauses } = await app(t)
   setMachineForTests({ env: {}, home: root, exists: (path) => path === claudeApp.paths[0] })
   t.after(() => setMachineForTests(null))
   t.after(() => setProviderForTests(null))
@@ -261,10 +261,26 @@ void test('new jobs are scored once, and new weights only change the totals', as
     const { version } = (await run('readSearchTargets', {})) as SearchTargetsView
     return run('saveSearchTargets', { ...input, version })
   }
+  // They change it twice more while the run waits, which makes it wait again. It asks once, with
+  // what they had in the end.
+  pauses.held = true
+  const changing = (await rank({
+    ...wanted,
+    industries: [{ name: 'Mining' }],
+  })) as SearchTargetsView
+  assert.equal(changing.scoring, true, 'the page says that scores follow')
+  await pauses.reached()
+  await rank({ ...wanted, industries: [{ name: 'Fishing' }] })
   await rank(wanted)
-  assert.equal(provider.calls.length, 4, 'a change of roles asks nothing by itself')
-  await run('startJobScoring', {})
+  await pauses.next()
+  await pauses.reached()
+  assert.equal(provider.calls.length, 4, 'it still waits')
+  pauses.held = false
+  await pauses.next()
+  await until('the question', async () => provider.calls.length > 4)
   await scored(2)
+  const rounds = await workflows.listRuns({ workflowName: 'scoreChangedSearch' })
+  assert.ok(rounds.every(({ status }) => status !== 'failed'))
   const asked = provider.calls.length
   assert.match(provider.calls[asked - 1].prompt, /"industries":\["Clinics","Schools"\]/)
   assert.match(provider.calls[asked - 1].prompt, /Health care/, 'what they said about it stays')

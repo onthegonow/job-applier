@@ -749,7 +749,7 @@ export function SearchTargets() {
         ))}
       </div>
       <div className="sticky bottom-0 border-t bg-background py-1">
-        <SaveState {...state} saved={data.savedAt !== null} />
+        <SaveState {...state} saved={data.savedAt !== null} scoring={data.scoring} />
       </div>
     </div>
   )

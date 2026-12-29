@@ -45,10 +45,14 @@ export const ranksWhatMatters = pikkuScenarioStep<void, JobsBefore>({
       const jobs = await tracked(app)
       return jobs.some(({ id }) => id === '42') && jobs
     })
-    const { scored, waiting } = await readScores()
-    // One posting is there already, and waits for its score like the new ones.
-    assert.ok(scored + waiting >= 1)
-    return { jobs: jobs.length, toScore: scored + waiting }
+    // The posting that is there already gets its score with the new ones, or before them once
+    // nothing has changed for a while.
+    const { scoring } = await app.post('/search/targets/read', {})
+    assert.ok(scoring)
+    const open = jobs.filter(
+      (job) => job.status === 'New' && !job.applied && !job.hiddenFromTracker,
+    )
+    return { jobs: jobs.length, toScore: open.length }
   },
 })
 

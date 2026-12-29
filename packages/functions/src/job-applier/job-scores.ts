@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Kysely, Selectable } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
+import type { SingletonServices } from '#pikku/function'
 import { readJobSearch } from './onboarding.js'
 import { postingSnapshot } from './requirements.js'
 import { mainResumeKey } from './search-ideas.js'
@@ -12,7 +13,7 @@ import {
   readSearchPrioritiesState,
   triage,
 } from './search-priorities.js'
-import { inOrder, readTargets } from './search-targets.js'
+import { inOrder, readAllTargets, readTargets } from './search-targets.js'
 import { digest, jobApplierPaths } from './storage.js'
 import { JobState } from './tracker.schemas.js'
 
@@ -127,6 +128,47 @@ export async function batchesToScore(db: Db): Promise<string[]> {
     }
     return [...waiting]
   })
+}
+
+/**
+ * Whether any open job still needs scores for what the person wants now, and a `mark` that is
+ * another one after each save of what they want.
+ */
+export async function scoringNeed(db: Db) {
+  const [targets, search, priorities, state] = await Promise.all([
+    readAllTargets(db),
+    db.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst(),
+    db.selectFrom('jobApplierSearchPriorities').select('updatedMs').executeTakeFirst(),
+    readSearchPrioritiesState(db),
+  ])
+  const mark = [targets.version, search?.savedMs, priorities?.updatedMs].join(' ')
+  if (!state.saved) return { mark, needed: false }
+  const [{ jobs }, rows] = await Promise.all([
+    openJobs(db),
+    db.selectFrom('jobApplierJobScores').select(['jobId', 'scoredHash']).execute(),
+  ])
+  const scored = new Map(rows.map((row) => [row.jobId, row.scoredHash]))
+  return { mark, needed: jobs.some(({ jobId, inputHash }) => scored.get(jobId) !== inputHash) }
+}
+
+/** The run that waits until the person has stopped changing what they want. */
+export const changedSearchWork = {
+  workflow: 'scoreChangedSearch',
+  key: 'search',
+  again: 'when-finished',
+} as const
+
+/** Someone who changes things for ten minutes on end gets their scores all the same. */
+export const settlingRounds = Array.from({ length: 20 }, (_, i) => i + 1)
+
+/** Whether job scores are being brought up to date now, or will be in a moment. */
+export async function isScoring(runs: SingletonServices['workflowRunService']) {
+  const running = await Promise.all(
+    [changedSearchWork.workflow, 'scoreJobs'].map(
+      async (workflowName) => runs?.listRuns({ workflowName, status: 'running', limit: 1 }) ?? [],
+    ),
+  )
+  return running.flat().length > 0
 }
 
 async function jobsOf(db: Db, batch: string) {
