@@ -16,9 +16,12 @@ try {
   assert.equal((await updates.json()).installed, app.version)
   assert.equal(tracker.status(), 200)
   assert.ok(Array.isArray((await tracker.json()).jobs))
-  // A new install asks for an assistant first, and "Later" leaves the app usable.
-  await page.getByRole('dialog').getByRole('button', { name: 'Later' }).click()
+  // A new install is usable at once: the setup is steps on a page, with no dialog in the way.
   await page.getByRole('link', { name: 'Job Stats' }).waitFor()
+  await page.getByRole('link', { name: 'Settings', exact: true }).click()
+  await page.getByRole('heading', { name: 'Settings', exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Close Main résumé' }).waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0)
 } finally {
   await browser.close()
 }
