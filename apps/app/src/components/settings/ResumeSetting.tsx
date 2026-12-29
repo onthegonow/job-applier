@@ -6,15 +6,19 @@ import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { m } from '@/i18n/messages'
-import { useDraft } from '@/lib/draft'
+import { byField, unlike, useAutosave, useTyped } from '@/lib/autosave'
+import { desktop } from '@/lib/desktop'
 import {
+  onboardingKey,
+  readOnboarding,
   resumeFiles,
-  useSavePreferences,
+  useFollowSetup,
   useSaveResume,
   useSuggestSearch,
   type Onboarding,
 } from '@/lib/onboarding'
 import { whatFailed } from '@/lib/preview'
+import { SaveState } from './SaveState'
 
 type Waiting = 'unread' | 'reading' | 'review' | 'failed' | 'no_text'
 const readings: Record<Waiting, () => I18nString> = {
@@ -90,34 +94,56 @@ const papers = {
 }
 type Paper = keyof typeof papers
 
+type Layout = { paper: Paper; maxPages: number | null }
+const layoutOf = ({ resume }: Onboarding): Layout => ({
+  paper: resume?.paper ?? 'both',
+  maxPages: resume?.maxPages ?? null,
+})
+
 /** Paper and length. A résumé set up by hand has its own, so these are not offered for it. */
-function PreferencesForm({ resume }: { resume: NonNullable<Onboarding['resume']> }) {
+function PreferencesForm(view: Onboarding) {
   const id = useId()
-  const { draft, edit, saved } = useDraft<{ paper: Paper; pages: string }>('resume-preferences')
-  const save = useSavePreferences()
-  const shown = {
-    paper: resume.paper ?? 'both',
-    pages: resume.maxPages?.toString() ?? '',
-    ...draft,
+  const follow = useFollowSetup()
+  const { now, change, ...state } = useAutosave<Layout, Onboarding>({
+    name: 'resume-layout',
+    queryKey: onboardingKey,
+    view,
+    read: readOnboarding,
+    saved: layoutOf,
+    merge: byField,
+    send: (layout, before) => {
+      const next = unlike(layout, layoutOf(before))
+      return Object.keys(next).length
+        ? desktop.post('/onboarding/resume/preferences', next)
+        : readOnboarding()
+    },
+    onSaved: follow,
+  })
+  const shown = now!
+  const [asked, ask] = useState<Paper>()
+  const typed = useTyped<'pages'>('resume-pages', (_field, text) => {
+    const maxPages = text.trim() ? Number(text) : null
+    if (maxPages !== null && !(Number.isInteger(maxPages) && maxPages >= 1 && maxPages <= 10))
+      return m.settings__pagesWrong()
+    change((layout) => ({ ...layout, maxPages }))
+  })
+  const choose = (paper: Paper) => {
+    // A size that goes takes a finished résumé out of use, so that waits for a yes.
+    const drops = paper !== 'both' && paper !== shown.paper
+    if (drops && view.resume?.reading === 'ready') return ask(paper)
+    ask(undefined)
+    if (paper !== shown.paper) change((layout) => ({ ...layout, paper }))
   }
+  const problem = typed.problems.pages
   return (
-    <form
-      className="space-y-2"
-      onSubmit={(event) => {
-        event.preventDefault()
-        save.mutate(
-          { paper: shown.paper, maxPages: shown.pages ? Number(shown.pages) : null },
-          { onSuccess: () => saved(shown) },
-        )
-      }}
-    >
+    <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-3">
         <div className="space-y-2">
           <Label htmlFor={id + 'paper'}>{m.setup__paper()}</Label>
           <NativeSelect
             id={id + 'paper'}
-            value={shown.paper}
-            onChange={(event) => edit({ paper: event.target.value as Paper })}
+            value={asked ?? shown.paper}
+            onChange={(event) => choose(event.target.value as Paper)}
           >
             {(Object.keys(papers) as Paper[]).map((each) => (
               <NativeSelectOption key={each} value={each}>
@@ -135,20 +161,44 @@ function PreferencesForm({ resume }: { resume: NonNullable<Onboarding['resume']>
             max={10}
             step={1}
             aria-describedby={id + 'hint'}
-            value={shown.pages}
-            onChange={(event) => edit({ pages: event.target.value })}
+            aria-invalid={!!problem}
+            value={typed.text('pages', shown.maxPages?.toString() ?? '')}
+            onChange={(event) => typed.type('pages', event.target.value)}
+            onBlur={() => typed.leave('pages')}
+            onKeyDown={(event) => event.key === 'Enter' && typed.leave('pages')}
           />
         </div>
-        <Button type="submit" size="sm" disabled={!draft || save.isPending}>
-          {m.setup__preferencesSave()}
-        </Button>
       </div>
+      {problem && (
+        <p role="alert" className="text-sm">
+          {problem}
+        </p>
+      )}
+      {asked && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+          <p className="min-w-0 flex-1 basis-60">
+            {m.settings__paperDrops({ paper: papers[asked]() })}
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              ask(undefined)
+              change((layout) => ({ ...layout, paper: asked }))
+            }}
+          >
+            {m.settings__paperOnly({ paper: papers[asked]() })}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => ask(undefined)}>
+            {m.settings__paperKeep({ paper: papers[shown.paper]() })}
+          </Button>
+        </div>
+      )}
       <p id={id + 'hint'} className="text-xs text-muted-foreground">
         {m.setup__pagesHint()}
       </p>
-      {save.isSuccess && !draft && <p role="status">{m.setup__saved()}</p>}
-      {save.isError && <p role="alert">{whatFailed(save.error, m.setup__failed())}</p>}
-    </form>
+      <SaveState {...state} saved />
+    </div>
   )
 }
 
@@ -190,7 +240,8 @@ function Analysis({ state }: { state: Onboarding['suggested']['state'] }) {
   )
 }
 
-export function ResumeSetting({ resume, suggested }: Onboarding) {
+export function ResumeSetting(view: Onboarding) {
+  const { resume, suggested } = view
   return (
     <>
       <ResumeForm resume={resume} />
@@ -198,7 +249,7 @@ export function ResumeSetting({ resume, suggested }: Onboarding) {
       {resume && resume.reading !== 'none' && (
         <section className="space-y-3">
           <h3 className="font-semibold">{m.settings__resumeLayout()}</h3>
-          <PreferencesForm resume={resume} />
+          <PreferencesForm {...view} />
         </section>
       )}
     </>

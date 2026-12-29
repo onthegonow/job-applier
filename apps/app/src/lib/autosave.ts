@@ -21,6 +21,12 @@ export const byField = <T extends object>(base: T, mine: T, theirs: T) =>
     ]),
   ) as T
 
+/** Only the fields that are not saved yet, so a save leaves the other ones alone. */
+export const unlike = <T extends object>(now: T, before: T) =>
+  Object.fromEntries(
+    Object.entries(now).filter(([key, value]) => !alike(value, before[key as keyof T])),
+  ) as Partial<T>
+
 /** How long the person has to stop before one save takes all of a row of quick changes. */
 const pause = 600
 
@@ -172,10 +178,14 @@ const typingPause = 1000
  * What is typed in the text fields of such a form. It is saved when the typing pauses and when the
  * field is left, never for each key. `commit` saves the text of a field, or says why it cannot:
  * then the text stays in its field, and the other fields are saved.
+ *
+ * Give `whole` where half of a value would pass for a whole one, as in an address. It is then only
+ * saved when the field is left.
  */
 export function useTyped<Field extends string>(
   name: string,
   commit: (field: Field, text: string) => I18nString | undefined,
+  { whole = false } = {},
 ) {
   type All = Partial<Record<Field, Typed>>
   const all: All = useKept<All>(name) ?? {}
@@ -202,19 +212,20 @@ export function useTyped<Field extends string>(
   })
   // What a reload or a closed form cut off.
   useEffect(() => {
+    if (whole) return
     newest.current(true)
     return () => newest.current(true)
-  }, [])
+  }, [whole])
   const waiting = JSON.stringify(
     Object.entries<Typed | undefined>(all).filter(([, typed]) => typed && !typed.done),
   )
   const open = waiting !== '[]'
   useEffect(() => {
-    if (!open) return
+    if (!open || whole) return
     // pikku-allow-timer: Runs in the page, not in a function. The effect clears it.
     const timer = setTimeout(() => newest.current(false), typingPause)
     return () => clearTimeout(timer)
-  }, [open, waiting])
+  }, [open, waiting, whole])
   usePendingEdit(open)
   return {
     problems,

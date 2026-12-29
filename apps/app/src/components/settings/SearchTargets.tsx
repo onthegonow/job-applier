@@ -255,7 +255,9 @@ function Titles({
                 }
               />
               <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 wrap-anywhere">
-                <Label htmlFor={id + i}>{asI18n(title)}</Label>
+                <Label htmlFor={id + i} long>
+                  {asI18n(title)}
+                </Label>
                 {recommended && (
                   <Badge id={id + i + 'fit'} variant="secondary">
                     {m.targets__recommended()}
@@ -442,12 +444,12 @@ function TargetList({
                         checked
                         onCheckedChange={() => untick(name)}
                       />
-                      <Label htmlFor={id + 'p' + i} className="min-w-0 wrap-anywhere">
+                      <Label htmlFor={id + 'p' + i} long className="min-w-0 wrap-anywhere">
                         {asI18n(name)}
                       </Label>
                     </div>
                     {roles && (
-                      <Label>
+                      <Label long>
                         <Switch
                           size="sm"
                           checked={!!active}
@@ -534,7 +536,7 @@ function TargetList({
                     }}
                   />
                   <ItemContent className="min-w-0">
-                    <Label htmlFor={id + 'o' + i} className="wrap-anywhere">
+                    <Label htmlFor={id + 'o' + i} long className="wrap-anywhere">
                       {asI18n(idea.name)}
                     </Label>
                     {idea.reason && (
@@ -717,7 +719,8 @@ export function SearchTargets() {
     roles: underOwn(suggested.roles, [...now.roles, ...seen('roles')]),
   }
   return (
-    <div className="@container space-y-6">
+    // Relative, or the text for screen readers would stretch the window.
+    <div className="@container relative space-y-6">
       <div className="space-y-1 text-sm text-pretty">
         <p>{m.targets__intro()}</p>
         <p className="text-muted-foreground">{m.targets__chat()}</p>
@@ -748,7 +751,8 @@ export function SearchTargets() {
           />
         ))}
       </div>
-      <div className="sticky bottom-0 border-t bg-background py-1">
+      {/* The page has a margin at its end, which the list would show in below the bar. */}
+      <div className="sticky -bottom-6 border-t bg-background py-1">
         <SaveState {...state} saved={data.savedAt !== null} scoring={data.scoring} />
       </div>
     </div>

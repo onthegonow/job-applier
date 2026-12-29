@@ -15,6 +15,7 @@ import {
   SearchIdeasSaved,
   StartSearchIdeasInput,
 } from '../../job-applier/search-ideas.schemas.js'
+import { readAllTargets } from '../../job-applier/search-targets.js'
 import { nextRun } from '../../lib/start-once.js'
 import { collectTask, startTask } from '../../providers/registry.js'
 import { automationRefusal } from '../../providers/settings.js'
@@ -39,7 +40,10 @@ export const startSearchIdeasTask = pikkuSessionlessFunc({
         taskId: workflowStep.invocationId,
         runId: workflowStep.runId,
         capability: 'text',
-        prompt: ideasPrompt(await mainResumeText({ kysely, content })),
+        prompt: ideasPrompt(
+          await mainResumeText({ kysely, content }),
+          (await readAllTargets(kysely)).roles.flatMap(({ titles }) => titles),
+        ),
         schema: SearchIdeasAnswer,
         effort: 'medium',
         tools: [],

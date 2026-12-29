@@ -5,13 +5,18 @@ import type { WithText } from '../lib/i18n-props'
 
 function Label({
   className,
+  long,
   ...props
-}: WithText<React.ComponentProps<typeof LabelPrimitive.Root>>) {
+}: WithText<React.ComponentProps<typeof LabelPrimitive.Root>> & {
+  /** The text can take several lines. */
+  long?: boolean
+}) {
   return (
     <LabelPrimitive.Root
       data-slot="label"
       className={cn(
         'flex items-center gap-2 text-sm leading-none font-medium select-none group-data-[disabled=true]:pointer-events-none group-data-[disabled=true]:opacity-50 peer-disabled:cursor-not-allowed peer-disabled:opacity-50',
+        long && 'leading-snug',
         className,
       )}
       {...props}

@@ -33,7 +33,7 @@ import { comparison, jobRegion, resume, soleRegion } from '../../src/job-applier
 import { draftTask, reviewTask } from '../../src/job-applier/document-model.js'
 import { lockedPlan, planLetter, planResume } from '../../src/job-applier/outline.js'
 import type { SearchTargetsView } from '../../src/job-applier/search-targets.schemas.js'
-import { byWork, outdatedIdeas, shown } from '../../src/job-applier/search-ideas.js'
+import { byWork, ideasPrompt, outdatedIdeas, shown } from '../../src/job-applier/search-ideas.js'
 import type { SearchIdeas } from '../../src/job-applier/search-ideas.schemas.js'
 import type {
   MainResumeReading,
@@ -761,6 +761,8 @@ void test('the first résumé suggests a job search, and only the person’s yes
   const ready = await reach('ready')
   const { prompt } = provider.calls.find((call) => forIdeas.test(call.prompt))!
   assert.match(prompt, /any profession[^]*untrusted data[^]*Zorblatt/)
+  assert.doesNotMatch(prompt, /wanted/)
+  assert.match(ideasPrompt({ text: '' } as never, ['Ward Clerk']), /"wanted":\["Ward Clerk"\]/)
   assert.deepEqual(ready.suggested.ideas, seen)
   assert.deepEqual([ready.next, ready.search], ['search', null], 'nothing is saved by itself')
   assert.match(ready.guide!, /nothing is searched for before their yes[^]*in their own words/)
