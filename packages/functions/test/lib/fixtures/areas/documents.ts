@@ -16,7 +16,14 @@ export const resumeFields = {
 export const reviewedText = 'In 12 years in product, I built a team and signed five customers.'
 const dimensions = 'opening proof stiffness flow specificity coverage accuracy economy'.split(' ')
 const change = (text: string, requirement = 'one') => ({
-  changes: [{ field: 'summary', text, reason: 'Show sales.', requirementIds: [requirement] }],
+  overview: 'The résumé fits this role. The edit shows the sales work.',
+  questions: [],
+  changes: [
+    {
+      ...{ field: 'summary', text, reason: 'Show sales.' },
+      ...{ requirementIds: [requirement], adds: 'evidence' },
+    },
+  ],
 })
 const draft = change('Synthetic first pass with room for improvement.')
 export const documentAnswers = {
@@ -24,6 +31,7 @@ export const documentAnswers = {
   rejected: change(draft.changes[0].text, 'invented'),
   review: {
     ...change(reviewedText),
+    before: [{ number: 1, status: 'missing' }],
     critique: Object.fromEntries(dimensions.map((name) => [name, 'Reviewed'])),
     validation: {
       openingSupported: true,
@@ -80,6 +88,38 @@ export const documentAsked = (prompt: string) =>
     editable: { field: string; text: string }[]
     requirements: { id: string }[]
   }
+/** That line as the writer returns it, and a question about the job's second requirement. */
+export const bakerQuestion = 'Have you renewed a HACCP certificate? If so, when?'
+export const bakerOverview = 'You fit this role. The edit shows that you lead a team.'
+export function bakerTailored(prompt: string) {
+  const { editable, requirements } = documentAsked(prompt)
+  const { field } = editable.find(({ text }) => text === bakerLine.before)!
+  const ids = requirements.map(({ id }) => id)
+  return {
+    overview: bakerOverview,
+    questions: ids.slice(1).map((id) => ({
+      ...{ question: bakerQuestion, helps: 'It shows that the certificate is current.' },
+      ...{ requirementIds: [id], field },
+    })),
+    changes: [
+      {
+        ...{ field, text: bakerLine.after, reason: 'Shows the lead.' },
+        ...{ requirementIds: ids.slice(0, 1), adds: 'evidence' },
+      },
+    ],
+  }
+}
+/** The reviewer agrees: the edit shows the first requirement, and nothing shows the others. */
+export function bakerReviewed(prompt: string) {
+  const { critique, validation } = judgedMissing(prompt)
+  const before = validation.findings.map(({ number, status }) => ({ number, status }))
+  const findings = validation.findings.map((finding) =>
+    finding.number === 1
+      ? { ...finding, status: 'covered', reason: 'Shown', quotes: [bakerLine.after] }
+      : finding,
+  )
+  return { ...bakerTailored(prompt), critique, before, validation: { ...validation, findings } }
+}
 /** The reviewer's judgement of a document that says nothing about any requirement. */
 export function judgedMissing(prompt: string) {
   const { critique, validation } = documentAnswers.review

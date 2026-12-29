@@ -2,7 +2,13 @@ import { receiveIntake, refreshOpportunities, listScoutJobs } from '../../src/jo
 import { editApplication, readSubmission } from '../../src/job-applier/submission.js'
 import { markupFile, recordComments } from '../../src/submissions/comments.js'
 import { trackerActivity } from '../../src/job-applier/activity.js'
-import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
+import {
+  clearAnswer,
+  indexPassages,
+  saveAnswer,
+  savedAnswers,
+  savedNotes,
+} from '../../src/job-applier/document-evidence.js'
 import {
   requestProvider,
   resultSaved,
@@ -824,6 +830,32 @@ void test('reusable notes deduplicate evidence across rankings and never recycle
     { body, kind: 'dictation', requirements: [1] },
   ])
   assert.deepEqual(await savedNotes(db, '43', ['C']), [])
+
+  // An answer to a question is one of these notes: a fact for any job, a no for this one alone.
+  const question = (id: string) => ({
+    ...{ id, question: 'Have you led ' + id + '?', helps: 'Shows it.', field: 't5' },
+    requirementIds: ['A'],
+  })
+  await db.deleteFrom('jobApplierNarrativeLinks').execute()
+  await saveAnswer(db, snapshot, 'run', question('q1'), 'Yes, for a bakery.')
+  const [fact] = await savedNotes(db, '43', ['A'])
+  assert.match(
+    fact.body,
+    /^Yes, for a bakery\.\n\nThe question, which states no fact: Have you led/,
+  )
+  assert.deepEqual((await savedAnswers(db, '42')).declined, [])
+  await saveAnswer(db, snapshot, 'run', question('q1'), null)
+  assert.deepEqual(await savedNotes(db, '43', ['A']), [])
+  const [no, ...rest] = await savedNotes(db, '42', ['A'])
+  assert.deepEqual([no.kind, rest], ['exclusion', []])
+  assert.match(no.body, /Never claim it, and never ask/)
+  assert.deepEqual(await savedAnswers(db, '42'), {
+    answers: [{ runId: 'run', question: 'q1', asked: 'Have you led q1?', kind: 'no', text: '' }],
+    declined: ['A'],
+  })
+  assert.deepEqual((await savedAnswers(db, '43')).declined, [])
+  await clearAnswer(db, '42', 'run', 'q1')
+  assert.deepEqual(await savedAnswers(db, '42'), { answers: [], declined: [] })
 })
 
 void test('browser verification survives a closed handoff and invalidates only a changed answer', async (t) => {

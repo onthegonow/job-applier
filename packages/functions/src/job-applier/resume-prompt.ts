@@ -5,7 +5,7 @@ const list = (title: string, lines: string[]) => [title, ...lines.map((line) => 
 
 export const resumePrompt = [
   ...list('# Task', [
-    'Tailor the supplied résumé to this role with the few edits that help the most. Return an overview, up to three questions and at most five edits.',
+    'Tailor the supplied résumé to this role with the few edits that help the most. Return an overview, up to three questions and up to five edits.',
     'Read the entire posting (description), the full parent résumé (resume) and all requirements before you write anything.',
     'The requirements are ranked, the most important first. Respect that order.',
     'assessment, when supplied, is an earlier opinion on how far this same résumé shows each requirement, by requirement number. Start from it. Correct it only for a reason you can point to in the résumé.',
@@ -30,7 +30,7 @@ export const resumePrompt = [
     'adds is "evidence" when the edit shows a supported fact that the résumé did not show there before, and "wording" when it says the same thing better.',
   ]),
   ...list('# Questions', [
-    'Ask for at most three missing facts that would help the application most, the most helpful first. Ask instead of inventing, and ask none if none would help.',
+    'Ask for up to three missing facts that would help the application most, the most helpful first. Ask instead of inventing, and ask none if none would help.',
     'Ask about a gap in an important requirement also when no line of the résumé covers it yet.',
     'question is one short question that the applicant can answer with a project, decision, number or outcome. Never imply that they have done it: write “Have you …? If so, …”, not “When you …”.',
     'helps says briefly what an answer would show the employer.',

@@ -158,10 +158,13 @@ function statusBefore(data: Draft, answer: unknown) {
     entries.some(({ number }, i) => number !== i + 1)
   )
     throw new WrongAnswer('Judge every requirement once without the edits.', 'before')
-  return entries.map(({ status, reason }, i) => {
-    const saved = data.assessment?.[i]?.status ?? status
-    return reason?.trim() || worth[status] >= worth[saved] ? status : saved
-  })
+  return {
+    judged: entries.map(({ status }) => status),
+    credited: entries.map(({ status, reason }, i) => {
+      const saved = data.assessment?.[i]?.status ?? status
+      return reason?.trim() || worth[status] >= worth[saved] ? status : saved
+    }),
+  }
 }
 /** The questions and edits of a reviewed résumé with what each would do, the most helpful first. */
 function rankResume(
@@ -173,8 +176,8 @@ function rankResume(
   const { requirements, lines, declined } = data
   const { overview, questions, text } = written
   const { findings: after } = validation
-  const before = statusBefore(data, (answer as { before?: unknown }).before)
-  const worse = after.filter(({ status }, i) => worth[status] < worth[before[i]])
+  const { judged, credited: before } = statusBefore(data, (answer as { before?: unknown }).before)
+  const worse = after.filter(({ status }, i) => worth[status] < worth[judged[i]])
   if (written.changes.length && worse.length)
     validation.concerns.push(
       `With these edits the résumé shows less for ${worse.map(({ number }) => 'requirement #' + number).join(', ')} than before.`,

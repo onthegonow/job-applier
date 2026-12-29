@@ -3,9 +3,9 @@
 import type { Fixture, Task } from './assistant.js'
 import {
   bakerLetter,
-  bakerLine,
   bakerRequirements,
-  documentAsked,
+  bakerReviewed,
+  bakerTailored,
   judgedMissing,
 } from '../areas/documents.js'
 import { listingOf, scores } from '../areas/discovery.js'
@@ -24,13 +24,6 @@ import {
 } from '../areas/peers.js'
 
 const numbers = (count: number) => Array.from({ length: count }, (_, i) => i + 1)
-const tailored = ({ prompt }: Task) => ({
-  changes: documentAsked(prompt)
-    .editable.filter(({ text }) => text === bakerLine.before)
-    .map(({ field }) => ({
-      ...{ field, text: bakerLine.after, reason: 'Shows the lead.', requirementIds: [] },
-    })),
-})
 const letter = () => ({ text: bakerLetter })
 // The reviewer is told that it is one. Each document has a prompt of its own.
 const reviewer = 'You are the sole independent adversarial reviewer'
@@ -200,12 +193,12 @@ export const answers: Record<string, Answer> = {
   'write the résumé': {
     kind: 'text',
     when: new RegExp(`${resumeTask}(?![^]*${reviewer})`),
-    answer: tailored,
+    answer: ({ prompt }) => bakerTailored(prompt),
   },
   'review the résumé': {
     kind: 'text',
     when: new RegExp(`${resumeTask}[^]*${reviewer}`),
-    answer: (task) => ({ ...tailored(task), ...judgedMissing(task.prompt) }),
+    answer: ({ prompt }) => bakerReviewed(prompt),
   },
   'write the letter': {
     kind: 'text',

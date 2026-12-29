@@ -7,7 +7,9 @@ import {
   reviewTask,
 } from '../../src/job-applier/document-model.js'
 import { digest } from '../../src/job-applier/storage.js'
-import { DocumentContext } from '../../src/job-applier/outline.schemas.js'
+import { rankEdits, rankQuestions, weightOf } from '../../src/job-applier/edit-impact.js'
+import { DocumentContext, Proposal } from '../../src/job-applier/outline.schemas.js'
+import { documentAnswers } from '../lib/fixtures/areas/documents.js'
 
 type Turn = Pick<ReturnType<typeof draftTask>, 'prompt' | 'effort'>
 type Answer = (turn: Turn) => Promise<unknown>
@@ -53,6 +55,12 @@ function source(document: 'resume' | 'letter') {
     lines: ['summary', 'sales'],
   })
 }
+/** A résumé answer with these edits, and nothing to ask. */
+const answered = (...changes: object[]) => ({
+  overview: 'This résumé is a fair fit.',
+  questions: [],
+  changes,
+})
 function review(quote: string) {
   return {
     critique: Object.fromEntries(
@@ -89,17 +97,13 @@ for (const type of ['resume', 'letter'] as const) {
         const output =
           type === 'letter'
             ? { text: 'Dear team,\n\n' + text }
-            : {
-                changes: [
-                  {
-                    field: 'summary',
-                    text,
-                    reason: 'Show enterprise sales.',
-                    requirementIds: ['one'],
-                  },
-                ],
-              }
-        return amended ? { ...output, ...review(first) } : output
+            : answered({
+                ...{ field: 'summary', text, reason: 'Show enterprise sales.' },
+                ...{ requirementIds: ['one'], adds: 'evidence' },
+              })
+        if (!amended) return output
+        const before = [{ number: 1, status: 'missing' }]
+        return { ...output, ...review(first), ...(type === 'resume' && { before }) }
       }
       const written = await writeDocument(inputs, call)
       const result = await reviewAndAmend(written, call)
@@ -127,35 +131,28 @@ for (const type of ['resume', 'letter'] as const) {
     },
   )
 }
-// Digests of the prompts before rules existed. The résumé ones lack only the headline sentence.
-const before = {
-  resume: [
-    '68ae3afe106719393f90b2c552f95d2caf30e0672b9386b4265b11b8114f678a',
-    'c92e50cd772beb723662e1d142fe96265ecfbfa6ad6f33d5841a9985cf958648',
-  ],
-  letter: [
-    '9f7e30d1cc56e9cc8379d0639e04d607940af02153d12ed7eeb1875c7fed2b24',
-    'e9597d999cee1f446d77a89027d61b790fcab16154295f81b7dfa5d926d50d1a',
-  ],
-}
-void test('without rules each prompt is the old one, and rules add one block to a résumé', async () => {
+// Digests of the letter's prompts before rules existed.
+const letterBefore = [
+  '9f7e30d1cc56e9cc8379d0639e04d607940af02153d12ed7eeb1875c7fed2b24',
+  'e9597d999cee1f446d77a89027d61b790fcab16154295f81b7dfa5d926d50d1a',
+]
+void test('the letter keeps its prompts, and rules add one block to a résumé', async () => {
   async function prompts(type: 'resume' | 'letter', preferences?: string) {
     const turns: Turn[] = []
-    const answer = type === 'letter' ? { text: 'Dear team,\n\n' + first } : { changes: [] }
+    const answer = type === 'letter' ? { text: 'Dear team,\n\n' + first } : answered()
     const call = async (turn: Turn) => {
       turns.push(turn)
       return turns.length === 2 ? { ...answer, ...review(evidence) } : answer
     }
     const written = await writeDocument(source(type), call, preferences)
-    // The synthetic letter does not quote the evidence, so only its prompt matters here.
+    // The synthetic answers do not fit the evidence, so only the prompts matter here.
     await reviewAndAmend(written, call, preferences).catch(() => {})
     return turns
   }
-  for (const type of ['resume', 'letter'] as const)
-    assert.deepEqual(
-      (await prompts(type)).map((turn) => digest(turn.prompt)),
-      before[type],
-    )
+  assert.deepEqual(
+    (await prompts('letter')).map((turn) => digest(turn.prompt)),
+    letterBefore,
+  )
   const block = 'Preferences\nR1 (bullet, style): Open with the outcome.'
   const plain = await prompts('resume')
   for (const [i, turn] of (await prompts('resume', block)).entries()) {
@@ -214,64 +211,164 @@ void test('rejects review omissions and evidence invented or removed during revi
     /exact passages/,
   )
 })
-void test('résumé writer and reviewer cannot modify contact fields or duplicate edits', async () => {
+const edit = {
+  ...{ field: 'summary', text: first, reason: 'Connect the sales outcome to the role.' },
+  ...{ requirementIds: ['one'], adds: 'evidence' },
+}
+const question = {
+  ...{ question: 'Have you sold to banks? If so, what did you sign?', helps: 'Shows the market.' },
+  ...{ requirementIds: ['one'], field: 'summary' },
+}
+const missing = { before: [{ number: 1, status: 'missing' }] }
+
+void test('a résumé answer names only known lines, requirements and parts', async () => {
   const input = source('resume')
-  const contact = { field: 'phone', text: 'no' }
-  await assert.rejects(
-    writeDocument(input, async () => ({ changes: [contact] })),
-    /Invalid résumé field/,
-  )
-  const draft = await writeDocument(input, async () => ({ changes: [] }))
-  for (const changes of [[contact], [...input.editable, ...input.editable]]) {
+  const draft = await writeDocument(input, async () => answered())
+  const long = Array.from({ length: 6 }, () => edit)
+  for (const [wrong, about] of [
+    [answered({ ...edit, field: 'phone' }), /Invalid résumé field/],
+    [answered(edit, edit), /Invalid résumé field/],
+    [answered({ ...edit, text: first + ' [add KPI]' }), /in a question, never in the text/],
+    [answered({ ...edit, requirementIds: ['unknown'] }), /valid requirement references/],
+    [answered({ ...edit, requirementIds: ['one', 'one'] }), /valid requirement references/],
+    [answered({ ...edit, reason: undefined }), /reason/],
+    // A gap is asked about, and no longer left in the line.
+    [answered({ ...edit, placeholder: 'Which outcome?', example: 'Doubled it.' }), /placeholder/],
+    [answered(...long), /changes/],
+    [{ ...answered(), questions: Array(4).fill(question) }, /questions/],
+    [{ ...answered(), questions: [{ ...question, field: 'phone' }] }, /editable field/],
+    [{ ...answered(), questions: [{ ...question, requirementIds: ['two'] }] }, /valid requirement/],
+  ] as const) {
     await assert.rejects(
-      reviewAndAmend(draft, async () => ({ changes, ...review(evidence) })),
-      /Invalid résumé field/,
+      writeDocument(input, async () => wrong),
+      about,
     )
+    assert.equal(draftTask(input).schema.safeParse(wrong).success, false)
+    const reviewed = { ...wrong, ...review(first), ...missing }
+    assert.equal(reviewTask(draft).schema.safeParse(reviewed).success, false)
   }
+  assert.ok(draftTask(input).schema.safeParse(answered(edit)).success)
 })
 
-void test('review comments preserve the parent wording and cite only unique job requirements', async () => {
+void test('a reviewed résumé says what each edit does, by the reviewer’s judgement', async () => {
   const input = source('resume')
-  const edit = {
-    field: 'summary',
-    text: first,
-    reason: 'Connect the enterprise sales outcome to the role.',
-    requirementIds: ['one'],
-    original: 'Fabricated baseline',
+  const accept = async (
+    answer: object,
+    given: Pick<Draft, 'assessment'> = {},
+    before: object[] = missing.before,
+  ) =>
+    reviewAndAmend(
+      { ...(await writeDocument(input, async () => answered())), ...given },
+      async () => ({ ...answer, ...review(first), before }),
+    )
+  const same = { ...edit, text: input.editable[0].text }
+  const asking = { ...answered(edit), questions: [question] }
+  const { changes, questions, overview } = Proposal.parse(await accept(asking))
+  assert.equal(overview, 'This résumé is a fair fit.')
+  assert.equal(changes[0].original, input.editable[0].text)
+  assert.deepEqual(changes[0].impact, {
+    ...{ level: 'high', requirementId: 'one', before: 'missing', after: 'covered', moves: true },
+  })
+  // The résumé shows it in full now, so there is nothing left to ask.
+  assert.deepEqual(questions, [])
+
+  // The saved opinion stands until the reviewer gives a reason against it.
+  const assessment = [{ number: 1, status: 'covered' as const, reason: '', quotes: [evidence] }]
+  const impact = async (before: object) => {
+    const [change] = (await accept(answered(edit), { assessment }, [before])).changes
+    return 'impact' in change ? change.impact : undefined
   }
-  const draft = await writeDocument(input, async () => ({ changes: [edit] }))
-  const proposal = await reviewAndAmend(draft, async () => ({ ...review(first), changes: [edit] }))
-  assert.equal(proposal.changes[0].original, input.editable[0].text)
-  assert.deepEqual(proposal.changes[0].requirementIds, ['one'])
-  assert.equal(proposal.changes[0].reason, edit.reason)
-  for (const invalid of [
-    { requirementIds: ['unknown'] },
-    { requirementIds: ['one', 'one'] },
-    { reason: undefined },
+  assert.equal(await impact({ number: 1, status: 'partial' }), null)
+  const corrected = { number: 1, status: 'partial', reason: 'It names no company.' }
+  assert.equal((await impact(corrected))?.level, 'high')
+  await assert.rejects(accept(answered(edit), {}, []), /every requirement once/)
+  // An edit that changes nothing is dropped.
+  const plain = { ...answered(same), ...review(evidence), ...missing }
+  const nothing = await reviewAndAmend(
+    await writeDocument(input, async () => answered()),
+    async () => plain,
+  )
+  assert.deepEqual(nothing.changes, [])
+})
+
+void test('edits are ranked by requirement and by how far each moves it, once', () => {
+  const importances = ['required', 'preferred', 'required', 'required', 'required'] as const
+  const requirements = importances.map((importance, i) => ({
+    ...{ id: 'r' + (i + 1), text: 'Requirement', quote: 'Requirement', importance },
+    kind: 'qualification' as const,
+  }))
+  assert.deepEqual(
+    requirements.map((_, i) => weightOf(requirements, i)),
+    [1, 0.5, 1, 0.7, 0.7],
+  )
+  const text = ['Leads', 'Sells', 'Plans', 'Writes', 'Bakes'].join('\n')
+  const lines = ['a', 'b', 'c', 'd', 'e']
+  const finding = (number: number, status: 'covered' | 'partial', ...quotes: string[]) => ({
+    ...{ number, status, reason: 'Shown', quotes },
+  })
+  const edits = [
+    { field: 'a', requirementIds: ['r1'], adds: 'wording' as const },
+    { field: 'b', requirementIds: ['r2'], adds: 'evidence' as const },
+    { field: 'c', requirementIds: ['r3', 'r4'], adds: 'evidence' as const },
+    // Cites what the third one is credited with, and holds no proof of its own.
+    { field: 'd', requirementIds: ['r3'], adds: 'evidence' as const },
+    { field: 'e', requirementIds: ['r5'], adds: 'evidence' as const },
+  ]
+  const ranked = rankEdits(edits, {
+    ...{ requirements, lines, text },
+    before: ['partial', 'missing', 'missing', 'partial', 'partial'],
+    after: [
+      finding(1, 'partial', 'Leads'),
+      finding(2, 'covered', 'Sells'),
+      finding(3, 'covered', 'Plans'),
+      finding(4, 'covered', 'Plans'),
+      finding(5, 'partial', 'Bakes'),
+    ],
+  })
+  assert.deepEqual(
+    ranked.map(({ field, impact }) => [field, impact?.level, impact?.requirementId, impact?.moves]),
+    [
+      ['c', 'high', 'r3', true],
+      ['b', 'high', 'r2', true],
+      ['e', 'low', 'r5', false],
+      ['a', undefined, undefined, undefined],
+      ['d', undefined, undefined, undefined],
+    ],
+  )
+  const ask = (id: string) => ({ ...question, requirementIds: [id] })
+  const after = [
+    finding(1, 'partial'),
+    finding(2, 'partial'),
+    finding(3, 'covered'),
+    finding(4, 'partial'),
+    finding(5, 'partial'),
+  ]
+  const asked = rankQuestions([ask('r2'), ask('r3'), ask('r4'), ask('r1')], requirements, after, [
+    'r4',
   ])
-    await assert.rejects(
-      reviewAndAmend(draft, async () => ({ ...review(first), changes: [{ ...edit, ...invalid }] })),
-      /valid requirement references/,
-    )
+  // r3 is shown in full, and the person said no to r4.
+  assert.deepEqual(
+    asked.map(({ id, requirementIds }) => [id, requirementIds[0]]),
+    [
+      ['q1', 'r1'],
+      ['q2', 'r2'],
+    ],
+  )
 })
 
-void test('inline follow-up questions and illustrative examples stay outside the printable text', async () => {
-  const input = source('resume')
-  const edit = {
-    field: 'summary',
-    text: first,
-    requirementIds: ['one'],
-    reason: 'Clarify the impact.',
-    placeholder: 'Which outcome did you measure?',
-    example: 'The pilot doubled conversion.',
+void test('a proposal from before questions still opens, with its placeholder', () => {
+  const { critique, validation } = documentAnswers.review
+  const old = {
+    ...{ id: '42', document: 'resume', region: 'EU', version: 'v', contextHash: 'context' },
+    ...{ source: 'source', text: résumé, critique, validation, eligible: true },
+    changes: [
+      {
+        ...{ field: 'summary', text: first, reason: 'Clarify.', requirementIds: ['one'] },
+        ...{ original: 'Before', placeholder: 'Which outcome?', example: 'Doubled it.' },
+      },
+    ],
   }
-  const draft = await writeDocument(input, async () => ({ changes: [edit] }))
-  const proposal = await reviewAndAmend(draft, async () => ({ ...review(first), changes: [edit] }))
-  assert.equal(proposal.changes[0].placeholder, edit.placeholder)
-  assert.equal(proposal.changes[0].example, edit.example)
-  assert.equal(proposal.text, first + '\n' + evidence)
-  await assert.rejects(
-    writeDocument(input, async () => ({ changes: [{ ...edit, text: first + ' [add KPI]' }] })),
-    /review comments only/,
-  )
+  const { overview, questions, changes } = Proposal.parse(old)
+  assert.deepEqual([overview, questions, changes[0].impact], [undefined, undefined, undefined])
+  assert.equal(changes[0].placeholder, 'Which outcome?')
 })

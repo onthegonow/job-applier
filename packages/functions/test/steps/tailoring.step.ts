@@ -5,7 +5,14 @@ import type { z } from 'zod'
 import type { JobRequirements } from '../../src/job-applier/requirement.schemas.js'
 import { flowingPage, replaceMain } from '../../src/job-applier/drafts.js'
 import { resumeBase } from '../../src/job-applier/resume-base.js'
-import { bakerJob, bakerLetter, bakerLine, bakerReading } from '../lib/fixtures/areas/documents.js'
+import {
+  bakerJob,
+  bakerLetter,
+  bakerLine,
+  bakerOverview,
+  bakerQuestion,
+  bakerReading,
+} from '../lib/fixtures/areas/documents.js'
 import { writtenText } from '../lib/fixtures/flows/folders.js'
 import { eventually, dataFolder, page, plugin } from '../lib/fixtures/flows/calls.js'
 
@@ -104,6 +111,30 @@ export const isAskedToApprove = pikkuScenarioStep<DocumentRun, { eligible: boole
     const early = await app.request('POST', '/job-applier/runs/application', prepare)
     assert.equal(early.status, 409, 'nothing is prepared before the answer')
     return { eligible: true }
+  },
+})
+
+export const answersTheQuestion = pikkuScenarioStep<DocumentRun, { answer: string }>({
+  name: 'answersTheQuestion',
+  description: 'reads what the edits do and answers the question that the résumé leaves open',
+  virtualUser: true,
+  default: async (_services, { jobId, document, runId }, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    const read = () =>
+      app.post('/editor/generation/status', { id: jobId, region, document, runId } as const)
+    const { overview, questions, changes } = (await read()).proposal!
+    assert.equal(overview, bakerOverview)
+    const { level, before, after } = changes[0].impact!
+    assert.deepEqual([level, before, after], ['high', 'missing', 'covered'])
+    const { id, question } = questions![0]
+    assert.equal(question, bakerQuestion)
+    const about = { jobId, runId, question: id } as const
+    await app.post('/editor/generation/answer', { ...about, kind: 'fact', text: 'In 2025.' })
+    // They change their mind. The last answer is the one that counts.
+    await app.post('/editor/generation/answer', { ...about, kind: 'no' })
+    const { answers } = await read()
+    assert.deepEqual(answers, [{ runId, question: id, asked: bakerQuestion, kind: 'no', text: '' }])
+    return { answer: 'no' }
   },
 })
 
@@ -319,6 +350,7 @@ export const readsWhatWasSubmitted = pikkuScenarioStep<JobRef, { refused: number
       '/editor/editCoverLetter': { id: jobId, region, action: 'save', version: 'x', text: 'x' },
       '/editor/generation/start': { ...letter, replace: true },
       '/editor/generation/decide': { jobId, document: 'letter', runId: 'x', approve: false },
+      '/editor/generation/answer': { jobId, runId: 'x', question: 'q1', kind: 'no' },
       '/job-applier/runs/application': { jobId, source: 'tracker' },
     }
     for (const [route, input] of Object.entries(writes))
