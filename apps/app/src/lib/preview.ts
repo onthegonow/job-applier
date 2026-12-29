@@ -1,4 +1,4 @@
-import { m } from '@/i18n/messages'
+import { asI18n, m } from '@/i18n/messages'
 
 // The server answers 423 only when a preview copy refuses an action.
 export const refusedInPreview = (error: unknown) =>
@@ -15,6 +15,17 @@ export const problem = (error: unknown, fallback: ReturnType<typeof m.mac__previ
     : postingMissing(error)
       ? m.job__postingMissing()
       : fallback
+
+/**
+ * What went wrong, for the person: the server's own sentence when it refused for a reason, or that
+ * nothing answered. Its other errors were not written to be read here, so `fallback` stands in.
+ */
+export function whatFailed(error: unknown, fallback: ReturnType<typeof m.mac__previewRefused>) {
+  const refused =
+    error instanceof Error && ['BadRequestError', 'ConflictError'].includes(error.name)
+  if (refused && error.message) return asI18n(error.message)
+  return error instanceof TypeError ? m.settings__noAnswer() : problem(error, fallback)
+}
 
 /** A preview opens no website, mail app or new browser window. */
 export function leavesPreview(href: string, target: string, page: string) {

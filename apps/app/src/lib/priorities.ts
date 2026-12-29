@@ -1,0 +1,195 @@
+// The order of what a person looks for: roles, industries and the factors that rank a job.
+
+/** A role with the titles that were picked, or an industry, which has none. */
+export type Target = { name: string; titles: string[] }
+export type Targets = { roles: Target[]; industries: Target[] }
+export type Kind = keyof Targets
+export type Idea = {
+  name: string
+  reason?: string
+  titles: { title: string; fits: boolean }[]
+}
+
+export const limits = { list: 10, titles: 12, name: 100 }
+
+const key = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase()
+export const same = (a: string, b: string) => key(a) === key(b)
+const includes = (names: string[], name: string) => names.some((each) => same(each, name))
+export const find = <T extends { name: string }>(list: T[], name: string) =>
+  list.find((each) => same(each.name, name))
+
+/** The names in a text, separated by commas or line breaks. The first spelling of each stays. */
+export const split = (text: string) =>
+  unique(text.split(/[,\n]/).map((name) => name.trim().replace(/\s+/g, ' ')))
+export const unique = (names: string[]) =>
+  names.filter((name, i) => name && names.findIndex((each) => same(each, name)) === i)
+
+export function move<T>(list: T[], from: number, to: number) {
+  const next = [...list]
+  next.splice(to, 0, ...next.splice(from, 1))
+  return next
+}
+
+export const drop = (list: Target[], name: string) => list.filter((each) => !same(each.name, name))
+
+/**
+ * Picks a target or changes its titles. A title belongs to one role only, so another role gives it
+ * up. A role left without titles goes, and a new one that took them all gets its place.
+ */
+export function pick(list: Target[], { name, titles }: Target) {
+  const next: Target[] = []
+  let place = -1
+  let there = false
+  for (const each of list) {
+    if (same(each.name, name)) {
+      there = true
+      next.push({ name: each.name, titles })
+      continue
+    }
+    const left = each.titles.filter((title) => !includes(titles, title))
+    if (left.length || !each.titles.length) next.push({ ...each, titles: left })
+    else if (place < 0) place = next.length
+  }
+  if (!there) next.splice(place < 0 ? next.length : place, 0, { name, titles })
+  return next
+}
+
+/** What ticking a suggested role picks: the levels the résumé supports, or else all of them. */
+export function levels({ name, titles }: Idea) {
+  const fitting = titles.filter(({ fits }) => fits)
+  const picked = (fitting.length ? fitting : titles).map(({ title }) => title)
+  return picked.length ? picked : [name]
+}
+
+/**
+ * Adds typed names. One that is a suggested role picks that role, and one that is a level of a
+ * role is ticked there. `left` is what does not fit.
+ */
+export function add(list: Target[], names: string[], ideas: Idea[], kind: Kind) {
+  let next = list
+  const left: string[] = []
+  for (const name of names) {
+    if (find(next, name) || next.some(({ titles }) => includes(titles, name))) continue
+    const idea = find(ideas, name)
+    const family =
+      kind === 'roles' && !idea
+        ? ideas.find(({ titles }) =>
+            includes(
+              titles.map(({ title }) => title),
+              name,
+            ),
+          )
+        : undefined
+    const home = family && find(next, family.name)
+    const target = home
+      ? { name: home.name, titles: [...home.titles, name] }
+      : {
+          name: (family ?? idea)?.name ?? name,
+          titles: kind === 'industries' ? [] : family || !idea ? [name] : levels(idea),
+        }
+    const after = pick(next, target)
+    if (
+      name.length > limits.name ||
+      after.length > limits.list ||
+      target.titles.length > limits.titles
+    )
+      left.push(name)
+    else next = after
+  }
+  return { list: next, left }
+}
+
+const sameList = (a: string[], b: string[]) =>
+  a.length === b.length && a.every((name, i) => same(name, b[i]))
+const names = (list: Target[]) => list.map(({ name }) => name)
+
+/** What is different between two lists, in the words of the person's list. */
+export function changes(before: Target[], after: Target[]) {
+  const stayed = after.filter(({ name }) => find(before, name))
+  return {
+    added: names(after.filter(({ name }) => !find(before, name))),
+    removed: names(before.filter(({ name }) => !find(after, name))),
+    titles: names(
+      stayed.filter(({ name, titles }) => {
+        const old = find(before, name)!.titles
+        return old.length !== titles.length || titles.some((title) => !includes(old, title))
+      }),
+    ),
+    moved: !sameList(names(before.filter(({ name }) => find(after, name))), names(stayed)),
+  }
+}
+export type Changes = ReturnType<typeof changes>
+export const changed = ({ added, removed, titles, moved }: Changes) =>
+  moved || added.length + removed.length + titles.length > 0
+
+const joined = (base: string[], mine: string[], theirs: string[]) =>
+  unique([...mine, ...theirs]).filter((title) =>
+    includes(base, title) ? includes(mine, title) && includes(theirs, title) : true,
+  )
+
+/**
+ * The person's unsaved edits on top of a newer version. What only one side changed is taken from
+ * that side. A role that is gone in the newer version stays if the person changed it.
+ */
+export function rebase(base: Target[], mine: Target[], theirs: Target[]) {
+  const edits = changes(base, mine)
+  const removed = (name: string) => includes(edits.removed, name)
+  const kept = mine.filter(
+    ({ name }) => find(theirs, name) || includes(edits.added, name) || includes(edits.titles, name),
+  )
+  const rest = theirs.filter(({ name }) => !removed(name))
+  const [first, second] = edits.moved ? [kept, rest] : [rest, kept]
+  return [...first, ...second.filter(({ name }) => !find(first, name))].flatMap(({ name }) => {
+    const [old, own, other] = [base, mine, theirs].map((list) => find(list, name))
+    if (!own || !other) return [(own ?? other)!]
+    const titles = joined(old?.titles ?? [], own.titles, other.titles)
+    return titles.length || !own.titles.length ? [{ name: other.name, titles }] : []
+  })
+}
+
+const splice = <T>(list: T[], at: number, count: number, ...items: T[]) => [
+  ...list.slice(0, at),
+  ...items,
+  ...list.slice(at + count),
+]
+
+/** Factors by importance. Those in one group count the same. */
+export type Order<T> = T[][]
+
+/** One step up or down. A tied factor first leaves its group, to just before or after it. */
+export function step<T>(order: Order<T>, item: T, by: -1 | 1): Order<T> {
+  const at = order.findIndex((group) => group.includes(item))
+  const rest = order[at].filter((each) => each !== item)
+  if (!rest.length) return order[at + by] ? move(order, at, at + by) : order
+  return splice(order, at, 1, ...(by < 0 ? [[item], rest] : [rest, [item]]))
+}
+
+/** Puts a factor on its own, before or after the group at a place in the whole list. */
+export function place<T>(order: Order<T>, item: T, to: number): Order<T> {
+  const flat = order.flat()
+  const target = flat[to]
+  if (target === undefined || target === item) return order
+  const after = to > flat.indexOf(item)
+  const rest = order.map((group) => group.filter((each) => each !== item))
+  const at = rest.findIndex((group) => group.includes(target))
+  return splice(rest, after ? at + 1 : at, 0, [item]).filter((group) => group.length)
+}
+
+/** Ties a factor with the group above it, or ends that tie. */
+export function tie<T>(order: Order<T>, item: T): Order<T> {
+  const at = order.findIndex((group) => group.includes(item))
+  const inside = order[at].indexOf(item)
+  if (inside) return splice(order, at, 1, order[at].slice(0, inside), order[at].slice(inside))
+  return at ? splice(order, at - 1, 2, [...order[at - 1], ...order[at]]) : order
+}
+
+/** The order that given weights stand for. */
+export function byWeight<T extends string>(items: readonly T[], weights: Record<T, number>) {
+  const values = [...new Set(items.map((item) => weights[item]))].sort((a, b) => b - a)
+  return {
+    order: values
+      .filter((value) => value > 0)
+      .map((value) => items.filter((item) => weights[item] === value)),
+    doesNotMatter: items.filter((item) => !weights[item]),
+  }
+}

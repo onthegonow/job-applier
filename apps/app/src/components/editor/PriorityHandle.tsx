@@ -7,25 +7,41 @@ import {
   useState,
   type PointerEvent,
 } from 'react'
+import type { I18nString } from '@pikku/react'
 import { Button } from '@project/blocks/ui/button'
 import { createPortal } from 'react-dom'
 import { Card } from '@project/blocks/ui/card'
 import { asI18n, m } from '@/i18n/messages'
 
+/** What can be dragged: a table row or a list item. */
+const row = 'tr, [data-slot="item"]'
+const positionOf = (element: Element) =>
+  Number(element.querySelector<HTMLElement>('[data-priority]')?.dataset.priority)
+
 export function PriorityHandle({
   position,
   text,
   count,
-  disabled,
-  sorted,
+  disabled = false,
+  sorted = false,
+  label = sorted ? m.rank__sort() : m.rank__move({ position }),
+  size = 'icon-sm',
+  focusId,
   onMove,
+  onStep = (by) => onMove(position + by),
 }: {
   text: string
   position: number
   count: number
-  disabled: boolean
-  sorted: boolean
+  disabled?: boolean
+  sorted?: boolean
+  label?: I18nString
+  size?: 'icon-sm' | 'icon-xs'
+  /** Finds the handle again after the row has moved. */
+  focusId?: string
   onMove: (to: number) => void
+  /** For the arrow keys, where one step is more than the next position. */
+  onStep?: (by: -1 | 1) => void
 }) {
   const drag = useRef<{
     button: HTMLButtonElement
@@ -33,7 +49,7 @@ export function PriorityHandle({
     x: number
     y: number
     width: number
-    target?: HTMLTableRowElement
+    target?: HTMLElement
   } | null>(null)
   const [preview, setPreview] = useState<{ x: number; y: number; width: number } | null>(null)
   const cancel = useCallback(() => {
@@ -41,7 +57,7 @@ export function PriorityHandle({
     if (!current) return
     drag.current = null
     current.target?.removeAttribute('data-drop')
-    current.button.closest('tr')?.removeAttribute('data-dragging')
+    current.button.closest(row)?.removeAttribute('data-dragging')
     if (current.button.hasPointerCapture(current.pointer))
       current.button.releasePointerCapture(current.pointer)
     setPreview(null)
@@ -75,14 +91,16 @@ export function PriorityHandle({
       return
     if (!preview && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 4) return
     setPreview({ x: event.clientX - 18, y: event.clientY - 18, width: current.width })
-    button.closest('tr')?.setAttribute('data-dragging', 'true')
-    const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('tr')
+    const own = button.closest(row)!
+    own.setAttribute('data-dragging', 'true')
+    const over = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>(row)
     current.target?.removeAttribute('data-drop')
     current.target = undefined
-    if (!row?.dataset.rowId || row.closest('tbody') !== button.closest('tbody')) return
-    if (row !== button.closest('tr')) {
-      current.target = row
-      row.dataset.drop = row.rowIndex < button.closest('tr')!.rowIndex ? 'before' : 'after'
+    if (!over || over.parentElement !== own.parentElement) return
+    const to = positionOf(over)
+    if (to && over !== own) {
+      current.target = over
+      over.dataset.drop = to < position ? 'before' : 'after'
     }
     const scroller = button.closest('.requirement-review')?.querySelector('.overflow-auto')
     if (scroller) {
@@ -91,12 +109,12 @@ export function PriorityHandle({
       if (event.clientY < bounds.top + 36) scroller.scrollBy(0, -20)
     }
   }
-  const label = sorted ? m.rank__sort() : m.rank__move({ position })
   return (
     <>
       <Button
         variant="ghost"
-        size="icon-sm"
+        size={size}
+        data-focus={focusId}
         className="touch-none cursor-grab active:cursor-grabbing"
         title={label}
         aria-label={label}
@@ -105,25 +123,23 @@ export function PriorityHandle({
         onKeyDown={(e) => {
           if (sorted || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) return
           e.preventDefault()
-          const to =
-            e.key === 'Home'
-              ? 1
-              : e.key === 'End'
-                ? count
-                : position + (e.key === 'ArrowDown' ? 1 : -1)
-          if (to > 0 && to <= count && to !== position) onMove(to)
+          const by = e.key === 'ArrowDown' ? 1 : -1
+          const to = e.key === 'Home' ? 1 : e.key === 'End' ? count : position + by
+          if (to < 1 || to > count || to === position) return
+          if (e.key.startsWith('Arrow')) onStep(by)
+          else onMove(to)
         }}
         onPointerDown={(e) => {
           if (e.button !== 0 || sorted || !e.isPrimary) return
           const button = e.currentTarget
-          const row = button.closest('tr')
-          if (!row || drag.current) return
+          const own = button.closest(row)
+          if (!own || drag.current) return
           drag.current = {
             button,
             pointer: e.pointerId,
             x: e.clientX,
             y: e.clientY,
-            width: Math.min(row.clientWidth, 480),
+            width: Math.min(own.clientWidth, 480),
           }
           button.setPointerCapture(e.pointerId)
         }}
@@ -134,9 +150,7 @@ export function PriorityHandle({
         onPointerUp={(e) => {
           const current = drag.current
           if (!current || current.pointer !== e.pointerId) return
-          const to = Number(
-            current.target?.querySelector<HTMLElement>('[data-priority]')?.dataset.priority,
-          )
+          const to = current.target ? positionOf(current.target) : 0
           cancel()
           if (!sorted && !disabled && to > 0 && to <= count && to !== position) onMove(to)
         }}

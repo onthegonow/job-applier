@@ -208,16 +208,20 @@ main:has([data-requirements-position]) {
     width: var(--drag-width);
     transform: translate3d(var(--drag-x), var(--drag-y), 0);
   }
-  .requirement-review tr[data-dragging] {
+  .requirement-review tr[data-dragging],
+  [data-slot='item'][data-dragging] {
     @apply opacity-40;
   }
-  .requirement-review tr[data-drop] {
+  .requirement-review tr[data-drop],
+  [data-slot='item'][data-drop] {
     @apply bg-accent;
   }
-  .requirement-review tr[data-drop='before'] {
+  .requirement-review tr[data-drop='before'],
+  [data-slot='item'][data-drop='before'] {
     box-shadow: inset 0 2px var(--primary);
   }
-  .requirement-review tr[data-drop='after'] {
+  .requirement-review tr[data-drop='after'],
+  [data-slot='item'][data-drop='after'] {
     box-shadow: inset 0 -2px var(--primary);
   }
 }
