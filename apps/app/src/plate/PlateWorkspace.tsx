@@ -29,6 +29,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from '@project/blocks/ui/dropdown-menu'
+import { cn } from '@project/blocks/lib/utils'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { HistoryButtons } from '@/components/editor/HistoryButtons'
@@ -48,13 +49,69 @@ import {
   comments,
 } from './Discussion'
 import { decided, type Decided } from './decisions'
-import { fixedFields } from './fields'
+import { fixedFields, templateLines, type Place } from './fields'
 import type { Value } from 'platejs'
 import type { AnnotationInput } from '../../../../packages/functions/src/job-applier/annotations.schemas'
 import type { Suggestion } from './suggestion'
 import { makeDocument, project, resolveSuggestions } from './model'
 
-const Styles = createContext(new Map<string, string>())
+type LineStyle = { className: string; lead?: string; end?: string; joined?: boolean }
+const Styles = createContext(new Map<string, LineStyle>())
+/**
+ * Fields stay separate blocks in the document. Those of one template line are laid out inline, so
+ * they wrap as one text. The page keeps room for bullets beside its text: `-ms-5` leaves it.
+ */
+function lineStyle(el: HTMLElement, { first, last, gap, wide }: Place): LineStyle {
+  const weight = el.closest('strong,b') ? 'font-bold' : ''
+  const bullet = !!el.closest('li')
+  const text = el.closest('h1')
+    ? 'text-3xl font-semibold tracking-tight'
+    : el.closest('.headline')
+      ? 'font-semibold text-primary'
+      : el.closest('header')
+        ? 'text-xs text-muted-foreground'
+        : bullet || el.closest('p')
+          ? ''
+          : el.closest('article')
+            ? el.closest('h2,h3,h4')
+              ? 'font-semibold'
+              : ''
+            : 'text-xs font-semibold uppercase tracking-wide text-primary'
+  const heading = !el.closest('h1,.headline,header,li,p,article')
+  // Drawn as text, because an inline block has no list marker.
+  const dot =
+    'before:-ms-5 before:inline-block before:w-5 before:text-lg before:leading-none before:font-normal'
+  if (first && last)
+    return {
+      lead: bullet ? '•' : undefined,
+      className: cn(
+        text,
+        weight,
+        bullet ? [dot, 'py-0.5'] : '-ms-5',
+        !bullet && el.closest('p') && 'mt-1',
+        !el.closest('header,li,p') && el.closest('article') && 'mt-2.5',
+        heading && 'mt-4',
+      ),
+    }
+  return {
+    className: cn(
+      'inline [&_[data-slate-zero-width]_br]:hidden',
+      text,
+      weight,
+      !bullet && '-start-5',
+      wide && 'before:me-2',
+      first && 'before:inline-block',
+      first && bullet && [dot, 'before:py-1'],
+      first && !bullet && el.closest('p') && 'before:pt-1',
+      first && !el.closest('header,li,p') && el.closest('article') && 'before:pt-2.5',
+      first && heading && 'before:pt-4',
+    ),
+    // A character without width gives the space above a line its height.
+    lead: first ? (bullet ? '•' : '\u200b') : gap,
+    end: last ? '\n' : undefined,
+    joined: true,
+  }
+}
 function layout(html: string) {
   const template = new DOMParser().parseFromString(html, 'text/html')
   const slots = Array.from(template.querySelectorAll<HTMLElement>('[data-field]'))
@@ -65,37 +122,27 @@ function layout(html: string) {
       .filter((el) => el.parentElement?.matches('li') && el.parentElement.childNodes.length === 1)
       .map((el) => el.dataset.field!),
   )
+  const places = templateLines(template)
   const styles = new Map(
-    slots.map((el) => [
-      el.dataset.field!,
-      el.closest('h1')
-        ? 'text-3xl font-semibold tracking-tight'
-        : el.closest('.headline')
-          ? 'font-semibold text-primary'
-          : el.closest('header')
-            ? 'inline-block me-3 text-xs text-muted-foreground'
-            : el.closest('li')
-              ? 'ms-5 list-disc list-item py-0.5'
-              : el.closest('article')
-                ? 'inline-block me-2 mt-2.5 font-semibold'
-                : el.closest('p')
-                  ? 'mt-1'
-                  : 'mt-4 text-xs font-semibold uppercase tracking-wide text-primary',
-    ]),
+    slots.map((el) => [el.dataset.field!, lineStyle(el, places.get(el.dataset.field!)!)]),
   )
-  return { template, order, styles, bullets }
+  return { template, order, styles, bullets, places }
 }
 function Field(props: PlateElementProps) {
   const styles = useContext(Styles)
   const field = String(props.element.field)
+  const line = styles.get(field.split('b')[0])
   return (
     <PlateElement
       {...props}
       attributes={{
         ...props.attributes,
         'data-field': field,
+        'data-lead': line?.lead,
+        'data-end': line?.end,
+        'data-joined': line?.joined,
       }}
-      className={styles.get(field.split('b')[0]) ?? 'mb-4 text-base'}
+      className={line?.className ?? 'mb-4 text-base'}
     />
   )
 }
@@ -197,7 +244,7 @@ export function PlateWorkspace({
   onPrint,
   shaped,
 }: Props) {
-  const { template, order, styles, bullets } = useMemo(() => layout(html ?? ''), [html])
+  const { template, order, styles, bullets, places } = useMemo(() => layout(html ?? ''), [html])
   const [value, setValue] = useState(
     () => initial?.value ?? makeDocument(input, proposals, order.length ? order : undefined),
   )
@@ -225,7 +272,7 @@ export function PlateWorkspace({
       SuggestionPlugin.configure({
         options: { currentUserId: 'local', isSuggesting: mode === 'suggestion' },
       }).withComponent(Edit),
-      fixedFields(bullets),
+      fixedFields(bullets, places),
     ],
     value,
   })
@@ -429,7 +476,11 @@ export function PlateWorkspace({
                   />
                 ) : (
                   <EditorContainer data-plate-scroll="" variant="default" className="h-full">
-                    <Editor variant="document" aria-label={m.lab__editor()} data-mode={mode} />
+                    <Editor
+                      variant={order.length ? 'resume' : 'document'}
+                      aria-label={m.lab__editor()}
+                      data-mode={mode}
+                    />
                   </EditorContainer>
                 )}
               </Card>

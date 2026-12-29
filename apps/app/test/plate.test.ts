@@ -93,3 +93,43 @@ void test('Plate suggestion mode keeps typing separate from reviewer edits on th
   assert.equal(saved().fields.t3, 'Direct Proposed Another bullet')
   assert.equal(saved().pending.size, 0)
 })
+
+void test('the fields of one printed line edit as one text and each keeps its own', () => {
+  const place = { gap: '', wide: false }
+  const places = new Map([
+    ['t1', { ...place, line: 0, first: true, last: false }],
+    ['t2', { ...place, line: 0, first: false, last: true }],
+    ['t3', { ...place, line: 2, first: true, last: true }],
+  ])
+  const line = { t1: 'Example Co', t2: ': did it', t3: 'Next' }
+  const editor = createPlateEditor({
+    plugins: [SuggestionPlugin, fixedFields(new Set(['t3']), places)],
+    value: makeDocument(line, []),
+  })
+  const saved = () => project(editor.children).fields
+  const point = (index: number, offset: number) => ({ path: [index, 0], offset })
+  editor.tf.select(point(1, 0))
+  editor.tf.deleteBackward('character')
+  assert.deepEqual(saved(), { ...line, t1: 'Example C' })
+  editor.tf.deleteForward('character')
+  assert.deepEqual(saved(), { ...line, t1: 'Example C', t2: ' did it' })
+  editor.tf.undo()
+  editor.tf.undo()
+  assert.deepEqual(saved(), line)
+  editor.tf.select(point(2, 0))
+  editor.tf.deleteBackward('character')
+  editor.tf.select({ anchor: point(1, 2), focus: point(2, 2) })
+  editor.tf.insertText('X')
+  assert.deepEqual(saved(), line)
+  editor.tf.select({ anchor: point(1, 2), focus: point(0, 7) })
+  editor.tf.insertText('X')
+  assert.deepEqual(saved(), { ...line, t1: 'ExampleX', t2: 'did it' })
+  editor.tf.undo()
+  editor.setOption(SuggestionPlugin, 'currentUserId', 'local')
+  editor.setOption(SuggestionPlugin, 'isSuggesting', true)
+  const before = saved()
+  editor.tf.select({ anchor: point(0, 2), focus: point(1, 1) })
+  editor.tf.deleteFragment()
+  assert.deepEqual(saved(), before)
+  assert.ok(project(editor.children).pending.size)
+})
