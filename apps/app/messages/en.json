@@ -1370,6 +1370,7 @@
   "search__signIn": "The search stopped: Job Applier’s browser is signed out of LinkedIn.",
   "search__limit": "The search stopped: LinkedIn asked for a pause or a check. Wait some hours, then search again.",
   "search__browser": "The search stopped: Job Applier’s browser could not be used. Close its window if it is open.",
+  "search__problem": "{place}: {problem}",
   "search__failed": "The search did not finish. Search again.",
   "search__notStarted": "The search did not start. Try again.",
   "search__openBrowser": "Open browser settings",

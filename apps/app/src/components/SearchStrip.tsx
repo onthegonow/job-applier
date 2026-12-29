@@ -28,7 +28,11 @@ function SearchNow() {
   const unclear = run?.places.some(({ state }) => state === 'needs_person')
   // A refusal to start is newer than the last run, until the next one runs.
   const refused = start.isError && !searching
-  const line = refused ? whatFailed(start.error, m.search__notStarted()) : run && searchLine(run)
+  const sentences = refused
+    ? [whatFailed(start.error, m.search__notStarted())]
+    : run
+      ? searchLine(run)
+      : []
   const browser = refused || run?.stop === 'sign_in' || run?.stop === 'browser'
   return (
     <>
@@ -44,7 +48,9 @@ function SearchNow() {
       </Button>
       <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 has-[>p:empty]:absolute">
         <p role="status" className="min-w-0 wrap-anywhere text-muted-foreground">
-          {line}
+          {sentences.map((sentence) => (
+            <span key={sentence}>{sentence} </span>
+          ))}
         </p>
         {!searching && (browser || (unclear && !run?.stop)) && (
           <Button asChild size="inline" variant="link">

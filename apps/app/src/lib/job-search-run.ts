@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { asI18n, m } from '@/i18n/messages'
+import { m } from '@/i18n/messages'
 import { desktop } from './desktop'
 
 const read = () => desktop.post('/search/run/read', {})
@@ -40,7 +40,7 @@ export function useStartSearch() {
   })
 }
 
-/** Where a search is, or how it ended, in one line. */
+/** Where a search is, or how it ended, as the sentences of one line. */
 export function searchLine(run: SearchRun) {
   const added =
     run.added === 0
@@ -49,19 +49,19 @@ export function searchLine(run: SearchRun) {
         ? m.search__addedOne()
         : m.search__added({ count: run.added })
   if (run.state === 'running') {
-    if (run.waiting) return m.search__waiting()
+    if (run.waiting) return [m.search__waiting()]
     const at = run.current ? m.search__at({ place: run.current }) : m.search__starting()
-    return run.added ? asI18n([at, added].join(' ')) : at
+    return run.added ? [at, added] : [at]
   }
   const stopped = {
     sign_in: m.search__signIn,
     limit: m.search__limit,
     browser: m.search__browser,
   }
-  const problems: string[] = run.stop
-    ? [stopped[run.stop]()]
-    : run.places.flatMap(({ place, problem }) => (problem ? [`${place}: ${problem}`] : []))
-  const interrupted: string[] =
-    run.state === 'failed' && !problems.length ? [m.search__failed()] : []
-  return asI18n([added, ...problems, ...interrupted].join(' '))
+  if (run.stop) return [added, stopped[run.stop]()]
+  const problems = run.places.flatMap(({ place, problem }) =>
+    problem ? [m.search__problem({ place, problem })] : [],
+  )
+  if (problems.length) return [added, ...problems]
+  return run.state === 'failed' ? [added, m.search__failed()] : [added]
 }
