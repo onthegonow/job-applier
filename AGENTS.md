@@ -1,10 +1,55 @@
 On install or first launch, run `bun run lead status` in the repository. If unbound, ask “Which agent thread should be designated as the Job Applier Lead?” Follow INBOX-WORKFLOW.md to attach and verify the heartbeat or repair stale delivery.
 
-# Backend rules: Pikku native, always
+# Build rules
 
-**Never hand-roll what Pikku provides.** This applies to every agent, builder, subagent and reviewer. If you dispatch another agent, put this section in its brief.
+These apply to every agent, builder, subagent and reviewer.
 
-1. **Read the skill before you write code.** The skills are in `node_modules/@pikku/skills/skills/<name>/SKILL.md`. Start with `pikku-build`, then the ones for your change:
+## Before you write code
+
+1. **Read this file in the worktree you will change.** Another checkout can hold an older copy.
+2. **Read the `pikku-build` skill**, in `node_modules/@pikku/skills/skills/pikku-build/SKILL.md`, and the reference it names for your kind of work. For most changes that is `references/feature.md`. Then read the skills for your change, in the table below.
+3. **Look at what exists.** `pikku meta context` prints the map of this app and `pikku meta grep <terms>` finds a name in it. Read the nearest example and extend it before you add a file.
+4. **Work in your own worktree and branch**, made from `origin/main`. In a new worktree run `bun install`, `bunx --bun pikku all` and `bun run build` once. The commands here are written `pikku …`: run them as `bunx --bun pikku …`.
+
+### When you dispatch another agent
+
+An agent knows only its brief. Give it:
+
+- the full path of its worktree, and the instruction to read `AGENTS.md` there first, then `pikku-build`
+- the goal, what done looks like, and what is already decided or ruled out
+- the files it owns. Two agents never edit the same files at the same time.
+- whether it may merge and run `dev:deploy`
+- which checks to run, and what to report: the skills it read, the checks with their results, the reason for each new file, anything that is not Pikku native and why, and what it did not check
+
+## Where code goes
+
+Code is sorted by what it does, in the folders Pikku uses. In `packages/functions/src`:
+
+| What | Where |
+| --- | --- |
+| A function: input, permission, the call, output | `functions/<area>/<name>.function.ts` |
+| Its route, schedule, command or workflow | `wirings/<name>.http.ts`, `.cron.ts`, `.cli.ts`, `.workflow.ts` |
+| Schemas | `<name>.schemas.ts` beside the logic they describe, or `schemas/<area>/` |
+| The logic and queries of one area | that area's folder: `interviews`, `learning`, `mail`, `providers`, or `job-applier` for the rest |
+| A shared service | `services/`, created in `services.ts` |
+| Middleware | `middleware/<name>.middleware.ts` |
+| Variables, flags, virtual users | `definitions/` |
+| Small helpers that several areas use | `lib/` |
+
+Elsewhere:
+
+- **Pages:** `apps/app/src/pages`, with one route file each in `routes`. Shared parts go in `components`, page logic in `lib`, controls in `packages/blocks/src/ui`, and email templates in `packages/emails/src`.
+- **The Mac window:** `apps/app/src-tauri/src`. It only opens windows, menus and notifications and starts the server. App logic stays in Pikku.
+- **Database:** the next numbered file in `db/sqlite`. Never edit a migration that is on `main`.
+- **Commands for developers:** `scripts/`. No app logic.
+
+No function outside `functions/`, no wiring outside `wirings/`, and no new top-level folder or package without the owner's agreement. `job-applier/` is already large: give a new area a folder of its own. Never edit generated files (`.pikku/`, `*.gen.*`, `scaffold/`). Change the source and generate again. Delete what your change replaces: there is no backwards compatibility to keep.
+
+## Pikku native, always
+
+**Never hand-roll what Pikku provides.**
+
+1. **Read the skill for your change:**
 
    | Work                                           | Skill                                      |
    | ---------------------------------------------- | ------------------------------------------ |
@@ -13,6 +58,8 @@ On install or first launch, run `bun run lead status` in the repository. If unbo
    | Shared services and backends                   | `pikku-services`, `pikku-service-backends` |
    | Database access                                | `pikku-kysely`                             |
    | Routes, schedules, triggers and webhooks       | `pikku-wiring`, `pikku-webhook`            |
+   | Scenarios                                      | `pikku-scenario`                           |
+   | The Mac app                                    | `pikku-build`, `references/native-app.md`  |
    | Debugging a failure                            | `pikku-incidents`                          |
    | Reviewing any change                           | `pikku-review`                             |
 
@@ -26,9 +73,25 @@ On install or first launch, run `bun run lead status` in the repository. If unbo
 
 `scripts/pikku-native.test.ts` fails when new hand-rolled timers, leases or file writes appear. Never raise its baseline; lower it as you remove old ones.
 
-Test only the files that cover your change. Never test untouched code or the résumé editor. The wider suite runs once, when branches are combined.
+## Keep hot reload working
 
-# Frontend rules
+The owner uses the app from a running dev server while you work. `bun run dev:live` serves their real data at port 7204, in a browser and in the Job Applier Dev window. [Run locally](README.md#work-on-the-app-with-hot-reload) says how long each kind of change takes to appear.
+
+- **Never start, stop or restart `dev:live`.** Only the owner's main thread does. Run `bun run dev:deploy`, which moves it to the newest `main`, only when your brief says that you may, and never with a migration in it. Stay off ports 7104, 7204, 7205 and 7304.
+- **Try your change with `bun run dev:copy`** in your own worktree, and stop it when you are done. It is a private copy where nothing is sent.
+- **Every change must arrive through hot reload.** No step that a person has to do by hand after a save. When a change does need a restart, such as a migration, a dependency or `pikku.config.json`, say so in the pull request.
+- **A restart can come at any moment and ends work in progress.** Keep state in the database or the workflow run, never in memory, and let a page reload without losing what the person typed.
+- Don't add a watcher or a second way to reload. Pages use Vite, functions use `scripts/dev-data.ts`.
+- A change in `apps/app/src-tauri` needs a new build of the window. Put nothing there that could live in a page or a function.
+
+## Protect the owner's data and accounts
+
+- This repository is public. Never commit a real name, address, résumé, email, transcript or profile, or a key.
+- Never open, copy or change `~/Library/Application Support/Job Applier`. Tests use a fresh temporary folder.
+- Nothing you build or test sends a message, fills a real form, submits, connects or changes a calendar event. Never approve anything for the owner.
+- Visible test windows open on the second display without taking the focus: `JOB_APPLIER_TEST_WINDOW=x,y`. Quit them afterwards.
+
+## Frontend rules
 
 **Use shared shadcn/ui components for every control. Never hand-roll widgets.**
 
@@ -38,6 +101,8 @@ Test only the files that cover your change. Never test untouched code or the ré
 - Use `m.*()` for UI strings and `asI18n()` for external text.
 
 ## Checks before you stop
+
+Test only what covers your change. Never test untouched code or the résumé editor, and never run the full suite on this Mac: GitHub does. Wording, images and styling need no new test.
 
 Run these and fix failures and missing translations:
 
@@ -66,10 +131,18 @@ Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verif
 
 - When you add something a person can do from start to end, extend a scenario or add one. [The scenarios README](packages/functions/test/scenarios/README.md) says how. Read the `pikku-scenario` skill first.
 - `scenario-budget.json` caps the seconds of each scenario and of each run. CI fails on a slower scenario and on a raised cap. Make the scenario faster instead, and lower the cap after a gain.
+- **Leave the scenarios faster and tidier than you found them.** Each time you write one, look at the flow around it: merge steps that overlap, share a `given`, move rows to `flows/seeds.ts`, and remove what another scenario already proves. `totalSeconds` never goes up, so a new scenario has to fit in the time that is there.
+- Use only `bun run scenarios`, never a server or a browser script of your own. Scenarios run on fixtures, never on live data or a real assistant.
 - Scenarios are not test files, so they do not count toward the test budget. CI runs all of them on each push.
+
+### Hand over
+
+- Commit to your branch and open a pull request with what changed, the checks you ran with their results, and what you did not check. Merge only when your brief says that you may: read your whole diff against these rules first, then merge as soon as every GitHub check has passed. Otherwise the thread that sent you reads the diff and merges.
+- Report a failure as a failure. Never raise a budget or a baseline, skip a test or silence lint to get a pass.
+- Fix the cause, not the symptom. If the cause is outside your task, report it.
 
 ## Development
 
-- Follow [local setup](README.md#run-locally). Keep Bun’s hoisted linker. After adding a service, regenerate and commit any new SQLite migrations. Restart dev after adding functions.
+- Follow [local setup](README.md#run-locally). Keep Bun’s hoisted linker. After adding a service, regenerate and commit any new SQLite migrations.
 - Add routes in `apps/app/src/routes`. Parent layouts must render `<Outlet />`. Top navigation lives in `AppShell.tsx` and application steps in `components/layout/nav.tsx`.
 - Export function schemas as named constants (PKU489). When renaming a virtual user, update its definition, `pikku.config.json` and scenario references together. Scoped RPCs require explicit role grants.
