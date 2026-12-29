@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import type { I18nString } from '@pikku/react'
 import { Minus, Plus } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -9,7 +9,15 @@ import { asI18n, m } from '@/i18n/messages'
 import { byField, useAutosave } from '@/lib/autosave'
 import { desktop } from '@/lib/desktop'
 import { readDraft, writeDraft } from '@/lib/draft'
-import { onboardingKey, targetsKey, useSearchTargets } from '@/lib/onboarding'
+import {
+  factorNames,
+  onboardingKey,
+  rankingKey,
+  readRanking,
+  targetsKey,
+  useRanking,
+  useSearchTargets,
+} from '@/lib/onboarding'
 import { byWeight, moveWeight, rankOf } from '@/lib/priorities'
 import {
   factors,
@@ -20,9 +28,7 @@ import {
 import { RankRow } from './RankRow'
 import { SaveState } from './SaveState'
 
-const read = () => desktop.post('/search/priorities/read', {})
-type View = Awaited<ReturnType<typeof read>>
-const queryKey = ['search-priorities']
+type View = Awaited<ReturnType<typeof readRanking>>
 
 /** What one press adds or takes. */
 const press = 5
@@ -42,30 +48,17 @@ const merge = (base: Weights, mine: Weights, theirs: Weights) => {
 const before = 'ranking-before'
 const lastWeights = () => (readDraft(before) ?? {}) as Partial<Weights>
 
-const names: Record<Factor, () => I18nString> = {
-  location: () => m.targets__factorLocation(),
-  role: () => m.targets__factorRole(),
-  experienceFit: () => m.targets__factorExperience(),
-  salary: () => m.targets__factorSalary(),
-  industry: () => m.targets__factorIndustry(),
-}
-
 /** What matters most in a job: how much each of the five factors counts. */
 export function Ranking() {
   const id = useId()
   const client = useQueryClient()
-  const { data, isError, refetch } = useQuery({
-    queryKey,
-    queryFn: read,
-    // The person can rank them in the main chat, too.
-    refetchInterval: 5000,
-  })
+  const { data, isError, refetch } = useRanking()
   const targets = useSearchTargets().data
   const { now, change, confirm, ...state } = useAutosave<Weights, View>({
     name: 'ranking-weights',
-    queryKey,
+    queryKey: rankingKey,
     view: data,
-    read,
+    read: readRanking,
     saved: savedWeights,
     merge,
     send: (weights, { updatedAt }) =>
@@ -114,15 +107,15 @@ export function Ranking() {
   }
   const counts = counting(now)
   const set = (factor: Factor, weight: number, quick: boolean) => {
-    const name = names[factor]()
+    const name = factorNames[factor]()
     // Presses down to 0 end at a few percent, so the saved number is the one to keep.
     if (!weight)
       writeDraft(before, { ...lastWeights(), [factor]: data.weights?.[factor] || now[factor] })
     say(weight ? m.targets__ranked({ name, percent: weight }) : m.targets__ignored({ name }))
-    change({ ...now, [factor]: weight }, { quick })
+    change((all) => ({ ...all, [factor]: weight }), { quick })
   }
   const row = (factor: Factor, i: number) => {
-    const name = names[factor]()
+    const name = factorNames[factor]()
     const weight = now[factor]
     // One has to count, or no job could be ranked.
     const only = counts.length === 1 && weight > 0
@@ -135,7 +128,7 @@ export function Ranking() {
       hold(moved.order)
       const percent = moved.weights[factor]
       say(percent ? m.targets__ranked({ name, percent }) : m.targets__ignored({ name }))
-      change(moved.weights, { quick: true })
+      change(() => moved.weights, { quick: true })
     }
     // Never disabled, only marked so: a disabled button would lose the focus at 0.
     const button = (by: -1 | 1) => {

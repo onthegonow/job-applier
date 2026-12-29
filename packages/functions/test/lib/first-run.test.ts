@@ -841,6 +841,9 @@ void test('the first résumé suggests a job search, and only the person’s yes
   // One search for each kind of role, and none for a title that another one already finds.
   const search = (await run('saveJobSearch', { exclude: ['Intern'] })) as State
   assert.deepEqual(search.search?.roles, ['Nurse Educator', ...nursing])
+  // The page saves on top of the search it read. When the chat changed that, it reads again.
+  await assert.rejects(run('saveJobSearch', { savedAt: 1 }), /changed meanwhile/)
+  await run('saveJobSearch', { exclude: ['Intern'], savedAt: search.search?.savedAt })
   // Without roles, saving the search leaves the saved choice exactly as it was.
   assert.deepEqual(await targets('readSearchTargets'), {
     ...mine,

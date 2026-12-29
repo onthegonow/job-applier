@@ -19,7 +19,7 @@ export function SaveState({
   /** Whether job scores still follow from what was saved. */
   scoring?: boolean
   /** The first time, nothing is saved before the person says so. */
-  first?: { note: I18nString; label: I18nString; run: () => void }
+  first?: { note: I18nString; label: I18nString; run: () => void; able?: boolean }
 }) {
   const failed = !!error && !pending
   return (
@@ -49,8 +49,8 @@ export function SaveState({
         <Button
           type="button"
           size="sm"
-          aria-disabled={pending}
-          onClick={() => !pending && first.run()}
+          aria-disabled={pending || first.able === false}
+          onClick={() => !pending && first.able !== false && first.run()}
         >
           {first.label}
         </Button>

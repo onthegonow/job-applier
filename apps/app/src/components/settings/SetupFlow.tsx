@@ -5,8 +5,10 @@ import { Button } from '@project/blocks/ui/button'
 import { asI18n, m } from '@/i18n/messages'
 import { useLanding } from '@/lib/landing'
 import {
+  rankedFactors,
   useFinish,
   useOnboarding,
+  useRanking,
   useResumeBranches,
   useSearchTargets,
   workplaces,
@@ -114,6 +116,7 @@ function searchResult({ search, browser }: Onboarding) {
 /** Every step with what was chosen in it, in the order in which each one feeds the next. */
 function useSteps(data: Onboarding | undefined, browserFirst: boolean): Step[] {
   const targets = useSearchTargets().data
+  const weights = useRanking().data?.weights
   const branches = useResumeBranches().data?.branches
   if (!data) return []
   const { resume, search, browser, priorities, complete } = data
@@ -155,7 +158,9 @@ function useSteps(data: Onboarding | undefined, browserFirst: boolean): Step[] {
       id: 'ranking',
       title: m.settings__ranking(),
       result: priorities?.saved
-        ? m.settings__rankingSaved()
+        ? weights
+          ? some(rankedFactors(weights))
+          : m.settings__rankingSaved()
         : priorities?.skipped
           ? m.settings__rankingSkipped()
           : m.settings__rankingNone(),

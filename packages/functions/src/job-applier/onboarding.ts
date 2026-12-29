@@ -375,10 +375,12 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
     savedMs: Date.now(),
   }
   await db.transaction().execute(async (tx) => {
+    const before = await tx.selectFrom('jobApplierJobSearch').select('savedMs').executeTakeFirst()
+    if (input.savedAt !== undefined && input.savedAt !== before?.savedMs)
+      throw new ConflictError('The job search was changed meanwhile. Read it again, then save.')
     if (roles) await setTitles(tx, roles)
     // Later the person can take their last role off the list, and still change the rest.
-    const first = !(await tx.selectFrom('jobApplierJobSearch').select('id').executeTakeFirst())
-    if (roles ? !roles.length : first && !(await readTargets(tx)).roles.length)
+    if (roles ? !roles.length : !before && !(await readTargets(tx)).roles.length)
       throw new BadRequestError('Name at least one role type.')
     await tx
       .insertInto('jobApplierJobSearch')
