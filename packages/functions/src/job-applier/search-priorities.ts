@@ -2,6 +2,7 @@ import type { Kysely } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError } from '#pikku/error'
+import { normalized, orderWeights } from './ranking-weights.js'
 import {
   factors,
   JudgedScores,
@@ -17,44 +18,19 @@ import { inOrder, readTargets } from './search-targets.js'
 
 type Db = Kysely<DB>
 
-/**
- * Brings points to whole numbers that add up to 100. Each is rounded down, and the points left go
- * to the largest remainders. Of equal ones, the heavier factor comes first, then `factors` decides.
- */
-function normalized(points: Weights): Weights {
-  const sum = factors.reduce((all, factor) => all + points[factor], 0)
-  if (!sum) throw new BadRequestError('At least one factor must count.')
-  const exact = factors.map((factor) => {
-    const value = (points[factor] * 100) / sum
-    // Equal shares can differ in their last digits, which must not decide anything.
-    const whole = Math.floor(value + 1e-6)
-    return { factor, value, whole, remainder: Math.round((value - whole) * 1e6) }
-  })
-  const weights = Object.fromEntries(exact.map(({ factor, whole }) => [factor, whole])) as Weights
-  const rest = 100 - factors.reduce((all, factor) => all + weights[factor], 0)
-  const byRemainder = [...exact].sort((a, b) => b.remainder - a.remainder || b.value - a.value)
-  for (const { factor } of byRemainder.slice(0, rest)) weights[factor]++
+const counting = (weights: Weights | null) => {
+  if (!weights) throw new BadRequestError('At least one factor must count.')
   return weights
 }
 
-/**
- * The weights of a ranking. Of n factors that count, the first gets n points, the next n - 1, and
- * the last 1. Tied factors share the average of their places. A factor that does not matter gets 0.
- * So five factors without a tie weigh 33, 27, 20, 13 and 7.
- */
+/** The weights of a ranking that names each factor once. */
 export function rankingWeights({ order, doesNotMatter }: Ranking): Weights {
   const named = [...order.flat(), ...doesNotMatter]
   if (named.length !== factors.length || new Set(named).size !== factors.length)
     throw new BadRequestError(
       `Name each factor once, in the ranking or as one that does not matter: ${factors.join(', ')}.`,
     )
-  const points = Object.fromEntries(factors.map((factor) => [factor, 0])) as Weights
-  let left = order.flat().length
-  for (const tied of order) {
-    for (const factor of tied) points[factor] = left - (tied.length - 1) / 2
-    left -= tied.length
-  }
-  return normalized(points)
+  return counting(orderWeights(order))
 }
 
 /** The weighted average of the known factors. Without a score, a factor’s weight goes to the rest. */
@@ -156,7 +132,7 @@ export async function saveSearchPriorities(
   if (given && doesNotMatter.length)
     throw new BadRequestError('With weights, give a factor that does not matter a weight of 0.')
   const ranking = order ? { order, doesNotMatter } : null
-  const weights = ranking ? rankingWeights(ranking) : normalized(given!)
+  const weights = ranking ? rankingWeights(ranking) : counting(normalized(given!))
   const now = Date.now()
   const row = {
     rankingJson: ranking && JSON.stringify(ranking),

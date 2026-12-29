@@ -33,6 +33,7 @@ const buttonVariants = cva(
         lg: 'h-10 px-6 has-[>svg]:px-4',
         icon: 'size-9',
         'icon-sm': 'size-8',
+        'icon-xs': 'size-7',
         step: 'h-auto justify-start py-2.5 px-0 text-start whitespace-normal',
         column:
           'h-8 max-w-full touch-pan-y cursor-grab gap-1 px-0 select-none active:cursor-grabbing',

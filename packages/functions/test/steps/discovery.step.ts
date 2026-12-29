@@ -36,6 +36,11 @@ export const ranksWhatMatters = pikkuScenarioStep<void, JobsBefore>({
   default: async (_services, _data, { scenarioStep }) => {
     const app = page(scenarioStep)
     await plugin().tool('saveSearchPriorities', { ranking: order, preferences })
+    // The settings page shows that order. Saving it there keeps what they said in the chat.
+    const { ranking } = await app.post('/search/priorities/read', {})
+    assert.deepEqual(ranking?.order, order)
+    const saved = await app.post('/search/priorities/save', { ranking: order, doesNotMatter: [] })
+    assert.deepEqual(saved.preferences, preferences)
     const jobs = await eventually('the posting of the data folder', async () => {
       const jobs = await tracked(app)
       return jobs.some(({ id }) => id === '42') && jobs

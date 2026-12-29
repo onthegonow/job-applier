@@ -3,7 +3,7 @@ import { Slot } from '@radix-ui/react-slot'
 import { cn } from '../lib/utils'
 
 type TextareaProps =
-  | ({ asChild?: false; variant?: 'default' | 'cell' } & React.ComponentProps<'textarea'>)
+  | ({ asChild?: false; variant?: 'default' | 'cell' | 'line' } & React.ComponentProps<'textarea'>)
   | ({ asChild: true; children: React.ReactElement } & React.ComponentProps<'span'>)
 function Textarea({ className, ...props }: TextareaProps) {
   // The printable editor needs continuous, selectable text across multiple fields.
@@ -30,6 +30,7 @@ function Textarea({ className, ...props }: TextareaProps) {
         'flex field-sizing-content min-h-16 w-full rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-xs transition-colors outline-none placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 md:text-sm dark:bg-input/30 dark:aria-invalid:ring-destructive/40',
         variant === 'cell' &&
           'min-h-8 max-h-32 resize-none border-transparent px-2 py-1 shadow-none hover:border-input focus-visible:bg-background',
+        variant === 'line' && 'min-h-9 resize-none py-1.5',
         className,
       )}
       {...nativeProps}
