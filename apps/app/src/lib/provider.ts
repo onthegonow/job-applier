@@ -28,7 +28,8 @@ export function useAutomationRefusal() {
   return !!data && !data.active
 }
 
-export const localTime = (time: number) => new Date(time).toLocaleString()
+export const localTime = (time: number) =>
+  new Date(time).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
 
 /** What stands in the way of an assistant, and what to do about it. */
 export const assistantProblem = ({ name, fix, resumeAt }: Assistant) =>

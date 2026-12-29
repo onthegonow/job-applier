@@ -42,14 +42,14 @@ function useMailboxes({ assistants, active }: Setup) {
   return { list, look, ready, name: assistant?.name ?? m.provider__theAssistant() }
 }
 
+export const useMailSettings = () =>
+  useQuery({ queryKey: mailKey, queryFn: () => desktop.post('/editor/mail/settings', {}) })
+
 /** Which mailbox email checks read. Until the person chose one, no email is checked. */
 export function MailSetting({ setup }: { setup: Setup }) {
   const client = useQueryClient()
   const id = useId()
-  const saved = useQuery({
-    queryKey: mailKey,
-    queryFn: () => desktop.post('/editor/mail/settings', {}),
-  })
+  const saved = useMailSettings()
   const { list, look, ready, name } = useMailboxes(setup)
   const [draft, edit] = useState<string>()
   const save = useMutation({
@@ -92,10 +92,7 @@ export function MailSetting({ setup }: { setup: Setup }) {
               : null
   return (
     <section className="space-y-3">
-      <h3 id={id} className="font-semibold">
-        {m.provider__mailTitle()}
-      </h3>
-      <p>{m.provider__mailHelp()}</p>
+      <p id={id}>{m.provider__mailHelp()}</p>
       <p role="status" className="flex items-start gap-2 empty:hidden">
         {looking && (
           <LoaderCircle aria-hidden className="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />

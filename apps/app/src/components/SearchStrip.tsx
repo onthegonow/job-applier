@@ -4,9 +4,8 @@ import type { I18nString } from '@pikku/react'
 import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { asI18n, m } from '@/i18n/messages'
-import { useOnboarding } from '@/lib/onboarding'
+import { useOnboarding, workplaces } from '@/lib/onboarding'
 import { studyLabel, studyOf, usePeerStudies } from '@/lib/peers'
-import { workplaces } from './Onboarding'
 
 function Group({ label, children }: { label: I18nString; children: ReactNode }) {
   return (
@@ -45,7 +44,7 @@ export function SearchStrip() {
           {m.peers__stripEmpty()}
           {data.complete ? (
             <Button asChild size="sm" variant="outline">
-              <Link to="/app" search={{ focus: 'assistant' }}>
+              <Link to="/app/settings" search={{ focus: 'roles' }}>
                 {m.peers__stripSetup()}
               </Link>
             </Button>
@@ -56,7 +55,7 @@ export function SearchStrip() {
       ) : (
         <>
           <Group label={m.peers__stripRoles()}>
-            {search.roles.map((role) => {
+            {search.targets.map(({ name: role }) => {
               const study = studyOf(studies, role)
               const state = study && studyLabel(study)
               return (

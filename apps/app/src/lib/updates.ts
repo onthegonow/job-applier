@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { desktop } from './desktop'
 
 // The Mac app finds, downloads and installs updates itself (`src-tauri/src/update.rs`), so the
 // same calls work on the app's own pages and on the page shown without a server.
@@ -61,4 +63,65 @@ export function useAppUpdate() {
     onSuccess: (state) => (state ? client.setQueryData(key, state) : undefined),
   })
   return { update: data, ask }
+}
+
+const day = 86_400_000
+const deferred = 'job-applier:defer-update'
+const deferralKey = ['defer-update']
+
+function readDeferral() {
+  try {
+    return localStorage.getItem(deferred) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** The version in use, the newest one, and whether to say so. The header and Settings share it. */
+export function useUpdates() {
+  const client = useQueryClient()
+  // A browser tab cannot ask the Mac app, so it shows what the app told the server.
+  const heard = useQuery({
+    queryKey: ['app-updates'],
+    queryFn: () => desktop.post('/editor/updates', {}),
+    networkMode: 'always',
+    refetchInterval: 60_000,
+    retry: false,
+  }).data
+  const { update, ask } = useAppUpdate()
+  const later = useQuery({
+    queryKey: deferralKey,
+    queryFn: readDeferral,
+    networkMode: 'always',
+    initialData: readDeferral,
+    staleTime: Infinity,
+  }).data
+  const [hidden, until] = later.split(':')
+  useEffect(() => {
+    if (!until) return
+    const delay = Math.min(day, Math.max(0, Number(until) - Date.now()))
+    const timer = setTimeout(() => client.setQueryData(deferralKey, ''), delay)
+    return () => clearTimeout(timer)
+  }, [until, client])
+  const installed = update?.installed ?? heard?.installed
+  const latest = update ? update.latest : heard?.latest
+  // In the app the notice waits until the download is ready to install.
+  const available = update ? update.ready : heard?.available
+  return {
+    update,
+    ask,
+    installed,
+    latest,
+    available,
+    show: available && latest !== hidden,
+    defer() {
+      const value = `${latest}:${Date.now() + day}`
+      client.setQueryData(deferralKey, value)
+      try {
+        localStorage.setItem(deferred, value)
+      } catch {
+        // The choice still applies to this page if local storage is disabled.
+      }
+    },
+  }
 }

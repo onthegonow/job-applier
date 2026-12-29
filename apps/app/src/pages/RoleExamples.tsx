@@ -346,7 +346,7 @@ function StudyHeader({
             {state === 'needs_person' && (
               <p className="text-muted-foreground">{m.peers__needsNote()}</p>
             )}
-            {study.problem === 'assistant' && <SettingsLink studyId={id} />}
+            {study.problem === 'assistant' && <SettingsLink />}
           </Card>
         )}
       </div>
@@ -354,10 +354,10 @@ function StudyHeader({
   )
 }
 
-function SettingsLink({ studyId }: { studyId: string }) {
+function SettingsLink() {
   return (
     <Button asChild size="sm" variant="outline" className="self-start">
-      <Link to="/app/peers" search={{ study: studyId, focus: 'assistant' }}>
+      <Link to="/app/settings" search={{ focus: 'assistant' }}>
         {m.peers__settings()}
       </Link>
     </Button>

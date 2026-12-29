@@ -12,6 +12,7 @@ const cardVariants = cva(
         drag: 'flex-row items-start gap-2 rounded-lg border-primary/40 p-2 text-sm font-medium shadow-lg motion-safe:animate-in motion-safe:fade-in motion-safe:duration-100',
         panel: 'gap-2 rounded-lg p-4 shadow-none',
         flush: 'pt-0',
+        plain: 'gap-3 rounded-sm border-0 bg-transparent py-0 shadow-none',
         highlight: 'border-primary',
         notice:
           'flex-row items-center gap-2 rounded-none border-0 border-b bg-primary px-3 py-1 text-xs text-primary-foreground',

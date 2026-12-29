@@ -3,13 +3,13 @@ import { PendingEdits } from './PendingEdits'
 import { PreviewBanner } from './PreviewBanner'
 import { useState } from 'react'
 import { ActivityTray } from './ActivityTray'
-import { AppUpdates } from './AppUpdates'
+import { UpdateLink } from './AppUpdates'
 import { BugReport } from './BugReport'
 import { AssistantBanner } from './AssistantNotice'
 import { Logo } from './Logo'
 import { useArchive } from './editor/Requirements'
 import { postingMissing } from '@/lib/preview'
-import { ProviderSetup } from './ProviderSetup'
+import { SettingsLink } from './settings/SettingsLink'
 import { CompanyProvider, CompanyLink } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { ChartPie, MessagesSquare, Table2, Users, Workflow } from 'lucide-react'
@@ -30,7 +30,10 @@ export function AppShell() {
   const interviews = path === '/app/interviews'
   const peers = path === '/app/peers'
   const workflow =
-    !home && !interviews && !peers && path !== '/app/workflows' && path !== '/app/rules'
+    !home &&
+    !interviews &&
+    !peers &&
+    !['/app/workflows', '/app/rules', '/app/settings'].includes(path)
   const current = job?.downloaded ? job : undefined
   // These pages are all about the posting, so without it none of them can show anything.
   // One that was read stays open, with any edits in it.
@@ -125,8 +128,8 @@ export function AppShell() {
                   </span>
                 )}
                 <BugReport />
-                <AppUpdates />
-                <ProviderSetup />
+                <UpdateLink />
+                <SettingsLink />
                 {path === '/app/workflows' ? (
                   <Button asChild variant="link" size="sm">
                     <Link to="/app/resume" search={{ jobId: id || 'main' }}>

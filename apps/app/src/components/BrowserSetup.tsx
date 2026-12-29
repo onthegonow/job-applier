@@ -4,7 +4,7 @@ import { Button } from '@project/blocks/ui/button'
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { onboardingKey } from '@/lib/onboarding'
-import { problem } from '@/lib/preview'
+import { whatFailed } from '@/lib/preview'
 
 const key = ['browser-setup']
 type Change = {
@@ -55,7 +55,7 @@ export function BrowserSetup() {
         ? m.browser__signedOut()
         : m.browser__unknown()
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <p>{m.browser__help({ name: browser })}</p>
       {use && <p role="status">{own ? status : m.browser__person()}</p>}
       {!own && <p className="text-xs text-muted-foreground">{m.browser__rules()}</p>}
@@ -69,7 +69,11 @@ export function BrowserSetup() {
       </div>
       {own && <p className="text-xs text-muted-foreground">{m.browser__forms()}</p>}
       {change.isPending && <p role="status">{m.browser__working()}</p>}
-      {change.isError && <p role="alert">{problem(change.error, m.setup__failed())}</p>}
+      {change.isError && (
+        <p role="alert" className="text-destructive">
+          {whatFailed(change.error, m.setup__failed())}
+        </p>
+      )}
     </div>
   )
 }
