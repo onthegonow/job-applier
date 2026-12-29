@@ -9,7 +9,10 @@ import {
 import type { z } from 'zod'
 import { parseAnswer } from '../../src/providers/parse-answer.js'
 
-export type FakeReply = { answer: string } | { error: TaskError } | { hang: true }
+export type FakeReply = ({ answer: string } | { error: TaskError } | { hang: true }) & {
+  /** Only for a question like this. Runs that ask at the same moment come in no fixed order. */
+  when?: RegExp
+}
 
 /** Waits out a turn that never answers, until the caller cancels or the deadline passes. */
 function hang({ signal, deadlineMs }: TaskRequest<unknown>): Promise<TaskError> {
@@ -26,11 +29,12 @@ function hang({ signal, deadlineMs }: TaskRequest<unknown>): Promise<TaskError> 
   })
 }
 
-/** Answers each task it starts with the next scripted reply. */
+/** Answers each task it starts with the next scripted reply that is for its question. */
 export function fakeProvider(
   script: readonly FakeReply[],
 ): Provider & { calls: TaskRequest<unknown>[] } {
   const calls: TaskRequest<unknown>[] = []
+  const used = new Set<number>()
   const tasks = new Map<string, { answer: string } | { error: TaskError }>()
   const gone: TaskError = { code: 'cancelled', message: 'The task was cancelled.', effects: 'none' }
   const answer = async (request: TaskRequest<unknown>, reply?: FakeReply) => {
@@ -62,7 +66,11 @@ export function fakeProvider(
       const task = tasks.get(taskId)
       if (task && 'answer' in task) return
       calls.push(request)
-      tasks.set(taskId, await answer(request, script[calls.length - 1]))
+      const next = script.findIndex(
+        ({ when }, at) => !used.has(at) && (when?.test(request.prompt) ?? true),
+      )
+      used.add(next)
+      tasks.set(taskId, await answer(request, script[next]))
     },
     async check(taskId): Promise<TaskState> {
       const task = tasks.get(taskId) ?? { error: gone }

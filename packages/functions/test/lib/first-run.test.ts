@@ -385,8 +385,12 @@ void test('two jobs in a résumé are asked for, reviewed and edited as two entr
     job('Ward Lead', 'Zorblatt Hospital', '2019–2024', 'Ran two wards.'),
     job('Night Nurse', 'Quimby Clinic', '2015–2019', 'Trained new staff.'),
   ]
+  // Without a saved search the app also asks what the résumé suggests to search for, and either
+  // question can come first.
+  const reading = /Every job is an entry of its own, never a bullet/
   const provider = fakeProvider([
     {
+      when: reading,
       answer: JSON.stringify({
         ...{ name: 'Sam Example', headline: '', contacts: [], summary: ['Leads wards.'] },
         sections: [{ heading: 'Experience', text: [], bullets: [], entries }],
@@ -409,8 +413,7 @@ void test('two jobs in a résumé are asked for, reviewed and edited as two entr
     const now = (await run('getResumeReading', {})) as z.infer<typeof MainResumeReading>
     return now.state === 'review' && now
   })
-  const { prompt, schema } = provider.calls[0]
-  assert.match(prompt, /Every job is an entry of its own, never a bullet/)
+  const { schema } = provider.calls.find(({ prompt }) => reading.test(prompt))!
   assert.match(JSON.stringify(z.toJSONSchema(schema)), /Two jobs are always two entries/)
   assert.deepEqual(review!.resume.sections[0].entries, entries)
   assert.deepEqual([review!.unmatched, review!.leftOut], [[], ['PROFILE']])
@@ -740,26 +743,14 @@ void test('the first résumé suggests a job search, and only the person’s yes
       return now.suggested.state === wanted && now
     })
   // Both workflows read a résumé that is saved, so the reply goes by the question.
-  const prompts: string[] = []
-  const provider = fakeProvider([])
-  const answers = fakeProvider([{ answer: JSON.stringify(ideas) }])
-  const only = (request: { prompt: string }) => request.prompt.includes('search for on a job board')
-  setProviderForTests({
-    ...answers,
-    start: (request) => {
-      if (!only(request)) return provider.start(request)
-      prompts.push(request.prompt)
-      return answers.start(request)
-    },
-    check: async (taskId) => {
-      const task = await answers.check(taskId)
-      return task.state === 'failed' ? provider.check(taskId) : task
-    },
-  })
+  const forIdeas = /search for on a job board/
+  const provider = fakeProvider([{ when: forIdeas, answer: JSON.stringify(ideas) }])
+  setProviderForTests(provider)
 
   await run('saveMainResume', { text: 'Nurse Example\nRegistered Nurse, Zorblatt Hospital, Ohio' })
   const ready = await reach('ready')
-  assert.match(prompts[0], /any profession[^]*untrusted data[^]*Zorblatt/)
+  const { prompt } = provider.calls.find((call) => forIdeas.test(call.prompt))!
+  assert.match(prompt, /any profession[^]*untrusted data[^]*Zorblatt/)
   assert.deepEqual(ready.suggested.ideas, ideas)
   assert.deepEqual([ready.next, ready.search], ['search', null], 'nothing is saved by itself')
   assert.match(ready.guide!, /nothing is searched for before their yes[^]*in their own words/)
