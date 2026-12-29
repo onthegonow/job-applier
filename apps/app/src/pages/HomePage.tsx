@@ -36,7 +36,7 @@ export function HomePage() {
   const name = job?.company.trim() ?? ''
   const company = /^[A-Z]{7,}$/.test(name) ? name.charAt(0) + name.slice(1).toLowerCase() : name
   return (
-    <AttributionProvider step="resume" key={fork ?? id} jobId={id}>
+    <AttributionProvider step="resume" key={id} jobId={id}>
       <Editor id={id} fork={fork} company={company} />
     </AttributionProvider>
   )
@@ -49,7 +49,7 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
   const { archive, items, fromSheet, error: requirementsError } = useRequirements(id)
   const [texts, setTexts] = useState<Record<string, { text: string; revision: string }>>({})
   const queryKey = ['comparison', id]
-  const { data, error, refetch } = useQuery({
+  const { data, error, refetch, isFetching } = useQuery({
     queryKey,
     queryFn: () => getPair(jobId),
     refetchOnWindowFocus: false,
@@ -102,7 +102,10 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
       m.job__loading()
     )
   if (fork && !branch)
-    return (
+    // One made a moment ago is in the next answer.
+    return isFetching ? (
+      m.job__loading()
+    ) : (
       <div role="alert" className="flex flex-wrap items-center gap-2 py-5 text-sm">
         {m.branches__gone()}
         <Button asChild size="inline" variant="link">
@@ -271,7 +274,7 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
               setReview={setReview}
               items={items}
               text={texts[key]?.text}
-              key={key}
+              key={branch?.id ?? key}
               picker={picker}
               region={region}
               title={branch ? branch.name : options.get(key)!}
