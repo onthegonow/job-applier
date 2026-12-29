@@ -47,6 +47,7 @@ export function SavedComments({
 
 function Entry({ comment, requirements }: { comment: SavedComment; requirements: Requirement[] }) {
   const { kind, state, undone, quote, before, after, reason, rejectReason, replies, atMs } = comment
+  const when = localTime(atMs ?? 0)
   const linked = requirements.filter(({ id }) => comment.requirementIds.includes(id))
   const texts = (
     <div className="space-y-1 whitespace-pre-wrap wrap-anywhere">
@@ -74,7 +75,7 @@ function Entry({ comment, requirements }: { comment: SavedComment; requirements:
       </div>
       {state !== 'open' && kind !== 'comment' && (
         <p className="text-xs text-muted-foreground">
-          {atMs ? asI18n(localTime(atMs)) : m.sent__noTime()}
+          {atMs ? asI18n(when) : m.sent__noTime()}
           {undone && <span className="block">{m.sent__undone()}</span>}
         </p>
       )}

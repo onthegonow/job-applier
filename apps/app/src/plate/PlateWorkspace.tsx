@@ -50,7 +50,6 @@ import {
 import { decided, type Decided } from './decisions'
 import { fixedFields } from './fields'
 import type { Value } from 'platejs'
-import type { z } from 'zod'
 import type { AnnotationInput } from '../../../../packages/functions/src/job-applier/annotations.schemas'
 import type { Suggestion } from './suggestion'
 import { makeDocument, project, resolveSuggestions } from './model'
@@ -163,7 +162,7 @@ export type PlateSnapshot = {
   decided: Decided
 }
 export type Entry = NonNullable<
-  NonNullable<z.infer<typeof AnnotationInput>['save']>['entries']
+  NonNullable<(typeof AnnotationInput)['_output']['save']>['entries']
 >[number]
 type Props = {
   kind: 'resume' | 'letter'
