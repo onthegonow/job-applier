@@ -80,6 +80,12 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
       { virtualUser: visitor },
     )
     await scenario.when(
+      'reads the requirements',
+      'answersTasks',
+      { tasks: ['read the requirements'] },
+      { virtualUser: assistant },
+    )
+    await scenario.when(
       'reviews it',
       'reviewsTheApplication',
       { jobId, runId },

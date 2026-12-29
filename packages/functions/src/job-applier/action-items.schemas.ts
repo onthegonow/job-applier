@@ -101,6 +101,7 @@ export const WorkKind = z.enum([
   'mailCheck',
   'usageLimit',
   'jobSearch',
+  'requirements',
 ])
 /** One piece of work that is queued, running or waiting. It holds IDs and code names only. */
 export const WorkItem = z.object({

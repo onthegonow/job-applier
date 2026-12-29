@@ -1,7 +1,13 @@
 // What the stand-in assistant answers, by the name a scenario calls the task. The texts themselves
 // are in `../fixtures/areas/`.
 import type { Fixture, Task } from './assistant.js'
-import { bakerLetter, bakerLine, documentAsked, judgedMissing } from '../areas/documents.js'
+import {
+  bakerLetter,
+  bakerLine,
+  bakerRequirements,
+  documentAsked,
+  judgedMissing,
+} from '../areas/documents.js'
 import { listingOf, scores } from '../areas/discovery.js'
 import { fillAsWorker, plannerForm, taskData } from '../areas/forms.js'
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
@@ -171,6 +177,11 @@ export const answers: Record<string, Answer> = {
         })),
       resume: [{ kind: 'style', section: 'bullet', text: stylePreference, examples: numbers(3) }],
     },
+  },
+  'read the requirements': {
+    kind: 'text',
+    when: /^Extract every hiring qualification/,
+    answer: bakerRequirements,
   },
   'write the résumé': {
     kind: 'text',

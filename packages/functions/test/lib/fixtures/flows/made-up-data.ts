@@ -64,7 +64,6 @@ if (!process.env.LIVE_SERVER_PROGRAMS) {
     JOB_APPLIER_OUTREACH_APPROVAL_SECONDS: String(approvalSeconds),
     // Pikku fills in what is missing from the checkout's own .env, which may name real services.
     JOB_APPLIER_GOOGLE_ACCESS_TOKEN: '',
-    JOB_APPLIER_LLM_URL: '',
     JOB_APPLIER_API: '',
   })
   // Loaded only now: the app's code reads the variables above.

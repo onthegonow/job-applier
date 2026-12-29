@@ -72,7 +72,7 @@ void test('assessment requires an explicit request and verifies all quote spans 
   assert.equal(assessment(key, paths)?.pending, false)
   assert.deepEqual(await pendingAssessments(db, paths), { requests: [] })
 })
-void test('Codex extraction checks selected job and archived hash before local deduplication', async (t) => {
+void test('an extraction checks the archived hash before local deduplication', async (t) => {
   const paths = workspace()
   t.after(() => rmSync(paths.root, { recursive: true, force: true }))
   const rows: unknown[][] = [
@@ -95,7 +95,6 @@ void test('Codex extraction checks selected job and archived hash before local d
   const { sourceHash } = await extractionContext(gateway, '42', paths)
   const request = {
     jobId: '42',
-    checkedJobId: '42',
     sourceHash,
     extraction: {
       requirements: [
@@ -109,12 +108,8 @@ void test('Codex extraction checks selected job and archived hash before local d
     },
   }
   await assert.rejects(
-    acceptExtraction(gateway, { ...request, checkedJobId: '43' }, paths),
-    /Recheck/,
-  )
-  await assert.rejects(
     acceptExtraction(gateway, { ...request, sourceHash: 'obsolete' }, paths),
-    /Recheck/,
+    /changed/,
   )
   assert.equal((await acceptExtraction(gateway, request, paths)).count, 1)
   await acceptExtraction(gateway, request, paths)

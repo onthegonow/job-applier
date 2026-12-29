@@ -66,24 +66,6 @@ export function requireGoogleSheets(service?: GoogleSheetsGateway): GoogleSheets
   return service
 }
 
-export async function assertSelectedInTracker(
-  sheets: GoogleSheetsGateway,
-  jobId: string,
-): Promise<void> {
-  const values = await sheets.read("'Opportunities'!R1:Y")
-  if (values[0]?.[0] !== 'LinkedIn ID' || values[0]?.[7] !== 'Start application') {
-    throw new Error(
-      'Verify the Opportunities LinkedIn ID and Start application columns before continuing.',
-    )
-  }
-  const matches = values.slice(1).filter((row) => String(row[0]) === jobId)
-  if (matches.length !== 1 || matches[0]?.[7] !== true) {
-    throw new Error(
-      'Check Start application for this exact LinkedIn job in the Google Sheets tracker.',
-    )
-  }
-}
-
 export async function listSelectedTrackerJobs(sheets: GoogleSheetsGateway) {
   const values = await sheets.read("'Opportunities'!A1:Y")
   const header = values[0]

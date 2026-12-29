@@ -1,8 +1,6 @@
 import { wireHTTP } from '#pikku/http'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 import {
-  readExtractionContext,
-  applyReviewedExtraction,
   readDocumentAssessment,
   editDocumentCitation,
   requestDocumentAssessment,
@@ -10,20 +8,6 @@ import {
   listPendingAssessments,
 } from '../functions/editor/assessment.function.js'
 
-wireHTTP({
-  method: 'post',
-  route: '/editor/extraction/context',
-  func: readExtractionContext,
-  auth: false,
-  middleware: [localOperator],
-})
-wireHTTP({
-  method: 'post',
-  route: '/editor/extraction/save',
-  func: applyReviewedExtraction,
-  auth: false,
-  middleware: [localOperator],
-})
 wireHTTP({
   method: 'post',
   route: '/editor/assessment/read',

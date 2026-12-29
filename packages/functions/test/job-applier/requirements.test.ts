@@ -1,13 +1,18 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { sql } from 'kysely'
+import type { z } from 'zod'
+import { Extraction } from '../../src/job-applier/requirement.schemas.js'
 import {
-  analyzeJobRequirements,
+  acceptExtraction,
+  extractionPrompt,
   getReviewedRequirements,
-  requirementExtractor,
+  postingSnapshot,
   rankingRole,
+  RefusedExtraction,
 } from '../../src/job-applier/requirements.js'
 import {
   googleSheetsGateway,
@@ -19,6 +24,10 @@ import {
   writeJson,
   writePrivate,
 } from '../../src/job-applier/storage.js'
+import type { TaskError } from '../../src/providers/contract.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
+import { localApp, until } from '../lib/fixtures/local-app.js'
+import { fakeProvider, type FakeReply } from '../providers/fake-provider.js'
 
 function syntheticSheets() {
   const values: unknown[][] = [
@@ -32,14 +41,8 @@ function syntheticSheets() {
       'Last seen',
     ],
   ]
-  const selected: unknown[][] = [
-    ['LinkedIn ID', '', '', '', '', '', '', 'Start application'],
-    ['42', '', '', '', '', '', '', true],
-    ['43', '', '', '', '', '', '', true],
-    ['44', '', '', '', '', '', '', false],
-  ]
   const gateway: GoogleSheetsGateway = {
-    read: async (range) => structuredClone(range.includes('Opportunities') ? selected : values),
+    read: async () => structuredClone(values),
     write: async (updates) => {
       for (const update of updates) {
         const row = Number(update.range.match(/!A(\d+)/)?.[1])
@@ -47,7 +50,7 @@ function syntheticSheets() {
       }
     },
   }
-  return { gateway, values, selected }
+  return { gateway, values }
 }
 
 function syntheticJobs() {
@@ -78,41 +81,37 @@ function syntheticJobs() {
   return { root, paths }
 }
 
-void test('reads strictly selected postings, reuses equivalent requirements and retains exact job-specific evidence', async (t) => {
+type Found = Partial<z.infer<typeof Extraction>['requirements'][number]> & { text: string }
+/** Saves an assistant's answer about the posting as it is now. */
+const accept = (
+  gateway: GoogleSheetsGateway,
+  jobId: string,
+  requirements: Found[],
+  paths: ReturnType<typeof jobApplierPaths>,
+) =>
+  acceptExtraction(
+    gateway,
+    {
+      jobId,
+      sourceHash: postingSnapshot(jobId, paths).sourceHash,
+      extraction: Extraction.parse({
+        requirements: requirements.map((r) => ({
+          ...{ quote: r.text, kind: 'qualification', importance: 'required' },
+          ...r,
+        })),
+      }),
+    },
+    paths,
+  )
+
+void test('reuses equivalent requirements and retains exact job-specific evidence', async (t) => {
   const { root, paths } = syntheticJobs()
   t.after(() => rmSync(root, { force: true, recursive: true }))
   const { gateway, values } = syntheticSheets()
-  assert.equal(
-    (await analyzeJobRequirements(gateway, '42', undefined, paths)).status,
-    'needs-configuration',
-  )
-  assert.equal(values.length, 1)
-  let calls = 0
-  const extractor = {
-    model: 'test',
-    extract: async (posting: string, catalog: { id: string }[]) => {
-      calls++
-      return {
-        requirements: [
-          {
-            text: catalog.length ? 'Managed 2 delivery teams' : 'Led 2 squads',
-            quote: posting.trim(),
-            existingId: catalog[0]?.id,
-            kind: 'qualification',
-            importance: 'required',
-          },
-        ],
-      }
-    },
-  }
-  await assert.rejects(
-    () => analyzeJobRequirements(gateway, '44', extractor, paths),
-    /Check Start application/,
-  )
-  await analyzeJobRequirements(gateway, '42', extractor, paths)
-  await analyzeJobRequirements(gateway, '42', extractor, paths)
-  await analyzeJobRequirements(gateway, '43', extractor, paths)
-  assert.equal(calls, 2)
+  await accept(gateway, '42', [{ text: 'Led 2 squads.' }], paths)
+  await accept(gateway, '42', [{ text: 'A second answer changes nothing.' }], paths)
+  const existingId = String(values[1]![0])
+  await accept(gateway, '43', [{ text: 'Managed 2 delivery teams.', existingId }], paths)
   assert.equal(values.length, 2)
   const first = await getReviewedRequirements(gateway, '42', paths)
   const second = await getReviewedRequirements(gateway, '43', paths)
@@ -126,65 +125,47 @@ void test('reads strictly selected postings, reuses equivalent requirements and 
   assert.equal((await getReviewedRequirements(gateway, '42', paths)).status, 'stale')
 })
 
-void test('fabricated evidence and wrong headers produce zero writes', async (t) => {
+void test('fabricated evidence, no evidence and wrong headers produce zero writes', async (t) => {
   const { root, paths } = syntheticJobs()
   t.after(() => rmSync(root, { force: true, recursive: true }))
   const { gateway, values } = syntheticSheets()
-  const extractor = {
-    model: 'test',
-    extract: async () => ({
-      requirements: [
-        {
-          text: 'Lead teams',
-          quote: 'An invented quote.',
-          importance: 'required',
-          kind: 'qualification',
-        },
-      ],
-    }),
-  }
-  await assert.rejects(
-    () => analyzeJobRequirements(gateway, '42', extractor, paths),
-    /absent from the posting/,
-  )
+  const invented = [{ text: 'Led 2 squads.' }, { text: 'Lead teams', quote: 'An invented quote.' }]
+  await assert.rejects(accept(gateway, '42', invented, paths), RefusedExtraction)
+  await assert.rejects(accept(gateway, '42', [], paths), RefusedExtraction)
   assert.equal(values.length, 1)
   values[0]![0] = 'Incorrect header'
   await assert.rejects(
-    () => analyzeJobRequirements(gateway, '42', extractor, paths),
+    accept(gateway, '42', [{ text: 'Led 2 squads.' }], paths),
     /seven Job Requirements columns/,
   )
 })
 
-void test('uses fixed Google endpoints and raw Sheets values, and sends only posting and catalog to model', async () => {
+void test('a quote copied with plain signs is saved with the posting’s own', async (t) => {
+  const { root, paths } = syntheticJobs()
+  t.after(() => rmSync(root, { force: true, recursive: true }))
+  const { gateway } = syntheticSheets()
+  const own = 'You’ve run “night” shifts – alone.'
+  writePrivate(join(paths.opportunities, 'archive/42/job.html'), `<article>${own}</article>`)
+  const copied = { text: 'Night shifts', quote: 'You\'ve run "night" shifts - alone.' }
+  await accept(gateway, '42', [copied], paths)
+  const { requirements } = await getReviewedRequirements(gateway, '42', paths)
+  assert.equal(requirements[0]?.quote, own)
+})
+
+void test('uses fixed Google endpoints and raw Sheets values', async () => {
   const requests: { url: string; init?: RequestInit }[] = []
   const mock = (async (url: string, init?: RequestInit) => {
     requests.push({ url, init })
-    return Response.json(
-      url.includes('googleapis')
-        ? { values: [['x']] }
-        : {
-            choices: [{ message: { content: JSON.stringify({ requirements: [] }) } }],
-          },
-    )
+    return Response.json({ values: [['x']] })
   }) as typeof fetch
   const gateway = googleSheetsGateway('synthetic-token', 'synthetic-sheet-id', mock)
   await gateway.read("'Job Requirements'!A1:G")
   await gateway.write([{ range: "'Job Requirements'!B2", values: [['=raw']] }])
-  const extract = requirementExtractor('http://127.0.0.1:11434/v1', 'fake-model', undefined, mock)
-  await extract.extract('Fictitious job', [{ id: 'id-1', text: 'wording', normalized: 'not sent' }])
   assert.match(
     requests[0]!.url,
     /^https:\/\/sheets\.googleapis\.com\/v4\/spreadsheets\/synthetic-sheet-id/,
   )
   assert.equal(JSON.parse(requests[1]!.init!.body as string).valueInputOption, 'RAW')
-  assert.equal(requests[2]!.url, 'http://127.0.0.1:11434/v1/chat/completions')
-  assert.doesNotMatch(String(requests[2]!.init!.body), /rankingExample|single demonstration/)
-  const prompt = JSON.parse(JSON.parse(requests[2]!.init!.body as string).messages[1].content)
-  assert.deepEqual(prompt, {
-    posting: 'Fictitious job',
-    catalog: [{ id: 'id-1', text: 'wording' }],
-  })
-  assert.throws(() => requirementExtractor('http://evil.example', 'model'), /HTTPS endpoint/)
 })
 
 void test('rank is job-specific, survives reopening, preserves shared evidence and rejects stale reorders', async (t) => {
@@ -219,17 +200,7 @@ void test('rank is job-specific, survives reopening, preserves shared evidence a
     /changed/,
   )
   for (const id of ['42', '43']) {
-    await analyzeJobRequirements(
-      gateway,
-      id,
-      {
-        model: 'fixture',
-        extract: async () => ({
-          requirements: offline.requirements.map((r) => ({ ...r, existingId: null })),
-        }),
-      },
-      paths,
-    )
+    await accept(gateway, id, offline.requirements, paths)
   }
   assert.deepEqual(
     (await getReviewedRequirements(gateway, '42', paths)).requirements.map((r) => r.id),
@@ -275,9 +246,19 @@ void test('offline extraction puts what names the job or a saved keyword first',
     )
   assert.deepEqual(await order(nurse), ['licence.', 'care.', 'experience.'])
   assert.deepEqual(await order(), ['licence.', 'experience.', 'care.'])
+  // Each sentence of a job somebody told about counts, as it has no list of requirements.
+  jobs['43'].told = true
+  writeJson(join(paths.opportunities, 'jobs.json'), jobs)
+  const told = '<article><p>We need a nurse for our ward. You lead a team.</p></article>'
+  writePrivate(join(paths.opportunities, 'archive', '43', 'job.html'), told)
+  const { requirements } = await editorRequirements(gateway, '43', paths)
+  assert.deepEqual(
+    requirements.map(({ text }) => text),
+    ['We need a nurse for our ward.', 'You lead a team.'],
+  )
 })
 
-void test('the first manual ordering supplies one private example to both extraction paths', async (t) => {
+void test('the first manual ordering supplies one private example to the extraction', async (t) => {
   const { root, paths } = syntheticJobs()
   const other = syntheticJobs()
   t.after(() => {
@@ -316,33 +297,8 @@ void test('the first manual ordering supplies one private example to both extrac
   }
   assert.deepEqual(await example(), expected)
   assert.equal((await extractionContext(gateway, '43', other.paths)).rankingExample, undefined)
-  let sent
-  const model = requirementExtractor('http://127.0.0.1:11434/v1', 'fake', undefined, (async (
-    _,
-    init,
-  ) => {
-    sent = JSON.parse(JSON.parse(String(init?.body)).messages[1].content).rankingExample
-    return Response.json({
-      choices: [
-        {
-          message: {
-            content: JSON.stringify({
-              requirements: [
-                {
-                  text: 'Managed 2 delivery teams.',
-                  quote: 'Managed 2 delivery teams.',
-                  importance: 'required',
-                  kind: 'qualification',
-                },
-              ],
-            }),
-          },
-        },
-      ],
-    })
-  }) as typeof fetch)
-  await analyzeJobRequirements(gateway, '43', model, paths)
-  assert.deepEqual(sent, expected)
+  const context = await extractionContext(gateway, '43', paths)
+  assert.match(extractionPrompt(context), /"rankingExample":\{"title":"Engineer"/)
 })
 
 void test('ranking examples follow the person’s role types and stay apart by level', async (t) => {
@@ -388,4 +344,61 @@ void test('ranking examples follow the person’s role types and stay apart by l
     JSON.stringify(await extractionContext(gateway, '44', paths, nurse)),
     /rankingExample|single demonstration/,
   )
+})
+
+/** The real app with one posting, job 42, and an assistant that gives these answers in turn. */
+async function reading(t: TestContext, script: FakeReply[]) {
+  const host = await localApp(t, { synthetic: true, assistant: 'process.exit(0)' })
+  const [version] = loadCatalog(host.paths)['42'].versions
+  const file = join(host.paths.opportunities, version!.path)
+  writePrivate(file, '<article><p><b>We Expect</b></p><p>Lead two zeppelins.</p></article>')
+  const provider = fakeProvider(script)
+  setProviderForTests(provider)
+  t.after(() => setProviderForTests(null))
+  await host.start()
+  const ask = (path: string) => host.post('/editor/requirements/' + path, { jobId: '42' })
+  const ended = () =>
+    until('the end of the reading', async () => {
+      const now = await ask('extraction')
+      return now.state !== 'working' && now
+    })
+  return { ...host, provider, ended, start: () => ask('extract'), read: () => ask('extraction') }
+}
+const found = (quote: string): FakeReply => ({
+  answer: JSON.stringify({
+    requirements: [
+      { ...{ text: 'Leads two crews', quote }, kind: 'qualification', importance: 'required' },
+    ],
+  }),
+})
+const quota: TaskError = { code: 'quota', message: 'Limit.', effects: 'none' }
+
+void test('a reading waits out a limit, is asked again after a made-up quote, and runs once', async (t) => {
+  const answers = [{ error: quota }, found('Lead nine zeppelins.'), found('Lead two zeppelins.')]
+  const app = await reading(t, answers)
+  assert.equal((await app.read()).state, 'none')
+  const [first, second] = await Promise.all([app.start(), app.start()])
+  assert.equal(first.extraction.runId, second.extraction.runId)
+  const { state, count, problem } = await app.ended()
+  assert.deepEqual({ state, count, problem }, { state: 'done', count: 1, problem: null })
+  assert.equal((await app.start()).started, false)
+  assert.equal((await app.runs.listRuns({ workflowName: 'extractRequirements' })).length, 1)
+  assert.deepEqual(
+    app.provider.calls.map(({ prompt }) => /earlier answer was refused/.test(prompt)),
+    [false, false, true],
+  )
+  const { rows } = await sql`select data,result from workflow_step`.execute(app.db)
+  assert.doesNotMatch(JSON.stringify(rows), /zeppelins|crews/)
+})
+
+void test('a reading that is wrong twice saves nothing, says why and can be started again', async (t) => {
+  const wrong = found('Lead nine zeppelins.')
+  const app = await reading(t, [wrong, wrong, found('Lead two zeppelins.')])
+  await app.start()
+  const failed = await app.ended()
+  assert.deepEqual([failed.state, failed.count], ['failed', 0])
+  assert.match(failed.problem, /not in the job description/)
+  assert.equal(app.provider.calls.length, 2)
+  assert.equal((await app.start()).started, true)
+  assert.equal((await app.ended()).state, 'done')
 })
