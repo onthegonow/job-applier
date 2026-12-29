@@ -7,6 +7,7 @@ import { UpdateLink } from './AppUpdates'
 import { BugReport } from './BugReport'
 import { AssistantBanner } from './AssistantNotice'
 import { Logo } from './Logo'
+import { RefreshButton } from './RefreshButton'
 import { useArchive } from './editor/Requirements'
 import { postingMissing } from '@/lib/preview'
 import { SettingsLink } from './settings/SettingsLink'
@@ -21,6 +22,7 @@ import { Button } from '@project/blocks/ui/button'
 
 export function AppShell() {
   const [documentBusy, setDocumentBusy] = useState(false)
+  const [refreshed, refresh] = useState(0)
   const path = useRouterState({ select: (s) => s.location.pathname })
   const nav = useNavigate()
   const query = useTracker()
@@ -127,6 +129,8 @@ export function AppShell() {
                     {m.flow__done({ done: current.done, total: current.total })}
                   </span>
                 )}
+                {/* An open document keeps its own copy, so it is opened again. */}
+                <RefreshButton onRefresh={() => documents && refresh((n) => n + 1)} />
                 <BugReport />
                 <UpdateLink />
                 <SettingsLink />
@@ -149,7 +153,7 @@ export function AppShell() {
             {workflow && current && <Steps job={current} documentBusy={documentBusy} />}
           </header>
           <main
-            key={workflow ? path + id : path}
+            key={(workflow ? path + id : path) + ':' + refreshed}
             className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6 print:overflow-visible"
           >
             {query.isError && workflow ? (
