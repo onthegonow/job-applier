@@ -53,11 +53,14 @@ const card = ({ title, company, place, workplace }: Listing, drawn = true) => {
   ]
   return { name: parts.join(' ').replace(/\s+/g, ' '), value: parts.join('\n\n') }
 }
+/** LinkedIn's results: first a page that is soon replaced, then the one that works. */
 const results = (shown: string, geoId: string, listings: Listing[]): StandInPage => ({
+  rebuilds: true,
   controls: [
-    { name: `Location ${shown} (25 mi)`, to: '/jobs/search/?box=1' },
+    { name: `Location ${shown} (25 mi)`, later: ' (closed)', to: '/jobs/search/?box=1' },
     ...listings.map((each, i) => ({
       ...card(each, i % 2 === 0),
+      dies: i === 0,
       to: `/jobs/search/?geoId=${geoId}&currentJobId=${each.id}`,
     })),
     { name: 'Next' },
@@ -72,39 +75,50 @@ const pageOf = ({ title, company, full, workplace }: Listing): StandInPage => {
     section: { html: `<p>${text}</p>`, body: text },
   }
 }
-const suggestion = (name: string, geoId: string) => ({
-  ...{ name, role: 'link', href: `/jobs/search/?geoId=${geoId}` },
-  to: `/jobs/search/?geoId=${geoId}`,
+const chosen = (geoId: string) => `/jobs/search/?chosen=${geoId}&geoId=${geoId}`
+/** A place in the box. Only those under “Recent” are links with LinkedIn's number. */
+const suggestion = (name: string, geoId: string) => ({ name, role: 'option', to: chosen(geoId) })
+const recent = (name: string, geoId: string) => ({
+  ...{ name, role: 'link', under: 'Recent', href: `/jobs/search/?geoId=${geoId}` },
 })
 const typed = (text: string) => `/jobs/search/?typed=${encodeURIComponent(text)}`
+const box = (notes: string) => [
+  { name: 'Location Berlin (25 mi)', later: ' (open)' },
+  { name: 'Location', role: 'textbox', notes, under: '# Location' },
+]
+const amsterdam = 'Amsterdam, North Holland, Netherlands'
+const boxFor = (text: string, ...offered: StandInPage['controls'] & object) => ({
+  [typed(text)]: { controls: [...box(' (filled)'), { name: 'All', under: 'Places' }, ...offered] },
+})
 
 /** The site's pages. `more` replaces some of them. */
 export const linkedInPages = (more: Record<string, StandInPage> = {}) => ({
+  // It opens with the place searched last.
   '/jobs/search/': results('Berlin', '101', []),
   '/jobs/search/?box=1': {
     controls: [
-      { name: 'Location', role: 'textbox', notes: ' (filled)' },
-      { name: 'Clear location', to: '/jobs/search/?box=2' },
+      ...box(' (filled)'),
+      { name: 'Clear location', to: '/jobs/search/?box=2', dies: true },
+      recent('Berlin, Berlin, Germany', '101'),
+      recent('Springfield, Illinois, United States', '667'),
     ],
   },
   '/jobs/search/?box=2': {
-    controls: [{ name: 'Location', role: 'textbox', notes: ' (blank)' }],
+    controls: [...box(' (blank)'), recent('Berlin, Berlin, Germany', '101')],
     typed: Object.fromEntries(Object.values(searchPlaces).map((text) => [text, typed(text)])),
   },
-  [typed(searchPlaces.berlin)]: {
-    controls: [suggestion('Berlin, Berlin, Germany', '101')],
-  },
-  [typed(searchPlaces.amsterdam)]: {
-    controls: [
-      suggestion('Amsterdam, New York, United States', '666'),
-      suggestion('Amsterdam, North Holland, Netherlands', '102'),
-    ],
-  },
-  [typed(searchPlaces.unclear)]: {
-    controls: [
-      suggestion('Springfield, Illinois, United States', '667'),
-      suggestion('Springfield, Missouri, United States', '668'),
-    ],
+  ...boxFor(
+    searchPlaces.amsterdam,
+    suggestion('Amsterdam, New York, United States', '666'),
+    suggestion(amsterdam, '102'),
+  ),
+  ...boxFor(
+    searchPlaces.unclear,
+    suggestion('Springfield, Illinois, United States', '667'),
+    suggestion('Springfield, Missouri, United States', '668'),
+  ),
+  [chosen('102')]: {
+    controls: [{ name: 'Location Amsterdam (25 mi)', later: ' (closed)' }],
   },
   '/jobs/search/?geoId=101': results('Berlin', '101', [
     ...[found.first, found.title, found.excluded, found.abroad, found.second, found.onsite],
