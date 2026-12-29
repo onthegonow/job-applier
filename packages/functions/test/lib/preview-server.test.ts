@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { until } from './fixtures/until.js'
 import { lead, syntheticDatabase, syntheticFiles } from './fixtures/synthetic.js'
 
+const config = join(import.meta.dirname, '../../src/config.ts')
 const refusal = 'This is a preview copy. Sending, form filling and syncing are turned off.'
 const work = [
   'job_applier_codex_runs',
@@ -221,11 +222,12 @@ void test('a mix of live and copied folders never starts', { timeout: 60_000 }, 
         return [path, readFileSync(path).toString('base64'), statSync(path).mtimeMs]
       }),
     )
-  // preview.test.ts has every mix. This one shows that the server asks before it opens anything.
+  // preview.test.ts has every mix. This one shows that the config alone stops the process. Every
+  // server imports it, so that happens before any of its code can open a database.
   const before = state()
   const result = spawnSync(
     process.execPath,
-    ['--no-env-file', join(import.meta.dirname, 'fixtures/preview-server.ts')],
+    ['--no-env-file', '-e', `await import(${JSON.stringify(config)}); console.log('READY')`],
     {
       cwd: live.root,
       encoding: 'utf8',

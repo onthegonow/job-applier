@@ -12,6 +12,7 @@ import { awakeDeadline } from '../../src/lib/awake.js'
 import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 import { complete, contractCases } from './contract-cases.js'
 import { standIn, turnInput } from '../lib/fixtures/stand-in-codex.js'
+import { until } from '../lib/fixtures/until.js'
 import type { FakeReply } from './fake-provider.js'
 
 const db = await database()
@@ -210,13 +211,16 @@ void test('the text adapter reports quota through the real turn', async (t) => {
 })
 
 void test('the real turn tells a deadline from a cancellation', { timeout: 10_000 }, async (t) => {
-  standIn(t, { hang: true })
+  const { requests } = standIn(t, { hang: true })
   const late = await complete(codexProvider(), request({ deadlineMs: 300 }))
   assert.equal(!late.ok && late.error.code, 'timeout')
   const control = new AbortController()
-  const timer = setTimeout(() => control.abort(), 300)
-  t.after(() => clearTimeout(timer))
-  const stopped = await complete(codexProvider(), request({ signal: control.signal }))
+  const turns = () => requests().filter((r) => r.method === 'turn/start').length
+  const before = turns()
+  const ended = complete(codexProvider(), request({ signal: control.signal }))
+  await until('the turn', () => turns() > before)
+  control.abort()
+  const stopped = await ended
   assert.equal(!stopped.ok && stopped.error.code, 'cancelled')
 })
 

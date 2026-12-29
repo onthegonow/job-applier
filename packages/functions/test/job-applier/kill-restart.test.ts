@@ -117,16 +117,13 @@ void test(
         .select('workflowStepId')
         .where('stepName', 'like', 'Wait for this job%')
         .where('status', '=', 'scheduled')
-    /** Kills the server, and has the fill's wait count from `ms` after now. A start re-arms it. */
-    const kill = async (ms: number) => {
-      await app.kill()
-      await app.lapse()
-      await db
+    /** Has the fill's wait count from `ms` after now. */
+    const waitFrom = (ms: number) =>
+      db
         .updateTable('workflowStep')
         .set({ updatedAt: new Date(Date.now() + ms).toISOString() })
         .where('workflowStepId', 'in', wait())
         .execute()
-    }
     const fills = () =>
       db
         .selectFrom('workflowRuns')
@@ -144,7 +141,9 @@ void test(
     assert.deepEqual(await state(), ['sending', 'queued', 1])
     // The fill must not look again before the schedules have settled the rest, however slow
     // this machine is.
-    await kill(3_600_000)
+    await app.kill()
+    await app.lapse()
+    await waitFrom(3_600_000)
     rmSync(join(root, 'hang'))
     await app.start()
     // Runs the schedules twice, until they have left this and nothing but `live` is running.
@@ -166,10 +165,10 @@ void test(
     // message's run still had the seat when it looked. The schedules settle what was left.
     await settle(['uncertain', 'queued', 0], 'dispatchCodex')
     assert.deepEqual(effects(), [1, 0, 1])
-    // Its wait is over at the next start. The seat that died with the server is free, so the
-    // fill is entered now, once, by the run that waited for it.
-    await kill(-3_600_000)
-    await app.start()
+    // Its wait is over, which Pikku's own sweep finds. The seat that died with the server is free,
+    // so the fill is entered now, once, by the run that waited for it.
+    await waitFrom(-3_600_000)
+    app.check()
     await until('the fill', () => effects()[1], 10_000)
     assert.deepEqual(await state(), ['uncertain', 'running', 0])
     assert.deepEqual(await fills(), [{ status: 'running' }])

@@ -159,11 +159,11 @@ async function app(t: TestContext) {
   }
 }
 
-// The answer is stored before the step ends, so a second attempt finds it and asks nobody.
+// The answer is stored before the step ends, so a second attempt finds it and asks nobody. The fill
+// below dies before `saveAssistantTurn`.
 for (const { at, moment, attempts = 1, answer = captured, state = 'done' } of [
   { at: 'claimAssistantTurn', moment: 'after' },
   { at: 'startAssistantTurn', moment: 'after', attempts: 2 },
-  { at: 'saveAssistantTurn', moment: 'before' },
   { at: 'saveAssistantTurn', moment: 'after' },
   {
     at: 'settleAssistantTurn',
@@ -205,6 +205,8 @@ void test('a filled page whose record was lost is recorded without a second fill
   await host.start()
   assert.equal((await host.ends(ticket)).state, 'done')
   assert.equal(host.turns().length, 1)
+  assert.deepEqual(await host.events(ticket.requestId), ['done:1'])
+  assert.deepEqual(await host.runs(), ['completed'])
   assert.match((await host.job()).lastAction, /Ready to submit/)
 })
 

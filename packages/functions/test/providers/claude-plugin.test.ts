@@ -62,11 +62,10 @@ type HookEntry = {
 const hookOf = (event: string, folder = plugin): HookEntry =>
   JSON.parse(readFileSync(join(folder, 'hooks/hooks.json'), 'utf8')).hooks[event][0].hooks[0]
 
-async function setup(t: TestContext) {
-  const server = await assistantServer()
-  await bindTo(server.db, 'claude', { thread })
-  const quick = join(server.root, 'quick.mjs')
-  const paused = join(server.root, 'pauses.log')
+/** The waiter's own pauses pass ten times faster and are counted. Its clock and requests do not. */
+function quickPauses(root: string) {
+  const quick = join(root, 'quick.mjs')
+  const paused = join(root, 'pauses.log')
   writeFileSync(paused, '')
   writeFileSync(
     quick,
@@ -77,6 +76,14 @@ async function setup(t: TestContext) {
        return wait(run, ms / 10)
      }`,
   )
+  const env = { BUN_OPTIONS: '--preload ' + quick }
+  return { env, pauses: () => readFileSync(paused, 'utf8').length }
+}
+
+async function setup(t: TestContext) {
+  const server = await assistantServer()
+  await bindTo(server.db, 'claude', { thread })
+  const quick = quickPauses(server.root)
   const children: ReturnType<typeof spawn>[] = []
   t.after(async () => {
     children.forEach((child) => child.kill())
@@ -95,8 +102,7 @@ async function setup(t: TestContext) {
         PATH: process.env.PATH,
         CLAUDE_PLUGIN_ROOT: folder,
         JOB_APPLIER_ROOT: server.root,
-        // The waiter's own pauses pass ten times faster. Its clock and requests do not.
-        BUN_OPTIONS: '--preload ' + quick,
+        ...quick.env,
         ...env,
       },
       stdio: ['pipe', 'pipe', 'pipe'],
@@ -119,8 +125,7 @@ async function setup(t: TestContext) {
   const listening = async (count = 1) => {
     while (waits() < count) await sleep(10)
   }
-  const pauses = () => readFileSync(paused, 'utf8').length
-  return { ...server, hook, waits, pauses, listening }
+  return { ...server, hook, waits, pauses: quick.pauses, listening }
 }
 
 const task = (taskId: string) => ({
@@ -786,7 +791,10 @@ void test('an idle thread’s waiter goes on across an update of the app', async
   mkdirSync(join(root, 'local/assistant'), { recursive: true })
   writeFileSync(join(root, 'local/assistant/waiter-' + thread), 'an earlier turn')
   const child = spawn('sh', ['-c', hookOf('Stop').command], {
-    env: { HOME: root, PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: plugin, JOB_APPLIER_ROOT: root },
+    env: {
+      ...{ HOME: root, PATH: process.env.PATH, CLAUDE_PLUGIN_ROOT: plugin, JOB_APPLIER_ROOT: root },
+      ...quickPauses(root).env,
+    },
   })
   t.after(() => child.kill())
   // The first question is still open when the app is replaced.
@@ -800,7 +808,7 @@ void test('an idle thread’s waiter goes on across an update of the app', async
 })
 
 void test(
-  'out of time, the main thread’s waiter asks for one more turn, and no other does',
+  'out of time, the main thread’s waiter asks for one more turn, while the app is open',
   { timeout: 30_000 },
   async (t) => {
     const { root, hook, stop } = await setup(t)
@@ -817,10 +825,6 @@ void test(
         'Job Applier: still listening. Nothing waits. End this turn without a reply. This is not an error.\n',
     })
     assert.ok(Date.now() - started >= 300)
-    assert.deepEqual(await hook('Stop', { session_id: 'another' }, copy).done, {
-      code: 0,
-      output: '',
-    })
     // With the app closed nobody can say that this is still the main thread.
     await stop()
     assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })

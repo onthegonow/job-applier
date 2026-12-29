@@ -7,7 +7,7 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  applyMigrations,
+  migratedFile,
   migrations,
   migrationsBefore,
   freshDatabase,
@@ -161,7 +161,7 @@ void test('live data is refused while a server holds it, then copied and migrate
   const data = mkdtempSync(join(tmpdir(), "job applier's data "))
   t.after(() => rmSync(data, { recursive: true, force: true }))
   const last = readdirSync(migrations).toSorted().at(-1)!
-  await applyMigrations(join(data, 'pikku.db'), migrationsBefore(last))
+  await migratedFile(join(data, 'pikku.db'), migrationsBefore(last))
   writeFileSync(join(data, 'secrets.json'), '{}')
   const dev = (...args: string[]) =>
     spawnSync(process.execPath, ['--no-env-file', script, ...args], {

@@ -27,7 +27,8 @@ void test('only ChatGPT: it is checked, then picked, then the thread question', 
   const { started, settings, prompts } = mac(t, { chatGpt: true })
   const { bind, setup, settled } = await app(t, { plugin: false })
   assert.deepEqual([(await setup()).next, started()], ['check', []])
-  await setup({ check: 'codex' })
+  // Two checks at once are one check.
+  await Promise.all([setup({ check: 'codex' }), setup({ check: 'codex' })])
   await settled()
   const view = await setup()
   assert.deepEqual([view.next, view.chosen], ['thread', 'codex'])
@@ -107,28 +108,30 @@ void test('both: asks, whatever state they are in, and keeps the answer', async 
   assert.deepEqual([view.chosen, view.next], ['codex', 'done'])
 })
 
-for (const { name, plan, problem, turns = 0 } of [
-  { name: 'signed out', plan: { account: null }, problem: 'signed_out' },
-  { name: 'a program that quits', plan: { exit: true }, problem: 'cannot_open' },
-  { name: 'a wrong answer', plan: { answer: { sum: 41 } }, problem: 'wrong_answer', turns: 1 },
-  { name: 'no JSON', plan: { answer: 'hello' }, problem: 'invalid_output', turns: 2 },
-])
-  void test(`${name} has its own problem, picks nothing and can be checked again`, async (t) => {
-    const computer = mac(t, { chatGpt: true })
+void test('each problem of a check is named, picks nothing and can be checked again', async (t) => {
+  const computer = mac(t, { chatGpt: true })
+  const { setup, settled } = await app(t, { plugin: false })
+  for (const { name, plan, problem, turns = 0 } of [
+    { name: 'signed out', plan: { account: null }, problem: 'signed_out' },
+    { name: 'a program that quits', plan: { exit: true }, problem: 'cannot_open' },
+    { name: 'a wrong answer', plan: { answer: { sum: 41 } }, problem: 'wrong_answer', turns: 1 },
+    { name: 'no JSON', plan: { answer: 'hello' }, problem: 'invalid_output', turns: 2 },
+  ]) {
+    const before = computer.prompts().length
     computer.plan(plan)
-    const { setup, settled } = await app(t, { plugin: false })
     await setup({ check: 'codex' })
     await settled()
-    let view = await setup()
-    assert.deepEqual([view.next, view.chosen], ['fix', null])
+    const view = await setup()
+    assert.deepEqual([view.next, view.chosen], ['fix', null], name)
     assert.equal(of(view.assistants, 'codex').problem, problem)
-    assert.equal(computer.prompts().length, turns)
-    computer.plan({})
-    await setup({ check: 'codex' })
-    await settled()
-    view = await setup()
-    assert.deepEqual([view.next, view.chosen], ['thread', 'codex'])
-  })
+    assert.equal(computer.prompts().length - before, turns, name)
+  }
+  computer.plan({})
+  await setup({ check: 'codex' })
+  await settled()
+  const view = await setup()
+  assert.deepEqual([view.next, view.chosen], ['thread', 'codex'])
+})
 
 void test('out of quota shows when it resets, and stops counting after that', async (t) => {
   const { plan } = mac(t, { chatGpt: true })
@@ -174,14 +177,6 @@ void test('without a main thread, the question is not asked twice', async (t) =>
   const view = await setup().then(() => setup({ withoutThread: 'codex' }))
   assert.equal(view.next, 'done')
   assert.deepEqual(JSON.parse(settings()!), { provider: 'codex', withoutThread: ['codex'] })
-})
-
-void test('two checks at once are one check', async (t) => {
-  const { prompts } = mac(t, { chatGpt: true })
-  const { setup, settled } = await app(t, { plugin: false })
-  await Promise.all([setup({ check: 'codex' }), setup({ check: 'codex' })])
-  await settled()
-  assert.equal(prompts().length, 1)
 })
 
 void test('setup names what the last browser and mail tasks lacked, and starts nothing', async (t) => {
