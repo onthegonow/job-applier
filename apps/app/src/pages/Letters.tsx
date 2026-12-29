@@ -320,7 +320,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
               size="sm"
               value={proposalRegion ?? draft?.region ?? region}
               title={m.outline__region()}
-              disabled={disabled || outline.busy || !!outline.edits}
+              disabled={disabled || outline.busy}
               aria-label={m.job__region()}
               onChange={(event) => {
                 const choice = event.target.value as Region
@@ -349,7 +349,6 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                   disabled={
                     disabled ||
                     outline.busy ||
-                    !!outline.edits ||
                     outline.scope === 'default' ||
                     !items.length ||
                     outline.query.isFetching

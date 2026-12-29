@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { useSearch } from '@tanstack/react-router'
 import { Button } from '@project/blocks/ui/button'
@@ -6,10 +6,19 @@ import { Card } from '@project/blocks/ui/card'
 import { Label } from '@project/blocks/ui/label'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
+import { SaveState } from '@/components/settings/SaveState'
+import { byField, refusal, useAutosave, useTyped } from '@/lib/autosave'
 import { desktop } from '@/lib/desktop'
-import { useInterviewReplies, useRefreshReplies, type InterviewReply } from '@/lib/interviews'
+import {
+  readReplies,
+  replyKey,
+  useInterviewReplies,
+  useRefreshReplies,
+  type InterviewReply,
+  type Replies,
+} from '@/lib/interviews'
 import { focused, useLanding } from '@/lib/landing'
-import { problem } from '@/lib/preview'
+import { whatFailed } from '@/lib/preview'
 import { jobName, useTracker } from '@/lib/tracker'
 
 const waits = (reply?: InterviewReply) => reply?.state === 'review' || reply?.state === 'uncertain'
@@ -65,8 +74,7 @@ export function InterviewReplies() {
                 {m.interview__replySending()}
               </p>
             ) : (
-              // A saved edit is a new revision, so the review starts again from what was saved.
-              <Review key={reply.revision} reply={reply} />
+              <Review reply={reply} />
             )}
           </Card>
         )
@@ -78,31 +86,58 @@ export function InterviewReplies() {
 function Review({ reply }: { reply: InterviewReply }) {
   const field = useId()
   const refresh = useRefreshReplies()
-  const [draft, setDraft] = useState(reply.draft)
-  const { id, revision } = reply
-  const edited = draft !== reply.draft
+  const { id } = reply
+  const find = ({ replies }: Replies) => replies.find((each) => each.id === id)
+  const { now, change, flush, ...saving } = useAutosave<{ draft: string }, Replies>({
+    name: 'reply:' + id,
+    queryKey: replyKey,
+    view: { replies: [reply] },
+    read: readReplies,
+    saved: (view) => ({ draft: find(view)?.draft ?? '' }),
+    merge: byField,
+    send: async ({ draft }, view) => {
+      const kept = find(view)
+      // Answered meanwhile, so there is no draft left to change.
+      if (kept?.state !== 'review') return view
+      const { revision } = await desktop.post('/interviews/reply-draft', {
+        id,
+        revision: kept.revision,
+        draft,
+      })
+      const saved = { ...kept, draft, revision }
+      return { replies: view.replies.map((each) => (each === kept ? saved : each)) }
+    },
+  })
+  const typed = useTyped<'draft'>('reply-text:' + id, (_field, text) => {
+    if (!text.trim()) return m.targets__needsText()
+    change(() => ({ draft: text.trim() }))
+  })
+  const draft = typed.text('draft', now?.draft ?? '')
   const act = useMutation({
-    mutationFn: async (action: 'save' | 'approve' | 'decline' | 'wentOut' | 'didNot') => {
+    mutationFn: async (action: 'approve' | 'decline' | 'wentOut' | 'didNot') => {
       if (action === 'wentOut' || action === 'didNot')
         return desktop.post('/interviews/reply-outcome', { id, sent: action === 'wentOut' })
       if (action === 'decline')
-        return desktop.post('/interviews/reply-decision', { id, approve: false, revision })
-      // An edit is saved first, and the yes names the revision that save returned.
-      const saved = edited
-        ? await desktop.post('/interviews/reply-draft', { id, revision, draft })
-        : { revision }
-      if (action === 'approve')
-        await desktop.post('/interviews/reply-decision', {
+        return desktop.post('/interviews/reply-decision', {
           id,
-          approve: true,
-          revision: saved.revision,
+          approve: false,
+          revision: reply.revision,
         })
+      // The yes is for the text on screen. It names the revision that holds exactly that text.
+      typed.settle()
+      const saved = find(await flush())
+      if (saved?.draft.trim() !== draft.trim()) throw refusal(m.targets__changedElsewhere())
+      await desktop.post('/interviews/reply-decision', {
+        id,
+        approve: true,
+        revision: saved.revision,
+      })
     },
     onSettled: refresh,
   })
   const failed = act.isError && (
     <p role="alert" className="text-sm text-destructive">
-      {problem(act.error, m.interview__replyFailed())}
+      {whatFailed(act.error, m.interview__replyFailed())}
     </p>
   )
   if (reply.state === 'uncertain')
@@ -142,23 +177,28 @@ function Review({ reply }: { reply: InterviewReply }) {
           rows={8}
           maxLength={4000}
           value={draft}
+          readOnly={act.isPending}
+          aria-invalid={!!typed.problems.draft}
           aria-describedby={field + '-note'}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            act.reset()
+            typed.type('draft', event.target.value)
+          }}
+          onBlur={() => typed.leave('draft')}
         />
+        {typed.problems.draft && (
+          <p role="alert" className="text-sm text-destructive">
+            {typed.problems.draft}
+          </p>
+        )}
         <p id={field + '-note'} className="text-xs text-muted-foreground">
           {m.interview__replyNote()}
         </p>
       </div>
+      <SaveState {...saving} saved />
       <div className="flex flex-wrap gap-2">
         <Button disabled={act.isPending || !draft.trim()} onClick={() => act.mutate('approve')}>
           {m.interview__replyApprove()}
-        </Button>
-        <Button
-          variant="outline"
-          disabled={act.isPending || !edited || !draft.trim()}
-          onClick={() => act.mutate('save')}
-        >
-          {m.interview__replySave()}
         </Button>
         <Button variant="outline" disabled={act.isPending} onClick={() => act.mutate('decline')}>
           {m.interview__replyDecline()}

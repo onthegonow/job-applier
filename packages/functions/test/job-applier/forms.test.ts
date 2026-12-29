@@ -135,6 +135,16 @@ void test('requires exact approval, reuses only applicable answers and excludes 
     () => reviseSubmissionAnswer(f.sheets, { ...generic, action: 'approve' }, f.paths),
     /changed/,
   )
+  // A yes for any other text than the saved one is refused.
+  await assert.rejects(
+    () =>
+      reviseSubmissionAnswer(
+        f.sheets,
+        { ...generic, action: 'approve', answer: '8', expectedAnswerId: draft.answerId },
+        f.paths,
+      ),
+    /review that revision/,
+  )
   const approved = await reviseSubmissionAnswer(
     f.sheets,
     { ...generic, action: 'approve', expectedAnswerId: draft.answerId },

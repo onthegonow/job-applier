@@ -27,6 +27,8 @@ export function useGeneration(
   document: Document,
   version: string | undefined,
   query: { data: Plan | undefined; isPending: boolean },
+  /** Saves what is still open, and gives the plan as it is then. */
+  settle?: () => Promise<Plan>,
 ) {
   const client = useQueryClient()
   const rankPending = useIsMutating({ mutationKey: ['rank', id] }) > 0
@@ -45,15 +47,17 @@ export function useGeneration(
       q.state.status === 'error' || q.state.data?.status === 'running' ? 1800 : false,
   })
   const generate = useMutation({
-    mutationFn: (replace: boolean) =>
-      desktop.post('/editor/generation/start', {
+    mutationFn: async (replace: boolean) => {
+      const { contextHash } = settle ? await settle() : plan!
+      return desktop.post('/editor/generation/start', {
         id,
         region: region!,
         document,
         version: version!,
-        contextHash: plan!.contextHash,
+        contextHash,
         replace,
-      }),
+      })
+    },
     onSuccess: ({ runId }) => {
       void client.invalidateQueries({ queryKey: ['tracker'] })
       // The job's first résumé can start from a branch, which gives it a copy of its own.

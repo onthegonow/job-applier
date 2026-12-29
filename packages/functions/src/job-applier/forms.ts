@@ -833,9 +833,11 @@ export async function reviseSubmissionAnswer(
     if (answer !== null) {
       const values = Array.isArray(answer) ? answer : [answer]
       if (q.options.length && values.some((value) => !q.options.includes(value)))
-        throw new Error('Choose a listed form option.')
+        throw new BadRequestError('Choose a listed form option.')
       if (values.some((value) => !safeAnswerValue(value, q.level))) {
-        throw new Error('Remove sensitive or identifying content before storing this answer.')
+        throw new BadRequestError(
+          'Remove sensitive or identifying content before storing this answer.',
+        )
       }
     }
     if (last?.state === state && JSON.stringify(last.answer) === JSON.stringify(answer)) return last

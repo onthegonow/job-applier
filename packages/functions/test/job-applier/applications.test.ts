@@ -30,7 +30,7 @@ import {
   verifiedLetterExport,
   verifyLetterRevision,
 } from '../../src/job-applier/letters.js'
-import { planLetter } from '../../src/job-applier/outline.js'
+import { planLetter, saveOutline } from '../../src/job-applier/outline.js'
 import { assembleResume, buildResume } from '../../src/job-applier/resumes.js'
 import {
   digest,
@@ -356,6 +356,11 @@ void test('the outline proves each certificate, and prefers work to the summary'
   const evidence = Object.fromEntries(view.sections.map((each) => [each.key, each.evidence]))
   assert.deepEqual(evidence.primary, [sepsis, summary])
   assert.deepEqual(evidence.secondary, names)
+  // An edit made on an older outline is refused, so the page puts it on top of the newer one.
+  const { revision, defaults: sections } = view
+  const edit = { id: '42', region: 'EU', scope: 'job', revision, sections } as const
+  await saveOutline(edit, f.paths)
+  await assert.rejects(saveOutline(edit, f.paths), { name: 'ConflictError' })
 })
 
 void test('completed letter PDF follows only the latest saved revision, even after retries', async (t) => {

@@ -1,3 +1,4 @@
+import { ConflictError } from '#pikku/error'
 import { postingSnapshot } from './requirements.js'
 import { load } from 'cheerio'
 import { editorSnapshot, madeByApp, parentSnapshot, withBullets } from './drafts.js'
@@ -80,7 +81,7 @@ export async function saveOutline(input: z.infer<typeof OutlineSave>, paths = jo
     throw Error('Keep the opening first and include each section once.')
   return lockedApplication(join(paths.local, 'outline-writes'), () => {
     if (settings(id, paths).revision !== input.revision)
-      throw Error('Outline changed. Refresh before editing.')
+      throw new ConflictError('Outline changed. Refresh before editing.')
     writeJson(
       scope === 'default' ? defaultsPath(paths) : jobPath(id, paths),
       scope === 'inherit' ? null : sections,

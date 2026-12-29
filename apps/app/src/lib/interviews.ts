@@ -2,22 +2,24 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { desktop } from './desktop'
 
 const list = () => desktop.post('/interviews/list', {})
-const read = (interviewId: string) => desktop.post('/interviews/read', { interviewId })
+export const readInterview = (interviewId: string) =>
+  desktop.post('/interviews/read', { interviewId })
 export type Interview = Awaited<ReturnType<typeof list>>['interviews'][number]
-export type InterviewDetail = Awaited<ReturnType<typeof read>>
+export type InterviewDetail = Awaited<ReturnType<typeof readInterview>>
 export type Item = InterviewDetail['items'][number]
 export type ItemScore = InterviewDetail['review']['scores'][number]
 export type Quote = Item['quotes'][number]
 export type PartState = Item['parts'][number]['state']
 
-const replies = () => desktop.post('/interviews/replies', {})
-export type InterviewReply = Awaited<ReturnType<typeof replies>>['replies'][number]
-const replyKey = ['interview-replies']
+export const readReplies = () => desktop.post('/interviews/replies', {})
+export type Replies = Awaited<ReturnType<typeof readReplies>>
+export type InterviewReply = Replies['replies'][number]
+export const replyKey = ['interview-replies']
 /** Prepared replies to interview requests. It comes round while one is being prepared or sent. */
 export const useInterviewReplies = () =>
   useQuery({
     queryKey: replyKey,
-    queryFn: replies,
+    queryFn: readReplies,
     refetchInterval: ({ state }) =>
       state.data?.replies.some((each) => each.state === 'proposing' || each.state === 'sending')
         ? 4000
@@ -33,12 +35,13 @@ export function useRefreshReplies() {
     ])
 }
 
-const key = ['interviews']
+export const interviewsKey = ['interviews']
+const key = interviewsKey
 export const useInterviews = () => useQuery({ queryKey: key, queryFn: list })
 export const useInterview = (id: string) =>
   useQuery({
     queryKey: [...key, id],
-    queryFn: () => read(id),
+    queryFn: () => readInterview(id),
     refetchInterval: ({ state }) =>
       state.data?.state === 'reading' || state.data?.review.state === 'scoring' ? 4000 : false,
   })

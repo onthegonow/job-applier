@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { I18nString } from '@pikku/react'
@@ -7,6 +7,7 @@ import { Label } from '@project/blocks/ui/label'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
+import { useDraft } from '@/lib/draft'
 import { onboardingKey } from '@/lib/onboarding'
 import { problem } from '@/lib/preview'
 
@@ -107,10 +108,12 @@ function Check({ title, items }: { title: I18nString; items: string[] }) {
 
 function Review({ reading }: { reading: Reading }) {
   const id = useId()
-  const [note, write] = useState('')
   const yes = useAnswer(approve)
   const no = useAnswer(readAgain)
   const { review, revision } = reading
+  // It outlasts a reload. Another reading gets another note.
+  const { draft, edit, saved } = useDraft<{ note: string }>('resume-note:' + revision)
+  const note = draft?.note ?? ''
   if (!review) return null
   const failed = yes.error ?? no.error
   const busy = yes.isPending || no.isPending || yes.isSuccess
@@ -127,7 +130,7 @@ function Review({ reading }: { reading: Reading }) {
         className="space-y-2"
         onSubmit={(event) => {
           event.preventDefault()
-          no.mutate(note.trim())
+          no.mutate(note.trim(), { onSuccess: () => saved({ note }) })
         }}
       >
         <Label htmlFor={id}>{m.resume__note()}</Label>
@@ -136,7 +139,7 @@ function Review({ reading }: { reading: Reading }) {
           rows={2}
           maxLength={2000}
           value={note}
-          onChange={(event) => write(event.target.value)}
+          onChange={(event) => edit({ note: event.target.value })}
         />
         <Button type="submit" variant="outline" size="sm" disabled={busy || !note.trim()}>
           {m.resume__again()}

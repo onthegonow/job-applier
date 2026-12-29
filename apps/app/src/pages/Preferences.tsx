@@ -28,7 +28,10 @@ import {
 } from '@project/blocks/ui/table'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
+import { SaveState } from '@/components/settings/SaveState'
+import { alike, byField, refusal, useAutosave, useTyped } from '@/lib/autosave'
 import { desktop } from '@/lib/desktop'
+import { useDraft } from '@/lib/draft'
 import { useOnboarding } from '@/lib/onboarding'
 import { otherRole } from '@/lib/role-stats'
 import { jobName, useTracker } from '@/lib/tracker'
@@ -253,7 +256,7 @@ function RuleList({
       {resume && <Suggest resume={resume} />}
       {adding && (
         <Card variant="panel">
-          <RuleForm resume={resume} onClose={close} />
+          <NewRule resume={resume} onClose={close} />
         </Card>
       )}
       {rules.length ? (
@@ -364,48 +367,33 @@ function Suggest({ resume }: { resume: Resume }) {
   )
 }
 
-function RuleForm({
-  resume,
-  rule,
-  onClose,
+function RuleFields({
+  draft,
+  change,
+  text,
 }: {
-  resume: Resume | null
-  rule?: Rule
-  onClose: () => void
+  draft: Draft
+  change: (part: Partial<Draft>) => void
+  text: React.ComponentProps<'textarea'>
 }) {
-  const [draft, setDraft] = useState<Draft>(
-    rule ?? { text: '', kind: 'style', section: 'any', titleGroup: null },
-  )
   const roles = (useOnboarding().data?.search?.targets ?? []).map(({ name }) => name)
   // A rule keeps its role type when that is no longer in the job search.
-  const groups = new Set([...roles, otherRole, ...(rule?.titleGroup ? [rule.titleGroup] : [])])
-  const change = useRuleChange(
-    ({ text, kind, section, titleGroup }: Draft) =>
-      save({ text, kind, section, titleGroup, resume, ruleId: rule?.ruleId }),
-    onClose,
-  )
+  const groups = new Set([...roles, otherRole, ...(draft.titleGroup ? [draft.titleGroup] : [])])
   return (
-    <form
-      className="grid gap-3"
-      onSubmit={(event) => {
-        event.preventDefault()
-        change.mutate(draft)
-      }}
-    >
+    <>
       <Textarea
         autoFocus
         aria-label={m.rules__text()}
         placeholder={m.rules__placeholder()}
         maxLength={400}
-        value={draft.text}
-        onChange={(event) => setDraft({ ...draft, text: event.target.value })}
+        {...text}
       />
       <div className="flex flex-wrap gap-2">
         <NativeSelect
           size="sm"
           aria-label={m.rules__kind()}
           value={draft.kind}
-          onChange={(event) => setDraft({ ...draft, kind: event.target.value as Rule['kind'] })}
+          onChange={(event) => change({ kind: event.target.value as Rule['kind'] })}
         >
           {Object.entries(kinds).map(([value, label]) => (
             <NativeSelectOption key={value} value={value}>
@@ -417,9 +405,7 @@ function RuleForm({
           size="sm"
           aria-label={m.rules__section()}
           value={draft.section}
-          onChange={(event) =>
-            setDraft({ ...draft, section: event.target.value as Rule['section'] })
-          }
+          onChange={(event) => change({ section: event.target.value as Rule['section'] })}
         >
           {Object.entries(sections).map(([value, label]) => (
             <NativeSelectOption key={value} value={value}>
@@ -431,7 +417,7 @@ function RuleForm({
           size="sm"
           aria-label={m.stats__role()}
           value={draft.titleGroup ?? ''}
-          onChange={(event) => setDraft({ ...draft, titleGroup: event.target.value || null })}
+          onChange={(event) => change({ titleGroup: event.target.value || null })}
         >
           <NativeSelectOption value="">{m.stats__allRoles()}</NativeSelectOption>
           {[...groups].map((role) => (
@@ -441,16 +427,129 @@ function RuleForm({
           ))}
         </NativeSelect>
       </div>
+    </>
+  )
+}
+
+const emptyRule: Draft = { text: '', kind: 'style', section: 'any', titleGroup: null }
+/** A rule that does not exist yet, so it is added by a button. It outlasts a reload until then. */
+function NewRule({ resume, onClose }: { resume: Resume | null; onClose: () => void }) {
+  const kept = useDraft<Draft>('new-rule:' + (resume ?? 'all'))
+  const draft = { ...emptyRule, ...kept.draft }
+  const change = useRuleChange(
+    (rule: Draft) => save({ ...rule, resume }),
+    () => {
+      kept.saved(draft)
+      onClose()
+    },
+  )
+  return (
+    <form
+      className="grid gap-3"
+      onSubmit={(event) => {
+        event.preventDefault()
+        change.mutate(draft)
+      }}
+    >
+      <RuleFields
+        draft={draft}
+        change={kept.edit}
+        text={{
+          value: draft.text,
+          onChange: (event) => kept.edit({ text: event.target.value }),
+        }}
+      />
       <Refusal change={change} />
       <div className="flex gap-2">
         <Button size="sm" type="submit" disabled={change.isPending || !draft.text.trim()}>
-          {rule ? m.rules__save() : m.rules__saveOff()}
+          {m.rules__saveOff()}
         </Button>
-        <Button size="sm" type="button" variant="ghost" onClick={onClose}>
+        <Button
+          size="sm"
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            kept.saved(draft)
+            onClose()
+          }}
+        >
           {m.forms__cancel()}
         </Button>
       </div>
     </form>
+  )
+}
+
+const wordsOf = ({ text, kind, section, titleGroup }: Draft) => ({
+  text,
+  kind,
+  section,
+  titleGroup,
+})
+/** Changes a rule. It stays on or off, as it was. */
+function EditRule({ rule, onClose }: { rule: Rule; onClose: () => void }) {
+  const client = useQueryClient()
+  const { ruleId, resume } = rule
+  const find = ({ rules }: Rules) => rules.find((each) => each.ruleId === ruleId) ?? rule
+  const { now, change, ...saving } = useAutosave<Draft, Rules>({
+    name: 'rule:' + ruleId,
+    queryKey,
+    view: client.getQueryData<Rules>(queryKey),
+    read: load,
+    saved: (view) => wordsOf(find(view)),
+    merge: byField,
+    send: async (next, view) => {
+      const kept = (draft: Draft): Rules => ({
+        ...view,
+        rules: view.rules.map((each) => (each.ruleId === ruleId ? { ...each, ...draft } : each)),
+      })
+      const { problem } = await save({ ...next, resume, ruleId })
+      if (!problem) return kept(next)
+      // Refused wording stays in its field, and the choices are saved without it.
+      const before = wordsOf(find(view))
+      const choices = { ...next, text: before.text }
+      if (!alike(choices, before) && !(await save({ ...choices, resume, ruleId })).problem)
+        client.setQueryData(queryKey, kept(choices))
+      throw refusal(problems[problem]())
+    },
+    onSaved: () => void client.invalidateQueries({ queryKey }),
+  })
+  // Half a rule could already shape a résumé, so its text waits until the field is left.
+  const typed = useTyped<'text'>(
+    'rule-text:' + ruleId,
+    (_field, text) => {
+      if (!text.trim()) return m.targets__needsText()
+      change((draft) => ({ ...draft, text: text.trim() }))
+    },
+    { whole: true },
+  )
+  const field = useId()
+  if (!now) return null
+  return (
+    <div className="grid gap-3">
+      <RuleFields
+        draft={now}
+        change={(part) => change((draft) => ({ ...draft, ...part }))}
+        text={{
+          value: typed.text('text', now.text),
+          onChange: (event) => typed.type('text', event.target.value),
+          onBlur: () => typed.leave('text'),
+          'aria-invalid': !!typed.problems.text,
+          'aria-describedby': typed.problems.text && field,
+        }}
+      />
+      {typed.problems.text && (
+        <p id={field} role="alert" className="text-sm text-destructive">
+          {typed.problems.text}
+        </p>
+      )}
+      <SaveState {...saving} saved />
+      <div>
+        <Button size="sm" variant="outline" onClick={onClose}>
+          {m.job__close()}
+        </Button>
+      </div>
+    </div>
   )
 }
 
@@ -468,8 +567,7 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
   if (editing)
     return (
       <Card variant="panel">
-        <RuleForm
-          resume={rule.resume}
+        <EditRule
           rule={rule}
           onClose={() => {
             setEditing(false)
