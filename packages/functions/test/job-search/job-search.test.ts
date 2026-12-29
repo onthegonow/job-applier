@@ -2,7 +2,13 @@
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import type { JobSearchRun } from '../../src/job-search/job-search-run.schemas.js'
-import { cardOf, listingOf, placeAmong, placeReason } from '../../src/job-search/listing-text.js'
+import {
+  cardOf,
+  isClear,
+  listingOf,
+  placeAmong,
+  placeReason,
+} from '../../src/job-search/listing-text.js'
 import { linkedInSearches } from '../../src/job-applier/job-search.js'
 import { found, linkedInPages, searchPlaces } from '../lib/fixtures/areas/job-search.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
@@ -101,6 +107,24 @@ void test('new jobs of each place are added once, and an unclear place waits for
   assert.deepEqual(await host.tracked(), expected)
 })
 
+void test('a chosen place without a number gets it from the list of places searched before', async (t) => {
+  // The address keeps the number of the place before. The box then lists the new one.
+  const name = 'Amsterdam, North Holland, Netherlands'
+  const list = { name, role: 'link', under: 'Recent', href: '/jobs/search/?geoId=102' }
+  const pages: Record<string, StandInPage> = linkedInPages()
+  const typed = `/jobs/search/?typed=${encodeURIComponent(unclear)}`
+  const host = await app(t, [amsterdam, unclear], {
+    '/jobs/search/?chosen=102&geoId=102': { controls: [] },
+    '/jobs/search/?box=1': { controls: [...pages['/jobs/search/?box=1'].controls!, list] },
+    // Nothing appears after the other place is typed, and the result says so.
+    [typed]: { controls: pages[typed].controls!.slice(0, 2) },
+  })
+  await host.begin()
+  const run = await host.ended()
+  assert.deepEqual([run.places[0].name, ids(run)], [name, [[found.dutch.id], []]])
+  assert.match(run.places[1].problem!, /listed no place after “Springfield, United States” was/)
+})
+
 void test('a place that LinkedIn swaps saves nothing, and the next one is still searched', async (t) => {
   const other = linkedInPages()['/jobs/search/?geoId=102']
   const host = await app(t, [berlin, amsterdam], { '/jobs/search/?geoId=101': other })
@@ -176,6 +200,10 @@ void test('cards, listings and places are read as LinkedIn writes them', () => {
   const towns = ['Springfield, Illinois, United States', 'Springfield, Missouri, United States']
   assert.equal(placeAmong('Springfield', towns), towns[0])
   assert.equal(placeAmong('Springfield, United States', towns), null)
+  // Places searched before are not the whole list. They settle a major city or a full name only.
+  const clear = (wanted: string) => names.concat(towns).filter((name) => isClear(wanted, name))
+  assert.deepEqual(clear('Springfield, United States'), [names[1]])
+  assert.deepEqual(clear(towns[0]), [names[1], towns[0]])
   const why = (place: string, workplace: 'remote' | null, workplaces: ('remote' | 'onsite')[]) =>
     placeReason({ place, workplace }, names[1], { workplaces })
   assert.equal(why('Germany', 'remote', ['remote']), null)

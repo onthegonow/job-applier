@@ -70,7 +70,31 @@ export function searchedPlace(text: string) {
   )
   if (!control) return null
   const name = control.name.replace(/^Location /, '').replace(/ \(\d+ (?:mi|km)\)$/, '')
-  return { ref: control.ref, name }
+  // Only the finished page says whether the box behind the button is open.
+  return { ref: control.ref, name, finished: /\b(?:open|closed)\b/.test(control.notes) }
+}
+/**
+ * The same, but only on the page that LinkedIn has finished. The one before it is replaced after
+ * some seconds, with all of its controls.
+ */
+export function finishedPlace(text: string) {
+  const place = searchedPlace(text)
+  return place?.finished ? place : null
+}
+
+/** The places that the box offers. `recent`: it only lists them because they were searched before. */
+export function placesOffered(text: string) {
+  let heading = ''
+  return text.split('\n').flatMap((line) => {
+    const [control] = controlsIn(line)
+    if (!control) {
+      if (line.trim()) heading = tidy(line.replace(/^#+ /, ''))
+      return []
+    }
+    const { ref, role, name } = control
+    if (/^(?:textbox|combobox|text|search)$/.test(role) || !name.includes(',')) return []
+    return [{ ref, name, recent: /^recent\b/i.test(heading) }]
+  })
 }
 
 const parts = (place: string) =>
@@ -80,10 +104,20 @@ const parts = (place: string) =>
 /** Whether the page searched this place. It shows only the first part of the full name. */
 export const honoured = (shown: string, name: string) => parts(shown)[0] === parts(name)[0]
 
+export const sameTown = (one: string, other: string) => parts(one)[0] === parts(other)[0]
+/** A city that its region is named after, such as "Berlin, Berlin, Germany". */
+const isMajor = (name: string) => {
+  const [town, ...rest] = parts(name)
+  return rest.slice(0, -1).some((region) => region === town || region.startsWith(`${town} `))
+}
+/** Whether this is the wanted place, whatever other places have its name. */
+export const isClear = (wanted: string, name: string) =>
+  plain(wanted) === plain(name) || isMajor(name)
+
 /**
  * The suggestion that is the wanted place, or null. A town of the same name in another country comes
- * first at times. So a town's name alone means the city that its region is named after, and only
- * then LinkedIn's first. A name with a region or country must fit exactly one.
+ * first at times. So of several, the city that its region is named after counts, and for a town's
+ * name alone then LinkedIn's first. Otherwise the person has to say which one.
  */
 export function placeAmong(wanted: string, names: string[]): string | null {
   const [town, ...rest] = parts(wanted)
@@ -96,13 +130,8 @@ export function placeAmong(wanted: string, names: string[]): string | null {
       (part) => others.includes(part) || (country !== null && countryOf(part) === country),
     )
   })
-  if (fits.length === 1 || rest.length) return fits.length === 1 ? fits[0] : null
-  const major = fits.find((name) =>
-    parts(name)
-      .slice(1, -1)
-      .some((region) => region === town || region.startsWith(`${town} `)),
-  )
-  return major ?? fits[0] ?? null
+  if (fits.length === 1) return fits[0]
+  return fits.find(isMajor) ?? (rest.length ? null : (fits[0] ?? null))
 }
 
 type Wanted = Pick<JobSearch, 'roles' | 'exclude' | 'workplaces'>

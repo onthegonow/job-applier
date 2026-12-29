@@ -31,12 +31,16 @@ import type {
 import {
   cardOf,
   controlsIn,
+  finishedPlace,
   honoured,
+  isClear,
   listingOf,
   placeAmong,
+  placesOffered,
   placeReason,
   refusesUs,
   sameJob,
+  sameTown,
   searchedPlace,
   titleReason,
   workplaceNames,
@@ -51,6 +55,10 @@ const pages = 3
 const perPage = 25
 /** Looks at a page that is not complete yet, a second or more apart. */
 const looks = 8
+/** For what appears at once, or not at all. */
+const shortLooks = 4
+/** Tries of a press whose control LinkedIn replaced meanwhile. */
+const turns = 3
 
 const leaveOf = (runId: string): Leave => ({ tab: runId, goes: linkedIn })
 class Refused extends Error {}
@@ -71,18 +79,32 @@ async function unlessStopped<T>(
   }
 }
 
+/** The page with all of its text. A long one comes in parts. */
+async function whole(browser: BackgroundBrowser, leave: Leave, page: PageView) {
+  let { text, next } = page
+  for (let part = 1; next !== null && part < 5; part++) {
+    const more = await browser.read(leave, next)
+    text += more.text
+    next = more.next
+  }
+  return { ...page, text }
+}
+const pageNow = async (browser: BackgroundBrowser, leave: Leave) =>
+  whole(browser, leave, await browser.read(leave))
+
 /** Reads the page until it is complete. Null when it never is. */
 async function complete<T>(
   browser: BackgroundBrowser,
   leave: Leave,
   first: PageView,
   read: (page: PageView) => T | null | Promise<T | null>,
+  most = looks,
 ): Promise<T | null> {
-  let page = first
-  for (let look = 1; look <= looks; look++) {
+  let page = await whole(browser, leave, first)
+  for (let look = 1; look <= most; look++) {
     const found = await read(page)
     if (found !== null) return found
-    if (look < looks) page = await browser.wait(leave)
+    if (look < most) page = await whole(browser, leave, await browser.wait(leave))
   }
   if (refusesUs(page)) throw new Refused()
   return null
@@ -91,18 +113,80 @@ async function complete<T>(
 /** Clicks what only reads. Null when it is gone or its words say that it does more. */
 async function press(browser: BackgroundBrowser, leave: Leave, ref: number) {
   const control = await browser.describe(leave, ref)
-  return control && onlyReads(control) ? browser.click(leave, ref, control) : null
+  if (!control || !onlyReads(control)) return null
+  try {
+    return await browser.click(leave, ref, control)
+  } catch (error) {
+    // LinkedIn can replace a control between the two calls.
+    if (!(error instanceof NeedsPerson) && !(await browser.describe(leave, ref))) return null
+    throw error
+  }
 }
 
 const geoIdIn = (url: string | null) =>
   /^\d+$/.exec((url && URL.canParse(url) && new URL(url).searchParams.get('geoId')) || '')?.[0] ??
   null
 
-/** Every control below the place's own box that names a place, by its name. */
-const suggestionsIn = (text: string) =>
-  controlsIn(text).filter(
-    ({ role, name }) => ['link', 'option', 'button'].includes(role) && name.includes(','),
+/** The part of looking up a place that did not work, in words for the person. */
+class Unread extends Error {}
+const boxIn = (text: string) =>
+  controlsIn(text).find(
+    ({ role, name }) => /^(?:textbox|combobox|text|search)$/.test(role) && /location/i.test(name),
   )
+
+/** Opens the box for the place, on the page that LinkedIn has finished. */
+async function openBox(browser: BackgroundBrowser, leave: Leave) {
+  for (let turn = 0; turn < turns; turn++) {
+    const button = await complete(browser, leave, await browser.read(leave), ({ text }) =>
+      finishedPlace(text),
+    )
+    if (!button) throw new Unread('its page did not finish loading')
+    const { text } = await pageNow(browser, leave)
+    const box = boxIn(text)
+    if (box) return { box, text }
+    const after = await press(browser, leave, button.ref)
+    const opened =
+      after &&
+      (await complete(
+        browser,
+        leave,
+        after,
+        (page) => {
+          const box = boxIn(page.text)
+          return box ? { box, text: page.text } : null
+        },
+        shortLooks,
+      ))
+    if (opened) return opened
+  }
+  throw new Unread('the box for the place did not open')
+}
+
+/** Types the place in the emptied box: the one text that this workflow ever types. */
+async function typePlace(browser: BackgroundBrowser, leave: Leave, place: string) {
+  let part = 'the place that was in the box could not be removed'
+  for (let turn = 0; turn < turns; turn++) {
+    let { box, text } = await openBox(browser, leave)
+    if (box.notes.includes('filled')) {
+      const clear = controlsIn(text).find(
+        ({ role, name }) => role === 'button' && name === 'Clear location',
+      )
+      if (clear) await press(browser, leave, clear.ref)
+      ;({ box, text } = await openBox(browser, leave))
+      if (box.notes.includes('filled')) continue
+    }
+    part = 'the place could not be typed'
+    const typed = await browser.set(leave, box.ref, place)
+    if ('field' in typed && typed.field?.value === place) return
+  }
+  throw new Unread(part)
+}
+
+/** The number behind a link among the places searched before, for the place with this name. */
+async function recentId(browser: BackgroundBrowser, leave: Leave, text: string, name: string) {
+  const link = placesOffered(text).find((each) => each.recent && each.name === name)
+  return link ? geoIdIn((await browser.describe(leave, link.ref))?.href ?? null) : null
+}
 
 /**
  * LinkedIn's number for a place. It is asked for once, in the search page's own box, and then
@@ -116,55 +200,80 @@ export async function findPlace(
   const none = { name: null, geoId: null, problem: null, stop: null }
   const known = await knownPlace(db, place)
   if (known) return { ...none, ...known }
-  const unread = {
-    ...none,
-    problem: `LinkedIn’s search did not let Job Applier look up “${place}”. Try again later.`,
+  const leave = leaveOf(runId)
+  const keep = async (name: string, geoId: string) => {
+    await rememberPlace(db, place, name, geoId)
+    return { ...none, name, geoId }
   }
-  const result = await unlessStopped(services, async () => {
-    const leave = leaveOf(runId)
-    const start = await browser.open(leave, linkedInSearch)
-    const button = await complete(browser, leave, start, ({ text }) => searchedPlace(text))
-    const opened = button && (await press(browser, leave, button.ref))
-    if (!opened) return unread
-    const boxIn = ({ text }: PageView) =>
-      controlsIn(text).find(
-        ({ role, name }) =>
-          /^(?:textbox|combobox|text|search)$/.test(role) && /location/i.test(name),
-      ) ?? null
-    let box = await complete(browser, leave, opened, boxIn)
-    if (!box) return unread
-    if (box.notes.includes('filled')) {
-      const { text } = await browser.read(leave)
-      const clear = controlsIn(text).find(
-        ({ role, name }) => role === 'button' && name === 'Clear location',
-      )
-      const cleared = clear && (await press(browser, leave, clear.ref))
-      box = cleared ? boxIn(cleared) : null
-      if (!box) return unread
-    }
-    // The one text this workflow ever types: a place, in the box of the search page.
-    if (!(await browser.set(leave, box.ref, place)).field) return unread
+  const lookUp = async () => {
+    await browser.open(leave, linkedInSearch)
+    const { text } = await openBox(browser, leave)
+    // Places searched before are not LinkedIn's whole list, so they only settle a clear name.
+    const before = placesOffered(text).filter(({ recent }) => recent)
+    const clear = placeAmong(
+      place,
+      before.map(({ name }) => name).filter((name) => isClear(place, name)),
+    )
+    const known = clear && (await recentId(browser, leave, text, clear))
+    if (clear && known) return keep(clear, known)
+
+    await typePlace(browser, leave, place)
     let offered: string[] = []
     const chosen = await complete(browser, leave, await browser.wait(leave), ({ text }) => {
-      const suggestions = suggestionsIn(text)
-      offered = [...new Set(suggestions.map(({ name }) => name))]
-      const name = placeAmong(place, offered)
-      return suggestions.find((each) => each.name === name) ?? null
+      const now = placesOffered(text).filter(({ recent }) => !recent)
+      const names = [...new Set(now.map(({ name }) => name))].filter((name) =>
+        sameTown(place, name),
+      )
+      // The list fills up while it is read, so it counts once it stays the same.
+      const settled = names.join('\n') === offered.join('\n')
+      offered = names
+      const name = settled ? placeAmong(place, names) : null
+      return now.find((each) => each.name === name) ?? null
     })
     if (!chosen)
       return {
         ...none,
         problem: offered.length
           ? `LinkedIn offers no single match for “${place}”. It lists ${offered.slice(0, 5).join('; ')}. Write the place with its region and country in your job search.`
-          : `LinkedIn knows no place called “${place}”. Check its spelling in your job search.`,
+          : `LinkedIn listed no place after “${place}” was typed. Check its spelling in your job search.`,
       }
-    const { href } = (await browser.describe(leave, chosen.ref)) ?? { href: null }
+    const { name } = chosen
+    const link = geoIdIn((await browser.describe(leave, chosen.ref))?.href ?? null)
+    if (link) return keep(name, link)
+    // The address can still hold the number of the place before.
+    const old = geoIdIn((await browser.read(leave)).url)
     const page = await press(browser, leave, chosen.ref)
-    const geoId =
-      geoIdIn(href) ?? (page && (await complete(browser, leave, page, ({ url }) => geoIdIn(url))))
-    if (!geoId) return unread
-    await rememberPlace(db, place, chosen.name, geoId)
-    return { ...none, name: chosen.name, geoId }
+    const shown =
+      page &&
+      (await complete(
+        browser,
+        leave,
+        page,
+        ({ url, text }) => {
+          const at = finishedPlace(text)
+          const id = geoIdIn(url)
+          return at && honoured(at.name, name) && id !== old ? id : null
+        },
+        shortLooks,
+      ))
+    if (shown) return keep(name, shown)
+    // Now it is among the places searched before.
+    await browser.open(leave, linkedInSearch)
+    const again = await openBox(browser, leave)
+    const id = await recentId(browser, leave, again.text, name)
+    if (id) return keep(name, id)
+    throw new Unread(`“${name}” was chosen, but LinkedIn did not give its number`)
+  }
+  const result = await unlessStopped(services, async () => {
+    try {
+      return await lookUp()
+    } catch (error) {
+      if (!(error instanceof Unread)) throw error
+      return {
+        ...none,
+        problem: `Job Applier could not look up “${place}” on LinkedIn: ${error.message}. Search again later.`,
+      }
+    }
   })
   return 'name' in result ? result : { ...none, ...result }
 }
@@ -224,8 +333,9 @@ export async function searchPlace(
       const cards = await complete(browser, leave, start, async (view) => {
         at.place = searchedPlace(view.text)?.name ?? null
         at.empty = /no matching jobs|no (?:jobs|results) (?:were )?found/i.test(view.text)
-        const each = at.place ? await cardsOn(browser, leave, view) : []
-        return each.length || (at.place && at.empty) ? each : null
+        // LinkedIn first shows a page that it soon replaces, with every card on it.
+        const each = finishedPlace(view.text) ? await cardsOn(browser, leave, view) : []
+        return each.length || (finishedPlace(view.text) && at.empty) ? each : null
       })
       if (!at.place || !honoured(at.place, name))
         return all(
@@ -248,9 +358,15 @@ export async function searchPlace(
         found.set(key, seen)
         if (reason || seen.tracked) continue
         // Only a click tells a job's number.
-        const after = await press(browser, leave, ref)
+        let after = await press(browser, leave, ref)
+        for (let turn = 1; !after && turn < turns; turn++) {
+          const now = await whole(browser, leave, await browser.wait(leave))
+          const same = (await cardsOn(browser, leave, now)).find((each) => sameJob(each) === key)
+          after = same ? await press(browser, leave, same.ref) : null
+        }
         let jobId = after && jobShown(after.url)
-        if (jobId && jobId === last) jobId = jobShown((await browser.wait(leave)).url)
+        for (let look = 1; jobId && jobId === last && look < shortLooks; look++)
+          jobId = jobShown((await browser.wait(leave)).url)
         last = jobId ?? last
         if (!jobId) seen.reason = 'It could not be opened from the results.'
         else if (tracked.ids.has(jobId)) seen.tracked = true
@@ -303,8 +419,10 @@ export async function saveJob(
     const others = await trackedJobs(db).where('j.jobId', '!=', job.jobId).execute()
     if (others.some((other) => sameJob(other) === sameJob(listing))) return { ...no, tracked: true }
     let text = await browser.section(leave, about)
-    if (text?.more && (await press(browser, leave, text.more)))
+    for (let turn = 0; text?.more && turn < turns; turn++) {
+      if (!(await press(browser, leave, text.more))) await browser.wait(leave)
       text = await browser.section(leave, about)
+    }
     if (!text || text.body.length < 300) return { ...no, reason: notRead }
     const { path, batchId } = newIntake('local-operator')
     const { html, body } = text

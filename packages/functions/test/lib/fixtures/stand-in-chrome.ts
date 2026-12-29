@@ -10,6 +10,11 @@ export type StandInPage = {
   text?: string
   /** The part of the page under any heading. */
   section?: { html: string; body: string }
+  /**
+   * The page is replaced once after it was opened, at the first wait: every control gets a new
+   * number, and what a press had opened is closed again.
+   */
+  rebuilds?: boolean
   /** Where it leads when a text is typed in it. */
   typed?: Record<string, string>
   /** `opens`: pressing it asks for a window. `href` with `newTab`: a link that does. */
@@ -20,6 +25,12 @@ export type StandInPage = {
     value?: string
     /** What the page's text says after its name. */
     notes?: string
+    /** The same, but only once the page was replaced. */
+    later?: string
+    /** Lines of text before it. */
+    under?: string
+    /** Every control is replaced just before the first press of this one. */
+    dies?: boolean
     href?: string
     newTab?: boolean
     opens?: string
@@ -51,7 +62,7 @@ const pageAt = (url) => {
   return pages[fits.sort((a, b) => b.length - a.length)[0]] ?? {}
 }
 const go = (tab, url) => {
-  tab.url = url
+  Object.assign(tab, { url, opened: url, built: false, first: 0, typed: null })
   if (url === 'about:blank') return
   const page = pageAt(url)
   if (page.otherwise && !signedIn) return go(tab, new URL(page.otherwise, url).href)
@@ -60,18 +71,28 @@ const go = (tab, url) => {
 }
 const evaluate = (tab, expression, emit) => {
   const [, name, given] = /^jobApplier\.(\w+)\((\d*)/.exec(expression) ?? []
+  if (name === 'wait' && pageAt(tab.opened).rebuilds && !tab.built) {
+    tab.url = tab.opened
+    tab.built = true
+    tab.first += 100
+  }
   const page = pageAt(tab.url)
   const controls = page.controls ?? []
-  const control = controls[given - 1]
+  if (name === 'describe' && controls[given - 1 - tab.first]?.dies && !tab.died) {
+    tab.died = true
+    tab.first += 100
+  }
+  const control = controls[given - 1 - tab.first]
   if (name === 'read') {
-    const lines = controls.map((each, i) => '[' + (i + 1) + '] ' + (each.role ?? 'button') + ' ' + JSON.stringify(each.name) + (each.notes ?? ''))
+    const lines = controls.map((each, i) => (each.under ? each.under + '\n' : '') + '[' + (i + 1 + tab.first) + '] ' + (each.role ?? 'button') + ' ' + JSON.stringify(each.name) + (each.notes ?? '') + ((tab.built && each.later) || ''))
     return { url: tab.url, title: page.title ?? 'Fixture', text: [page.text ?? '', ...lines].join('\n'), next: null }
   }
   if (name === 'press' && control.opens) emit('Page.windowOpen', { url: new URL(control.opens, tab.url).href })
   if (name === 'press' && control.to) tab.url = new URL(control.to, tab.url).href
-  if (name === 'field') return control ? { name: control.name, value: control.value ?? control.name } : null
+  if (name === 'field' && !control) return null
+  if (name === 'field') return { name: control.name, value: (control.role === 'textbox' && tab.typed) || (control.value ?? control.name) }
   if (name === 'section') return page.section ? { ...page.section, more: null } : null
-  if (name === 'set') return 'type'
+  if (name === 'set') return control ? 'type' : 'refused'
   if (name !== 'describe') return
   if (!control) return null
   const href = control.href ? new URL(control.href, tab.url).href : null
@@ -92,6 +113,7 @@ const calls = {
   'Page.navigate': ({ url }, tab) => (go(tab, url), {}),
   'Input.insertText': ({ text }, tab) => {
     const to = pageAt(tab.url).typed?.[text]
+    tab.typed = text
     if (to) tab.url = new URL(to, tab.url).href
     return {}
   },
