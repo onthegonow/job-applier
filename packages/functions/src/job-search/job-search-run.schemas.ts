@@ -134,7 +134,16 @@ export const SearchedPlace = z.object({
   problem: z.string().nullable(),
   stop: SearchStop.nullable(),
 })
-export const SaveJobInput = z.object({ runId: z.string(), place, name: z.string(), job: OpenJob })
+export const OpenJobInput = z.object({ runId: z.string(), place, name: z.string(), job: OpenJob })
+const FoundJob = PlaceSearch.shape.added.element.extend({ batchId: z.string() })
+export const OpenedJob = z.object({
+  /** Set when it fits: what to add, and the capture that holds its posting. */
+  found: FoundJob.nullable(),
+  tracked: z.boolean(),
+  reason: z.string().nullable(),
+  stop: SearchStop.nullable(),
+})
+export const SaveJobInput = z.object({ place, job: OpenJob, found: FoundJob })
 export const SavedJob = z.object({
   added: PlaceSearch.shape.added.element.nullable(),
   tracked: z.boolean(),

@@ -15,8 +15,9 @@ import {
   FoundPlace,
   type JobSearchRun,
   type PlaceSearch,
+  OpenedJob,
+  OpenJobInput,
   SavedJob,
-  SaveJobInput,
   SearchedPlace,
   SearchForJobsInput,
   SearchForJobsResult,
@@ -48,6 +49,8 @@ const stops: Record<SearchStop, string> = {
 }
 export const stopWords = (stop: SearchStop) => stops[stop]
 const unreadPage = 'Some of LinkedIn’s pages could not be read. Search again later.'
+const unsaved = (title: string, company: string) =>
+  `Job Applier found “${title}” at ${company} but could not save it. This is a fault in Job Applier, not at LinkedIn. Report it with “Report a bug”, then search again later.`
 const cutOff = 'The search was interrupted here. Search again.'
 
 /** The words to search for. A link the person gave only lends its keywords. */
@@ -115,7 +118,11 @@ async function placesOf(runs: Runs, chain: Run[]) {
       last = place.place
       const jobs = seen.get(last) ?? new Map()
       seen.set(last, jobs)
-      if (status === 'failed') place.problem ??= unreadPage
+      if (status === 'failed' && rpcName === 'saveSearchedJob') {
+        const { job } = OpenJobInput.pick({ job: true }).parse(data)
+        place.problem = unsaved(job.title, job.company)
+        jobs.set(sameJob(job), { ...job, tracked: false, reason: 'Job Applier could not save it.' })
+      } else if (status === 'failed') place.problem ??= unreadPage
       if (status !== 'succeeded') continue
       if (rpcName === 'findSearchPlace') {
         const { name, problem } = FoundPlace.parse(result)
@@ -127,9 +134,11 @@ async function placesOf(runs: Runs, chain: Run[]) {
         for (const job of answer.seen) if (!jobs.has(sameJob(job))) jobs.set(sameJob(job), job)
         place.problem ??= answer.problem
       }
-      if (rpcName === 'saveSearchedJob') {
-        const { job } = SaveJobInput.parse(data)
-        const { added, tracked, reason } = SavedJob.parse(result)
+      if (rpcName === 'openSearchedJob' && OpenedJob.parse(result).found) continue
+      if (rpcName === 'openSearchedJob' || rpcName === 'saveSearchedJob') {
+        const { job } = OpenJobInput.pick({ job: true }).parse(data)
+        const { tracked, reason } = OpenedJob.partial({ found: true }).parse(result)
+        const { added } = SavedJob.partial().parse(result)
         const ids = opened.get(last) ?? new Set()
         opened.set(last, ids.add(job.jobId))
         if (added && !place.added.some(({ jobId }) => jobId === added.jobId))

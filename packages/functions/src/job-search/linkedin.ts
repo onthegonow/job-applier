@@ -22,6 +22,8 @@ import {
 import type {
   FindPlaceInput,
   FoundPlace,
+  OpenedJob,
+  OpenJobInput,
   SavedJob,
   SaveJobInput,
   SearchedPlace,
@@ -386,16 +388,13 @@ export async function searchPlace(
 const about = 'About the job'
 const notRead = 'Its page could not be read in full.'
 
-/**
- * Opens one listing, checks it once more and saves its whole posting to the tracker. A job is kept
- * by its number, so saving it again changes nothing.
- */
-export async function saveJob(
+/** Opens one listing, checks it once more and keeps its whole posting for `saveJob`. */
+export async function openJob(
   services: Services,
-  { runId, name, job }: z.infer<typeof SaveJobInput>,
-): Promise<z.infer<typeof SavedJob>> {
+  { runId, name, job }: z.infer<typeof OpenJobInput>,
+): Promise<z.infer<typeof OpenedJob>> {
   const { kysely: db, backgroundBrowser: browser } = services
-  const no = { added: null, tracked: false, reason: null, stop: null }
+  const no = { found: null, tracked: false, reason: null, stop: null }
   const search = await savedSearch(db)
   const result = await unlessStopped(services, async () => {
     const leave = leaveOf(runId)
@@ -433,9 +432,21 @@ export async function saveJob(
       ...(workplace ? [workplaceNames[workplace]] : []),
     ].join('\n')
     await receiveIntake(path.split('/').at(-1)!, [{ url, title, header, html, body }])
-    await archiveIntake(batchId, undefined, search)
-    await importJobs(db)
-    return { ...no, added: { jobId: job.jobId, title, company, location: place, workplace } }
+    const found = { jobId: job.jobId, title, company, location: place, workplace }
+    return { ...no, found: { ...found, batchId } }
   })
-  return 'added' in result ? result : { ...no, ...result }
+  return 'found' in result ? result : { ...no, ...result }
+}
+
+/**
+ * Puts an opened listing in the tracker. It uses no browser, so a failure is the app's own. A job is
+ * kept by its number, so saving it again changes nothing.
+ */
+export async function saveJob(
+  db: Kysely<DB>,
+  { batchId, ...added }: z.infer<typeof SaveJobInput>['found'],
+): Promise<z.infer<typeof SavedJob>> {
+  await archiveIntake(batchId, undefined, await savedSearch(db))
+  await importJobs(db)
+  return { added, tracked: false, reason: null, stop: null }
 }

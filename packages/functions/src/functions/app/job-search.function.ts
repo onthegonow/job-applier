@@ -18,6 +18,8 @@ import {
   JobSearchStarted,
   ReadJobSearchRunInput,
   SavedJob,
+  OpenedJob,
+  OpenJobInput,
   SaveJobInput,
   SearchedPlace,
   searchLimits,
@@ -28,7 +30,7 @@ import {
   SettleSearchInput,
   StartJobSearchInput,
 } from '../../job-search/job-search-run.schemas.js'
-import { findPlace, saveJob, searchPlace } from '../../job-search/linkedin.js'
+import { findPlace, openJob, saveJob, searchPlace } from '../../job-search/linkedin.js'
 import { previewMode, refuseInPreview } from '../../lib/preview.js'
 import { nextRun } from '../../lib/start-once.js'
 import { requireAutomation } from '../../providers/settings.js'
@@ -138,13 +140,21 @@ export const searchJobPlace = pikkuSessionlessFunc({
     searchPlace({ kysely, backgroundBrowser }, input),
 })
 
+export const openSearchedJob = pikkuSessionlessFunc({
+  description: 'Open one listing, check it and keep its whole posting.',
+  auth: false,
+  input: OpenJobInput,
+  output: OpenedJob,
+  func: async ({ kysely, backgroundBrowser }, input) =>
+    openJob({ kysely, backgroundBrowser }, input),
+})
+
 export const saveSearchedJob = pikkuSessionlessFunc({
-  description: 'Open one listing and add it to the tracker with its whole posting.',
+  description: 'Add an opened listing to the tracker.',
   auth: false,
   input: SaveJobInput,
   output: SavedJob,
-  func: async ({ kysely, backgroundBrowser }, input) =>
-    saveJob({ kysely, backgroundBrowser }, input),
+  func: async ({ kysely }, { found }) => saveJob(kysely, found),
 })
 
 export const settleJobSearch = pikkuSessionlessFunc({

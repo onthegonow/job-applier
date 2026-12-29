@@ -27,8 +27,10 @@ export const searchForJobs = pikkuWorkflowFunc({
       )
       let stop: 'sign_in' | 'limit' | 'browser' | null = null
       let unclear = false
+      let saved = false
+      let broken = false
       for (const area of plan.places) {
-        if (!stop) {
+        if (!stop && !broken) {
           try {
             const found = await workflow.do(
               `Look up ${area.place}`,
@@ -42,7 +44,7 @@ export const searchForJobs = pikkuWorkflowFunc({
               const opened = area.opened.map((id) => id)
               const added = area.added.map((id) => id)
               for (const search of area.searches) {
-                if (!stop) {
+                if (!stop && !broken) {
                   const results = await workflow.do(
                     `Read ${search.id}`,
                     'searchJobPlace',
@@ -60,19 +62,32 @@ export const searchForJobs = pikkuWorkflowFunc({
                   )
                   stop = results.stop
                   for (const job of results.open) {
-                    if (!stop) {
+                    if (!stop && !broken) {
                       opened.push(job.jobId)
+                      let ready = false
                       try {
-                        const saved = await workflow.do(
-                          `Save ${job.jobId} in ${area.place}`,
-                          'saveSearchedJob',
+                        const listing = await workflow.do(
+                          `Open ${job.jobId} in ${area.place}`,
+                          'openSearchedJob',
                           { runId: workflow.runId, place: area.place, name: found.name, job },
                           { retries: 2, retryDelay: '10s' },
                         )
-                        stop = saved.stop
-                        if (saved.added) added.push(job.jobId)
+                        stop = listing.stop
+                        if (listing.found) {
+                          ready = true
+                          await workflow.do(
+                            `Save ${job.jobId} in ${area.place}`,
+                            'saveSearchedJob',
+                            { place: area.place, job, found: listing.found },
+                            { retries: 2, retryDelay: '2s' },
+                          )
+                          saved = true
+                          added.push(job.jobId)
+                        }
                       } catch {
-                        // The run's own history says which listing failed. The others go on.
+                        // The run's own history says which listing failed. The others go on, unless
+                        // the app cannot save at all: then none is opened for nothing.
+                        if (ready && !saved) broken = true
                       }
                     }
                   }
@@ -84,6 +99,7 @@ export const searchForJobs = pikkuWorkflowFunc({
           }
         }
       }
+      if (broken) throw new Error('Job Applier could not save the first job it found.')
       await workflow.do(
         'Settle the search',
         'settleJobSearch',
