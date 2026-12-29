@@ -8,7 +8,14 @@ import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
 import { mailbox, newMail, readMailbox } from '../areas/mail.js'
 import { account, newcomer, send } from '../areas/outreach.js'
 import { requestMailbox } from './seeds.js'
-import { ownFound, peerRead, sessionIdeas, sessionPeers, stylePreference } from '../areas/peers.js'
+import {
+  ownFound,
+  peerComments,
+  peerRead,
+  sessionIdeas,
+  sessionPeers,
+  stylePreference,
+} from '../areas/peers.js'
 
 const numbers = (count: number) => Array.from({ length: count }, (_, i) => i + 1)
 const tailored = ({ prompt }: Task) => ({
@@ -146,7 +153,12 @@ export const answers: Record<string, Answer> = {
     when: /Return only JSON \{"profile":/,
     answer: { profile: peerRead(ownFound) },
   },
-  'learn from the votes': {
+  'comment on the examples': {
+    kind: 'text',
+    when: /Return only JSON \{"comments":/,
+    answer: peerComments(sessionPeers.length),
+  },
+  'compare with the picks': {
     kind: 'text',
     when: /Return only JSON \{"linkedin":/,
     answer: {

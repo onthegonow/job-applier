@@ -34,6 +34,7 @@ void test('each schedule runs as often as the app needs', () => {
     pollOutcomes: '*/5 * * * *',
     recoverCompanyResearch: '0 * * * *',
     recoverJobSearch: '*/10 * * * *',
+    recoverPeerStudies: '* * * * *',
     renewSearchIdeas: '30 * * * *',
     resendBugReports: '20 * * * *',
     resumeCatalogSync: '* * * * *',
@@ -55,6 +56,7 @@ void test('each pause and wait lasts as long as it should', () => {
   )
   assert.deepEqual(Object.fromEntries(waits), {
     'backUpTextTask: Look at the task': '30s for data,within',
+    'commentOnPeers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'connectorCatalogPlan: The connector confirms the planned rows': '15min',
     'dispatchCodex: Wait for this job': '15s for 1h',
     'dispatchCodex: Wait for the answer': '15s for 12h',
@@ -67,6 +69,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'interviewReply: tpl,Wait out the usage limit on the look ,item,again,': 'checkWait',
     'interviewReply: tpl,Wait out the usage limit on the proposal ,item,again,': 'proposalWait',
     'interviewReply: tpl,Wait out the usage limit on the send ,item,again,': 'sendWait',
+    'learnFromPeers: tpl,Let the votes settle ,item,round,': '30s',
     'learnFromPeers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'linkedinOutreach: Collect simultaneous approvals': '`${data.approvalSeconds ?? 15}s`',
     'linkedinOutreach: Wait for the browser': '30s for 24h',

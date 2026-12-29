@@ -1,21 +1,72 @@
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
+  commentsPrompt,
   lookAtPicks,
   PeerAnswer,
   peerPrompt,
+  PeerCommentsAnswer,
+  PeerCommentsWanted,
   PeerPicks,
+  saveCommented,
   saveLearned,
+  SavePeerCommentsInput,
   SavePeerLearningInput,
-  StartPeerLearningInput,
+  StartPeerTaskInput,
 } from '../../job-applier/peer-learning.js'
+import { findStudy, uncommented } from '../../job-applier/peer-study.js'
 import { PeerStudyKept, StudyKey } from '../../job-applier/peer-study.schemas.js'
 import { collectTask, startTask } from '../../providers/registry.js'
 import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
-// The steps of `peer-learning.workflow.ts`. The profiles and the résumé are only in the task's
+// The steps of `peer-comments.workflow.ts` and `peer-learning.workflow.ts`. The profiles and the résumé are only in the task's
 // prompt, which is deleted once the suggestions are saved.
 const stepOnly = 'This runs only as a workflow step'
+
+export const openPeerComments = pikkuSessionlessFunc({
+  description: 'Count the examples that the assistant has not commented on.',
+  auth: false,
+  input: StudyKey,
+  output: PeerCommentsWanted,
+  func: async ({ kysely }, { studyId }) => ({
+    kept: !!(await findStudy(kysely, studyId)),
+    open: (await uncommented(kysely, studyId)).length,
+  }),
+})
+
+export const startPeerCommentsTask = pikkuSessionlessFunc({
+  description: 'Ask the assistant which examples are good ones for this person, and why.',
+  auth: false,
+  input: StartPeerTaskInput,
+  output: StartedTextTask,
+  func: async ({ kysely, content }, { studyId, provider }, { workflowStep }) => {
+    if (!workflowStep) throw new ConflictError(stepOnly)
+    return startTask(
+      kysely,
+      {
+        taskId: workflowStep.invocationId,
+        runId: workflowStep.runId,
+        capability: 'text',
+        prompt: await commentsPrompt({ kysely, content }, studyId),
+        schema: PeerCommentsAnswer,
+        effort: 'medium',
+        tools: [],
+        deadlineMs: 20 * 60_000,
+        signal: new AbortController().signal,
+      },
+      provider,
+    )
+  },
+})
+
+export const savePeerComments = pikkuSessionlessFunc({
+  description: 'Keep the assistant’s picks and comments beside the person’s own votes.',
+  auth: false,
+  input: SavePeerCommentsInput,
+  output: PeerStudyKept,
+  func: async ({ kysely }, { studyId, task }) =>
+    saveCommented({ kysely }, studyId, await collectTask(kysely, task, PeerCommentsAnswer)),
+})
 
 export const openPeerPicks = pikkuSessionlessFunc({
   description: 'Count the examples to learn from, and say whether there is something to compare.',
@@ -26,9 +77,9 @@ export const openPeerPicks = pikkuSessionlessFunc({
 })
 
 export const startPeerLearningTask = pikkuSessionlessFunc({
-  description: 'Ask the assistant what the voted-up examples do well.',
+  description: 'Ask the assistant to compare the picked examples with the person’s own profile.',
   auth: false,
-  input: StartPeerLearningInput,
+  input: StartPeerTaskInput,
   output: StartedTextTask,
   func: async ({ kysely, content }, { studyId, provider }, { workflowStep }) => {
     if (!workflowStep) throw new ConflictError(stepOnly)
@@ -56,9 +107,13 @@ export const savePeerLearning = pikkuSessionlessFunc({
   auth: false,
   input: SavePeerLearningInput,
   output: PeerStudyKept,
-  func: async ({ kysely, content }, { studyId, picks, task }, { workflowStep }) => {
+  func: async ({ kysely, content }, { studyId, picks, mark, task }, { workflowStep }) => {
     if (!workflowStep) throw new ConflictError(stepOnly)
     const answer = await collectTask(kysely, task, PeerAnswer)
-    return saveLearned({ kysely, content }, { studyId, picks, runId: workflowStep.runId }, answer)
+    return saveLearned(
+      { kysely, content },
+      { studyId, picks, mark, runId: workflowStep.runId },
+      answer,
+    )
   },
 })

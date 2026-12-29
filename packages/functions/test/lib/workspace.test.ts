@@ -75,7 +75,7 @@ void test('the role examples study reads back with its votes and suggestions', a
   const { db } = await filled(t)
   const [{ id }] = await listStudies(db)
   const { study, profiles, suggestions, ownProfile } = await readStudy(db, id)
-  assert.deepEqual(study.counts, { found: 13, read: 13, up: 5, down: 2 })
+  assert.deepEqual(study.counts, { found: 13, read: 13, up: 5, down: 2, picked: 5 })
   assert.deepEqual(
     [study.state, study.learnState, study.canLearn, ownProfile],
     ['ready', 'done', true, true],

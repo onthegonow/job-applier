@@ -23,6 +23,9 @@ export const roleExamplesScenario = pikkuScenario<void, { studyId: string }>({
           'read profiles',
           'read profiles',
           'read own profile',
+          // Both follow without a click.
+          'comment on the examples',
+          'compare with the picks',
         ],
       },
       { virtualUser: assistant },
@@ -33,20 +36,13 @@ export const roleExamplesScenario = pikkuScenario<void, { studyId: string }>({
       { studyId },
       { virtualUser: visitor },
     )
-    await scenario.when('votes', 'votesOnTheExamples', { studyId }, { virtualUser: visitor })
-    await scenario.when('asks to learn', 'asksWhatToLearn', { studyId }, { virtualUser: visitor })
-    await scenario.when(
-      'learns',
-      'answersTasks',
-      { tasks: ['learn from the votes'] },
-      { virtualUser: assistant },
-    )
     const { first } = await scenario.then(
       'the suggestions are there',
       'seesTheSuggestions',
       { studyId },
       { virtualUser: visitor },
     )
+    await scenario.when('votes', 'votesOnTheExamples', { studyId }, { virtualUser: visitor })
     await scenario.when('decides', 'marksASuggestionDone', { id: first }, { virtualUser: visitor })
     await scenario.then(
       'the decision is kept',

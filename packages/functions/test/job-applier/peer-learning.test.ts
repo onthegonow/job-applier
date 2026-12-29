@@ -1,4 +1,4 @@
-// What the voted-up examples of a study teach. Every person, employer and text is invented.
+// What the picked examples of a study teach. Every person, employer and text is invented.
 import assert from 'node:assert/strict'
 import { test, type TestContext } from 'node:test'
 import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow'
@@ -22,10 +22,12 @@ import {
   decideSuggestion,
   deleteStudy,
   openStudy,
+  picksMark,
   readStudy,
   saveFound,
   saveOwnProfile,
   saveRead,
+  setLearnState,
   voteProfile,
 } from '../../src/job-applier/peer-study.js'
 import { preferencesFor } from '../../src/learning/preferences.js'
@@ -71,6 +73,8 @@ async function learning(t: TestContext, script: FakeReply[]) {
       steps[name].func({ kysely: db, logger } as never, data, wire),
   }
   const run = async (runId: string) => {
+    // The last vote was long ago. `peer-capture.test.ts` has a comparison that waits for votes.
+    await db.updateTable('jobApplierPeerStudies').set({ votedMs: 0 }).execute()
     const wire = { type: 'internal' } as const
     const options = { inline: true, runId }
     await workflows.startWorkflow('learnFromPeers', { studyId }, wire, rpc as never, options)
@@ -201,12 +205,17 @@ void test('a replay writes nothing twice, and a new run replaces only what is un
   const before = [await readStudy(db, studyId), await rules()] as const
   const task = { taskId: provider.calls[0].taskId, provider: 'fake' }
   const wire = { workflowStep: { runId: 'one', invocationId: 'x' } } as never
-  await savePeerLearning.func({ kysely: db } as never, { studyId, picks: 3, task }, wire)
+  const mark = await picksMark(db, studyId)
+  await savePeerLearning.func({ kysely: db } as never, { studyId, picks: 3, mark, task }, wire)
   assert.deepEqual((await readStudy(db, studyId)).suggestions, before[0].suggestions)
   assert.deepEqual(await rules(), before[1])
 
   const employer = before[0].suggestions.find(({ text }) => text === 'Name your employer.')!
   await decideSuggestion(db, { id: employer.id, choice: 0 })
+  // The same picks are not compared again, unless the person asks for it.
+  assert.deepEqual(await run('same'), { outcome: 'done' })
+  assert.equal(provider.calls.length, 1)
+  await setLearnState(db, studyId, 'running', { learnedMark: null })
   await run('two')
   const { suggestions } = await readStudy(db, studyId)
   assert.deepEqual(suggestions.map(({ text, state }) => `${text} ${state}`).sort(), [

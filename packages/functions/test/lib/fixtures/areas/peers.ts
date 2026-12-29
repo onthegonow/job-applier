@@ -4,6 +4,7 @@ import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import {
   openStudy,
+  picksMark,
   saveFound,
   saveOwnProfile,
   saveRead,
@@ -130,9 +131,21 @@ export async function seedPeers(db: Kysely<DB>) {
   await saveOwnProfile(db, studyId, peerRead(ownFound))
   for (const vote of sessionVotes) await voteProfile(db, { studyId, ...vote })
   await setStudyState(db, studyId, 'ready')
-  await saveSuggestions(db, studyId, [...sessionIdeas], 0)
+  await saveSuggestions(db, studyId, [...sessionIdeas], {
+    refusedRules: 0,
+    mark: await picksMark(db, studyId),
+  })
   await setLearnState(db, studyId, 'done')
   return studyId
 }
 /** What the same session taught about how a résumé should read. */
 export const stylePreference = 'Lead bullets with the scale of the product or team.'
+
+/** What the assistant says about the first `count` examples: it uses all but every fourth. */
+export const peerComments = (count: number) => ({
+  comments: Array.from({ length: count }, (_, i) => ({
+    number: i + 1,
+    pick: i % 4 === 3 ? 'leave_out' : 'use',
+    comment: i % 4 === 3 ? 'Its headline says little.' : 'Its headline names the role.',
+  })),
+})

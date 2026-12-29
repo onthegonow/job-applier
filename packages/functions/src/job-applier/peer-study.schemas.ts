@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { RuleSection } from '../learning/learning.schemas.js'
 
-/** Examples a study needs, voted up and read, before anything is learned from them. */
+/** Examples a comparison needs, picked and read, before anything is learned from them. */
 export const picksToLearn = 3
 /** The most people one study keeps. */
 export const maxPeers = 15
@@ -12,6 +12,8 @@ export type PeerStudyState = z.infer<typeof PeerStudyState>
 export const PeerLearnState = z.enum(['none', 'running', 'done', 'failed'])
 export type PeerLearnState = z.infer<typeof PeerLearnState>
 export const PeerVote = z.union([z.literal(-1), z.literal(0), z.literal(1)])
+/** The assistant's comments on the examples. They are written once the reading is done. */
+export const PeerCommentState = PeerLearnState
 
 export const PeerExperience = z.object({
   title: z.string(),
@@ -49,10 +51,17 @@ export const PeerRead = PeerFound.extend({
 export type PeerRead = z.infer<typeof PeerRead>
 export const PeerProfile = PeerRead.extend({
   readState: z.enum(['found', 'read', 'unreadable']),
+  /** The person's own vote and note. Their vote counts before the assistant's pick. */
   vote: PeerVote,
   note: z.string(),
+  /** What the assistant would do with it, and why. Null until it has looked. */
+  agentPick: z.union([z.literal(-1), z.literal(1)]).nullable(),
+  agentComment: z.string(),
 })
 export type PeerProfile = z.infer<typeof PeerProfile>
+/** What counts for an example: the person's vote or, without one, the assistant's pick. */
+export const pickOf = ({ vote, agentPick }: Pick<PeerProfile, 'vote' | 'agentPick'>) =>
+  vote || (agentPick ?? 0)
 
 export const PeerStudy = z.object({
   id: z.string(),
@@ -63,9 +72,21 @@ export const PeerStudy = z.object({
   state: PeerStudyState,
   /** A short code for why it needs the person or failed, such as `assistant`. */
   problem: z.string().nullable(),
-  counts: z.object({ found: z.number(), read: z.number(), up: z.number(), down: z.number() }),
+  counts: z.object({
+    found: z.number(),
+    read: z.number(),
+    /** The person's own votes. */
+    up: z.number(),
+    down: z.number(),
+    /** Read examples that a comparison uses: voted up or, without a vote, picked by the assistant. */
+    picked: z.number(),
+  }),
+  commentState: PeerCommentState,
+  /** A short code for why the comments stopped. */
+  commentProblem: z.string().nullable(),
+  /** The comparison with the person's own profile, résumé and job search. */
   learnState: PeerLearnState,
-  /** At least three examples are voted up and were read. */
+  /** At least three examples are picked and were read. */
   canLearn: z.boolean(),
   /** Résumé preferences that the rule check turned away. */
   refusedRules: z.number(),
@@ -137,7 +158,7 @@ export const PeerChoice = z.union([
 const suggestion = {
   id: z.string(),
   text: z.string(),
-  /** How many of the voted-up examples show it. 0 when it is about no example. */
+  /** How many of the picked examples show it. 0 when it is about no example. */
   support: z.number(),
   source: PeerSource,
   state: PeerSuggestionState,
@@ -173,11 +194,16 @@ export const isAnswered = (each: { choice: unknown; ownText: string; state: stri
 
 export const PeerStudyDetail = z.object({
   study: PeerStudy,
-  /** Voted up, then not voted on, then voted down. In the order they were found within each. */
+  /** Picked, then undecided, then left out. In the order they were found within each. */
   profiles: z.array(PeerProfile),
   suggestions: z.array(PeerSuggestion),
   /** Whether the person's own LinkedIn profile was read. */
   ownProfile: z.boolean(),
+  /**
+   * What the work waits for now, or null: the one browser, the person to stop changing votes, or
+   * the end of the assistant's usage limit.
+   */
+  waitsFor: z.enum(['browser', 'votes', 'limit']).nullable(),
 })
 
 export const ListPeerStudiesInput = z.object({})
@@ -214,7 +240,7 @@ export const PeerStudyStarted = z.object({
 export const VotePeerInput = StudyKey.extend({
   url: z.string().max(500).describe('The person’s profile link, as readPeerStudy gives it.'),
   vote: PeerVote.describe(
-    '1 to use the profile as an example, -1 to leave it out, 0 to take the vote back.',
+    '1 to use the profile as an example, -1 to leave it out, 0 to take the vote back, so that the assistant’s pick counts again.',
   ),
   note: z
     .string()
@@ -254,7 +280,7 @@ export const PlacePeerSuggestionsInput = StudyKey.extend({
           .min(0)
           .max(maxPeers)
           .describe(
-            'How many of the voted-up examples show it. At least 2 for the sources `research` and `both`, and 0 for the others.',
+            'How many of the picked examples show it. At least 2 for the sources `research` and `both`, and 0 for the others.',
           ),
         replaces: z
           .string()
@@ -287,15 +313,19 @@ export const StudyRolePeersResult = z.object({
   /** `deleted` when the person deleted the study while it ran. */
   outcome: z.enum(['ready', 'needs_person', 'failed', 'deleted']),
 })
+export const CommentOnPeersInput = StudyKey
+export const CommentOnPeersResult = z.object({ outcome: z.enum(['done', 'failed', 'deleted']) })
 export const LearnFromPeersInput = StudyKey
 export const LearnFromPeersResult = z.object({ outcome: z.enum(['done', 'failed', 'deleted']) })
 export const SettlePeerStudyInput = StudyKey.extend({
   state: PeerStudyState,
   problem: z.string().max(100).nullable(),
 })
-export const SettlePeerLearningInput = StudyKey.extend({
-  learnState: PeerLearnState,
+/** How a text task about a study ended: the comments or the comparison. */
+export const SettlePeerTaskInput = StudyKey.extend({
   problem: z.string().max(100).nullable(),
 })
+/** False when it was under way already, or when nothing is due or can start now. */
+export const PeerWorkStarted = z.object({ started: z.boolean() })
 /** False when the study is gone. The run then ends without saving anything. */
 export const PeerStudyKept = z.object({ kept: z.boolean() })

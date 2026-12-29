@@ -4,7 +4,8 @@ import { StudyRolePeersInput, StudyRolePeersResult } from '../job-applier/peer-s
 // The shape in `text-task.workflow.ts`, once for each part of a study, in the one LinkedIn browser
 // that outreach uses too. Each part keeps what it read, so a run that stops loses none of it and
 // the next run of the study goes on from there. Every task only reads, so it may be asked again.
-// Steps carry IDs and flags. The votes wait on their rows, not in this run.
+// Steps carry IDs and flags. The comments and the comparison
+// follow in runs of their own, without the browser.
 export const studyRolePeers = pikkuWorkflowFunc({
   description: 'Find and read people who hold a role. Nobody is contacted.',
   auth: false,
@@ -110,6 +111,10 @@ export const studyRolePeers = pikkuWorkflowFunc({
       if (!settled.kept) return { outcome: 'deleted' as const }
       if (problem) return { outcome: 'needs_person' as const }
       if (!left.enough) return { outcome: 'failed' as const }
+      await workflow.do('Go on with the comments', 'continuePeerStudy', data, {
+        retries: 2,
+        retryDelay: '2s',
+      })
       return { outcome: 'ready' as const }
     } catch (error) {
       const left = await workflow.do(
@@ -129,6 +134,10 @@ export const studyRolePeers = pikkuWorkflowFunc({
         },
         { retries: 2, retryDelay: '2s' },
       )
+      await workflow.do('Go on with what was read', 'continuePeerStudy', data, {
+        retries: 2,
+        retryDelay: '2s',
+      })
       throw new Error((error as Error).message)
     }
   },

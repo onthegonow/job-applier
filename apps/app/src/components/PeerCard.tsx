@@ -1,5 +1,5 @@
 import { useId, useState, type ReactNode } from 'react'
-import { ExternalLink, ThumbsDown, ThumbsUp } from 'lucide-react'
+import { ExternalLink, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react'
 import type { I18nString } from '@pikku/react'
 import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
@@ -61,6 +61,7 @@ export function PeerCard({ studyId, profile }: { studyId: string; profile: Profi
           {readState === 'found' ? m.peers__unread() : m.peers__unreadable()}
         </p>
       )}
+      <AssistantPick profile={profile} />
       {change.isError && (
         <p role="alert" className="text-sm text-destructive">
           {m.peers__voteFailed()}
@@ -77,6 +78,23 @@ export function PeerCard({ studyId, profile }: { studyId: string; profile: Profi
         </Button>
       </div>
     </Card>
+  )
+}
+
+/** What the assistant would do with an example, and why. The person's vote counts before it. */
+function AssistantPick({ profile: { agentPick, agentComment, vote } }: { profile: Profile }) {
+  if (!agentPick) return null
+  return (
+    <div className="space-y-1 text-sm wrap-anywhere">
+      <Badge variant={agentPick === 1 ? 'secondary' : 'outline'}>
+        <Sparkles aria-hidden />
+        {agentPick === 1 ? m.peers__agentUse() : m.peers__agentLeaveOut()}
+      </Badge>
+      {agentComment && <p>{asI18n(agentComment)}</p>}
+      {vote !== 0 && vote !== agentPick && (
+        <p className="text-xs text-muted-foreground">{m.peers__yourVote()}</p>
+      )}
+    </div>
   )
 }
 

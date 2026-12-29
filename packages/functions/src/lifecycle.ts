@@ -44,6 +44,9 @@ export const lifecycle = pikkuServerLifecycle({
     await schedulerService
       .scheduleRPC(1, 'recoverJobSearch', null)
       .catch((error) => logger.warn('A search goes on at the next schedule.', error))
+    await schedulerService
+      .scheduleRPC(1, 'recoverPeerStudies', null)
+      .catch((error) => logger.warn('Unfinished studies go on with the next schedule.', error))
     const gate = resolveVirtualUserSignIn(await variables.get(VIRTUAL_USER_SIGN_IN_OPT_IN_ENV))
     if (gate.reason !== 'allow-outside-dev-env') {
       return

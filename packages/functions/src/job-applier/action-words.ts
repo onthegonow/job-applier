@@ -38,7 +38,7 @@ export const words: Record<z.infer<typeof ActionKind>, string> = {
   firstSearch: 'Setup is done. Ask your assistant to run your first job search.',
   connectMail: 'Connect your mail to track replies to your applications.',
   jobSearch: 'The search for jobs needs you.',
-  peersReady: 'The LinkedIn profiles you asked for are read. Vote on the ones you like.',
+  peersReady: 'Your LinkedIn analysis is ready. Look at the examples and recommendations.',
   peersBlocked: 'Analyze LI Profile stopped and needs you.',
 }
 export const sentence = ({ kind, count = 0 }: { kind: keyof typeof words; count?: number }) =>
