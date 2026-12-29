@@ -1,5 +1,6 @@
 import { wireHTTP } from '#pikku/http'
 import {
+  commentOnPeerExamples,
   decidePeerSuggestion,
   deletePeerStudy,
   learnFromPeerPicks,
@@ -50,6 +51,13 @@ wireHTTP({
   route: '/peers/delete',
   auth: false,
   func: deletePeerStudy,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/peers/comment',
+  auth: false,
+  func: commentOnPeerExamples,
   middleware: [localOperator],
 })
 wireHTTP({

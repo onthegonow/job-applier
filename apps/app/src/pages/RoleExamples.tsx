@@ -34,13 +34,14 @@ import { useOnboarding } from '@/lib/onboarding'
 import {
   isGone,
   isReading,
+  pickOf,
   studyLabel,
   studyOf,
   useDeleteStudy,
-  useLearn,
   usePeerStudies,
   usePeerStudy,
   useStartStudy,
+  useWork,
   type Detail,
   type Started,
   type Study,
@@ -55,11 +56,14 @@ const problems: Record<string, typeof m.peers__problem_other> = {
   too_few: m.peers__problem_too_few,
   interrupted: m.peers__problem_interrupted,
 }
-const learnProblems: Record<string, typeof m.peers__learnFailed> = {
-  too_few_picks: m.peers__learnTooFew,
-  nothing_to_compare: m.peers__learnNothing,
+const textProblems: Record<string, typeof m.peers__learnFailed> = {
   signed_out: m.peers__learnSignedOut,
   quota: m.peers__learnQuota,
+}
+const learnProblems: typeof textProblems = {
+  ...textProblems,
+  too_few_picks: m.peers__learnTooFew,
+  nothing_to_compare: m.peers__learnNothing,
 }
 
 type StepId = 'role' | 'examples' | 'profile'
@@ -101,10 +105,26 @@ const Working = (({ className }: { className?: string }) => (
   <LoaderCircle aria-hidden className={`${className} motion-safe:animate-spin`} />
 )) as unknown as LucideIcon
 
-/** What the study does now, or null. */
-function working({ state, counts, learnState }: Study) {
+const waits = {
+  browser: m.peers__waitBrowser,
+  votes: m.peers__waitVotes,
+  limit: m.peers__waitLimit,
+}
+
+/** What the study does now or waits for, or null. */
+function working(
+  { state, counts, commentState, learnState }: Study,
+  waitsFor?: Detail['waitsFor'],
+) {
+  const works =
+    state === 'finding' ||
+    state === 'reading' ||
+    commentState === 'running' ||
+    learnState === 'running'
+  if (works && waitsFor) return waits[waitsFor]()
   if (state === 'finding') return m.peers__finding()
   if (state === 'reading') return m.peers__reading({ read: counts.read, total: counts.found })
+  if (commentState === 'running') return m.peers__commenting()
   return learnState === 'running' ? m.peers__learning() : null
 }
 
@@ -129,18 +149,21 @@ function Steps({
   const forLinkedIn = detail?.suggestions.filter((each) => each.target === 'linkedin') ?? []
   const answered = forLinkedIn.filter(isAnswered).length
   const picks =
-    detail?.profiles.filter((each) => each.vote === 1 && each.readState === 'read').length ?? 0
+    detail?.profiles.filter((each) => pickOf(each) === 1 && each.readState === 'read').length ?? 0
 
   const read = study?.state === 'ready'
   const stopped = study?.state === 'needs_person' || study?.state === 'failed'
   const compared = !!study && (study.learnState !== 'none' || forLinkedIn.length > 0)
+  const commenting = study?.commentState === 'running'
+  const finding = !!study && (isReading(study) || commenting)
+  const comparing = !finding && study?.learnState === 'running'
   // Until something can be compared, the person still has votes to give.
   const current: StepId = !study
     ? 'role'
-    : compared || (read && study.canLearn)
+    : !finding && (compared || (read && study.canLearn))
       ? 'profile'
       : 'examples'
-  const now = study ? working(study) : null
+  const now = study ? working(study, detail?.waitsFor) : null
   const steps = [
     {
       id: 'role' as const,
@@ -161,16 +184,16 @@ function Steps({
       title: m.peers__stepExamples(),
       result: !study
         ? m.peers__stepExamplesNone()
-        : isReading(study)
+        : finding
           ? now
           : stopped
             ? studyLabel(study)
             : m.peers__stepExamplesDone(study.counts),
       done: !!read,
-      running: !!study && isReading(study),
+      running: finding,
       content: study ? (
         <>
-          <StudyState study={study} onStarted={onOpen} onGone={onGone} />
+          <StudyState study={study} now={finding ? now : null} onStarted={onOpen} onGone={onGone} />
           {detail && <Examples detail={detail} />}
         </>
       ) : (
@@ -180,19 +203,23 @@ function Steps({
     {
       id: 'profile' as const,
       title: m.peers__stepProfile(),
-      result:
-        study?.learnState === 'running'
-          ? m.peers__learning()
-          : forLinkedIn.length
-            ? m.peers__answered({ count: answered, total: forLinkedIn.length })
-            : study?.learnState === 'failed'
-              ? m.peers__stateFailed()
-              : m.peers__stepProfileNone(),
+      result: comparing
+        ? now
+        : forLinkedIn.length
+          ? m.peers__answered({ count: answered, total: forLinkedIn.length })
+          : study?.learnState === 'failed'
+            ? m.peers__stateFailed()
+            : m.peers__stepProfileNone(),
       done: forLinkedIn.length > 0 && answered === forLinkedIn.length,
-      running: study?.learnState === 'running',
+      running: comparing,
       content:
         detail && study ? (
-          <Learning detail={detail} picks={picks} answered={answered} />
+          <Learning
+            detail={detail}
+            now={comparing ? now : null}
+            picks={picks}
+            answered={answered}
+          />
         ) : (
           <p>{m.peers__stepProfileNone()}</p>
         ),
@@ -285,8 +312,7 @@ function StudyLink({ study, current }: { study: Study; current: boolean }) {
           {m.peers__listCounts({
             date: new Date(study.createdAt).toLocaleDateString(),
             read: counts.read,
-            up: counts.up,
-            down: counts.down,
+            picked: counts.picked,
           })}
         </span>
       </Link>
@@ -383,10 +409,12 @@ function StartForm({
 
 function StudyState({
   study,
+  now,
   onStarted,
   onGone,
 }: {
   study: Study
+  now: I18nString | null
   onStarted: (studyId: string) => void
   onGone: () => void
 }) {
@@ -395,7 +423,6 @@ function StudyState({
   const again = useStartStudy()
   const remove = useDeleteStudy(id, onGone)
   const stopped = state === 'needs_person' || state === 'failed'
-  const now = isReading(study) && working(study)
   return (
     <div className="space-y-3">
       {now && <Busy text={now} />}
@@ -411,8 +438,9 @@ function StudyState({
           {study.problem === 'assistant' && <SettingsLink />}
         </Card>
       )}
+      {state === 'ready' && <Comments study={study} />}
       <div className="flex flex-wrap items-center gap-2">
-        {!isReading(study) && (
+        {!isReading(study) && study.commentState !== 'running' && (
           <Button
             size="sm"
             variant={state === 'needs_person' ? 'default' : 'outline'}
@@ -454,6 +482,38 @@ function StudyState({
       {(remove.isError || again.isError) && (
         <p role="alert" className="text-destructive">
           {remove.isError ? m.peers__deleteFailed() : problem(again.error, m.peers__startFailed())}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** Says when the assistant could not comment, or never did, with the way to have it done. */
+function Comments({ study: { id, commentState, commentProblem } }: { study: Study }) {
+  const refusal = useAutomationRefusal()
+  const ask = useWork(id, '/peers/comment')
+  if (commentState === 'done' || commentState === 'running') return null
+  const failed = commentState === 'failed'
+  return (
+    <div className="space-y-2">
+      <p role={failed ? 'alert' : undefined} className={failed ? 'text-destructive' : undefined}>
+        {failed
+          ? (textProblems[commentProblem ?? ''] ?? m.peers__commentsFailed)()
+          : m.peers__commentsNone()}
+      </p>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={refusal}
+        aria-disabled={ask.isPending}
+        onClick={() => !ask.isPending && ask.mutate()}
+      >
+        <Sparkles aria-hidden />
+        {m.peers__comment()}
+      </Button>
+      {ask.isError && (
+        <p role="alert" className="text-destructive">
+          {problem(ask.error, m.peers__commentsFailed())}
         </p>
       )}
     </div>
@@ -504,16 +564,18 @@ const ruleSections = {
 
 function Learning({
   detail: { study, suggestions, ownProfile },
+  now,
   picks,
   answered,
 }: {
   detail: Detail
+  now: I18nString | null
   picks: number
   answered: number
 }) {
   const refusal = useAutomationRefusal()
-  const learn = useLearn(study.id)
-  const running = learn.isPending || study.learnState === 'running'
+  const learn = useWork(study.id, '/peers/learn')
+  const running = learn.isPending || !!now
   const more = picksToLearn - picks
   const done = study.learnState === 'done'
   const forLinkedIn = suggestions.filter((each) => each.target === 'linkedin')
@@ -522,7 +584,7 @@ function Learning({
     <>
       <div className="space-y-3">
         <p className="text-muted-foreground">{m.peers__learnNote()}</p>
-        {running && <Busy text={m.peers__learning()} />}
+        {running && <Busy text={now ?? m.peers__learning()} />}
         <div className="flex flex-wrap items-center gap-3">
           {forLinkedIn.length > 0 && (
             <p className="font-medium">

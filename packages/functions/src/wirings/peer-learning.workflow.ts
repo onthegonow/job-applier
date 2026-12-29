@@ -1,30 +1,49 @@
 import { pikkuWorkflowFunc } from '#pikku/workflow'
 import { LearnFromPeersInput, LearnFromPeersResult } from '../job-applier/peer-study.schemas.js'
 
-// The shape in `text-task.workflow.ts`. The person starts it. What it finds waits on its rows, and
-// every résumé preference among it is switched off.
+// The shape in `text-task.workflow.ts`. It follows the comments and every change of a pick, and first
+// waits until the person has stopped changing votes. What it finds waits on its rows, and every
+// résumé preference among it is switched off. Picks that change while it asks make another run due.
 export const learnFromPeers = pikkuWorkflowFunc({
-  description: 'Learn from the examples the person voted up. Nothing is applied.',
+  description: 'Compare the picked examples with the person’s own profile. Nothing is applied.',
   auth: false,
   input: LearnFromPeersInput,
   output: LearnFromPeersResult,
   func: async (_services, data, { workflow }) => {
     let started = { taskId: '', provider: '' }
     try {
-      const opened = await workflow.do('Look at the picks', 'openPeerPicks', data, {
+      let opened = await workflow.do('Look at the picks', 'openPeerPicks', data, {
         retries: 2,
         retryDelay: '2s',
       })
+      for (const round of opened.rounds) {
+        if (!opened.settled) {
+          await workflow.sleep(`Let the votes settle ${round}`, '30s')
+          opened = await workflow.do(`Look at the picks again ${round}`, 'openPeerPicks', data, {
+            retries: 2,
+            retryDelay: '2s',
+          })
+        }
+      }
       if (!opened.kept) return { outcome: 'deleted' as const }
       if (opened.problem) {
         const stopped = await workflow.do(
           'Say why nothing was learned',
           'settlePeerLearning',
-          { studyId: data.studyId, learnState: 'failed', problem: opened.problem },
+          { studyId: data.studyId, problem: opened.problem },
           { retries: 2, retryDelay: '2s' },
         )
         if (!stopped.kept) return { outcome: 'deleted' as const }
         return { outcome: 'failed' as const }
+      }
+      if (opened.learned) {
+        await workflow.do(
+          'Keep what was found before',
+          'settlePeerLearning',
+          { studyId: data.studyId, problem: null },
+          { retries: 2, retryDelay: '2s' },
+        )
+        return { outcome: 'done' as const }
       }
       const chosen = await workflow.do(
         'Choose the assistant',
@@ -74,7 +93,7 @@ export const learnFromPeers = pikkuWorkflowFunc({
       const saved = await workflow.do(
         'Save the suggestions',
         'savePeerLearning',
-        { studyId: data.studyId, picks: opened.picks, task: started },
+        { studyId: data.studyId, picks: opened.picks, mark: opened.mark, task: started },
         { retries: 2, retryDelay: '5s' },
       )
       await workflow.do('Clear the task text', 'clearTextTask', started, {
@@ -85,7 +104,7 @@ export const learnFromPeers = pikkuWorkflowFunc({
       const done = await workflow.do(
         'Settle the learning',
         'settlePeerLearning',
-        { studyId: data.studyId, learnState: 'done', problem: null },
+        { studyId: data.studyId, problem: null },
         { retries: 2, retryDelay: '2s' },
       )
       if (!done.kept) return { outcome: 'deleted' as const }
@@ -96,7 +115,6 @@ export const learnFromPeers = pikkuWorkflowFunc({
         'settlePeerLearning',
         {
           studyId: data.studyId,
-          learnState: 'failed',
           problem: (error as { code?: string }).code ?? 'failed',
         },
         { retries: 2, retryDelay: '2s' },

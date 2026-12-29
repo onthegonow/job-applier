@@ -111,8 +111,13 @@ void test('a save that runs twice changes nothing, and never touches a vote', as
   await saveRead(db, id, [read(0)])
   await markUnreadable(db, id, [link(0), link(1)])
   const { study, ...after } = await readStudy(db, id)
-  assert.deepEqual(after, { profiles: before.profiles, suggestions: [], ownProfile: true })
-  assert.deepEqual(study.counts, { found: 15, read: 1, up: 1, down: 0 })
+  assert.deepEqual(after, {
+    profiles: before.profiles,
+    suggestions: [],
+    ownProfile: true,
+    waitsFor: null,
+  })
+  assert.deepEqual(study.counts, { found: 15, read: 1, up: 1, down: 0, picked: 1 })
   const [top] = after.profiles
   assert.deepEqual(
     [top.headline, top.about, top.readState, top.note, top.unreadable, top.extras],

@@ -31,6 +31,7 @@ const schedules = [
   'pollOutcomes',
   'recoverCompanyResearch',
   'recoverJobSearch',
+  'recoverPeerStudies',
   'renewSearchIdeas',
   'resendBugReports',
   'resumeCatalogSync',

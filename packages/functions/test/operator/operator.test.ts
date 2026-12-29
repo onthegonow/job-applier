@@ -86,6 +86,7 @@ const tools: Record<string, string | null> = {
   decidePeerSuggestion: '/peers/decide',
   placePeerSuggestions: null,
   deletePeerStudy: '/peers/delete',
+  commentOnPeerExamples: '/peers/comment',
   learnFromPeerPicks: '/peers/learn',
 }
 

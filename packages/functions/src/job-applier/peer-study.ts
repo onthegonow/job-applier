@@ -3,10 +3,12 @@ import { sql, type Kysely, type Selectable } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError, NotFoundError } from '#pikku/error'
+import type { SingletonServices } from '#pikku/function'
 import type { Rule } from '../learning/learning.schemas.js'
 import { suggestPeerRule } from '../learning/suggest-rules.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { readJobSearch } from './onboarding.js'
+import { digest } from './storage.js'
 import {
   maxPeers,
   PeerProfile,
@@ -34,6 +36,8 @@ const gone = () => new NotFoundError('This study was deleted.')
 /** One reading run for each study. A study that is opened again gets a new one. */
 export const studyWork = (studyId: string) =>
   ({ workflow: 'studyRolePeers', key: 'peers:' + studyId, again: 'when-finished' }) as const
+export const commentWork = (studyId: string) =>
+  ({ workflow: 'commentOnPeers', key: 'peers:' + studyId, again: 'when-finished' }) as const
 export const learnWork = (studyId: string) =>
   ({ workflow: 'learnFromPeers', key: 'peers:' + studyId, again: 'when-finished' }) as const
 
@@ -47,6 +51,9 @@ export function profileUrl(link: string): string | null {
     return null
   return `https://www.linkedin.com/in/${slug.toLowerCase()}/`
 }
+
+/** The same as `pickOf`. */
+const pick = sql<number>`case when vote <> 0 then vote else coalesce(agent_pick, 0) end`
 
 const studyRows = (db: Db) =>
   db
@@ -64,7 +71,7 @@ const studyRows = (db: Db) =>
         count(sql<boolean>`p.read_state = 'read'`).as('read'),
         count(sql<boolean>`p.vote = 1`).as('up'),
         count(sql<boolean>`p.vote = -1`).as('down'),
-        count(sql<boolean>`p.vote = 1 and p.read_state = 'read'`).as('picks'),
+        count(sql<boolean>`${pick} = 1 and p.read_state = 'read'`).as('picked'),
       ]
     })
 type StudyRow = Awaited<ReturnType<ReturnType<typeof studyRows>['executeTakeFirstOrThrow']>>
@@ -78,8 +85,9 @@ const toStudy = (row: StudyRow): PeerStudy =>
       read: Number(row.read),
       up: Number(row.up),
       down: Number(row.down),
+      picked: Number(row.picked),
     },
-    canLearn: Number(row.picks) >= picksToLearn,
+    canLearn: Number(row.picked) >= picksToLearn,
     createdAt: row.createdMs,
     updatedAt: row.updatedMs,
   })
@@ -103,15 +111,48 @@ export async function findStudy(db: Db, studyId: string): Promise<PeerStudy | nu
   return row ? toStudy(row) : null
 }
 
+/** Votes have settled once none has changed for this long. */
+const settlingMs = 30_000
+export const votesSettled = (votedMs: number | null, now = Date.now()) =>
+  now - (votedMs ?? 0) >= settlingMs
+
+type Runs = Pick<NonNullable<SingletonServices['workflowRunService']>, 'getRunSteps'>
+/** What the work on a study waits for. Its run knows of a usage limit, and the rows know the rest. */
+async function waitingFor(db: Db, row: StudyRow, runs?: Runs) {
+  const reads = row.state === 'finding' || row.state === 'reading'
+  const runId = reads
+    ? row.runId
+    : row.commentState === 'running'
+      ? row.commentRunId
+      : row.learnState === 'running'
+        ? row.learnRunId
+        : null
+  if (!runId) return null
+  const steps = (await runs?.getRunSteps(runId)) ?? []
+  if (
+    steps.some((s) => s.stepName.startsWith('Wait out the usage limit') && s.status !== 'succeeded')
+  )
+    return 'limit'
+  if (reads) {
+    const seat = db.selectFrom('jobApplierOutreachState').select('browserRun')
+    return (await seat.executeTakeFirst())?.browserRun === runId ? null : 'browser'
+  }
+  return runId === row.learnRunId && !votesSettled(row.votedMs) ? 'votes' : null
+}
+
 /** One study with its people and suggestions, as the page shows it. */
-export async function readStudy(db: Db, studyId: string): Promise<z.infer<typeof PeerStudyDetail>> {
+export async function readStudy(
+  db: Db,
+  studyId: string,
+  runs?: Runs,
+): Promise<z.infer<typeof PeerStudyDetail>> {
   const [row, people, ideas] = await Promise.all([
     studyRows(db).where('s.id', '=', studyId).executeTakeFirst(),
     db
       .selectFrom(profiles)
       .selectAll()
       .where('studyId', '=', studyId)
-      .orderBy('vote', 'desc')
+      .orderBy(pick, 'desc')
       .orderBy('position')
       .execute(),
     db
@@ -131,6 +172,7 @@ export async function readStudy(db: Db, studyId: string): Promise<z.infer<typeof
     profiles: people.map(toProfile),
     suggestions: ideas.map(toSuggestion),
     ownProfile: row.ownProfileJson !== null,
+    waitsFor: await waitingFor(db, row, runs),
   }
 }
 
@@ -225,6 +267,11 @@ async function change(
     learnState: PeerLearnState
     learnRunId: string
     refusedRules: number
+    learnedMark: string | null
+    commentState: PeerLearnState
+    commentProblem: string | null
+    commentRunId: string
+    votedMs: number
   }>,
 ) {
   const { numUpdatedRows } = await db
@@ -256,8 +303,150 @@ export const setLearnState = (
     learnRunId?: string
     refusedRules?: number
     problem?: string | null
+    /** Null makes the next comparison run although the picks are the same. */
+    learnedMark?: string | null
   } = {},
 ) => change(db, studyId, { learnState, ...rest })
+
+/** Records where the comments on the examples are. */
+export const setCommentState = (
+  db: Db,
+  studyId: string,
+  commentState: PeerLearnState,
+  rest: { commentRunId?: string; commentProblem?: string | null } = {},
+) => change(db, studyId, { commentState, ...rest })
+
+/** A mark of what a comparison learns from. It is another one after each change of a pick or note. */
+export async function picksMark(db: Db, studyId: string): Promise<string> {
+  const rows = await db
+    .selectFrom(profiles)
+    .select(['url', 'note', 'readState', pick.as('pick')])
+    .where('studyId', '=', studyId)
+    .where(pick, '<>', 0)
+    .orderBy('position')
+    .execute()
+  return digest(JSON.stringify(rows.map((row) => [row.url, row.pick, row.readState, row.note])))
+}
+
+/** The picks as they are now: their mark, the one last learned from, and whether they settled. */
+export async function readPicks(db: Db, studyId: string) {
+  const row = await db
+    .selectFrom(studies)
+    .select(['votedMs', 'learnedMark'])
+    .where('id', '=', studyId)
+    .executeTakeFirst()
+  if (!row) return null
+  const mark = await picksMark(db, studyId)
+  return { mark, learned: row.learnedMark === mark, settled: votesSettled(row.votedMs) }
+}
+
+/**
+ * Ends a comparison. Picks that changed while it ran leave it `running`: the check for
+ * unfinished studies then starts the next one. Read and written together, so no vote falls between.
+ */
+export const settleLearning = (db: Db, studyId: string, problem: string | null) =>
+  db.transaction().execute(async (tx) => {
+    const failed = problem !== null
+    const picks = failed ? null : await readPicks(tx, studyId)
+    const state = failed ? 'failed' : picks?.learned ? 'done' : 'running'
+    return setLearnState(tx, studyId, state, { problem })
+  })
+
+/** Whether the picks can be learned from and are others than those last learned from. */
+async function wantsComparison(db: Db, studyId: string) {
+  const study = await findStudy(db, studyId)
+  if (study?.state !== 'ready' || !study.canLearn || study.commentState === 'running') return false
+  return !(await readPicks(db, studyId))?.learned
+}
+
+// The saved states say which work is due. `continuePeerStudy` starts it, so what a crash cut off
+// between a save and the start of its run is found again.
+
+/** Records how the reading ended. With enough people, the assistant's comments are due next. */
+export const settleReading = (
+  db: Db,
+  studyId: string,
+  state: PeerStudyState,
+  problem: string | null,
+) =>
+  db.transaction().execute(async (tx) => {
+    if (!(await setStudyState(tx, studyId, state, problem))) return false
+    if (state !== 'ready') return true
+    if ((await uncommented(tx, studyId)).length)
+      return setCommentState(tx, studyId, 'running', { commentProblem: null })
+    return !(await wantsComparison(tx, studyId)) || setLearnState(tx, studyId, 'running')
+  })
+
+/** Ends the comments. With enough picks, the comparison is due next. */
+export const settleComments = (db: Db, studyId: string, problem: string | null) =>
+  db.transaction().execute(async (tx) => {
+    const state = problem === null ? 'done' : 'failed'
+    if (!(await setCommentState(tx, studyId, state, { commentProblem: problem }))) return false
+    if (problem !== null || !(await wantsComparison(tx, studyId))) return true
+    return setLearnState(tx, studyId, 'running', { problem: null })
+  })
+
+/** The workflow each unfinished study needs now, for all studies or for one. */
+export async function dueWork(db: Db, studyId?: string) {
+  const rows = await db
+    .selectFrom(studies)
+    .select(['id', 'state', 'commentState'])
+    .where((e) =>
+      e.or([
+        e('state', 'in', ['finding', 'reading']),
+        e('commentState', '=', 'running'),
+        e('learnState', '=', 'running'),
+      ]),
+    )
+    .$if(studyId !== undefined, (all) => all.where('id', '=', studyId!))
+    .execute()
+  return rows.map(({ id, state, commentState }) => ({
+    studyId: id,
+    work:
+      state === 'finding' || state === 'reading'
+        ? ('reading' as const)
+        : commentState === 'running'
+          ? ('comments' as const)
+          : ('comparison' as const),
+  }))
+}
+
+/** The read examples that the assistant has not commented on. `number` never changes. */
+export async function uncommented(db: Db, studyId: string) {
+  const rows = await db
+    .selectFrom(profiles)
+    .selectAll()
+    .where('studyId', '=', studyId)
+    .where('readState', '=', 'read')
+    .where('agentPick', 'is', null)
+    .orderBy('position')
+    .execute()
+  return rows.map((row) => ({ number: row.position + 1, profile: toProfile(row) }))
+}
+
+/**
+ * Keeps the assistant's pick and comment on each example, once. They have columns of their own, so
+ * the person's vote and note stay as they are. False when the study was deleted.
+ */
+export async function saveComments(
+  db: Db,
+  studyId: string,
+  comments: { number: number; pick: -1 | 1; comment: string }[],
+): Promise<boolean> {
+  return db.transaction().execute(async (tx) => {
+    if (!(await studyExists(tx, studyId))) return false
+    for (const { number, pick: agentPick, comment: agentComment } of comments)
+      await tx
+        .updateTable(profiles)
+        .set({ agentPick, agentComment })
+        .where('studyId', '=', studyId)
+        .where('position', '=', number - 1)
+        .where('readState', '=', 'read')
+        .where('agentPick', 'is', null)
+        .execute()
+    return true
+  })
+}
 
 /** Keeps the person's own profile, to compare with. */
 export const saveOwnProfile = (db: Db, studyId: string, own: PeerRead) =>
@@ -376,18 +565,30 @@ export async function markUnreadable(db: Db, studyId: string, links: string[]): 
 export async function voteProfile(
   db: Db,
   { studyId, url: link, vote, note }: z.infer<typeof VotePeerInput>,
+  /** Whether other picks make another comparison due. */
+  compare = false,
 ): Promise<PeerStudy> {
   const url = profileUrl(link)
   if (!url) throw new BadRequestError('Give the profile link as the study has it.')
-  const { numUpdatedRows } = await db
-    .updateTable(profiles)
-    .set({ vote, ...(note !== undefined && { note }) })
-    .where('studyId', '=', studyId)
-    .where('url', '=', url)
-    .executeTakeFirst()
-  const study = await findStudy(db, studyId)
+  const study = await db.transaction().execute(async (tx) => {
+    const before = await picksMark(tx, studyId)
+    const { numUpdatedRows } = await tx
+      .updateTable(profiles)
+      .set({ vote, ...(note !== undefined && { note }) })
+      .where('studyId', '=', studyId)
+      .where('url', '=', url)
+      .executeTakeFirst()
+    if (!(await studyExists(tx, studyId))) throw gone()
+    if (!numUpdatedRows) throw new NotFoundError('This profile is not in the study.')
+    // To agree with the assistant changes nothing for a comparison.
+    if ((await picksMark(tx, studyId)) !== before) {
+      await change(tx, studyId, { votedMs: Date.now() })
+      if (compare && (await wantsComparison(tx, studyId)))
+        await setLearnState(tx, studyId, 'running', { problem: null })
+    }
+    return findStudy(tx, studyId)
+  })
   if (!study) throw gone()
-  if (!numUpdatedRows) throw new NotFoundError('This profile is not in the study.')
   return study
 }
 
@@ -456,7 +657,7 @@ export async function decideSuggestion(
 export async function deleteStudy(db: Db, studyId: string): Promise<boolean> {
   const study = await db
     .selectFrom(studies)
-    .select(['runId', 'learnRunId'])
+    .select(['runId', 'commentRunId', 'learnRunId'])
     .where('id', '=', studyId)
     .executeTakeFirst()
   if (!study) return false
@@ -465,7 +666,7 @@ export async function deleteStudy(db: Db, studyId: string): Promise<boolean> {
     await tx.deleteFrom(profiles).where('studyId', '=', studyId).execute()
     await tx.deleteFrom(studies).where('id', '=', studyId).execute()
   })
-  const runs = [study.runId, study.learnRunId].filter((id) => id !== null)
+  const runs = [study.runId, study.commentRunId, study.learnRunId].filter((id) => id !== null)
   if (runs.length) {
     const queue = taskQueue(db)
     const tasks = await db
@@ -480,7 +681,7 @@ export async function deleteStudy(db: Db, studyId: string): Promise<boolean> {
 
 /**
  * Studies that wait for the person: a run that had to stop, or examples and recommendations that
- * they have neither voted on nor answered.
+ * they have neither voted on nor answered. One the assistant still works on waits for nobody.
  */
 export async function studiesForPerson(db: Db) {
   const rows = await studyRows(db)
@@ -497,11 +698,14 @@ export async function studiesForPerson(db: Db) {
     )
     .where('s.state', 'in', ['ready', 'needs_person'])
     .execute()
-  return rows.flatMap(({ id, state, runId, found, up, down, answered }) =>
-    state === 'needs_person' || (Number(found) && !Number(up) && !Number(down) && !answered)
+  return rows.flatMap((row) => {
+    const { id, state, runId } = row
+    const works = row.commentState === 'running' || row.learnState === 'running'
+    const looked = Number(row.up) + Number(row.down) > 0 || !!row.answered
+    return state === 'needs_person' || (Number(row.found) && !works && !looked)
       ? [{ id, state: state as 'ready' | 'needs_person', runId }]
-      : [],
-  )
+      : []
+  })
 }
 
 type Recommended = Omit<PeerRecommendation, 'text'>
@@ -620,7 +824,8 @@ export const placeSuggestions = (
 
 /**
  * Keeps what a learning run found, in place of what earlier runs suggested and the person has not
- * answered. What the main chat put there stays. A résumé preference also becomes a rule, switched off, and is decided once that rule was
+ * answered. What the main chat put there stays. Nothing is kept when the picks changed since `mark`
+ * was taken: the next comparison is due then. A résumé preference also becomes a rule, switched off, and is decided once that rule was
  * switched on or off. Every ID comes from the run, so saving again changes nothing. False when the
  * study was deleted.
  */
@@ -628,11 +833,13 @@ export async function saveSuggestions(
   db: Db,
   studyId: string,
   ideas: NewSuggestion[],
-  refusedRules: number,
+  { refusedRules, mark }: { refusedRules: number; mark: string },
 ): Promise<boolean> {
   const mine = new Set(ideas.map(({ id }) => id))
   return db.transaction().execute(async (tx) => {
-    if (!(await setLearnState(tx, studyId, 'running', { refusedRules }))) return false
+    if (!(await studyExists(tx, studyId))) return false
+    if ((await picksMark(tx, studyId)) !== mark) return true
+    await setLearnState(tx, studyId, 'running', { refusedRules, learnedMark: mark })
     const rows = await tx
       .selectFrom('jobApplierPeerSuggestions as s')
       .leftJoin('jobApplierLearningRules as r', 'r.ruleId', 's.ruleId')

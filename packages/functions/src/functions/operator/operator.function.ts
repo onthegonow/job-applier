@@ -177,6 +177,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
       decidePeerSuggestion: () => rpc.invoke('decidePeerSuggestion', data),
       placePeerSuggestions: () => rpc.invoke('placePeerSuggestions', data),
       deletePeerStudy: () => rpc.invoke('deletePeerStudy', data),
+      commentOnPeerExamples: () => rpc.invoke('commentOnPeerExamples', data),
       learnFromPeerPicks: () => rpc.invoke('learnFromPeerPicks', data),
     }
     if (!Object.hasOwn(tools, name) || !Object.hasOwn(getMCPToolsMeta(), name))

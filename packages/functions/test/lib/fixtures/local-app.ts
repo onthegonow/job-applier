@@ -53,7 +53,12 @@ type Pause = NonNullable<Parameters<typeof parseDurationString>[0]>
 /** Pikku hands a pause over in milliseconds, or as the text the workflow gives. */
 const milliseconds = (pause: number | string) =>
   typeof pause === 'number' ? pause : parseDurationString(pause as Pause)
-const launchChecks = ['recoverCompanyResearch', 'recoverLetterPdfs', 'renewSearchIdeas']
+const launchChecks = [
+  'recoverCompanyResearch',
+  'recoverLetterPdfs',
+  'recoverPeerStudies',
+  'renewSearchIdeas',
+]
 
 class QuickScheduler extends InMemorySchedulerService {
   launch = new Map<string, Promise<unknown>>()

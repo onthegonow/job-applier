@@ -1,6 +1,9 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { m } from '@/i18n/messages'
 import { desktop } from './desktop'
+import { pickOf } from '../../../../packages/functions/src/job-applier/peer-study.schemas'
+
+export { pickOf }
 
 const list = () => desktop.post('/peers/list', {})
 export const readStudy = (studyId: string) => desktop.post('/peers/read', { studyId })
@@ -16,7 +19,8 @@ const listKey = ['peer-studies']
 export const detailKey = (studyId: string) => ['peer-study', studyId]
 
 export const isReading = ({ state }: Study) => state === 'finding' || state === 'reading'
-const isBusy = (study: Study) => isReading(study) || study.learnState === 'running'
+const isBusy = (study: Study) =>
+  isReading(study) || study.commentState === 'running' || study.learnState === 'running'
 
 /** Every study, newest first. Read again while one of them is under way. */
 export const usePeerStudies = () =>
@@ -54,8 +58,8 @@ export function studyLabel(study: Study) {
   if (isReading(study)) return m.peers__stateReading()
   if (state === 'needs_person') return m.peers__stateNeeds()
   if (state === 'failed') return m.peers__stateFailed()
-  return counts.up
-    ? m.peers__statePicked({ count: counts.up })
+  return counts.picked
+    ? m.peers__statePicked({ count: counts.picked })
     : m.peers__stateReady({ count: counts.read })
 }
 
@@ -90,10 +94,11 @@ export function useStartStudy() {
   })
 }
 
-export function useLearn(studyId: string) {
+/** Asks the assistant again for what a study is missing: its comments, or the comparison. */
+export function useWork(studyId: string, route: '/peers/comment' | '/peers/learn') {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: () => desktop.post('/peers/learn', { studyId }),
+    mutationFn: () => desktop.post(route, { studyId }),
     onSuccess: (study) => show(client, study),
     onSettled: () => {
       settled(client)

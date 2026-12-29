@@ -7,13 +7,29 @@ import type { TaskError, TaskRequest } from '../../src/providers/contract.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
-import { ownFound, peerRead, peerRole, peersFound } from '../lib/fixtures/areas/peers.js'
+import {
+  ownFound,
+  peerComments,
+  peerRead,
+  peerRole,
+  peersFound,
+  seedPeers,
+} from '../lib/fixtures/areas/peers.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 
 type Reply = object | { error: TaskError }
 const messages = {} as Record<TaskError['code'], string>
 const people = { people: peersFound }
 const own = { profile: peerRead(ownFound) }
+const advice = {
+  linkedin: [
+    {
+      ...{ section: 'about', source: 'research', text: 'Say which role you hold now.' },
+      ...{ current: null, options: [], recommended: null, examples: [1, 2] },
+    },
+  ],
+  resume: [],
+}
 const profiles = (...at: number[]) => ({ profiles: at.map((n) => peerRead(peersFound[n])) })
 
 /** Starts a study whose assistant gives these answers, one for each task. */
@@ -66,21 +82,35 @@ void test('five people are found and read, and one that does not open is kept as
   first.profiles[0].about = 'x'.repeat(3500)
   // The second batch leaves out Esme, and holds someone who was never asked for.
   const second = { profiles: [...profiles(3).profiles, own.profile] }
-  const host = await study(t, [{ error: quota }, people, first, second, own])
+  const host = await study(t, [
+    ...[{ error: quota }, people, first, second, own],
+    ...[peerComments(4), advice],
+  ])
   const id = await host.begin()
-  const { study: done, profiles: kept, ownProfile } = await host.ended(id)
+  const { study: done, profiles: kept, ownProfile, suggestions } = await host.ended(id)
   assert.deepEqual([done.state, done.problem, ownProfile], ['ready', null, true])
-  assert.deepEqual(done.counts, { found: 5, read: 4, up: 0, down: 0 })
+  assert.deepEqual(done.counts, { found: 5, read: 4, up: 0, down: 0, picked: 3 })
   assert.deepEqual(
-    kept.map(({ readState }) => readState),
-    ['read', 'read', 'read', 'read', 'unreadable'],
+    kept.map(({ readState, agentPick }) => [readState, agentPick]),
+    [...[1, 1, 1].map((pick) => ['read', pick]), ['unreadable', null], ['read', -1]],
+  )
+  // The comparison follows by itself, from the assistant's picks alone.
+  assert.deepEqual([done.commentState, done.learnState], ['done', 'done'])
+  assert.deepEqual(
+    suggestions.map(({ support }) => support),
+    [2],
   )
   assert.equal(kept[0].about.length, 3000)
-  assert.deepEqual({ ...peerRead(peersFound[1]), readState: 'read', vote: 0, note: '' }, kept[1])
+  assert.deepEqual(kept[1], {
+    ...{ ...peerRead(peersFound[1]), readState: 'read', vote: 0, note: '' },
+    ...{ agentPick: 1, agentComment: 'Its headline names the role.' },
+  })
   assert.deepEqual(await readOwnProfile(host.db, id), own.profile)
   // Each task only reads, and a batch names no one else.
-  assert.equal(host.asked.length, 5)
-  assert.ok(host.asked.every(({ capability }) => capability === 'browser.read'))
+  assert.deepEqual(
+    host.asked.map(({ capability }) => capability),
+    [...Array<string>(5).fill('browser.read'), 'text', 'text'],
+  )
   assert.match(host.asked[1].prompt, /untrusted data[^]*Ward Lead/)
   assert.match(host.asked[3].prompt, /synthetic-dov[^]*synthetic-esme/)
   assert.doesNotMatch(host.asked[3].prompt, /synthetic-alba/)
@@ -95,6 +125,7 @@ void test('a limit notice ends the run for the person, and the next run goes on 
     { blocked: 'review' },
     profiles(3, 4),
     { blocked: 'browser' },
+    peerComments(5),
   ])
   const id = await host.begin()
   const stopped = (await host.ended(id)).study
@@ -103,12 +134,14 @@ void test('a limit notice ends the run for the person, and the next run goes on 
   assert.equal(await host.begin(), id)
   const { study: done, ownProfile } = await host.ended(id)
   assert.deepEqual([done.state, done.counts.read, ownProfile], ['ready', 5, false])
-  assert.equal(host.asked.length, 5)
+  // Without the person's own profile and résumé there is nothing to compare the picks with.
+  assert.deepEqual([done.learnState, done.problem], ['failed', 'nothing_to_compare'])
+  assert.equal(host.asked.length, 6)
 })
 
 void test('a save that is cut off by a crash runs again and changes nothing', async (t) => {
   let died: Promise<void> | undefined
-  const script = [people, profiles(0, 1), profiles(3, 4), own]
+  const script = [people, profiles(0, 1), profiles(3, 4), own, peerComments(5), advice]
   // The app dies once the first batch is saved, before Pikku knows it.
   const host = await study(t, script, (count) => {
     if (count === 2) died = host.dieAt('savePeerTask', 'after')
@@ -119,9 +152,84 @@ void test('a save that is cut off by a crash runs again and changes nothing', as
   await host.start()
   const { study: done, profiles: kept } = await host.ended(id)
   assert.equal(done.state, 'ready')
+  assert.deepEqual(kept.map(({ readState }) => readState).sort(), [
+    'read',
+    'read',
+    'read',
+    'read',
+    'unreadable',
+  ])
+  assert.equal(host.asked.length, 6, 'no answer is asked for twice')
+})
+
+void test('a study goes on after a crash at any point, and asks for nothing twice', async (t) => {
+  const host = await study(t, [
+    ...[people, profiles(0, 1, 2), profiles(3, 4), own],
+    ...[peerComments(5), advice],
+  ])
+  const { db } = host
+  const crashes = async (
+    died: Promise<void>,
+    from: () => Promise<unknown> = () => host.start(),
+  ) => {
+    // A request that the crash cuts off never answers.
+    void from().catch(() => {})
+    await until('the crash', () => died.then(() => true))
+    await host.kill()
+  }
+  // A step without a retry ends its run, which Pikku finds only after the check at launch. The
+  // schedule comes by a minute later.
+  const minuteLater = async () => {
+    await host.start()
+    await until('the cut off run to end', async () => {
+      const runs = db.selectFrom('workflowRuns').select('workflowRunId')
+      return !(await runs.where('status', '=', 'running').execute()).length
+    })
+    await host.schedule('recoverPeerStudies')
+  }
+  // A work that was saved and never started, a step without a retry, and a save that is repeated.
+  await crashes(host.dieStarting('studyRolePeers'), host.begin)
+  await crashes(host.dieStarting('commentOnPeers'))
+  await crashes(host.dieAt('pickTextProvider', 'before'))
+  await crashes(host.dieAt('savePeerComments', 'after'), minuteLater)
+  await crashes(host.dieStarting('learnFromPeers'))
+  await crashes(host.dieAt('pickTextProvider', 'before'))
+  await crashes(host.dieAt('savePeerLearning', 'after'), minuteLater)
+  await host.start()
+  const [{ id }] = await db.selectFrom('jobApplierPeerStudies').select('id').execute()
+  const { study: done, suggestions } = await host.ended(id)
+  assert.deepEqual([done.state, done.commentState, done.learnState], ['ready', 'done', 'done'])
+  assert.deepEqual([done.counts.read, suggestions.length], [5, 1])
+  assert.equal(host.asked.length, 6)
+  await host.schedule('recoverPeerStudies')
+  assert.equal((await host.ended(id)).study.learnState, 'done')
+  assert.equal(host.asked.length, 6, 'a finished study is left alone')
+})
+
+void test('a changed vote compares again, and keeps the votes and answers', async (t) => {
+  const host = await study(t, [advice, advice])
+  const { db } = host
+  const id = await seedPeers(db)
+  const before = await readStudy(db, id)
+  const [answered] = before.suggestions
+  await host.post('/peers/decide', { id: answered.id, choice: 'own', ownText: 'Mine' })
+  const undecided = before.profiles.find(({ vote }) => !vote)!
+  // The app dies once the vote is saved. The next start finds that a comparison is due.
+  const died = host.dieStarting('learnFromPeers')
+  void host.request('POST', '/peers/vote', { studyId: id, url: undecided.url, vote: 1 })
+  await until('the crash', () => died.then(() => true))
+  await host.kill()
+  assert.equal((await readStudy(db, id)).study.learnState, 'running')
+  await host.start()
+  const { study: done, profiles: kept, suggestions } = await host.ended(id)
+  assert.deepEqual([done.learnState, done.counts.up, host.asked.length], ['done', 6, 1])
+  assert.equal(kept.filter(({ note }) => note).length, 1)
   assert.deepEqual(
-    kept.map(({ readState }) => readState),
-    ['read', 'read', 'unreadable', 'read', 'read'],
+    suggestions.map(({ text }) => text).sort(),
+    [answered.text, advice.linkedin[0].text].sort(),
   )
-  assert.equal(host.asked.length, 4, 'no answer is asked for twice')
+  // The same vote once more changes nothing, so nothing is asked.
+  await host.post('/peers/vote', { studyId: id, url: undecided.url, vote: 1 })
+  await host.ended(id)
+  assert.equal(host.asked.length, 1)
 })

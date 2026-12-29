@@ -1,69 +1,67 @@
 import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import {
+  peerComments,
   peerRole,
   sessionIdeas,
   sessionPeers,
-  sessionVotes,
   stylePreference,
 } from '../lib/fixtures/areas/peers.js'
 import { eventually, page } from '../lib/fixtures/flows/calls.js'
 
 export type StudyRef = { studyId: string }
+const { comments } = peerComments(sessionPeers.length)
+const picked = comments.filter(({ pick }) => pick === 'use').length
 
 export const asksToStudyARole = pikkuScenarioStep<void, StudyRef & { earlier: string[] }>({
   name: 'asksToStudyARole',
   description: 'asks for examples of people who hold the role',
   virtualUser: true,
   default: async (_services, _data, { scenarioStep }) => {
-    const { post } = page(scenarioStep)
+    const { post, request } = page(scenarioStep)
     const earlier = (await post('/peers/list', {})).studies.map((study) => JSON.stringify(study))
     const { study, started } = await post('/peers/start', { ...peerRole, origin: 'page' })
     assert.equal(started, true)
+    const early = await request('POST', '/peers/learn', { studyId: study.id })
+    assert.equal(early.status, 409, 'nothing is compared before three examples are picked')
     return { studyId: study.id, earlier }
   },
 })
 
 export const seesEveryoneRead = pikkuScenarioStep<StudyRef, { read: number }>({
   name: 'seesEveryoneRead',
-  description: 'sees that everyone found was read',
+  description: 'sees that everyone found was read, with the assistant’s pick and comment on each',
   virtualUser: true,
   default: async (_services, { studyId }, { scenarioStep }) => {
     const { post } = page(scenarioStep)
-    const { study, ownProfile } = await eventually('the study to be ready', async () => {
+    const { study, ownProfile, profiles } = await eventually('the study to be ready', async () => {
       const now = await post('/peers/read', { studyId })
       assert.equal(now.study.problem, null)
-      return now.study.state === 'ready' && now
+      return now.study.commentState === 'done' && now
     })
     const all = sessionPeers.length
-    assert.deepEqual(study.counts, { found: all, read: all, up: 0, down: 0 })
-    assert.deepEqual([ownProfile, study.canLearn], [true, false])
+    assert.deepEqual(study.counts, { found: all, read: all, up: 0, down: 0, picked })
+    assert.deepEqual([ownProfile, study.canLearn, study.commentState], [true, true, 'done'])
+    assert.ok(profiles.every((each) => each.agentPick && each.agentComment && !each.vote))
     return { read: study.counts.read }
   },
 })
 
 export const votesOnTheExamples = pikkuScenarioStep<StudyRef, { up: number; down: number }>({
   name: 'votesOnTheExamples',
-  description: 'votes on the examples, and can learn only after that',
+  description: 'agrees with the assistant on two examples, which starts nothing',
   virtualUser: true,
   default: async (_services, { studyId }, { scenarioStep }) => {
-    const { post, request } = page(scenarioStep)
-    const early = await request('POST', '/peers/learn', { studyId })
-    assert.equal(early.status, 409, 'nothing is learned before three examples are voted up')
-    for (const vote of sessionVotes) await post('/peers/vote', { studyId, ...vote })
+    const { post } = page(scenarioStep)
+    const { profiles } = await post('/peers/read', { studyId })
+    for (const vote of [1, -1] as const) {
+      const { url } = profiles.find(({ agentPick }) => agentPick === vote)!
+      await post('/peers/vote', { studyId, url, vote })
+    }
     const { study } = await post('/peers/read', { studyId })
-    assert.deepEqual([study.counts.up, study.counts.down, study.canLearn], [5, 2, true])
-    return { up: study.counts.up, down: study.counts.down }
-  },
-})
-
-export const asksWhatToLearn = pikkuScenarioStep<StudyRef, StudyRef>({
-  name: 'asksWhatToLearn',
-  description: 'asks what the liked examples have in common',
-  virtualUser: true,
-  default: async (_services, { studyId }, { scenarioStep }) => {
-    await page(scenarioStep).post('/peers/learn', { studyId })
-    return { studyId }
+    const { up, down } = study.counts
+    assert.deepEqual([up, down, study.counts.picked, study.learnState], [1, 1, picked, 'done'])
+    return { up, down }
   },
 })
 
