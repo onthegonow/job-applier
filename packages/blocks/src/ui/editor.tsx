@@ -57,6 +57,8 @@ const editorVariants = cva(
       variant: {
         default: 'p-4',
         document: 'lab-editor p-4 text-sm leading-relaxed',
+        // Room for bullets beside the text.
+        resume: 'lab-editor p-4 ps-9 text-sm leading-relaxed',
       },
     },
   },

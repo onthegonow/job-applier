@@ -252,6 +252,18 @@ main:has([data-requirements-position]) {
 .lab-editor [data-active] {
   @apply rounded outline-2 outline-offset-2 outline-primary;
 }
+/* What a résumé's template prints around a field: a bullet, a separator, the end of the line. */
+.lab-editor [data-lead]::before {
+  content: attr(data-lead);
+}
+.lab-editor [data-end]::after {
+  content: attr(data-end);
+  white-space: pre;
+}
+/* An outline would also mark the end of the line, where the next one starts. */
+.lab-editor [data-active][data-joined] {
+  @apply bg-primary/20 outline-none;
+}
 .lab-editor[data-mode='viewing'] ins {
   display: none;
 }

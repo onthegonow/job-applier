@@ -3,10 +3,100 @@ import { SuggestionPlugin } from '@platejs/suggestion/react'
 import { getInlineSuggestionData } from '@platejs/suggestion'
 import { nextBulletKey } from '../lib/resume-bullets'
 
+const blocks = 'li,p,div,h1,h2,h3,h4,h5,h6,section,article,header,footer,main,body'
+
+/** The template's own styles that set the children of an element side by side. */
+function columns(template: Document) {
+  const sheet = new CSSStyleSheet()
+  sheet.replaceSync(
+    Array.from(template.querySelectorAll('style'), (style) => style.textContent).join('\n'),
+  )
+  return Array.from(sheet.cssRules).flatMap((rule) =>
+    rule instanceof CSSStyleRule &&
+    rule.style.display.includes('flex') &&
+    !rule.style.flexDirection.startsWith('column')
+      ? [rule.selectorText]
+      : [],
+  )
+}
+
+/** Where a field stands on its printed line, and the template's text between it and the one before. */
+export type Place = { line: number; first: boolean; last: boolean; gap: string; wide: boolean }
+export function templateLines(template: Document) {
+  const places = new Map<string, Place>()
+  const rows = columns(template)
+  let before: { el: HTMLElement; group: Element | null; place: Place } | undefined
+  for (const el of template.querySelectorAll<HTMLElement>('[data-field]')) {
+    // The header and the lines of a job flow on as one line, whatever columns the page has.
+    const flow = el.closest('li,h1,.headline,header,p,article')
+    const flows = !!flow?.matches('header,article')
+    const group = flow ?? el.closest(blocks)
+    const place: Place = { line: places.size, first: true, last: true, gap: '', wide: false }
+    if (before && before.group === group) {
+      const between = template.createRange()
+      between.setStartAfter(before.el)
+      between.setEndBefore(el)
+      const around = between.commonAncestorContainer
+      const row = around instanceof Element && rows.some((rule) => around.matches(rule))
+      const apart =
+        !row &&
+        (!!between.cloneContents().querySelector('br') ||
+          before.el.closest(blocks) !== el.closest(blocks))
+      if (flows || !apart) {
+        before.place.last = false
+        place.line = before.place.line
+        place.first = false
+        place.wide = row || apart
+        place.gap = between.toString().replace(/\s+/g, ' ')
+        if (place.wide && !place.gap.trim()) place.gap = ' '
+      }
+    }
+    places.set(el.dataset.field!, place)
+    before = { el, group, place }
+  }
+  return places
+}
+
 // Keep the template's stable field IDs. Pending changes are resolved only
-// by the review controls and crossing into a second field is never destructive.
-export function fixedFields(bullets: Set<string>) {
-  return createPlatePlugin({ key: 'resumeFields' }).overrideEditor(
+// by the review controls and crossing into another line is never destructive. The fields of one line
+// edit as one text, but each keeps its own.
+export function fixedFields(bullets: Set<string>, places = new Map<string, Place>()) {
+  return createPlatePlugin({
+    key: 'resumeFields',
+    handlers: {
+      // Three clicks select one line. A browser would take every joined line around it.
+      onClick({ editor, event }) {
+        if (event.detail !== 3 || !(event.target instanceof Element)) return
+        const field = event.target.closest<HTMLElement>('[data-field]')?.dataset.field
+        const line = places.get(field ?? '')?.line
+        const indexes = editor.children.flatMap((block, index) =>
+          block.field === field ||
+          (line !== undefined && places.get(String(block.field))?.line === line)
+            ? [index]
+            : [],
+        )
+        if (!field || !indexes.length) return
+        editor.tf.select({
+          anchor: editor.api.start([indexes[0]])!,
+          focus: editor.api.end([indexes.at(-1)!])!,
+        })
+        return true
+      },
+      // A browser puts text typed at the start of a field into the field before it on the line.
+      onDOMBeforeInput({ editor, event }) {
+        // Plate wraps the browser's event, whatever its type says.
+        const { inputType, data } = (event as unknown as { nativeEvent: InputEvent }).nativeEvent
+        const at = editor.selection?.anchor
+        if (inputType !== 'insertText' || !data || !at) return
+        if (!editor.api.isCollapsed() || !editor.api.isStart(at, [at.path[0]])) return
+        const place = places.get(String(editor.children[at.path[0]].field))
+        if (!place || place.first) return
+        event.preventDefault()
+        editor.tf.insertText(data)
+        return true
+      },
+    },
+  }).overrideEditor(
     ({
       editor,
       tf: {
@@ -27,9 +117,33 @@ export function fixedFields(bullets: Set<string>) {
         if (!block || typeof block.field !== 'string') return
         return { index, field: block.field, selection: s }
       }
+      const lineAt = (index: number) => {
+        const field = editor.children[index]?.field
+        return typeof field === 'string' ? places.get(field)?.line : undefined
+      }
+      const joined = (a: number, b: number) => lineAt(a) !== undefined && lineAt(a) === lineAt(b)
+      /** Deletes a selection across the fields of one line, in each field by itself. */
+      function deleteJoined() {
+        const edges = editor.selection && editor.api.edges(editor.selection)
+        if (!edges) return
+        const [start, end] = edges
+        const [from, to] = [start.path[0], end.path[0]]
+        if (from === to || !joined(from, to)) return
+        editor.tf.withNewBatch(() => {
+          for (let index = to; index >= from; index--) {
+            editor.tf.select({
+              anchor: index === from ? start : editor.api.start([index])!,
+              focus: index === to ? end : editor.api.end([index])!,
+            })
+            if (editor.api.isExpanded()) deleteFragment()
+          }
+          editor.tf.collapse({ edge: 'start' })
+        })
+      }
       return {
         transforms: {
           insertText(text, options) {
+            deleteJoined()
             const row = selected()
             if (!row) return
             if (
@@ -45,6 +159,7 @@ export function fixedFields(bullets: Set<string>) {
           },
           deleteFragment(options) {
             if (selected()) deleteFragment(options)
+            else deleteJoined()
           },
           deleteBackward(unit) {
             const row = selected()
@@ -56,12 +171,22 @@ export function fixedFields(bullets: Set<string>) {
               editor.api.string([row.index]) === ''
             )
               removeNodes({ at: [row.index] })
+            else if (joined(row.index - 1, row.index)) {
+              editor.tf.select(editor.api.end([row.index - 1])!)
+              editor.tf.deleteBackward(unit)
+            }
           },
           deleteForward(unit) {
             const row = selected()
-            if (row && !editor.api.isEnd(row.selection.anchor, [row.index])) deleteForward(unit)
+            if (!row) return
+            if (!editor.api.isEnd(row.selection.anchor, [row.index])) return deleteForward(unit)
+            if (joined(row.index, row.index + 1)) {
+              editor.tf.select(editor.api.start([row.index + 1])!)
+              editor.tf.deleteForward(unit)
+            }
           },
           insertBreak() {
+            deleteJoined()
             const row = selected()
             if (!row) return
             if (
@@ -79,6 +204,7 @@ export function fixedFields(bullets: Set<string>) {
             })
           },
           insertData(data) {
+            deleteJoined()
             if (selected()) insertText(data.getData('text/plain'))
           },
         },
