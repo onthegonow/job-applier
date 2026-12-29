@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { flowing, flowingPage, pageCount, renderDraft } from '../../src/job-applier/drafts.js'
-import { macPdfText, previewMacPdf, printMacResume } from '../../src/job-applier/mac-pdf.js'
+import { macPdfText, printMacResume } from '../../src/job-applier/mac-pdf.js'
 import { resumeBase } from '../../src/job-applier/resume-base.js'
 
 const page = (body: string) =>
@@ -42,7 +42,6 @@ void test(
     assert.deepEqual(links, ['https://example.org/person'])
     // Every line once, and none cut between two pages.
     assert.deepEqual(text.match(/Synthetic line \d+ end/g), lines)
-    await assert.rejects(previewMacPdf(pdf), /one-page/)
     assert.deepEqual(await macPdfText(Buffer.from('%PDF-1.4 damaged')), { text: '', links: [] })
   },
 )
@@ -138,13 +137,11 @@ void test('macOS prints without running scripts or loading anything', mac, async
   )
   assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
   assert.deepEqual(requests, [])
-  assert.equal((await previewMacPdf(pdf)).subarray(1, 4).toString(), 'PNG')
 })
 
 void test('a Mac without the system renderer says so', async () => {
   const missing = '/nonexistent/osascript'
   await assert.rejects(printMacResume(page('<p>Text</p>'), missing), /macOS could not create/)
-  await assert.rejects(previewMacPdf(Buffer.from('%PDF'), missing), /macOS could not create/)
 })
 
 void test('a renderer that stops early never yields a partial document', mac, async (t) => {

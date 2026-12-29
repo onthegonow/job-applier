@@ -412,18 +412,17 @@ export async function letters(
     const printed: LetterDraft = sole
       ? { ...current, region: sole === 'eu' ? 'EU' : 'US' }
       : current
-    const data = await render(printed, action === 'preview')
+    const data = await render(printed)
     if (action === 'export') publish(id, current, previous.version, data, paths)
     return data
   })
 }
 
-async function render(current: LetterDraft, preview: boolean) {
-  const local = desktopPdf({ draft: current, preview })
+async function render(current: LetterDraft) {
+  const local = desktopPdf({ draft: current })
   if (local) return local
-  const { renderLetterPdf, previewLetterPdf } = await import('./pdf.js')
-  const pdf = await renderLetterPdf(current)
-  return preview ? previewLetterPdf(pdf) : pdf
+  const { renderLetterPdf } = await import('./pdf.js')
+  return renderLetterPdf(current)
 }
 function pdfPath(id: string, current: LetterDraft, paths: JobApplierPaths) {
   const name = current.contact.name.trim().replace(/\s+/g, '-')
@@ -507,7 +506,7 @@ export async function syncLetterPdf(
   const { current, folder } = draft
   if (!current?.text.trim() || draft.version !== version || !(await enabled())) return 'skipped'
   if (currentPdf(id, draft, paths)) return 'ready'
-  const data = await render(current, false)
+  const data = await render(current)
   return lockedApplication(folder, async () => {
     const latest = readDraft(id, paths)
     if (latest.version !== version || !(await enabled())) return 'skipped' as const

@@ -78,6 +78,6 @@ const preview = await fetch(origin + '/editor/printCoverLetter', {
   body: JSON.stringify({ id: '42', action: 'preview', version: digest(draft) }),
 })
 assert.ok(preview.ok, await preview.clone().text())
-const png = Buffer.from((await preview.json()).base64, 'base64')
-assert.equal(png.readUInt32BE(0), 0x89504e47)
-console.log('Verified packaged cover letter PNG preview', png.length)
+const shown = Buffer.from((await preview.json()).base64, 'base64')
+assert.equal(shown.subarray(0, 5).toString(), '%PDF-')
+console.log('Verified packaged cover letter preview', shown.length)

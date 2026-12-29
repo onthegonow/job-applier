@@ -195,11 +195,8 @@ describe.skipIf(!built)('PDFs from the packaged Mac server', () => {
       expect(body).toHaveProperty('base64')
       return Buffer.from(body.base64, 'base64')
     }
-    const preview = await print('preview')
-    expect(preview.subarray(0, 4).toString('latin1')).toBe('\x89PNG')
-    // A4 at two pixels per point.
-    expect([preview.readUInt32BE(16), preview.readUInt32BE(20)]).toEqual([1191, 1684])
-    const pdf = await read(await print('export'))
+    const pdf = await read(await print('preview'))
+    expect(pdf).toEqual(await read(await print('export')))
     expect(pdf).toEqual(await read(await renderLetterPdf(draft)))
     expect(pdf.pages).toBe(1)
     expect(pdf.text).toContain('safely')

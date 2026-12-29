@@ -3,11 +3,15 @@ import { useQuery, useMutation } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { usePaneScroll } from '@/lib/pane'
+import { PdfPreview } from '@/components/editor/PdfPreview'
 import { m } from '@/i18n/messages'
 import { PlateWorkspace, type Entry, type PlateSnapshot } from './PlateWorkspace'
 import { project } from './model'
 
-type Props = Omit<ComponentProps<typeof PlateWorkspace>, 'initial' | 'onSave' | 'onRecord'> & {
+type Props = Omit<
+  ComponentProps<typeof PlateWorkspace>,
+  'initial' | 'onSave' | 'pdf' | 'onRecord'
+> & {
   jobId?: string
   fork?: string
   region: 'eu' | 'us' | 'eu-enterprise'
@@ -136,6 +140,24 @@ function Session({
         {...editor}
         changes={changes}
         initial={initial}
+        pdf={
+          editor.kind === 'resume' &&
+          editor.html && (
+            <PdfPreview
+              title={m.lab__print()}
+              id={['resume', jobId ?? fork ?? 'main', region].join(':')}
+              version={next ? undefined : editor.html}
+              print={() =>
+                desktop.post('/editor/previewResumePdf', {
+                  jobId,
+                  fork,
+                  region,
+                  fields: editor.fields,
+                })
+              }
+            />
+          )
+        }
         onRecord={(added) => entries.current.push(...added)}
         onSave={(snapshot) => {
           onEdit?.(snapshot)

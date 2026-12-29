@@ -9,6 +9,7 @@ import {
 } from '@project/blocks/ui/alert-dialog'
 import { GenerateButton } from '@/components/editor/Generation'
 import { LetterOutline, useLetterOutline } from '@/components/editor/LetterOutline'
+import { PdfPreview } from '@/components/editor/PdfPreview'
 import { LiveEditor } from '@/plate/LiveEditor'
 import { useNavigate } from '@tanstack/react-router'
 import { opposite } from '@/lib/comparison'
@@ -111,15 +112,6 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const { locked: generating, applying, waiting, result: completed } = outline.generation
   const scroll = usePaneScroll(paneKey + ':' + mode)
   const showingPreview = !marking && !inspecting && mode === 'preview'
-  const image = useQuery({
-    queryKey: ['letter-preview', id, draft?.version],
-    enabled: !!draft && showingPreview && panes.includes(documentSide),
-    queryFn: () =>
-      desktop.post('/editor/printCoverLetter', { action: 'preview', id, version: draft!.version }),
-    retry: false,
-    staleTime: Infinity,
-    gcTime: 0,
-  })
   const [working, setWorking] = useState(false)
   const [failure, fail] = useState('')
   const [exported, done] = useState(false)
@@ -513,7 +505,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
               }
             >
               <div
-                ref={draft && (!showingPreview || image.data) ? scroll : undefined}
+                ref={draft && !showingPreview ? scroll : undefined}
                 data-letter-scroll
                 className="absolute inset-0 overflow-auto"
               >
@@ -557,19 +549,18 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                       !inspecting ? (
                       <LetterOutline state={outline} version={draft.version} />
                     ) : showingPreview ? (
-                      image.data ? (
-                        <img
-                          src={'data:image/png;base64,' + image.data.base64}
-                          alt={m.job__preview()}
-                          className="w-full"
-                        />
-                      ) : image.isError ? (
-                        <Button variant="outline" onClick={() => void image.refetch()}>
-                          {m.job__retry()}
-                        </Button>
-                      ) : (
-                        <p role="status">{m.job__loading()}</p>
-                      )
+                      <PdfPreview
+                        title={m.job__preview()}
+                        id={'letter:' + id}
+                        version={dirty || working ? undefined : draft.version}
+                        print={() =>
+                          desktop.post('/editor/printCoverLetter', {
+                            action: 'preview',
+                            id,
+                            version: draft.version,
+                          })
+                        }
+                      />
                     ) : (
                       <div className="space-y-5 p-6 xl:p-10">
                         {(mode !== 'edit' || marking || inspecting) && (

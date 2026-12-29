@@ -1,4 +1,12 @@
-import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react'
 import {
   Plate,
   ParagraphPlugin,
@@ -38,7 +46,6 @@ import { useSearch } from '@tanstack/react-router'
 import { focused, useLanding } from '@/lib/landing'
 import { usePaneOpen } from '@/lib/pane'
 import { markPrompts } from '@/lib/passages'
-import { printedPages } from '@/lib/pages'
 import {
   type Discussion,
   DiscussionSave,
@@ -126,7 +133,7 @@ function layout(html: string) {
   const styles = new Map(
     slots.map((el) => [el.dataset.field!, lineStyle(el, places.get(el.dataset.field!)!)]),
   )
-  return { template, order, styles, bullets, places }
+  return { order, styles, bullets, places }
 }
 function Field(props: PlateElementProps) {
   const styles = useContext(Styles)
@@ -159,29 +166,6 @@ function Edit(props: PlateLeafProps) {
       }
     />
   )
-}
-export function preview(template: Document, fields: Record<string, string>) {
-  const copy = template.cloneNode(true) as Document
-  for (const slot of copy.querySelectorAll<HTMLElement>('[data-field]')) {
-    if (/^t\d+b\d+$/.test(slot.dataset.field ?? '')) slot.closest('li')?.remove()
-  }
-  for (const field of Object.keys(fields).sort().reverse()) {
-    if (!/^t\d+b\d+$/.test(field)) continue
-    const anchor = copy.querySelector('[data-field="' + field.split('b')[0] + '"]')?.closest('li')
-    if (!anchor) continue
-    const extra = anchor.cloneNode(true) as HTMLElement
-    extra.querySelector('[data-field]')?.setAttribute('data-field', field)
-    anchor.after(extra)
-  }
-  for (const slot of copy.querySelectorAll<HTMLElement>('[data-field]'))
-    slot.textContent = fields[slot.dataset.field!] ?? ''
-  // As in the PDF, a bullet without text leaves no dot.
-  for (const bullet of copy.querySelectorAll('li'))
-    bullet.style.display = bullet.textContent?.trim() ? '' : 'none'
-  copy
-    .querySelectorAll('a,script')
-    .forEach((node) => (node.tagName === 'SCRIPT' ? node.remove() : node.removeAttribute('href')))
-  return copy.documentElement.outerHTML
 }
 export type { Suggestion }
 type LiveChange = Pick<Suggestion, 'field' | 'text'> & Partial<Suggestion>
@@ -223,6 +207,8 @@ type Props = {
   onRecord?: (entries: Entry[]) => void
   onSelect?: (ids: string[]) => void
   locked?: boolean
+  /** The PDF of the saved text, for the PDF view. */
+  pdf?: ReactNode
   /** Whether the PDF view is open, for a page that keeps it while the document reloads. */
   print?: boolean
   onPrint?: (print: boolean) => void
@@ -240,11 +226,12 @@ export function PlateWorkspace({
   onRecord,
   onSelect,
   locked = false,
+  pdf,
   print: printing,
   onPrint,
   shaped,
 }: Props) {
-  const { template, order, styles, bullets, places } = useMemo(() => layout(html ?? ''), [html])
+  const { order, styles, bullets, places } = useMemo(() => layout(html ?? ''), [html])
   const [value, setValue] = useState(
     () => initial?.value ?? makeDocument(input, proposals, order.length ? order : undefined),
   )
@@ -422,7 +409,7 @@ export function PlateWorkspace({
                 {showComments ? m.lab__hide() : m.lab__show()}
               </Button>
               <CommentComposer show={() => toggleComments(true)} />
-              {kind === 'resume' && html && (
+              {pdf && (
                 <Button
                   size="sm"
                   variant="outline"
@@ -459,21 +446,7 @@ export function PlateWorkspace({
                 }
               >
                 {print ? (
-                  <iframe
-                    sandbox="allow-same-origin"
-                    title={m.lab__print()}
-                    className="size-full border-0"
-                    srcDoc={preview(template, fields)}
-                    onLoad={(e) => {
-                      const doc = e.currentTarget.contentDocument
-                      if (doc) {
-                        // Sets the paper's width, so that lines break as in the PDF.
-                        printedPages(doc, html ?? '')
-                        doc.documentElement.style.zoom = String(e.currentTarget.clientWidth / 816)
-                        markPrompts(doc)
-                      }
-                    }}
-                  />
+                  pdf
                 ) : (
                   <EditorContainer data-plate-scroll="" variant="default" className="h-full">
                     <Editor

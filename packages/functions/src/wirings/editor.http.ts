@@ -40,6 +40,7 @@ import {
   getResume,
   saveResume,
 } from '../functions/editor/resume.function.js'
+import { previewResumePdf } from '../functions/editor/preview-resume.function.js'
 wireHTTP({
   method: 'post',
   route: '/editor/getComparison',
@@ -58,6 +59,13 @@ wireHTTP({
   method: 'post',
   route: '/editor/getResume',
   func: getResume,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/editor/previewResumePdf',
+  func: previewResumePdf,
   auth: false,
   middleware: [localOperator],
 })

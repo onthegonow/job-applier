@@ -1,10 +1,9 @@
 import { join } from 'node:path'
 import PDFDocument from 'pdfkit'
-import type { Canvas } from '@napi-rs/canvas'
 import { UnprocessableContentError } from '#pikku/error'
 import { flows } from './drafts.js'
 import { resumeMisfit } from './mac-pdf-script.js'
-import { assertPrinted, overflows, previewMacPdf, printMacResume } from './mac-pdf.js'
+import { assertPrinted, overflows, printMacResume } from './mac-pdf.js'
 import { chromiumArgs, chromiumOverride, pathExists, type Region } from './storage.js'
 
 export type PrintableLetter = {
@@ -16,7 +15,7 @@ export type PrintableLetter = {
   contact: { name: string; email: string; website: string; phone?: string }
 }
 
-// Bun runs a compiled server from /$bunfs. It has no node_modules beside it for PDF.js, its canvas or Playwright.
+// Bun runs a compiled server from /$bunfs. It has no node_modules beside it for PDF.js or Playwright.
 const macApp = process.platform === 'darwin' && import.meta.url.includes('/$bunfs/')
 
 const fontDirectory = '/System/Library/Fonts/Supplemental'
@@ -164,30 +163,6 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
   })
   doc.end()
   return result
-}
-
-export async function previewLetterPdf(pdf: Buffer): Promise<Buffer> {
-  if (macApp) return previewMacPdf(pdf)
-  const loading = await openPdf(pdf)
-  try {
-    const document = await loading.promise
-    if (document.numPages !== 1) throw new Error('Letter preview requires a one-page PDF.')
-    const page = await document.getPage(1)
-    const viewport = page.getViewport({ scale: 2 })
-    // PDF.js loads the platform-specific renderer at runtime. Use its own
-    // drawing context so the backend bundler never inlines a native addon.
-    const factory = document.canvasFactory as {
-      create(width: number, height: number): { canvas: Canvas; context: CanvasRenderingContext2D }
-    }
-    const { canvas, context } = factory.create(
-      Math.ceil(viewport.width),
-      Math.ceil(viewport.height),
-    )
-    await page.render({ canvas: null, canvasContext: context, viewport }).promise
-    return canvas.toBuffer('image/png') as Buffer
-  } finally {
-    await loading.destroy()
-  }
 }
 
 export async function printResume(html: string): Promise<Buffer> {

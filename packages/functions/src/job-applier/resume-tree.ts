@@ -51,7 +51,13 @@ import { finishedLetterPdf, readDraft, syncLetterPdf } from './letters.js'
 import { onlyMain, resumeTreeGuide } from './onboarding-guide.js'
 import { resumePreferences } from './resume-reading.js'
 import { covers, industriesOf } from './resume-branch-match.js'
-import { buildResume, resumeFileStem } from './resumes.js'
+import {
+  assembleResume,
+  buildResume,
+  printedResume,
+  resumeFileStem,
+  tailoringOf,
+} from './resumes.js'
 import {
   HandoffDraft,
   ResumeHandoff,
@@ -69,7 +75,7 @@ import {
   type ResumeTree,
   type UpdateResumeInput,
 } from './resume-tree.schemas.js'
-import type { ResumeData } from './resume.schemas.js'
+import type { PreviewResumeInput, ResumeData } from './resume.schemas.js'
 import {
   defaultRegion,
   digest,
@@ -1023,6 +1029,44 @@ export async function exportPdf(
     writePrivate(join(row.exportFolder, name), readPrivate(pdf))
 }
 
+/** A résumé's text from the editor, as it goes to the printer. */
+const editedPage = (region: 'EU' | 'US', html: string) =>
+  ({
+    region,
+    release: { region, html_sha256: '', sha256: '' },
+    html,
+    changes: {},
+    original: '',
+    edited: { name: load(html)('h1').first().text() },
+  }) satisfies Parameters<typeof buildResume>[0]
+/** A main résumé that does not fit its page is printed over more pages. */
+const tooLong = (error: unknown) =>
+  error instanceof Error && /overflows|exceeds/.test(error.message)
+
+/** The PDF that an export of the saved text would make now. It writes and records nothing. */
+export async function previewResumePdf(
+  services: Services,
+  { region, jobId, fork, fields }: z.infer<typeof PreviewResumeInput>,
+) {
+  const paper = region === 'us' ? 'US' : 'EU'
+  const saved = fork
+    ? await openFork(services, fork)
+    : await editResume(region, undefined, undefined, jobId)
+  const ids = new Set([...Object.keys(saved.fields), ...Object.keys(fields)])
+  if ([...ids].some((id) => saved.fields[id] !== fields[id]))
+    throw new ConflictError('The saved résumé has changed. Open it again.')
+  if (jobId) {
+    const paths = jobApplierPaths()
+    return (await printedResume(assembleResume(paper, tailoringOf(jobId, paths), paths, jobId))).pdf
+  }
+  const { html } = saved
+  const print = async (page: string) => (await printedResume(editedPage(paper, page))).pdf
+  return print(html).catch((error: unknown) => {
+    if (!fork && !flows(html) && tooLong(error)) return print(flowing(html))
+    throw error
+  })
+}
+
 type Exported = z.infer<typeof ResumePdf>
 // Whoever calls a tool waits ten seconds for it, so what is left then is made by the next call.
 const exportMs = 5_000
@@ -1050,14 +1094,7 @@ async function exportOne(
     const html = renderDraft(draft.template, draft.fields)
     const region = row.region === 'eu' ? 'EU' : 'US'
     const toPrint = (html: string) => {
-      const page = {
-        region,
-        release: { region, html_sha256: '', sha256: '' },
-        html,
-        changes: {},
-        original: '',
-        edited: { name: load(html)('h1').first().text() },
-      } satisfies Parameters<typeof buildResume>[0]
+      const page = editedPage(region, html)
       const folder = join(
         jobApplierPaths().applier,
         'resume-tree',
@@ -1076,8 +1113,7 @@ async function exportOne(
     if (!printed) {
       if (late) return { state: 'pending', note: 'Not made yet. Call exportResumePdfs to go on.' }
       printed = await own.print().catch((error: unknown) => {
-        if (longer && error instanceof Error && /overflows|exceeds/.test(error.message))
-          return longer.print()
+        if (longer && tooLong(error)) return longer.print()
         throw error
       })
     }

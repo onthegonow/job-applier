@@ -163,6 +163,8 @@ async function copySettings(from: string | undefined, fresh: boolean): Promise<S
   )
   // Only the packaged server is given this. It then makes links without the /api that Vite needs.
   delete env.PIKKU_DATABASE_FILE
+  // A preview server starts no browser itself. Its separate renderer prints the PDFs offline.
+  env.JOB_APPLIER_RENDER_BUN = process.execPath
   return { data: join(to, 'data'), env, live: false }
 }
 
