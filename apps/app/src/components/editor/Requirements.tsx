@@ -515,11 +515,8 @@ export function ResumeChecklist({
   busy: boolean
 }) {
   const { paneKey } = useAttribution()
-  const linked = useContext(ReviewLinks)
+  // Open at first. After that only the person opens or closes it, whatever is selected beside it.
   const [show, set] = usePaneOpen(paneKey + ':' + region + ':panel', true)
-  useEffect(() => {
-    if (linked?.kind === region && linked.ids.length && !show) set(true)
-  }, [linked, region, show, set])
   const { rows, controls } = useAssessment(jobId, region, text, items, busy, revision)
   return (
     <CoveragePanel
