@@ -25,6 +25,7 @@ export const ResumeNode = z.object({
   isDefault: z.boolean(),
   location: z.string(),
   role: z.string(),
+  industry: z.string(),
   headline: z.string(),
   description: z.string(),
   /** It has unresolved [[prompts]], so it can be neither submitted nor merged. */
@@ -67,6 +68,7 @@ export const UpdateResumeInput = SetMainResumeInput.extend({
   description: note.optional(),
   location: note.optional().describe('The place it is for, in the person’s words.'),
   role: note.optional().describe('The kind of role it is for, in the person’s words.'),
+  industry: note.optional().describe('The industry it is for, in the person’s words.'),
   exportFolder: exportFolder.optional(),
 })
 export const ResumeFolderInput = z.object({
@@ -78,7 +80,7 @@ export const ForkResumeInput = z.object({
   parent: id
     .optional()
     .describe(
-      'ID of the résumé to start from, any one of them. Pick it yourself: the role fork that fits, or else the main that fits the job’s location. Without it, the app picks a main itself, by the job’s location when it can.',
+      'ID of the résumé to start from, any one of them. Leave it out for a job, and the app starts from the branch for the job’s role and industry under the main for its location, or else from that main. Give it when the person names one, or when a role fork under that main fits although its words differ from the job’s.',
     ),
   label: label
     .optional()
@@ -90,6 +92,7 @@ export const ForkResumeInput = z.object({
   description: note.optional().describe('What it is for, in a sentence.'),
   location: note.optional().describe('The place it is for, in the person’s words.'),
   role: note.optional().describe('The kind of role it is for, in the person’s words.'),
+  industry: note.optional().describe('The industry it is for, in the person’s words.'),
   paper: z
     .enum(['letter', 'a4'])
     .optional()

@@ -40,6 +40,7 @@ import {
   nextForProposal,
 } from '../../job-applier/document-proposals.js'
 import { hasPrompts, resume } from '../../job-applier/drafts.js'
+import { startFromBranch } from '../../job-applier/resume-tree.js'
 import { acceptedText } from '../../learning/learning-store.js'
 import { generationSentence, stepTitle } from '../../lib/step-name.js'
 export const readResumePlan = pikkuSessionlessFunc({
@@ -120,7 +121,11 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
           !['failed', 'cancelled', 'completed', 'succeeded'].includes(status.status)
         )
           return { runId: previous }
-        const run = await rpc.startWorkflow('generateReviewedDocument', snapshot)
+        // A first résumé starts from the branch for the job's role and industry, when there is one.
+        const side = data.region === 'EU' ? 'eu' : 'us'
+        const branched = !!resume && (await startFromBranch({ kysely, content }, data.id, side))
+        const facts = branched ? (await resumeContext(services, data)).snapshot : snapshot
+        const run = await rpc.startWorkflow('generateReviewedDocument', facts)
         writeJson(file, run.runId)
         return run
       },

@@ -20,7 +20,10 @@ function ResumePage() {
 }
 
 export const Route = createFileRoute('/app/resume')({
-  validateSearch: (s: Record<string, unknown>): { review?: 'eu' | 'us' } =>
-    s.review === 'eu' || s.review === 'us' ? { review: s.review } : {},
+  // `fork` is a résumé for a kind of role, which opens beside no job: jobId is then `main`.
+  validateSearch: (s: Record<string, unknown>): { review?: 'eu' | 'us'; fork?: string } => ({
+    ...((s.review === 'eu' || s.review === 'us') && { review: s.review }),
+    ...(typeof s.fork === 'string' && /^[\w-]{1,100}$/.test(s.fork) && { fork: s.fork }),
+  }),
   component: ResumePage,
 })

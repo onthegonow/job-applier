@@ -1,4 +1,4 @@
-import { Link, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { markPrompts } from '@/lib/passages'
 import { LiveEditor } from '@/plate/LiveEditor'
 import { resumeSuggestions, type PlateSnapshot } from '@/plate/PlateWorkspace'
@@ -27,19 +27,22 @@ import { desktop, usePendingEdit } from '@/lib/desktop'
 
 const getPair = (jobId?: string) => desktop.post('/editor/getComparison', { jobId })
 type SavedComparison = Awaited<ReturnType<typeof getPair>>
-type Pair = Omit<SavedComparison, 'branches' | 'enterprise'>
+type Pair = Omit<SavedComparison, 'branches' | 'enterprise' | 'forks'>
 type Region = 'eu' | 'us'
 export function HomePage() {
   const { id, job } = useJob()
+  const chosen = useSearch({ from: '/app/resume', select: (s) => s.fork })
+  const fork = id ? undefined : chosen
   const name = job?.company.trim() ?? ''
   const company = /^[A-Z]{7,}$/.test(name) ? name.charAt(0) + name.slice(1).toLowerCase() : name
   return (
-    <AttributionProvider step="resume" key={id} jobId={id}>
-      <Editor id={id} company={company} />
+    <AttributionProvider step="resume" key={fork ?? id} jobId={id}>
+      <Editor id={id} fork={fork} company={company} />
     </AttributionProvider>
   )
 }
-function Editor({ id, company }: { id: string; company: string }) {
+function Editor({ id, fork, company }: { id: string; fork?: string; company: string }) {
+  const nav = useNavigate()
   const attribution = useAttribution()
   const jobId = id || undefined
   const client = useQueryClient()
@@ -63,7 +66,11 @@ function Editor({ id, company }: { id: string; company: string }) {
     (requested && id
       ? { left: 'posting', right: requested, mode: 'right' }
       : data && { ...data, mode: initialMode(data) })
-  const pair = savedPair && (previewPosting ? withPosting(savedPair) : savedPair)
+  // A résumé for a kind of role is shown alone, like the only main one.
+  const branch = data?.forks.find((each) => each.id === fork)
+  const pair: Pair | undefined = branch
+    ? { left: branch.region, right: branch.region === 'us' ? 'eu' : 'us', mode: 'left' }
+    : savedPair && (previewPosting ? withPosting(savedPair) : savedPair)
   const mainTitle = (r: Region) =>
     only ? m.setup__resume() : r === 'us' ? m.job__us() : m.job__eu()
   const options = new Map<Pair['left'], string>()
@@ -93,6 +100,17 @@ function Editor({ id, company }: { id: string; company: string }) {
       <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
     ) : (
       m.job__loading()
+    )
+  if (fork && !branch)
+    return (
+      <p role="alert">
+        {m.branches__gone()}{' '}
+        <Button asChild size="inline" variant="link">
+          <Link to="/app/resume" search={{ jobId: 'main' }}>
+            {m.job__masters()}
+          </Link>
+        </Button>
+      </p>
     )
   function select(next: Pair) {
     const view = { left: next.left, right: next.right, mode: next.mode }
@@ -128,7 +146,7 @@ function Editor({ id, company }: { id: string; company: string }) {
         togglePosting={id ? togglePosting : undefined}
         busy={busy}
         mode={pair.mode}
-        single={!id && !!only}
+        single={!!branch || (!id && !!only)}
         actions={
           requirementsError ? (
             <span role="alert">{m.run__requirementsError()}</span>
@@ -140,7 +158,31 @@ function Editor({ id, company }: { id: string; company: string }) {
         onMode={(mode) => select({ ...pair, mode })}
         coverage={
           !id ? (
-            <span className="me-auto text-xs text-muted-foreground">{m.job__masterEdit()}</span>
+            <div className="me-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              {data.forks.length > 0 && (
+                <NativeSelect
+                  className="field-sizing-content"
+                  size="sm"
+                  aria-label={m.branches__open()}
+                  value={fork ?? ''}
+                  disabled={busy}
+                  onChange={(event) =>
+                    void nav({
+                      to: '/app/resume',
+                      search: { jobId: 'main', fork: event.currentTarget.value || undefined },
+                    })
+                  }
+                >
+                  <NativeSelectOption value="">{m.branches__mains()}</NativeSelectOption>
+                  {data.forks.map(({ id, name }) => (
+                    <NativeSelectOption key={id} value={id}>
+                      {asI18n(name)}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
+              {branch ? m.branches__edit() : m.job__masterEdit()}
+            </div>
           ) : (
             drafts.length > 0 && (
               <div
@@ -173,8 +215,9 @@ function Editor({ id, company }: { id: string; company: string }) {
           const region = key.startsWith('us') ? 'us' : 'eu'
           const draftKey = key === 'eu-enterprise' ? key : region
           const readOnly = key === 'eu-enterprise' ? !!id : key !== region
-          const parents =
-            key === 'eu-enterprise'
+          const parents: string[] = branch
+            ? branch.parents
+            : key === 'eu-enterprise'
               ? [m.job__eu()]
               : key === region && data.branches.includes(region)
                 ? region === 'eu' && data.enterprise
@@ -192,12 +235,12 @@ function Editor({ id, company }: { id: string; company: string }) {
                       {index > 0 && (
                         <ChevronRight aria-hidden="true" className="size-3 rtl:rotate-180" />
                       )}
-                      <strong className="font-medium text-foreground">{parent}</strong>
+                      <strong className="font-medium text-foreground">{asI18n(parent)}</strong>
                     </span>
                   ))}
                 </div>
               )}
-              <NativeSelect
+              {!branch && <NativeSelect
                 className="field-sizing-content"
                 size="sm"
                 value={key}
@@ -215,7 +258,7 @@ function Editor({ id, company }: { id: string; company: string }) {
                     {title}
                   </NativeSelectOption>
                 ))}
-              </NativeSelect>
+              </NativeSelect>}
             </>
           )
           return key === 'posting' ? (
@@ -229,8 +272,9 @@ function Editor({ id, company }: { id: string; company: string }) {
               key={key}
               picker={picker}
               region={region}
-              title={options.get(key)!}
+              title={branch ? branch.name : options.get(key)!}
               jobId={readOnly ? undefined : jobId}
+              fork={branch?.id}
               readOnly={readOnly}
               onBranch={() => markBranch(region)}
               onText={(text, revision) =>
@@ -261,6 +305,7 @@ function Draft({
   region,
   title,
   jobId,
+  fork,
   readOnly,
   onBranch,
   report,
@@ -274,14 +319,15 @@ function Draft({
   region: Region
   title: string
   jobId?: string
+  fork?: string
   readOnly: boolean
   onBranch: () => void
   onText: (text: string, revision: string) => void
   report: (changed: boolean) => void
 }) {
   const request = useMemo(
-    () => ({ jobId, region: kind === 'eu-enterprise' ? ('eu-enterprise' as const) : region }),
-    [jobId, kind, region],
+    () => ({ jobId, fork, region: kind === 'eu-enterprise' ? ('eu-enterprise' as const) : region }),
+    [jobId, fork, kind, region],
   )
   const [busy, setBusy] = useState(false)
   const [epoch, reset] = useState(0)
@@ -479,6 +525,7 @@ function Draft({
                 key={run + ':' + epoch}
                 kind="resume"
                 jobId={jobId}
+                fork={fork}
                 region={request.region}
                 run={run}
                 requirements={items}

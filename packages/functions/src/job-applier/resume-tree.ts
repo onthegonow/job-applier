@@ -12,6 +12,8 @@ import { previewMode } from '../lib/preview.js'
 import { appName } from '../providers/adapters/plugin-files.js'
 import { homeFolder } from '../providers/detect.js'
 import {
+  applyChanges,
+  branches,
   editorSnapshot,
   flowing,
   flows,
@@ -36,6 +38,7 @@ import {
   setEnterpriseParent,
   type Draft,
 } from './drafts.js'
+import { readTargets } from './search-targets.js'
 import {
   documentProposal,
   documentProposals,
@@ -45,6 +48,7 @@ import {
 import { finishedLetterPdf, readDraft, syncLetterPdf } from './letters.js'
 import { onlyMain, resumeTreeGuide } from './onboarding-guide.js'
 import { resumePreferences } from './resume-reading.js'
+import { covers, industriesOf, roleOf } from './resume-branch-match.js'
 import { buildResume, resumeFileStem } from './resumes.js'
 import {
   HandoffDraft,
@@ -63,6 +67,7 @@ import {
   type ResumeTree,
   type UpdateResumeInput,
 } from './resume-tree.schemas.js'
+import type { ResumeData } from './resume.schemas.js'
 import {
   defaultRegion,
   digest,
@@ -80,7 +85,7 @@ import { trackedJob, trackedJobs } from './tracked-jobs.js'
 
 type Db = Kysely<DB>
 type Content = ContentService
-type Services = { kysely: Db; content: Content }
+export type Services = { kysely: Db; content: Content }
 type Workflows = Partial<Pick<SingletonServices, 'workflowService'>>
 type Row = Selectable<DB['jobApplierResumes']>
 type NewRow = Insertable<DB['jobApplierResumes']>
@@ -465,11 +470,12 @@ async function view(
     isDefault: !!row.isDefault,
     location: row.location,
     role: row.role,
+    industry: row.industry,
     headline: row.headline,
     description: row.description,
     placeholder: draft ? hasPrompts(draft.fields) : !!row.placeholder,
     editable: !!draft,
-    inEditor: !!draft && (!!slotOf(row) || inJob(row)),
+    inEditor: !!draft && (!!slotOf(row) || inJob(row) || !row.jobId),
     exportFolder: row.exportFolder,
     pdf: file(resumePdf),
     letterPdf: row.jobId ? file(letterPdf) : null,
@@ -582,7 +588,7 @@ export const updateResume = (services: Services, input: z.infer<typeof UpdateRes
       at = await place(services, { region: row.region, jobId }, draft, { id: parentId ?? '' })
     }
     const isDefault = Number(input.isDefault ?? (label === 'main' && !!row.isDefault))
-    const { name = row.name, description, location, role } = input
+    const { name = row.name, description, location, role, industry } = input
     await db.transaction().execute(async (tx) => {
       if (isDefault)
         await tx
@@ -603,6 +609,7 @@ export const updateResume = (services: Services, input: z.infer<typeof UpdateRes
           ...(description !== undefined && { description }),
           ...(location !== undefined && { location }),
           ...(role !== undefined && { role }),
+          ...(industry !== undefined && { industry }),
           updatedMs: Date.now(),
         })
         .where('id', '=', row.id)
@@ -620,6 +627,60 @@ export const updateResume = (services: Services, input: z.infer<typeof UpdateRes
     return viewOf(services, row.id)
   })
 
+/** The résumés for a kind of role that the editor opens, each with what it was forked from. */
+export async function editableForks(db: Db) {
+  const { forks, names, rows } = await mainsAndForks(db)
+  const above = (row: Row): string[] => {
+    const parent = rows.find(({ id }) => id === row.parentId)
+    return parent ? [...above(parent), names.get(parent.id) ?? parent.name] : []
+  }
+  return forks.map(({ row }) => ({
+    id: row.id,
+    name: names.get(row.id) ?? row.name,
+    region: row.region,
+    parents: above(row),
+  }))
+}
+
+type ForkEdit = { changes: Record<string, string[]>; expectedVersion?: string }
+/**
+ * Opens a résumé that belongs to no job in the editor, and saves what is changed there. Only its
+ * own text changes: its parent and the résumés made from it have theirs.
+ */
+export async function openFork(services: Services, id: string, edit?: ForkEdit) {
+  const { kysely: db, content } = services
+  const open = async (): Promise<z.infer<typeof ResumeData>> => {
+    const row = find(edit ? await allRows(db) : await current(db), id)
+    const slot = slotOf(row)
+    if (slot) return editResume(slot, edit?.changes, rootOf(), undefined, edit?.expectedVersion)
+    if (row.jobId) throw new ConflictError('This résumé belongs to a job. Open that job instead.')
+    const draft = await draftOf(content, row)
+    if (!draft) throw new ConflictError('The app has no text of this résumé.')
+    const { template, fields } = draft
+    let version = digest(draft.raw)
+    let conflicts: string[] = []
+    if (edit) {
+      if (edit.expectedVersion && edit.expectedVersion !== version)
+        throw new ConflictError('The saved résumé has changed. Open it again.')
+      const { changed, ...found } = applyChanges(template, fields, edit.changes)
+      conflicts = found.conflicts
+      if (changed) {
+        const raw = JSON.stringify(fields, null, 2)
+        const fileKey = await store(content, { template, raw })
+        await db
+          .updateTable('jobApplierResumes')
+          .set({ fileKey, updatedMs: Date.now() })
+          .where('id', '=', id)
+          .execute()
+        if (row.fileKey) await content.deleteFile({ bucket, key: row.fileKey })
+        version = digest(raw)
+      }
+    }
+    return { fields, version, conflicts, html: renderDraft(template, fields), branched: false }
+  }
+  return edit ? alone(open) : open()
+}
+
 /** The main résumé for a job: the one for its place, or the default when that fits or is unclear. */
 function mainFor(rows: Row[], jobId?: string) {
   const mains = rows.filter((row) => row.label === 'main' && (!!row.fileKey || !!slotOf(row)))
@@ -632,32 +693,109 @@ function mainFor(rows: Row[], jobId?: string) {
   return main
 }
 
+/** The main résumé above a fork, or undefined when it hangs on none. */
+function mainAbove(rows: Row[], row: Row): Row | undefined {
+  if (row.label === 'main') return row
+  const parent = rows.find(({ id }) => id === row.parentId)
+  return parent && mainAbove(rows, parent)
+}
+/** A fork that hangs on no main belongs to the first one of its own region. */
+const belongsTo = (rows: Row[], mains: Row[], row: Row) =>
+  (mainAbove(rows, row) ?? mains.find(({ region }) => region === row.region))?.id
+const isRoleFork = (row: Row) => row.label === 'role' && !row.jobId && withText(row)
+
+/** The main résumés a person sees, the default one first, and each role fork with its main. */
+export async function mainsAndForks(db: Db) {
+  const all = await current(db)
+  const rows = shown(all, await paperOf(db))
+  const mains = rows
+    .filter((row) => row.label === 'main' && withText(row))
+    .sort((a, b) => b.isDefault - a.isDefault)
+  const forks = rows
+    .filter(isRoleFork)
+    .map((row) => ({ row, main: belongsTo(rows, mains, row) ?? null }))
+  return { rows, mains, forks, names: await displayNames(db, all) }
+}
+
+/**
+ * What a job's résumé starts from when nobody names it. Its place picks the main. Below that one,
+ * the branch for the job's role and most important industry goes first.
+ */
+async function startFor({ kysely: db, content }: Services, rows: Row[], jobId?: string) {
+  const main = mainFor(rows, jobId)
+  const job =
+    jobId &&
+    (await trackedJobs(db)
+      .select(['c.industry', 'j.detailsJson'])
+      .where('j.jobId', '=', jobId)
+      .executeTakeFirst())
+  if (!job) return { parent: main, main }
+  const [targets, paper] = await Promise.all([readTargets(db), paperOf(db)])
+  const role = roleOf(job.title, targets.roles)?.name
+  if (!role) return { parent: main, main }
+  const details = JSON.parse(job.detailsJson) as { industry?: string }
+  const industries = industriesOf(
+    [job.industry, details.industry].filter(Boolean).join(', '),
+    targets.industries,
+  )
+  // The only main résumé in two paper sizes is one, so what hangs on either size belongs to it.
+  const only = !!onlyOne(rows, paper)
+  const mains = rows.filter((row) => row.label === 'main' && withText(row))
+  const forks = rows.filter(
+    (row) => isRoleFork(row) && (only || belongsTo(rows, mains, row) === main.id),
+  )
+  for (const industry of industries)
+    for (const fork of forks)
+      if (covers(fork, { role, industry }, targets) && (await draftOf(content, fork)))
+        return { parent: fork, main }
+  return { parent: main, main }
+}
+
+/**
+ * Gives a job that has no copy of its own one from the branch that fits it, before its first text
+ * is written. Without such a branch the editor starts from the main résumé by itself.
+ */
+export async function startFromBranch(services: Services, jobId: string, region: Paper) {
+  if (branches(rootOf(), jobId).length) return false
+  const { parent, main } = await startFor(services, await current(services.kysely), jobId)
+  if (parent === main || main.region !== region) return false
+  await forkResume(services, { jobId })
+  return true
+}
+
 export const forkResume = (
   services: Services,
   input: z.infer<typeof ForkResumeInput>,
 ): Promise<z.infer<typeof ForkResumeOutput>> =>
   alone(async () => {
     const { kysely: db, content } = services
-    const { jobId, paper, description, location, role } = input
+    const { jobId, paper, description, location, role, industry } = input
     if (jobId && !(await trackedJob(db, jobId))) throw noSuchJob()
     const rows = await sync(db)
     const named = input.parent ? find(rows, input.parent) : undefined
     // The only main résumé stands for both paper sizes, so the job's place picks between them.
     const only = jobId && named && onlyOne(rows, await paperOf(db)) === named
-    const parent = named && !only ? named : mainFor(rows, jobId)
+    const start = named && !only ? null : await startFor(services, rows, jobId)
+    const parent = !start ? named! : only ? start.main : start.parent
     const label = input.label ?? (jobId ? 'opportunity' : 'role')
     if (label === 'main')
       throw new BadRequestError('Fork it first, then call setMainResume with the fork.')
-    const name = input.name ?? (jobId ? await jobName(db, jobId, parent) : null)
+    const name = input.name ?? (jobId ? await jobName(db, jobId, start?.main ?? parent) : null)
     if (!name) throw new BadRequestError('Name the fork.')
-    // The parent, name and job are what a repeated call has in common with the first.
+    // The parent, name and job are what a repeated call has in common with the first. When nobody
+    // named a parent, a branch made since then does not start a second one.
     const there = rows.find(
-      (row) => row.parentId === parent.id && same(row.name, name) && row.jobId === (jobId ?? null),
+      (row) =>
+        row.jobId === (jobId ?? null) &&
+        ((same(row.name, name) && ((!!jobId && !named) || row.parentId === parent.id)) ||
+          (!named && !input.name && inJob(row))),
     )
     if (there) return { resume: await viewOf(services, there.id), created: false }
     const draft = await draftOf(content, parent)
     if (!draft) throw new ConflictError('The résumé to fork from has no text here.')
-    const region: Paper = paper ? (paper === 'a4' ? 'eu' : 'us') : parent.region
+    // A branch of the only main résumé stands for both paper sizes too.
+    const own = start && madeByApp(draft.template) ? start.main.region : parent.region
+    const region: Paper = paper ? (paper === 'a4' ? 'eu' : 'us') : own
     if (region !== parent.region) {
       if (!madeByApp(draft.template))
         throw new ConflictError('This résumé has its own page design, so its paper size is fixed.')
@@ -673,7 +811,8 @@ export const forkResume = (
         ...(await place(services, row, draft, parent)),
         description,
         role,
-        location: location ?? (paper ? region.toUpperCase() : parent.location),
+        industry,
+        location: location ?? (paper || region !== parent.region ? region.toUpperCase() : parent.location),
         placeholder: Number(hasPrompts(draft.fields)),
         ...(exportFolder && { exportFolder }),
       },

@@ -7,6 +7,11 @@ export const ComparisonInput = z.object({
     .string()
     .regex(/^\d{1,32}$/)
     .optional(),
+  /** A résumé for a kind of role, by its ID in the tree. It belongs to no job. */
+  fork: z
+    .string()
+    .regex(/^[\w-]{1,100}$/)
+    .optional(),
 })
 export const ResumeView = z.object({
   left: DraftVersion,
@@ -16,6 +21,16 @@ export const ResumeView = z.object({
 export const ComparisonData = ResumeView.extend({
   branches: z.array(ResumeRegion),
   enterprise: z.boolean(),
+  /** The résumés for a kind of role, on the page of the main ones. */
+  forks: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      region: ResumeRegion,
+      /** What it was forked from, the main résumé first. */
+      parents: z.array(z.string()),
+    }),
+  ),
 })
 export const SaveComparisonInput = ComparisonInput.extend({ view: ResumeView })
 export const ResumeData = z.object({

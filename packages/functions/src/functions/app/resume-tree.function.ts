@@ -56,7 +56,7 @@ export const setMainResume = pikkuSessionlessFunc({
 export const forkResume = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Make a new résumé that starts as a copy of any other. The person decides what to fork and why. Make one for a job (`jobId`) for every application you tailor, from the role fork that fits or else the main that fits the job’s location, and never edit those for one job. Give that one as `parent` and say which one you start from. Make one for a kind of role when such roles need their own wording. The parent never changes. The first fork for a job is the one its application uses. A repeated call returns the fork that is there.',
+    'Make a new résumé that starts as a copy of any other. The person decides what to fork and why. Make one for a job (`jobId`) for every application you tailor, and never edit a main or a role fork for one job. Without `parent` it starts from the branch for the job’s role and industry under the main for its location, or else from that main. Tell the person which one it started from, which is the `parent` in the answer. Make one for a kind of role when such roles need their own wording. The parent never changes. The first fork for a job is the one its application uses. A repeated call returns the fork that is there.',
   auth: false,
   input: ForkResumeInput,
   output: ForkResumeOutput,
@@ -118,7 +118,7 @@ export const exportLetterPdf = pikkuSessionlessFunc({
 export const updateResume = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Change what the app knows about a résumé, as the person says: its name, label, parent, job, place, kind of role, description, or the folder its PDFs are exported to. Leave out what stays. Its text does not change, and neither do its forks. PDFs that are there are copied to a new folder.',
+    'Change what the app knows about a résumé, as the person says: its name, label, parent, job, place, kind of role, industry, description, or the folder its PDFs are exported to. Leave out what stays. Its text does not change, and neither do its forks. PDFs that are there are copied to a new folder.',
   auth: false,
   input: UpdateResumeInput,
   output: ResumeNode,
