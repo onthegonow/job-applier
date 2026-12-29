@@ -144,7 +144,11 @@ function Submitted({
               ))}
             </NativeSelect>
             <span role="status" className="text-xs text-muted-foreground">
-              {version ? m.sent__earlier() : !versions.length ? m.sent__noVersions() : null}
+              {version
+                ? m.sent__earlier()
+                : versions.length
+                  ? m.sent__grouped()
+                  : m.sent__noVersions()}
             </span>
           </>
         }

@@ -1643,6 +1643,7 @@
   "sent__savedNow": "Saved now",
   "sent__until": "Until {date}",
   "sent__earlier": "An earlier version, read-only. It is not what you submitted.",
+  "sent__grouped": "Autosaves made while you were typing are left out.",
   "sent__noVersions": "No earlier versions are saved.",
   "sent__noCopy": "The app kept no copy of what you submitted. This is the text saved now.",
   "sent__noText": "No text is saved for this document.",

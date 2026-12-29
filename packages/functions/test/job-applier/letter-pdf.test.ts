@@ -13,7 +13,12 @@ import { letterDate } from '../../src/job-applier/pdf.js'
 import { resumeBase } from '../../src/job-applier/resume-base.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { archiveOpportunity } from '../../src/job-applier/scout.js'
-import { digest, writeJson, writePrivate } from '../../src/job-applier/storage.js'
+import {
+  applicationFolder,
+  digest,
+  writeJson,
+  writePrivate,
+} from '../../src/job-applier/storage.js'
 import { importJobs, readTracker } from '../../src/job-applier/tracker.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
@@ -476,6 +481,22 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   })
 
   // What was said and what each text was made from can still be read, also of the texts replaced.
+  const day = 86_400_000
+  const began = 1_700_000_000_000
+  const older = [
+    // Older files are named by nanoseconds.
+    [began + '000000-abc123', 'The first letter.'],
+    [began + 60_000 + '-a', 'The first letter, half ty'],
+    [began + 120_000 + '-b', 'The first letter, half typed.'],
+    [began + day + '-c', 'What the first day ended with.'],
+    [began + day + 60_000 + '-d', 'A second d'],
+    [began + 2 * day + '-e', 'What the first day ended with.'],
+  ]
+  for (const [name, each] of older)
+    writePrivate(
+      join(applicationFolder(jobId, paths), 'letter-history', name + '.json'),
+      JSON.stringify({ text: each }),
+    )
   const post = (route: string, input: object) => app.request('POST', route, { jobId, ...input })
   const { review: about, versions, frozen } = (await post('/editor/submission', {})).body
   assert.equal(frozen, false)
@@ -498,6 +519,12 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   const earlier = async (document: 'resume' | 'letter', id: string) =>
     (await post('/editor/submission/version', { document, region: 'eu', id })).body.content
   assert.equal(await earlier('letter', versions.letter[0].id), text)
+  // Of the autosaves, only what each stretch of editing ended with, and each text once.
+  assert.deepEqual(versions.letter.slice(1), [
+    { id: began + 2 * day + '-e.json', atMs: began + 2 * day },
+    { id: began + '000000-abc123.json', atMs: began },
+  ])
+  assert.equal(await earlier('letter', began + 60_000 + '-a.json'), older[1][1])
   assert.match(await earlier('resume', versions.resume[0].id), new RegExp(bakerLine.before))
   assert.equal(await earlier('resume', '../draft.json'), undefined)
 

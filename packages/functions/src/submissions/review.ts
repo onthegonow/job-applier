@@ -34,10 +34,16 @@ type Paths = ReturnType<typeof jobApplierPaths>
 
 const letterHistory = (jobId: string, paths: Paths) =>
   join(applicationFolder(jobId, paths), 'letter-history')
+/** Files the app wrote before it was in TypeScript are named by nanoseconds, the others by milliseconds. */
+function fileTime(name: string) {
+  let time = parseInt(name)
+  while (time >= 1e14) time /= 1000
+  return Math.floor(time)
+}
 const saved = (folder: string) =>
   listFolder(folder)
     .filter((id) => /^\d+-.*\.json$/.test(id))
-    .map((id) => ({ id, atMs: parseInt(id) }))
+    .map((id) => ({ id, atMs: fileTime(id) }))
     .sort((a, b) => b.atMs - a.atMs)
 
 function earlierLetters(jobId: string, paths: Paths) {
@@ -47,19 +53,45 @@ function earlierLetters(jobId: string, paths: Paths) {
     return text?.trim() ? [{ ...version, text }] : []
   })
 }
+/** A text that stood this long before the next save was not just a moment of typing. */
+const pauseMs = 30 * 60_000
+/**
+ * The versions a person would know, of `all` from new to old. Every pause in typing saves a file, so
+ * this keeps the text that each stretch of editing ended with, the oldest one, and no text twice.
+ */
+function worthReading(all: { id: string; atMs: number; text: string }[], current: string) {
+  const stood = all
+    // The same text saved again goes on standing.
+    .filter(({ text }, i) => text !== all[i - 1]?.text)
+    .filter(({ atMs, text }) => {
+      const before = all.find((older) => older.atMs < atMs && older.text !== text)
+      return !before || atMs - before.atMs >= pauseMs
+    })
+  const seen = new Set([current])
+  return stood.flatMap(({ id, atMs, text }) => {
+    if (seen.has(text)) return []
+    seen.add(text)
+    return [{ id, atMs }]
+  })
+}
 const resumeCopy = (jobId: string, region: Side, { root }: Paths) =>
   hasCopy(root, region, jobId) ? editorSnapshot(region, root, jobId) : null
 
-/** The texts that a later save replaced, newest first. */
+/** The texts that were replaced later, newest first. Files in between stay on disk and are not listed. */
 export function earlierVersions(
   jobId: string,
   region: Side,
   paths = jobApplierPaths(),
 ): z.infer<typeof EarlierVersions> {
   const copy = resumeCopy(jobId, region, paths)
+  const fields = (value: Record<string, string>) => JSON.stringify(Object.entries(value).sort())
+  const folder = copy && join(copy.folder, 'history')
+  const resumes = folder
+    ? saved(folder).map((each) => ({ ...each, text: fields(readJson(join(folder, each.id))) }))
+    : []
   return {
-    resume: copy ? saved(join(copy.folder, 'history')) : [],
-    letter: earlierLetters(jobId, paths).map(({ id, atMs }) => ({ id, atMs })),
+    resume: copy ? worthReading(resumes, fields(copy.fields)) : [],
+    letter: worthReading(earlierLetters(jobId, paths), readDraft(jobId, paths).current?.text ?? ''),
   }
 }
 
