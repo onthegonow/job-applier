@@ -62,6 +62,8 @@ async function source(t: TestContext, migrationFolder = migrations) {
   syntheticFiles(from)
   const file = join(from, '.pikku-runtime/dev.db')
   const db = await syntheticDatabase(file, from, migrationFolder)
+  // As the app leaves it.
+  db.exec('pragma journal_mode=wal')
   db.close()
   return { base, from, file, to: join(base, 'copy') }
 }

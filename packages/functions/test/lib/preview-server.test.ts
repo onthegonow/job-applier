@@ -204,7 +204,6 @@ void test('a mix of live and copied folders never starts', { timeout: 60_000 }, 
     t.after(() => rmSync(root, { recursive: true, force: true }))
     const file = join(root, 'data/pikku.db')
     const db = await syntheticDatabase(file, root)
-    db.exec('pragma wal_checkpoint(truncate); pragma journal_mode=delete')
     db.close()
     if (marked)
       for (const folder of [root, join(root, 'data')])

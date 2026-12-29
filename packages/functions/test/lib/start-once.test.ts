@@ -1,14 +1,16 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow'
 import { KyselyLeaseService, KyselyWorkflowRunService, KyselyWorkflowService } from '@pikku/kysely'
 import { sql, type Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import { pikkuServices } from '#pikku/setup'
 import '../../.pikku/pikku-bootstrap.gen.js'
-import { assertDurableStorage } from '../../src/lib/durable-storage.js'
+import { assertDurableStorage, shareDatabase } from '../../src/lib/durable-storage.js'
 import { nextRun } from '../../src/lib/start-once.js'
-import { appDatabase } from './fixtures/synthetic.js'
+import { appDatabase, freshDatabase, openDatabase, scratchFile } from './fixtures/synthetic.js'
 
 type Services = Parameters<typeof nextRun>[0]
 type Again = Parameters<typeof nextRun>[1]['again']
@@ -291,4 +293,47 @@ void test('development may keep workflows in memory', async (t) => {
   await assert.doesNotReject(
     assertDurableStorage({ workflowService: new InMemoryWorkflowService(), kysely }, false),
   )
+})
+
+void test('a program that holds the database is waited for, and a killed one loses nothing', async (t) => {
+  const file = scratchFile('.db')
+  const app = await freshDatabase(file)
+  t.after(() => app.destroy())
+  const warnings: string[] = []
+  await shareDatabase(app, { warn: (message) => void warnings.push(message) })
+  const save = (key: string) =>
+    app.insertInto('jobApplierRunKeys').values({ runKey: key, runId: key }).execute()
+  // The wait stops this process, so the other one has to be a real one.
+  const other = async (code: string) => {
+    const open = `const db = new (require('bun:sqlite').Database)(${JSON.stringify(file)});`
+    const child = spawn(process.execPath, ['--no-env-file', '-e', open + code])
+    t.after(() => child.kill('SIGKILL'))
+    await once(child.stdout, 'data')
+    return child
+  }
+  const insert = (key: string) =>
+    `db.exec("insert into job_applier_run_keys(run_key,run_id) values('${key}','${key}')")`
+  await other(`db.exec('begin'); db.query('select * from job_applier_run_keys').all();
+    console.log('reads'); setInterval(() => {}, 1000)`)
+  await save('beside a reader')
+  await other(`db.exec('begin immediate'); ${insert('by a writer')}; console.log('writes');
+    setTimeout(() => db.exec('commit'), 200)`)
+  await save('after a writer')
+  // What it saved is only in the log beside the file when it is killed.
+  const killed = await other(
+    `${insert('killed')}; console.log('saved'); setInterval(() => {}, 1000)`,
+  )
+  killed.kill('SIGKILL')
+  await once(killed, 'exit')
+  const next = openDatabase(file)
+  t.after(() => next.destroy())
+  await shareDatabase(next, { warn: (message) => void warnings.push(message) })
+  const saved = await next
+    .selectFrom('jobApplierRunKeys')
+    .select('runKey')
+    .orderBy('runKey')
+    .execute()
+  const keys = saved.map(({ runKey }) => runKey)
+  assert.deepEqual(keys, ['after a writer', 'beside a reader', 'by a writer', 'killed'])
+  assert.deepEqual(warnings, [])
 })
