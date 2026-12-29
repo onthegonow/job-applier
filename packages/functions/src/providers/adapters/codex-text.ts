@@ -13,6 +13,7 @@ import {
   type ProviderStatus,
   type TaskError,
   type TaskRequest,
+  unreachable,
 } from '../contract.js'
 import { parseAnswer } from '../parse-answer.js'
 import { storedTask } from '../stored-task.js'
@@ -77,6 +78,7 @@ function errorFrom(error: unknown, signal: AbortSignal): TaskError {
     const message = 'Codex tried to use a tool, so the task was stopped.'
     return { code: 'interrupted', message, effects: 'possible' }
   }
+  if (failure?.unreachable) return { ...taskError('interrupted'), message: unreachable }
   const reason = failure?.message ?? ''
   if (reason === 'timeout') return taskError('timeout')
   // `codexTurn` reports a cancelled turn as interrupted, so the signal decides.

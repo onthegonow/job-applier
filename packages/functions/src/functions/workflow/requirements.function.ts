@@ -33,6 +33,7 @@ import { collectTask, startTask } from '../../providers/registry.js'
 import { requireText } from '../../providers/settings.js'
 import { extractionWork, readExtraction } from '../../requirements/extraction-run.js'
 import { readingDue, takenUpJobs } from '../../requirements/taken-up.js'
+import { readReview } from '../../job-applier/assessment.js'
 import { editorSnapshot, hasEditor, jobRegion } from '../../job-applier/drafts.js'
 import { resumeLines } from '../../job-applier/outline.js'
 import { digest, jobApplierPaths, loadJob } from '../../job-applier/storage.js'
@@ -94,7 +95,7 @@ export const askForRequirements = pikkuSessionlessFunc({
 
 export const recoverRequirements = pikkuVoidFunc({
   description:
-    'Have the requirements read for jobs the person took up, where that was cut off, never started or is about an older posting.',
+    'Have the requirements read for jobs the person took up, where that was cut off, never started or is about an older posting, and ask again for a résumé check that got no answer.',
   func: async (
     { kysely, catalogSheets, workflowService, workflowRunService, logger },
     _data,
@@ -108,6 +109,11 @@ export const recoverRequirements = pikkuVoidFunc({
       try {
         let now = await readExtraction(used, jobId)
         if (await readingDue(used, now)) now = await rpc.invoke('askForRequirements', { jobId })
+        const document = now.state === 'done' && resumeOf(jobId)
+        if (document && readReview({ jobId, document }).review?.pending) {
+          const { started } = await rpc.invoke('checkResumeOnce', { jobId })
+          if (started) room--
+        }
         // One that cannot start takes no place, so it never holds up the others.
         if (now.state === 'working') room--
       } catch (error) {
@@ -186,21 +192,28 @@ export const saveExtractedRequirements = pikkuSessionlessFunc({
   },
 })
 
+/** The résumé that a job is sent with, if it has one in the editor. */
+function resumeOf(jobId: string) {
+  const paths = jobApplierPaths()
+  const region = jobRegion(jobId, loadJob(jobId, paths), paths)
+  const document = region === 'EU' ? ('eu' as const) : ('us' as const)
+  return region && hasEditor(document, paths.root) ? document : null
+}
+
 export const checkResumeOnce = pikkuSessionlessFunc({
   description:
-    'Have the job’s current résumé checked against its requirements, the first time only.',
+    'Have the job’s current résumé checked against its requirements, the first time only, or again when that got no answer.',
   auth: false,
   input: AnalyzeJobInput,
   output: ResumeCheckStarted,
   func: async ({ catalogSheets, logger }, { jobId }, { rpc }) => {
     // The requirements are saved, so whatever happens here must not make their run fail.
     try {
-      const paths = jobApplierPaths()
-      const region = jobRegion(jobId, loadJob(jobId, paths), paths)
-      const document = region === 'EU' ? ('eu' as const) : ('us' as const)
-      if (!region || !hasEditor(document, paths.root)) return { started: false }
+      const document = resumeOf(jobId)
+      if (!document) return { started: false }
+      const before = readReview({ jobId, document }).review
       const { requirements } = await editorRequirements(catalogSheets, jobId)
-      const snapshot = editorSnapshot(document, paths.root, jobId)
+      const snapshot = editorSnapshot(document, jobApplierPaths().root, jobId)
       const criteria = requirements.map(({ text, quote, importance }) => ({
         ...{ text, quote },
         group: importance === 'preferred' ? ('preferred' as const) : ('core' as const),
@@ -212,7 +225,7 @@ export const checkResumeOnce = pikkuSessionlessFunc({
         ...input,
         onlyFirst: true,
       })
-      return { started: !!review?.pending }
+      return { started: !!review?.pending && review.revision !== before?.revision }
     } catch (error) {
       logger.warn('The résumé was not checked against its requirements.', error as Error)
       return { started: false }

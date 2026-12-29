@@ -2,6 +2,7 @@ import { createInterface } from 'node:readline'
 import { z } from 'zod'
 import { idleWarningMs } from '../../job-applier/fill-progress.js'
 import { archiveCodexThread, openCodex } from './codex-program.js'
+import { awakeDeadline } from '../../lib/awake.js'
 import { failureOf, resetTime, type Failure } from './app-server-errors.js'
 import { serversOff, withoutOurTools } from './codex-servers.js'
 import { isolatedThread, reportsToolUse, signedOut } from './isolation.js'
@@ -11,11 +12,13 @@ export class ActionError extends Error {
   readonly code: Failure['code']
   readonly resumeAt: number | undefined
   readonly effects: Failure['effects']
+  readonly unreachable: boolean
   constructor(reason: string, failure: Failure = {}) {
     super(reason)
     this.code = failure.code
     this.resumeAt = failure.resumeAt
     this.effects = failure.effects
+    this.unreachable = !!failure.unreachable
   }
 }
 export type Session = {
@@ -82,11 +85,10 @@ export async function runTurn(input: Session): Promise<unknown> {
     child.kill()
     lines.close()
   }
-  // pikku-allow-timer: Bound this foreground child process. The finally block clears its deadline.
-  const deadline = setTimeout(() => {
+  const deadline = awakeDeadline(input.timeoutMs, () => {
     timedOut = true
     stop()
-  }, input.timeoutMs)
+  })
   const pendingSteers = steeringReplies()
   let watchdog: ReturnType<typeof setInterval> | undefined
   let lastAction = Date.now(),
@@ -301,10 +303,15 @@ export async function runTurn(input: Session): Promise<unknown> {
     // Nothing ran, so there is nothing to check before trying again.
     if (missing) throw new ActionError('missing')
     // A reported limit or sign-out stands, even if the deadline passed while reading it.
-    if (timedOut && !(error instanceof ActionError && error.code)) throw new ActionError('timeout')
+    const failure = error instanceof ActionError ? error : undefined
+    if (failure?.code) throw error
+    const cutOff = timedOut || ['connection', 'interrupted'].includes(failure?.message ?? '')
+    if (cutOff && !failure?.effects && !input.signal.aborted && deadline.slept())
+      throw new ActionError('connection', { unreachable: true })
+    if (timedOut) throw new ActionError('timeout')
     throw error
   } finally {
-    clearTimeout(deadline)
+    deadline.clear()
     clearInterval(watchdog)
     input.signal.removeEventListener('abort', stop)
     lines.close()
