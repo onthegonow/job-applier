@@ -1,16 +1,22 @@
 // The order of what a person looks for: roles, industries and the factors that rank a job.
 
-/** A role with the titles that were picked, or an industry, which has none. */
-export type Target = { name: string; titles: string[] }
-export type Targets = { roles: Target[]; industries: Target[] }
-export type Kind = keyof Targets
+import { isLevelOnly } from '../../../../packages/functions/src/job-applier/title-groups'
+
+/**
+ * A role with the titles that were picked, and whether jobs are searched for it now. An industry
+ * has neither.
+ */
+export type Target = { name: string; titles: string[]; active?: boolean }
+export type Kind = 'roles' | 'industries'
+export type Deleted = { roles: string[]; titles: string[]; industries: string[] }
+export type Targets = Record<Kind, Target[]> & { deleted: Deleted }
 export type Idea = {
   name: string
   reason?: string
   titles: { title: string; fits: boolean }[]
 }
 
-export const limits = { list: 10, titles: 12, name: 100 }
+export const limits = { list: 10, titles: 30, name: 100 }
 
 const key = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase()
 export const same = (a: string, b: string) => key(a) === key(b)
@@ -40,26 +46,71 @@ export function pick(list: Target[], { name, titles }: Target) {
   const next: Target[] = []
   let place = -1
   let there = false
+  let active = false
   for (const each of list) {
     if (same(each.name, name)) {
       there = true
-      next.push({ name: each.name, titles })
+      next.push({ ...each, titles })
       continue
     }
     const left = each.titles.filter((title) => !includes(titles, title))
     if (left.length || !each.titles.length) next.push({ ...each, titles: left })
-    else if (place < 0) place = next.length
+    else {
+      if (place < 0) place = next.length
+      active ||= !!each.active
+    }
   }
-  if (!there) next.splice(place < 0 ? next.length : place, 0, { name, titles })
+  if (!there)
+    next.splice(place < 0 ? next.length : place, 0, { name, titles, ...(active && { active }) })
   return next
 }
 
-/** What ticking a suggested role picks: the levels the résumé supports, or else all of them. */
-export function levels({ name, titles }: Idea) {
-  const fitting = titles.filter(({ fits }) => fits)
-  const picked = (fitting.length ? fitting : titles).map(({ title }) => title)
-  return picked.length ? picked : [name]
+/** One role is always on: the most important one, once the others are off or gone. */
+export const settle = (roles: Target[]) =>
+  roles.some(({ active }) => active)
+    ? roles
+    : roles.map((role, i) => (i ? role : { ...role, active: true }))
+
+/** The lists after a change, as the app will save them: what is in one again is not deleted. */
+export function tidy({ roles, industries, deleted }: Targets): Targets {
+  const without = (gone: string[], there: string[]) => {
+    const left = gone.filter((name) => !includes(there, name))
+    return left.length === gone.length ? gone : left
+  }
+  return {
+    roles: settle(roles),
+    industries,
+    deleted: {
+      roles: without(deleted.roles, names(roles)),
+      titles: without(
+        deleted.titles,
+        roles.flatMap(({ titles }) => titles),
+      ),
+      industries: without(deleted.industries, names(industries)),
+    },
+  }
 }
+
+/** Takes a role or an industry off the page, picked or only suggested. */
+export const remove = (all: Targets, kind: Kind, name: string): Targets =>
+  tidy({
+    ...all,
+    [kind]: drop(all[kind], name),
+    deleted: { ...all.deleted, [kind]: unique([...all.deleted[kind], name]) },
+  })
+
+/** Takes one title off the page. A role goes with its last title. */
+export function removeTitle(all: Targets, role: string, title: string): Targets {
+  const titles = find(all.roles, role)?.titles.filter((each) => !same(each, title)) ?? []
+  const deleted = { ...all.deleted, titles: unique([...all.deleted.titles, title]) }
+  return titles.length
+    ? tidy({ ...all, deleted, roles: pick(all.roles, { name: role, titles }) })
+    : remove({ ...all, deleted }, 'roles', role)
+}
+
+/** What ticking a suggested role picks: every level, for the person to untick. */
+export const levels = ({ name, titles }: Idea) =>
+  titles.length ? titles.slice(0, limits.titles).map(({ title }) => title) : [name]
 
 /**
  * Adds typed names. One that is a suggested role picks that role, and one that is a level of a
@@ -90,6 +141,7 @@ export function add(list: Target[], names: string[], ideas: Idea[], kind: Kind) 
     const after = pick(next, target)
     if (
       name.length > limits.name ||
+      (kind === 'roles' && isLevelOnly(name)) ||
       after.length > limits.list ||
       target.titles.length > limits.titles
     )
@@ -101,7 +153,9 @@ export function add(list: Target[], names: string[], ideas: Idea[], kind: Kind) 
 
 const sameList = (a: string[], b: string[]) =>
   a.length === b.length && a.every((name, i) => same(name, b[i]))
-const names = (list: Target[]) => list.map(({ name }) => name)
+function names(list: Target[]) {
+  return list.map(({ name }) => name)
+}
 
 /** What is different between two lists, in the words of the person's list. */
 export function changes(before: Target[], after: Target[]) {
@@ -109,18 +163,23 @@ export function changes(before: Target[], after: Target[]) {
   return {
     added: names(after.filter(({ name }) => !find(before, name))),
     removed: names(before.filter(({ name }) => !find(after, name))),
-    titles: names(
-      stayed.filter(({ name, titles }) => {
-        const old = find(before, name)!.titles
-        return old.length !== titles.length || titles.some((title) => !includes(old, title))
+    edited: names(
+      stayed.filter(({ name, titles, active }) => {
+        const old = find(before, name)!
+        return (
+          !!old.active !== !!active ||
+          old.titles.length !== titles.length ||
+          titles.some((title) => !includes(old.titles, title))
+        )
       }),
     ),
     moved: !sameList(names(before.filter(({ name }) => find(after, name))), names(stayed)),
   }
 }
-export type Changes = ReturnType<typeof changes>
-export const changed = ({ added, removed, titles, moved }: Changes) =>
-  moved || added.length + removed.length + titles.length > 0
+const differ = (before: Target[], after: Target[]) => {
+  const { added, removed, edited, moved } = changes(before, after)
+  return moved || added.length + removed.length + edited.length > 0
+}
 
 const joined = (base: string[], mine: string[], theirs: string[]) =>
   unique([...mine, ...theirs]).filter((title) =>
@@ -132,10 +191,11 @@ const joined = (base: string[], mine: string[], theirs: string[]) =>
  * that side. A role that is gone in the newer version stays if the person changed it.
  */
 export function rebase(base: Target[], mine: Target[], theirs: Target[]) {
+  if (!differ(base, theirs)) return mine
   const edits = changes(base, mine)
   const removed = (name: string) => includes(edits.removed, name)
   const kept = mine.filter(
-    ({ name }) => find(theirs, name) || includes(edits.added, name) || includes(edits.titles, name),
+    ({ name }) => find(theirs, name) || includes(edits.added, name) || includes(edits.edited, name),
   )
   const rest = theirs.filter(({ name }) => !removed(name))
   const [first, second] = edits.moved ? [kept, rest] : [rest, kept]
@@ -143,9 +203,28 @@ export function rebase(base: Target[], mine: Target[], theirs: Target[]) {
     const [old, own, other] = [base, mine, theirs].map((list) => find(list, name))
     if (!own || !other) return [(own ?? other)!]
     const titles = joined(old?.titles ?? [], own.titles, other.titles)
-    return titles.length || !own.titles.length ? [{ name: other.name, titles }] : []
+    if (!titles.length && own.titles.length) return []
+    // Whoever switched it has the say. An industry has no switch.
+    const active = !!own.active === !!old?.active ? other.active : own.active
+    return [{ name: other.name, titles, ...(active !== undefined && { active }) }]
   })
 }
+
+/** The person's lists on top of a newer version, with what either side deleted. */
+export const merge = (base: Targets, mine: Targets, theirs: Targets): Targets =>
+  tidy({
+    roles: rebase(base.roles, mine.roles, theirs.roles),
+    industries: rebase(base.industries, mine.industries, theirs.industries),
+    deleted: {
+      roles: joined(base.deleted.roles, mine.deleted.roles, theirs.deleted.roles),
+      titles: joined(base.deleted.titles, mine.deleted.titles, theirs.deleted.titles),
+      industries: joined(
+        base.deleted.industries,
+        mine.deleted.industries,
+        theirs.deleted.industries,
+      ),
+    },
+  })
 
 const splice = <T>(list: T[], at: number, count: number, ...items: T[]) => [
   ...list.slice(0, at),

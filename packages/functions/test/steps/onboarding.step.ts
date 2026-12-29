@@ -63,17 +63,19 @@ export const findsTheAppSetUp = pikkuScenarioStep<void, { complete: boolean }>({
 
 export const makesABranch = pikkuScenarioStep<void, { branchId: string }>({
   name: 'makesABranch',
-  description: 'chooses a role and an industry, makes the résumé branch for them and opens it',
+  description:
+    'chooses a role and an industry, deletes the rest, makes their résumé branch and opens it',
   virtualUser: true,
   default: async (_services, _data, { scenarioStep }) => {
     const { post } = page(scenarioStep)
     const { roles, industries, version } = await post('/search/targets/read', {})
     const { role, industry } = bakerBranch
-    await post('/search/targets/save', {
-      roles: [role, ...roles],
-      industries: [{ name: industry }, ...industries],
-      version,
-    })
+    const names = (list: { name: string }[]) => list.map(({ name }) => name)
+    const deleted = { roles: names(roles), titles: [], industries: names(industries) }
+    const chosen = { roles: [{ ...role, active: true }], industries: [{ name: industry }] }
+    const saved = await post('/search/targets/save', { ...chosen, deleted, version })
+    const suggested = names([...saved.suggested.roles, ...saved.suggested.industries])
+    assert.ok(![...deleted.roles, ...deleted.industries].some((name) => suggested.includes(name)))
     const pair = { role: role.name, industry }
     const { branches } = await post('/resume/branches/create', pair)
     const { resume, ...first } = branches[0]

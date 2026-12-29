@@ -5,13 +5,18 @@ import {
   add,
   byWeight,
   changes,
+  merge,
   pick,
   place,
   rebase,
+  remove,
+  removeTitle,
   split,
   step,
+  tidy,
   tie,
   type Idea,
+  type Target,
 } from '../src/lib/priorities'
 import { moveColumn, orderedColumns, readLayout, clampWidth } from '../src/lib/table-layout'
 
@@ -98,9 +103,11 @@ const role = (name: string, ...titles: string[]) => ({
 
 void test('typed roles are split, merged whatever their capitals, and ticked where they belong', () => {
   assert.deepEqual(split(' School  Nurse, school nurse\nMidwife,, '), ['School Nurse', 'Midwife'])
-  // A suggested role takes the levels that fit, and a typed level is ticked in its role.
+  // A suggested role takes all its levels, and a typed level is ticked in its role.
   const { list } = add([role('Midwife')], ['NURSE', 'midwife', 'head nurse'], [nurse], 'roles')
-  assert.deepEqual(list, [role('Midwife'), role('Nurse', 'Registered Nurse', 'head nurse')])
+  assert.deepEqual(list, [role('Midwife'), role('Nurse', 'Registered Nurse', 'Head Nurse')])
+  // A level alone would match any work, so it stays in the field.
+  assert.deepEqual(add([], ['Director', 'Chief of Staff'], [], 'roles').left, ['Director'])
   const many = Array.from({ length: 12 }, (_, i) => 'Role ' + i)
   assert.deepEqual(add([], many, [], 'industries').left, ['Role 10', 'Role 11'])
   assert.deepEqual(add([], ['x'.repeat(101)], [], 'roles').list, [])
@@ -121,9 +128,42 @@ void test('unsaved edits stay on top of what was changed elsewhere', () => {
   assert.deepEqual(next, [role('C'), role('A', 'a1', 'a3'), role('E')])
   assert.deepEqual(rebase(base, base, theirs), theirs)
   assert.deepEqual(rebase(base, mine, base), mine)
-  assert.deepEqual(changes(theirs, next), { added: [], removed: ['B'], titles: ['A'], moved: true })
+  assert.deepEqual(changes(theirs, next), { added: [], removed: ['B'], edited: ['A'], moved: true })
   // One that was changed here stays, even when it is gone there.
   assert.deepEqual(rebase([role('A')], [role('A', 'a1')], []), [role('A', 'a1')])
+  // Switched off here and moved there: both stay.
+  const on = (each: Target, active = true) => ({ ...each, active })
+  assert.deepEqual(
+    rebase(
+      [on(base[0]), on(base[1])],
+      [on(base[0]), on(base[1], false)],
+      [on(base[1]), on(base[0])],
+    ),
+    [on(base[1], false), on(base[0])],
+  )
+})
+
+void test('what is deleted stays gone until it is typed again, and undo gives back its place', () => {
+  const deleted = { roles: [], titles: [], industries: [] }
+  const all = tidy({
+    roles: [role('Nurse', 'Head Nurse', 'School Nurse'), role('Midwife'), role('Porter')],
+    industries: [role('Clinics')],
+    deleted,
+  })
+  assert.deepEqual(
+    all.roles.map(({ active }) => !!active),
+    [true, false, false],
+  )
+  const less = removeTitle(all, 'Nurse', 'head nurse')
+  assert.deepEqual([less.roles[0].titles, less.deleted.titles], [['School Nurse'], ['head nurse']])
+  // The last title takes the role along, and the next role is searched.
+  const gone = removeTitle(less, 'Nurse', 'School Nurse')
+  assert.deepEqual(gone.roles, [{ ...role('Midwife'), active: true }, role('Porter')])
+  assert.deepEqual(gone.deleted.roles, ['Nurse'])
+  assert.deepEqual(merge(gone, less, gone), less)
+  const typed = add(gone.roles, ['nurse'], [], 'roles').list
+  assert.deepEqual(tidy({ ...gone, roles: typed }).deleted.roles, [])
+  assert.deepEqual(remove(gone, 'industries', 'Clinics').deleted.industries, ['Clinics'])
 })
 
 void test('factors move, tie and part, and given weights become an order', () => {

@@ -17,3 +17,27 @@ export function roleOf(title: string, roles: { name: string; titles: string[] }[
     .sort((a, b) => b.words - a.words)
   return best?.name ?? otherRole
 }
+
+/**
+ * Words that say how senior a job is and never which work it is, in any profession. "Managing",
+ * "president" and "executive" are left out: they can be the whole of a title.
+ */
+const levelWords = new Set(
+  (
+    'intern trainee apprentice graduate entry junior jr associate assistant mid senior sr staff lead ' +
+    'principal group head deputy chief vp svp evp avp director manager founding level ' +
+    'leiter leiterin leitender leitende stellvertretender directeur directrice responsable ' +
+    'director directora jefe jefa gerente ii iii iv'
+  ).split(' '),
+)
+const allWords = (title: string) =>
+  title
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}+#]+/u)
+    .filter(Boolean)
+
+/** Whether this names a level and no work, such as "Senior". "Chief of Staff" is a whole title. */
+export function isLevelOnly(title: string) {
+  const words = allWords(title)
+  return words.length > 0 && words.every((word) => levelWords.has(word))
+}
