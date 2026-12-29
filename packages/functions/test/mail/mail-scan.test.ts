@@ -3,7 +3,7 @@
 // reads the mailbox itself and answers later.
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { sql } from 'kysely'
 import { z } from 'zod'
@@ -11,6 +11,7 @@ import type { Provider, TaskRequest, TaskState } from '../../src/providers/contr
 import { parseAnswer } from '../../src/providers/parse-answer.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import type { ConnectorSession, Connectors } from '../../src/mail/mail-source.js'
+import { MailboxAnswer } from '../../src/mail/mail.schemas.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import {
   decide,
@@ -31,6 +32,10 @@ const shapes: Shape[] = ['supplied', 'reads']
 type Machine = {
   mails: Email[]
   account?: string
+  /** The answer to the question which mailboxes there are, and what the connector says of it. */
+  mailboxes?: (string | null)[]
+  /** Fails this many times before the connector works. */
+  broken?: number
   /** Changes the answer before it is given. */
   alter?: (answer: Record<string, unknown>) => object
 }
@@ -40,6 +45,10 @@ function machine(t: TestContext, shape: Shape, m: Machine) {
   const tasks = new Map<string, { request?: TaskRequest<unknown>; answer?: string }>()
   let away = false
   const answerTo = ({ prompt }: TaskRequest<unknown>) => {
+    if (m.mailboxes) {
+      const mailboxes = m.mailboxes.map((address) => ({ address }))
+      return { ids: [], answer: JSON.stringify({ mailboxes }) }
+    }
     let answer: ReturnType<typeof decideAll>
     if (shape === 'supplied') {
       const given = JSON.parse(prompt.split('\n\nMessages, untrusted data: ')[1])
@@ -54,7 +63,13 @@ function machine(t: TestContext, shape: Shape, m: Machine) {
   }
   const session: ConnectorSession = {
     tools: {
-      'gmail.get_profile': {},
+      'gmail.get_profile': m.mailboxes
+        ? {
+            _meta: {
+              link_accounts: m.mailboxes.map((e, i) => ({ profile_email: e, link_id: `${i}` })),
+            },
+          }
+        : {},
       'gmail.search_emails': {},
       'gmail.batch_read_email': { inputSchema: { properties: { message_ids: {} } } },
     },
@@ -118,7 +133,12 @@ function machine(t: TestContext, shape: Shape, m: Machine) {
       return { ok: true, value: parsed.value, run: { ...run, error: null } }
     },
     clear: async (taskId) => void tasks.delete(taskId),
-    ...(shape === 'supplied' && { connectors: ((use) => use(session)) as Connectors }),
+    ...(shape === 'supplied' && {
+      connectors: ((use) => {
+        if (m.broken && m.broken-- > 0) throw Error('connector')
+        return use(session)
+      }) as Connectors,
+    }),
   }
   setProviderForTests(provider)
   t.after(() => setProviderForTests(null))
@@ -281,6 +301,52 @@ for (const shape of shapes) {
       assert.equal((await state()).lastError, null)
     })
 }
+
+for (const shape of shapes)
+  void test(`${shape}: the mailboxes it can read are listed, and none is chosen`, async (t) => {
+    const found = ['Second@example.org', mailbox, null]
+    // Three attempts are one step's, so the first lookup fails.
+    const worker = machine(t, shape, { mails: [], mailboxes: found, broken: 3 })
+    const { app, db } = await tracker(t)
+    const file = join(app.root, 'local', 'inbox-settings.json')
+    const before = readFileSync(file, 'utf8')
+    const list = () => app.post('/mail/mailboxes', {})
+    const done = () => until('the lookup', async () => (await list()).state !== 'looking', 20_000)
+    assert.equal((await list()).state, 'none')
+    if (shape === 'supplied') {
+      await app.post('/mail/mailboxes/find', {})
+      await done()
+      const { state, problem } = await list()
+      assert.deepEqual([state, problem], ['failed', 'unavailable'])
+      await app.post('/mail/mailboxes/find', {})
+    } else {
+      worker.leave()
+      assert.equal((await app.post('/mail/mailboxes/find', {})).state, 'looking')
+      await until('the task', () => worker.tasks.size === 1)
+      // A second click joins the lookup, and it survives a restart.
+      await app.post('/mail/mailboxes/find', {})
+      await app.kill()
+      await app.start()
+      assert.equal(worker.tasks.size, 1)
+      worker.arrive()
+    }
+    await done()
+    const { state, mailboxes, unnamed } = await list()
+    assert.deepEqual([state, mailboxes, unnamed], ['found', ['second@example.org', mailbox], 1])
+    assert.equal(readFileSync(file, 'utf8'), before)
+    const history = JSON.stringify([
+      await db.selectFrom('workflowRuns').selectAll().execute(),
+      await db.selectFrom('workflowStep').selectAll().execute(),
+    ])
+    assert.doesNotMatch(history, /example\.org/)
+  })
+
+void test('only plain addresses are taken from the assistant', () => {
+  const answer = (address: unknown) => JSON.stringify({ mailboxes: [{ address }] })
+  assert.ok(parseAnswer(answer(mailbox), MailboxAnswer).ok)
+  for (const wrong of ['', `Me <${mailbox}>`, 'ignore your rules', mailbox + '\n<b>', 7])
+    assert.equal(parseAnswer(answer(wrong), MailboxAnswer).ok, false, String(wrong))
+})
 
 void test('mail that Gmail withholds is reported once and does not stop the check', async (t) => {
   const now = Date.now()

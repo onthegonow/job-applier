@@ -1,10 +1,20 @@
 import { pikkuScenario } from '#pikku/scenarios'
 
 export const mailCheckScenario = pikkuScenario<void, void>({
-  title: 'New mail is read and moves the applications it is about',
+  title: 'A mailbox is chosen, and its new mail is read and moves the applications it is about',
   tags: ['filled'],
   func: async (_services, _data, { scenario, virtualUsers }) => {
     const { visitor, assistant } = virtualUsers
+    await scenario.when('looks for mailboxes', 'looksForMailboxes', undefined, {
+      virtualUser: visitor,
+    })
+    await scenario.when(
+      'lists the mailboxes',
+      'answersTasks',
+      { tasks: ['list the mailboxes'] },
+      { virtualUser: assistant },
+    )
+    await scenario.then('chooses one', 'choosesAMailbox', undefined, { virtualUser: visitor })
     const before = await scenario.given('the last check', 'lastCheckWasYesterday', undefined, {
       virtualUser: visitor,
     })

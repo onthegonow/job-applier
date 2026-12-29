@@ -53,6 +53,18 @@ const Emails = z.union([
 const takes = (tool: { inputSchema?: unknown } | undefined, name: string) =>
   Object.hasOwn((tool?.inputSchema as { properties?: object } | undefined)?.properties ?? {}, name)
 
+/** The address of every connected account, or null where the connector does not name it. */
+export async function gmailAccounts({ tools, call }: ConnectorSession): Promise<(string | null)[]> {
+  const profile = 'gmail.get_profile'
+  if (!tools[profile]) return []
+  const links = tools[profile]._meta?.link_accounts
+  const found =
+    links == null
+      ? [z.object({ email: z.string() }).parse(await call(profile, {})).email]
+      : accounts.parse(links).map((link) => link.profile_email)
+  return found.map((each) => z.email().max(254).safeParse(each?.trim()).data ?? null)
+}
+
 /** Reads one mailbox, after checking that the connected account is that mailbox. */
 export async function gmailSource(
   { tools, call }: ConnectorSession,

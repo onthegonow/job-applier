@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ErrorCode } from '../providers/contract.js'
 import { JobId } from '../schemas/applications/application-cli.schemas.js'
 
 export const MailItemKind = z.enum([
@@ -64,3 +65,33 @@ export type MailAsked = z.infer<typeof MailAsked>
 export const MailAnswered = z.object({ mailbox: z.string(), task: MailAsked })
 export const MailCheckResult = z.object({ added: z.number() })
 export const MailCheckFailure = z.object({ runId: z.string(), message: z.string() })
+
+/** What an assistant says about each mailbox it can read. Null when it cannot tell the address. */
+export const MailboxAnswer = z.object({
+  mailboxes: z.array(z.object({ address: z.email().max(254).nullable() })).max(20),
+})
+export const MailboxLookup = z.object({ provider: z.string() })
+/** Hashes of the addresses, and how many mailboxes have none that is known. */
+export const MailboxesFound = z.object({
+  mailboxes: z.array(z.string()),
+  unnamed: z.number().int().nonnegative(),
+})
+export type MailboxesFound = z.infer<typeof MailboxesFound>
+export const MailboxTask = z.object({ taskId: z.string(), provider: z.string() })
+export const MailboxesAsked = z.discriminatedUnion('asked', [
+  z.object({ asked: z.literal(false), found: MailboxesFound }),
+  MailboxTask.extend({ asked: z.literal(true) }),
+])
+export type MailboxesAsked = z.infer<typeof MailboxesAsked>
+export const MailboxListInput = z.object({})
+export const MailboxList = z.object({
+  /** The assistant that was or will be asked. */
+  assistant: z.string().nullable(),
+  /** `none` is a lookup that nobody asked for yet. */
+  state: z.enum(['none', 'looking', 'found', 'failed']),
+  mailboxes: z.array(z.string()),
+  /** Mailboxes it can read whose address it could not tell. */
+  unnamed: z.number(),
+  problem: ErrorCode.nullable(),
+})
+export type MailboxList = z.infer<typeof MailboxList>
