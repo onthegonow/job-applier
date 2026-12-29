@@ -84,7 +84,7 @@ One Mac runs two copies of Job Applier at once, with one plugin for both:
 
 | | Dev | Release candidate |
 |---|---|---|
-| Start it with | `bun run dev:live` | The app, `Job Applier RC`, or `bun run rc:refresh --fast` |
+| Start it with | `bun run dev:live` | The app, `Job Applier RC` |
 | Data | `~/Library/Application Support/Job Applier/Data`, the real data | `~/Library/Application Support/Job Applier RC/Data`, empty at first |
 | PDFs, unless a folder was chosen | `~/Documents/Job Applier/Résumés` | `~/Documents/Job Applier RC/Résumés` |
 | Address | `127.0.0.1:7204`, and 7205 for its API | `127.0.0.1:7304`, or a free port when that is taken |
@@ -102,62 +102,54 @@ While `dev:live` runs, an open Job Applier RC shows the pages of that checkout, 
 - Only the pages come from dev. `dev:live` starts a second page server at `127.0.0.1:7305` when Job Applier RC is in Applications, and that one passes every call to RC's server at 7304. RC keeps its own server and test data.
 - It works only while RC's server has port 7304. A candidate that took another port keeps its built-in pages.
 - The live pages can be newer than RC's server. A change to functions, migrations or the native shell still needs `bun run rc:refresh`.
-- **Do the final check of a release candidate on its built-in pages.** Stop `dev:live` first, and see that the title has no “(live pages)”.
+- **Do the final check of a release candidate on its built-in pages**, with `bun run rc:refresh --notarized`. Stop `dev:live` first, and see that the title has no “(live pages)”.
 - The released app never does this.
 
-### Cut a release candidate
+### Refresh the release candidate
 
-One command builds the newest `main`, signs it and puts it in Applications. It needs the certificate and the notary sign-in, not the updater key:
+One command builds the newest `main` on this Mac, signs it, puts it in Applications and opens it in the background:
 
 ```bash
 bun run rc:refresh
 ```
 
-Run it from a checkout that is on the newest `origin/main`; it refuses any other commit. GitHub compiles the app, so expect to wait. Then the command signs and notarizes it, quits Job Applier RC, replaces it, opens it again in the background and waits until it answers. It never touches Job Applier itself, and nothing goes to the update server. If the installed copy already comes from that commit, it says so and stops. The commit is in the app, in `Contents/Resources/build-commit`.
+It takes one to two minutes, longer while other builds run, and about three and a half the first time. It is the whole app with its window, signed with the same certificate and the hardened runtime. Apple does not check it, because this copy never leaves the Mac. GitHub is not used.
 
+- Run it from a checkout that is on the newest `origin/main` and has no uncommitted changes. It refuses anything else. If the installed copy already comes from that commit, it says so and stops. The commit is in the app, in `Contents/Resources/build-commit`.
+- The old app keeps running during the build. It is replaced only when the new one is signed, has started on an empty database, and is copied whole. Its data stays. Job Applier and Job Applier Dev are never touched, and nothing goes to the update server.
 - `--empty` also removes the release candidate's data, so it starts as for a new person. If the installed copy is already current, it only does that.
+- One refresh runs at a time on this Mac. A second one says that it waits.
+- It builds in a checkout of its own, `~/Library/Caches/job-applier-build/rc/source`, which every worktree shares. That is what makes it fast. It takes about 3 GB. If a build fails for no clear reason, or to get the space back, remove it with `git worktree remove --force ~/Library/Caches/job-applier-build/rc/source`. The next refresh makes it again.
+- Rust compiles only what changed, in smaller pieces. `scripts/package-mac.mjs --local` sets this. A release does not use it.
+
+It does **not** cover the checks and tests that GitHub runs, notarization, or the exact files of a release.
+
+To try a commit that is not on `main`, or to test this command, give it a home folder and a port of its own:
+
+```bash
+bun run rc:refresh --home /tmp/rc-trial --port 47311
+```
+
+The app is then in that folder, with its data in `Library/Application Support/Job Applier RC/Data` there, and the real release candidate is left alone. Its window opens at `-1700,100` without taking the focus; `JOB_APPLIER_TEST_WINDOW=x,y` puts it elsewhere. A plugin started with that `HOME` finds it as `rc`. Stop it before you refresh the real one, because macOS sees both as the same app:
+
+```bash
+pkill -xf "/tmp/rc-trial/Job Applier RC.app/Contents/MacOS/job-applier"
+```
+
+### Check a release candidate before a release
+
+```bash
+bun run rc:refresh --notarized
+```
+
+This goes the way of a release, and takes about ten minutes: GitHub tests and compiles the newest `main`, this Mac signs it, Apple checks it, and the app is installed from the disk image. It needs the notary sign-in, not the updater key. A copy that was built here counts as not current, so it is replaced.
+
+- `--empty` works as above.
 - `--no-install` stops at the notarized DMG in `.deploy/mac`. The file name ends in the commit.
 
 If signing fails, there is no need to build again. The error gives the command that repeats it, `bun run release:mac <run> --rc`. Open the DMG it makes and drag **Job Applier RC** to Applications.
 
-Without `--rc`, `release:mac` refuses such a run, so a release candidate cannot become a release by mistake. The one switch is `JOB_APPLIER_CHANNEL=rc`, which the workflow sets. It adds `tauri.rc.conf.json` to the build. To build here instead, use `JOB_APPLIER_CHANNEL=rc bun run package:dmg`, then `JOB_APPLIER_CHANNEL=rc bun run notarize:mac`.
-
-### Refresh it in under a minute
-
-```bash
-bun run rc:refresh --fast
-```
-
-This is for testing new work in chats. It builds only the server and its pages, here, with the steps of the full build, and starts that server **in place of the app, without the app's window**. The port, data, export folder, log and name stay the same, so chats that use `rc` notice nothing. Open it in a browser at `http://127.0.0.1:7304/app`. The old one keeps running during the build and is away for a few seconds.
-
-- The checkout must be on the newest `origin/main` and have no uncommitted changes, because the build uses its files.
-- `--empty` works as above.
-- If anything the window is made from changed since the installed app's commit (`apps/app/src-tauri` and the recovery page), or that commit is unknown, it says so and does the full build instead, about 8 minutes.
-- The server and its `build-commit` are in `~/Library/Application Support/Job Applier RC/Server`, beside `Data`. The installed app is not changed.
-- The server keeps running until the next refresh or a restart of the Mac. Until then Job Applier RC does not open: it says that its data folder is in use. `bun run rc:refresh` without `--fast` goes back to the app. To only stop the server:
-
-  ```bash
-  pkill -xf "$HOME/Library/Application Support/Job Applier RC/Server/pikku-server"
-  ```
-
-It does **not** exercise:
-
-- the packaged app: its window, menu-bar icon, notifications, how it starts and supervises the server, and its safety copy before a migration (`--fast` migrates without one)
-- signing, the hardened runtime, its entitlements and notarization
-- the checks and tests that GitHub runs before a build
-- macOS permissions as the app has them: the server has those of the program you ran the command from
-
-The setup screen may say that the plugin needs an update, because the server is at another path than the app. The installed plugin keeps working.
-
-So test a release with the full build, never with this.
-
-To try a commit that is not on `main`, or to test this command, give it a home folder and a port of its own. It then leaves the real release candidate alone:
-
-```bash
-bun run rc:refresh --fast --home /tmp/rc-trial --port 47311
-```
-
-The data is in `Library/Application Support/Job Applier RC/Data` in that folder. A plugin started with that `HOME` finds it as `rc`. Stop its server with the command above and that folder in place of `$HOME`.
+Without `--rc`, `release:mac` refuses such a run, so a release candidate cannot become a release by mistake. The one switch is `JOB_APPLIER_CHANNEL=rc`, which the workflow sets. It adds `tauri.rc.conf.json` to the build. To make a DMG here instead, use `JOB_APPLIER_CHANNEL=rc bun run package:dmg`, then `JOB_APPLIER_CHANNEL=rc bun run notarize:mac`.
 
 ### Empty the release candidate's data
 
