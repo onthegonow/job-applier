@@ -148,14 +148,14 @@ export const answers: Record<string, Answer> = {
   },
   'learn from the votes': {
     kind: 'text',
-    when: /Return only JSON \{"disagreements":/,
+    when: /Return only JSON \{"linkedin":/,
     answer: {
-      disagreements: [],
       // The ideas that rest on examples. The others compare the profile with a résumé.
       linkedin: sessionIdeas
         .filter(({ support }) => support > 0)
-        .map(({ section, text, wording, support }) => ({
-          ...{ section, text, wording, examples: numbers(support) },
+        .map(({ id: _id, target: _target, support, ...idea }) => ({
+          ...idea,
+          examples: numbers(support),
         })),
       resume: [{ kind: 'style', section: 'bullet', text: stylePreference, examples: numbers(3) }],
     },

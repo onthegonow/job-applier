@@ -83,16 +83,22 @@ export const seesTheSuggestions = pikkuScenarioStep<StudyRef, { first: string }>
       learned.map(({ text, support }) => `${support} ${text}`).sort(),
       [...ideas.map(({ text, support }) => `${support} ${text}`), `3 ${stylePreference}`].sort(),
     )
-    return { first: learned[0].id }
+    const [first] = learned
+    assert.ok(first.target === 'linkedin')
+    assert.deepEqual([first.options.length, first.recommended, first.choice], [3, 1, null])
+    return { first: first.id }
   },
 })
 
 export const marksASuggestionDone = pikkuScenarioStep<{ id: string }, { id: string }>({
   name: 'marksASuggestionDone',
-  description: 'marks a suggestion as done',
+  description: 'answers in their own words, which nothing did before, and marks it as done',
   virtualUser: true,
   default: async (_services, { id }, { scenarioStep }) => {
-    await page(scenarioStep).post('/peers/decide', { id, state: 'done' })
+    const { post } = page(scenarioStep)
+    const answered = await post('/peers/decide', { id, choice: 'own', ownText: 'My own words' })
+    assert.equal(answered.state, 'suggested')
+    await post('/peers/decide', { id, done: true })
     return { id }
   },
 })
@@ -108,8 +114,11 @@ export const findsTheDecisionKept = pikkuScenarioStep<
   default: async (_services, { studyId, id, earlier }, { scenarioStep }) => {
     const { post } = page(scenarioStep)
     const { suggestions } = await post('/peers/read', { studyId })
-    const state = suggestions.find((each) => each.id === id)?.state
-    assert.equal(state, 'done')
+    const mine = suggestions.find((each) => each.id === id)
+    assert.ok(mine?.target === 'linkedin')
+    assert.deepEqual([mine.state, mine.choice, mine.ownText], ['done', 'own', 'My own words'])
+    const others = suggestions.filter((each) => each.target === 'linkedin' && each.id !== id)
+    assert.ok(others.every((each) => each.target === 'linkedin' && each.choice === null))
     const { rules } = await post('/editor/rules/list', {})
     assert.equal(rules.find(({ text }) => text === stylePreference)?.status, 'suggested')
     const { studies } = await post('/peers/list', {})

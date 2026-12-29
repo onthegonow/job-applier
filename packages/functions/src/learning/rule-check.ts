@@ -73,7 +73,7 @@ export function namesIn(heading: string) {
     .filter((part) => /\p{L}{2}/u.test(part) && !/^(?:remote|present|today|and|the)$/i.test(part))
 }
 
-/** Whether an assistant wrote the rule, from the person's decisions or from Role examples. */
+/** Whether an assistant wrote the rule, from the person's decisions or from Analyze LI Profile. */
 export const isLearned = (origin: z.infer<typeof Rule>['origin']) =>
   origin === 'learned' || origin === 'peers'
 

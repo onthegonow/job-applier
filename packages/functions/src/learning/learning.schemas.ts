@@ -53,7 +53,7 @@ export const Rule = z.object({
   section: RuleSection,
   titleGroup: TitleGroup.nullable(),
   status: z.enum(['suggested', 'on', 'off']),
-  /** `peers`: suggested by Role examples, from profiles the person voted up. */
+  /** `peers`: suggested by Analyze LI Profile, from profiles the person voted up. */
   origin: z.enum(['learned', 'starter', 'typed', 'peers']),
   contested: z.boolean(),
 })

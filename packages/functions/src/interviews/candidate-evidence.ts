@@ -26,7 +26,7 @@ export async function resumeOf({ kysely, content }: Pick<Services, 'kysely' | 'c
     const $ = load(renderDraft(template, fields))
     // The header holds the contact details, which no answer needs.
     $('script,style,noscript,header').remove()
-    $('li,p,article,section,h1,h2,div,br').append('\n')
+    $('li,p,article,section,h1,h2,h3,h4,div,br').append('\n')
     // A placeholder is a gap the person has still to fill, not something they did.
     return $('body')
       .text()

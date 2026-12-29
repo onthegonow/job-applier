@@ -3,20 +3,19 @@ import { m } from '@/i18n/messages'
 import { desktop } from './desktop'
 
 const list = () => desktop.post('/peers/list', {})
-const read = (studyId: string) => desktop.post('/peers/read', { studyId })
+export const readStudy = (studyId: string) => desktop.post('/peers/read', { studyId })
 type Studies = Awaited<ReturnType<typeof list>>
-export type Detail = Awaited<ReturnType<typeof read>>
+export type Detail = Awaited<ReturnType<typeof readStudy>>
 export type Study = Studies['studies'][number]
 export type Profile = Detail['profiles'][number]
-export type Suggestion = Detail['suggestions'][number]
+export type LinkedInSuggestion = Extract<Detail['suggestions'][number], { target: 'linkedin' }>
 type Start = Parameters<typeof desktop.post<'/peers/start'>>[1]
 export type Started = Awaited<ReturnType<typeof desktop.post<'/peers/start'>>>
-type Decision = Parameters<typeof desktop.post<'/peers/decide'>>[1]
 
 const listKey = ['peer-studies']
-const detailKey = (studyId: string) => ['peer-study', studyId]
+export const detailKey = (studyId: string) => ['peer-study', studyId]
 
-const isReading = ({ state }: Study) => state === 'finding' || state === 'reading'
+export const isReading = ({ state }: Study) => state === 'finding' || state === 'reading'
 const isBusy = (study: Study) => isReading(study) || study.learnState === 'running'
 
 /** Every study, newest first. Read again while one of them is under way. */
@@ -31,13 +30,19 @@ export const usePeerStudies = () =>
 export const isGone = (error: unknown) =>
   error instanceof Error && 'status' in error && error.status === 404
 
-export const usePeerStudy = (studyId: string) =>
+export const usePeerStudy = (studyId: string | undefined) =>
   useQuery({
-    queryKey: detailKey(studyId),
-    queryFn: () => read(studyId),
+    queryKey: detailKey(studyId ?? ''),
+    queryFn: () => readStudy(studyId!),
+    enabled: !!studyId,
     retry: (failures, error) => !isGone(error) && failures < 3,
     refetchInterval: ({ state }) =>
-      state.data && !isGone(state.error) && isBusy(state.data.study) ? 3000 : false,
+      !state.data || isGone(state.error)
+        ? false
+        : // The main chat can add recommendations and record answers, too.
+          isBusy(state.data.study)
+          ? 3000
+          : 5000,
   })
 
 /** The newest study of a role. The server compares roles without case, too. */
@@ -159,24 +164,5 @@ export function useVote(studyId: string, url: string) {
       void client.invalidateQueries({ queryKey })
     },
     onSettled: () => void client.invalidateQueries({ queryKey: ['actions'] }),
-  })
-}
-
-export function useDecide(studyId: string) {
-  const client = useQueryClient()
-  return useMutation({
-    mutationFn: (input: Decision) => desktop.post('/peers/decide', input),
-    onSuccess: async (saved) => {
-      await client.cancelQueries({ queryKey: detailKey(studyId) })
-      client.setQueryData<Detail>(
-        detailKey(studyId),
-        (old) =>
-          old && {
-            ...old,
-            suggestions: old.suggestions.map((each) => (each.id === saved.id ? saved : each)),
-          },
-      )
-    },
-    onError: () => void client.invalidateQueries({ queryKey: detailKey(studyId) }),
   })
 }
