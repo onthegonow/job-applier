@@ -9,6 +9,8 @@ import {
 } from 'platejs/react'
 import { getCommentKey } from '@platejs/comment'
 import { CommentPlugin } from '@platejs/comment/react'
+import { useAttribution } from '@/components/editor/Attribution'
+import { useDraft } from '@/lib/draft'
 import { SuggestionPlugin } from '@platejs/suggestion/react'
 import { Button } from '@project/blocks/ui/button'
 import { Textarea } from '@project/blocks/ui/textarea'
@@ -89,7 +91,12 @@ export function CommentComposer({
   const editor = useEditorRef()
   const save = useContext(DiscussionSave)
   const [open, setOpen] = useState(false)
-  const [text, setText] = useState('')
+  const { paneKey } = useAttribution()
+  // Posting adds it to the document. Until then it outlasts a reload, without the marked words.
+  const { draft, edit, saved } = useDraft<{ text: string }>(
+    paneKey + ':comment:' + (replyTo ?? 'new'),
+  )
+  const text = draft?.text ?? ''
   const [range, setRange] = useState<TRange | null>(null)
   const label = replyTo ? m.lab__reply() : m.lab__comment()
   function capture() {
@@ -129,7 +136,7 @@ export function CommentComposer({
     editor.setOption(discussionPlugin, 'discussions', next)
     save?.(next)
     setRange(null)
-    setText('')
+    saved({ text })
     setOpen(false)
     show?.()
   }
@@ -154,7 +161,7 @@ export function CommentComposer({
         <Textarea
           aria-label={label}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => edit({ text: event.target.value })}
         />
         <Button disabled={!text.trim()} onClick={submit}>
           {replyTo ? m.lab__postReply() : m.lab__post()}

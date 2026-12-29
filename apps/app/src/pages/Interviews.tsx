@@ -39,10 +39,15 @@ import { InterviewReplies } from '@/components/InterviewReplies'
 import { NextRound, ScoringStatus } from '@/components/InterviewScores'
 import { InterviewTable } from '@/components/InterviewTable'
 import { asI18n, m } from '@/i18n/messages'
+import { SaveState } from '@/components/settings/SaveState'
+import { byField, useAutosave, useTyped } from '@/lib/autosave'
 import { desktop } from '@/lib/desktop'
+import { useDraft } from '@/lib/draft'
 import {
   clock,
   importFile,
+  interviewsKey,
+  readInterview,
   transcriptFiles,
   useForgetInterview,
   useInterview,
@@ -167,7 +172,7 @@ function Detail({ interview, onDeleted }: { interview: Interview; onDeleted: () 
         >
           {m.interview__showTranscript()}
         </Button>
-        <EditInterview interview={interview} />
+        <EditInterview interview={data} />
         <DeleteInterview id={interview.id} onDeleted={onDeleted} />
       </div>
       {state === 'reading' ? (
@@ -322,7 +327,16 @@ function TranscriptPane({
 }
 
 type Place = { jobId: string; round: string }
-function PlaceFields({ place, change }: { place: Place; change: (place: Place) => void }) {
+function PlaceFields({
+  place,
+  change,
+  leave,
+}: {
+  place: Place
+  change: (place: Partial<Place>) => void
+  /** The round was left. */
+  leave?: () => void
+}) {
   const id = useId()
   const { data } = useTracker()
   const jobs = data?.jobs.filter((job) => !job.hiddenFromTracker || job.id === place.jobId) ?? []
@@ -334,7 +348,7 @@ function PlaceFields({ place, change }: { place: Place; change: (place: Place) =
           id={id + 'role'}
           aria-describedby={id + 'note'}
           value={place.jobId}
-          onChange={(event) => change({ ...place, jobId: event.target.value })}
+          onChange={(event) => change({ jobId: event.target.value })}
         >
           <NativeSelectOption value="">{m.interview__noRole()}</NativeSelectOption>
           {jobs.map((job) => {
@@ -357,7 +371,8 @@ function PlaceFields({ place, change }: { place: Place; change: (place: Place) =
           maxLength={80}
           placeholder={m.interview__roundHint()}
           value={place.round}
-          onChange={(event) => change({ ...place, round: event.target.value })}
+          onChange={(event) => change({ round: event.target.value })}
+          onBlur={leave}
         />
       </div>
     </>
@@ -395,8 +410,10 @@ function AddForm({ onAdded }: { onAdded: (result: { id: string; duplicate: boole
   const id = useId()
   const refresh = useRefreshInterviews()
   const [file, setFile] = useState<File>()
-  const [text, setText] = useState('')
-  const [place, setPlace] = useState<Place>({ jobId: '', round: '' })
+  // What was typed outlasts a reload and a closed dialog. A picked file cannot.
+  const { draft, edit, saved } = useDraft<Place & { text: string }>('transcript')
+  const { text = '', jobId = '', round = '' } = draft ?? {}
+  const place = { jobId, round }
   const add = useMutation({
     mutationFn: () =>
       file ? importFile(file) : desktop.post('/interviews/import-text', { title: '', text }),
@@ -411,6 +428,7 @@ function AddForm({ onAdded }: { onAdded: (result: { id: string; duplicate: boole
       return result
     },
     onSuccess: async (result) => {
+      saved({ text, jobId, round })
       await refresh()
       onAdded(result)
     },
@@ -445,10 +463,10 @@ function AddForm({ onAdded }: { onAdded: (result: { id: string; duplicate: boole
           maxLength={2_000_000}
           disabled={!!file}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => edit({ text: event.target.value })}
         />
       </div>
-      <PlaceFields place={place} change={setPlace} />
+      <PlaceFields place={place} change={edit} />
       {save.isError && (
         <p role="alert" className="text-sm text-destructive">
           {problem(save.error, add.isError ? m.interview__addFailed() : m.interview__saveFailed())}
@@ -463,7 +481,7 @@ function AddForm({ onAdded }: { onAdded: (result: { id: string; duplicate: boole
   )
 }
 
-function EditInterview({ interview }: { interview: Interview }) {
+function EditInterview({ interview }: { interview: InterviewDetail }) {
   const [open, setOpen] = useState(false)
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -473,48 +491,48 @@ function EditInterview({ interview }: { interview: Interview }) {
         </Button>
       </DialogTrigger>
       <DialogContent closeLabel={m.interview__close()} aria-describedby={undefined}>
-        <EditForm interview={interview} onSaved={() => setOpen(false)} />
+        <EditForm interview={interview} />
       </DialogContent>
     </Dialog>
   )
 }
 
-function EditForm({ interview, onSaved }: { interview: Interview; onSaved: () => void }) {
+function EditForm({ interview }: { interview: InterviewDetail }) {
   const refresh = useRefreshInterviews()
-  const [place, setPlace] = useState<Place>({
-    jobId: interview.jobId ?? '',
-    round: interview.round,
-  })
-  const save = useMutation({
-    mutationFn: () => attach(interview.id, place),
-    onSuccess: async () => {
-      await refresh()
-      onSaved()
+  const { id } = interview
+  const { now, change, ...saving } = useAutosave<Place, InterviewDetail>({
+    name: 'interview:' + id,
+    queryKey: [...interviewsKey, id],
+    view: interview,
+    read: () => readInterview(id),
+    saved: ({ jobId, round }) => ({ jobId: jobId ?? '', round }),
+    merge: byField,
+    send: async (place, view) => {
+      await attach(id, place)
+      return { ...view, jobId: place.jobId || null, round: place.round }
     },
+    onSaved: () => void refresh(),
   })
+  const typed = useTyped<'round'>('interview-round:' + id, (_field, round) => {
+    change((place) => ({ ...place, round: round.trim() }))
+  })
+  if (!now) return null
   return (
-    <form
-      className="grid gap-4"
-      onSubmit={(event) => {
-        event.preventDefault()
-        save.mutate()
-      }}
-    >
+    <div className="grid gap-4">
       <DialogHeader>
         <DialogTitle>{m.interview__editTitle()}</DialogTitle>
       </DialogHeader>
-      <PlaceFields place={place} change={setPlace} />
-      {save.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {problem(save.error, m.interview__saveFailed())}
-        </p>
-      )}
-      <DialogFooter>
-        <Button type="submit" disabled={save.isPending}>
-          {m.interview__save()}
-        </Button>
-      </DialogFooter>
-    </form>
+      <PlaceFields
+        place={{ ...now, round: typed.text('round', now.round) }}
+        change={({ jobId, round }) => {
+          if (round !== undefined) typed.type('round', round)
+          // The arrow keys can pass by other jobs, and a job that is attached may change its status.
+          else if (jobId !== undefined) change((place) => ({ ...place, jobId }), { quick: true })
+        }}
+        leave={() => typed.leave('round')}
+      />
+      <SaveState {...saving} saved={!!interview.jobId || !!interview.round} />
+    </div>
   )
 }
 

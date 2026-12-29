@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { I18nString } from '@pikku/react'
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query'
+import { m } from '@/i18n/messages'
 import { usePendingEdit } from './desktop'
 import { readDraft, useKept, writeDraft } from './draft'
 
@@ -10,7 +11,11 @@ type Edit<T> = { base: T; now: T }
 const outdated = (error: unknown) =>
   error instanceof Error && 'status' in error && error.status === 409
 
-const alike = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+/** What the person can read when the page itself refuses, shown as the server's own refusals are. */
+export const refusal = (text: I18nString) =>
+  Object.assign(new Error(text), { name: 'ConflictError' })
+
+export const alike = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /** For independent fields: each one the person changed, and the newest of every other. */
 export const byField = <T extends object>(base: T, mine: T, theirs: T) =>
@@ -79,9 +84,12 @@ export function useAutosave<T extends object, View>({
     mutationFn: async () => {
       for (let tries = 3; ; tries--) {
         const sent = readDraft(name) as Edit<T> | undefined
-        const before = client.getQueryData<View>(queryKey)
-        if (!sent || !before) return
+        if (!sent) return
         await client.cancelQueries({ queryKey })
+        // A form that was closed may have taken its view with it.
+        const before =
+          client.getQueryData<View>(queryKey) ??
+          (await client.fetchQuery<View>({ queryKey, queryFn: read }))
         try {
           const next = await send(merge(sent.base, sent.now, saved(before)), before)
           await client.cancelQueries({ queryKey })
@@ -101,7 +109,7 @@ export function useAutosave<T extends object, View>({
       }
     },
   })
-  const { mutate } = save
+  const { mutate, mutateAsync } = save
   // What a reload of the page cut off.
   const ready = !!view && !hold
   useEffect(() => {
@@ -155,6 +163,11 @@ export function useAutosave<T extends object, View>({
       },
     },
     retry: () => mutate(),
+    /** Waits until all is saved and gives what is saved then, or throws. For what builds on it. */
+    flush: async () => {
+      await mutateAsync()
+      return client.getQueryData<View>(queryKey) ?? read()
+    },
     /** Saves what is shown, changed or not. */
     confirm: () => {
       writeDraft(name, latest())
@@ -180,12 +193,12 @@ const typingPause = 1000
  * then the text stays in its field, and the other fields are saved.
  *
  * Give `whole` where half of a value would pass for a whole one, as in an address. It is then only
- * saved when the field is left.
+ * saved when the field is left. Give `ready` where the form is drawn before its values were read.
  */
 export function useTyped<Field extends string>(
   name: string,
   commit: (field: Field, text: string) => I18nString | undefined,
-  { whole = false } = {},
+  { whole = false, ready = true } = {},
 ) {
   type All = Partial<Record<Field, Typed>>
   const all: All = useKept<All>(name) ?? {}
@@ -198,40 +211,46 @@ export function useTyped<Field extends string>(
   // The text itself is only replaced by what was saved once the field is left, never under the caret.
   const settle = (field: Field, left: boolean) => {
     const typed = (readDraft(name) as All | undefined)?.[field]
-    if (!typed) return
+    if (!typed) return true
     const problem = typed.done ? undefined : commit(field, typed.text)
     explain((before) => ({ ...before, [field]: problem }))
     write(field, left && !problem ? undefined : { ...typed, done: !problem })
+    return !problem
   }
-  const settleAll = (left: boolean) => {
-    for (const field of Object.keys(readDraft(name) ?? {}) as Field[]) settle(field, left)
-  }
+  const settleAll = (left: boolean) =>
+    (Object.keys(readDraft(name) ?? {}) as Field[])
+      .map((field) => settle(field, left))
+      .every(Boolean)
   const newest = useRef(settleAll)
   useLayoutEffect(() => {
     newest.current = settleAll
   })
   // What a reload or a closed form cut off.
   useEffect(() => {
-    if (whole) return
+    if (whole || !ready) return
     newest.current(true)
-    return () => newest.current(true)
-  }, [whole])
+    return () => void newest.current(true)
+  }, [whole, ready])
   const waiting = JSON.stringify(
     Object.entries<Typed | undefined>(all).filter(([, typed]) => typed && !typed.done),
   )
   const open = waiting !== '[]'
   useEffect(() => {
-    if (!open || whole) return
+    if (!open || whole || !ready) return
     // pikku-allow-timer: Runs in the page, not in a function. The effect clears it.
     const timer = setTimeout(() => newest.current(false), typingPause)
     return () => clearTimeout(timer)
-  }, [open, waiting, whole])
+  }, [open, waiting, whole, ready])
   usePendingEdit(open)
   return {
     problems,
     /** The text to show, over the one that is saved. */
     text: (field: Field, kept: string) => all[field]?.text ?? kept,
     type: (field: Field, text: string) => write(field, { text, done: false }),
-    leave: (field: Field) => settle(field, true),
+    leave: (field: Field) => void settle(field, true),
+    /** Hands every text on to the form, before something builds on it. Throws when one is refused. */
+    settle: () => {
+      if (!settleAll(true)) throw refusal(m.targets__fixFirst())
+    },
   }
 }

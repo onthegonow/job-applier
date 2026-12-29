@@ -1,4 +1,7 @@
-import { problem } from '@/lib/preview'
+import { problem, whatFailed } from '@/lib/preview'
+import type { I18nString } from '@pikku/react'
+import { SaveState } from '@/components/settings/SaveState'
+import { alike, byField, refusal as refuse, unlike, useAutosave, useTyped } from '@/lib/autosave'
 import { Disclosure } from '@/components/Disclosure'
 import { Link, useSearch } from '@tanstack/react-router'
 import { useNavItems } from '@/components/layout/nav'
@@ -7,7 +10,7 @@ import { readPane, writePane, usePaneScroll } from '@/lib/pane'
 import { focused, useLanding } from '@/lib/landing'
 import { JobIdLink } from '@/components/ListingLink'
 import { CompanyLink } from '@/components/CompanySheet'
-import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ExternalLink, History, ShieldAlert } from 'lucide-react'
@@ -16,7 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@proj
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Textarea } from '@project/blocks/ui/textarea'
-import { desktop, usePendingEdit } from '@/lib/desktop'
+import { desktop } from '@/lib/desktop'
 import { isSubmitted, useJob, useChange, type Job } from '@/lib/tracker'
 import { AssistantNotice } from '@/components/AssistantNotice'
 import { useAutomationRefusal } from '@/lib/provider'
@@ -26,6 +29,7 @@ import { Input } from '@project/blocks/ui/input'
 import { DataTable } from '@/components/DataTable'
 import { asI18n, m } from '@/i18n/messages'
 
+const questionsKey = ['submission-questions']
 const readQuestions = () => desktop.get('/forms/questions', {})
 const readForms = (jobId: string) => desktop.get('/forms/jobs/:jobId', { jobId })
 const readForm = (jobId: string, formId: string) =>
@@ -34,9 +38,11 @@ const readHistory = (jobId: string, formId: string, questionId: string) =>
   desktop.get('/forms/jobs/:jobId/:formId/history', { jobId, formId, questionId })
 
 type QuestionRow = Awaited<ReturnType<typeof readQuestions>>['records'][number]
+type Questions = Awaited<ReturnType<typeof readQuestions>>
 type Form = Awaited<ReturnType<typeof readForm>>
 type Field = Form['fields'][number]
-type Revision = Awaited<ReturnType<typeof readHistory>>['answers'][number]
+type Answers = Awaited<ReturnType<typeof readHistory>>
+type Revision = Answers['answers'][number]
 type Answer = NonNullable<Revision['answer']>
 type Scope = Revision['scope']
 
@@ -84,7 +90,7 @@ function QuestionCatalog() {
   const { jobs } = useJob()
   const locked = useMemo(() => new Set(jobs.filter(isSubmitted).map((j) => j.id)), [jobs])
   const { data, isPending, isError, isFetching, refetch } = useQuery({
-    queryKey: ['submission-questions'],
+    queryKey: questionsKey,
     queryFn: readQuestions,
     retry: false,
   })
@@ -130,7 +136,7 @@ function QuestionCatalog() {
           locked.has(row.original.jobId) ? (
             asI18n(row.original.observedQuestion)
           ) : (
-            <CatalogQuestion key={row.original.questionVersion} row={row.original} />
+            <CatalogQuestion row={row.original} />
           ),
       },
       {
@@ -231,70 +237,80 @@ function QuestionCatalog() {
 
 function CatalogQuestion({ row }: { row: QuestionRow }) {
   const [editing, setEditing] = useState(false)
-  const [value, setValue] = useState(row.question)
-  usePendingEdit(editing && value !== row.question)
   const client = useQueryClient()
-  const save = useMutation({
-    mutationFn: (text: string) =>
-      desktop.post('/forms/questions', {
-        questionId: row.questionId,
-        expectedQuestionVersion: row.questionVersion,
+  const { questionId } = row
+  const { now, change, ...saving } = useAutosave<{ text: string }, Questions>({
+    name: 'question:' + questionId,
+    queryKey: questionsKey,
+    view: client.getQueryData<Questions>(questionsKey),
+    read: readQuestions,
+    saved: ({ records }) => ({
+      text: (records.find((each) => each.questionId === questionId) ?? row).question,
+    }),
+    merge: byField,
+    send: async ({ text }, { records }) => {
+      const { question, questionVersion } = await desktop.post('/forms/questions', {
+        questionId,
+        expectedQuestionVersion: (records.find((each) => each.questionId === questionId) ?? row)
+          .questionVersion,
         text,
-      }),
-    onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['submission-questions'] }),
-        client.invalidateQueries({ queryKey: ['submission-form'] }),
-        client.invalidateQueries({ queryKey: ['submission-answer-history'] }),
-        client.invalidateQueries({ queryKey: ['approved-form-evidence'] }),
+      })
+      return {
+        records: records.map((each) =>
+          each.questionId === questionId ? { ...each, question, questionVersion } : each,
+        ),
+      }
+    },
+    onSaved: () => {
+      for (const key of [
+        'submission-questions',
+        'submission-form',
+        'submission-answer-history',
+        'submission',
+        'approved-form-evidence',
       ])
-      setEditing(false)
+        void client.invalidateQueries({ queryKey: [key] })
     },
   })
-  const text = value.trim()
+  // New wording ends the approval of its answers, so half of it is never saved.
+  const typed = useTyped<'text'>(
+    'question-text:' + questionId,
+    (_field, text) => {
+      if (!text.trim()) return m.targets__needsText()
+      change(() => ({ text: text.trim() }))
+    },
+    { whole: true },
+  )
+  const field = useId()
   const canEdit = row.classification !== 'sensitive' && row.classification !== 'blocked'
 
   return (
     <div className="min-w-48 max-w-lg space-y-1">
       {editing ? (
-        <form
-          className="space-y-2"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (text && text !== row.question) save.mutate(text)
-          }}
-        >
+        <div className="space-y-2">
           <Textarea
             aria-label={m.forms__editQuestion()}
-            value={value}
+            aria-invalid={!!typed.problems.text}
+            aria-describedby={field}
+            value={typed.text('text', now?.text ?? row.question)}
             maxLength={800}
-            disabled={save.isPending}
-            onChange={(event) => setValue(event.currentTarget.value)}
+            onChange={(event) => typed.type('text', event.currentTarget.value)}
+            onBlur={() => typed.leave('text')}
           />
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="submit"
-              size="sm"
-              disabled={!text || text === row.question || save.isPending}
-            >
-              {m.forms__saveQuestion()}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={save.isPending}
-              onClick={() => setEditing(false)}
-            >
-              {m.forms__cancel()}
-            </Button>
-          </div>
-          {save.isError && (
-            <p role="alert" className="text-xs text-destructive">
-              {m.forms__saveError()}
-            </p>
-          )}
-        </form>
+          <p
+            id={field}
+            role={typed.problems.text && 'alert'}
+            className={
+              'text-xs ' + (typed.problems.text ? 'text-destructive' : 'text-muted-foreground')
+            }
+          >
+            {typed.problems.text ?? m.forms__questionNote()}
+          </p>
+          <SaveState {...saving} saved />
+          <Button type="button" size="sm" variant="outline" onClick={() => setEditing(false)}>
+            {m.job__close()}
+          </Button>
+        </div>
       ) : (
         <>
           <p className="whitespace-pre-wrap">{asI18n(row.question)}</p>
@@ -304,16 +320,7 @@ function CatalogQuestion({ row }: { row: QuestionRow }) {
             </p>
           )}
           {canEdit && (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                setValue(row.question)
-                save.reset()
-                setEditing(true)
-              }}
-            >
+            <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(true)}>
               {m.forms__editQuestion()}
             </Button>
           )}
@@ -459,6 +466,9 @@ function manual(field: Field) {
   )
 }
 type Values = Record<string, Answer>
+const listed = (answer: Answer) => (Array.isArray(answer) ? answer : answer ? [answer] : [])
+/** As the server keeps it. */
+const trimmed = (answer: Answer) => (Array.isArray(answer) ? answer : answer.trim())
 function nonempty(answer: Answer | undefined) {
   return Array.isArray(answer) ? answer.length > 0 : !!answer?.trim()
 }
@@ -474,39 +484,32 @@ function ApplicationPage({
 }) {
   const refusal = useAutomationRefusal()
   const client = useQueryClient()
-  const change = useChange()
+  const request = useChange()
   const page = useQuery({
     queryKey: ['submission-form', job.id, formId],
     queryFn: () => readForm(job.id, formId),
     retry: false,
   })
-  const answers = useQuery({
-    queryKey: ['submission', job.id, formId],
-    queryFn: () => desktop.get('/forms/questions', { jobId: job.id }),
-    retry: false,
-  })
+  const key = ['submission', job.id, formId]
+  const readAnswers = () => desktop.get('/forms/questions', { jobId: job.id })
+  const answers = useQuery({ queryKey: key, queryFn: readAnswers, retry: false })
   const steps = useNavItems()
   const trackScroll = usePaneScroll('submission:' + job.id + ':' + formId)
   const attachScroll = useCallback(
     (node: HTMLDivElement | null) => trackScroll(node?.closest('main') ?? null),
     [trackScroll],
   )
-  const key = ['field-edits', job.id, formId]
-  const [edits, set] = useState<Values>(() => client.getQueryData<Values>(key) ?? {})
-  const [failed, fail] = useState('')
-  const [saved, mark] = useState(false)
-  const [working, lock] = useState(false)
   const queued = job.requests.find((r) => r.kind === 'fill' && r.formId === formId)
   const receipt = job.verifiedPages?.find((p) => p.formId === formId)
   const fillStatus = useCodexStatus(job.id, queued?.token, false)
-  const entries = answers.data?.records.filter((r) => r.formId === formId) ?? []
+  const entriesOf = ({ records }: Questions) => records.filter((r) => r.formId === formId)
+  const entries = answers.data ? entriesOf(answers.data) : []
   const fields = page.data?.fields ?? []
-  const latest = (f: Field) => {
-    const a = entries.find((r) => r.fieldId === f.fieldId)?.answer
+  const latestIn = (view: Questions, f: Field) => {
+    const a = entriesOf(view).find((r) => r.fieldId === f.fieldId)?.answer
     return a?.scope === 'job' ? a : undefined
   }
-  const value = (f: Field): Answer =>
-    edits[f.questionId] ?? (latest(f) ? (latest(f)?.answer ?? '') : (f.suggestion?.answer ?? ''))
+  const latest = (f: Field) => answers.data && latestIn(answers.data, f)
   const manualField = (f: Field) =>
     manual(f) ||
     fields.filter((x) => x.questionId === f.questionId).length > 1 ||
@@ -514,103 +517,125 @@ function ApplicationPage({
       entries.find((r) => r.fieldId === f.fieldId)?.observedQuestion ?? '',
     )
   const usable = fields.filter((f) => !manualField(f))
-  function update(field: Field, answer: Answer) {
-    const next = { ...edits, [field.questionId]: answer }
-    set(next)
-    client.setQueryData(key, next)
-    mark(false)
-    fail('')
+  /** What each field shows without the person's edits: its saved answer, or else the suggestion. */
+  const savedIn = (view: Questions): Values =>
+    Object.fromEntries(
+      usable.map((f) => {
+        const last = latestIn(view, f)
+        return [f.questionId, (last ? last.answer : f.suggestion?.answer) ?? '']
+      }),
+    )
+  const post = (
+    view: Questions,
+    f: Field,
+    rest: { action: 'save' | 'approve' | 'revoke'; answer?: Answer },
+  ) =>
+    desktop.post('/forms/answers', {
+      jobId: job.id,
+      formId,
+      questionId: f.questionId,
+      scope: 'job',
+      expectedQuestionVersion: f.questionVersion,
+      expectedAnswerId: latestIn(view, f)?.answerId,
+      ...rest,
+    })
+  const withAnswer = (view: Questions, f: Field, answer: Revision): Questions => ({
+    records: view.records.map((r) =>
+      r.formId === formId && r.fieldId === f.fieldId ? { ...r, answer } : r,
+    ),
+  })
+  const refresh = () => {
+    for (const name of [
+      'submission-questions',
+      'submission-answer-history',
+      'submission-form',
+      'submission',
+    ])
+      void client.invalidateQueries({ queryKey: [name] })
   }
-  const dirty = Object.keys(edits).length > 0
-  const [saving, setSaving] = useState(false)
-  const ready = !!page.data && !!answers.data
-  usePendingEdit(dirty || saving)
-  async function save(fill: boolean, automatic = false) {
-    if (saving) return
-    setSaving(true)
-    lock(!automatic)
-    fail('')
-    mark(false)
-    const ids: string[] = []
-    try {
+  const [refused, setRefused] = useState<Record<string, I18nString>>({})
+  const { now, change, flush, ...saving } = useAutosave<Values, Questions>({
+    name: 'answers:' + job.id + ':' + formId,
+    queryKey: key,
+    view: page.data && answers.data,
+    read: () => {
+      // The wording of a question can have changed too.
+      void client.invalidateQueries({ queryKey: ['submission-form', job.id, formId] })
+      return readAnswers()
+    },
+    saved: savedIn,
+    merge: byField,
+    send: async (next, before) => {
+      let view = before
+      const problems: typeof refused = {}
+      const edits = unlike(next, savedIn(before))
       for (const f of usable) {
-        if (automatic && !Object.hasOwn(edits, f.questionId)) continue
-        const answer = value(f)
-        const previous = latest(f)
-        const input = {
-          jobId: job.id,
-          formId,
-          questionId: f.questionId,
-          scope: 'job' as const,
-          expectedQuestionVersion: f.questionVersion,
-        }
-        if (!nonempty(answer)) {
-          if ((previous?.answer || f.suggestion) && Object.hasOwn(edits, f.questionId))
-            await desktop.post('/forms/answers', {
-              ...input,
-              action: 'revoke',
-              expectedAnswerId: previous?.answerId,
-            })
-          continue
-        }
-        const rev =
-          previous && JSON.stringify(previous.answer) === JSON.stringify(answer)
-            ? previous
-            : await desktop.post('/forms/answers', {
-                ...input,
-                action: 'save',
-                answer,
-                expectedAnswerId: previous?.answerId,
-              })
-        if (fill) {
-          const approved =
-            rev.state === 'approved'
-              ? rev
-              : await desktop.post('/forms/answers', {
-                  ...input,
-                  action: 'approve',
-                  expectedAnswerId: rev.answerId,
-                })
-          ids.push(approved.answerId)
+        const answer = edits[f.questionId]
+        if (answer === undefined) continue
+        try {
+          const edit = nonempty(answer)
+            ? ({ action: 'save', answer } as const)
+            : ({ action: 'revoke' } as const)
+          view = withAnswer(view, f, await post(view, f, edit))
+        } catch (error) {
+          if (error instanceof Error && error.name === 'ConflictError') throw error
+          problems[f.questionId] = whatFailed(error, m.targets__saveFailed())
         }
       }
-      if (fill && ids.length)
-        await change.mutateAsync({
-          jobId: job.id,
-          version: job.version,
-          request: 'fill',
-          formId,
-          answerIds: ids,
-        })
-      if (fill && !ids.length) fail(m.flow__nothing())
-      else mark(!fill)
-      await answers.refetch({ throwOnError: true })
-      if (receipt && dirty) void client.invalidateQueries({ queryKey: ['tracker'] })
-      const retain = (values: Values) =>
-        Object.fromEntries(Object.entries(values).filter(([id, v]) => edits[id] !== v))
-      client.setQueryData<Values>(key, (current) => retain(current ?? {}))
-      set(retain)
-    } catch {
-      fail(m.flow__fillError())
-      await answers.refetch()
-    } finally {
-      lock(false)
-      setSaving(false)
-      for (const k of [
-        'submission-questions',
-        'submission-answer-history',
-        'submission-form',
-        'submission',
-      ])
-        void client.invalidateQueries({ queryKey: [k] })
-    }
+      setRefused(problems)
+      if (!Object.keys(problems).length) return view
+      // One refused answer keeps none of the others from being saved.
+      client.setQueryData(key, view)
+      throw new Error('Some answers were refused.')
+    },
+    onSaved: () => {
+      refresh()
+      if (receipt) void client.invalidateQueries({ queryKey: ['tracker'] })
+    },
+  })
+  const typed = useTyped<string>(
+    'answers-text:' + job.id + ':' + formId,
+    (id, text) => {
+      change((values) => ({ ...values, [id]: text.trim() }))
+    },
+    { ready: !!now },
+  )
+  const value = (f: Field): Answer => {
+    const kept = now?.[f.questionId] ?? ''
+    return Array.isArray(kept) ? kept : typed.text(f.questionId, kept)
   }
-  const autosave = useEffectEvent(() => void save(false, true))
-  useEffect(() => {
-    if (!dirty || !ready || saving || failed) return
-    const timer = setTimeout(() => autosave(), 400)
-    return () => clearTimeout(timer)
-  }, [dirty, edits, ready, saving, failed])
+  const fill = useMutation({
+    mutationFn: async () => {
+      // The person approves the answers on screen, so exactly those are saved and approved.
+      const shown = usable.map((f) => [f, trimmed(value(f))] as const)
+      typed.settle()
+      let view = await flush()
+      const kept = savedIn(view)
+      if (shown.some(([f, answer]) => !alike(kept[f.questionId], answer)))
+        throw refuse(m.targets__changedElsewhere())
+      const ids: string[] = []
+      for (const [f, answer] of shown) {
+        if (!nonempty(answer)) continue
+        if (!alike(latestIn(view, f)?.answer, answer))
+          view = withAnswer(view, f, await post(view, f, { action: 'save', answer }))
+        if (latestIn(view, f)?.state !== 'approved')
+          view = withAnswer(view, f, await post(view, f, { action: 'approve', answer }))
+        ids.push(latestIn(view, f)!.answerId)
+      }
+      if (!ids.length) throw refuse(m.flow__nothing())
+      await request.mutateAsync({
+        jobId: job.id,
+        version: job.version,
+        request: 'fill',
+        formId,
+        answerIds: ids,
+      })
+    },
+    onSettled: refresh,
+  })
+  const working = fill.isPending
+  const edited = (f: Field) =>
+    !!now && !alike(trimmed(value(f)), savedIn(answers.data!)[f.questionId])
   if (page.isError || answers.isError) return <p role="alert">{m.flow__error()}</p>
   if (!page.data || !answers.data) return m.job__loading()
   return (
@@ -626,22 +651,17 @@ function ApplicationPage({
               : undefined
           const id = 'question-' + field.fieldId
           const answer = value(field)
-          const mapped =
-            !manualField(field) &&
-            !Object.hasOwn(edits, field.questionId) &&
-            latest(field)?.resumeSource
+          const problem = edited(field) ? refused[field.questionId] : undefined
+          const mapped = !manualField(field) && !edited(field) && latest(field)?.resumeSource
           const suggested =
-            !manualField(field) &&
-            !latest(field) &&
-            !Object.hasOwn(edits, field.questionId) &&
-            field.suggestion
+            !manualField(field) && !latest(field) && !edited(field) && field.suggestion
           const prompt =
             entries.find((row) => row.fieldId === field.fieldId)?.observedQuestion || field.label
           const step = documentStep(field, prompt, job.cover === 'allowed')
           const target = step && steps.find((item) => item.step === step)
           const complete = step && job.completed.includes(step)
           const multi = field.kind === 'multiselect' || field.kind === 'checkbox'
-          const selected = Array.isArray(answer) ? answer : answer ? [answer] : []
+          const selected = listed(answer)
           const text = Array.isArray(answer) ? answer.join('\n') : answer
           return (
             <div
@@ -655,9 +675,7 @@ function ApplicationPage({
                 </Label>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {field.required ? m.flow__required() : m.flow__optional()}
-                  {report && !Object.hasOwn(edits, field.questionId) && (
-                    <FieldStatus field={report} />
-                  )}
+                  {report && !edited(field) && <FieldStatus field={report} />}
                 </div>
                 {field.context && (
                   <p className="text-xs leading-5 text-muted-foreground">{asI18n(field.context)}</p>
@@ -683,7 +701,6 @@ function ApplicationPage({
                     <Link
                       to={target.to}
                       search={{ jobId: job.id }}
-                      disabled={saving || dirty}
                       aria-describedby={id + '-prompt'}
                       title={target.label}
                     >
@@ -716,9 +733,15 @@ function ApplicationPage({
                           id={n ? id + '-' + n : id}
                           checked={selected.includes(option)}
                           onCheckedChange={(v) =>
-                            update(
-                              field,
-                              v ? [...selected, option] : selected.filter((o) => o !== option),
+                            change(
+                              ({ [field.questionId]: picked = [], ...rest }) => {
+                                const others = listed(picked).filter((o) => o !== option)
+                                return {
+                                  ...rest,
+                                  [field.questionId]: v ? [...others, option] : others,
+                                }
+                              },
+                              { quick: true },
                             )
                           }
                         />
@@ -731,7 +754,12 @@ function ApplicationPage({
                     id={id}
                     disabled={working}
                     value={text}
-                    onChange={(event) => update(field, event.target.value)}
+                    onChange={(event) => {
+                      const { value } = event.target
+                      change((values) => ({ ...values, [field.questionId]: value }), {
+                        quick: true,
+                      })
+                    }}
                   >
                     <NativeSelectOption value="">{m.flow__pick()}</NativeSelectOption>
                     {field.options.map((option) => (
@@ -746,7 +774,11 @@ function ApplicationPage({
                     rows={4}
                     disabled={working}
                     value={text}
-                    onChange={(event) => update(field, event.target.value)}
+                    maxLength={4000}
+                    aria-invalid={!!problem}
+                    aria-describedby={problem && id + '-refused'}
+                    onChange={(event) => typed.type(field.questionId, event.target.value)}
+                    onBlur={() => typed.leave(field.questionId)}
                   />
                 ) : (
                   <Input
@@ -758,8 +790,17 @@ function ApplicationPage({
                         : 'text'
                     }
                     value={text}
-                    onChange={(event) => update(field, event.target.value)}
+                    maxLength={4000}
+                    aria-invalid={!!problem}
+                    aria-describedby={problem && id + '-refused'}
+                    onChange={(event) => typed.type(field.questionId, event.target.value)}
+                    onBlur={() => typed.leave(field.questionId)}
                   />
+                )}
+                {problem && (
+                  <p id={id + '-refused'} role="alert" className="text-sm text-destructive">
+                    {problem}
+                  </p>
                 )}
               </div>
             </div>
@@ -770,27 +811,15 @@ function ApplicationPage({
         <span className="me-auto max-w-lg text-xs leading-5 text-muted-foreground">
           {m.flow__fillHint()}
         </span>
-        {(saving || (dirty && !failed)) && (
-          <span role="status" className="text-sm">
-            {m.job__saving()}
-          </span>
-        )}
-        {saved && !queued && !saving && !dirty && (
-          <span role="status" className="text-sm">
-            {m.flow__saved()}
-          </span>
-        )}
-        {failed && (
+        <SaveState {...saving} saved={usable.some(latest)} />
+        {fill.isError && (
           <span role="alert" className="text-sm text-destructive">
-            {asI18n(failed)}
+            {whatFailed(fill.error, m.flow__fillError())}
           </span>
         )}
-        <Button variant="outline" disabled={saving} onClick={() => void save(false)}>
-          {m.flow__answers()}
-        </Button>
         <Button
-          disabled={saving || !!queued || !!refusal || !usable.some((f) => nonempty(value(f)))}
-          onClick={() => void save(true)}
+          disabled={working || !!queued || !!refusal || !usable.some((f) => nonempty(value(f)))}
+          onClick={() => fill.mutate()}
         >
           {m.flow__fill()}
         </Button>
@@ -873,6 +902,11 @@ function FormReview({ jobId, formId }: { jobId: string; formId: string }) {
   )
 }
 
+const newest = (answers: Revision[], scope: Scope) =>
+  answers.filter((item) => item.scope === scope).sort((a, b) => b.revision - a.revision)[0] as
+    | Revision
+    | undefined
+
 function QuestionReview({ jobId, formId, field }: { jobId: string; formId: string; field: Field }) {
   const [scope, setScope] = useState<Scope>('job')
   const scopeId = useId()
@@ -895,10 +929,6 @@ function QuestionReview({ jobId, formId, field }: { jobId: string; formId: strin
   }
   const revisions = history.data?.answers ?? []
   const reusable = field.classification === 'professional'
-  const latest = revisions
-    .filter((item) => item.scope === scope)
-    .sort((a, b) => b.revision - a.revision)[0]
-
   return (
     <>
       {field.context && <p className="text-sm text-muted-foreground">{asI18n(field.context)}</p>}
@@ -947,12 +977,12 @@ function QuestionReview({ jobId, formId, field }: { jobId: string; formId: strin
         <p role="status">{m.job__loading()}</p>
       ) : (
         <AnswerEditor
-          key={scope + (latest?.answerId ?? '')}
+          key={scope}
           jobId={jobId}
           formId={formId}
           field={field}
           scope={scope}
-          latest={latest}
+          history={history.data}
           historyKey={historyKey}
         />
       )}
@@ -986,66 +1016,94 @@ function AnswerEditor({
   formId,
   field,
   scope,
-  latest,
+  history,
   historyKey,
 }: {
   jobId: string
   formId: string
   field: Field
   scope: Scope
-  latest?: Revision
+  history: Answers
   historyKey: readonly string[]
 }) {
   const client = useQueryClient()
   const answerId = useId()
-  const [draft, setDraft] = useState<Answer>(
-    latest?.answer ?? (field.kind === 'multiselect' ? [] : ''),
-  )
   const multi =
     field.kind === 'multiselect' || (field.kind === 'checkbox' && field.options.length > 1)
-  const changed =
-    JSON.stringify(draft) !==
-    JSON.stringify(latest?.answer ?? (field.kind === 'multiselect' ? [] : ''))
-  const valid = Array.isArray(draft) ? draft.length > 0 : draft.trim().length > 0
-  const revision = useMutation({
-    mutationFn: (action: 'save' | 'approve' | 'revoke') =>
-      desktop.post('/forms/answers', {
-        jobId,
-        formId,
-        questionId: field.questionId,
-        scope,
-        action,
-        answer: action === 'save' ? draft : undefined,
-        expectedAnswerId: latest?.answerId,
-        expectedQuestionVersion: field.questionVersion,
-      }),
-    onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: historyKey }),
-        client.invalidateQueries({ queryKey: ['submission', jobId] }),
-        client.invalidateQueries({ queryKey: ['submission-form', jobId, formId] }),
-        client.invalidateQueries({ queryKey: ['approved-form-evidence'] }),
-        client.invalidateQueries({ queryKey: ['submission-questions'] }),
-      ])
-    },
+  const latest = newest(history.answers, scope)
+  const savedIn = ({ answers }: Answers) => ({
+    answer: newest(answers, scope)?.answer ?? (field.kind === 'multiselect' ? [] : ''),
   })
-
-  const pending = changed && (valid || !!latest?.answer)
-  usePendingEdit(pending || revision.isPending)
-  const { mutate, isPending, isError } = revision
-  useEffect(() => {
-    if (!pending || isPending || isError) return
-    const timer = setTimeout(() => mutate(valid ? 'save' : 'revoke'), 500)
-    return () => clearTimeout(timer)
-  }, [draft, pending, valid, mutate, isPending, isError])
+  const post = async (view: Answers, action: 'save' | 'approve' | 'revoke', answer?: Answer) => {
+    const revision = await desktop.post('/forms/answers', {
+      jobId,
+      formId,
+      questionId: field.questionId,
+      scope,
+      action,
+      answer,
+      expectedAnswerId: newest(view.answers, scope)?.answerId,
+      expectedQuestionVersion: field.questionVersion,
+    })
+    const others = view.answers.filter((each) => each.answerId !== revision.answerId)
+    return { answers: [revision, ...others] }
+  }
+  const refresh = () => {
+    for (const queryKey of [
+      historyKey,
+      ['submission', jobId],
+      ['submission-form', jobId, formId],
+      ['approved-form-evidence'],
+      ['submission-questions'],
+    ])
+      void client.invalidateQueries({ queryKey })
+  }
+  const name = [scope === 'global' ? scope : jobId, field.questionId].join(':')
+  const { now, change, flush, ...saving } = useAutosave<{ answer: Answer }, Answers>({
+    name: 'answer:' + name,
+    queryKey: historyKey,
+    view: history,
+    read: () => {
+      // The wording of the question can have changed too.
+      void client.invalidateQueries({ queryKey: ['submission-form', jobId, formId] })
+      void client.invalidateQueries({ queryKey: ['submission-questions'] })
+      return readHistory(jobId, formId, field.questionId)
+    },
+    saved: savedIn,
+    merge: byField,
+    send: async ({ answer }, view) => {
+      if (alike(answer, savedIn(view).answer)) return view
+      return nonempty(answer) ? post(view, 'save', answer) : post(view, 'revoke')
+    },
+    onSaved: refresh,
+  })
+  const typed = useTyped<'answer'>('answer-text:' + name, (_field, text) => {
+    change(() => ({ answer: text.trim() }))
+  })
+  const kept = now?.answer ?? ''
+  const draft = Array.isArray(kept) ? kept : typed.text('answer', kept)
+  const decide = useMutation({
+    mutationFn: async (action: 'approve' | 'revoke') => {
+      const shown = trimmed(draft)
+      typed.settle()
+      const view = await flush()
+      // The yes is for the answer on screen, and the server checks that it is the saved one.
+      if (action === 'approve' && !alike(savedIn(view).answer, shown))
+        throw refuse(m.targets__changedElsewhere())
+      const next = await post(view, action, action === 'approve' ? shown : undefined)
+      client.setQueryData(historyKey, next)
+    },
+    onSettled: refresh,
+  })
+  const edited = !alike(trimmed(draft), savedIn(history).answer)
   return (
     <div className="space-y-2">
       {field.options.length && multi ? (
-        <fieldset className="space-y-2" disabled={revision.isPending}>
+        <fieldset className="space-y-2" disabled={decide.isPending}>
           <legend className="text-sm font-medium">{m.forms__answer()}</legend>
           <div className="flex flex-wrap gap-2">
             {field.options.map((option) => {
-              const selected = Array.isArray(draft) ? draft : draft ? [draft] : []
+              const selected = listed(draft)
               const checked = selected.includes(option)
               return (
                 <Button
@@ -1055,8 +1113,12 @@ function AnswerEditor({
                   key={option}
                   aria-pressed={checked}
                   onClick={() =>
-                    setDraft(
-                      checked ? selected.filter((item) => item !== option) : [...selected, option],
+                    change(
+                      ({ answer }) => {
+                        const others = listed(answer).filter((item) => item !== option)
+                        return { answer: checked ? others : [...others, option] }
+                      },
+                      { quick: true },
                     )
                   }
                 >
@@ -1074,8 +1136,11 @@ function AnswerEditor({
               className="max-w-80"
               id={answerId}
               value={answerText(draft)}
-              disabled={revision.isPending}
-              onChange={(event) => setDraft(event.currentTarget.value)}
+              disabled={decide.isPending}
+              onChange={(event) => {
+                const { value } = event.currentTarget
+                change(() => ({ answer: value }), { quick: true })
+              }}
             >
               <NativeSelectOption value="">{m.forms__chooseOption()}</NativeSelectOption>
               {field.options.map((option) => (
@@ -1089,8 +1154,12 @@ function AnswerEditor({
               id={answerId}
               value={answerText(draft)}
               maxLength={4000}
-              disabled={revision.isPending}
-              onChange={(event) => setDraft(event.currentTarget.value)}
+              disabled={decide.isPending}
+              onChange={(event) => {
+                decide.reset()
+                typed.type('answer', event.currentTarget.value)
+              }}
+              onBlur={() => typed.leave('answer')}
             />
           )}
         </>
@@ -1100,29 +1169,23 @@ function AnswerEditor({
           size="sm"
           type="button"
           variant="ghost"
-          disabled={revision.isPending}
+          disabled={decide.isPending}
           onClick={() => {
-            if (field.suggestion) setDraft(field.suggestion.answer)
+            const { suggestion } = field
+            if (suggestion) change(() => ({ answer: suggestion.answer }))
           }}
         >
           {m.forms__useSuggestion()}
         </Button>
       )}
+      <SaveState {...saving} saved={!!latest} />
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
           type="button"
-          disabled={!valid || !changed || revision.isPending}
-          onClick={() => revision.mutate('save')}
-        >
-          {m.forms__save()}
-        </Button>
-        <Button
-          size="sm"
-          type="button"
           variant="outline"
-          disabled={latest?.state !== 'draft' || changed || revision.isPending}
-          onClick={() => revision.mutate('approve')}
+          disabled={!nonempty(draft) || (latest?.state !== 'draft' && !edited) || decide.isPending}
+          onClick={() => decide.mutate('approve')}
         >
           {m.forms__approve()}
         </Button>
@@ -1130,21 +1193,21 @@ function AnswerEditor({
           size="sm"
           type="button"
           variant="ghost"
-          disabled={latest?.state !== 'approved' || revision.isPending}
-          onClick={() => revision.mutate('revoke')}
+          disabled={latest?.state !== 'approved' || decide.isPending}
+          onClick={() => decide.mutate('revoke')}
         >
           {m.forms__revoke()}
         </Button>
         {latest && (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <History className="size-3" aria-hidden="true" />
-            {revisionLabel(latest.state)}
+            {edited ? m.forms__draft() : revisionLabel(latest.state)}
           </span>
         )}
       </div>
-      {revision.isError && (
+      {decide.isError && (
         <p role="alert" className="text-sm text-destructive">
-          {m.forms__saveError()}
+          {whatFailed(decide.error, m.forms__saveError())}
         </p>
       )}
     </div>
