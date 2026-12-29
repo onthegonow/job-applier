@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowUpRight, ChevronDown, RefreshCw } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronDown, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type Ref } from 'react'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
@@ -66,11 +66,12 @@ const stateOf = (assistant: Assistant) =>
     problem: () => assistantProblem(assistant),
   })[assistant.state]()
 
-const dots = {
-  ready: 'bg-filled',
-  problem: 'bg-destructive',
-  checking: 'bg-priority motion-safe:animate-pulse',
-  unchecked: 'border-2 border-input bg-background',
+/** Each state has its own mark, so that none is told by its color alone. */
+const marks = {
+  ready: { color: 'bg-filled text-white', Icon: Check },
+  problem: { color: 'bg-destructive text-background', Icon: X },
+  checking: { color: 'bg-foreground text-background', Icon: LoaderCircle },
+  unchecked: { color: 'border-2 border-input bg-background', Icon: undefined },
 }
 
 /** One assistant as an icon. A press chooses it, or shows how to get it. */
@@ -87,6 +88,8 @@ function AssistantButton({
 }) {
   const { id, name, installed, state } = assistant
   const about = chosen ? m.settings__assistantInUse({ name }) : m.provider__name({ name })
+  const label = m.settings__assistantLabel({ name: about, state: stateOf(assistant) ?? '' })
+  const { color, Icon } = marks[installed ? state : 'unchecked']
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -95,18 +98,25 @@ function AssistantButton({
           size="icon"
           variant={chosen ? 'secondary' : 'ghost'}
           aria-pressed={chosen}
-          aria-label={m.settings__assistantLabel({ name: about, state: stateOf(assistant) ?? '' })}
+          aria-label={label}
           className="relative"
           onClick={onPress}
         >
           <AssistantIcon id={id} />
           <span
             aria-hidden
-            className={`absolute end-0.5 bottom-0.5 size-2.5 rounded-full ring-2 ring-background ${dots[installed ? state : 'unchecked']}`}
-          />
+            className={`absolute end-0 bottom-0 flex size-3.5 items-center justify-center rounded-full ring-2 ring-background ${color}`}
+          >
+            {Icon && (
+              <Icon
+                strokeWidth={4}
+                className={state === 'checking' ? 'size-2.5 motion-safe:animate-spin' : 'size-2.5'}
+              />
+            )}
+          </span>
         </Button>
       </TooltipTrigger>
-      <TooltipContent>{about}</TooltipContent>
+      <TooltipContent className="max-w-xs">{label}</TooltipContent>
     </Tooltip>
   )
 }

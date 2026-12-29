@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react'
-import { useId } from 'react'
+import { useId, useState } from 'react'
 import type { I18nString } from '@pikku/react'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
@@ -142,13 +142,19 @@ function SearchForm({ search, suggested }: Pick<Onboarding, 'search' | 'suggeste
 }
 
 export function SearchSetting(props: Onboarding) {
+  // The open question comes first. It keeps its place while the person answers it.
+  const [asks] = useState(props.browser.use === null && props.browser.browser !== null)
   return (
-    <>
-      <SearchForm {...props} />
-      <section className="space-y-3 border-t pt-6">
-        <h3 className="font-semibold">{m.browser__title()}</h3>
-        <BrowserSetup />
-      </section>
-    </>
+    <div className="space-y-6 divide-y">
+      {asks && (
+        <div className="pb-6">
+          <BrowserSetup />
+        </div>
+      )}
+      <div className={asks ? '' : 'pb-6'}>
+        <SearchForm {...props} />
+      </div>
+      {!asks && <BrowserSetup />}
+    </div>
   )
 }

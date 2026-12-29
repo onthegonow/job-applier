@@ -334,7 +334,8 @@ export function listItems(s: Sources): Draft[] {
     out.push(
       item('browserSignIn', null, 'linkedin', '', {
         urgency: 'high',
-        focus: 'assistant',
+        route: '/app/settings',
+        focus: 'browser',
       }),
     )
 
@@ -349,7 +350,8 @@ export function listItems(s: Sources): Draft[] {
     out.push(
       item('connectMail', null, 'setup', '', {
         urgency: 'low',
-        focus: 'assistant',
+        route: '/app/settings',
+        focus: 'email',
         reason: `No mail is connected. If the person wants replies to their applications tracked, they enter the mail address in Settings in the ${s.firstSteps.app} window. It is optional.`,
       }),
     )
@@ -357,7 +359,8 @@ export function listItems(s: Sources): Draft[] {
   if (s.setup) {
     const { next, about } = s.setup
     const assistant = s.setup.assistants.find(({ id }) => id === about)
-    const all = { urgency: 'high', blocks: 'all', focus: 'assistant' } as const
+    const to = { route: '/app/settings', focus: 'assistant' } as const
+    const all = { urgency: 'high', blocks: 'all', ...to } as const
     const kind = (
       {
         install: 'assistantInstall',
@@ -379,7 +382,7 @@ export function listItems(s: Sources): Draft[] {
       )
     if (assistant?.missing.browser) out.push(item('browserTools', null, assistant.id, '', all))
     if (assistant?.missing.mail && s.inbox)
-      out.push(item('mailTools', null, assistant.id, '', { focus: 'assistant' }))
+      out.push(item('mailTools', null, assistant.id, '', to))
   }
   return [...new Map(out.map((each) => [each.key, each])).values()]
 }

@@ -100,7 +100,7 @@ const providerOf = (services: Services, id: string) =>
 /** Gives the main thread of this assistant the app's tools, or takes them away. */
 export async function connectTools(services: Services, id: string, on: boolean) {
   const tools = providerOf(services, id)?.appTools
-  if (!tools) throw new ConflictError('This assistant has no plugin.')
+  if (!tools) throw new ConflictError('Job Applier has no plugin for this assistant. Choose the other one.')
   await (on ? tools.connect() : tools.disconnect())
 }
 

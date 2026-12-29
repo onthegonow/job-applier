@@ -98,6 +98,7 @@ const pageNames = {
   '/app/resume': m.nav__home,
   '/app/letters': m.nav__letters,
   '/app/workflows': m.nav__runs,
+  '/app/settings': m.provider__settings,
 }
 const time = (when: number) =>
   new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
