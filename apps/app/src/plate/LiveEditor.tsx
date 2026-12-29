@@ -9,6 +9,7 @@ import { project } from './model'
 
 type Props = Omit<ComponentProps<typeof PlateWorkspace>, 'initial' | 'onSave'> & {
   jobId?: string
+  fork?: string
   region: 'eu' | 'us' | 'eu-enterprise'
   run: string
   onBusy: (busy: boolean) => void
@@ -29,8 +30,8 @@ function restore(raw: string, fields: Record<string, string>) {
   return state
 }
 export function LiveEditor(props: Props) {
-  const { jobId, region, kind: document, run } = props
-  const scope = { jobId, region, document, run }
+  const { jobId, fork, region, kind: document, run } = props
+  const scope = { jobId, fork, region, document, run }
   const source = useQuery({
     queryKey: ['annotations', scope],
     queryFn: () => desktop.post('/editor/annotations', scope),
@@ -49,6 +50,7 @@ export function LiveEditor(props: Props) {
 function Session({
   source,
   jobId,
+  fork,
   region,
   run,
   onBusy,
@@ -62,7 +64,7 @@ function Session({
   const version = useRef(source.version)
   const [next, setNext] = useState<PlateSnapshot>()
   const [conflict, setConflict] = useState(false)
-  const scroll = usePaneScroll(['plate', jobId, region, editor.kind].join(':'))
+  const scroll = usePaneScroll(['plate', jobId ?? fork, region, editor.kind].join(':'))
   const root = useRef<HTMLDivElement>(null)
   useEffect(
     () => scroll(root.current?.querySelector<HTMLElement>('[data-plate-scroll]') ?? null),
@@ -75,6 +77,7 @@ function Session({
       const saved = await desktop.post('/editor/annotations', {
         document: editor.kind,
         jobId,
+        fork,
         region,
         run,
         save: { version: version.current, snapshot: JSON.stringify(snapshot) },

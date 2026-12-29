@@ -11,6 +11,7 @@ import {
 } from '../../job-applier/resume.schemas.js'
 import { unlessItFails } from '../../learning/learning-store.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { editableForks, openFork } from '../../job-applier/resume-tree.js'
 import { branches, comparison, enterpriseAvailable, resume } from '../../job-applier/drafts.js'
 
 export const getComparison = pikkuSessionlessFunc({
@@ -19,8 +20,9 @@ export const getComparison = pikkuSessionlessFunc({
   readonly: true,
   input: ComparisonInput,
   output: ComparisonData,
-  func: async (_, { jobId }) => ({
+  func: async ({ kysely }, { jobId }) => ({
     ...comparison(undefined, undefined, jobId),
+    forks: jobId ? [] : await editableForks(kysely),
     enterprise: enterpriseAvailable(jobApplierPaths().root, jobId),
     branches: branches(jobApplierPaths().root, jobId),
   }),
@@ -38,7 +40,8 @@ export const getResume = pikkuSessionlessFunc({
   readonly: true,
   input: GetResumeInput,
   output: ResumeData,
-  func: async (_, { region, jobId }) => resume(region, undefined, undefined, jobId),
+  func: async ({ kysely, content }, { region, jobId, fork }) =>
+    fork ? openFork({ kysely, content }, fork) : resume(region, undefined, undefined, jobId),
 })
 export const saveResume = pikkuSessionlessFunc({
   description: 'Compare prior field values before saving edits and preserving history.',
@@ -46,10 +49,12 @@ export const saveResume = pikkuSessionlessFunc({
   input: SaveResumeInput,
   output: ResumeData,
   func: async (
-    { catalogSheets, kysely, schedulerService, logger },
-    { region, changes, jobId, decision, decisions, expectedVersion },
+    { catalogSheets, kysely, content, schedulerService, logger },
+    { region, changes, jobId, fork, decision, decisions, expectedVersion },
     { rpc },
   ) => {
+    // The record of edits knows only the main résumés and the jobs, so a fork leaves none there.
+    if (fork) return openFork({ kysely, content }, fork, { changes, expectedVersion })
     const saved = await editApplication(kysely, jobId, () =>
       resume(
         region,

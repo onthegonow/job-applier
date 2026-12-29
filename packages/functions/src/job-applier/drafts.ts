@@ -383,6 +383,29 @@ export function assertResolvedPrompts(fields: Fields) {
     throw Error('Fill in or remove all [[placeholders]] in the résumé before continuing.')
 }
 
+/** Puts changes in a text, or none of them when one was made from text that is no longer there. */
+export function applyChanges(template: string, fields: Fields, changes: Changes) {
+  const conflicts: string[] = []
+  let changed = false
+  for (const [key, pair] of Object.entries(changes)) {
+    const anchor = inserted.exec(key)?.[1]
+    if (
+      !(Object.hasOwn(fields, key) || (anchor && template.includes(bulletSlot(anchor)))) ||
+      pair.length !== 2 ||
+      pair.some((v) => v.includes('\0') || v.length > 4000)
+    )
+      throw Error('Invalid résumé field.')
+    if (!pair.includes(fields[key] ?? '')) conflicts.push(key)
+    if (pair[1] !== (fields[key] ?? '')) changed = true
+  }
+  if (!conflicts.length)
+    for (const [key, pair] of Object.entries(changes)) {
+      if (inserted.test(key) && !pair[1]) delete fields[key]
+      else fields[key] = pair[1]
+    }
+  return { conflicts, changed: changed && !conflicts.length }
+}
+
 export async function resume(
   region: Region,
   changes?: Changes,
@@ -442,23 +465,9 @@ export async function resume(
     if (expectedVersion && version !== expectedVersion)
       throw Error('The saved résumé has changed. Generate a fresh proposal.')
     if (changes) {
-      let changed = !!baseSource
-      for (const [key, pair] of Object.entries(changes)) {
-        const anchor = inserted.exec(key)?.[1]
-        if (
-          !(Object.hasOwn(fields, key) || (anchor && template.includes(bulletSlot(anchor)))) ||
-          pair.length !== 2 ||
-          pair.some((v) => v.includes('\0') || v.length > 4000)
-        )
-          throw Error('Invalid résumé field.')
-        if (!pair.includes(fields[key] ?? '')) conflicts.push(key)
-        if (pair[1] !== (fields[key] ?? '')) changed = true
-      }
-      if (!conflicts.length && changed) {
-        for (const [key, pair] of Object.entries(changes)) {
-          if (inserted.test(key) && !pair[1]) delete fields[key]
-          else fields[key] = pair[1]
-        }
+      const edit = applyChanges(template, fields, changes)
+      conflicts.push(...edit.conflicts)
+      if (!conflicts.length && (edit.changed || baseSource)) {
         const text = JSON.stringify(fields, null, 2)
         // The atomic draft write is the commit point. Until then reads use main.
         if (jobId && template !== (branched ? snapshot.template : ''))

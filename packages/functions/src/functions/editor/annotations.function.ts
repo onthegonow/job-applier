@@ -15,11 +15,11 @@ export const documentAnnotations = pikkuSessionlessFunc({
   auth: false,
   input: AnnotationInput,
   output: AnnotationResult,
-  func: async ({ kysely }, { jobId, region, document, run, save }) => {
+  func: async ({ kysely }, { jobId, fork, region, document, run, save }) => {
     const folder = join(
       jobApplierPaths().local,
       'document-reviews',
-      jobId ?? 'main',
+      jobId ?? (fork ? 'fork-' + fork : 'main'),
       region,
       document,
     )

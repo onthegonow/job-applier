@@ -56,6 +56,8 @@ export function useGeneration(
       }),
     onSuccess: ({ runId }) => {
       void client.invalidateQueries({ queryKey: ['tracker'] })
+      // The job's first résumé can start from a branch, which gives it a copy of its own.
+      if (document === 'resume') void client.invalidateQueries({ queryKey: ['plate-resume'] })
       client.setQueriesData<Plan>(
         { queryKey: key, exact: document === 'resume' },
         (old) => old && { ...old, runId },
