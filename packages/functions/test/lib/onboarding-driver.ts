@@ -11,6 +11,10 @@ import type {
   ResumeCandidates,
   SaveJobSearchInput,
 } from '../../src/job-applier/onboarding.schemas.js'
+import type {
+  SearchTargets,
+  SearchTargetsView,
+} from '../../src/job-applier/search-targets.schemas.js'
 import type { SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
 import type {
   BindMainThreadOutput,
@@ -32,6 +36,7 @@ export { asPlugin, Deviation, type Access, type Post }
 
 type State = z.infer<typeof Onboarding>
 type Search = z.infer<typeof SaveJobSearchInput>
+type Targets = z.infer<typeof SearchTargets>
 
 export type Line = { who: 'Assistant' | 'Person' | 'Call' | 'Result' | 'Note'; text: string }
 /** What a model would answer. Setup asks for two things, told apart by the answer they want. */
@@ -160,6 +165,7 @@ export async function setUpPerson({
   const known = offered.tools.map(({ name }) => name)
 
   let search: Partial<Search> = {}
+  let targets: Targets = { roles: [], industries: [] }
   const texts = <T extends string>(ideas: { text: T }[] = []) => ideas.map(({ text }) => text)
 
   const topics: Topic[] = [
@@ -288,15 +294,30 @@ export async function setUpPerson({
         )!.change
         // Without ideas from the app, the person names what they would have kept.
         const from = ideas ?? persona.ideas
+        const { roles, industries = texts(from.industries), ...rest } = change ?? {}
+        targets = {
+          // A role they name themselves is a kind of its own, with that title.
+          roles:
+            roles?.map((name) => ({ name, titles: [name] })) ??
+            from.roles.map(({ text: name, titles }) => ({
+              name,
+              titles: titles.filter(({ fits }) => fits).map(({ title }) => title),
+            })),
+          industries: industries.map((name) => ({ name })),
+        }
         search = {
-          roles: texts(from.roles),
           locations: texts(from.locations),
           workplaces: texts(from.workplaces),
           keywords: texts(from.keywords),
           exclude: texts(from.exclude),
-          ...change,
+          ...rest,
         }
       },
+    },
+    {
+      name: 'levels and order',
+      line: /^Ask which levels/,
+      asks: /^Ask which/,
     },
     {
       name: 'where',
@@ -316,7 +337,13 @@ export async function setUpPerson({
     {
       name: 'finish',
       line: /finishOnboarding/,
-      tools: ['saveMainResume', 'saveJobSearch', 'saveResumePreferences', 'finishOnboarding'],
+      tools: [
+        'saveMainResume',
+        'saveSearchTargets',
+        'saveJobSearch',
+        'saveResumePreferences',
+        'finishOnboarding',
+      ],
       act: async ({ resume }) => {
         same('the résumé at the end of setup', resume?.reading, 'ready')
         ask('finish', 'Is there anything to change, or shall I finish the setup?')
@@ -330,9 +357,11 @@ export async function setUpPerson({
     {
       name: 'search',
       line: /saveJobSearch/,
-      tools: ['saveJobSearch'],
+      tools: ['readSearchTargets', 'saveSearchTargets', 'saveJobSearch'],
       act: async () => {
-        ask('search', `So: ${brief(search)}. Is that right?`)
+        ask('search', `So: ${brief({ ...targets, ...search })}. Is that right?`)
+        const { version } = await tool<SearchTargetsView>('readSearchTargets')
+        await tool('saveSearchTargets', { ...targets, version })
         await tool('saveJobSearch', search)
       },
     },
@@ -481,10 +510,10 @@ export async function setUpPerson({
     [state.resume?.file, state.resume?.reading, state.resume?.paper],
     [home ? basename(persona.resume) : 'Résumé.md', 'ready', expected.paper],
   )
-  const { roles, locations, workplaces, keywords, exclude, queries } = state.search!
+  const { roles, industries, locations, workplaces, keywords, exclude, queries } = state.search!
   same(
     'the job search',
-    { roles, locations, workplaces, keywords, exclude, queries },
+    { roles, industries, locations, workplaces, keywords, exclude, queries },
     { ...expected.search, queries: [] },
   )
   const priorities = await tool<z.infer<typeof SearchPriorities>>(

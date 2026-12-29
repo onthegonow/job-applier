@@ -7,6 +7,7 @@ import { setProviderForTests } from '../../src/providers/registry.js'
 import { saveJobSearch } from '../../src/job-applier/onboarding.js'
 import { rankingWeights, triage } from '../../src/job-applier/search-priorities.js'
 import type { SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
+import type { SearchTargetsView } from '../../src/job-applier/search-targets.schemas.js'
 import type { TrackerData } from '../../src/job-applier/tracker.schemas.js'
 import type { z } from 'zod'
 import { order, scores } from '../lib/fixtures/areas/discovery.js'
@@ -64,6 +65,10 @@ void test('new jobs are scored once, and new weights only change the totals', as
     answer(first),
     answer({ jobId: '102', ...scores(20, null) }),
     answer({ jobId: '101', ...scores(100, 60) }),
+    answer(
+      { jobId: '101', ...scores(100, 60), industryTarget: 'Clinics' },
+      { jobId: '102', ...scores(20, null), industryTarget: null },
+    ),
   ])
   setProviderForTests(provider)
 
@@ -169,4 +174,36 @@ void test('new jobs are scored once, and new weights only change the totals', as
   assert.equal(await previous(), 25, 'it stays until the score changes again')
   await save({ weights: { ...only, industry: 0 } })
   assert.deepEqual([(await jobs())['101'].score, await previous()], [60, undefined])
+
+  // Industries are a new question, asked once. Its answer says which of them the employer is in.
+  const both = { role: 1, salary: 0, experienceFit: 0, location: 0, industry: 1 }
+  await save({ weights: both })
+  const wanted = {
+    roles: [
+      { name: 'Teaching', titles: ['Nurse Educator'] },
+      { name: 'Nursing', titles: ['Registered Nurse'] },
+    ],
+    industries: [{ name: 'Schools' }, { name: 'Clinics' }],
+  }
+  const rank = async (input: typeof wanted) => {
+    const { version } = (await run('readSearchTargets', {})) as SearchTargetsView
+    return run('saveSearchTargets', { ...input, version })
+  }
+  await rank(wanted)
+  await scored(2)
+  const asked = provider.calls.length
+  assert.match(provider.calls[asked - 1].prompt, /"industries":\["Clinics","Schools"\]/)
+  assert.match(provider.calls[asked - 1].prompt, /Health care/, 'what they said about it stays')
+  // Second in both lists: (100 × 0.9 + 50 × 0.9) / 2. The welder is in neither.
+  const totals = async () => {
+    const all = await jobs()
+    return [all['101'].score, all['102'].score, all['101'].triage?.factors.role.score]
+  }
+  assert.deepEqual(await totals(), [67.5, 31.5, 90])
+  // Another order of one list, or other groups of the same titles, is only arithmetic.
+  await rank({ ...wanted, roles: [...wanted.roles].reverse() })
+  assert.deepEqual(await totals(), [72.5, 31.5, 100])
+  await rank({ ...wanted, industries: [...wanted.industries].reverse() })
+  assert.deepEqual(await totals(), [70, 31.5, 90])
+  assert.equal(provider.calls.length, asked)
 })
