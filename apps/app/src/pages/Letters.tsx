@@ -426,14 +426,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                         {m.job__clear()}
                       </Button>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => {
-                        focus(0)
-                        toggle(true)
-                      }}
-                    >
+                    <Button size="sm" variant="ghost" onClick={() => focus(0)}>
                       {m.job__close()}
                     </Button>
                   </div>
