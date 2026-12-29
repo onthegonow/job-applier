@@ -139,6 +139,7 @@ const withoutTool: Record<string, string> = {
   captureLocalSubmissionForm: 'The browser worker saves what it read.',
   focusApplication: 'Brings a browser tab to the front for a person to look at.',
   readSubmittedApplication: 'Read on its own page. Nothing waits on it.',
+  readEarlierVersion: 'Read on its own page. Nothing waits on it.',
   listLocalSubmissionAnswerHistory: 'The answer catalogue is edited on its own page.',
   listLocalApprovedAnswerEvidence: 'The answer catalogue is edited on its own page.',
   listLocalSubmissionQuestions: 'The answer catalogue is edited on its own page.',
