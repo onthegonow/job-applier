@@ -1,6 +1,6 @@
 import { problem } from '@/lib/preview'
 import { Disclosure } from '@/components/Disclosure'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -284,6 +284,12 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
   )
 }
 
+type Answer = {
+  runId: string
+  question: string
+  kind: 'fact' | 'no' | 'clear'
+  text?: string
+}
 export function useResumeGeneration(id: string, region: Region, version: string) {
   const plan = useQuery({
     queryKey: ['outline', id, region, 'resume', version],
@@ -292,8 +298,32 @@ export function useResumeGeneration(id: string, region: Region, version: string)
     placeholderData: (last) => (last?.id === id && last.region === region ? last : undefined),
     retry: false,
   })
-  const state = useGeneration(id, region, 'resume', version, plan)
-  return { plan, state, version }
+  const client = useQueryClient()
+  const lastAnswer = useRef<Promise<unknown>>(undefined)
+  const state = useGeneration(id, region, 'resume', version, plan, async () => {
+    // An answer that is still being saved, here or in the chat, belongs to what is written next.
+    await lastAnswer.current
+    const { data } = await plan.refetch({ throwOnError: true })
+    return data!
+  })
+  const saveAnswer = useMutation({
+    scope: { id: 'answers-' + id },
+    mutationFn: (input: Answer) =>
+      desktop.post('/editor/generation/answer', { jobId: id, ...input }),
+    onSuccess: ({ answers }) => {
+      client.setQueriesData<{ answers?: typeof answers }>(
+        { queryKey: ['generation', id, 'resume'] },
+        (old) => old && { ...old, answers },
+      )
+      void client.invalidateQueries({ queryKey: ['outline', id] })
+    },
+  })
+  const answer = (input: Answer) => {
+    const saving = saveAnswer.mutateAsync(input)
+    lastAnswer.current = saving
+    return saving
+  }
+  return { plan, state, version, answer }
 }
 
 export function ResumeGeneration({
@@ -301,7 +331,7 @@ export function ResumeGeneration({
   state,
   version,
   disabled,
-}: ReturnType<typeof useResumeGeneration> & { disabled: boolean }) {
+}: Omit<ReturnType<typeof useResumeGeneration>, 'answer'> & { disabled: boolean }) {
   const [report, show] = useState(false)
   return (
     <>

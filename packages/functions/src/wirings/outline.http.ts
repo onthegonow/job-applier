@@ -6,6 +6,7 @@ import {
   startDocumentGeneration,
   getDocumentGeneration,
   decideDocumentProposal,
+  answerResumeQuestion,
   readResumePlan,
 } from '../functions/editor/outline.function.js'
 wireHTTP({
@@ -47,6 +48,13 @@ wireHTTP({
   method: 'post',
   route: '/editor/generation/decide',
   func: decideDocumentProposal,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/editor/generation/answer',
+  func: answerResumeQuestion,
   auth: false,
   middleware: [localOperator],
 })

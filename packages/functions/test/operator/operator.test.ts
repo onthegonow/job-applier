@@ -67,6 +67,7 @@ const tools: Record<string, string | null> = {
   readLetterOutline: '/editor/outline/read',
   startDocumentGeneration: '/editor/generation/start',
   getDocumentGeneration: '/editor/generation/status',
+  answerResumeQuestion: '/editor/generation/answer',
   decideDocumentProposal: '/editor/generation/decide',
   startApplicationReview: '/job-applier/runs/application',
   getJobApplierRun: '/job-applier/runs/:runId',

@@ -4,7 +4,7 @@ import type { z } from 'zod'
 import { DocumentContext, type OutlineKey } from './outline.schemas.js'
 import { editorSnapshot, hasEditor, hasPrompts, jobRegion, parentSnapshot } from './drafts.js'
 import { planLetter, planResume, tailored } from './outline.js'
-import { savedNotes } from './document-evidence.js'
+import { currentAssessment, savedAnswers, savedNotes } from './document-evidence.js'
 import { listApprovedFormEvidence } from './forms.js'
 import { readJobSearch } from './onboarding.js'
 import { editorRequirements } from './requirements.js'
@@ -80,11 +80,22 @@ export async function context(services: Services, input: Key) {
   return planLetter(input, await evidence(services, input))
 }
 export async function resumeContext(services: Services, input: Key) {
-  const [found, { maxPages }] = await Promise.all([
+  const [found, { maxPages }, { declined }] = await Promise.all([
     evidence(services, input),
     resumePreferences(services.kysely),
+    savedAnswers(services.kysely, input.id),
   ])
-  return planResume(input, { ...found, maxPages })
+  const { view, snapshot } = await planResume(input, { ...found, maxPages })
+  // An assessment can finish while the page is open, so it is no part of `contextHash`.
+  const assessment = currentAssessment(snapshot)
+  return {
+    view,
+    snapshot: {
+      ...snapshot,
+      ...(assessment && { assessment }),
+      ...(declined.length && { declined }),
+    },
+  }
 }
 
 /**

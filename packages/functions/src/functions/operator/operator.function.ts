@@ -158,6 +158,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
       readLetterOutline: () => rpc.invoke('readLetterOutline', data),
       startDocumentGeneration: () => rpc.invoke('startDocumentGeneration', data),
       getDocumentGeneration: () => rpc.invoke('getDocumentGeneration', data),
+      answerResumeQuestion: () => rpc.invoke('answerResumeQuestion', data),
       decideDocumentProposal: () => rpc.invoke('decideDocumentProposal', data),
       startApplicationReview: () => rpc.invoke('startApplicationReview', data),
       getJobApplierRun: () => rpc.invoke('getJobApplierRun', data),

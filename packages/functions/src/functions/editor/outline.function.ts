@@ -1,4 +1,9 @@
-import { ConflictError, ServiceUnavailableError, NotFoundError } from '#pikku/error'
+import {
+  BadRequestError,
+  ConflictError,
+  ServiceUnavailableError,
+  NotFoundError,
+} from '#pikku/error'
 import { editApplication, assertOpen } from '../../job-applier/submission.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 
@@ -13,6 +18,9 @@ import {
   Proposal,
   DecideProposal,
   DecidedProposal,
+  AnswerQuestion,
+  SavedAnswers,
+  DocumentContext,
 } from '../../job-applier/outline.schemas.js'
 
 import { WorkflowRunOutput } from '../../schemas/workflow/workflow.schemas.js'
@@ -33,6 +41,7 @@ import { assistantById } from '../../providers/detect.js'
 import { taskQueue } from '../../providers/task-queue.js'
 
 import { context, resumeContext } from '../../job-applier/document-context.js'
+import { clearAnswer, saveAnswer, savedAnswers } from '../../job-applier/document-evidence.js'
 import { readDraft } from '../../job-applier/letters.js'
 import {
   declineLetter,
@@ -143,7 +152,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
 export const getDocumentGeneration = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person each change with its `original`, `text` and `reason`, and what `placeholder` asks for. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter is `waiting` until they answered, and has `appliedVersion` once it is the saved one. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
+    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person the `overview`, then each of the `questions`, then the `changes` in their order, each with its `original`, `text` and `reason`. `impact` says how much a change helps and what it does for its main requirement. Null means polish: say so, and claim no more for it. Save what they answer to a question with answerResumeQuestion. `answers` has what they said before. An older proposal can have no overview, questions or impact, and a `placeholder` that asks for a detail. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter is `waiting` until they answered, and has `appliedVersion` once it is the saved one. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
   auth: false,
   readonly: true,
   input: GenerationRun,
@@ -185,7 +194,38 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
       ...(letter && {
         waiting: (await documentProposal({ kysely, workflowService }, data))?.state === 'waiting',
       }),
+      ...(proposal?.document === 'resume' && {
+        answers: (await savedAnswers(kysely, id)).answers,
+      }),
     }
+  },
+})
+
+export const answerResumeQuestion = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Save what the person answered to one of the `questions` of a résumé proposal, as getDocumentGeneration gives them. Call it only with what they said in this conversation, never with a guess or your own wording of a fact. A fact becomes evidence for the next generation, and changes nothing in the résumé now. After a no, this job never claims it or asks again. Then offer to generate again: call readResumePlan and startDocumentGeneration once they have answered all they want to.',
+  auth: false,
+  input: AnswerQuestion,
+  output: SavedAnswers,
+  func: async ({ kysely, workflowService, workflowRunService }, input) => {
+    const { jobId, runId, question: asked, kind, text } = input
+    if (kind === 'fact' && !text) throw new BadRequestError('Give their answer in `text`.')
+    await editApplication(kysely, jobId, async () => {
+      if (kind === 'clear') return clearAnswer(kysely, jobId, runId, asked)
+      const all = await documentProposals({ kysely, workflowService }, jobId, 'resume')
+      const found = all.find((each) => each.runId === runId)
+      const question =
+        found && 'proposal' in found && found.proposal.questions?.find(({ id }) => id === asked)
+      if (!question)
+        throw new NotFoundError(
+          'The job’s last résumé suggestions do not ask this. getDocumentGeneration has its `questions`.',
+        )
+      const given = DocumentContext.parse((await workflowService?.getRun(runId))?.input)
+      const data = await writtenFrom(workflowRunService, runId, given)
+      await saveAnswer(kysely, data, runId, question, kind === 'no' ? null : text!)
+    })
+    return { answers: (await savedAnswers(kysely, jobId)).answers }
   },
 })
 
