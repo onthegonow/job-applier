@@ -2,6 +2,7 @@ import { runMacPdfScript, runRenderer } from '../lib/preview-guard.js'
 import { previewMode, refuseInPreview } from '../lib/preview.js'
 import { focusScript } from './focus-application.js'
 import { macPdfScript } from './mac-pdf-script.js'
+import { UnprocessableContentError } from '#pikku/error'
 import { chatGptApp } from '../providers/adapters/apps.js'
 import { MissingPostingError, PostingArchiveError } from './missing-posting.js'
 // The local desktop adapter keeps existing private JSON, HTML and PDF paths
@@ -325,9 +326,12 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
   const bundled = existsSync(packaged)
   const bun = bundled ? process.execPath : process.env.JOB_APPLIER_RENDER_BUN
   if (!bun) return undefined
-  const renderer = bundled
-    ? packaged
-    : join(jobApplierPaths().root, 'packages/functions/src/job-applier/pdf-renderer.ts')
+  const own = join(jobApplierPaths().root, 'packages/functions/src/job-applier/pdf-renderer.ts')
+  // A copy of the data for development has no code beside it, so this checkout's renderer prints.
+  const checkout = existsSync(own)
+    ? own
+    : fileURLToPath(new URL('./pdf-renderer.ts', import.meta.url))
+  const renderer = bundled ? packaged : checkout
   return new Promise<Buffer>((resolve, reject) => {
     const child = (previewMode() ? runRenderer : execFile)(
       bun,
@@ -350,17 +354,17 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
         if (error) {
           const message = stderr
             .toString()
-            .match(/(?:The résumé (?:overflows|exceeds)|This exceeds one page)[^\n]*/)?.[0]
+            .match(
+              /(?:The résumé (?:overflows|exceeds)|The PDF does not show|This exceeds one page|Shorten the contact)[^\n]*/,
+            )?.[0]
           reject(
-            new Error(
-              message ??
-                'The PDF renderer failed. Check the renderer installation and Chromium path.',
-            ),
+            message
+              ? new UnprocessableContentError(message)
+              : new Error(
+                  'The PDF renderer failed. Check the renderer installation and Chromium path.',
+                ),
           )
-        } else if (
-          output.subarray(0, 4).toString('latin1') !==
-          ('preview' in request && request.preview ? '\x89PNG' : '%PDF')
-        ) {
+        } else if (output.subarray(0, 4).toString('latin1') !== '%PDF') {
           reject(new Error('The PDF renderer returned an invalid document.'))
         } else resolve(output)
       },

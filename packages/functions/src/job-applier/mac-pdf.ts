@@ -4,7 +4,7 @@ import { firstWords } from './drafts.js'
 import { runMacPdf } from './storage.js'
 
 // PDF work for the packaged Mac app, done by macOS itself: WebKit lays out the
-// résumé and PDFKit draws the preview. osascript ships with macOS and reaches both
+// résumé and PDFKit reads PDFs. osascript ships with macOS and reaches both
 // without a window, so the app carries no browser and no extra program to sign.
 
 export const overflows = (text: string) =>
@@ -13,17 +13,12 @@ export const overflows = (text: string) =>
 const reasons: Record<string, string> = {
   pages: 'The résumé exceeds one page.',
   layout: 'Invalid résumé layout.',
-  preview: 'Letter preview requires a one-page PDF.',
 }
 
-async function macPdf(
-  request: { html: string } | { pdf: string },
-  signature: string,
-  program?: string,
-): Promise<Buffer> {
+async function macPdf(request: { html: string }, program?: string): Promise<Buffer> {
   const { output, failed, log } = await runMacPdf(JSON.stringify(request), program)
-  const whole = signature !== '%PDF' || output.subarray(-1024).includes('%%EOF')
-  if (!failed && whole && output.subarray(0, 4).toString('latin1') === signature) return output
+  const whole = output.subarray(-1024).includes('%%EOF')
+  if (!failed && whole && output.subarray(0, 4).toString('latin1') === '%PDF') return output
   const [, code = '', text] = /(?:Error: )+(\w+)(?:: (.*))? \(-?\d+\)\s*$/.exec(log) ?? []
   const reason = text ? overflows(text) : reasons[code]
   if (reason) throw new UnprocessableContentError(reason)
@@ -79,10 +74,7 @@ export function assertPrinted(html: string, printed: string) {
 }
 
 export async function printMacResume(html: string, program?: string) {
-  const pdf = await macPdf({ html: sealed(html) }, '%PDF', program)
+  const pdf = await macPdf({ html: sealed(html) }, program)
   if (html.includes('data-field=')) assertPrinted(html, (await macPdfText(pdf)).text)
   return pdf
 }
-
-export const previewMacPdf = (pdf: Buffer, program?: string) =>
-  macPdf({ pdf: pdf.toString('base64') }, '\x89PNG', program)

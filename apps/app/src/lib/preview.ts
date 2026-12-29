@@ -22,7 +22,8 @@ export const problem = (error: unknown, fallback: ReturnType<typeof m.mac__previ
  */
 export function whatFailed(error: unknown, fallback: ReturnType<typeof m.mac__previewRefused>) {
   const refused =
-    error instanceof Error && ['BadRequestError', 'ConflictError'].includes(error.name)
+    error instanceof Error &&
+    ['BadRequestError', 'ConflictError', 'UnprocessableContentError'].includes(error.name)
   if (refused && error.message) return asI18n(error.message)
   return error instanceof TypeError ? m.settings__noAnswer() : problem(error, fallback)
 }

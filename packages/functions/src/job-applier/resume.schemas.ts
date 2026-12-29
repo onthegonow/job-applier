@@ -44,6 +44,11 @@ export const ResumeData = z.object({
 export const GetResumeInput = ComparisonInput.extend({
   region: ResumeRegion.or(z.literal('eu-enterprise')),
 })
+export const PreviewResumeInput = GetResumeInput.extend({
+  /** The saved text that the page has. A PDF of any other text is refused. */
+  fields: ResumeData.shape.fields,
+})
+export const ResumePdfPreview = z.object({ base64: z.string() })
 export const SaveResumeInput = GetResumeInput.extend({
   decisions: z
     .array(

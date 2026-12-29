@@ -10,6 +10,8 @@ import {
   jobApplierPaths,
   readJson,
   writePrivate,
+  applicationFolder,
+  type JobApplierPaths,
   type Region,
 } from './storage.js'
 
@@ -18,6 +20,10 @@ export type Tailoring = {
   summary?: string
   bullets?: Record<string, string[]>
 }
+
+/** The changes to a job's résumé that are kept beside it, from before the editor had job copies. */
+export const tailoringOf = (jobId: string, paths: JobApplierPaths) =>
+  readJson<Tailoring>(join(applicationFolder(jobId, paths), 'tailor.json'), {})
 
 type ResumeRole = {
   company: string
@@ -239,21 +245,25 @@ export function resumeFileStem(doc: Resume) {
   return documentStem(name) + '-' + doc.region
 }
 
-export async function buildResume(doc: Resume, dest: string): Promise<string> {
-  const prefix = join(dest, resumeFileStem(doc))
-  let html: string
-  let pdf: Buffer
+/** Prints a résumé and writes nothing, so that a preview is the very PDF that an export makes. */
+export async function printedResume(doc: Resume): Promise<{ html: string; pdf: Buffer }> {
   if ('release' in doc && !doc.edited && !Object.keys(doc.changes).length) {
-    html = doc.html
-    pdf = readPrivate(doc.original)
+    const { html } = doc
+    const pdf = readPrivate(doc.original)
     if (digest(pdf) !== doc.release.sha256 || digest(html) !== doc.release.html_sha256) {
       throw new Error('Release changed during preparation.')
     }
-  } else {
-    html = 'release' in doc ? tailoredHtml(doc) : legacyHtml(doc)
-    pdf = await (desktopPdf({ html }) ??
-      import('./pdf.js').then(({ printResume }) => printResume(html)))
+    return { html, pdf }
   }
+  const html = 'release' in doc ? tailoredHtml(doc) : legacyHtml(doc)
+  const pdf = await (desktopPdf({ html }) ??
+    import('./pdf.js').then(({ printResume }) => printResume(html)))
+  return { html, pdf }
+}
+
+export async function buildResume(doc: Resume, dest: string): Promise<string> {
+  const prefix = join(dest, resumeFileStem(doc))
+  const { html, pdf } = await printedResume(doc)
   writePrivate(prefix + '.html', html)
   writePrivate(prefix + '.pdf', pdf)
   return prefix + '.pdf'

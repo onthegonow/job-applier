@@ -199,7 +199,7 @@ void test('a handoff is imported once, and the editor opens what it can', async 
 })
 
 void test('PDFs are repaired from the text, and names that repeat are told apart', async (t) => {
-  const { root, tool, tree, by, load, handoff, text, entry } = await setup(t)
+  const { root, post, tool, tree, by, load, handoff, text, entry } = await setup(t)
   // Two of one name for two jobs, two for one job, and one that does not fit its page.
   handoff.editable.push(
     entry('Twin', 'EU main', '41', text),
@@ -239,11 +239,22 @@ void test('PDFs are repaired from the text, and names that repeat are told apart
   assert.deepEqual(await states({ resume: eu.id }), [['EU main', 'written']])
   assert.match(readFileSync(eu.pdf.path, 'utf8'), /Sam Example/)
   assert.equal(existsSync(us.pdf.path), false)
+  // A preview is the PDF of the export, and writes nothing.
+  type Shown = { base64: string; message?: string }
+  const preview = (input: object) => post<Shown>('/editor/previewResumePdf', input)
+  const main = { region: 'us', fields: text }
+  const shown = await preview(main)
+  assert.equal(existsSync(us.pdf.path), false)
   assert.deepEqual((await states({})).filter(([, state]) => state !== 'kept').sort(), [
     ['Long', 'skipped'],
     ['Old one', 'skipped'],
     ['US main', 'written'],
   ])
+  assert.deepEqual(Buffer.from(shown.base64, 'base64'), readFileSync(us.pdf.path))
+  const long = { region: 'eu', fork: (await by('Long')).id, fields: { ...text, t2: 'Too long' } }
+  assert.match((await preview(long)).message ?? '', /The résumé exceeds one page/)
+  const other = await preview({ ...main, fields: { ...text, t2: 'Not saved' } })
+  assert.match(other.message ?? '', /has changed/)
 })
 
 void test('forks follow the person, and wording goes up only as it was shown', async (t) => {

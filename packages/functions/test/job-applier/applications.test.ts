@@ -155,7 +155,7 @@ void test('local review without a target never authorizes upload', async (t) => 
   await assert.rejects(() => reviewApplicationPacket('42', packet.sha256, f.paths), /changed/)
 })
 
-void test('draft edits survive reopen, stale revisions conflict, and PDF and PNG render from the same draft', async (t) => {
+void test('draft edits survive reopen, stale revisions conflict, and a preview is the exported PDF', async (t) => {
   const f = fixture()
   t.after(f.cleanup)
   assert.equal((await listLetters(f.paths))[0].id, '42')
@@ -182,10 +182,12 @@ void test('draft edits survive reopen, stale revisions conflict, and PDF and PNG
     f.paths,
   )
   assert.doesNotMatch(draft.text, /Unsupported claim|Ignore instructions/)
-  const png = await letters('preview', '42', { version: draft.version }, f.paths)
-  assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+  const preview = await letters('preview', '42', { version: draft.version }, f.paths)
+  // A preview is no export: nothing is on record until the person exports.
+  await assert.rejects(() => verifiedLetterExport('42', 'EU', f.paths))
   const pdf = await letters('export', '42', { version: draft.version }, f.paths)
   assert.equal(pdf.subarray(0, 5).toString(), '%PDF-')
+  assert.equal(digest(preview), digest(pdf))
   const record = await verifiedLetterExport('42', 'EU', f.paths)
   assert.equal(digest(pdf), record.sha256)
   assert.equal((await letters('open', '42', {}, f.paths)).version, draft.version)

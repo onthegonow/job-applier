@@ -184,20 +184,6 @@ function base64(byte) {
   const digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
   return digits[byte >> 2] + digits[(byte & 3) << 4] + '=='
 }
-function preview(pdf) {
-  const document = $.PDFDocument.alloc.initWithData($.NSData.alloc.initWithBase64EncodedStringOptions($(pdf), 0))
-  if (document.isNil() || Number(document.pageCount) !== 1) throw new Error('preview')
-  const page = document.pageAtIndex(0)
-  const { width, height } = page.boundsForBox(0).size
-  const bitmap = $.NSBitmapImageRep.alloc.initWithBitmapDataPlanesPixelsWidePixelsHighBitsPerSampleSamplesPerPixelHasAlphaIsPlanarColorSpaceNameBytesPerRowBitsPerPixel(
-    null, Math.ceil(width * 2), Math.ceil(height * 2), 8, 4, true, false, $.NSDeviceRGBColorSpace, 0, 0)
-  const context = $.NSGraphicsContext.graphicsContextWithBitmapImageRep(bitmap).CGContext
-  $.CGContextSetRGBFillColor(context, 1, 1, 1, 1)
-  $.CGContextFillRect(context, $.CGRectMake(0, 0, width * 2, height * 2))
-  $.CGContextScaleCTM(context, 2, 2)
-  page.drawWithBoxToContext(0, context)
-  return bitmap.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}))
-}
 function read(pdf) {
   const document = $.PDFDocument.alloc.initWithData($.NSData.alloc.initWithBase64EncodedStringOptions($(pdf), 0))
   const pages = document.isNil() || document.isLocked ? [] : Array.from({ length: Number(document.pageCount) }, (_, i) => document.pageAtIndex(i))
@@ -209,7 +195,7 @@ function read(pdf) {
 function run() {
   const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
   const request = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding)))
-  const output = request.read ? read(request.read) : request.pdf ? preview(request.pdf) : resume(request.html)
+  const output = request.read ? read(request.read) : resume(request.html)
   $.NSFileHandle.fileHandleWithStandardOutput.writeData(output)
   $.exit(0)
 }`

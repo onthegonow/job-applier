@@ -63,19 +63,15 @@ export function usePaneScroll(key: string) {
         const source = doc ?? element
         const top = Number(readPane(id))
         // The résumé iframe gets its scaled height in its own load handler.
-        // Wait for that layout and any preview image before restoring position.
-        const image = doc ? null : element.querySelector('img')
+        // Wait for that layout before restoring position.
         const save = () => writePane(id, String(element.scrollTop))
         const restore = () => {
           if (Number.isFinite(top) && top > 0) element.scrollTop = top
           source.addEventListener('scroll', save, { passive: true })
         }
-        let frame = 0
-        if (image && !image.complete) image.addEventListener('load', restore, { once: true })
-        else frame = requestAnimationFrame(restore)
+        const frame = requestAnimationFrame(restore)
         detach = () => {
           cancelAnimationFrame(frame)
-          image?.removeEventListener('load', restore)
           source.removeEventListener('scroll', save)
         }
       }

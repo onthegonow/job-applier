@@ -8,6 +8,8 @@ resource: workflow:refreshLetterPdf, func:refreshLetterPdf, func:renderCompleted
 
 US main and EU main are independent. Selecting an opportunity reads its saved regional copy or falls back to main. Only the first changed save forks it. The editor labels copies by region and company, while the exact job ID and region identify their files. Application preparation preserves the regional filename. A save compares prior field text so two edits to separate fields can coexist. Exporting a PDF, updating published masters and editing a draft are separate decisions.
 
+The PDF view of a résumé and the preview of a letter show the PDF that an export of the saved text would make. A preview writes no file and records nothing. After a change the last PDF stays in view, marked, until the new one is ready. A text that the printer refuses shows the printer’s reason.
+
 A cover letter is evidence about the applicant. Estimated matches point back to the archived wording so reviewers can spot unsupported claims. A partial match never earns a full point. Annotations stay out of the PDF. See [evidence](evidence.md).
 
 A save protects the current work. A separate explicit assessment request captures exactly what the reviewer should evaluate. Later edits must leave that evidence attributable to the reviewed revision.

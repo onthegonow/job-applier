@@ -1,7 +1,7 @@
 import { canWriteLetters, ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { basename, join } from 'node:path'
 import { letterSource, openLetterLocked, readDraft } from './letters.js'
-import { assembleResume, buildResume, resumeFileStem, type Tailoring } from './resumes.js'
+import { assembleResume, buildResume, resumeFileStem, tailoringOf } from './resumes.js'
 import {
   pathExists,
   readPrivate,
@@ -97,12 +97,7 @@ export async function prepareApplication(
       throw new Error('Check existing submission or unresolved attempt before retrying.')
     const region = selectRegion(job, explicit ?? (jobRegion(id, job, paths) || undefined))
     ensureResumeReady(paths.root, id, region)
-    const doc = assembleResume(
-      region,
-      readJson<Tailoring>(join(folder, 'tailor.json'), {}),
-      paths,
-      id,
-    )
+    const doc = assembleResume(region, tailoringOf(id, paths), paths, id)
     const source = fingerprint(doc)
     const shared = join(paths.applier, resumeFileStem(doc) + '.pdf')
     const manifest = readJson<Partial<Verification>>(join(paths.applier, region + '.json'), {})
@@ -168,12 +163,7 @@ function checkPacket(
   const job = loadJob(id, paths)
   const archive = archivePath(id, job, paths)
   ensureResumeReady(paths.root, id, record.region)
-  const doc = assembleResume(
-    record.region,
-    readJson<Tailoring>(join(folder, 'tailor.json'), {}),
-    paths,
-    id,
-  )
+  const doc = assembleResume(record.region, tailoringOf(id, paths), paths, id)
   const missingTarget =
     allowMissingTarget && record.application === null && target.application === undefined
   const matchingTarget =

@@ -122,7 +122,8 @@ export const approvesTheDocument = pikkuScenarioStep<DocumentRun, { state: strin
 
 export const findsTheDocumentsSaved = pikkuScenarioStep<JobRef, { letter: string }>({
   name: 'findsTheDocumentsSaved',
-  description: 'finds the tailored résumé and the letter saved, and the main résumé unchanged',
+  description:
+    'finds the tailored résumé and the letter saved and in their previews, and the main résumé unchanged',
   virtualUser: true,
   default: async (_services, { jobId }, { scenarioStep }) => {
     const { post } = page(scenarioStep)
@@ -131,8 +132,15 @@ export const findsTheDocumentsSaved = pikkuScenarioStep<JobRef, { letter: string
     const main = await post('/editor/getResume', { region: 'eu' })
     assert.ok(Object.values(main.fields).includes(bakerLine.before), 'the main one is as it was')
     const open = { id: jobId, action: 'open', region } as const
-    const { text } = await post('/editor/editCoverLetter', open)
+    const { text, version } = await post('/editor/editCoverLetter', open)
     assert.equal(text, bakerLetter)
+    const { fields } = saved
+    const shown = [
+      await post('/editor/previewResumePdf', { region: 'eu', jobId, fields }),
+      await post('/editor/printCoverLetter', { id: jobId, action: 'preview', version }),
+    ].map(({ base64 }) => Buffer.from(base64, 'base64').toString())
+    assert.ok(shown[0].startsWith('%PDF-') && shown[0].includes(bakerLine.after), 'its preview')
+    assert.equal(shown[1], '%PDF-' + bakerLetter)
     return { letter: text }
   },
 })
