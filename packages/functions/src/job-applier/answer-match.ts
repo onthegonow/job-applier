@@ -90,15 +90,11 @@ const subjects = {
   negative: /\b(?:not|without|unable|never|no longer)\b/i,
 }
 type Subject = keyof typeof subjects
-const byCountry: Subject[] = [
-  'citizenship',
-  'sponsorship',
-  'authorization',
-  'residence',
-  'relocation',
-]
+/** What differs from one country to the next, also in an answer kept for every application. */
+const ofCountry: Subject[] = ['sponsorship', 'authorization', 'relocation', 'pay', 'notice']
+const byCountry: Subject[] = [...ofCountry, 'citizenship', 'residence']
 /** What keeps its answer from one application to the next, though the question names the role. */
-const lasting: Subject[] = [...byCountry, 'pay', 'start', 'notice', 'heard']
+const lasting: Subject[] = [...byCountry, 'start', 'heard']
 
 export type Wording = { label: string; context: string; kind: Kind }
 /** A question as one application asked it. */
@@ -188,6 +184,18 @@ function countriesAsked({ label, context, location }: Asked) {
   return countryOf(location)
 }
 
+function sameCountry(from: Asked, to: Asked) {
+  const country = countriesAsked(to)
+  return !!country && country === countriesAsked(from)
+}
+/** An answer that the person kept for every application goes to this question wherever it is asked. */
+const keptFor = ({ asked, revision }: Source, target: Target) =>
+  asked.id === target.id &&
+  revision.scope === 'global' &&
+  (asked.jobId === target.jobId ||
+    !subjectsOf(target).some((subject) => ofCountry.includes(subject)) ||
+    sameCountry(asked, target))
+
 /** Whether an answer to `from` may be offered for `to`, given that both ask the same. */
 export function carries(from: Asked, to: Asked): boolean {
   if (someoneElse(from) !== someoneElse(to)) return false
@@ -196,10 +204,8 @@ export function carries(from: Asked, to: Asked): boolean {
   const about = subjectsOf(to)
   if (!sameFact && subjectsOf(from).join() !== about.join()) return false
   if (from.jobId === to.jobId) return true
-  if (key === 'residence' || (!key && about.some((subject) => byCountry.includes(subject)))) {
-    const country = countriesAsked(to)
-    if (!country || country !== countriesAsked(from)) return false
-  }
+  if (key === 'residence' || (!key && about.some((subject) => byCountry.includes(subject))))
+    if (!sameCountry(from, to)) return false
   if (sameFact || about.some((subject) => lasting.includes(subject))) return true
   if (aboutRole.test(from.label) || aboutRole.test(to.label)) return false
   const ofEmployer = [from, to].some(
@@ -353,9 +359,7 @@ export function chooseAnswer(
   const same = ({ asked }: Source) =>
     key ? key === ownContact(asked) : asked.id === target.id || sameQuestion(asked, target)
   const usable = sources.filter(
-    ({ asked, revision }) =>
-      // An answer kept for every application was given for the question itself.
-      (asked.id === target.id && revision.scope === 'global') || carries(asked, target),
+    (source) => keptFor(source, target) || carries(source.asked, target),
   )
   const from = (state: 'approved' | 'draft'): Choice | undefined => {
     const own = usable.filter(({ revision }) => revision.state === state)
@@ -364,9 +368,7 @@ export function chooseAnswer(
         const answer = compatible(target, source.revision.answer)
         return answer ? [{ source, answer }] : []
       })
-    const [kept] = fitting(
-      ({ asked, revision }) => asked.id === target.id && revision.scope === 'global',
-    )
+    const [kept] = fitting((source) => keptFor(source, target))
     if (kept) return { from: state, ...kept, look: null }
     const exact = fitting(same)
     const found = exact.length ? exact : fitting(({ asked }) => asked.id === mapped)
