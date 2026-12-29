@@ -17,6 +17,7 @@ import { KyselyLeaseService, KyselyWorkflowRunService, KyselyWorkflowService } f
 import { InMemorySchedulerService } from '@pikku/schedule'
 import { sql } from 'kysely'
 import { createSingletonServices } from '../../../src/services.js'
+import { shareDatabase } from '../../../src/lib/durable-storage.js'
 import { lifecycle } from '../../../src/lifecycle.js'
 import { jobApplierPaths } from '../../../src/job-applier/storage.js'
 import { migratedFile, openDatabase, quietDatabase, syntheticFiles } from './synthetic.js'
@@ -131,7 +132,6 @@ export async function localApp(
 
   // The test's own connection stays open while the app's comes and goes.
   const db = openDatabase(file)
-  await sql`pragma journal_mode=wal`.execute(db)
   await sql`pragma synchronous=off`.execute(db)
   const runtime = db as unknown as Runtime
   const runs = new KyselyWorkflowRunService(runtime)
@@ -142,7 +142,7 @@ export async function localApp(
   let dying: { name: string; died: () => void } | undefined
   async function boot() {
     const kysely = openDatabase(file)
-    await sql`pragma busy_timeout=5000`.execute(kysely)
+    await shareDatabase(kysely, { warn: note })
     await sql`pragma synchronous=off`.execute(kysely)
     const store = kysely as unknown as Runtime
     const queueService = new QuickQueue()

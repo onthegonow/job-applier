@@ -10,12 +10,13 @@ import {
   virtualUserEnvironments,
 } from '#pikku/scenarios/pikku-virtual-users.gen.js'
 import { adoptBindingFile } from './job-applier/lead-feed.js'
-import { assertDurableStorage } from './lib/durable-storage.js'
+import { assertDurableStorage, shareDatabase } from './lib/durable-storage.js'
 import { previewMode } from './lib/preview.js'
 import { shareAccess } from './providers/task-access.js'
 
 export const lifecycle = pikkuServerLifecycle({
-  beforeStart: async ({ workflowService, kysely, variables }) => {
+  beforeStart: async ({ workflowService, kysely, variables, logger }) => {
+    await shareDatabase(kysely, logger)
     // The packaged server is told where to keep its data. `pikku dev` is not.
     const packaged = Boolean(
       (await variables.get('PIKKU_DATA_DIR')) || (await variables.get('PIKKU_DATABASE_FILE')),

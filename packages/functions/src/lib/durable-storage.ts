@@ -1,6 +1,28 @@
 import { InMemoryWorkflowService } from '@pikku/core/services/in-memory-workflow'
-import type { Kysely } from 'kysely'
+import { sql, type Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
+
+/**
+ * Lets other programs use the database file beside the app, such as a backup. With WAL they can read
+ * while the app writes, and another writer is waited for, up to five seconds. Pikku opens the app's
+ * one connection without a setting for either. The app also starts when the switch fails.
+ */
+export async function shareDatabase(
+  kysely: Kysely<DB>,
+  logger: { warn: (message: string) => void },
+) {
+  // First, because the switch itself needs the file alone for a moment.
+  await sql`pragma busy_timeout=5000`.execute(kysely)
+  try {
+    const { rows } = await sql<{ journalMode: string }>`pragma journal_mode=wal`.execute(kysely)
+    if (rows[0]?.journalMode === 'wal') return
+    logger.warn(
+      `The database stays in ${rows[0]?.journalMode} mode, so readers can hold up a save.`,
+    )
+  } catch (error) {
+    logger.warn(`The database could not be switched to WAL: ${(error as Error).message}`)
+  }
+}
 
 const message =
   'Job Applier cannot save its work, so it did not start. Your data has not been changed.'

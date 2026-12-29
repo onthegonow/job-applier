@@ -171,7 +171,6 @@ export const openDatabase = (filename: string) =>
 export async function syntheticDatabase(file: string, root: string, folder = migrations) {
   await migratedFile(file, folder)
   const db = (await loadSqliteRuntime()).open(file)
-  db.exec('pragma journal_mode=wal')
   const old = Date.now() - 86_400_000
   db.exec(`
     insert into job_applier_companies(company_id,name,website,research_key,research_due)
@@ -209,8 +208,6 @@ export const quietDatabase = (file: string) =>
     db.exec(`delete from job_applier_codex_runs; delete from workflow_step; delete from workflow_runs;
       delete from job_applier_submissions; delete from job_applier_inbox;
       delete from job_applier_catalog_sync; update job_applier_companies set research_due=null`)
-    // Only the main file is kept, so nothing may stay behind in the log beside it.
-    db.exec('pragma wal_checkpoint(truncate)')
     db.close()
   })
 
