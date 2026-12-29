@@ -1,0 +1,188 @@
+// The search for jobs, in the real app with a stand-in browser that shows invented LinkedIn pages.
+import assert from 'node:assert/strict'
+import { test, type TestContext } from 'node:test'
+import type { JobSearchRun } from '../../src/job-search/job-search-run.schemas.js'
+import { cardOf, listingOf, placeAmong, placeReason } from '../../src/job-search/listing-text.js'
+import { linkedInSearches } from '../../src/job-applier/job-search.js'
+import { found, linkedInPages, searchPlaces } from '../lib/fixtures/areas/job-search.js'
+import { localApp, until } from '../lib/fixtures/local-app.js'
+import { standInChrome, type StandInPage } from '../lib/fixtures/stand-in-chrome.js'
+
+const { berlin, amsterdam, unclear } = searchPlaces
+
+async function app(t: TestContext, places: string[], more: Record<string, StandInPage> = {}) {
+  const host = await localApp(t, {
+    assistant: 'process.exit(0)',
+    env: { JOB_APPLIER_BROWSER_BIN: standInChrome(linkedInPages(more)) },
+  })
+  await host.start()
+  const { backgroundBrowser } = host.services()
+  await backgroundBrowser.choose('background')
+  t.after(() => backgroundBrowser.stop())
+  await host.post('/onboarding/search/save', {
+    roles: ['Head of Product'],
+    locations: places,
+    workplaces: ['hybrid', 'remote'],
+    exclude: ['Intern'],
+  })
+  const read = async () => (await host.post('/search/run/read', {})).run as JobSearchRun
+  return {
+    ...host,
+    read,
+    begin: (body = {}) => host.post('/search/run/start', body),
+    ended: () =>
+      until('the end of the search', async () => {
+        const run = await read()
+        return run?.state !== 'running' && run
+      }),
+    tracked: async () =>
+      (await host.db.selectFrom('jobApplierJobs').select('jobId').orderBy('jobId').execute()).map(
+        ({ jobId }) => Number(jobId),
+      ),
+    news: () =>
+      host.db.selectFrom('jobApplierEvents').selectAll().where('kind', '=', 'searchForJobs'),
+  }
+}
+const ids = (run: JobSearchRun) =>
+  run.places.map(({ added }) => added.map(({ jobId }) => Number(jobId)))
+
+void test('new jobs of each place are added once, and an unclear place waits for the person', async (t) => {
+  const host = await app(t, [berlin, unclear, amsterdam])
+  const { started, run: first } = await host.begin()
+  assert.equal(started, true)
+  // A second start gives the search that runs.
+  const again = await host.begin({ places: [berlin] })
+  assert.deepEqual([again.started, again.run.runId], [false, first.runId])
+  const run = await host.ended()
+  assert.deepEqual(ids(run), [[found.first.id, found.second.id], [], [found.dutch.id]])
+  assert.deepEqual(
+    run.places.map(({ state, name }) => [state, name]),
+    [
+      ['done', 'Berlin, Berlin, Germany'],
+      ['needs_person', null],
+      ['done', 'Amsterdam, North Holland, Netherlands'],
+    ],
+  )
+  assert.match(run.places[1].problem!, /Springfield, Illinois.*Springfield, Missouri/)
+  assert.deepEqual([run.state, run.stop, run.added], ['needs_person', null, 3])
+  assert.deepEqual(
+    run.places[0].skipped.map(({ company, reason }) => `${company}: ${reason}`),
+    [
+      'Marrowby Tools: The title fits none of the roles.',
+      'Quillfen: The title is one to leave out.',
+      'Oakmere: It is in United States, not near Berlin, Berlin, Germany.',
+      'Tarnside: On-site is not a workplace you want.',
+    ],
+  )
+  const expected = [found.first.id, found.second.id, found.dutch.id]
+  assert.deepEqual(await host.tracked(), expected)
+  const [event, ...more] = await host.news().execute()
+  assert.equal(more.length, 0)
+  assert.match(
+    event.summary,
+    /\(Berlin, Berlin, Germany: 2; Amsterdam, North Holland, Netherlands: 1\)/,
+  )
+  const { items } = await host.post('/editor/actions', {})
+  const item = items.find(({ kind }: { kind: string }) => kind === 'jobSearch')
+  assert.match(item.reason, /Springfield/)
+  // LinkedIn's number is part of the saved searches from now on.
+  const { search } = await host.post('/onboarding/read', {})
+  assert.match(search.linkedin[0].url, /geoId=101$/)
+
+  // A job that the person archived is not found again.
+  const { jobs } = await host.post('/editor/tracker', {})
+  const job = jobs.find(({ id }: { id: string }) => Number(id) === found.first.id)
+  const archive = { jobs: [{ jobId: job.id, version: job.version }], hidden: true }
+  assert.deepEqual(await host.post('/editor/tracker/archive', archive), { changed: 1 })
+  await host.begin({ places: [berlin] })
+  const second = await host.ended()
+  assert.notEqual(second.runId, run.runId)
+  assert.deepEqual([second.state, second.added, second.places[0].alreadyTracked], ['done', 0, 2])
+  assert.deepEqual(await host.tracked(), expected)
+})
+
+void test('a place that LinkedIn swaps saves nothing, and the next one is still searched', async (t) => {
+  const other = linkedInPages()['/jobs/search/?geoId=102']
+  const host = await app(t, [berlin, amsterdam], { '/jobs/search/?geoId=101': other })
+  await host.begin()
+  const run = await host.ended()
+  assert.deepEqual(ids(run), [[], [found.dutch.id]])
+  assert.equal(run.places[0].state, 'failed')
+  assert.match(run.places[0].problem!, /showed Amsterdam instead of Berlin/)
+})
+
+void test('a sign-in page stops the search, keeps what it has and refuses the next one', async (t) => {
+  const host = await app(t, [berlin, amsterdam], {
+    [`/jobs/view/${found.second.id}/`]: { otherwise: '/login' },
+  })
+  await host.begin()
+  const run = await host.ended()
+  assert.deepEqual([run.state, run.stop], ['needs_person', 'sign_in'])
+  assert.deepEqual(ids(run), [[found.first.id], []])
+  assert.deepEqual(
+    run.places.map(({ state }) => state),
+    ['needs_person', 'waiting'],
+  )
+  const { status, body } = await host.request('POST', '/search/run/start', {})
+  assert.equal(status, 409)
+  assert.match(JSON.stringify(body), /signed out of LinkedIn/)
+})
+
+void test('a search goes on after a crash, and after it was cut off for good', async (t) => {
+  const host = await app(t, [berlin, amsterdam])
+  // It dies once the first job is saved, before Pikku knows it.
+  const died = host.dieAt('saveSearchedJob', 'after')
+  const { run: first } = await host.begin()
+  await died
+  await host.lapse()
+  // The run used up its attempts, as after several crashes.
+  await host.db
+    .updateTable('workflowRuns')
+    .set({ status: 'failed' })
+    .where('workflowRunId', '=', first.runId)
+    .execute()
+  await host.start()
+  await host.launched()
+  const run = await host.ended()
+  assert.notEqual(run.runId, first.runId)
+  assert.equal(run.state, 'done')
+  assert.deepEqual(await host.tracked(), [found.first.id, found.second.id, found.dutch.id])
+  assert.equal((await host.news().execute()).length, 1)
+  // Nothing is left to go on with.
+  await host.schedule('recoverJobSearch')
+  assert.equal((await host.read()).runId, run.runId)
+})
+
+void test('cards, listings and places are read as LinkedIn writes them', () => {
+  const parts = ['Head of Product (m/f/d) (Verified job)\nHead of Product (m/f/d) ', 'Quillfen']
+  assert.deepEqual(cardOf([...parts, 'Berlin (On-site)', 'Posted 5 days ago'].join('\n\n')), {
+    ...{ title: 'Head of Product (m/f/d)', company: 'Quillfen' },
+    ...{ place: 'Berlin', workplace: 'onsite' },
+  })
+  assert.equal(cardOf('Next'), null)
+  const text =
+    'Head of Product\nBerlin, Berlin, Germany · Reposted 2 weeks ago · 9 people\n[4] link "Remote"\n# About the job\nText'
+  assert.deepEqual(listingOf({ title: 'Head of Product | B2B | Quillfen | LinkedIn', text }), {
+    ...{ title: 'Head of Product | B2B', company: 'Quillfen', place: 'Berlin, Berlin, Germany' },
+    ...{ age: 'Reposted 2 weeks ago', workplace: 'remote' },
+  })
+  const names = ['Berlin, Connecticut, United States', 'Berlin, Berlin, Germany']
+  assert.equal(placeAmong('berlin, germany', names), names[1])
+  assert.equal(placeAmong('Berlin, CT', names), names[0])
+  // A name alone is the major city, whatever comes first. With a country it must fit one place.
+  assert.equal(placeAmong('Berlin', names), names[1])
+  const stockholm = 'Stockholm, Stockholm County, Sweden'
+  assert.equal(placeAmong('Stockholm', ['Stockholm, Maine, United States', stockholm]), stockholm)
+  const towns = ['Springfield, Illinois, United States', 'Springfield, Missouri, United States']
+  assert.equal(placeAmong('Springfield', towns), towns[0])
+  assert.equal(placeAmong('Springfield, United States', towns), null)
+  const why = (place: string, workplace: 'remote' | null, workplaces: ('remote' | 'onsite')[]) =>
+    placeReason({ place, workplace }, names[1], { workplaces })
+  assert.equal(why('Germany', 'remote', ['remote']), null)
+  assert.equal(why('Petershagen-Eggersdorf', 'remote', ['remote']), null)
+  assert.match(why('Germany', null, ['remote'])!, /only Germany/)
+  assert.match(why('United States', 'remote', [])!, /not near Berlin/)
+  const search = { targets: [], locations: ['Berlin'], workplaces: [], exclude: [], queries: ['x'] }
+  const [{ url }] = linkedInSearches(search as never, new Map([['berlin', '101']]))
+  assert.match(url, /location=Berlin&geoId=101$/)
+})

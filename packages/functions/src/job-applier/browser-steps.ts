@@ -105,7 +105,11 @@ const advances = starts(
 )
 const says = ({ names }: Control, words: RegExp) => names.some((name) => words.test(name))
 
-const linkedIn = (url: string) =>
+/** Whether a click on this control sends and changes nothing, as far as its words say. */
+export const onlyReads = (control: Control) =>
+  !says(control, sends) && !says(control, changes) && !(control.submits && control.posts)
+
+export const linkedIn = (url: string) =>
   URL.canParse(url) && /^(?:[a-z]+\.)?linkedin\.com$/.test(new URL(url).hostname)
 const refuse = (refused: string) => ({ refused })
 const onlyPerson = 'Only the person does this.'
@@ -127,10 +131,7 @@ async function limits(
     return {
       // The owner's decision: a task that only reads may go to any site.
       leave: { tab: run, goes: () => true },
-      click: async (control) =>
-        says(control, sends) || says(control, changes) || (control.submits && control.posts)
-          ? onlyPerson
-          : null,
+      click: async (control) => (onlyReads(control) ? null : onlyPerson),
     }
   if (kind === 'form') {
     const { url, field } = await openField(services, inner)

@@ -13,6 +13,7 @@ import { activeAssistant } from '../providers/settings.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { browserChoice } from '../services/background-browser.js'
 import { slotInUse } from './drafts.js'
+import { knownGeoIds } from '../job-search/places.js'
 import { linkedInSearches } from './job-search.js'
 import { onboardingGuide, resumeTreeGuide } from './onboarding-guide.js'
 import {
@@ -176,7 +177,7 @@ export async function readOnboarding(
         ? {
             ...search,
             savedAt: saved.savedMs,
-            linkedin: linkedInSearches(search),
+            linkedin: linkedInSearches(search, await knownGeoIds(db)),
             markets: Object.keys(readScoringProfile(paths, search).markets ?? {}),
           }
         : null,

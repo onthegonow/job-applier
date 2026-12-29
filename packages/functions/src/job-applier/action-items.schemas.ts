@@ -40,6 +40,7 @@ export const ActionKind = z.enum([
   'connectMail',
   'peersReady',
   'peersBlocked',
+  'jobSearch',
 ])
 export const ActionRoute = z.enum([
   '/app',
@@ -96,6 +97,7 @@ export const WorkKind = z.enum([
   'pdf',
   'mailCheck',
   'usageLimit',
+  'jobSearch',
 ])
 /** One piece of work that is queued, running or waiting. It holds IDs and code names only. */
 export const WorkItem = z.object({

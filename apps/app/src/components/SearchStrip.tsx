@@ -5,6 +5,8 @@ import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { asI18n, m } from '@/i18n/messages'
 import { useOnboarding, workplaces } from '@/lib/onboarding'
+import { searchLine, useSearchRun, useStartSearch } from '@/lib/job-search-run'
+import { whatFailed } from '@/lib/preview'
 import { studyLabel, studyOf, usePeerStudies } from '@/lib/peers'
 
 function Group({ label, children }: { label: I18nString; children: ReactNode }) {
@@ -15,6 +17,48 @@ function Group({ label, children }: { label: I18nString; children: ReactNode }) 
       </span>
       {children}
     </div>
+  )
+}
+
+/** Starts the search and says where it is. The app does the work, so leaving the page stops nothing. */
+function SearchNow() {
+  const run = useSearchRun()
+  const start = useStartSearch()
+  const searching = start.isPending || run?.state === 'running'
+  const unclear = run?.places.some(({ state }) => state === 'needs_person')
+  // A refusal to start is newer than the last run, until the next one runs.
+  const refused = start.isError && !searching
+  const line = refused ? whatFailed(start.error, m.search__notStarted()) : run && searchLine(run)
+  const browser = refused || run?.stop === 'sign_in' || run?.stop === 'browser'
+  return (
+    <>
+      <Button
+        size="sm"
+        className="ms-auto"
+        aria-disabled={searching}
+        onClick={() => {
+          if (!searching) start.mutate()
+        }}
+      >
+        {searching ? m.search__searching() : m.search__now()}
+      </Button>
+      <div className="flex basis-full flex-wrap items-center gap-x-2 gap-y-1 has-[>p:empty]:absolute">
+        <p role="status" className="min-w-0 wrap-anywhere text-muted-foreground">
+          {line}
+        </p>
+        {!searching && (browser || (unclear && !run?.stop)) && (
+          <Button asChild size="inline" variant="link">
+            <Link to="/app/settings" search={{ focus: browser ? 'browser' : 'search' }}>
+              {refused
+                ? m.search__openSettings()
+                : browser
+                  ? m.search__openBrowser()
+                  : m.search__openPlaces()}
+            </Link>
+          </Button>
+        )}
+      </div>
+    </>
   )
 }
 
@@ -96,6 +140,7 @@ export function SearchStrip() {
               </Badge>
             ))}
           </Group>
+          <SearchNow />
         </>
       )}
     </section>

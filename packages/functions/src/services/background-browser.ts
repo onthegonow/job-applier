@@ -39,6 +39,9 @@ export type PageView = {
   next: number | null
 }
 
+/** `more` is the button that shows the rest of it. */
+export type Section = { html: string; body: string; more: number | null }
+
 /** What one task may do. Each says why not, or null. */
 export type Leave = {
   /** The tab's name: a workflow run, or the form it holds. */
@@ -382,6 +385,16 @@ export class BackgroundBrowser {
   }
 
   read = async (leave: Leave, from = 0) => this.view(leave, this.at(leave), from)
+
+  /** Reads the page again after a moment, for one that fills in late. */
+  async wait(leave: Leave): Promise<PageView> {
+    await this.ask(leave, 'jobApplier.wait()').catch(() => undefined)
+    return this.read(leave)
+  }
+
+  /** The part of the page under a heading. */
+  section = (leave: Leave, heading: string) =>
+    this.ask<Section | null>(leave, `jobApplier.section(${JSON.stringify(heading)})`)
 
   private async ask<T>(leave: Leave, expression: string): Promise<T> {
     const connection = await this.browser()

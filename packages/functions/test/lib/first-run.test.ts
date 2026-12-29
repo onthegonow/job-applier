@@ -263,7 +263,7 @@ void test('setup refuses what is wrong, and every answer can be changed', async 
     {
       keywords: '"Chief of Staff" NOT "Executive Assistant"',
       location: 'Pennsylvania',
-      url: 'https://www.linkedin.com/jobs/search/?keywords=%22Chief+of+Staff%22+NOT+%22Executive+Assistant%22&location=Pennsylvania&f_WT=3%2C2',
+      url: 'https://www.linkedin.com/jobs/search/?keywords=%22Chief+of+Staff%22+NOT+%22Executive+Assistant%22&location=Pennsylvania',
     },
     // Remote jobs elsewhere in the country are not listed under the state.
     {

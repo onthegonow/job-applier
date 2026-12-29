@@ -1,7 +1,7 @@
 import type { JobSearch, JobSearchView } from './onboarding.schemas.js'
 import type { ScoringProfile } from './scout.js'
 
-const linkedInSearch = 'https://www.linkedin.com/jobs/search/'
+export const linkedInSearch = 'https://www.linkedin.com/jobs/search/'
 // LinkedIn's own numbers for its workplace filter.
 const workplaceCodes = { onsite: '1', remote: '2', hybrid: '3' }
 
@@ -31,18 +31,31 @@ function wordsOf({ titles }: { titles: string[] }) {
 // Quoted, LinkedIn looks for the words of a title together.
 const quoted = (title: string) => `"${title.replaceAll('"', '')}"`
 
+/** The words of each search: the person's own, or one for each kind of role. */
+export function searchWords({
+  targets,
+  exclude,
+  queries,
+}: Pick<JobSearch, 'targets' | 'exclude' | 'queries'>) {
+  const without = exclude.map((title) => ' NOT ' + quoted(title)).join('')
+  return queries.length ? queries : targets.map((role) => wordsOf(role) + without)
+}
+/** How a place is remembered, however the person writes it. */
+export const placeKey = (place: string) => place.trim().replace(/\s+/g, ' ').toLowerCase()
+
 /**
  * The LinkedIn searches for what the person looks for, one for each kind of role and place. A place
  * leaves out the remote jobs that are listed elsewhere, so who wants remote work also gets a
  * remote search of each whole country, or of anywhere when a place does not tell its country.
+ *
+ * LinkedIn goes by a place's number and ignores its name: without `geoIds` for a place, its page
+ * shows whichever place was searched last. It also keeps only one of several workplaces, so they
+ * are named only when there is one.
  */
-export function linkedInSearches({
-  targets,
-  locations,
-  workplaces,
-  exclude,
-  queries,
-}: JobSearch): JobSearchView['linkedin'] {
+export function linkedInSearches(
+  { targets, locations, workplaces, exclude, queries }: JobSearch,
+  geoIds: ReadonlyMap<string, string> = new Map(),
+): JobSearchView['linkedin'] {
   const local = (locations.length ? locations : [null]).map((location) => ({
     location,
     workplaces,
@@ -54,16 +67,15 @@ export function linkedInSearches({
         )
         .map((location) => ({ location, workplaces: ['remote' as const] }))
     : []
-  const without = exclude.map((title) => ' NOT ' + quoted(title)).join('')
-  const words = queries.length ? queries : targets.map((role) => wordsOf(role) + without)
-  return words.flatMap((keywords) => {
+  return searchWords({ targets, exclude, queries }).flatMap((keywords) => {
     if (keywords.startsWith('https://www.linkedin.com/jobs/'))
       return [{ keywords, location: null, url: keywords }]
     return [...local, ...everywhere].map(({ location, workplaces }) => {
       const query = new URLSearchParams({ keywords })
       if (location) query.set('location', location)
-      if (workplaces.length)
-        query.set('f_WT', workplaces.map((each) => workplaceCodes[each]).join(','))
+      const geoId = location && geoIds.get(placeKey(location))
+      if (geoId) query.set('geoId', geoId)
+      if (workplaces.length === 1) query.set('f_WT', workplaceCodes[workplaces[0]])
       return { keywords, location, url: linkedInSearch + '?' + query }
     })
   })
@@ -116,14 +128,15 @@ function countryNames() {
 }
 
 /** The country of a place such as "Columbus, Ohio" or "Berlin, Germany", or null if unclear. */
-function countryOf(place: string): string | null {
+export function countryOf(place: string): string | null {
   const last = plain(place.split(',').at(-1)!)
   return isState(last) ? 'United States' : (countryNames().get(last) ?? null)
 }
 const plain = (place: string) => place.replaceAll('.', '').trim().toLowerCase()
 const isState = (place: string) =>
   stateCodes.has(place) || [...stateCodes.values()].includes(place.toUpperCase())
-const isCountry = (place: string) => !isState(plain(place)) && countryNames().has(plain(place))
+export const isCountry = (place: string) =>
+  !isState(plain(place)) && countryNames().has(plain(place))
 
 /** Whether a posting's location is in a place. LinkedIn writes "Philadelphia, PA". */
 export function isIn(location: string, place: string) {

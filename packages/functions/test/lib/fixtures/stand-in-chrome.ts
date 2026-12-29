@@ -6,9 +6,26 @@ import { writeFileSync } from 'node:fs'
 import { scratchFile } from './synthetic.js'
 
 export type StandInPage = {
+  title?: string
   text?: string
+  /** The part of the page under any heading. */
+  section?: { html: string; body: string }
+  /** Where it leads when a text is typed in it. */
+  typed?: Record<string, string>
   /** `opens`: pressing it asks for a window. `href` with `newTab`: a link that does. */
-  controls?: { name: string; href?: string; newTab?: boolean; opens?: string }[]
+  controls?: {
+    name: string
+    role?: string
+    /** Its whole text, with the line breaks. */
+    value?: string
+    /** What the page's text says after its name. */
+    notes?: string
+    href?: string
+    newTab?: boolean
+    opens?: string
+    /** Pressing it changes the address, as a page does without loading anew. */
+    to?: string
+  }[]
   signs?: 'in' | 'out'
   /** Where a signed-out browser is sent instead. */
   otherwise?: string
@@ -23,25 +40,38 @@ let signedIn = fs.existsSync(cookie)
 const tabs = new Map()
 let last = 0
 const send = (message) => fs.writeSync(4, JSON.stringify(message) + '\0')
+// A page is found by its path. One that also names parts of the query comes first.
+const pageAt = (url) => {
+  if (!URL.canParse(url)) return {}
+  const { pathname, searchParams } = new URL(url)
+  const fits = Object.keys(pages).filter((key) => {
+    const at = new URL(key, url)
+    return at.pathname === pathname && [...at.searchParams].every(([name, value]) => searchParams.get(name) === value)
+  })
+  return pages[fits.sort((a, b) => b.length - a.length)[0]] ?? {}
+}
 const go = (tab, url) => {
   tab.url = url
   if (url === 'about:blank') return
-  const page = pages[new URL(url).pathname] ?? {}
+  const page = pageAt(url)
   if (page.otherwise && !signedIn) return go(tab, new URL(page.otherwise, url).href)
   if (page.onward && signedIn) return go(tab, new URL(page.onward, url).href)
   if (page.signs) signedIn = page.signs === 'in'
 }
 const evaluate = (tab, expression, emit) => {
   const [, name, given] = /^jobApplier\.(\w+)\((\d*)/.exec(expression) ?? []
-  const page = pages[URL.canParse(tab.url) ? new URL(tab.url).pathname : ''] ?? {}
+  const page = pageAt(tab.url)
   const controls = page.controls ?? []
   const control = controls[given - 1]
   if (name === 'read') {
-    const lines = controls.map((each, i) => '[' + (i + 1) + '] button ' + JSON.stringify(each.name))
-    return { url: tab.url, title: 'Fixture', text: [page.text ?? '', ...lines].join('\n'), next: null }
+    const lines = controls.map((each, i) => '[' + (i + 1) + '] ' + (each.role ?? 'button') + ' ' + JSON.stringify(each.name) + (each.notes ?? ''))
+    return { url: tab.url, title: page.title ?? 'Fixture', text: [page.text ?? '', ...lines].join('\n'), next: null }
   }
   if (name === 'press' && control.opens) emit('Page.windowOpen', { url: new URL(control.opens, tab.url).href })
-  if (name === 'field') return control ? { name: control.name, value: control.name } : null
+  if (name === 'press' && control.to) tab.url = new URL(control.to, tab.url).href
+  if (name === 'field') return control ? { name: control.name, value: control.value ?? control.name } : null
+  if (name === 'section') return page.section ? { ...page.section, more: null } : null
+  if (name === 'set') return 'type'
   if (name !== 'describe') return
   if (!control) return null
   const href = control.href ? new URL(control.href, tab.url).href : null
@@ -60,6 +90,11 @@ const calls = {
   'Page.getFrameTree': () => ({ frameTree: { frame: { id: 'frame' } } }),
   'Page.createIsolatedWorld': () => ({ executionContextId: 1 }),
   'Page.navigate': ({ url }, tab) => (go(tab, url), {}),
+  'Input.insertText': ({ text }, tab) => {
+    const to = pageAt(tab.url).typed?.[text]
+    if (to) tab.url = new URL(to, tab.url).href
+    return {}
+  },
   'Runtime.evaluate': ({ expression }, tab, emit) => ({ result: { value: evaluate(tab, expression, emit) } }),
 }
 const answer = ({ id, method, params, sessionId }) => {
@@ -81,10 +116,14 @@ fs.createReadStream(null, { fd: 3 }).setEncoding('utf8').on('data', (text) => {
 }).on('end', () => process.exit(0))
 `
 
+/** The program's code, for these pages. */
+export const chromeProgram = (pages: Record<string, StandInPage>) =>
+  `const pages = ${JSON.stringify(pages)}\n` + program
+
 /** Writes the program and returns its path, for `JOB_APPLIER_BROWSER_BIN`. */
 export function standInChrome(pages: Record<string, StandInPage>) {
   const file = scratchFile('-browser')
-  const start = `#!${process.execPath} --no-env-file\nconst pages = ${JSON.stringify(pages)}\n`
-  writeFileSync(file, start + program, { mode: 0o755 })
+  const start = `#!${process.execPath} --no-env-file\n`
+  writeFileSync(file, start + chromeProgram(pages), { mode: 0o755 })
   return file
 }

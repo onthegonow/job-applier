@@ -39,6 +39,7 @@ export const words: Record<z.infer<typeof ActionKind>, string> = {
   connectMail: 'Connect your mail to track replies to your applications.',
   peersReady: 'Role examples are ready. Vote on the ones you like.',
   peersBlocked: 'A search for role examples stopped and needs you.',
+  jobSearch: 'The search for jobs needs you.',
 }
 export const sentence = ({ kind, count = 0 }: { kind: keyof typeof words; count?: number }) =>
   words[kind].replace('{count}', String(count))
