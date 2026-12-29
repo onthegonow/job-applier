@@ -1,3 +1,4 @@
+import type { I18nString } from '@pikku/react'
 import { Button } from '@project/blocks/ui/button'
 import { m } from '@/i18n/messages'
 import type { Autosave } from '@/lib/autosave'
@@ -11,32 +12,47 @@ export function SaveState({
   error,
   saved,
   scoring,
+  first,
 }: Autosave & {
   /** Whether anything was saved before. */
   saved: boolean
   /** Whether job scores still follow from what was saved. */
   scoring?: boolean
+  /** The first time, nothing is saved before the person says so. */
+  first?: { note: I18nString; label: I18nString; run: () => void }
 }) {
   const failed = !!error && !pending
   return (
     <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2 text-sm">
       <p
         role={failed ? 'alert' : 'status'}
-        className={failed ? 'min-w-0 basis-60' : 'text-muted-foreground'}
+        className={failed ? 'min-w-0 basis-60' : 'min-w-0 text-muted-foreground'}
       >
         {failed
           ? whatFailed(error, m.targets__saveFailed())
           : pending
             ? m.targets__saving()
-            : saved
-              ? scoring
-                ? m.targets__scoring()
-                : m.targets__saved()
-              : m.targets__savesItself()}
+            : first
+              ? first.note
+              : saved
+                ? scoring
+                  ? m.targets__scoring()
+                  : m.targets__saved()
+                : m.targets__savesItself()}
       </p>
       {failed && (
         <Button type="button" size="sm" variant="outline" onClick={retry}>
           {m.targets__retry()}
+        </Button>
+      )}
+      {first && !failed && (
+        <Button
+          type="button"
+          size="sm"
+          aria-disabled={pending}
+          onClick={() => !pending && first.run()}
+        >
+          {first.label}
         </Button>
       )}
       {/* Never disabled, only marked so: it would lose the focus once it is used. */}

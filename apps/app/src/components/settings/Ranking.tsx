@@ -1,29 +1,46 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { I18nString } from '@pikku/react'
-import { Equal } from 'lucide-react'
+import { Minus, Plus } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
-import { Item, ItemContent } from '@project/blocks/ui/item'
 import { Label } from '@project/blocks/ui/label'
 import { asI18n, m } from '@/i18n/messages'
-import { desktop, usePendingEdit } from '@/lib/desktop'
-import { useDraft } from '@/lib/draft'
-import { onboardingKey } from '@/lib/onboarding'
-import { whatFailed } from '@/lib/preview'
-import { byWeight, place, step, tie } from '@/lib/priorities'
-import { orderWeights } from '../../../../../packages/functions/src/job-applier/ranking-weights'
+import { byField, useAutosave } from '@/lib/autosave'
+import { desktop } from '@/lib/desktop'
+import { readDraft, writeDraft } from '@/lib/draft'
+import { onboardingKey, targetsKey, useSearchTargets } from '@/lib/onboarding'
+import { byWeight, moveWeight, rankOf } from '@/lib/priorities'
 import {
   factors,
+  maxWeight,
   type Factor,
-  type Ranking as Order,
+  type Weights,
 } from '../../../../../packages/functions/src/job-applier/search-priorities.schemas'
 import { RankRow } from './RankRow'
-import { SaveBar } from './SaveBar'
+import { SaveState } from './SaveState'
 
 const read = () => desktop.post('/search/priorities/read', {})
 type View = Awaited<ReturnType<typeof read>>
 const queryKey = ['search-priorities']
+
+/** What one press adds or takes. */
+const press = 5
+/** What a factor weighs that had no number before. */
+const usual = 20
+/** Before anything is saved all count the same, so nothing is ranked for the person. */
+const equal = Object.fromEntries(factors.map((factor) => [factor, usual])) as Weights
+const savedWeights = ({ weights }: View) => weights ?? equal
+const counting = (weights: Weights) => factors.filter((factor) => weights[factor] > 0)
+
+const merge = (base: Weights, mine: Weights, theirs: Weights) => {
+  const both = byField(base, mine, theirs)
+  return counting(both).length ? both : mine
+}
+
+/** The last number of each factor that was unticked, for when it is ticked again. */
+const before = 'ranking-before'
+const lastWeights = () => (readDraft(before) ?? {}) as Partial<Weights>
 
 const names: Record<Factor, () => I18nString> = {
   location: () => m.targets__factorLocation(),
@@ -33,11 +50,7 @@ const names: Record<Factor, () => I18nString> = {
   industry: () => m.targets__factorIndustry(),
 }
 
-/** What is saved. Before that all count the same, so nothing is ranked for the person. */
-const savedOrder = ({ ranking, weights }: View): Order =>
-  ranking ?? (weights ? byWeight(factors, weights) : { order: [[...factors]], doesNotMatter: [] })
-
-/** What matters most in a job: the five factors in the person's order. */
+/** What matters most in a job: how much each of the five factors counts. */
 export function Ranking() {
   const id = useId()
   const client = useQueryClient()
@@ -47,9 +60,28 @@ export function Ranking() {
     // The person can rank them in the main chat, too.
     refetchInterval: 5000,
   })
-  const { draft: unsaved, edit, saved } = useDraft<Order>('ranking')
+  const targets = useSearchTargets().data
+  const { now, change, confirm, ...state } = useAutosave<Weights, View>({
+    name: 'ranking-weights',
+    queryKey,
+    view: data,
+    read,
+    saved: savedWeights,
+    merge,
+    send: (weights, { updatedAt }) =>
+      desktop.post('/search/priorities/save', { weights, updatedAt: updatedAt ?? undefined }),
+    onSaved: () => {
+      for (const key of [onboardingKey, targetsKey, ['tracker'], ['setup']])
+        void client.invalidateQueries({ queryKey: key })
+    },
+    // The first number that changes is no ranking of all five yet.
+    hold: !data?.saved,
+  })
   const [said, say] = useState<I18nString>()
-  const root = useRef<HTMLDivElement>(null)
+  // While the pointer or the focus is in the list, no row moves away from under it.
+  const [held, hold] = useState<Factor[]>()
+  const inside = useRef({ pointer: false, focus: false })
+  const root = useRef<HTMLOListElement>(null)
   const focus = useRef<string>(undefined)
   useLayoutEffect(() => {
     const wanted = focus.current
@@ -58,20 +90,7 @@ export function Ranking() {
     for (const element of root.current?.querySelectorAll<HTMLElement>('[data-focus]') ?? [])
       if (element.dataset.focus === wanted) return element.focus()
   })
-  const save = useMutation({
-    mutationFn: ({ order, doesNotMatter }: Order) =>
-      desktop.post('/search/priorities/save', { ranking: order, doesNotMatter }),
-    onMutate: () => client.cancelQueries({ queryKey }),
-    onSuccess: (view, sent) => {
-      client.setQueryData<View>(queryKey, view)
-      saved(sent)
-      void client.invalidateQueries({ queryKey: onboardingKey })
-      void client.invalidateQueries({ queryKey: ['tracker'] })
-      void client.invalidateQueries({ queryKey: ['setup'] })
-    },
-  })
-  usePendingEdit(!!unsaved)
-  if (!data)
+  if (!data || !now)
     return isError ? (
       <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
         {m.targets__unreadable()}
@@ -84,74 +103,85 @@ export function Ranking() {
         {m.targets__loading()}
       </p>
     )
-  const { order, doesNotMatter } = { ...savedOrder(data), ...unsaved }
-  const weights = (unsaved ? orderWeights(order) : data.weights) ?? orderWeights(order)!
-  const flat = order.flat()
-  const change = (factor: Factor, next: Order['order'], part: string) => {
-    focus.current = factor + part
-    edit({ order: next, doesNotMatter })
-    say(
-      m.targets__ranked({
-        name: names[factor](),
-        percent: orderWeights(next)![factor],
-      }),
-    )
+  const list = held ?? byWeight(factors, now)
+  const enter = (by: 'pointer' | 'focus') => {
+    inside.current[by] = true
+    hold((order) => order ?? list)
+  }
+  const leave = (by: 'pointer' | 'focus') => {
+    inside.current[by] = false
+    if (!inside.current.pointer && !inside.current.focus) hold(undefined)
+  }
+  const counts = counting(now)
+  const set = (factor: Factor, weight: number, quick: boolean) => {
+    const name = names[factor]()
+    // Presses down to 0 end at a few percent, so the saved number is the one to keep.
+    if (!weight)
+      writeDraft(before, { ...lastWeights(), [factor]: data.weights?.[factor] || now[factor] })
+    say(weight ? m.targets__ranked({ name, percent: weight }) : m.targets__ignored({ name }))
+    change({ ...now, [factor]: weight }, { quick })
   }
   const row = (factor: Factor, i: number) => {
     const name = names[factor]()
-    const at = order.findIndex((group) => group.includes(factor))
-    const inside = order[at].indexOf(factor)
-    const alone = order[at].length === 1
-    const tied = inside > 0
-    const label = m.targets__tie({ name })
-    const able = i > 0
+    const weight = now[factor]
+    // One has to count, or no job could be ranked.
+    const only = counts.length === 1 && weight > 0
+    const rank = rankOf(factors, now, factor)
     const preference = data.preferences[factor]
+    const goTo = (to: number) => {
+      if (to < 0 || to >= list.length) return
+      const moved = moveWeight(list, now, i, to)
+      focus.current = factor + ':handle'
+      hold(moved.order)
+      const percent = moved.weights[factor]
+      say(percent ? m.targets__ranked({ name, percent }) : m.targets__ignored({ name }))
+      change(moved.weights, { quick: true })
+    }
+    // Never disabled, only marked so: a disabled button would lose the focus at 0.
+    const button = (by: -1 | 1) => {
+      const label = by < 0 ? m.targets__less({ name }) : m.targets__more({ name })
+      const next = Math.min(maxWeight, Math.max(0, weight + by * press))
+      const able = next !== weight && !(only && !next)
+      return (
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="outline"
+          title={label}
+          aria-label={label}
+          aria-disabled={!able}
+          onClick={() => able && set(factor, next, true)}
+        >
+          {by < 0 ? <Minus /> : <Plus />}
+        </Button>
+      )
+    }
     return (
       <RankRow
         key={factor}
         id={factor}
         name={name}
         position={i + 1}
-        rank={order.slice(0, at).flat().length + 1}
-        count={flat.length}
-        top={at === 0 && order.length > 1}
-        up={at > 0 || !alone}
-        down={at < order.length - 1 || !alone}
-        onMove={(to) => change(factor, place(order, factor, to - 1), ':handle')}
-        onStep={(by, part) => change(factor, step(order, factor, by), part)}
-        actions={
-          <Button
-            type="button"
-            size="icon-xs"
-            variant={tied ? 'secondary' : 'ghost'}
-            title={label}
-            aria-label={label}
-            aria-pressed={tied}
-            aria-disabled={!able}
-            data-focus={factor + ':tie'}
-            onClick={() => able && change(factor, tie(order, factor), ':tie')}
-          >
-            <Equal />
-          </Button>
+        rank={rank}
+        count={list.length}
+        top={rank === 1 && counts.some((each) => now[each] < weight)}
+        onMove={(to) => goTo(to - 1)}
+        onStep={(by) => goTo(i + by)}
+        steps={
+          <div className="flex gap-1">
+            {button(-1)}
+            {button(1)}
+          </div>
         }
       >
         <div className="flex items-start gap-2">
           <Checkbox
             id={id + factor}
-            data-focus={factor + ':check'}
-            checked
-            // One has to count, or no job could be ranked.
-            disabled={flat.length === 1}
-            onCheckedChange={() => {
-              focus.current = factor + ':check'
-              say(m.targets__ignored({ name }))
-              edit({
-                order: order
-                  .map((group) => group.filter((each) => each !== factor))
-                  .filter((group) => group.length),
-                doesNotMatter: [...doesNotMatter, factor],
-              })
-            }}
+            checked={weight > 0}
+            disabled={only}
+            onCheckedChange={(on) =>
+              set(factor, on === true ? lastWeights()[factor] || usual : 0, false)
+            }
           />
           <Label htmlFor={id + factor} className="min-w-0 flex-1 wrap-break-word">
             {name}
@@ -159,11 +189,11 @@ export function Ranking() {
         </div>
         <div className="flex items-center gap-2">
           <div aria-hidden className="flex h-1 flex-1 gap-px overflow-hidden rounded-full bg-muted">
-            <div className="stats-segment bg-primary" data-share={weights[factor]} />
-            <div className="stats-segment" data-share={100 - weights[factor]} />
+            <div className="stats-segment bg-primary" data-share={Math.min(100, weight)} />
+            <div className="stats-segment" data-share={Math.max(0, 100 - weight)} />
           </div>
-          <span className="w-9 text-end text-sm tabular-nums">
-            {m.targets__percent({ percent: weights[factor] })}
+          <span className="w-12 text-end text-sm tabular-nums">
+            {m.targets__percent({ percent: weight })}
           </span>
         </div>
         {preference && (
@@ -173,71 +203,38 @@ export function Ranking() {
     )
   }
   return (
-    <div ref={root} className="space-y-6">
+    <div className="space-y-6">
       <div className="space-y-1 text-sm text-pretty">
         <p>{m.targets__rankIntro()}</p>
+        <p className="text-muted-foreground">{m.targets__rankHow()}</p>
         <p className="text-muted-foreground">{m.targets__rankLists()}</p>
-        <p className="text-muted-foreground">{m.targets__rankTies()}</p>
       </div>
-      <ol aria-label={m.targets__rankOrder()} className="border-t">
-        {flat.map(row)}
+      <ol
+        ref={root}
+        aria-label={m.targets__rankOrder()}
+        className="border-t"
+        onPointerEnter={() => enter('pointer')}
+        onPointerLeave={() => leave('pointer')}
+        onFocus={() => enter('focus')}
+        onBlur={({ currentTarget, relatedTarget }) =>
+          !currentTarget.contains(relatedTarget) && leave('focus')
+        }
+      >
+        {list.map(row)}
       </ol>
-      {doesNotMatter.length > 0 && (
-        <div className="space-y-1">
-          <h3 className="text-sm text-muted-foreground">{m.targets__rankIgnored()}</h3>
-          <ul>
-            {doesNotMatter.map((factor) => (
-              <Item key={factor} asChild size="row">
-                <li>
-                  <Checkbox
-                    id={id + factor}
-                    data-focus={factor + ':check'}
-                    checked={false}
-                    onCheckedChange={() => {
-                      focus.current = factor + ':check'
-                      const next = [...order, [factor]]
-                      say(
-                        m.targets__ranked({
-                          name: names[factor](),
-                          percent: orderWeights(next)![factor],
-                        }),
-                      )
-                      edit({
-                        order: next,
-                        doesNotMatter: doesNotMatter.filter((each) => each !== factor),
-                      })
-                    }}
-                  />
-                  <ItemContent className="min-w-0">
-                    <Label htmlFor={id + factor}>{names[factor]()}</Label>
-                  </ItemContent>
-                </li>
-              </Item>
-            ))}
-          </ul>
-        </div>
-      )}
       <p role="status" className="sr-only">
         {said}
       </p>
-      <SaveBar
-        dirty={!!unsaved}
+      <SaveState
+        {...state}
         saved={data.saved}
-        unconfirmed={data.saved ? undefined : m.targets__rankUnranked()}
-        pending={save.isPending}
-        onSave={() => save.mutate({ order, doesNotMatter })}
-        onUndo={() => {
-          if (unsaved) saved(unsaved)
-          save.reset()
-        }}
-      >
-        <p>{m.targets__rankUnsaved()}</p>
-      </SaveBar>
-      {save.isError && (
-        <p role="alert" className="text-sm">
-          {whatFailed(save.error, m.targets__saveFailed())}
-        </p>
-      )}
+        scoring={targets?.scoring}
+        first={
+          data.saved
+            ? undefined
+            : { note: m.targets__rankUnranked(), label: m.targets__rankConfirm(), run: confirm }
+        }
+      />
     </div>
   )
 }

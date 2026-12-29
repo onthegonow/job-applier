@@ -7,15 +7,14 @@ import {
   byWeight,
   changes,
   merge,
+  moveWeight,
   pick,
-  place,
+  rankOf,
   rebase,
   remove,
   removeTitle,
   split,
-  step,
   tidy,
-  tie,
   underOwn,
   wholeTitle,
   type Idea,
@@ -192,17 +191,16 @@ void test('what is deleted stays gone until it is typed again, and undo gives ba
   assert.deepEqual(remove(gone, 'industries', 'Clinics').deleted.industries, ['Clinics'])
 })
 
-void test('factors move, tie and part, and given weights become an order', () => {
-  const order = [['role'], ['pay', 'place'], ['field']]
-  assert.deepEqual(step(order, 'role', 1), [['pay', 'place'], ['role'], ['field']])
-  assert.deepEqual(step(order, 'pay', -1), [['role'], ['pay'], ['place'], ['field']])
-  assert.deepEqual(step(order, 'role', -1), order)
-  assert.deepEqual(place(order, 'field', 0), [['field'], ['role'], ['pay', 'place']])
-  assert.deepEqual(place(order, 'role', 1), [['pay', 'place'], ['role'], ['field']])
-  assert.deepEqual(tie(order, 'field'), [['role'], ['pay', 'place', 'field']])
-  assert.deepEqual(tie(order, 'place'), [['role'], ['pay'], ['place'], ['field']])
-  assert.deepEqual(byWeight(['role', 'pay', 'place'], { role: 40, pay: 0, place: 40 }), {
-    order: [['role', 'place']],
-    doesNotMatter: ['pay'],
+void test('factors go by their numbers, and a moved one takes the number of its new place', () => {
+  const weights = { role: 40, pay: 0, place: 150, field: 40 }
+  const list = byWeight(['role', 'pay', 'place', 'field'], weights)
+  assert.deepEqual(list, ['place', 'role', 'field', 'pay'])
+  assert.deepEqual(
+    list.map((item) => rankOf(list, weights, item)),
+    [1, 2, 2, null],
+  )
+  assert.deepEqual(moveWeight(list, weights, 0, 2), {
+    order: ['role', 'field', 'place', 'pay'],
+    weights: { role: 150, field: 40, place: 40, pay: 0 },
   })
 })
