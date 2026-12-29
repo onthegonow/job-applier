@@ -128,7 +128,7 @@ export const decidePeerSuggestion = pikkuSessionlessFunc({
 export const placePeerSuggestions = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Put recommendations for the person’s LinkedIn profile on a study, for the person to answer on its page. Build them only from readPeerStudy, their résumé and their saved job search. They pass the checks of the app’s own comparison: an option may hold no number or employer that is in none of the person’s texts, and nothing copied from an example. An item that fails is refused with the reason, and the others are saved. It never records an answer and never changes a suggestion the person has answered. The same item twice is there once.',
+    'Put recommendations for the person’s LinkedIn profile on a study, for the person to answer on its page. Build them only from readPeerStudy, their résumé and their saved job search. They pass the checks of the app’s own comparison: an option may hold no number or employer that is in none of the person’s texts, and nothing copied from an example. The text the profile has now belongs in an option of the kind `keep`, never in one of the kind `wording`, which may differ from it in punctuation or capitals only. An item that fails is refused with the reason, and the others are saved. It never records an answer and never changes a suggestion the person has answered. The same item twice is there once.',
   auth: false,
   input: PlacePeerSuggestionsInput,
   output: PlacedPeerSuggestions,

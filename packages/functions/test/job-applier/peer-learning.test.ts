@@ -150,7 +150,10 @@ void test('picks give suggestions and a rule that is off until the person switch
   )
   assert.deepEqual(shown, {
     'Name your employer in the headline.': ['research', 3, null, null, ['keep']],
-    'Say since when.': ['research', 2, 0, null, ['A nurse since 2015', 'keep']],
+    'Say since when.': [
+      ...['research', 2, 1, null],
+      ['Nurse, since 2015', 'A nurse since 2015', 'keep'],
+    ],
     'Give a number.': ['research', 3, null, null, ['keep']],
     'Name a clinic.': ['research', 3, null, null, ['keep']],
     'Say it as your résumé does.': ['resume', 0, null, null, ['keep']],
@@ -239,6 +242,10 @@ void test('the main chat puts items on a study once, under the same checks', asy
     const { examples: _examples, ...rest } = advice(text, extra)
     return { support: 0, ...rest, source: 'profile', ...extra }
   }
+  const divided = item('Divide it.', {
+    current: 'Nurse since 2015',
+    ...say('Nurse | since 2015', 'NURSE since 2015'),
+  })
   const lines = 'Nurse\nsince 2015'
   const good = item('Set it out in two lines.', say(lines, 'Nurse, 2015'))
   const [added, ...refused] = await place(
@@ -249,13 +256,25 @@ void test('the main chat puts items on a study once, under the same checks', asy
     item('Too many.', { source: 'research', support: 9, recommended: null }),
     item('Quote it.', { current: 'Never written', recommended: null }),
     item('Point at one.', { recommended: 2 }),
+    item('Say it again.', { current: 'Nurse since 2015', ...say(' Nurse since 2015 ') }),
     item('Replace it.', { replaces: 'nobody', recommended: null }),
   )
   assert.equal(added.outcome, 'added')
   assert.ok(refused.every(({ outcome, id }) => outcome === 'refused' && id === null))
-  const reasons = [/“40”/, /“Zorblatt/, /two examples/, /Only 3/, /current/, /no option/]
+  const reasons = [
+    /“40”/,
+    /“Zorblatt/,
+    /two examples/,
+    /Only 3/,
+    /current/,
+    /no option/,
+    /says already/,
+  ]
   for (const [i, reason] of [...reasons, /replaces/].entries())
     assert.match(refused[i].reason!, reason)
+  const [{ outcome, id: dividedId }] = await place(divided)
+  assert.equal(outcome, 'added', 'a divider or a capital can be the whole change')
+  await db.deleteFrom('jobApplierPeerSuggestions').where('id', '=', dividedId!).execute()
   assert.deepEqual(await place(good), [{ outcome: 'unchanged', id: added.id, reason: null }])
 
   const placed = async () =>
