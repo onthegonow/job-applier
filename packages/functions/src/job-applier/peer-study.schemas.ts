@@ -63,12 +63,7 @@ export const PeerStudy = z.object({
   state: PeerStudyState,
   /** A short code for why it needs the person or failed, such as `assistant`. */
   problem: z.string().nullable(),
-  counts: z.object({
-    found: z.number(),
-    read: z.number(),
-    up: z.number(),
-    down: z.number(),
-  }),
+  counts: z.object({ found: z.number(), read: z.number(), up: z.number(), down: z.number() }),
   learnState: PeerLearnState,
   /** At least three examples are voted up and were read. */
   canLearn: z.boolean(),
@@ -293,9 +288,7 @@ export const StudyRolePeersResult = z.object({
   outcome: z.enum(['ready', 'needs_person', 'failed', 'deleted']),
 })
 export const LearnFromPeersInput = StudyKey
-export const LearnFromPeersResult = z.object({
-  outcome: z.enum(['done', 'failed', 'deleted']),
-})
+export const LearnFromPeersResult = z.object({ outcome: z.enum(['done', 'failed', 'deleted']) })
 export const SettlePeerStudyInput = StudyKey.extend({
   state: PeerStudyState,
   problem: z.string().max(100).nullable(),
