@@ -12,7 +12,7 @@ import type {
   SaveJobSearchInput,
 } from '../../src/job-applier/onboarding.schemas.js'
 import type {
-  SearchTargets,
+  SaveSearchTargetsInput,
   SearchTargetsView,
 } from '../../src/job-applier/search-targets.schemas.js'
 import type { SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
@@ -36,7 +36,7 @@ export { asPlugin, Deviation, type Access, type Post }
 
 type State = z.infer<typeof Onboarding>
 type Search = z.infer<typeof SaveJobSearchInput>
-type Targets = z.infer<typeof SearchTargets>
+type Targets = Omit<z.infer<typeof SaveSearchTargetsInput>, 'version'>
 
 export type Line = { who: 'Assistant' | 'Person' | 'Call' | 'Result' | 'Note'; text: string }
 /** What a model would answer. Setup asks for two things, told apart by the answer they want. */
@@ -298,10 +298,11 @@ export async function setUpPerson({
         targets = {
           // A role they name themselves is a kind of its own, with that title.
           roles:
-            roles?.map((name) => ({ name, titles: [name] })) ??
+            roles?.map((name) => ({ name, titles: [name], active: true })) ??
             from.roles.map(({ text: name, titles }) => ({
               name,
               titles: titles.filter(({ fits }) => fits).map(({ title }) => title),
+              active: true,
             })),
           industries: industries.map((name) => ({ name })),
         }

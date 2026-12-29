@@ -337,8 +337,8 @@ void test('top roles and industries suggest branches, and a job starts from the 
   )
   const targets = {
     roles: [
-      { name: 'Pastry', titles: ['Baker', 'Head Baker'] },
-      { name: 'Kitchen', titles: ['Cook'] },
+      { name: 'Pastry', titles: ['Baker', 'Head Baker'], active: true },
+      { name: 'Kitchen', titles: ['Cook'], active: false },
     ],
     industries: [] as { name: string }[],
   }
@@ -349,6 +349,10 @@ void test('top roles and industries suggest branches, and a job starts from the 
   await save()
   assert.deepEqual([(await read()).branches, (await read()).missing], [[], 'industries'])
   targets.industries = [{ name: 'Hospitals' }, { name: 'Hotels' }]
+  await save()
+  // A role that is off has its place in the list and no branches.
+  assert.deepEqual(new Set((await read()).branches.map(({ role }) => role)), new Set(['Pastry']))
+  targets.roles[1].active = true
   await save()
   const list = ({ branches }: Branches) =>
     branches.map(({ role, industry, resume: made }) => [role, industry, made?.displayName ?? null])

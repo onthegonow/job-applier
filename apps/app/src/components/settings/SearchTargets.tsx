@@ -1,64 +1,61 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { I18nString } from '@pikku/react'
-import { ChevronRight, LoaderCircle, Sparkles } from 'lucide-react'
+import { ChevronRight, LoaderCircle, Sparkles, Trash2 } from 'lucide-react'
 import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@project/blocks/ui/collapsible'
-import { Item, ItemContent } from '@project/blocks/ui/item'
+import { Item, ItemActions, ItemContent } from '@project/blocks/ui/item'
 import { Label } from '@project/blocks/ui/label'
+import { Switch } from '@project/blocks/ui/switch'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
-import { desktop, usePendingEdit } from '@/lib/desktop'
-import { useDraft } from '@/lib/draft'
-import { onboardingKey, useOnboarding, useSuggestSearch } from '@/lib/onboarding'
+import { useAutosave } from '@/lib/autosave'
+import { desktop } from '@/lib/desktop'
+import { readDraft, useDraft, writeDraft } from '@/lib/draft'
+import { onboardingKey, targetsKey, useOnboarding, useSuggestSearch } from '@/lib/onboarding'
 import { whatFailed } from '@/lib/preview'
 import {
   add,
-  changed,
   changes,
   drop,
   find,
   levels,
   limits,
+  merge,
   move,
   pick,
-  rebase,
+  remove,
+  removeTitle,
   same,
   split,
+  tidy,
   unique,
-  type Changes,
   type Idea,
   type Kind,
   type Target,
   type Targets,
 } from '@/lib/priorities'
+import { isLevelOnly } from '../../../../../packages/functions/src/job-applier/title-groups'
 import { RankRow } from './RankRow'
-import { SaveBar } from './SaveBar'
+import { SaveState } from './SaveState'
 
 const read = () => desktop.post('/search/targets/read', {})
 type View = Awaited<ReturnType<typeof read>>
-const queryKey = ['search-targets']
 
-type Saved = Targets & { version: number }
-const savedOf = ({ version, roles, industries }: View): Saved => ({
-  version,
+const savedOf = ({ roles, industries, deleted }: View): Targets => ({
   roles,
   industries: industries.map(({ name }) => ({ name, titles: [] })),
+  deleted,
 })
 const ideasOf = ({ suggested }: View): Record<Kind, Idea[]> => ({
   roles: suggested.roles,
   industries: suggested.industries.map((each) => ({ ...each, titles: [] })),
 })
 
-/** Unsaved work: what it started from, the two lists now, and all that was in them meanwhile. */
-type Work = { base: Saved; now: Targets; seen: Targets }
+type Lists = Record<Kind, Target[]>
 const kinds = ['roles', 'industries'] as const
-const both = (make: (kind: Kind) => Target[]): Targets => ({
-  roles: make('roles'),
-  industries: make('industries'),
-})
 /** Every target of both lists with all its titles, so that an unticked one can be ticked again. */
 const together = (first: Target[], second: Target[]) => [
   ...first.map((each) => ({
@@ -67,92 +64,47 @@ const together = (first: Target[], second: Target[]) => [
   })),
   ...second.filter(({ name }) => !find(first, name)),
 ]
-const differ = (a: Targets, b: Targets) => kinds.some((kind) => changed(changes(a[kind], b[kind])))
 
-/** Keeps unsaved work, and puts it on top of what was changed elsewhere. */
-function useWork(data: View | undefined) {
-  const { draft, edit, saved: clear } = useDraft<Work>('search-targets')
-  const work = draft?.base && draft.now && draft.seen ? (draft as Work) : null
-  const [news, setNews] = useState<Record<Kind, Changes>>()
-  const write = (next: Work | null) => {
-    if (next && differ(next.base, next.now)) edit(next)
-    else if (draft) clear(draft)
+const draftKey = 'search-targets'
+const seenKey = 'search-targets-seen'
+const nothingDeleted = { roles: [], titles: [], industries: [] }
+
+/**
+ * Takes over what was typed while this page still had a Save button. Levels without their work,
+ * such as "Senior", are left out and given back, for the person to write in full.
+ */
+function takeOverDraft(): string[] {
+  const old = readDraft(draftKey) as Partial<Record<'base' | 'now' | 'seen', Lists>> | undefined
+  if (!old?.seen) return []
+  const { base, now, seen } = old
+  if (!base || !now) {
+    writeDraft(draftKey, undefined)
+    return []
   }
-  const newer = (from: Work, view: View) => {
-    const base = savedOf(view)
-    write({
-      base,
-      now: both((kind) => rebase(from.base[kind], from.now[kind], base[kind])),
-      seen: both((kind) => together(from.seen[kind], base[kind])),
-    })
-  }
-  const latest = useRef({ work, newer })
-  useLayoutEffect(() => {
-    latest.current = { work, newer }
+  const whole = ({ roles, industries }: Lists): Lists => ({
+    industries,
+    roles: roles
+      .map((role) => ({ ...role, titles: role.titles.filter((title) => !isLevelOnly(title)) }))
+      .filter(({ titles }) => titles.length),
   })
-  const shown = useRef<Saved>(undefined)
-  useEffect(() => {
-    if (!data) return
-    const { work: mine, newer: adopt } = latest.current
-    const before = mine?.base ?? shown.current
-    const base = savedOf(data)
-    shown.current = base
-    if (!before || before.version === base.version) return
-    if (differ(before, base))
-      setNews({
-        roles: changes(before.roles, base.roles),
-        industries: changes(before.industries, base.industries),
-      })
-    if (mine) adopt(mine, data)
-  }, [data])
-  return {
-    work,
-    write,
-    news,
-    clearNews: () => setNews(undefined),
-    /** After a save: later edits stay, on top of what was saved. */
-    saved: (sent: Targets, view: View) => {
-      shown.current = savedOf(view)
-      setNews(undefined)
-      const mine = latest.current.work
-      if (mine) newer({ ...mine, base: { ...sent, version: mine.base.version } }, view)
-    },
-  }
+  const full = (lists: Lists): Targets => ({ ...lists, deleted: nothingDeleted })
+  const { roles, industries } = base
+  writeDraft(draftKey, { base: full({ roles, industries }), now: full(whole(now)) })
+  writeDraft(seenKey, whole(seen))
+  return now.roles.flatMap(({ titles }) => titles.filter(isLevelOnly))
 }
 
 const list = (names: string[]) => names.join(', ')
-/** What changed in one list, in a few words. */
-function Difference({ kind, what }: { kind: Kind; what: Changes }) {
-  if (!changed(what)) return null
-  const parts = [
-    what.added.length > 0 && m.targets__added({ names: list(what.added) }),
-    what.removed.length > 0 && m.targets__removed({ names: list(what.removed) }),
-    what.titles.length > 0 && m.targets__titlesChanged({ names: list(what.titles) }),
-    what.moved && m.targets__reordered(),
-  ].filter((part) => part !== false)
-  return (
-    <p>
-      <span className="me-1 text-muted-foreground">{words[kind].changes()}</span>
-      {parts.map((part) => (
-        <span key={part} className="me-1">
-          {part}
-        </span>
-      ))}
-    </p>
-  )
-}
 
 const words = {
   roles: {
     title: () => m.targets__roles(),
-    changes: () => m.targets__rolesChanges(),
     empty: () => m.targets__rolesEmpty(),
     ideas: () => m.targets__rolesIdeas(),
     add: () => m.targets__rolesAdd(),
   },
   industries: {
     title: () => m.targets__industries(),
-    changes: () => m.targets__industriesChanges(),
     empty: () => m.targets__industriesEmpty(),
     ideas: () => m.targets__industriesIdeas(),
     add: () => m.targets__industriesAdd(),
@@ -163,10 +115,12 @@ const words = {
 function AddField({
   label,
   hint,
+  focusId,
   onAdd,
 }: {
   label: I18nString
   hint: I18nString
+  focusId: string
   onAdd: (names: string[]) => { left: string[]; problem?: I18nString }
 }) {
   const id = useId()
@@ -189,6 +143,7 @@ function AddField({
         <Textarea
           ref={field}
           id={id}
+          data-focus={focusId}
           rows={1}
           variant="line"
           className="min-w-0 flex-1"
@@ -221,17 +176,48 @@ function AddField({
   )
 }
 
-/** The levels of one role: tick any mix of them, or add more. */
+/** Takes something off the page. It is saved at once, and Undo brings it back. */
+function Delete({
+  name,
+  focusId,
+  onDelete,
+}: {
+  name: string
+  focusId: string
+  onDelete: () => void
+}) {
+  const label = m.targets__delete({ name })
+  return (
+    <Button
+      type="button"
+      size="icon-xs"
+      variant="ghost"
+      title={label}
+      aria-label={label}
+      data-focus={focusId}
+      onClick={onDelete}
+    >
+      <Trash2 />
+    </Button>
+  )
+}
+
+/** The levels of one role: tick any mix of them, add more or delete some. */
 function Titles({
   role,
   options,
   reason,
+  focusId,
   onChange,
+  onDelete,
 }: {
   role: Target
-  options: { title: string; fits: boolean }[]
+  options: Idea['titles']
   reason?: string
+  focusId: string
   onChange: (titles: string[]) => void
+  /** `near` is what stands beside it, for the focus. */
+  onDelete: (title: string, near?: string) => void
 }) {
   const id = useId()
   const picked = (title: string) => role.titles.some((each) => same(each, title))
@@ -240,7 +226,7 @@ function Titles({
   return (
     <div className="space-y-3 pt-2 pb-1">
       {reason && <p className="text-sm text-muted-foreground wrap-anywhere">{asI18n(reason)}</p>}
-      <div role="group" aria-label={m.targets__titlesOf({ name: role.name })} className="space-y-2">
+      <div role="group" aria-label={m.targets__titlesOf({ name: role.name })} className="space-y-1">
         {options.length > 1 && (
           <Label>
             <Checkbox
@@ -253,18 +239,19 @@ function Titles({
             {m.targets__allLevels()}
           </Label>
         )}
-        <ul className="space-y-2">
+        <ul>
           {options.map(({ title, fits }, i) => (
             <li key={title} className="flex items-start gap-2">
               <Checkbox
                 id={id + i}
+                className="mt-1.5"
                 aria-describedby={fits ? undefined : id + i + 'fit'}
                 checked={picked(title)}
                 onCheckedChange={(on) =>
                   onChange(every.filter((each) => (each === title ? on === true : picked(each))))
                 }
               />
-              <div className="min-w-0 wrap-anywhere">
+              <div className="min-w-0 flex-1 py-1.5 wrap-anywhere">
                 <Label htmlFor={id + i}>{asI18n(title)}</Label>
                 {!fits && (
                   <p id={id + i + 'fit'} className="mt-1 text-xs text-muted-foreground">
@@ -272,6 +259,11 @@ function Titles({
                   </p>
                 )}
               </div>
+              <Delete
+                name={title}
+                focusId={focusId + title.toLowerCase()}
+                onDelete={() => onDelete(title, every[i + 1] ?? every[i - 1])}
+              />
             </li>
           ))}
         </ul>
@@ -279,16 +271,21 @@ function Titles({
       <AddField
         label={m.targets__titlesAdd()}
         hint={m.targets__commas()}
+        focusId={focusId}
         onAdd={(names) => {
           const next = unique([...role.titles, ...names])
           const fitting = next
-            .filter((title) => title.length <= limits.name)
+            .filter((title) => title.length <= limits.name && !isLevelOnly(title))
             .slice(0, limits.titles)
           onChange(fitting)
           const left = names.filter((title) => !fitting.some((each) => same(each, title)))
           return {
             left,
-            problem: left.length ? m.targets__titlesLimit({ count: limits.titles }) : undefined,
+            problem: left.some(isLevelOnly)
+              ? m.targets__wholeTitle({ level: left.find(isLevelOnly)! })
+              : left.length
+                ? m.targets__titlesLimit({ count: limits.titles })
+                : undefined,
           }
         }}
       />
@@ -298,17 +295,17 @@ function Titles({
 
 function TargetList({
   kind,
-  now,
+  all,
   before,
   ideas,
   onChange,
 }: {
   kind: Kind
-  now: Target[]
+  all: Targets
   /** Everything that is or was in the list, with every title it had. */
   before: Target[]
   ideas: Idea[]
-  onChange: (next: Target[]) => void
+  onChange: (next: Targets) => void
 }) {
   const id = useId()
   const root = useRef<HTMLElement>(null)
@@ -317,6 +314,7 @@ function TargetList({
   const focus = useRef<string>(undefined)
   const text = words[kind]
   const roles = kind === 'roles'
+  const now = all[kind]
   // A row that moves takes the focus with it, whichever part of the list it ends in.
   useLayoutEffect(() => {
     const wanted = focus.current
@@ -326,26 +324,41 @@ function TargetList({
       if (element.dataset.focus === wanted) return element.focus()
   })
   const idOf = (name: string) => kind + ':' + name.toLowerCase()
+  const addId = kind + ' add'
 
+  const put = (next: Target[]) => onChange(tidy({ ...all, [kind]: next }))
   const reorder = (name: string, to: number, part: string) => {
     const from = now.findIndex((each) => each.name === name)
     if (to < 0 || to >= now.length || to === from) return
     focus.current = idOf(name) + part
     say(m.targets__moved({ name, place: to + 1, count: now.length }))
-    onChange(move(now, from, to))
+    put(move(now, from, to))
   }
   const tick = (target: Target) => {
     const next = pick(now, target)
     if (next.length > limits.list) return say(m.targets__limit({ count: limits.list }))
     focus.current = idOf(target.name) + ':check'
     say(m.targets__picked({ name: target.name, place: next.length }))
-    onChange(next)
+    put(next)
   }
   const untick = (name: string) => {
     focus.current = idOf(name) + ':check'
     say(m.targets__unpicked({ name }))
-    onChange(drop(now, name))
+    put(drop(now, name))
   }
+  /** `beside` is the list it is shown in. */
+  const discard = (name: string, beside: { name: string }[]) => {
+    const at = beside.findIndex((each) => each.name === name)
+    const near = beside[at + 1] ?? beside[at - 1]
+    focus.current = near ? idOf(near.name) + ':delete' : addId
+    say(m.targets__deleted({ name }))
+    onChange(remove(all, kind, name))
+  }
+  const switched = (name: string, active: boolean) => {
+    say(active ? m.targets__on({ name }) : m.targets__off({ name }))
+    put(now.map((each) => (each.name === name ? { ...each, active } : each)))
+  }
+  const on = now.filter(({ active }) => active)
 
   const taken = now.flatMap(({ titles }) => titles)
   const isTaken = (title: string) => taken.some((each) => same(each, title))
@@ -357,7 +370,7 @@ function TargetList({
       ...unique(had)
         .filter((title) => !known.some((each) => same(each.title, title)))
         .map((title) => ({ title, fits: true })),
-    ]
+    ].filter(({ title }) => !all.deleted.titles.some((each) => same(each, title)))
   }
   // Those the person had picked stay within reach, unless other roles have all their titles now.
   const own = before.filter(
@@ -370,7 +383,12 @@ function TargetList({
       titles: optionsOf(name),
     })),
     ...ideas,
-  ].filter(({ name }) => !find(now, name))
+  ].filter(
+    ({ name, titles }) =>
+      !find(now, name) &&
+      !all.deleted[kind].some((each) => same(each, name)) &&
+      (!roles || titles.length > 0),
+  )
   const full = now.length >= limits.list
 
   return (
@@ -381,11 +399,10 @@ function TargetList({
         </h3>
         {now.length ? (
           <ol className="border-y">
-            {now.map(({ name, titles }, i) => {
+            {now.map(({ name, titles, active }, i) => {
               const options = roles ? optionsOf(name) : []
               const alone = options.length === 1 && same(options[0].title, name)
               const isOpen = opened === name
-              const searched = list(titles)
               return (
                 <Fragment key={name}>
                   {i === 3 && (
@@ -401,6 +418,13 @@ function TargetList({
                     top={i < 3}
                     onMove={(to) => reorder(name, to - 1, ':handle')}
                     onStep={(by, part) => reorder(name, i + by, part)}
+                    actions={
+                      <Delete
+                        name={name}
+                        focusId={idOf(name) + ':delete'}
+                        onDelete={() => discard(name, now)}
+                      />
+                    }
                   >
                     <div className="flex items-start gap-2">
                       <Checkbox
@@ -414,6 +438,19 @@ function TargetList({
                       </Label>
                     </div>
                     {roles && (
+                      <Label>
+                        <Switch
+                          size="sm"
+                          checked={!!active}
+                          // One stays on, or nothing would be searched.
+                          disabled={active && on.length === 1}
+                          aria-label={m.targets__searchFor({ name })}
+                          onCheckedChange={(to) => switched(name, to)}
+                        />
+                        {active ? m.targets__searched() : m.targets__notSearched()}
+                      </Label>
+                    )}
+                    {roles && (
                       <Collapsible open={isOpen} onOpenChange={(on) => open(on ? name : undefined)}>
                         <CollapsibleTrigger asChild>
                           <Button
@@ -426,12 +463,12 @@ function TargetList({
                             <span className="min-w-0 text-muted-foreground wrap-anywhere">
                               {alone
                                 ? m.targets__titlesMore()
-                                : isOpen || (titles.length === 1 && same(titles[0], name))
-                                  ? m.targets__titlesCount({
+                                : titles.length >= options.length
+                                  ? m.targets__titlesAll({ count: options.length })
+                                  : m.targets__titlesCount({
                                       picked: titles.length,
                                       count: options.length,
-                                    })
-                                  : asI18n(searched)}
+                                    })}
                             </span>
                           </Button>
                         </CollapsibleTrigger>
@@ -440,11 +477,17 @@ function TargetList({
                             role={{ name, titles }}
                             options={options}
                             reason={find(ideas, name)?.reason}
+                            focusId={idOf(name) + ' title '}
                             onChange={(next) =>
-                              next.length
-                                ? onChange(pick(now, { name, titles: next }))
-                                : untick(name)
+                              next.length ? put(pick(now, { name, titles: next })) : untick(name)
                             }
+                            onDelete={(title, near) => {
+                              if (titles.length === 1 && same(titles[0], title))
+                                return discard(name, now)
+                              focus.current = idOf(name) + ' title ' + (near ?? '').toLowerCase()
+                              say(m.targets__deleted({ name: title }))
+                              onChange(removeTitle(all, name, title))
+                            }}
                           />
                         </CollapsibleContent>
                       </Collapsible>
@@ -472,8 +515,9 @@ function TargetList({
                     checked={false}
                     disabled={full}
                     onCheckedChange={() => {
-                      const had = find(before, idea.name)?.titles
-                      if (roles && idea.titles.length > 1) open(idea.name)
+                      const had = find(before, idea.name)?.titles.filter((title) =>
+                        idea.titles.some((each) => same(each.title, title)),
+                      )
                       tick({
                         name: idea.name,
                         titles: roles ? (had?.length ? had : levels(idea)) : [],
@@ -498,6 +542,13 @@ function TargetList({
                       {m.targets__levels({ count: idea.titles.length })}
                     </Badge>
                   )}
+                  <ItemActions>
+                    <Delete
+                      name={idea.name}
+                      focusId={idOf(idea.name) + ':delete'}
+                      onDelete={() => discard(idea.name, offered)}
+                    />
+                  </ItemActions>
                 </li>
               </Item>
             ))}
@@ -507,15 +558,21 @@ function TargetList({
       <AddField
         label={text.add()}
         hint={m.targets__commas()}
+        focusId={addId}
         onAdd={(typed) => {
           const { list: next, left } = add(now, typed, offeredAndPicked(ideas, before), kind)
           if (next !== now) {
             say(m.targets__addedNow({ names: list(changes(now, next).added) }))
-            onChange(next)
+            put(next)
           }
+          const level = roles ? left.find(isLevelOnly) : undefined
           return {
             left,
-            problem: left.length ? m.targets__limit({ count: limits.list }) : undefined,
+            problem: level
+              ? m.targets__wholeTitle({ level })
+              : left.length
+                ? m.targets__limit({ count: limits.list })
+                : undefined,
           }
         }}
       />
@@ -577,7 +634,7 @@ function Suggestions({ suggested }: Pick<View, 'suggested'>) {
           onClick={() =>
             !reading &&
             ask.mutate(undefined, {
-              onSettled: () => void client.invalidateQueries({ queryKey }),
+              onSettled: () => void client.invalidateQueries({ queryKey: targetsKey }),
             })
           }
         >
@@ -597,39 +654,38 @@ function Suggestions({ suggested }: Pick<View, 'suggested'>) {
   )
 }
 
-const outdated = (error: unknown) =>
-  error instanceof Error && 'status' in error && error.status === 409
-
 /** What the person looks for: roles and industries, each in an order of its own. */
 export function SearchTargets() {
   const client = useQueryClient()
+  const [unfinished, finish] = useState(takeOverDraft)
   const { data, isError, refetch } = useQuery({
-    queryKey,
+    queryKey: targetsKey,
     queryFn: read,
     // The person can change them in the main chat, too.
     refetchInterval: 5000,
   })
-  const { work, write, news, clearNews, saved } = useWork(data)
-  const save = useMutation({
-    mutationFn: ({ version, now }: { version: number; now: Targets }) =>
+  const { draft: kept, edit: keep } = useDraft<Lists>(seenKey)
+  const { now, change, ...state } = useAutosave<Targets, View>({
+    name: draftKey,
+    queryKey: targetsKey,
+    view: data,
+    read,
+    saved: savedOf,
+    merge,
+    send: ({ roles, industries, deleted }, { version }) =>
       desktop.post('/search/targets/save', {
         version,
-        roles: now.roles,
-        industries: now.industries.map(({ name }) => ({ name })),
+        roles,
+        industries: industries.map(({ name }) => ({ name })),
+        deleted,
       }),
-    onMutate: () => client.cancelQueries({ queryKey }),
-    onSuccess: (view, { now }) => {
-      saved(now, view)
-      client.setQueryData<View>(queryKey, view)
+    onSaved: () => {
       // The search, the list, the scores and the résumé branches all follow from these.
       for (const key of [onboardingKey, ['tracker'], ['setup'], ['resume-branches']])
         void client.invalidateQueries({ queryKey: key })
     },
-    // An outdated save changed nothing. The newer version is read, and the edits go on top of it.
-    onError: (error) => outdated(error) && refetch(),
   })
-  usePendingEdit(!!work)
-  if (!data)
+  if (!data || !now)
     return isError ? (
       <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
         {m.targets__unreadable()}
@@ -642,16 +698,8 @@ export function SearchTargets() {
         {m.targets__loading()}
       </p>
     )
-  const base = work?.base ?? savedOf(data)
-  const now = work?.now ?? base
-  const seen = work?.seen ?? base
+  const seen = (kind: Kind) => together(kept?.[kind] ?? [], now[kind])
   const ideas = ideasOf(data)
-  const edit = (kind: Kind, next: Target[]) =>
-    write({
-      base,
-      now: { ...now, [kind]: next },
-      seen: { ...seen, [kind]: together(together(seen[kind], now[kind]), next) },
-    })
   return (
     <div className="@container space-y-6">
       <div className="space-y-1 text-sm text-pretty">
@@ -659,58 +707,34 @@ export function SearchTargets() {
         <p className="text-muted-foreground">{m.targets__chat()}</p>
       </div>
       <Suggestions suggested={data.suggested} />
+      {unfinished.length > 0 && (
+        <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
+          <p className="min-w-0 flex-1 basis-56 wrap-anywhere">
+            {m.targets__unfinished({ names: list(unfinished) })}
+          </p>
+          <Button type="button" size="sm" variant="ghost" onClick={() => finish([])}>
+            {m.targets__newsOk()}
+          </Button>
+        </div>
+      )}
       <div className="grid gap-x-8 gap-y-8 @2xl:grid-cols-2">
         {kinds.map((kind) => (
           <TargetList
             key={kind}
             kind={kind}
-            now={now[kind]}
-            before={seen[kind]}
+            all={now}
+            before={seen(kind)}
             ideas={ideas[kind]}
-            onChange={(next) => edit(kind, next)}
+            onChange={(next) => {
+              keep({ roles: seen('roles'), industries: seen('industries') })
+              change(next)
+            }}
           />
         ))}
       </div>
-      {news && (
-        <div role="status" className="flex flex-wrap items-center gap-2 border-t pt-3 text-sm">
-          <div className="min-w-0 flex-1 basis-56 wrap-anywhere">
-            <p className="font-medium">{m.targets__news()}</p>
-            {kinds.map((kind) => (
-              <Difference key={kind} kind={kind} what={news[kind]} />
-            ))}
-            {work && <p>{m.targets__newsKept()}</p>}
-          </div>
-          <Button type="button" size="sm" variant="ghost" onClick={clearNews}>
-            {m.targets__newsOk()}
-          </Button>
-        </div>
-      )}
-      <SaveBar
-        dirty={!!work}
-        saved={data.savedAt !== null}
-        unconfirmed={
-          !data.ranked && base.roles.length + base.industries.length > 0
-            ? m.targets__unranked()
-            : undefined
-        }
-        pending={save.isPending}
-        onSave={() => save.mutate({ version: base.version, now })}
-        onUndo={() => {
-          write(null)
-          save.reset()
-        }}
-      >
-        {kinds.map((kind) => (
-          <Difference key={kind} kind={kind} what={changes(base[kind], now[kind])} />
-        ))}
-      </SaveBar>
-      {save.isError && (
-        <p role="alert" className="text-sm">
-          {outdated(save.error)
-            ? m.targets__outdated()
-            : whatFailed(save.error, m.targets__saveFailed())}
-        </p>
-      )}
+      <div className="sticky bottom-0 border-t bg-background py-1">
+        <SaveState {...state} saved={data.savedAt !== null} />
+      </div>
     </div>
   )
 }

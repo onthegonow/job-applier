@@ -118,6 +118,8 @@ function useSteps(data: Onboarding | undefined, browserFirst: boolean): Step[] {
   if (!data) return []
   const { resume, search, browser, priorities, complete } = data
   const roles = (targets?.roles ?? search?.targets ?? []).map(({ name }) => name)
+  // The ones that are off are listed here, and nothing else uses them.
+  const searched = targets?.roles.find(({ active }) => active)?.name ?? search?.targets[0]?.name
   const industries = targets?.industries.map(({ name }) => name) ?? search?.industries ?? []
   const made = branches?.filter((branch) => branch.resume).length ?? 0
   const connected = !browser.browser || browser.use === 'person' || browser.linkedin === 'signed_in'
@@ -168,7 +170,7 @@ function useSteps(data: Onboarding | undefined, browserFirst: boolean): Step[] {
       optional: true,
       content: <ResumeBranches />,
     },
-    ...(!complete && roles[0]
+    ...(!complete && searched
       ? [
           {
             id: 'examples' as const,
@@ -176,7 +178,7 @@ function useSteps(data: Onboarding | undefined, browserFirst: boolean): Step[] {
             result: m.peers__onboardOptional(),
             done: false,
             optional: true,
-            content: <RoleExamplesOffer role={roles[0]} />,
+            content: <RoleExamplesOffer role={searched} />,
           },
         ]
       : []),

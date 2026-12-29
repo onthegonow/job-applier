@@ -21,7 +21,7 @@ import { letterInputs } from '../../src/job-applier/letters.js'
 import { onboardingGuide, prioritiesGuide } from '../../src/job-applier/onboarding-guide.js'
 import { linkedInSearches } from '../../src/job-applier/job-search.js'
 import { findResumes, readJobSearch } from '../../src/job-applier/onboarding.js'
-import { inOrder, readTargets } from '../../src/job-applier/search-targets.js'
+import { inOrder, readAllTargets } from '../../src/job-applier/search-targets.js'
 import type { ActionList } from '../../src/job-applier/action-items.schemas.js'
 import type {
   BrowserSetupStep,
@@ -792,7 +792,7 @@ void test('the first résumé suggests a job search, and only the person’s yes
   const offered = await targets('readSearchTargets')
   assert.deepEqual(
     offered.roles,
-    ['Registered Nurse', 'School Nurse'].map((name) => ({ name, titles: [name] })),
+    ['Registered Nurse', 'School Nurse'].map((name) => ({ name, titles: [name], active: true })),
   )
   assert.deepEqual(offered.suggested.roles[0], {
     ...{ name: 'Nursing', reason, titles: ideas.roles[0].titles },
@@ -800,9 +800,10 @@ void test('the first résumé suggests a job search, and only the person’s yes
   assert.deepEqual(offered.suggested.industries, [{ name: 'Hospitals', reason }])
   const picked = {
     roles: [
-      { name: 'Teaching', titles: ['Nurse Educator'] },
+      { name: 'Teaching', titles: ['Nurse Educator'], active: true },
       {
         name: 'Nursing',
+        active: true,
         titles: [
           'Registered Nurse',
           'Senior Registered Nurse',
@@ -817,14 +818,13 @@ void test('the first résumé suggests a job search, and only the person’s yes
   assert.equal(offered.ranked, false, 'typed in some order, but not ranked')
   const mine = await targets('saveSearchTargets', { ...picked, version })
   const nursing = ['Registered Nurse', 'Senior Registered Nurse', 'Director of Nursing']
-  assert.deepEqual(mine.roles, [picked.roles[0], { name: 'Nursing', titles: nursing }])
+  assert.deepEqual(mine.roles, [
+    picked.roles[0],
+    { name: 'Nursing', titles: nursing, active: true },
+  ])
   assert.deepEqual(mine.industries, picked.industries.slice(0, 2))
   assert.deepEqual([mine.version, mine.ranked], [version + 1, true])
   await assert.rejects(targets('saveSearchTargets', { ...picked, version }), /changed meanwhile/)
-  await assert.rejects(
-    targets('saveSearchTargets', { roles: [], industries: [], version: version + 1 }),
-    /at least one role/,
-  )
   assert.deepEqual((await targets('readSearchTargets')).roles, mine.roles)
   // One search for each kind of role, and none for a title that another one already finds.
   const search = (await run('saveJobSearch', { exclude: ['Intern'] })) as State
@@ -842,8 +842,8 @@ void test('the first résumé suggests a job search, and only the person’s yes
   await run('saveJobSearch', { roles: ['Director of Nursing', 'School Nurse'] })
   const kept = await targets('readSearchTargets')
   assert.deepEqual(kept.roles, [
-    { name: 'Nursing', titles: ['Director of Nursing'] },
-    { name: 'School Nurse', titles: ['School Nurse'] },
+    { name: 'Nursing', titles: ['Director of Nursing'], active: true },
+    { name: 'School Nurse', titles: ['School Nurse'], active: true },
   ])
   assert.deepEqual(kept.industries, mine.industries)
 
@@ -928,10 +928,11 @@ void test('a search from before keeps its roles, searches and scores', async (t)
     db,
   )
   await applyMigrations(file)
-  const targets = await readTargets(db)
+  const targets = await readAllTargets(db)
   assert.deepEqual(targets, {
-    roles: roles.map((name) => ({ name, titles: [name] })),
+    roles: roles.map((name) => ({ name, titles: [name], active: true })),
     industries: [],
+    deleted: { roles: [], titles: [], industries: [] },
     ranked: false,
     version: 1,
     savedAt: 5,

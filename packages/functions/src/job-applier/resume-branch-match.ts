@@ -1,8 +1,8 @@
 import { hasTerm, titleWords } from './job-search.js'
-import type { SearchTargets } from './search-targets.schemas.js'
+import type { UsedTargets } from './search-targets.schemas.js'
 import { roleOf } from './title-groups.js'
 
-type Targets = Pick<SearchTargets, 'roles' | 'industries'>
+type Targets = Pick<UsedTargets, 'roles' | 'industries'>
 type Pair = { role: string; industry: string }
 /** What a fork says about itself. */
 type Fork = { name: string; role: string; industry: string }

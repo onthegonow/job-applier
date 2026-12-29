@@ -4,14 +4,23 @@ import { test } from 'node:test'
 import { claudeApp } from '../../src/providers/adapters/apps.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
-import { saveJobSearch } from '../../src/job-applier/onboarding.js'
+import { linkedInSearches } from '../../src/job-applier/job-search.js'
+import { readJobSearch, saveJobSearch } from '../../src/job-applier/onboarding.js'
 import { rankingWeights, triage } from '../../src/job-applier/search-priorities.js'
 import type { SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
+import {
+  readAllTargets,
+  readTargets,
+  setTitles,
+  withoutDeleted,
+  writeTargets,
+} from '../../src/job-applier/search-targets.js'
 import type { SearchTargetsView } from '../../src/job-applier/search-targets.schemas.js'
 import type { TrackerData } from '../../src/job-applier/tracker.schemas.js'
 import type { z } from 'zod'
 import { order, scores } from '../lib/fixtures/areas/discovery.js'
 import { until } from '../lib/fixtures/until.js'
+import { workspace } from '../lib/fixtures/workspace.js'
 import { fakeProvider } from '../providers/fake-provider.js'
 import { app, mac } from '../providers/setup-machine.test.js'
 
@@ -50,6 +59,69 @@ void test('an unknown factor leaves its weight to the others', () => {
   assert.equal(triage(scores(null, null, null), weights).total, null)
   const onlySalary = { location: 0, role: 0, experienceFit: 0, salary: 100, industry: 0 }
   assert.equal(triage(scores(100, null), onlySalary).total, null)
+})
+
+void test('nothing that works with the roles ever gets one that is off or deleted', async (t) => {
+  const db = await workspace(t)
+  const role = (name: string, active?: boolean) => ({ name, titles: ['Head ' + name], active })
+  const many = Array.from({ length: 40 }, (_, i) => 'Gone ' + i)
+  const deleted = { roles: ['Porter', ...many], titles: ['Night Porter'], industries: many }
+  const save = async (roles: ReturnType<typeof role>[], gone?: typeof deleted) =>
+    writeTargets(
+      db,
+      { roles, industries: [{ name: 'Clinics' }], deleted: gone },
+      (await readAllTargets(db)).version,
+    )
+  await saveJobSearch(db, { roles: ['Welder'] })
+  // The first role is on, a later one is ranked for another time. Deleted ones fill no limit.
+  await save([role('Nurse'), role('Midwife')], deleted)
+  assert.deepEqual(
+    (await readAllTargets(db)).roles.map(({ active }) => active),
+    [true, false],
+  )
+  const nurse = { name: 'Nurse', titles: ['Head Nurse'] }
+  const industries = [{ name: 'Clinics' }]
+  assert.deepEqual(await readTargets(db), { roles: [nurse], industries, ranked: true })
+  const search = (await readJobSearch(db))!
+  assert.deepEqual([search.roles, search.targets], [['Head Nurse'], [nurse]])
+  assert.deepEqual(search.industries, ['Clinics'])
+  assert.deepEqual(
+    linkedInSearches(search).map(({ keywords }) => keywords),
+    ['"Head Nurse"'],
+  )
+  // No suggestion brings a deleted one back, whatever its capitals.
+  const idea = (text: string, ...titles: string[]) => ({
+    text,
+    titles: titles.map((title) => ({ title })),
+  })
+  const { deleted: kept } = await readAllTargets(db)
+  assert.deepEqual(
+    withoutDeleted(
+      {
+        roles: [idea('porter', 'Porter'), idea('Ward', 'night porter', 'Ward Clerk')],
+        industries: [{ text: 'gone 1' }, { text: 'Schools' }],
+      },
+      kept,
+    ),
+    { roles: [idea('Ward', 'Ward Clerk')], industries: [{ text: 'Schools' }] },
+  )
+  // Typed again, it is back. Titles saved with the job search leave the rest of the list alone.
+  await save([role('Porter'), role('Midwife')])
+  assert.deepEqual((await readAllTargets(db)).deleted.roles, many)
+  await setTitles(db, ['Welder'])
+  assert.deepEqual(
+    (await readAllTargets(db)).roles.map(({ name, active }) => [name, active]),
+    [
+      ['Welder', true],
+      ['Midwife', false],
+    ],
+  )
+  await assert.rejects(save([{ ...role('Nurse'), titles: ['Senior'] }]), /level[^]*whole title/)
+  // Without any role nothing is searched, and nothing breaks.
+  await save([])
+  const empty = (await readJobSearch(db))!
+  assert.deepEqual([empty.roles, linkedInSearches(empty)], [[], []])
+  await saveJobSearch(db, { locations: ['Ohio'] })
 })
 
 void test('new jobs are scored once, and new weights only change the totals', async (t) => {
@@ -180,8 +252,8 @@ void test('new jobs are scored once, and new weights only change the totals', as
   await save({ weights: both })
   const wanted = {
     roles: [
-      { name: 'Teaching', titles: ['Nurse Educator'] },
-      { name: 'Nursing', titles: ['Registered Nurse'] },
+      { name: 'Teaching', titles: ['Nurse Educator'], active: true },
+      { name: 'Nursing', titles: ['Registered Nurse'], active: true },
     ],
     industries: [{ name: 'Schools' }, { name: 'Clinics' }],
   }
@@ -190,6 +262,8 @@ void test('new jobs are scored once, and new weights only change the totals', as
     return run('saveSearchTargets', { ...input, version })
   }
   await rank(wanted)
+  assert.equal(provider.calls.length, 4, 'a change of roles asks nothing by itself')
+  await run('startJobScoring', {})
   await scored(2)
   const asked = provider.calls.length
   assert.match(provider.calls[asked - 1].prompt, /"industries":\["Clinics","Schools"\]/)

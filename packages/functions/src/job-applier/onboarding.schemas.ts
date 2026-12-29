@@ -4,7 +4,7 @@ import { BrowserSetup } from './browser-setup.schemas.js'
 import { ReadingState, ResumePreferences } from './resume-reading.schemas.js'
 import { SearchSuggestion, Workplace } from './search-ideas.schemas.js'
 import { SearchPriorities } from './search-priorities.schemas.js'
-import { RoleTarget } from './search-targets.schemas.js'
+import { SearchedRole, targetLimits } from './search-targets.schemas.js'
 
 const term = z.string().max(100)
 
@@ -12,8 +12,8 @@ const term = z.string().max(100)
 export const JobSearch = z.object({
   /** Every title of `targets`, most important kind of role first. */
   roles: z.array(term),
-  /** The kinds of role with their titles, as saveSearchTargets keeps them. */
-  targets: z.array(RoleTarget),
+  /** The kinds of role that are searched for now, with their titles. One that is off is left out. */
+  targets: z.array(SearchedRole),
   /** Most important first. */
   industries: z.array(term),
   locations: z.array(term),
@@ -32,7 +32,7 @@ export const SaveJobSearchInput = z
     roles: z
       .array(term)
       .min(1)
-      .max(120)
+      .max(targetLimits.list * targetLimits.titles)
       .optional()
       .describe(
         'Job titles to search for, of any profession, such as "Registered Nurse". Leave them out to keep the ones that saveSearchTargets saved. With it the person groups them by kind of role and puts them in order.',

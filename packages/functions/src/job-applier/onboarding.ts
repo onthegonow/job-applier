@@ -30,7 +30,13 @@ import { savedMainName } from './resume-tree.js'
 import { readScoringProfile } from './scout.js'
 import { searchSuggestion } from './search-ideas.js'
 import { readSearchPrioritiesState, updateTotals } from './search-priorities.js'
-import { readTargets, setTitles, writeTargets } from './search-targets.js'
+import {
+  readAllTargets,
+  readTargets,
+  setTitles,
+  withoutDeleted,
+  writeTargets,
+} from './search-targets.js'
 import type { SaveSearchTargetsInput, SearchTargetsView } from './search-targets.schemas.js'
 import {
   jobApplierPaths,
@@ -67,6 +73,9 @@ export async function readJobSearch(db: Db): Promise<JobSearch | null> {
     queries: JSON.parse(row.queriesJson),
   })
 }
+
+const nothingToFind = ({ roles, queries }: Pick<JobSearch, 'roles' | 'queries'>) =>
+  !roles.length && !queries.length
 
 /** Whether the person ranked what matters most in a job. */
 const searchPriorities = (db: Db) => readSearchPrioritiesState(db)
@@ -120,7 +129,7 @@ export async function readOnboarding(
     searchSuggestion({ kysely: db, workflowService }),
     browserChoice(db),
     searchPriorities(db),
-    readTargets(db),
+    readAllTargets(db),
   ])
   const browser = { ...choice, browser: installedBrowser()?.name ?? null }
   const signedIn = choice.use === 'person' || choice.linkedin === 'signed_in'
@@ -128,10 +137,11 @@ export async function readOnboarding(
   // Saving a search or ending setup settles the ideas there were, like the person's no.
   const settled =
     !!saved && readyMs <= Math.max(saved.savedMs, targets.savedAt ?? 0, finished?.completedMs ?? 0)
-  const suggested =
-    suggestion.state === 'ready' && settled
-      ? { ...suggestion, state: 'settled' as const }
-      : suggestion
+  const suggested = {
+    ...suggestion,
+    ideas: suggestion.ideas && withoutDeleted(suggestion.ideas, targets.deleted),
+    ...(suggestion.state === 'ready' && settled && { state: 'settled' as const }),
+  }
   // Every step needs a résumé, also in a copy that already tracked jobs before there was a setup.
   const complete = !!finished && (!!resume || inTree)
   const state = {
@@ -142,7 +152,7 @@ export async function readOnboarding(
         ? ('assistant' as const)
         : !resume && !inTree
           ? ('resume' as const)
-          : !search
+          : !search || nothingToFind(search)
             ? ('search' as const)
             : browser.browser && !signedIn
               ? ('browser' as const)
@@ -365,7 +375,9 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
   }
   await db.transaction().execute(async (tx) => {
     if (roles) await setTitles(tx, roles)
-    if (roles ? !roles.length : !(await readTargets(tx)).roles.length)
+    // Later the person can take their last role off the list, and still change the rest.
+    const first = !(await tx.selectFrom('jobApplierJobSearch').select('id').executeTakeFirst())
+    if (roles ? !roles.length : first && !(await readTargets(tx)).roles.length)
       throw new BadRequestError('Name at least one role type.')
     await tx
       .insertInto('jobApplierJobSearch')
@@ -381,7 +393,7 @@ export async function readSearchTargets(
   services: Pick<SingletonServices, 'kysely' | 'workflowService'>,
 ): Promise<SearchTargetsView> {
   const [targets, { suggested }] = await Promise.all([
-    readTargets(services.kysely),
+    readAllTargets(services.kysely),
     readOnboarding(services.kysely, jobApplierPaths(), services.workflowService),
   ])
   const { state, problem, ideas } = suggested
@@ -397,16 +409,13 @@ export async function readSearchTargets(
   }
 }
 
-/** Saves the person's own order. The job search has its roles from here, so it needs one. */
+/** Saves the person's own order. The job search has its roles from here: without one it finds nothing. */
 export async function saveSearchTargets(
   db: Db,
   { version, ...targets }: z.infer<typeof SaveSearchTargetsInput>,
 ) {
   await db.transaction().execute(async (tx) => {
     await writeTargets(tx, targets, version)
-    const search = await readJobSearch(tx)
-    if (search && !search.roles.length)
-      throw new BadRequestError('Keep at least one role: the job search needs it.')
     await updateTotals(tx)
   })
 }
@@ -419,7 +428,7 @@ export async function finishOnboarding(
   if (complete) return
   if (!resume && !(await hasMainResume(db, jobApplierPaths())))
     throw new ConflictError('Save the main résumé first.')
-  if (!search) throw new ConflictError('Save the job search first.')
+  if (!search || nothingToFind(search)) throw new ConflictError('Save the job search first.')
   if (unapproved(resume?.reading))
     throw new ConflictError('The main résumé must be read and approved first.')
   await db
