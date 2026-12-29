@@ -301,7 +301,7 @@ export async function setUpPerson({
             roles?.map((name) => ({ name, titles: [name], active: true })) ??
             from.roles.map(({ text: name, titles }) => ({
               name,
-              titles: titles.filter(({ fits }) => fits).map(({ title }) => title),
+              titles: titles.map(({ title }) => title),
               active: true,
             })),
           industries: industries.map((name) => ({ name })),
@@ -317,7 +317,7 @@ export async function setUpPerson({
     },
     {
       name: 'levels and order',
-      line: /^Ask which levels/,
+      line: /^Ask which roles/,
       asks: /^Ask which/,
     },
     {

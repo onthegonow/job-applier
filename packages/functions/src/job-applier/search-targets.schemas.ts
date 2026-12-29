@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { SearchSuggestion } from './search-ideas.schemas.js'
+import { SearchSuggestion, ShownIdeas, titlesPerRole } from './search-ideas.schemas.js'
 
 const name = z.string().min(1).max(100)
 /** How many of each a person can pick. Deleted ones do not count. */
-export const targetLimits = { list: 10, titles: 30, name: 100, deleted: 500 }
+export const targetLimits = { list: 10, titles: titlesPerRole, name: 100, deleted: 500 }
 
 export const RoleTarget = z.object({
   name: name.describe('The kind of role, whatever its level, such as "Nurse".'),
@@ -64,8 +64,14 @@ export const SearchTargetsView = SearchTargets.extend({
       z.object({
         name: z.string(),
         reason: z.string(),
-        /** `fits`: the résumé supports this level now. */
-        titles: z.array(z.object({ title: z.string(), fits: z.boolean() })),
+        /** Most senior first. A higher `level` is more senior, on the ladder of this work. */
+        titles: ShownIdeas.shape.roles.element.shape.titles,
+        coveredBy: z
+          .string()
+          .nullable()
+          .describe(
+            'The role in `roles` that is the same kind of work, or null. Its titles belong into that role and never into a new one.',
+          ),
       }),
     ),
     industries: z.array(z.object({ name: z.string(), reason: z.string() })),

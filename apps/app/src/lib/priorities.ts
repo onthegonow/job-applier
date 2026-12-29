@@ -1,6 +1,7 @@
 // The order of what a person looks for: roles, industries and the factors that rank a job.
 
-import { isLevelOnly } from '../../../../packages/functions/src/job-applier/title-groups'
+import { targetLimits } from '../../../../packages/functions/src/job-applier/search-targets.schemas'
+import { covering, isLevelOnly } from '../../../../packages/functions/src/job-applier/title-groups'
 
 /**
  * A role with the titles that were picked, and whether jobs are searched for it now. An industry
@@ -10,13 +11,17 @@ export type Target = { name: string; titles: string[]; active?: boolean }
 export type Kind = 'roles' | 'industries'
 export type Deleted = { roles: string[]; titles: string[]; industries: string[] }
 export type Targets = Record<Kind, Target[]> & { deleted: Deleted }
+/** A title with its place on the ladder of its work. Null: the person typed it. */
+export type LevelTitle = { title: string; level: number | null; recommended: boolean }
 export type Idea = {
   name: string
   reason?: string
-  titles: { title: string; fits: boolean }[]
+  titles: LevelTitle[]
+  /** The names it was suggested under, when it stands under the name of the person's own role. */
+  from?: string[]
 }
 
-export const limits = { list: 10, titles: 30, name: 100 }
+export const limits = targetLimits
 
 const key = (name: string) => name.trim().replace(/\s+/g, ' ').toLowerCase()
 export const same = (a: string, b: string) => key(a) === key(b)
@@ -91,13 +96,20 @@ export function tidy({ roles, industries, deleted }: Targets): Targets {
   }
 }
 
-/** Takes a role or an industry off the page, picked or only suggested. */
-export const remove = (all: Targets, kind: Kind, name: string): Targets =>
-  tidy({
+/**
+ * Takes a role or an industry off the page, picked or only suggested. What was suggested under its
+ * name goes too, unless another role has its levels from there.
+ */
+export function remove(all: Targets, kind: Kind, name: string, idea?: Idea): Targets {
+  const rest = drop(all[kind], name)
+  const titles = idea?.titles.map(({ title }) => title) ?? []
+  const from = kind === 'roles' && covering(rest, { name, titles }) ? [] : (idea?.from ?? [])
+  return tidy({
     ...all,
-    [kind]: drop(all[kind], name),
-    deleted: { ...all.deleted, [kind]: unique([...all.deleted[kind], name]) },
+    [kind]: rest,
+    deleted: { ...all.deleted, [kind]: unique([...all.deleted[kind], name, ...from]) },
   })
+}
 
 /** Takes one title off the page. A role goes with its last title. */
 export function removeTitle(all: Targets, role: string, title: string): Targets {
@@ -106,6 +118,46 @@ export function removeTitle(all: Targets, role: string, title: string): Targets 
   return titles.length
     ? tidy({ ...all, deleted, roles: pick(all.roles, { name: role, titles }) })
     : remove({ ...all, deleted }, 'roles', role)
+}
+
+/** These titles, most senior first, by what the résumé's suggestions say about them. The rest go last. */
+export function bySeniority(titles: string[], ideas: Idea[]): LevelTitle[] {
+  const known = ideas.flatMap((idea) => idea.titles)
+  return titles
+    .map(
+      (title) =>
+        known.find((each) => same(each.title, title)) ?? { title, level: null, recommended: false },
+    )
+    .sort((a, b) => (b.level ?? 0) - (a.level ?? 0))
+}
+
+/**
+ * The suggested roles under the names of the roles the person has or had. A suggestion of the same
+ * kind of work is no other role: it only adds its levels there.
+ */
+export function underOwn(ideas: Idea[], own: Target[]): Idea[] {
+  const next: Idea[] = []
+  for (const idea of ideas) {
+    const titles = idea.titles.map(({ title }) => title)
+    const name = covering(own, { name: idea.name, titles })?.name ?? idea.name
+    const known = find(next, name)
+    if (known) {
+      known.titles = [...known.titles, ...idea.titles]
+      known.from = [...known.from!, idea.name]
+    } else next.push({ ...idea, name, from: [idea.name] })
+  }
+  return next
+}
+
+/** The whole title that a level stands for in a role: "Senior" is its shortest title with that word. */
+export function wholeTitle(typed: string, titles: string[]) {
+  if (!isLevelOnly(typed)) return typed
+  const wanted = key(typed).split(' ')
+  const [found] = titles
+    .filter((title) => !isLevelOnly(title))
+    .filter((title) => wanted.every((word) => key(title).split(' ').includes(word)))
+    .sort((a, b) => a.length - b.length)
+  return found
 }
 
 /** What ticking a suggested role picks: every level, for the person to untick. */

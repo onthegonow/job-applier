@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createTable, getCoreRowModel, type TableState } from '@tanstack/react-table'
 import {
   add,
+  bySeniority,
   byWeight,
   changes,
   merge,
@@ -15,6 +16,8 @@ import {
   step,
   tidy,
   tie,
+  underOwn,
+  wholeTitle,
   type Idea,
   type Target,
 } from '../src/lib/priorities'
@@ -92,8 +95,8 @@ void test('moving and pinning preserve header and cell alignment through hiding,
 const nurse: Idea = {
   name: 'Nurse',
   titles: [
-    { title: 'Registered Nurse', fits: true },
-    { title: 'Head Nurse', fits: false },
+    { title: 'Registered Nurse', level: 1, recommended: true },
+    { title: 'Head Nurse', level: 2, recommended: true },
   ],
 }
 const role = (name: string, ...titles: string[]) => ({
@@ -108,6 +111,29 @@ void test('typed roles are split, merged whatever their capitals, and ticked whe
   assert.deepEqual(list, [role('Midwife'), role('Nurse', 'Registered Nurse', 'Head Nurse')])
   // A level alone would match any work, so it stays in the field.
   assert.deepEqual(add([], ['Director', 'Chief of Staff'], [], 'roles').left, ['Director'])
+  // A suggestion of the work they already look for adds its levels there, and is no other role.
+  const own = [{ name: 'Ward work', titles: ['Head Nurse', 'Lead Nurse'], active: true }]
+  const [under, ...others] = underOwn([nurse], own)
+  assert.deepEqual([under.name, under.from, others], ['Ward work', [nurse.name], []])
+  const none = { roles: [], titles: [], industries: [] }
+  const deletedWith = (...more: Target[]) => {
+    const all = { roles: [...own, ...more], industries: [], deleted: none }
+    return remove(all, 'roles', 'Ward work', under).deleted.roles
+  }
+  assert.deepEqual(deletedWith(), ['Ward work', nurse.name])
+  assert.deepEqual(deletedWith(role('Registered Nurse')), ['Ward work'], 'the other needs it')
+  // In a role it is short for one of its titles.
+  const ladder = ['Senior Director of Nursing', 'Director of Nursing', 'Senior Nurse']
+  assert.deepEqual(
+    ['director', 'Senior', 'Lead', 'Midwife'].map((typed) => wholeTitle(typed, ladder)),
+    ['Director of Nursing', 'Senior Nurse', undefined, 'Midwife'],
+  )
+  assert.deepEqual(
+    bySeniority(['Ward Clerk', 'Registered Nurse', 'head nurse'], [nurse]).map(
+      ({ title }) => title,
+    ),
+    ['Head Nurse', 'Registered Nurse', 'Ward Clerk'],
+  )
   const many = Array.from({ length: 12 }, (_, i) => 'Role ' + i)
   assert.deepEqual(add([], many, [], 'industries').left, ['Role 10', 'Role 11'])
   assert.deepEqual(add([], ['x'.repeat(101)], [], 'roles').list, [])

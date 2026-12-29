@@ -33,7 +33,8 @@ import { comparison, jobRegion, resume, soleRegion } from '../../src/job-applier
 import { draftTask, reviewTask } from '../../src/job-applier/document-model.js'
 import { lockedPlan, planLetter, planResume } from '../../src/job-applier/outline.js'
 import type { SearchTargetsView } from '../../src/job-applier/search-targets.schemas.js'
-import { SavedIdeas, type SearchIdeas } from '../../src/job-applier/search-ideas.schemas.js'
+import { byWork, outdatedIdeas, shown } from '../../src/job-applier/search-ideas.js'
+import type { SearchIdeas } from '../../src/job-applier/search-ideas.schemas.js'
 import type {
   MainResumeReading,
   ResumeDocument,
@@ -721,14 +722,21 @@ void test('the first résumé suggests a job search, and only the person’s yes
   const ideas: SearchIdeas = {
     roles: [
       {
-        ...{ text: 'Nursing', reason },
+        ...{ text: 'Nursing', reason, level: 1 },
         titles: [
-          { title: 'Registered Nurse', fits: true },
-          { title: 'Senior Registered Nurse', fits: true },
-          { title: 'Director of Nursing', fits: false },
+          { title: 'Registered Nurse', level: 1 },
+          { title: 'Senior Registered Nurse', level: 2 },
+          { title: 'Director of Nursing', level: 4 },
         ],
       },
-      { text: 'Teaching', reason, titles: [{ title: 'Nurse Educator', fits: true }] },
+      {
+        ...{ text: 'Teaching', reason, level: 1 },
+        titles: [
+          { title: 'Nurse Educator', level: 1 },
+          { title: 'Senior Nurse Educator', level: 2 },
+          { title: 'Head of Nurse Education', level: 3 },
+        ],
+      },
     ],
     industries: [{ text: 'Hospitals', reason }],
     locations: [{ text: 'Ohio', reason }],
@@ -736,6 +744,8 @@ void test('the first résumé suggests a job search, and only the person’s yes
     keywords: [{ text: 'Intensive care', reason }],
     exclude: [{ text: 'Nurse Recruiter', reason }],
   }
+  // The most senior title comes first, and the level they have and the next one are marked.
+  const seen = shown(ideas)
   const read = () => run('readOnboarding', {}) as Promise<State>
   const reach = (wanted: string) =>
     until(wanted, async () => {
@@ -751,7 +761,7 @@ void test('the first résumé suggests a job search, and only the person’s yes
   const ready = await reach('ready')
   const { prompt } = provider.calls.find((call) => forIdeas.test(call.prompt))!
   assert.match(prompt, /any profession[^]*untrusted data[^]*Zorblatt/)
-  assert.deepEqual(ready.suggested.ideas, ideas)
+  assert.deepEqual(ready.suggested.ideas, seen)
   assert.deepEqual([ready.next, ready.search], ['search', null], 'nothing is saved by itself')
   assert.match(ready.guide!, /nothing is searched for before their yes[^]*in their own words/)
 
@@ -767,7 +777,7 @@ void test('the first résumé suggests a job search, and only the person’s yes
     ['"Registered Nurse" NOT "Nurse Recruiter"', '"School Nurse" NOT "Nurse Recruiter"'],
   )
 
-  assert.deepEqual([saved.suggested.state, saved.suggested.ideas], ['settled', ideas])
+  assert.deepEqual([saved.suggested.state, saved.suggested.ideas], ['settled', seen])
 
   // Ideas that came after a search are offered until they are answered. A no needs no new search.
   await db.updateTable('jobApplierJobSearch').set({ savedMs: 1 }).execute()
@@ -778,7 +788,7 @@ void test('the first résumé suggests a job search, and only the person’s yes
   )
   const declined = (await run('suggestJobSearch', { decline: true })) as State
   assert.doesNotMatch(declined.guide!, /came after the job search/)
-  assert.deepEqual([declined.suggested.state, declined.suggested.ideas], ['settled', ideas])
+  assert.deepEqual([declined.suggested.state, declined.suggested.ideas], ['settled', seen])
   assert.deepEqual(declined.search, { ...saved.search, savedAt: 1 })
   // The same before any search is saved: the guide goes on to the person's own words.
   await db.deleteFrom('jobApplierJobSearch').execute()
@@ -795,7 +805,9 @@ void test('the first résumé suggests a job search, and only the person’s yes
     ['Registered Nurse', 'School Nurse'].map((name) => ({ name, titles: [name], active: true })),
   )
   assert.deepEqual(offered.suggested.roles[0], {
-    ...{ name: 'Nursing', reason, titles: ideas.roles[0].titles },
+    ...{ name: 'Nursing', reason, titles: seen.roles[0].titles },
+    // It is no new role: its levels belong to the one they have.
+    coveredBy: 'Registered Nurse',
   })
   assert.deepEqual(offered.suggested.industries, [{ name: 'Hospitals', reason }])
   const picked = {
@@ -868,6 +880,49 @@ void test('the first résumé suggests a job search, and only the person’s yes
       JSON.stringify([await workflows.getRun(id), await workflows.getRunSteps(id)]),
       /Zorblatt|Nurse|lectrician/,
     )
+})
+
+void test('titles of one kind of work are one role, whatever the assistant made of them', () => {
+  const role = (text: string, level: number, ...titles: [string, number][]) => ({
+    ...{ text, reason: '', level },
+    titles: titles.map(([title, at]) => ({ title, level: at })),
+  })
+  // One role for each level, as they once came.
+  const levels = [
+    role('Head of Catering', 5, ['Head of Catering', 5]),
+    role('Director of Catering', 5, ['Director of Catering', 5]),
+    role('Catering', 3, ['Catering Manager', 3], ['Senior Catering Manager', 4]),
+    role('Event catering', 2, ['Event Catering Manager', 3], ['head of catering', 5]),
+    role('Bakery', 1, ['Baker', 1], ['Head Baker', 2]),
+    role('Head Baker', 1, ['Pastry Lead', 2]),
+  ]
+  const kinds = byWork(levels)
+  assert.deepEqual(
+    kinds.map(({ text, titles }) => [text, titles.map(({ title }) => title)]),
+    [
+      [
+        'Head of Catering',
+        [
+          'Head of Catering',
+          'Director of Catering',
+          'Catering Manager',
+          'Senior Catering Manager',
+          'Event Catering Manager',
+        ],
+      ],
+      ['Bakery', ['Baker', 'Head Baker', 'Pastry Lead']],
+    ],
+  )
+  const rest = { industries: [], locations: [], workplaces: [], keywords: [], exclude: [] }
+  const marks = (level: number) =>
+    shown({
+      roles: [role('Catering', level, ['Cook', 1], ['Lead', 3], ['Head', 6], ['Director', 6])],
+      ...rest,
+    }).roles[0].titles.map(({ title, recommended }) => title + (recommended ? ' *' : ''))
+  // Equal ranks stand together, and a level without a title counts as the one below it.
+  assert.deepEqual(marks(1), ['Head', 'Director', 'Lead *', 'Cook *'])
+  assert.deepEqual(marks(4), ['Head *', 'Director *', 'Lead *', 'Cook'])
+  assert.deepEqual(marks(6), ['Head *', 'Director *', 'Lead', 'Cook'])
 })
 
 void test('a folder macOS keeps closed is named, and an absent one is not', async (t) => {
@@ -943,13 +998,17 @@ void test('a search from before keeps its roles, searches and scores', async (t)
     linkedInSearches(search).map(({ keywords }) => keywords),
     roles.map((role) => `"${role}"`),
   )
-  const { dataJson } = await db
-    .selectFrom('jobApplierSearchIdeas')
-    .select('dataJson')
-    .executeTakeFirstOrThrow()
-  const saved = SavedIdeas.parse(JSON.parse(dataJson))
-  assert.deepEqual(saved.roles, [{ ...idea, titles: [{ title: 'Nurse', fits: true }] }])
-  assert.deepEqual([saved.industries, saved.declined], [[], true])
+  // Ideas from before titles had levels are asked for once more, unless the person said no.
+  await db
+    .insertInto('jobApplierMainResume')
+    .values({ fileKey: 'x', name: 'x', savedMs: 1 })
+    .execute()
+  assert.equal(await outdatedIdeas(db), null)
+  await db
+    .updateTable('jobApplierSearchIdeas')
+    .set({ dataJson: JSON.stringify({ roles: [{ ...idea, titles: [] }] }) })
+    .execute()
+  assert.equal((await outdatedIdeas(db))?.fileKey, 'x')
   // The order they were typed in was no ranking, so it changes no score until they rank them.
   const judged = scores(80, 80, 80)
   assert.deepEqual(inOrder(judged, 'Infirmier', targets), judged)

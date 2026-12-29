@@ -1,14 +1,23 @@
 import { ConflictError } from '#pikku/error'
-import { pikkuSessionlessFunc } from '#pikku/function'
+import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { mainResumeText } from '../../job-applier/resume-reading.js'
-import { ideasPrompt, mainResumeKey, saveIdeas } from '../../job-applier/search-ideas.js'
+import {
+  dropIdeas,
+  ideasPrompt,
+  ideasWork,
+  mainResumeKey,
+  outdatedIdeas,
+  saveIdeas,
+} from '../../job-applier/search-ideas.js'
 import {
   SaveSearchIdeasInput,
-  SearchIdeas,
+  SearchIdeasAnswer,
   SearchIdeasSaved,
   StartSearchIdeasInput,
 } from '../../job-applier/search-ideas.schemas.js'
+import { nextRun } from '../../lib/start-once.js'
 import { collectTask, startTask } from '../../providers/registry.js'
+import { automationRefusal } from '../../providers/settings.js'
 import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 // The steps of `search-ideas.workflow.ts`. The résumé is only in the task's prompt, which is
@@ -31,7 +40,7 @@ export const startSearchIdeasTask = pikkuSessionlessFunc({
         runId: workflowStep.runId,
         capability: 'text',
         prompt: ideasPrompt(await mainResumeText({ kysely, content })),
-        schema: SearchIdeas,
+        schema: SearchIdeasAnswer,
         effort: 'medium',
         tools: [],
         deadlineMs: 10 * 60_000,
@@ -48,6 +57,25 @@ export const saveSearchIdeas = pikkuSessionlessFunc({
   input: SaveSearchIdeasInput,
   output: SearchIdeasSaved,
   func: async ({ kysely }, { fileKey, task }) => ({
-    saved: await saveIdeas(kysely, fileKey, await collectTask(kysely, task, SearchIdeas)),
+    saved: await saveIdeas(kysely, fileKey, await collectTask(kysely, task, SearchIdeasAnswer)),
   }),
+})
+
+export const renewSearchIdeas = pikkuVoidFunc({
+  description: 'Read the résumé once more when its suggestions are from before titles had levels.',
+  func: async ({ kysely, workflowService }, _data, { rpc }) => {
+    const old = await outdatedIdeas(kysely)
+    // Without an assistant they stay, so that a later launch asks for them.
+    if (!old || !workflowService || automationRefusal()) return
+    const { fileKey } = old
+    const work = { ...ideasWork(fileKey), again: 'when-finished' as const }
+    const next = await nextRun({ kysely, workflowService }, work)
+    if (next.start)
+      try {
+        await rpc.startWorkflow('suggestSearch', { fileKey }, next.start)
+      } catch (error) {
+        if (!(await workflowService.getRun(next.runId))) throw error
+      }
+    await dropIdeas(kysely, old)
+  },
 })

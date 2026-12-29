@@ -18,6 +18,7 @@ import { onboardingKey, targetsKey, useOnboarding, useSuggestSearch } from '@/li
 import { whatFailed } from '@/lib/preview'
 import {
   add,
+  bySeniority,
   changes,
   drop,
   find,
@@ -31,7 +32,9 @@ import {
   same,
   split,
   tidy,
+  underOwn,
   unique,
+  wholeTitle,
   type Idea,
   type Kind,
   type Target,
@@ -240,23 +243,23 @@ function Titles({
           </Label>
         )}
         <ul>
-          {options.map(({ title, fits }, i) => (
+          {options.map(({ title, recommended }, i) => (
             <li key={title} className="flex items-start gap-2">
               <Checkbox
                 id={id + i}
                 className="mt-1.5"
-                aria-describedby={fits ? undefined : id + i + 'fit'}
+                aria-describedby={recommended ? id + i + 'fit' : undefined}
                 checked={picked(title)}
                 onCheckedChange={(on) =>
                   onChange(every.filter((each) => (each === title ? on === true : picked(each))))
                 }
               />
-              <div className="min-w-0 flex-1 py-1.5 wrap-anywhere">
+              <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 py-1.5 wrap-anywhere">
                 <Label htmlFor={id + i}>{asI18n(title)}</Label>
-                {!fits && (
-                  <p id={id + i + 'fit'} className="mt-1 text-xs text-muted-foreground">
-                    {m.targets__stretch()}
-                  </p>
+                {recommended && (
+                  <Badge id={id + i + 'fit'} variant="secondary">
+                    {m.targets__recommended()}
+                  </Badge>
                 )}
               </div>
               <Delete
@@ -273,16 +276,18 @@ function Titles({
         hint={m.targets__commas()}
         focusId={focusId}
         onAdd={(names) => {
-          const next = unique([...role.titles, ...names])
+          const whole = names.map((name) => wholeTitle(name, every) ?? name)
+          const next = unique([...role.titles, ...whole])
           const fitting = next
             .filter((title) => title.length <= limits.name && !isLevelOnly(title))
             .slice(0, limits.titles)
           onChange(fitting)
-          const left = names.filter((title) => !fitting.some((each) => same(each, title)))
+          const left = whole.filter((title) => !fitting.some((each) => same(each, title)))
+          const level = left.find(isLevelOnly)
           return {
             left,
-            problem: left.some(isLevelOnly)
-              ? m.targets__wholeTitle({ level: left.find(isLevelOnly)! })
+            problem: level
+              ? m.targets__wholeTitle({ level, example: every[0] })
               : left.length
                 ? m.targets__titlesLimit({ count: limits.titles })
                 : undefined,
@@ -352,7 +357,7 @@ function TargetList({
     const near = beside[at + 1] ?? beside[at - 1]
     focus.current = near ? idOf(near.name) + ':delete' : addId
     say(m.targets__deleted({ name }))
-    onChange(remove(all, kind, name))
+    onChange(remove(all, kind, name, find(ideas, name)))
   }
   const switched = (name: string, active: boolean) => {
     say(active ? m.targets__on({ name }) : m.targets__off({ name }))
@@ -362,16 +367,20 @@ function TargetList({
 
   const taken = now.flatMap(({ titles }) => titles)
   const isTaken = (title: string) => taken.some((each) => same(each, title))
-  const optionsOf = (name: string) => {
-    const known = find(ideas, name)?.titles ?? []
-    const had = [...(find(before, name)?.titles ?? []), ...(find(now, name)?.titles ?? [])]
-    return [
-      ...known,
-      ...unique(had)
-        .filter((title) => !known.some((each) => same(each.title, title)))
-        .map((title) => ({ title, fits: true })),
-    ].filter(({ title }) => !all.deleted.titles.some((each) => same(each, title)))
-  }
+  const optionsOf = (name: string) =>
+    bySeniority(
+      unique([
+        ...(find(ideas, name)?.titles ?? []).map(({ title }) => title),
+        ...(find(before, name)?.titles ?? []),
+        ...(find(now, name)?.titles ?? []),
+      ]).filter(
+        (title) =>
+          !all.deleted.titles.some((each) => same(each, title)) &&
+          // A title that is picked in another role stands there.
+          (!isTaken(title) || !!find(now, name)?.titles.some((each) => same(each, title))),
+      ),
+      ideas,
+    )
   // Those the person had picked stay within reach, unless other roles have all their titles now.
   const own = before.filter(
     ({ name, titles }) => !find(ideas, name) && !(titles.length && titles.every(isTaken)),
@@ -569,7 +578,10 @@ function TargetList({
           return {
             left,
             problem: level
-              ? m.targets__wholeTitle({ level })
+              ? m.targets__wholeTitle({
+                  level,
+                  example: ideas[0]?.titles[0]?.title ?? 'Head Nurse',
+                })
               : left.length
                 ? m.targets__limit({ count: limits.list })
                 : undefined,
@@ -588,7 +600,7 @@ const offeredAndPicked = (ideas: Idea[], before: Target[]): Idea[] => [
   ...ideas,
   ...before
     .filter(({ name }) => !find(ideas, name))
-    .map(({ name, titles }) => ({ name, titles: titles.map((title) => ({ title, fits: true })) })),
+    .map(({ name, titles }) => ({ name, titles: bySeniority(titles, ideas) })),
 ]
 
 /** Where the suggestions stand, and what to do about it. */
@@ -699,7 +711,11 @@ export function SearchTargets() {
       </p>
     )
   const seen = (kind: Kind) => together(kept?.[kind] ?? [], now[kind])
-  const ideas = ideasOf(data)
+  const suggested = ideasOf(data)
+  const ideas = {
+    ...suggested,
+    roles: underOwn(suggested.roles, [...now.roles, ...seen('roles')]),
+  }
   return (
     <div className="@container space-y-6">
       <div className="space-y-1 text-sm text-pretty">

@@ -38,6 +38,7 @@ import {
   writeTargets,
 } from './search-targets.js'
 import type { SaveSearchTargetsInput, SearchTargetsView } from './search-targets.schemas.js'
+import { covering } from './title-groups.js'
 import {
   jobApplierPaths,
   localIntakeUrl,
@@ -403,6 +404,8 @@ export async function readSearchTargets(
       ...{ state, problem },
       roles: (ideas?.roles ?? []).map(({ text: name, reason, titles }) => ({
         ...{ name, reason, titles },
+        coveredBy:
+          covering(targets.roles, { name, titles: titles.map(({ title }) => title) })?.name ?? null,
       })),
       industries: (ideas?.industries ?? []).map(({ text: name, reason }) => ({ name, reason })),
     },
