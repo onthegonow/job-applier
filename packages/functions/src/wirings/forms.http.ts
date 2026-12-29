@@ -9,6 +9,7 @@ import {
   listLocalSubmissionAnswerHistory,
   listLocalSubmissionForms,
 } from '../functions/forms/forms.function.js'
+import { readAnswerFill, startAnswerFill } from '../functions/forms/answer-fill.function.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
 wireHTTP({
@@ -65,6 +66,20 @@ wireHTTP({
   method: 'post',
   route: '/forms/questions',
   func: editLocalSubmissionQuestion,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/forms/fill/start',
+  func: startAnswerFill,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/forms/fill/read',
+  func: readAnswerFill,
   auth: false,
   middleware: [localOperator],
 })

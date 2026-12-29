@@ -96,6 +96,11 @@ export const dispatchCodex = pikkuWorkflowFunc({
           retries: 2,
           retryDelay: '2s',
         })
+        // A run of its own, so this one gives the browser back at once.
+        await workflow.do('Fill in saved answers', 'fillCapturedForm', data, {
+          retries: 2,
+          retryDelay: '2s',
+        })
       } catch (e) {
         await workflow.do(
           'Settle the failed turn',

@@ -12,29 +12,32 @@ type Need = Exclude<keyof Setup, 'folder'>
 
 const useSetup = () => useQuery({ queryKey: ['setup'], queryFn: read, staleTime: 5000 })
 
-const wording: Record<Need, (folder: string) => string> = {
+const wording: Record<Need, () => string> = {
   scoringProfile: () => m.mac__needsScoring(),
   resume: () => m.mac__needsResume(),
-  letterProfile: (folder) => m.mac__needsLetterProfile({ file: folder + '/letter-profile.json' }),
+  letterProfile: () => m.mac__needsLetterProfile(),
   assistant: () => m.mac__setupAssistant(),
 }
 
-/** Where in Settings each one is set up. Cover letters start from a file of the person's own. */
-const sections = { scoringProfile: 'roles', resume: 'resume', assistant: 'assistant' } as const
+/** Where in Settings each one is set up. */
+const sections = {
+  scoringProfile: 'roles',
+  resume: 'resume',
+  letterProfile: 'resume',
+  assistant: 'assistant',
+} as const
 
-function Missing({ setup, needs }: { setup: Setup; needs: Need[] }) {
+function Missing({ needs }: { needs: Need[] }) {
   return (
     <ul className="list-disc space-y-2 ps-5 wrap-anywhere">
       {needs.map((need) => (
         <li key={need}>
-          <span className="me-2">{wording[need](setup.folder)}</span>
-          {need !== 'letterProfile' && (
-            <Button asChild size="inline" variant="link">
-              <Link to="/app/settings" search={{ focus: sections[need] }}>
-                {m.settings__openSettings()}
-              </Link>
-            </Button>
-          )}
+          <span className="me-2">{wording[need]()}</span>
+          <Button asChild size="inline" variant="link">
+            <Link to="/app/settings" search={{ focus: sections[need] }}>
+              {m.settings__openSettings()}
+            </Link>
+          </Button>
         </li>
       ))}
     </ul>
@@ -62,7 +65,7 @@ export function GetStarted() {
       {data && needs.length > 0 && (
         <>
           <p>{m.mac__setupMissing()}</p>
-          <Missing setup={data} needs={needs} />
+          <Missing needs={needs} />
         </>
       )}
     </section>
@@ -96,7 +99,7 @@ export function Requires({
       <h1 id="add-first" className="font-semibold">
         {m.mac__setupBefore()}
       </h1>
-      <Missing setup={data} needs={missing} />
+      <Missing needs={missing} />
       <Button size="sm" disabled={isFetching} onClick={() => void refetch()}>
         {m.mac__setupRecheck()}
       </Button>

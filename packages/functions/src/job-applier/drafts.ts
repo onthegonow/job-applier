@@ -190,10 +190,10 @@ export const hasOwnTemplates = ({ root, local }: JobApplierPaths) =>
   (['us', 'eu'] as const).some(
     (region) => hasEditor(region, root) && !hasMadeEditor(region, root),
   ) || ['published', 'shared.json'].some((name) => pathExists(resolve(local, 'resumes', name)))
-/** Letters need the person's checked examples, or a main résumé made from their file. */
+/** Letters start from a main résumé, or from the person's own checked examples. */
 export const canWriteLetters = ({ root, local }: JobApplierPaths) =>
   pathExists(resolve(local, 'letter-profile.json')) ||
-  (['us', 'eu'] as const).some((region) => hasMadeEditor(region, root))
+  regions.some((region) => hasEditor(region, root))
 
 /** Puts an approved résumé in place of the last one, which stays in its history. */
 export async function replaceMain(

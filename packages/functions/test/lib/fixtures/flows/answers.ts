@@ -9,7 +9,7 @@ import {
   judgedMissing,
 } from '../areas/documents.js'
 import { listingOf, scores } from '../areas/discovery.js'
-import { fillAsWorker, plannerForm, taskData } from '../areas/forms.js'
+import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/forms.js'
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
 import { mailbox, newMail, readMailbox } from '../areas/mail.js'
 import { account, newcomer, send } from '../areas/outreach.js'
@@ -100,6 +100,11 @@ export const answers: Record<string, Answer> = {
       const { company, title } = taskData(prompt)
       return { ...plannerForm, company, title }
     },
+  },
+  'compare the questions': {
+    kind: 'text',
+    when: /Match the open fields of a job application form/,
+    answer: ({ prompt }) => matchedQuestions(prompt),
   },
   'fill the form': {
     kind: 'browser.act',

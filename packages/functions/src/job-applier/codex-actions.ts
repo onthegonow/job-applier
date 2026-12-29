@@ -14,7 +14,7 @@ import { jobApplierPaths, type JobApplierPaths } from './storage.js'
 import { browserWork, updateTracker } from './tracker.js'
 import { JobState } from './tracker.schemas.js'
 import { FormCapture } from '../schemas/forms/forms.schemas.js'
-import { matchingQuestions, captureSubmissionForm, getSubmissionForm } from './forms.js'
+import { captureSubmissionForm, getSubmissionForm } from './forms.js'
 import { checkedFindings, completeAssessment, readReview } from './assessment.js'
 import { AssessmentResult, AssessmentView } from './assessment.schemas.js'
 import { Blocked } from '../providers/contract.js'
@@ -54,7 +54,7 @@ const block = (why: string): never => {
 const instructions = {
   download: downloadInstruction,
   capture:
-    'Capture only. Find the matching employer application. If missing and application is supplied, use that exact application URL in the browser. If neither is available, open the exact listing URL provided in the browser and follow only its verified external application link to page one. Stop on auth, closed posting or ambiguity. Verify employer AND role (not another job at this company). Do not fill or advance. Read all visible fields in order, including optional and conditional ones and file uploads, using only field metadata, never answers. Do not copy tokens or private values. Include cover-letter upload or text fields and surrounding labels. Return {"url":"exact HTTPS application URL without tracking or secrets","company":"observed employer","title":"observed role","fields":[{"label":"exact prompt","kind":"text|textarea|email|tel|url|number|date|select|multiselect|radio|checkbox|file|other","required":false,"context":"","options":[]}]}. Use one valid kind per field. Compare each prompt to savedQuestions. Only for an unambiguous semantic equivalent, add matchedQuestionId to the field with the exact id. Never conflate residence with citizenship or work authorization. Never omit a field, infer the answer or include a value.',
+    'Capture only. Find the matching employer application. If missing and application is supplied, use that exact application URL in the browser. If neither is available, open the exact listing URL provided in the browser and follow only its verified external application link to page one. Stop on auth, closed posting or ambiguity. Verify employer AND role (not another job at this company). Do not fill or advance. Read all visible fields in order, including optional and conditional ones and file uploads, using only field metadata, never answers. Do not copy tokens or private values. Include cover-letter upload or text fields and surrounding labels. Return {"url":"exact HTTPS application URL without tracking or secrets","company":"observed employer","title":"observed role","fields":[{"label":"exact prompt","kind":"text|textarea|email|tel|url|number|date|select|multiselect|radio|checkbox|file|other","required":false,"context":"","options":[]}]}. Use one valid kind per field. Never omit a field, infer the answer or include a value.',
   fill: [
     'Verify the exact application URL, company, job and page fields. Reuse the matching tab or open the exact provided URL there if missing. Never refresh a partially filled form. Stop on mismatch.',
     'Call approved_form_answers once with the visible URL. It returns ONE field. For each assignment verify the original label, type, choices and blank state. Enter only the supplied answer or file. The user authorizes the listed PDF uploads and the specifically supplied recruitment privacy acknowledgment. No other consent. Never use resume autofill. Verify each filename and wait until the employer finishes processing (no pending spinner, enabled Replace or Delete). A delayed upload must never be attached a second time. Recheck at intervals under 30 seconds. On the specific browser error "Allow access to file URLs" report issue fileAccess, never a generic permission failure. Keep going with the other fields. Do not change settings.',
@@ -220,8 +220,7 @@ const kinds: Record<Run['kind'], Kind> = {
   capture: {
     async ask(open) {
       const { data, title } = await pending(open, 'capture')
-      const savedQuestions = await matchingQuestions(open.services.catalogSheets)
-      return { data: { ...data, savedQuestions }, title }
+      return { data, title }
     },
     schema: () => orBlocked(Capture),
     async save(open, answer) {

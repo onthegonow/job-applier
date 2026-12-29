@@ -3,6 +3,15 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { matchPrompt } from '../../src/job-applier/answer-fill.js'
+import { chooseAnswer, type Revision, type Target } from '../../src/job-applier/answer-match.js'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
+import { claudeApp } from '../../src/providers/adapters/apps.js'
+import { setMachineForTests } from '../../src/providers/detect.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
+import { until } from '../lib/fixtures/until.js'
+import { fakeProvider } from '../providers/fake-provider.js'
+import { app, mac } from '../providers/setup-machine.test.js'
 import { CaptureInput } from '../../src/schemas/forms/forms.schemas.js'
 import {
   captureSubmissionForm,
@@ -14,6 +23,8 @@ import {
   listSubmissionForms,
   QuestionHeaders,
   reviseSubmissionAnswer,
+  savedAnswersFor,
+  saveQuestionMatches,
 } from '../../src/job-applier/forms.js'
 import type { GoogleSheetsGateway } from '../../src/job-applier/google-sheets.js'
 import { digest, jobApplierPaths, writeJson, writePrivate } from '../../src/job-applier/storage.js'
@@ -24,12 +35,14 @@ function fixture() {
     '42': {
       company: 'Example',
       title: 'Product role',
+      location: 'Berlin, Germany',
       url: 'https://linkedin.com/jobs/view/42/',
       versions: [],
     },
     '43': {
       company: 'Example',
       title: 'Another role',
+      location: 'Hamburg, Germany',
       url: 'https://linkedin.com/jobs/view/43/',
       versions: [],
     },
@@ -323,14 +336,12 @@ void test('maps approved residence without confusing citizenship, restores the m
       kind: 'select',
       options: ['Germany', 'France'],
     },
-    { ...field, label: 'Country of citizenship', matchedQuestionId: original.questionId },
+    { ...field, label: 'Country of citizenship' },
     { ...field, label: 'Country of residence', kind: 'select', options: ['France', 'Italy'] },
   ]
   const pending = await capture('43', [field])
-  assert.equal(
-    (await getSubmissionForm(f.sheets, '43', pending.formId, f.paths)).fields[0].suggestion,
-    undefined,
-  )
+  const early = (await getSubmissionForm(f.sheets, '43', pending.formId, f.paths)).fields[0]
+  assert.deepEqual([early.suggestion?.from, early.suggestion?.answer], ['draft', 'Germany'])
   const approved = await reviseSubmissionAnswer(
     f.sheets,
     { ...base, action: 'approve', expectedAnswerId: draft.answerId },
@@ -344,7 +355,6 @@ void test('maps approved residence without confusing citizenship, restores the m
   )
   assert.equal((await read())[0].suggestion?.sourceLabel, 'Home Country')
   assert.equal((await capture('43', prompts)).duplicate, true)
-  assert.ok(JSON.stringify(f.matrix[2][13]).includes(approved.answerId))
   assert.equal((await read())[0].suggestion?.requiresReview, true)
   const occurrence = (await read())[0]
   const link = {
@@ -366,6 +376,7 @@ void test('maps approved residence without confusing citizenship, restores the m
   assert.equal(reused.answerId, approved.answerId)
   assert.equal(reused.linkedQuestionId, original.questionId)
   assert.equal(reused.formId, target.formId)
+  assert.ok(JSON.stringify(f.matrix[2][13]).includes(approved.answerId))
   assert.deepEqual(JSON.parse(String(f.matrix[2][14] || '[]')), [])
   const row = async () =>
     (await listSubmissionQuestionTable(f.sheets, '43', f.paths)).find(
@@ -429,8 +440,231 @@ void test('résumé-derived drafts suggest a saved fact on another form without 
     { ...base, answer: 'Change', expectedAnswerId: saved.answerId },
     f.paths,
   )
-  assert.equal(
-    (await getSubmissionForm(f.sheets, '43', second.formId, f.paths)).fields[0].suggestion,
-    undefined,
+  const later = (await getSubmissionForm(f.sheets, '43', second.formId, f.paths)).fields[0]
+  assert.deepEqual([later.suggestion?.from, later.suggestion?.answer], ['draft', 'Change'])
+})
+
+void test('an earlier answer goes only where the same is asked under the same rules', () => {
+  type Place = { company?: string; location?: string }
+  const berlin = { company: 'Zorblatt GmbH', location: 'Berlin, Germany' }
+  const asked = (jobId: string, label: string, place: Place = berlin): Target => ({
+    ...{ id: label + jobId, label, context: '', kind: 'text', level: 'job-specific', options: [] },
+    ...{ jobId, company: 'Quillfeather', location: '', ...place },
+  })
+  /** What `to` gets from one approved answer to `from`, when the assistant says they are the same. */
+  const reused = (from: string, to: string, here?: Place, there?: Place) => {
+    const source = asked('1', from, here)
+    const revision = { state: 'approved', scope: 'job', sourceJobId: '1', answer: 'Yes' }
+    const sources = [{ asked: source, revision: { ...revision, changedAt: '1' } as Revision }]
+    return !!chooseAnswer(asked('2', to, there), sources, {}, source.id)
+  }
+  const other = { company: 'Quillfeather', location: 'Munich, Germany' }
+  const abroad = { company: 'Quillfeather', location: 'Austin, TX' }
+  const same = (label: string, there = other) => reused(label, label, berlin, there)
+  for (const label of [
+    'Which languages do you speak?',
+    'Current company',
+    'How did you hear about this role?',
+    'What are your salary expectations?',
+    'When could you start work?',
+    'Are you authorized to work in this country?',
+    'Do you need visa sponsorship?',
+    'Would you relocate for this job?',
+  ])
+    assert.equal(same(label), true, label)
+  for (const label of [
+    'Are you authorized to work in this country?',
+    'Do you need visa sponsorship?',
+    'Would you relocate for this job?',
+    'What is your country of residence?',
+  ])
+    assert.equal(same(label, abroad), false, label + ' abroad')
+  assert.equal(same('Do you need visa sponsorship?', { company: 'Quillfeather', location: '' }), false)
+  // The country a question names counts, wherever the job is.
+  assert.equal(same('Are you allowed to work in Germany?', abroad), true)
+  for (const label of [
+    'Have you ever worked for us?',
+    'Have you previously been employed by Zorblatt?',
+    'Why do you want to work here?',
+    'What excites you about our mission?',
+    'Why are you a good fit?',
+    'I consent to the processing of my data',
+    'Do you agree to the terms of use?',
+    'Are you Hispanic or Latino?',
+    'What is your age range?',
+  ])
+    assert.equal(same(label), false, label)
+  const sameEmployer = { company: 'Zorblatt', location: 'Berlin, Germany' }
+  assert.equal(same('Have you ever worked for us?', sameEmployer), true)
+  assert.equal(same('Why are you interested in this role?', sameEmployer), false)
+  for (const [one, two] of [
+    ['Country of residence', 'Country of citizenship'],
+    ['Are you authorized to work here?', 'Do you require sponsorship to work here?'],
+    ['Current salary', 'Expected salary'],
+  ])
+    assert.equal(reused(one, two, berlin, other), false, one + ' / ' + two)
+})
+
+void test('fills a form from approved answers, the résumé and drafts, and says where each is from', async (t) => {
+  const f = fixture()
+  t.after(f.cleanup)
+  writePrivate(
+    join(f.paths.local, 'cv-editor/template.html'),
+    '<main class="page"><header><h1><span data-field="t1"></span></h1><p><a href="mailto:"><span data-field="t2"></span></a> | <span data-field="t3"></span> | <a href="https://"><span data-field="t4"></span></a></p></header></main>',
   )
+  const header = {
+    ...{ t1: 'Sam van Example', t2: 'sam@example.org', t3: 'Berlin, Germany' },
+    t4: 'linkedin.com/in/sam-example',
+  }
+  writePrivate(join(f.paths.local, 'cv-editor/draft.json'), JSON.stringify(header))
+  writeJson(join(f.paths.opportunities, 'jobs.json'), {
+    '41': { company: 'Quillfeather', title: 'Lead', location: 'Berlin, Germany', versions: [] },
+    '42': { company: 'Zorblatt', title: 'Lead', location: 'Berlin, Germany', versions: [] },
+    '43': { company: 'Birchline', title: 'Lead', location: 'Berlin, Germany', versions: [] },
+  })
+  const capture = async (jobId: string, labels: string[], more = {}) => {
+    const fields = labels.map((label) => ({ label, kind: 'text', required: false, ...more }))
+    const url = 'https://example.org/' + jobId
+    const data = CaptureInput.parse({ jobId, capture: { url, fields } })
+    const { formId } = await captureSubmissionForm(f.sheets, data, f.paths)
+    return () => getSubmissionForm(f.sheets, jobId, formId, f.paths)
+  }
+  const give = async (
+    jobId: string,
+    { formId, fields }: Awaited<ReturnType<typeof getSubmissionForm>>,
+    label: string,
+    answer: string | undefined,
+    ...actions: ('save' | 'approve' | 'revoke')[]
+  ) => {
+    const { questionId } = fields.find((field) => field.label === label)!
+    let expectedAnswerId: string | undefined
+    for (const action of actions) {
+      const about = { jobId, formId, questionId, scope: 'job' as const, action, expectedAnswerId }
+      const given = action === 'save' ? { ...about, answer } : about
+      expectedAnswerId = (await reviseSubmissionAnswer(f.sheets, given, f.paths)).answerId
+      // Newest goes by the clock.
+      await new Promise((resolve) => setTimeout(resolve, 2))
+    }
+  }
+  const questions = ['Notice period in weeks', 'What tools do you use?', 'Your phone number', 'Cover letter']
+  const first = await (await capture('41', questions))()
+  const second = await (await capture('42', questions))()
+  await give('41', first, questions[0], '4', 'save', 'approve')
+  await give('42', second, questions[0], '6', 'save', 'approve')
+  await give('41', first, questions[1], 'A hammer', 'save')
+  await give('42', second, questions[1], 'A saw', 'save')
+  await give('41', first, questions[2], '+1 555 0100', 'save', 'approve')
+  await give('41', first, questions[3], 'Dear team', 'save', 'approve')
+
+  const labels = [
+    ...questions,
+    ...['Given name', 'Surname', 'E-mail address', 'LinkedIn profile URL', 'City'],
+    ...['Which equipment are you used to?', 'Gender', 'Why Birchline?'],
+  ]
+  const read = await capture('43', labels)
+  const found = async () =>
+    Object.fromEntries(
+      (await read()).fields.flatMap(({ label, suggestion: s }) =>
+        s ? [[label, [s.from, s.company, s.answer, s.look].join(' | ')]] : [],
+      ),
+    )
+  const filled = {
+    'Notice period in weeks': 'approved | Zorblatt | 6 | differs',
+    'What tools do you use?': 'draft | Zorblatt | A saw | ',
+    'Your phone number': 'approved | Quillfeather | +1 555 0100 | ',
+    'Given name': 'resume |  | Sam | name',
+    Surname: 'resume |  | van Example | name',
+    'E-mail address': 'resume |  | sam@example.org | ',
+    'LinkedIn profile URL': 'resume |  | https://linkedin.com/in/sam-example | ',
+    City: 'resume |  | Berlin | ',
+  }
+  assert.deepEqual(await found(), filled)
+
+  // The assistant gets the words of the questions that are left, and never an answer.
+  const asked = await savedAnswersFor(f.sheets, '43', f.paths)
+  assert.deepEqual([asked.filled, asked.open], [8, 2])
+  assert.deepEqual(
+    asked.fields.map(({ label }) => label),
+    ['Which equipment are you used to?', 'Why Birchline?'],
+  )
+  assert.doesNotMatch(matchPrompt(asked), /hammer|saw|0100|sam@|"6"|Dear team/)
+  const tools = asked.saved.find(({ label }) => label === questions[1])!.id
+  const matches = [
+    ...asked.fields.map(({ id }) => ({ field: id, question: tools })),
+    { field: 'unknown', question: tools },
+    { field: asked.fields[0].id, question: '' },
+  ]
+  const saved = await saveQuestionMatches(f.sheets, '43', matches, f.paths)
+  assert.deepEqual(saved, { filled: 9, open: 1 })
+  const all = { ...filled, 'Which equipment are you used to?': 'draft | Zorblatt | A saw | ' }
+  assert.deepEqual(await found(), all)
+
+  // What the person decided for this job stays, also when they took it back.
+  const form = await read()
+  await give('43', form, 'Given name', 'Samuel', 'save')
+  await give('43', form, 'Your phone number', '+1 555 0100', 'save', 'approve', 'revoke')
+  const { 'Given name': _name, 'Your phone number': _phone, ...rest } = all
+  assert.deepEqual(await found(), rest)
+  assert.deepEqual(await saveQuestionMatches(f.sheets, '43', matches, f.paths), { filled: 7, open: 1 })
+  // An answer that was taken over stays when the one it came from is edited.
+  await give('43', form, questions[0], '6', 'save', 'approve')
+  const { questionId } = second.fields[0]
+  const about = { jobId: '42', formId: second.formId, questionId, scope: 'job' as const }
+  const history = await listAnswerHistory(f.sheets, '42', second.formId, questionId)
+  const expectedAnswerId = history.find(({ sourceJobId }) => sourceJobId === '42')!.answerId
+  await reviseSubmissionAnswer(f.sheets, { ...about, action: 'save', answer: '8', expectedAnswerId }, f.paths)
+  assert.match((await found())[questions[0]], /^approved \| Birchline \| 6/)
+})
+
+void test('a run fills what the assistant matches, and keeps the rest when it cannot answer', async (t) => {
+  const { root } = mac(t, { claude: true })
+  const { db, run, workflows } = await app(t)
+  setMachineForTests({ env: {}, home: root, exists: (path) => path === claudeApp.paths[0] })
+  t.after(() => setMachineForTests(null))
+  t.after(() => setProviderForTests(null))
+  const paths = jobApplierPaths()
+  const job = { title: 'Lead', url: '', location: 'Berlin, Germany', versions: [] }
+  writeJson(join(paths.opportunities, 'jobs.json'), {
+    '41': { ...job, company: 'Quillfeather' },
+    '43': { ...job, company: 'Birchline' },
+  })
+  const store = localSheetStore(db)
+  const capture = (jobId: string, ...labels: string[]) => {
+    const fields = labels.map((label) => ({ label, kind: 'text', required: false }))
+    const data = { jobId, capture: { url: 'https://example.org/' + jobId, fields } }
+    return captureSubmissionForm(store, CaptureInput.parse(data), paths)
+  }
+  await assert.rejects(run('startAnswerFill', { jobId: '43' }), /Capture the questions/)
+  const { formId } = await capture('41', 'What tools do you use?', 'Notice period in weeks')
+  const { fields } = await getSubmissionForm(store, '41', formId, paths)
+  for (const [i, answer] of ['A saw', '6'].entries()) {
+    const about = { jobId: '41', formId, questionId: fields[i].questionId, scope: 'job' as const }
+    await reviseSubmissionAnswer(store, { ...about, action: 'save', answer }, paths)
+  }
+  await capture('43', 'Which equipment are you used to?', 'Notice period in weeks')
+  const asked = await savedAnswersFor(store, '43', paths)
+  const tools = asked.saved.find(({ label }) => label.includes('tools'))!
+  const matches = [{ field: asked.fields[0].id, question: tools.id }]
+  const provider = fakeProvider([
+    { error: { code: 'quota', message: 'Used up.', effects: 'none' } },
+    { answer: JSON.stringify({ matches }) },
+  ])
+  setProviderForTests(provider)
+  type View = { run: { state: string; filled: number; open: number } }
+  const fill = async () => {
+    await run('startAnswerFill', { jobId: '43' })
+    const view = await until('the end of the run', async () => {
+      const now = (await run('readAnswerFill', { jobId: '43' })) as View
+      return now.run.state !== 'running' && now.run
+    })
+    return [view.state, view.filled, view.open]
+  }
+  assert.deepEqual(await fill(), ['failed', 1, 1])
+  assert.deepEqual(await fill(), ['done', 2, 0])
+  // With nothing left to compare, nobody is asked.
+  assert.deepEqual(await fill(), ['done', 2, 0])
+  assert.equal(provider.calls.length, 2)
+  const runs = await workflows.listRuns({ workflowName: 'fillSavedAnswers' })
+  assert.equal(runs.length, 3)
+  assert.doesNotMatch(JSON.stringify(runs), /A saw/)
 })

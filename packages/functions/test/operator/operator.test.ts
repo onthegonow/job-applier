@@ -72,6 +72,8 @@ const tools: Record<string, string | null> = {
   getJobApplierRun: '/job-applier/runs/:runId',
   decideApplicationReview: '/job-applier/runs/:runId/review',
   listLocalSubmissionForms: '/forms/jobs/:jobId',
+  startAnswerFill: '/forms/fill/start',
+  readAnswerFill: '/forms/fill/read',
   getLocalSubmissionForm: '/forms/jobs/:jobId/:formId',
   editLocalSubmissionAnswer: '/forms/answers',
   getInterviewReplies: '/interviews/replies',
