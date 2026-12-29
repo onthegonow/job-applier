@@ -277,9 +277,14 @@ export function savePostings(
   const score = (review: PostingReview) =>
     rankOpportunity(review, (profile ??= readScoringProfile(paths, search)))
   // The person may have changed their locations since a posting was reviewed.
-  const rescore = (review: PostingReview) => {
+  // An old review can lack what is asked for today. Then its score stays and it stops no other job.
+  const rescore = (review: PostingReview, before: number | null) => {
     const now = (profile ??= readScoringProfile(paths, search))
-    return rankOpportunity(review, { ...now, markets: { [review.market]: 0, ...now.markets } })
+    try {
+      return rankOpportunity(review, { ...now, markets: { [review.market]: 0, ...now.markets } })
+    } catch {
+      return before
+    }
   }
   for (const [id, review] of Object.entries(assessment)) {
     const item = batch.get(id)
@@ -345,9 +350,7 @@ export function savePostings(
   }
 
   for (const row of Object.values(rows)) {
-    // An old review can lack what is asked for today. It stays as it is and stops no other job.
-    if (!row.review || postingReviewSchema.safeParse(row.review).success)
-      row.score = row.review && row.review.track !== false ? rescore(row.review) : null
+    row.score = row.review && row.review.track !== false ? rescore(row.review, row.score) : null
     for (const version of row.versions) {
       const path = resolveArchive(row.id, version.path, paths)
       if (!pathsToWrite.has(path)) archivePath(row.id, { ...row, versions: [version] }, paths)

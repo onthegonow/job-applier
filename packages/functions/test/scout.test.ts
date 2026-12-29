@@ -80,19 +80,21 @@ void test('sanitizes the archive and keeps a byte-exact inert copy', () => {
   assert.equal(readFileSync(path, 'utf8'), html)
 })
 
-void test('an old review without today’s fields stays as it is and stops no other posting', () => {
-  refreshOpportunities([sample()], { [id]: review }, paths)
+void test('an old review that cannot be scored stays as it is and stops no other posting', () => {
   const file = join(paths.opportunities, 'jobs.json')
-  const catalog = JSON.parse(readFileSync(file, 'utf8'))
-  const { age: _age, fit: _fit, ...older } = review
-  Object.assign(catalog[id], { review: older, score: 41 })
-  writeFileSync(file, JSON.stringify(catalog))
   const other = { ...sample(), url: 'https://www.linkedin.com/jobs/view/9000000001/' }
-  const jobs = refreshOpportunities([other], {}, paths)
-  assert.equal(jobs.length, 2)
-  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8'))[id], catalog[id])
-  // A review that is given now is still checked in full.
-  assert.throws(() => refreshOpportunities([sample()], { [id]: older }, paths), /fit/)
+  const { age: _age, fit: _fit, ...older } = review
+  for (const old of [older, { ...review, mutual: 2 }, { ...review, tags: ['Series A'] }]) {
+    rmSync(file, { force: true })
+    refreshOpportunities([sample()], { [id]: review }, paths)
+    const catalog = JSON.parse(readFileSync(file, 'utf8'))
+    Object.assign(catalog[id], { review: old, score: 41 })
+    writeFileSync(file, JSON.stringify(catalog))
+    assert.equal(refreshOpportunities([other], {}, paths).length, 2)
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8'))[id], catalog[id])
+    // A review that is given now is still checked in full.
+    assert.throws(() => refreshOpportunities([sample()], { [id]: old }, paths))
+  }
 })
 
 void test('saves a posting from any site under an ID made from its address', () => {
