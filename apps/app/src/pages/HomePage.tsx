@@ -1,6 +1,7 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { LiveEditor } from '@/plate/LiveEditor'
 import { resumeSuggestions, type PlateSnapshot } from '@/plate/PlateWorkspace'
+import { SuggestionSummary } from '@/plate/SuggestionPanel'
 import { decisionsOf } from '@/plate/decisions'
 import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
 import { GitBranch, ChevronRight } from 'lucide-react'
@@ -515,6 +516,18 @@ function Draft({
                 print={print}
                 onPrint={setPrint}
                 shaped={shaped.data}
+                summary={(show) =>
+                  result?.document === 'resume' && (
+                    <SuggestionSummary
+                      generation={generation}
+                      proposal={result}
+                      requirements={items}
+                      fields={data.fields}
+                      locked={locked || conflict}
+                      show={show}
+                    />
+                  )
+                }
                 onSelect={(ids) => {
                   select()
                   setReview({ kind, ids })

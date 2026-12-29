@@ -60,6 +60,7 @@ import { fixedFields, templateLines, type Place } from './fields'
 import type { Value } from 'platejs'
 import type { AnnotationInput } from '../../../../packages/functions/src/job-applier/annotations.schemas'
 import type { Suggestion } from './suggestion'
+import { EditGroups, Impact } from './SuggestionPanel'
 import { makeDocument, project, resolveSuggestions } from './model'
 
 type LineStyle = { className: string; lead?: string; end?: string; joined?: boolean }
@@ -214,6 +215,8 @@ type Props = {
   onPrint?: (print: boolean) => void
   /** The rules behind each suggestion, by field. */
   shaped?: { baseline: boolean; fields: Record<string, string[]> }
+  /** Stands above the changes. `show` marks a line and its requirements. */
+  summary?: (show: (field: string, requirementIds: string[]) => void) => ReactNode
 }
 export function PlateWorkspace({
   kind,
@@ -230,6 +233,7 @@ export function PlateWorkspace({
   print: printing,
   onPrint,
   shaped,
+  summary,
 }: Props) {
   const { order, styles, bullets, places } = useMemo(() => layout(html ?? ''), [html])
   const [value, setValue] = useState(
@@ -249,6 +253,7 @@ export function PlateWorkspace({
   const readOnly = locked || mode === 'viewing' || print
   const chosen = modes.find((opt) => opt.value === mode)!
   const [selected, select] = useState('')
+  const [place, setPlace] = useState<string>()
   const editor = usePlateEditor({
     plugins: [
       ParagraphPlugin.withComponent(Field),
@@ -281,7 +286,7 @@ export function PlateWorkspace({
     })
   }
   const active = changes.find((c) => c.id === selected)
-  const activeField = active?.field
+  const activeField = active?.field ?? place
   const refs = useRef<HTMLDivElement>(null)
   // Saves are debounced, so one save can carry several clicks.
   const clicks = useRef<Decided>({})
@@ -299,6 +304,7 @@ export function PlateWorkspace({
   }
   function choose(id: string) {
     select(id)
+    setPlace(undefined)
     if (id) opened.current.add(id)
     onSelect?.(changes.find((c) => c.id === id)?.requirementIds ?? [])
   }
@@ -464,6 +470,11 @@ export function PlateWorkspace({
                       {m.out__alreadyDone()}
                     </p>
                   )}
+                  {summary?.((field, ids) => {
+                    choose('')
+                    setPlace(field)
+                    onSelect?.(ids)
+                  })}
                   <DiscussionList pending={changes.length} />
                   {changes.length ? (
                     <>
@@ -493,76 +504,79 @@ export function PlateWorkspace({
                   ) : (
                     <p className="text-sm">{m.changes__emptyReview()}</p>
                   )}
-                  {changes.map(({ id, text, reason, requirementIds, placeholder, example }, i) => (
-                    <div className="relative" key={id}>
-                      <Button
-                        ref={id === wanted ? landing.ref : undefined}
-                        variant="outline"
-                        size="comment"
-                        aria-pressed={id === selected}
-                        onClick={() => choose(id === selected ? '' : id)}
-                      >
-                        <span className="min-h-5 pe-16 text-xs text-muted-foreground">
-                          {m.changes__number({ number: i + 1 })}
-                        </span>
-                        <span className="font-semibold">{asI18n(text)}</span>
-                        <span>{asI18n(reason)}</span>
-                        {!authored.has(id) &&
-                          shaped?.fields[id]?.map((rule) => (
-                            <span key={rule} className="text-xs text-muted-foreground">
-                              {m.rules__shaped({ rule })}
-                            </span>
-                          ))}
-                        {!!placeholder && (
-                          <span className="rounded bg-score-fair p-1 text-score-ink">
-                            {m.changes__prompt({ prompt: placeholder })}
+                  <EditGroups edits={changes} selected={selected}>
+                    {({ id, text, reason, requirementIds, placeholder, example, impact }, i) => (
+                      <div className="relative" key={id}>
+                        <Button
+                          ref={id === wanted ? landing.ref : undefined}
+                          variant="outline"
+                          size="comment"
+                          aria-pressed={id === selected}
+                          onClick={() => choose(id === selected ? '' : id)}
+                        >
+                          <span className="min-h-5 pe-16 text-xs text-muted-foreground">
+                            {m.changes__number({ number: i + 1 })}
                           </span>
-                        )}
-                        {!!example && (
-                          <span className="rounded bg-muted p-2 text-xs">
-                            <strong>{m.changes__example()}</strong> {asI18n(example)}
-                          </span>
-                        )}
-                        <span className="flex flex-wrap gap-1">
-                          {requirementIds.map((id) => (
-                            <span key={id} className="rounded bg-muted px-1.5 py-0.5 text-xs">
-                              {m.changes__requirement({
-                                number: requirements.findIndex((r) => r.id === id) + 1,
-                              })}
+                          <Impact impact={impact} requirements={requirements} />
+                          <span className="font-semibold">{asI18n(text)}</span>
+                          <span>{asI18n(reason)}</span>
+                          {!authored.has(id) &&
+                            shaped?.fields[id]?.map((rule) => (
+                              <span key={rule} className="text-xs text-muted-foreground">
+                                {m.rules__shaped({ rule })}
+                              </span>
+                            ))}
+                          {!!placeholder && (
+                            <span className="rounded bg-score-fair p-1 text-score-ink">
+                              {m.changes__prompt({ prompt: placeholder })}
                             </span>
-                          ))}
-                        </span>
-                      </Button>
-                      <Replies
-                        id={id}
-                        onReject={
-                          kind === 'resume' && !readOnly && !authored.has(id)
-                            ? () => decide([id], false)
-                            : undefined
-                        }
-                      />
-                      {!readOnly && (
-                        <div className="absolute end-1 top-1 flex">
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label={m.changes__accept({ number: i + 1 })}
-                            onClick={() => decide([id], true)}
-                          >
-                            <Check className="text-filled" />
-                          </Button>
-                          <Button
-                            size="icon-sm"
-                            variant="ghost"
-                            aria-label={m.changes__reject({ number: i + 1 })}
-                            onClick={() => decide([id], false)}
-                          >
-                            <X className="text-destructive" />
-                          </Button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                          )}
+                          {!!example && (
+                            <span className="rounded bg-muted p-2 text-xs">
+                              <strong>{m.changes__example()}</strong> {asI18n(example)}
+                            </span>
+                          )}
+                          <span className="flex flex-wrap gap-1">
+                            {requirementIds.map((id) => (
+                              <span key={id} className="rounded bg-muted px-1.5 py-0.5 text-xs">
+                                {m.changes__requirement({
+                                  number: requirements.findIndex((r) => r.id === id) + 1,
+                                })}
+                              </span>
+                            ))}
+                          </span>
+                        </Button>
+                        <Replies
+                          id={id}
+                          onReject={
+                            kind === 'resume' && !readOnly && !authored.has(id)
+                              ? () => decide([id], false)
+                              : undefined
+                          }
+                        />
+                        {!readOnly && (
+                          <div className="absolute end-1 top-1 flex">
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={m.changes__accept({ number: i + 1 })}
+                              onClick={() => decide([id], true)}
+                            >
+                              <Check className="text-filled" />
+                            </Button>
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={m.changes__reject({ number: i + 1 })}
+                              onClick={() => decide([id], false)}
+                            >
+                              <X className="text-destructive" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </EditGroups>
                 </Card>
               )}
             </div>
