@@ -21,7 +21,9 @@ import {
   endOnboarding,
   freePort,
   needsRestart,
+  reloadsPages,
   startOnboarding,
+  waitsForPerson,
   written,
 } from './dev-data.js'
 
@@ -78,6 +80,15 @@ void test('a deploy restarts only for what cannot reload, and leaves work in a c
   assert.match(blocked({ ...clean, branch: 'main' })!, /on the branch main/)
   assert.match(blocked({ ...clean, changes: ' M a.ts' })!, /local changes:\n M a.ts/)
   assert.match(blocked({ ...clean, ahead: 2 })!, /2 commits that are not on main/)
+})
+
+void test('what loads open pages again, and what main does not bring in by itself', () => {
+  const functions = 'packages/functions/src/mail/scan.ts'
+  assert.equal(reloadsPages(['apps/app/src/pages/Forms.tsx', functions]), true)
+  assert.equal(reloadsPages(['apps/app/src/pages/Forms.tsx', 'db/sqlite/0070-a.sql']), false)
+  assert.equal(waitsForPerson([functions], 'api'), null)
+  assert.match(waitsForPerson(['db/sqlite/0070-a.sql'], 'api')!, /the migration 0070-a\.sql/)
+  assert.match(waitsForPerson(['bun.lock'], 'all')!, /new dependencies/)
 })
 
 void test('unmerged branches stay loaded together, and go once main has them', (t) => {
