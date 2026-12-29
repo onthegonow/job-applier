@@ -6,16 +6,21 @@ import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Label } from '@project/blocks/ui/label'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
-import { useDraft } from '@/lib/draft'
+import { byField, useAutosave, useTyped } from '@/lib/autosave'
+import { desktop } from '@/lib/desktop'
 import {
   everyWorkplace,
-  useSaveSearch,
+  onboardingKey,
+  readOnboarding,
+  useFollowSetup,
+  useSearchTargets,
   workplaces,
   type Onboarding,
   type Workplace,
 } from '@/lib/onboarding'
-import { whatFailed } from '@/lib/preview'
+import { searchLimits } from '../../../../../packages/functions/src/job-applier/search-targets.schemas'
 import { BrowserSetup } from '../BrowserSetup'
+import { SaveState } from './SaveState'
 
 const lines = (text: string) =>
   text
@@ -24,25 +29,55 @@ const lines = (text: string) =>
     .filter(Boolean)
 
 type Field = 'locations' | 'keywords' | 'exclude' | 'queries'
-type Written = Record<Field, string> & { workplaces: Workplace[] }
-const written = (search: Onboarding['search']): Written => ({
-  locations: search?.locations.join('\n') ?? '',
-  keywords: search?.keywords.join('\n') ?? '',
-  exclude: search?.exclude.join('\n') ?? '',
-  queries: search?.queries.join('\n') ?? '',
+type Search = Record<Field, string[]> & { workplaces: Workplace[] }
+const savedOf = ({ search }: Onboarding): Search => ({
+  locations: search?.locations ?? [],
+  keywords: search?.keywords ?? [],
+  exclude: search?.exclude ?? [],
+  queries: search?.queries ?? [],
+  // Every box ticked is no preference.
   workplaces: search?.workplaces.length ? search.workplaces : everyWorkplace,
 })
 
 /** Where and how to search. The roles have their own step, so this never changes them. */
-function SearchForm({ search, suggested }: Pick<Onboarding, 'search' | 'suggested'>) {
+function SearchForm(view: Onboarding) {
+  const { search, suggested } = view
   const id = useId()
-  const { draft, edit, saved } = useDraft<Written>('search')
-  const save = useSaveSearch()
-  const shown = { ...written(search), ...draft }
+  const targets = useSearchTargets().data
+  const follow = useFollowSetup()
+  const { now, change, confirm, ...state } = useAutosave<Search, Onboarding>({
+    name: 'search-fields',
+    queryKey: onboardingKey,
+    view,
+    read: readOnboarding,
+    saved: savedOf,
+    merge: byField,
+    send: ({ workplaces: chosen, ...fields }, { search: before }) =>
+      desktop.post('/onboarding/search/save', {
+        ...fields,
+        workplaces: chosen.length === everyWorkplace.length ? [] : chosen,
+        savedAt: before?.savedAt,
+      }),
+    onSaved: follow,
+    // One place is no job search yet, and setup would take it for one.
+    hold: !search,
+  })
+  const shown = now!
+  const put = (field: Field, text: string) => {
+    const all = [...new Set(lines(text))]
+    const length = field === 'queries' ? searchLimits.query : searchLimits.length
+    const count = searchLimits[field]
+    if (all.length > count || all.some((line) => line.length > length))
+      return m.settings__tooMany({ count, length })
+    change((search) => ({ ...search, [field]: all }))
+  }
+  const typed = useTyped<Field>('search-text', put)
   const area = (name: Field, label: I18nString, hint: I18nString) => {
-    const there = lines(shown[name]).map((line) => line.toLowerCase())
+    const text = typed.text(name, shown[name].join('\n'))
+    const there = lines(text).map((line) => line.toLowerCase())
+    const problem = typed.problems[name]
     const ideas = (name === 'queries' ? undefined : suggested.ideas?.[name])?.filter(
-      ({ text }) => !there.includes(text.toLowerCase()),
+      ({ text: idea }) => !there.includes(idea.toLowerCase()),
     )
     return (
       <div className="space-y-2">
@@ -51,26 +86,38 @@ function SearchForm({ search, suggested }: Pick<Onboarding, 'search' | 'suggeste
           id={id + name}
           rows={name === 'queries' ? 2 : 3}
           aria-describedby={id + name + 'hint'}
-          value={shown[name]}
-          onChange={(event) => edit({ [name]: event.target.value })}
+          aria-invalid={!!problem}
+          value={text}
+          onChange={(event) => typed.type(name, event.target.value)}
+          onBlur={() => typed.leave(name)}
         />
+        {problem && (
+          <p role="alert" className="text-sm">
+            {problem}
+          </p>
+        )}
         <p id={id + name + 'hint'} className="text-xs text-muted-foreground">
           {hint}
         </p>
         {!!ideas?.length && (
           <div role="group" aria-label={m.setup__ideas()} className="flex flex-wrap gap-2 pt-1">
-            {ideas.map(({ text, reason }) => (
+            {ideas.map(({ text: idea, reason }) => (
               <Button
-                key={text}
+                key={idea}
                 type="button"
                 size="sm"
                 variant="outline"
                 title={asI18n(reason)}
-                aria-label={m.settings__addIdea({ text, reason })}
-                onClick={() => edit({ [name]: [...lines(shown[name]), text].join('\n') })}
+                aria-label={m.settings__addIdea({ text: idea, reason })}
+                aria-disabled={there.length >= searchLimits[name]}
+                onClick={() => {
+                  if (there.length >= searchLimits[name]) return
+                  typed.type(name, [...lines(text), idea].join('\n'))
+                  typed.leave(name)
+                }}
               >
                 <Plus aria-hidden />
-                {asI18n(text)}
+                {asI18n(idea)}
               </Button>
             ))}
           </div>
@@ -78,66 +125,57 @@ function SearchForm({ search, suggested }: Pick<Onboarding, 'search' | 'suggeste
       </div>
     )
   }
-  const ready = !!draft && !save.isPending && !!search
+  const hasRole = !!targets?.roles.length
   return (
-    <form
-      className="space-y-6"
-      onSubmit={(event) => {
-        event.preventDefault()
-        if (!ready) return
-        save.mutate(
-          {
-            locations: lines(shown.locations),
-            keywords: lines(shown.keywords),
-            exclude: lines(shown.exclude),
-            queries: lines(shown.queries),
-            // Every box ticked is no preference.
-            workplaces:
-              shown.workplaces.length === everyWorkplace.length ? [] : [...shown.workplaces],
-          },
-          { onSuccess: () => saved(shown) },
-        )
-      }}
-    >
+    <div className="space-y-6">
       <div className="grid gap-6 md:grid-cols-2">
         {area('locations', m.setup__locations(), m.setup__locationsHint())}
         <div role="group" aria-labelledby={id + 'places'} className="space-y-3">
           <p id={id + 'places'} className="leading-none font-medium">
             {m.setup__workplaces()}
           </p>
-          {everyWorkplace.map((each) => (
-            <Label key={each}>
-              <Checkbox
-                checked={shown.workplaces.includes(each)}
-                onCheckedChange={(on) =>
-                  edit({
-                    workplaces: everyWorkplace.filter((one) =>
-                      one === each ? on === true : shown.workplaces.includes(one),
-                    ),
-                  })
-                }
-              />
-              {workplaces[each]()}
-            </Label>
-          ))}
+          {everyWorkplace.map((each) => {
+            const on = shown.workplaces.includes(each)
+            return (
+              <Label key={each}>
+                <Checkbox
+                  checked={on}
+                  // One stays ticked: none at all would mean the same as every one.
+                  disabled={on && shown.workplaces.length === 1}
+                  onCheckedChange={(to) =>
+                    change((all) => ({
+                      ...all,
+                      workplaces: everyWorkplace.filter((one) =>
+                        one === each ? to === true : all.workplaces.includes(one),
+                      ),
+                    }))
+                  }
+                />
+                {workplaces[each]()}
+              </Label>
+            )
+          })}
         </div>
         {area('keywords', m.settings__keywords(), m.setup__keywordsHint())}
         {area('exclude', m.setup__exclude(), m.setup__excludeHint())}
       </div>
       {area('queries', m.setup__queries(), m.setup__queriesHint())}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" size="sm" aria-disabled={!ready}>
-          {m.setup__searchSave()}
-        </Button>
-        {!search && <p className="text-muted-foreground">{m.settings__rolesFirst()}</p>}
-        {save.isSuccess && !draft && <p role="status">{m.setup__saved()}</p>}
-      </div>
-      {save.isError && (
-        <p role="alert" className="text-destructive">
-          {whatFailed(save.error, m.setup__failed())}
-        </p>
-      )}
-    </form>
+      <SaveState
+        {...state}
+        saved={!!search}
+        scoring={targets?.scoring}
+        first={
+          search
+            ? undefined
+            : {
+                note: hasRole ? m.settings__searchUnsaved() : m.settings__rolesFirst(),
+                label: m.settings__searchConfirm(),
+                run: confirm,
+                able: hasRole,
+              }
+        }
+      />
+    </div>
   )
 }
 

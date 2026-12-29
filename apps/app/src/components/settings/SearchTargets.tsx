@@ -743,7 +743,7 @@ export function SearchTargets() {
             ideas={ideas[kind]}
             onChange={(next) => {
               keep({ roles: seen('roles'), industries: seen('industries') })
-              change(next)
+              change(() => next)
             }}
           />
         ))}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { I18nString } from '@pikku/react'
 import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { usePendingEdit } from './desktop'
 import { readDraft, useKept, writeDraft } from './draft'
@@ -117,29 +118,40 @@ export function useAutosave<T extends object, View>({
   }, [quickly, mutate])
   usePendingEdit(!!edit)
   const now = view && (edit ? merge(edit.base, edit.now, saved(view)) : saved(view))
+  /** The newest of all, also for a caller that was drawn before the last change. */
+  const latest = () => {
+    const newest = client.getQueryData<View>(queryKey) ?? view!
+    const kept = readDraft(name) as Edit<T> | undefined
+    return {
+      base: saved(newest),
+      now: kept ? merge(kept.base, kept.now, saved(newest)) : saved(newest),
+    }
+  }
   const write = (next: T, quick = false) => {
-    writeDraft(name, { base: saved(view!), now: next })
+    writeDraft(name, { base: latest().base, now: next })
     setQuickly(quick && !hold ? next : undefined)
     if (!quick && !hold) mutate()
   }
   return {
     /** The values to show. Undefined until they were read. */
     now,
-    change: (next: T, { quick = false } = {}) => {
-      remember({ base: quickly && last ? last.base : now!, now: next })
+    change: (to: (now: T) => T, { quick = false } = {}) => {
+      const { now: before } = latest()
+      const next = to(before)
+      remember({ base: quickly && last ? last.base : before, now: next })
       write(next, quick)
     },
     /** Takes back the last change, or row of quick ones, and nothing that came after it elsewhere. */
     undo: last && {
       run: () => {
         remember(undefined)
-        write(merge(last.now, last.base, now!))
+        write(merge(last.now, last.base, latest().now))
       },
     },
     retry: () => mutate(),
     /** Saves what is shown, changed or not. */
     confirm: () => {
-      writeDraft(name, { base: saved(view!), now: now! })
+      writeDraft(name, latest())
       mutate()
     },
     pending: save.isPending || !!quickly,
@@ -150,3 +162,65 @@ export type Autosave = Pick<
   ReturnType<typeof useAutosave<object, unknown>>,
   'undo' | 'retry' | 'pending' | 'error'
 >
+
+/** What is in a field, and whether that is saved. */
+type Typed = { text: string; done: boolean }
+/** How long the person has to stop typing before the text is saved. */
+const typingPause = 1000
+
+/**
+ * What is typed in the text fields of such a form. It is saved when the typing pauses and when the
+ * field is left, never for each key. `commit` saves the text of a field, or says why it cannot:
+ * then the text stays in its field, and the other fields are saved.
+ */
+export function useTyped<Field extends string>(
+  name: string,
+  commit: (field: Field, text: string) => I18nString | undefined,
+) {
+  type All = Partial<Record<Field, Typed>>
+  const all: All = useKept<All>(name) ?? {}
+  const [problems, explain] = useState<Partial<Record<Field, I18nString>>>({})
+  const write = (field: Field, typed: Typed | undefined) => {
+    const { [field]: _, ...rest } = (readDraft(name) ?? {}) as Record<Field, Typed>
+    const next = typed ? { ...rest, [field]: typed } : rest
+    writeDraft(name, Object.keys(next).length ? next : undefined)
+  }
+  // The text itself is only replaced by what was saved once the field is left, never under the caret.
+  const settle = (field: Field, left: boolean) => {
+    const typed = (readDraft(name) as All | undefined)?.[field]
+    if (!typed) return
+    const problem = typed.done ? undefined : commit(field, typed.text)
+    explain((before) => ({ ...before, [field]: problem }))
+    write(field, left && !problem ? undefined : { ...typed, done: !problem })
+  }
+  const settleAll = (left: boolean) => {
+    for (const field of Object.keys(readDraft(name) ?? {}) as Field[]) settle(field, left)
+  }
+  const newest = useRef(settleAll)
+  useLayoutEffect(() => {
+    newest.current = settleAll
+  })
+  // What a reload or a closed form cut off.
+  useEffect(() => {
+    newest.current(true)
+    return () => newest.current(true)
+  }, [])
+  const waiting = JSON.stringify(
+    Object.entries<Typed | undefined>(all).filter(([, typed]) => typed && !typed.done),
+  )
+  const open = waiting !== '[]'
+  useEffect(() => {
+    if (!open) return
+    // pikku-allow-timer: Runs in the page, not in a function. The effect clears it.
+    const timer = setTimeout(() => newest.current(false), typingPause)
+    return () => clearTimeout(timer)
+  }, [open, waiting])
+  usePendingEdit(open)
+  return {
+    problems,
+    /** The text to show, over the one that is saved. */
+    text: (field: Field, kept: string) => all[field]?.text ?? kept,
+    type: (field: Field, text: string) => write(field, { text, done: false }),
+    leave: (field: Field) => settle(field, true),
+  }
+}

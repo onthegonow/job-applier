@@ -4,9 +4,9 @@ import { BrowserSetup } from './browser-setup.schemas.js'
 import { ReadingState, ResumePreferences } from './resume-reading.schemas.js'
 import { SearchSuggestion, Workplace } from './search-ideas.schemas.js'
 import { SearchPriorities } from './search-priorities.schemas.js'
-import { SearchedRole, targetLimits } from './search-targets.schemas.js'
+import { SearchedRole, searchLimits, targetLimits } from './search-targets.schemas.js'
 
-const term = z.string().max(100)
+const term = z.string().max(searchLimits.length)
 
 /** What the person looks for. */
 export const JobSearch = z.object({
@@ -39,7 +39,7 @@ export const SaveJobSearchInput = z
       ),
     locations: z
       .array(term)
-      .max(10)
+      .max(searchLimits.locations)
       .optional()
       .describe(
         'Places to search, such as "Pennsylvania". Leave out only when the person said that anywhere is fine.',
@@ -47,22 +47,28 @@ export const SaveJobSearchInput = z
     workplaces: z.array(Workplace).max(3).optional().describe('Leave out when any is fine.'),
     keywords: z
       .array(term)
-      .max(20)
+      .max(searchLimits.keywords)
       .optional()
       .describe(
         'Skills, industries or other words the person wants in a job. They count for a posting and never narrow the searches.',
       ),
     exclude: z
       .array(term)
-      .max(20)
+      .max(searchLimits.exclude)
       .optional()
       .describe('Titles to leave out, such as "Nurse Manager". Whole words are compared.'),
     queries: z
-      .array(z.string().max(500))
-      .max(20)
+      .array(z.string().max(searchLimits.query))
+      .max(searchLimits.queries)
       .optional()
       .describe(
         'Only searches the person worded themselves, word for word, or their own LinkedIn job search links. They are used instead of searches made from the roles.',
+      ),
+    savedAt: z
+      .number()
+      .optional()
+      .describe(
+        'The `savedAt` of the search this replaces. When it was changed meanwhile, nothing is saved.',
       ),
   })
   .describe(

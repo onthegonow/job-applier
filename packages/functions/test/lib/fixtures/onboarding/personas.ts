@@ -51,7 +51,7 @@ export type Persona = {
   ideas: SearchIdeas
   answers: Partial<Answers>
   expected: {
-    search: Required<Omit<Search, 'queries'>> & { industries: string[] }
+    search: Required<Omit<Search, 'queries' | 'savedAt'>> & { industries: string[] }
     /** Null when they skipped the ranking. */
     weights: Weights | null
     paper: 'letter' | 'a4' | 'both'

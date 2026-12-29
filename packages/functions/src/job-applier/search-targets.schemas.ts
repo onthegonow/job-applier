@@ -5,6 +5,12 @@ const name = z.string().min(1).max(100)
 /** How many of each a person can pick. Deleted ones do not count. */
 export const targetLimits = { list: 10, titles: titlesPerRole, name: 100, deleted: 500 }
 
+/** How much the rest of the job search can hold: entries of each kind, and characters in one. */
+export const searchLimits = {
+  ...{ locations: 10, keywords: 20, exclude: 20, queries: 20 },
+  ...{ length: 100, query: 500 },
+}
+
 export const RoleTarget = z.object({
   name: name.describe('The kind of role, whatever its level, such as "Nurse".'),
   titles: z
