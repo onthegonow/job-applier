@@ -425,7 +425,7 @@ function TargetList({
                             <span className="min-w-0 text-muted-foreground wrap-anywhere">
                               {alone
                                 ? m.targets__titlesMore()
-                                : isOpen
+                                : isOpen || (titles.length === 1 && same(titles[0], name))
                                   ? m.targets__titlesCount({
                                       picked: titles.length,
                                       count: options.length,
