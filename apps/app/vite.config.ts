@@ -33,11 +33,63 @@ function keepPageWhenGenerating(): Plugin {
   }
 }
 
+/**
+ * For `dev:live`, which runs this server with a channel to it (scripts/dev-data.ts). While a deploy
+ * changes functions, open pages keep the code that fits the answers they have. Once the new API
+ * answers they load again, and one with unsaved changes does when those are saved.
+ */
+function followDeploys(): Plugin {
+  type Page = { send: (payload: { type: 'full-reload' }) => void }
+  const unsaved = new Set<Page>()
+  const waiting = new Set<Page>()
+  let restarting = false
+  return {
+    name: 'follow-deploys',
+    apply: 'serve',
+    enforce: 'pre',
+    configureServer(server) {
+      if (!process.send) return
+      const say = () => process.send?.({ unsaved: unsaved.size > 0 })
+      const load = (page: Page) => {
+        waiting.delete(page)
+        page.send({ type: 'full-reload' })
+      }
+      server.ws.on('job-applier:unsaved', (is: boolean, page: Page) => {
+        if (is) unsaved.add(page)
+        else unsaved.delete(page)
+        say()
+        if (!is && waiting.has(page)) load(page)
+      })
+      server.ws.on('vite:client:disconnect', (_: undefined, page: Page) => {
+        unsaved.delete(page)
+        waiting.delete(page)
+        say()
+      })
+      const told = ({ pages }: { pages?: 'hold' | 'done' }) => {
+        if (pages === 'hold') restarting = true
+        if (pages !== 'done' || !(restarting || waiting.size)) return
+        restarting = false
+        for (const page of server.ws.clients) {
+          if (unsaved.has(page)) waiting.add(page)
+          else load(page)
+        }
+      }
+      process.on('message', told)
+      server.httpServer?.once('close', () => process.off('message', told))
+      say()
+    },
+    hotUpdate() {
+      if ((restarting || waiting.size) && this.environment.name === 'client') return []
+    },
+  }
+}
+
 export default defineConfig({
   base,
   cacheDir: second ? 'node_modules/.vite-second' : 'node_modules/.vite',
   plugins: [
     keepPageWhenGenerating(),
+    followDeploys(),
     // Compile messages/*.json → src/paraglide so `m` resolves, with HMR
     // on message edits. Must run first.
     !second && paraglideVitePlugin({ project: './project.inlang', outdir: './src/paraglide' }),

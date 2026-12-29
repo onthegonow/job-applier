@@ -38,7 +38,14 @@ type Ask = ['update_check' | 'update_install' | 'update_by_hand' | 'server_retry
 
 export const inMacApp = () => typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
 
+let reported = false
+// `dev:live` waits with what would load this page again. See `followDeploys` in vite.config.ts.
+const tellDevServer = () => import.meta.hot?.send('job-applier:unsaved', reported)
+import.meta.hot?.on('vite:ws:connect', tellDevServer)
+
 export function reportUnsaved(unsaved: boolean) {
+  reported = unsaved
+  tellDevServer()
   if (inMacApp()) void invoke('update_unsaved', { unsaved }).catch(() => {})
 }
 

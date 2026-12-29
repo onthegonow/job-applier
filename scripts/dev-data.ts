@@ -100,7 +100,8 @@ async function prepare(data: string, backup: boolean) {
     const executor = new SqliteMigrationExecutor(db)
     await executor.ensureTrackingTable()
     const [next] = pendingMigrations(migrations, await executor.getApplied())
-    if (!next) return
+    // With none pending this only checks: live data must not run on code from before a migration.
+    if (!next) return backup && (await migrate(executor, migrations))
     const before = `${day}-before-${basename(next, '.sql')}`
     // After a failed attempt the data may have changed since, so that copy is not enough.
     const retried = existsSync(join(data, 'backups', before + '.db'))
@@ -268,14 +269,28 @@ type Deploy = {
   restarts: Restarts
   /** Pikku generates first: something other than functions changed. */
   generate: boolean
+  /** Open pages load again once the new API answers. */
+  reload: boolean
+  /** Not asked for by a person, so it waits while a page has unsaved changes. */
+  pull: boolean
   from: string
   to: string
   files: string[]
   /** Why the code went back to `from`. */
   failed?: string
 }
-/** `applied`: the migrations that the data has. A dev:live that is older than this gives none. */
-type Answer = { id: string | null; ok: boolean; notes: string[]; applied: string[] }
+/**
+ * `applied`: the migrations that the data has. `moves`: this dev:live puts the new code in place
+ * itself. An older one does not. `waits`: a page has unsaved changes, so nothing was done.
+ */
+type Answer = {
+  id: string | null
+  ok: boolean
+  notes: string[]
+  applied: string[]
+  moves: true
+  waits?: boolean
+}
 
 function readFile<T>(folder: string, name: string): T | undefined {
   try {
@@ -332,6 +347,27 @@ export function needsRestart(
   return version(before) === version(after) ? null : 'api'
 }
 
+/**
+ * Whether open pages have to load again, and not only take the changed modules: they keep answers
+ * of the old functions, which new page code may not understand.
+ */
+export const reloadsPages = (files: string[]) =>
+  files.some((file) => file.startsWith('packages/functions/src/') && written(file))
+
+/** What must not reach the owner's data without a person: a line that says so, or null. */
+export function waitsForPerson(files: string[], restarts: Restarts) {
+  const migrations = files.filter((file) => /^db\/sqlite\/[^/]+\.sql$/.test(file))
+  const what = [
+    ...(migrations.length
+      ? ['the migration ' + migrations.map((f) => basename(f)).join(', ')]
+      : []),
+    ...(restarts === 'all' ? ['new dependencies'] : []),
+  ].join(' and ')
+  return what
+    ? `Not loaded by itself: main has ${what}. This and all that comes after it wait for: bun run dev:deploy`
+    : null
+}
+
 /** Why a checkout must stay where it is, or null. */
 export function blocked(state: { branch: string; changes: string; ahead: number }) {
   if (state.branch)
@@ -351,7 +387,10 @@ function command(cwd: string, program: string, ...args: string[]) {
 }
 
 /** Puts the newer code in place, or all of the older code back if that fails. */
-function move(target: string, { from, to, files, restarts }: Omit<Deploy, 'id' | 'generate'>) {
+function move(
+  target: string,
+  { from, to, files, restarts }: Pick<Deploy, 'from' | 'to' | 'files' | 'restarts'>,
+) {
   const place = (commit: string) => {
     command(target, 'git', 'checkout', '--quiet', '--detach', commit)
     if (restarts === 'all') command(target, process.execPath, 'install', '--frozen-lockfile')
@@ -459,7 +498,37 @@ const missing = (target: string, commit: string, applied: string[]) => {
 const tooOld = (files: string[]) =>
   `The new code stays, because the older code cannot run on the data any more: ${files.join(', ')} is applied. Fix the new code and deploy again.`
 
-async function deploy(target: string, unload?: string) {
+/** The updater's own hold: no new step starts, and it says how many still run. */
+async function holdWork(there: string, what: 'prepare' | 'finish') {
+  const page = new URL(readFileSync(join(there, 'dev-live.url'), 'utf8').trim())
+  const response = await fetch(new URL('/api/editor/updates/' + what, page), {
+    method: 'POST',
+    headers: { origin: page.origin, 'content-type': 'application/json' },
+    body: '{}',
+    signal: AbortSignal.timeout(10_000),
+  })
+  if (!response.ok) throw new Error(`The API answered ${response.status}.`)
+  return (await response.json()) as { held?: boolean; working?: number }
+}
+/**
+ * Whether nothing runs, and nothing new starts. It gives up soon: the next pull asks again. An API
+ * that never answers is down, and then the new commit may be what repairs it.
+ */
+async function quiet(there: string) {
+  let down = true
+  for (let look = 0; look < 10; look++) {
+    const answer = await holdWork(there, 'prepare').catch(() => undefined)
+    if (answer?.held && !answer.working) return true
+    if (answer) down = false
+    // pikku-allow-timer: Developer command, never deployed.
+    await new Promise((done) => setTimeout(done, 2000))
+  }
+  return down
+}
+/** How a pull ends when nothing is wrong and the same commit has to be tried again. */
+const later = 75
+
+async function deploy(target: string, { unload, pull }: { unload?: string; pull?: boolean }) {
   if (!existsSync(join(target, '.git'))) throw new Error('No checkout at ' + target)
   const git = (...args: string[]) => command(target, 'git', ...args)
   const there = join(target, '.pikku-runtime')
@@ -496,9 +565,9 @@ async function deploy(target: string, unload?: string) {
   if (reason) throw new Error(`Not deployed. ${target} was left alone: ${reason}`)
 
   const { to, branches, landed } = combine(target, main, from, mine, unload)
-  for (const one of landed) console.log(`${one.branch} is on main.`)
   const shows = `main ${main.slice(0, 7)}${branches.map((name) => ` + ${name}`).join('')}`
-  if (from === to) return console.log(`Already at ${shows}. Nothing to deploy.`)
+  if (from === to) return pull || console.log(`Already at ${shows}. Nothing to deploy.`)
+  for (const one of landed) console.log(`${one.branch} is on main.`)
   const files = git('diff', '--name-only', '--no-renames', from, to).split('\n').filter(Boolean)
   const at = (commit: string, file: string) =>
     git('ls-tree', commit, '--', file) ? git('show', `${commit}:${file}`) : ''
@@ -512,6 +581,8 @@ async function deploy(target: string, unload?: string) {
     id: randomBytes(8).toString('hex'),
     restarts: needsRestart(files, (file) => [at(from, file), at(to, file)]),
     generate: files.some((file) => /^(db|packages\/emails)\/|^pikku\.config\.json$/.test(file)),
+    reload: reloadsPages(files),
+    pull: !!pull,
     from,
     to,
     files,
@@ -519,27 +590,54 @@ async function deploy(target: string, unload?: string) {
 
   // Taking the lock says that no dev server runs there, and keeps one from starting meanwhile.
   const running = !(await free(there))
-  if (running && !last?.applied)
+  if (running && !last?.moves)
     throw new Error(
       last
         ? 'Not deployed: the running dev:live is older than this command. The main thread has to stop it, move its checkout to the newest main and start it again, once.'
         : 'Not deployed: the dev server that runs there does not listen for deploys. It is dev:copy, or still starting.',
     )
-  // With new dependencies dev:live stops first and then moves the code itself. A page server
-  // that sees its files change and is then ended can leave a page half loaded.
-  if (!running || request.restarts !== 'all') move(target, request)
-  if (!running)
+  if (!running) {
+    move(target, request)
     return console.log(`${shows}\ndev:live is not running there. It uses this when you start it.`)
+  }
+  const waits = pull ? waitsForPerson(files, request.restarts) : null
+  if (waits) return console.log(waits)
+  const holds = pull && request.restarts === 'api'
+  try {
+    if (holds && !(await quiet(there))) {
+      console.log('The new main waits until the steps that run now are done.')
+      return process.exit(await letGo(there, later))
+    }
+    await load(target, there, request, shows)
+  } finally {
+    if (holds) await letGo(there)
+  }
+}
 
+/** Lifts the hold. If the API does not answer, the hold ends by itself after five minutes. */
+const letGo = (there: string, code = 0) =>
+  holdWork(there, 'finish').then(
+    () => code,
+    () => code,
+  )
+
+/** Has the running dev:live use a commit, and brings the older one back if that fails. */
+async function load(target: string, there: string, request: Deploy, shows: string) {
+  const { from, to, files } = request
   const answer = await ask(there, request)
+  if (answer.waits) {
+    console.log('The new main waits until the changes in the open page are saved.')
+    process.exitCode = later
+    return
+  }
   for (const note of answer.notes) console.log(note)
   if (!answer.ok) {
-    if (git('rev-parse', 'HEAD') === from)
+    if (command(target, 'git', 'rev-parse', 'HEAD') === from)
       throw new Error('Not deployed: the new code did not start. The older code runs again.')
     const without = missing(target, from, answer.applied)
     if (without.length) throw new Error(`The new code did not start. ${tooOld(without)}`)
-    const back = { ...request, id: request.id + '-back', generate: true, from: to, to: from }
-    if (back.restarts !== 'all') move(target, back)
+    const id = request.id + '-back'
+    const back = { ...request, id, pull: false, generate: true, from: to, to: from }
     const { ok } = await ask(there, back)
     throw new Error(
       `Not deployed: the new code did not start, and the output of dev:live says why. The older code is back${ok ? ' and runs' : ', but does not start either'}.`,
@@ -551,7 +649,9 @@ async function deploy(target: string, unload?: string) {
   console.log(
     {
       all: 'dev:live restarted, because dependencies changed.',
-      api: 'The API server restarted. The pages stayed up.',
+      api: request.reload
+        ? 'The API server restarted, and open pages load again. One with unsaved changes waits until they are saved.'
+        : 'The API server restarted. The pages stayed up.',
       none: 'Nothing had to restart.',
     }[request.restarts ?? 'none'],
   )
@@ -639,8 +739,8 @@ async function serve({ data, env, live, onboarding }: Settings) {
   let failed = false
   let started = false
   let applied = (live && readFile<Answer>(scratch, answerFile)?.applied) || []
-  const answer = (ok: boolean) => {
-    if (live) putFile(scratch, answerFile, { id: deployed, ok, notes, applied })
+  const answer = (ok: boolean, waits?: boolean) => {
+    if (live) putFile(scratch, answerFile, { id: deployed, ok, notes, applied, moves: true, waits })
     deployed = null
     notes = []
   }
@@ -648,12 +748,18 @@ async function serve({ data, env, live, onboarding }: Settings) {
   const run = (
     name: string,
     command: string[],
-    more: { env?: object; cwd?: string; line?: (line: string) => void; quiet?: boolean } = {},
+    more: {
+      env?: object
+      cwd?: string
+      line?: (line: string) => void
+      quiet?: boolean
+      ipc?: boolean
+    } = {},
   ) => {
     const child = spawn(command[0]!, command.slice(1), {
       cwd: more.cwd ?? checkout,
       env: { ...clean, ...more.env },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe', ...(more.ipc ? (['ipc'] as const) : [])],
     })
     const held: string[] = []
     for (const stream of [child.stdout, child.stderr])
@@ -674,7 +780,8 @@ async function serve({ data, env, live, onboarding }: Settings) {
       child.once('close', (code) => {
         running.delete(it)
         // A step that went well has nothing to say.
-        if (code && !stopping) for (const line of held) console.error(`[${name}] ${line}`)
+        if (code && !stopping && !more.line)
+          for (const line of held) console.error(`[${name}] ${line}`)
         done(code)
       })
     })
@@ -753,6 +860,14 @@ async function serve({ data, env, live, onboarding }: Settings) {
   const state = join(scratch, live ? 'dev-live.json' : 'dev-copy.json')
 
   let vite: ReturnType<typeof run> | undefined
+  // The page server says whether an open page has unsaved changes, and is told when pages must
+  // wait for the API. See `followDeploys` in apps/app/vite.config.ts.
+  let unsaved = false
+  const pages = (tell: 'hold' | 'done') =>
+    new Promise<void>((done) => {
+      if (!vite?.child.connected) return done()
+      vite.child.send({ pages: tell }, () => done())
+    })
   let built: string | undefined
   let changed = true
   const finish = (...args: string[]) => run('pikku', pikku(...args), { quiet: true }).ended
@@ -828,10 +943,11 @@ async function serve({ data, env, live, onboarding }: Settings) {
       return console.log('The API server restarted with your change.')
     }
     let shown = () => {}
-    const pages = new Promise<void>((done) => (shown = done))
+    const serving = new Promise<void>((done) => (shown = done))
     vite = run('app', [join(checkout, 'node_modules/.bin/vite'), 'dev', '--port', String(app)], {
       cwd: join(checkout, 'apps/app'),
       env: { VITE_API_PROXY: `http://127.0.0.1:${api}` },
+      ipc: live,
       line: (line) => {
         if (!line.includes('Local')) return
         writeFileSync(address, url + '/app\n')
@@ -844,8 +960,9 @@ async function serve({ data, env, live, onboarding }: Settings) {
         console.log(notes + '\n')
       },
     })
+    vite.child.on('message', (said: { unsaved?: boolean }) => (unsaved = !!said.unsaved))
     const closed = vite.ended.then(() => stop(1, 'Stopped: the page server ended.'))
-    await Promise.race([pages, closed])
+    await Promise.race([serving, closed])
     // The same pages for Job Applier RC, on its own server and data. If this ends, nothing else does.
     if (live && !stopping && existsSync(`/Applications/${channels.rc.name}.app`)) {
       const port = String(candidatePort + 1)
@@ -894,30 +1011,73 @@ async function serve({ data, env, live, onboarding }: Settings) {
   await update()
   if (!live || stopping) return
   // The server is up, or its output says what to fix. From here a deploy can be asked for.
-  const take = () => {
+  const take = async () => {
     const request = readFile<Deploy>(scratch, deployFile)
     if (!request || stopping) return
     if (request.restarts === 'all')
       return void stop(again, 'Restarting for a deploy with new dependencies.')
     rmSync(join(scratch, deployFile), { force: true })
+    if (request.pull && unsaved) {
+      deployed = request.id
+      return answer(false, true)
+    }
+    if (request.reload) await pages('hold')
+    let there = true
+    try {
+      move(checkout, request)
+    } catch (error) {
+      there = false
+      notes.push(error instanceof Error ? error.message : String(error))
+    }
     allowed = migrationFiles().join()
     if (request.restarts) changed = true
     if (request.generate) built = undefined
-    void update().then(
-      () => {
-        deployed = request.id
-        answer(current)
-      },
-      (error: Error) => stop(1, error.message),
-    )
+    await update()
+    if (current) await pages('done')
+    deployed = request.id
+    answer(there && current)
   }
+  const taken = () => void take().catch((error: Error) => stop(1, error.message))
   watch(scratch, (_event, file) => {
-    if (file === deployFile) take()
+    if (file === deployFile) taken()
   })
   started = true
   answer(current && !failed)
   // One that was asked for during the start.
-  take()
+  taken()
+
+  // What is merged comes in by itself, through the same command as a person's deploy.
+  let seen: string | undefined
+  let told = ''
+  const pull = async () => {
+    let main = ''
+    const remote = ['git', 'ls-remote', 'origin', 'refs/heads/main']
+    const asked = run('main', remote, {
+      quiet: true,
+      env: { GIT_TERMINAL_PROMPT: '0' },
+      line: (l) => (main ||= l),
+    })
+    // pikku-allow-timer: Bound this owned child process. Its end clears the deadline.
+    const late = setTimeout(() => asked.child.kill('SIGKILL'), 20_000)
+    const code = await asked.ended
+    clearTimeout(late)
+    main = /^[0-9a-f]{40}(?=\s)/.exec(main)?.[0] ?? ''
+    // Without a network there is nothing to say. An unsaved page would only be asked again.
+    if (code !== 0 || !main || main === seen || unsaved || stopping) return
+    const lines: string[] = []
+    const args = ['deploy', '--checkout', checkout, '--pull']
+    const command = [process.execPath, '--no-env-file', fileURLToPath(import.meta.url), ...args]
+    const ended = await run('main', command, { quiet: true, line: (l) => lines.push(l) }).ended
+    // A commit that fails or waits for a person is not tried again. The next one is.
+    if (ended !== later) seen = main
+    const text = lines.map((line) => `[main] ${line}`).join('\n')
+    if (text && text !== told && !stopping) console.log(text)
+    told = text
+  }
+  const next = () =>
+    // pikku-allow-timer: Developer command, never deployed. One look ends before the next.
+    setTimeout(() => void pull().catch(console.error).finally(next), 30_000)
+  next()
 }
 
 async function main() {
@@ -925,6 +1085,7 @@ async function main() {
     allowPositionals: true,
     options: {
       unload: { type: 'string' },
+      pull: { type: 'boolean', default: false },
       data: { type: 'string' },
       from: { type: 'string' },
       fresh: { type: 'boolean', default: false },
@@ -951,7 +1112,10 @@ async function main() {
     )
   }
   if (mode === 'prepare' && folder) return prepare(folder, values.backup)
-  if (mode === 'deploy') return deploy(resolve(values.checkout), values.unload)
+  if (mode === 'deploy') {
+    await deploy(resolve(values.checkout), values)
+    return
+  }
   if (mode === 'live') return keepLive(values.data ? ['--data', values.data] : [])
   if (mode === 'serve-live') {
     const settings = liveSettings(values.data ?? installed)
