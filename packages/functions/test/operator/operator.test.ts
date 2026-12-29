@@ -29,6 +29,8 @@ const tools: Record<string, string | null> = {
   listResumes: null,
   setMainResume: null,
   forkResume: null,
+  readResumeBranches: '/resume/branches/read',
+  createResumeBranch: '/resume/branches/create',
   updateResume: null,
   setResumeFolder: null,
   previewResumeMerge: null,
