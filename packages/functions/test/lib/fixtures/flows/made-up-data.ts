@@ -32,7 +32,13 @@ if (!process.env.LIVE_SERVER_PROGRAMS) {
     folders.put('chatgpt/plan.json', '{}')
     env[chatGptApp.override] = folders.program('chatgpt/program', chatGptProgram)
     env.JOB_APPLIER_CLAUDE_BIN = folders.program('claude-installer', claudeProgram)
-    env.JOB_APPLIER_BROWSER_BIN = folders.program('bin/browser', chromeProgram(linkedInPages()))
+    // Nobody is signed in there at first. Its sign-in page lets a person in the second time.
+    const signIn = {
+      '/feed/': { otherwise: '/login' },
+      '/login': { signs: 'in', onward: '/feed/' } as const,
+    }
+    const browser = chromeProgram(linkedInPages(signIn))
+    env.JOB_APPLIER_BROWSER_BIN = folders.program('bin/browser', browser)
     // Without the message that waits in the shared files, for a job this tracker does not have.
     folders.put('app/local/outreach/queue.json', JSON.stringify({ boards: {} }))
   }

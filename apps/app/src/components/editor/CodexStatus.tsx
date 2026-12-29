@@ -68,6 +68,8 @@ export function CodexNotice({ status }: { status: Pick<Status, 'data' | 'isError
       m.codex__tab()
     ) : run.reason === 'fileAccess' ? (
       m.codex__issue_fileAccess()
+    ) : run.reason === 'signIn' || run.reason === 'no_browser' ? (
+      m.browser__turnSignIn()
     ) : run.reason === 'browser' || run.reason === 'permission' ? (
       m.codex__browser()
     ) : run.reason === 'missing' ? (

@@ -26,6 +26,8 @@ export const ErrorCode = z.enum([
   'unknown_outcome',
   'unavailable',
   'cancelled',
+  /** No browser could do it and nothing was started. It waits to be asked in one that can. */
+  'no_browser',
 ])
 
 /** What can stop an assistant before a task is tried. Each has its own message and fix. */
@@ -52,6 +54,10 @@ export type TaskRequest<T> = {
   signal: AbortSignal
   /** The workflow run that waits for the answer. When it is over, the task is too. */
   runId?: string
+  /** It needs the person's LinkedIn sign-in, so a browser without one is no use. */
+  linkedin?: boolean
+  /** The browser it is asked in, and what to ask should it move to the other one. */
+  browser?: BrowserUse
   /** What the worker may ask the app while it works, such as leave to send. */
   steps?: BoundSteps
   /** Only for an assistant that is started and can be asked in one lasting thread per job. */
@@ -63,7 +69,17 @@ export type TaskRequest<T> = {
     verify: () => Promise<void>
     /** Each browser action it reports, with the problem it met. */
     acted?: (issue?: string) => Promise<void>
+    /** The saved request it belongs to. From it the thread is found again after a restart. */
+    turn?: { jobId: string; requestId: string; attempt: number }
   }
+}
+
+export type BrowserUse = {
+  use: 'background' | 'person'
+  /** JSON. Null when the task stays where it is, whatever happens. */
+  again: string | null
+  /** How often it moved already. */
+  moves: number
 }
 
 export type TaskError = {
@@ -189,7 +205,10 @@ export const browserWork: readonly z.infer<typeof Capability>[] = ['browser.read
 /** Browser work a person waits on: a form to fill or an approved message. It goes before reading. */
 export const awaitedWork: z.infer<typeof Capability> = 'browser.act'
 
-/** A browser worker's own reason for stopping before the work was done. */
+/**
+ * A browser worker's own reason for stopping before the work was done. `signIn` is a plain sign-in
+ * page only. A check, a limit or a restriction is `review`, which no other browser may go around.
+ */
 export const Blocked = z.strictObject({
-  blocked: z.enum(['browser', 'workspace', 'tab', 'review', 'fileAccess']),
+  blocked: z.enum(['browser', 'signIn', 'workspace', 'tab', 'review', 'fileAccess']),
 })

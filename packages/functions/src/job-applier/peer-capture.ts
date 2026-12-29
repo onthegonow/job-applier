@@ -4,11 +4,10 @@ import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { Blocked } from '../providers/contract.js'
-import { collectTask, ProviderError, startTask, type StartedTask } from '../providers/registry.js'
+import { collectTask, ProviderError, type StartedTask } from '../providers/registry.js'
 import { taskQueue } from '../providers/task-queue.js'
 import type { StepServices } from '../providers/task-steps.js'
-import { browserChoice } from '../services/background-browser.js'
-import { inChosenBrowser } from './browser-steps.js'
+import { useBrowser } from './use-browser.js'
 import { linkedInTask, releaseBrowser, type TaskStep } from './outreach-run.js'
 import { browserRun } from './outreach.js'
 import type { PeerPart, PeerProblem, PeerTaskAnswer, PeerWork } from './peer-capture.schemas.js'
@@ -93,7 +92,7 @@ const rules = [
   'Work at a calm pace, one page after the other in one tab, never in parallel tabs. Close every tab you opened and no other.',
 ].join('\n')
 const stops =
-  'Stop at once, without another try or a way around it, when LinkedIn shows a sign-in page, a CAPTCHA, a limit or an unusual-activity notice. Then return only {"blocked":"browser"} for missing browser access or a sign-in page, or {"blocked":"review"} for a CAPTCHA, a limit, an unusual-activity notice or anything else that needs the person.'
+  'Stop at once, without another try or a way around it, when LinkedIn shows a sign-in page, a CAPTCHA, a limit or an unusual-activity notice. Then return only {"blocked":"browser"} for missing browser access, {"blocked":"signIn"} for a plain sign-in page, or {"blocked":"review"} for a CAPTCHA, a limit, an unusual-activity notice or anything else that needs the person.'
 const profileShape =
   '{"url":"","name":"","headline":"","company":"current employer","companySize":"","industry":"","location":"","about":"","experience":[{"title":"","company":"","dates":"","location":"","description":""}],"skills":[""],"education":[""],"unreadable":[""],"extras":{"featured":null,"recommendations":null}}'
 const profileRules = [
@@ -178,34 +177,32 @@ export async function startPart(
     if ((await browserRun(db)) !== runId || !(await findStudy(db, studyId))) throw Error('expired')
   }
   await wanted()
-  const request = await inChosenBrowser(s, {
+  const task = await useBrowser(s, {
     ...linkedInTask(step),
     capability: 'browser.read' as const,
     prompt: asked.prompt,
     schema: asked.schema as z.ZodType<unknown>,
-    thread: { title: 'Job Applier · Role examples', opened: async () => {}, verify: wanted },
+    thread: { title: 'Job Applier · Analyze LI Profile', opened: async () => {}, verify: wanted },
   })
-  return { going: true, task: await startTask(db, request) }
+  return { going: true, task }
 }
 
 type Saved = { going: boolean; problem: PeerProblem | null }
 const on: Saved = { going: true, problem: null }
 const over: Saved = { going: false, problem: null }
 
-/** A sign-in the background browser met comes as `review`, and only its own record says so. */
-async function blockedBy(db: Db, { blocked }: z.infer<typeof Blocked>): Promise<PeerProblem> {
-  if (blocked !== 'review') return 'sign_in'
-  const { use, linkedin } = await browserChoice(db)
-  return use === 'background' && linkedin === 'signed_out' ? 'sign_in' : 'limit'
-}
+const blockedBy = ({ blocked }: z.infer<typeof Blocked>): PeerProblem =>
+  blocked === 'review' ? 'limit' : 'sign_in'
 
 /** Why the assistant itself could not do it, when only the person can change that. */
 const refusedBy = ({ code }: ProviderError): PeerProblem | null =>
   code === 'signed_out' || code === 'unavailable'
     ? 'assistant'
-    : code === 'needs_user'
-      ? 'limit'
-      : null
+    : code === 'no_browser'
+      ? 'sign_in'
+      : code === 'needs_user'
+        ? 'limit'
+        : null
 
 /**
  * Keeps the answer to one part. It can run twice: people keep their places, and a batch marks only
@@ -229,13 +226,13 @@ export async function savePart(
   try {
     if (part === 'people') {
       const answer = await collectTask(db, task, PeopleAnswer)
-      if ('blocked' in answer) return { going: false, problem: await blockedBy(db, answer) }
+      if ('blocked' in answer) return { going: false, problem: blockedBy(answer) }
       if (!(await saveFound(db, studyId, answer.people))) return over
       return { ...on, going: (await findStudy(db, studyId))!.counts.found >= fewestPeers }
     }
     const batch = await batchOf(db, studyId, part)
     const answer = await collectTask(db, task, ProfilesAnswer)
-    if ('blocked' in answer) return { going: false, problem: await blockedBy(db, answer) }
+    if ('blocked' in answer) return { going: false, problem: blockedBy(answer) }
     // A page that gave neither text says nothing about how the person presents themselves.
     const read = answer.profiles.filter(
       ({ url, about, experience }: PeerRead) =>

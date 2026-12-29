@@ -7,6 +7,7 @@ import type { SingletonServices } from '#pikku/function'
 import type { Rule } from '../learning/learning.schemas.js'
 import { suggestPeerRule } from '../learning/suggest-rules.js'
 import { taskQueue } from '../providers/task-queue.js'
+import { waitsForPerson } from '../services/background-browser.js'
 import { readJobSearch } from './onboarding.js'
 import { digest } from './storage.js'
 import {
@@ -134,6 +135,8 @@ async function waitingFor(db: Db, row: StudyRow, runs?: Runs) {
   )
     return 'limit'
   if (reads) {
+    // It keeps its turn while neither browser can go on, until the person signs in to one.
+    if (await waitsForPerson(db, runId)) return 'signIn'
     const seat = db.selectFrom('jobApplierOutreachState').select('browserRun')
     return (await seat.executeTakeFirst())?.browserRun === runId ? null : 'browser'
   }

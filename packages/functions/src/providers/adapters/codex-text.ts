@@ -45,6 +45,7 @@ const messages: Record<TaskError['code'], string> = {
   unknown_outcome: 'The outcome is not known.',
   unavailable: 'Codex cannot do this task yet.',
   cancelled: 'The task was cancelled.',
+  no_browser: 'No browser that is signed in can do this now.',
 }
 
 // The reasons `codexTurn` gives. Any other failure counts as interrupted.
@@ -52,6 +53,7 @@ const reasons: Record<string, TaskError['code']> = {
   response: 'invalid_output',
   permission: 'needs_user',
   browser: 'needs_user',
+  signIn: 'needs_user',
   workspace: 'needs_user',
   tab: 'needs_user',
   review: 'needs_user',
@@ -218,7 +220,15 @@ export function codexProvider({ kysely, turn = codexTurn, home }: Deps): Provide
       if ((await stored.check(taskId)).state === 'ready') return
       const startedMs = Date.now()
       const once = changesOutside(capability)
-      const task = { taskId, provider: id, kind: capability, deadlineMs, runId, once }
+      const task = {
+        taskId,
+        provider: id,
+        kind: capability,
+        deadlineMs,
+        runId,
+        once,
+        browser: request.browser,
+      }
       // Recorded first, so a crash during the turn is found and the work is not repeated.
       if (once && supported.includes(capability) && !(await queue.begin(task))) return
       await queue.store(task, startedMs, await outcome(turn, request))

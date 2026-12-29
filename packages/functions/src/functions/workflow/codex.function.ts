@@ -18,6 +18,7 @@ import {
   saveTurn,
   startTurn,
   turnDone,
+  turnMoves,
 } from '../../job-applier/codex-actions.js'
 import {
   claim,
@@ -87,7 +88,10 @@ export const checkAssistantTurn = pikkuSessionlessFunc({
   description: 'Say whether a request is answered, failed or cancelled.',
   input: StartedTurn,
   output: TurnProgress,
-  func: async ({ kysely }, turn) => ({ done: await turnDone(kysely, turn) }),
+  func: async ({ kysely }, turn) => ({
+    done: await turnDone(kysely, turn),
+    moves: await turnMoves(kysely, turn),
+  }),
 })
 export const saveAssistantTurn = pikkuSessionlessFunc({
   description: 'Check an answer against the saved records, save it and finish the request.',

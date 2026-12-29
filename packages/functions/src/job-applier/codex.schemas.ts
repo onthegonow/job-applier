@@ -16,7 +16,11 @@ export const AssignedTurn = TurnTicket.extend({
   once: z.boolean().optional(),
 })
 export const StartedTurn = AssignedTurn.extend({ version: z.number().int().optional() })
-export const TurnProgress = z.object({ done: z.boolean() })
+export const TurnProgress = z.object({
+  done: z.boolean(),
+  /** Its browser could not do it and nothing was begun, so it goes on in another one. */
+  moves: z.boolean(),
+})
 export const TurnFailure = TurnTicket.extend({ message: z.string() })
 export const FieldIssue = z.enum([
   'browser',

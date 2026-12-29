@@ -8,7 +8,7 @@ import {
 import { refuseInPreview } from '../lib/preview.js'
 import { editApplication, assertOpen } from './submission.js'
 import { pendingField, verifiedPage } from './fill-progress.js'
-import { fillWork } from './form-steps.js'
+import { fillWork, turnThread } from './form-steps.js'
 import { z } from 'zod'
 import { jobApplierPaths, type JobApplierPaths } from './storage.js'
 import { browserWork, updateTracker } from './tracker.js'
@@ -26,7 +26,8 @@ import {
   pinnedProvider,
   startTask,
 } from '../providers/registry.js'
-import { inChosenBrowser } from './browser-steps.js'
+import { linkedIn } from './browser-steps.js'
+import { useBrowser } from './use-browser.js'
 import { bindSteps, type StepServices } from '../providers/task-steps.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { ActionError } from './codex-client.js'
@@ -339,59 +340,51 @@ export function startTurn(
     if (fill && !(await beginFill(db, turn))) return block('interrupted')
     await active()
     const { jobId, requestId, attempt } = turn
+    const address = Address.safeParse(asked.data).data ?? {}
     const browser = {
       capability: fill ? ('browser.act' as const) : ('browser.read' as const),
       deadlineMs: (fill ? 15 : 10) * 60_000,
       steps: fill ? bindSteps(services, 'form', { jobId, requestId, attempt }) : undefined,
+      linkedin: kind === 'lead' || linkedIn(address.application || (address.url ?? '')),
       thread: {
-        title: asked.title ?? 'Job Applier · ' + jobId,
+        ...turnThread(db, turn, asked.title ?? 'Job Applier · ' + jobId, fill, active),
         id: opened.threadId,
-        async opened(threadId: string) {
-          await active()
-          await edit(db, turn).set({ threadId, updatedAt: Date.now() }).execute()
-        },
-        verify: active,
-        acted: fill ? (issue?: string) => fieldActivity(db, turn, issue) : undefined,
       },
     }
     const text = { capability: 'text' as const, deadlineMs: 5 * 60_000 }
     const schema = await kinds[kind].schema(open)
-    await untilCancelled(active, async (signal) =>
-      startTask(
-        db,
-        await inChosenBrowser(services, {
-          ...(kind === 'review' ? text : browser),
-          taskId: requestId,
-          runId,
-          prompt: prompt(kind, asked.data).join('\n'),
-          schema,
-          effort: 'medium',
-          tools: [],
-          signal,
-        }),
-        turn.provider,
-      ),
-    )
+    await untilCancelled(active, async (signal) => {
+      const request = {
+        taskId: requestId,
+        runId,
+        prompt: prompt(kind, asked.data).join('\n'),
+        schema,
+        effort: 'medium' as const,
+        tools: [],
+        signal,
+      }
+      if (kind === 'review') return startTask(db, { ...request, ...text }, turn.provider)
+      return useBrowser(services, { ...request, ...browser }, turn.provider)
+    })
     return { ...turn, version: asked.version }
   })
 }
 
-/** What the browser reported between two field reports. */
-async function fieldActivity(db: Store, turn: OwnedTurn, issue?: string) {
-  await changeProgress(db, turn, (progress) => {
-    const field = pendingField(progress)
-    const known = FieldIssue.safeParse(issue).data
-    if (known && field) field.issue = known
-    progress.activityAt = Date.now()
-  })
-}
+/** The page this work begins on. */
+const Address = z.object({ url: z.string().nullish(), application: z.string().nullish() })
 
 /** Whether there is an answer or a failure to save, or nobody wants it any more. */
 export async function turnDone(db: Store, turn: Assigned) {
   if (!(await isActive(db, turn))) return true
-  const { state } = await checkTask(db, { taskId: turn.requestId, provider: turn.provider })
-  return state === 'ready' || state === 'failed'
+  return ['ready', 'failed'].includes((await turnTask(db, turn)).state)
 }
+/** Whether it ended only because its browser could not do it, and so goes on in another. */
+export async function turnMoves(db: Store, turn: Assigned) {
+  const task = await turnTask(db, turn)
+  return task.state === 'failed' && task.error.code === 'no_browser'
+}
+const turnTask = (db: Store, { requestId: taskId, provider }: Assigned) =>
+  checkTask(db, { taskId, provider })
 
 /** Local records only, so Pikku may repeat it: the answer stays until it is saved. */
 export function saveTurn(services: StepServices, turn: Started, paths = jobApplierPaths()) {

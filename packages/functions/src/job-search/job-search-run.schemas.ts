@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { JobId } from '../schemas/applications/application-cli.schemas.js'
+import { StartedTextTask } from '../schemas/assistant/text-task.schemas.js'
 
 export const searchLimits = { places: 10, jobs: 10, mostJobs: 25 }
 const place = z.string().trim().min(1).max(200)
@@ -99,12 +100,17 @@ export const SearchPlan = z.object({
     }),
   ),
 })
-export const FindPlaceInput = z.object({ runId: z.string(), place })
+/** Given once an assistant answered. The step then takes that answer and opens no page itself. */
+const task = StartedTextTask.optional()
+/** Job Applier's own browser cannot do it now, so the step after this asks an assistant. */
+const elsewhere = z.boolean().optional()
+export const FindPlaceInput = z.object({ runId: z.string(), place, task })
 export const FoundPlace = z.object({
   name: z.string().nullable(),
   geoId: z.string().nullable(),
   problem: z.string().nullable(),
   stop: SearchStop.nullable(),
+  elsewhere,
 })
 export const SearchPlaceInput = z.object({
   runId: z.string(),
@@ -116,6 +122,7 @@ export const SearchPlaceInput = z.object({
   /** The jobs of this place that were opened before, and those of them that were added. */
   opened: z.array(JobId),
   added: z.array(JobId),
+  task,
 })
 export const OpenJob = Job.extend({
   jobId: JobId,
@@ -133,8 +140,15 @@ export const SearchedPlace = z.object({
   open: z.array(OpenJob),
   problem: z.string().nullable(),
   stop: SearchStop.nullable(),
+  elsewhere,
 })
-export const OpenJobInput = z.object({ runId: z.string(), place, name: z.string(), job: OpenJob })
+export const OpenJobInput = z.object({
+  runId: z.string(),
+  place,
+  name: z.string(),
+  job: OpenJob,
+  task,
+})
 const FoundJob = PlaceSearch.shape.added.element.extend({ batchId: z.string() })
 export const OpenedJob = z.object({
   /** Set when it fits: what to add, and the capture that holds its posting. */
@@ -142,8 +156,21 @@ export const OpenedJob = z.object({
   tracked: z.boolean(),
   reason: z.string().nullable(),
   stop: SearchStop.nullable(),
+  elsewhere,
 })
 export const SaveJobInput = z.object({ place, job: OpenJob, found: FoundJob })
+/** What to ask in the browser that can do it. */
+export const AskSearchInput = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('place'), runId: z.string(), place }),
+  z.object({
+    kind: z.literal('results'),
+    runId: z.string(),
+    place,
+    words: z.string(),
+    geoId: z.string(),
+  }),
+  z.object({ kind: z.literal('job'), runId: z.string(), place, job: OpenJob }),
+])
 export const SavedJob = z.object({
   added: PlaceSearch.shape.added.element.nullable(),
   tracked: z.boolean(),

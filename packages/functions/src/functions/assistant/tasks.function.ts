@@ -1,8 +1,10 @@
 import type { JSONValue } from '@pikku/core/utils'
+import { z } from 'zod'
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { readBinding } from '../../job-applier/lead-feed.js'
 import { isPaused } from '../../job-applier/pause.js'
+import { shareTaskBrowser } from '../../job-applier/use-browser.js'
 import { kindsFor } from '../../providers/worker-kinds.js'
 import { Blocked } from '../../providers/contract.js'
 import { answerStep, StepHandlerName } from '../../providers/task-steps.js'
@@ -42,12 +44,13 @@ export const claimAssistantTask = pikkuSessionlessFunc({
   auth: false,
   input: ClaimTaskInput,
   output: ClaimTaskOutput,
-  func: async ({ kysely }, { taskId, sessionId, worker }) => ({
+  func: async ({ kysely }, { taskId, sessionId, worker }) => {
     // A claim starts work, so while work is paused the task keeps waiting unclaimed.
-    claim: (await isPaused({ kysely }))
-      ? null
-      : await taskQueue(kysely).claim(taskId, sessionId, kindsFor(worker)),
-  }),
+    if (await isPaused({ kysely })) return { claim: null }
+    const claim = await taskQueue(kysely).claim(taskId, sessionId, kindsFor(worker))
+    if (claim) await shareTaskBrowser(kysely)
+    return { claim }
+  },
 })
 
 export const answerAssistantTaskStep = pikkuSessionlessFunc({
@@ -56,15 +59,20 @@ export const answerAssistantTaskStep = pikkuSessionlessFunc({
   input: TaskStepInput,
   output: TaskStepOutput,
   func: async (
-    { kysely, catalogSheets, backgroundBrowser },
+    { kysely, catalogSheets, backgroundBrowser, workflowService, logger },
     { taskId, claimToken, name, input },
   ) => {
     const step = await taskQueue(kysely).step(taskId, claimToken)
     if (!step) return { live: false, answer: null }
     const handler = StepHandlerName.parse(step.handler)
+    // In the person's browser these calls release what is entered. The app's own marks each act.
+    if (handler !== 'browser') await taskQueue(kysely).startedWork(taskId)
     try {
       const services = { kysely, catalogSheets, backgroundBrowser }
       const answer = await answerStep(services, { ...step, handler }, { name, input })
+      // The task may have ended here, to go on in the other browser.
+      if (z.looseObject({ stop: z.literal(true) }).safeParse(answer).success)
+        await tellWaiters({ kysely, workflowService, logger })
       return { live: true, answer: answer as JSONValue }
     } catch (error) {
       const { data } = Blocked.shape.blocked.safeParse((error as Error).message)
@@ -92,6 +100,7 @@ export const submitAssistantTask = pikkuSessionlessFunc({
   output: SubmitTaskOutput,
   func: async ({ kysely, workflowService, logger }, { taskId, claimToken, answer }) => {
     const outcome = await taskQueue(kysely).submit(taskId, claimToken, answer)
+    await shareTaskBrowser(kysely)
     await tellWaiters({ kysely, workflowService, logger })
     return outcome
   },
@@ -104,6 +113,7 @@ export const releaseAssistantTask = pikkuSessionlessFunc({
   output: ReleaseTaskOutput,
   func: async ({ kysely, workflowService, logger }, { taskId, claimToken, reason }) => {
     const released = await taskQueue(kysely).release(taskId, claimToken, reason)
+    await shareTaskBrowser(kysely)
     await tellWaiters({ kysely, workflowService, logger })
     return { released }
   },
@@ -121,6 +131,7 @@ export const waitForAssistantTasks = pikkuSessionlessFunc({
     await queue.listening()
     const { tasks: waiting } = await whatWaits(kysely, main, repeat)
     // Looking also ends tasks whose worker went silent.
+    await shareTaskBrowser(kysely)
     await tellWaiters({ kysely, workflowService, logger })
     return { chosen: true, waiting }
   },

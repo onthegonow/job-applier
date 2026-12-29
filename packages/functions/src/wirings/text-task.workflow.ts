@@ -32,6 +32,36 @@ export const waitForTextTask = pikkuWorkflowFunc({
         retryDelay: '2s',
       })
     }
+    // Browser work whose browser is signed out or did not start, before anything was begun. It goes
+    // on in the other one, or waits for the person to sign in to either.
+    if (task.code === 'no_browser') {
+      const started = { taskId: data.taskId, provider: data.provider }
+      await workflow.do('Say which browser goes on', 'tellAboutBrowser', started, {
+        retries: 2,
+        retryDelay: '2s',
+      })
+      const browser = await workflow.waitFor('Wait for a browser that is signed in', {
+        check: 'checkBrowserReady',
+        input: started,
+        until: (r) => r.ready,
+        every: '30s',
+        timeout: '24h',
+      })
+      if (!browser.timedOut) {
+        if (browser.result.once)
+          await workflow.do('Do it in that browser', 'askInReadyBrowser', started, { retries: 0 })
+        else
+          await workflow.do('Read in that browser', 'askInReadyBrowser', started, {
+            retries: 2,
+            retryDelay: '2s',
+          })
+        task = await workflow.do('Wait for that browser', 'waitForTextTask', data, {
+          retries: 2,
+          retryDelay: '2s',
+          compensate: false,
+        })
+      }
+    }
     return task
   },
 })

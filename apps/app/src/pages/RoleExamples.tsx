@@ -107,6 +107,7 @@ const Working = (({ className }: { className?: string }) => (
 
 const waits = {
   browser: m.peers__waitBrowser,
+  signIn: m.peers__waitSignIn,
   votes: m.peers__waitVotes,
   limit: m.peers__waitLimit,
 }

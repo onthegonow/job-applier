@@ -11,24 +11,28 @@ import { nextStep } from '../../job-applier/onboarding.js'
 import { BrowserSetupStep } from '../../job-applier/onboarding.schemas.js'
 import { jobApplierPaths } from '../../job-applier/storage.js'
 import { refuseInPreview } from '../../lib/preview.js'
-import { shareBrowserChoice } from '../../providers/task-access.js'
+import { shareTaskBrowser } from '../../job-applier/use-browser.js'
 
 export const setUpBrowser = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read or change which browser does LinkedIn work and form filling. With `use: background` Job Applier runs its own browser out of sight, where the person signs in to LinkedIn once: `signIn` opens that window, and only the person types there. `linkedin` says whether it is signed in. During setup, `guide` says what comes next. Change it only when the person says so.',
+    'Read or change which browser does LinkedIn work and form filling. With `use: background` Job Applier runs its own browser out of sight, where the person signs in to LinkedIn once: `signIn` opens that window, and only the person types there. `linkedin` says whether it is signed in. While that sign-in is over, LinkedIn work goes on in the person’s own browser by itself; `personProblem` says that this one cannot do it either, and `retryPerson` tries it again once the person says it is ready. During setup, `guide` says what comes next. Change it only when the person says so.',
   auth: false,
   input: BrowserSetupInput,
   output: BrowserSetupStep,
-  func: async ({ kysely, workflowService, backgroundBrowser: browser }, { use, signIn, check }) => {
-    if (use || signIn || check) refuseInPreview()
+  func: async (
+    { kysely, workflowService, backgroundBrowser: browser },
+    { use, signIn, check, retryPerson },
+  ) => {
+    if (use || signIn || check || retryPerson) refuseInPreview()
     const { browser: installed } = await browser.state()
     if ((use === 'background' || signIn || check) && !installed)
       throw new ConflictError('Install Google Chrome or Brave first.')
     if (use) {
       await browser.choose(use)
-      shareBrowserChoice(use === 'background')
+      await shareTaskBrowser(kysely)
     }
+    if (retryPerson) await browser.retryPerson()
     if ((signIn || check) && !(await browser.inUse()))
       throw new ConflictError('Choose Job Applier’s own browser first.')
     try {

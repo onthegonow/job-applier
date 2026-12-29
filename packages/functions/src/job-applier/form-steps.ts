@@ -1,6 +1,13 @@
 import { z } from 'zod'
 import type { StepHandler, StepServices } from '../providers/task-steps.js'
-import { changeProgress, isActive, lookup, type OwnedTurn } from './codex-queue.js'
+import {
+  changeProgress,
+  edit,
+  isActive,
+  lookup,
+  type OwnedTurn,
+  type Store,
+} from './codex-queue.js'
 import { FieldIssue, FieldReport, FillProgress, TurnTicket } from './codex.schemas.js'
 import { planFields } from './fill-fields.js'
 import { pendingField, recordField, startProgress, type Progress } from './fill-progress.js'
@@ -134,3 +141,40 @@ export const formSteps: StepHandler = {
     }
   },
 }
+
+/** What a turn's own thread reports, and when its work is no longer wanted. */
+export function turnThread(
+  db: Store,
+  turn: OwnedTurn,
+  title: string,
+  fill: boolean,
+  verify = async () => {
+    if (!(await isActive(db, turn))) throw new Error('cancelled')
+  },
+) {
+  const { jobId, requestId, attempt } = turn
+  return {
+    title,
+    turn: { jobId, requestId, attempt },
+    async opened(threadId: string) {
+      await verify()
+      await edit(db, turn).set({ threadId, updatedAt: Date.now() }).execute()
+    },
+    verify,
+    acted: fill ? (issue?: string) => fieldActivity(db, turn, issue) : undefined,
+  }
+}
+
+/** What the browser reported between two field reports. */
+async function fieldActivity(db: Store, turn: OwnedTurn, issue?: string) {
+  await changeProgress(db, turn, (progress) => {
+    const field = pendingField(progress)
+    const known = FieldIssue.safeParse(issue).data
+    if (known && field) field.issue = known
+    progress.activityAt = Date.now()
+  })
+}
+
+export { TurnTicket as Turn }
+/** Whether a saved turn still wants its answer. */
+export const turnWanted = isActive

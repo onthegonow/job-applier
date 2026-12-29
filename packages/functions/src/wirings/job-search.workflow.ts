@@ -32,12 +32,35 @@ export const searchForJobs = pikkuWorkflowFunc({
       for (const area of plan.places) {
         if (!stop && !broken) {
           try {
-            const found = await workflow.do(
+            let found = await workflow.do(
               `Look up ${area.place}`,
               'findSearchPlace',
               { runId: workflow.runId, place: area.place },
               { retries: 2, retryDelay: '10s' },
             )
+            if (found.elsewhere) {
+              const task = await workflow.do(
+                `Ask for ${area.place}`,
+                'askSearchBrowser',
+                { kind: 'place', runId: workflow.runId, place: area.place },
+                { retries: 2, retryDelay: '5s' },
+              )
+              await workflow.do(`Wait for ${area.place}`, 'waitForTextTask', task, {
+                retries: 2,
+                retryDelay: '2s',
+                compensate: false,
+              })
+              found = await workflow.do(
+                `Take ${area.place}`,
+                'findSearchPlace',
+                { runId: workflow.runId, place: area.place, task },
+                { retries: 2, retryDelay: '10s' },
+              )
+              await workflow.do(`Clear the task for ${area.place}`, 'clearTextTask', task, {
+                retries: 2,
+                retryDelay: '5s',
+              })
+            }
             stop = found.stop
             if (found.problem) unclear = true
             if (found.name && found.geoId) {
@@ -45,7 +68,7 @@ export const searchForJobs = pikkuWorkflowFunc({
               const added = area.added.map((id) => id)
               for (const search of area.searches) {
                 if (!stop && !broken) {
-                  const results = await workflow.do(
+                  let results = await workflow.do(
                     `Read ${search.id}`,
                     'searchJobPlace',
                     {
@@ -60,18 +83,96 @@ export const searchForJobs = pikkuWorkflowFunc({
                     },
                     { retries: 2, retryDelay: '10s' },
                   )
+                  if (results.elsewhere) {
+                    const task = await workflow.do(
+                      `Ask for ${search.id}`,
+                      'askSearchBrowser',
+                      {
+                        kind: 'results',
+                        runId: workflow.runId,
+                        place: area.place,
+                        words: search.words,
+                        geoId: found.geoId,
+                      },
+                      { retries: 2, retryDelay: '5s' },
+                    )
+                    await workflow.do(`Wait for ${search.id}`, 'waitForTextTask', task, {
+                      retries: 2,
+                      retryDelay: '2s',
+                      compensate: false,
+                    })
+                    results = await workflow.do(
+                      `Take ${search.id}`,
+                      'searchJobPlace',
+                      {
+                        runId: workflow.runId,
+                        place: area.place,
+                        name: found.name,
+                        geoId: found.geoId,
+                        words: search.words,
+                        limit: data.limit,
+                        opened,
+                        added,
+                        task,
+                      },
+                      { retries: 2, retryDelay: '10s' },
+                    )
+                    await workflow.do(`Clear the task for ${search.id}`, 'clearTextTask', task, {
+                      retries: 2,
+                      retryDelay: '5s',
+                    })
+                  }
                   stop = results.stop
                   for (const job of results.open) {
                     if (!stop && !broken) {
                       opened.push(job.jobId)
                       let ready = false
                       try {
-                        const listing = await workflow.do(
+                        let listing = await workflow.do(
                           `Open ${job.jobId} in ${area.place}`,
                           'openSearchedJob',
                           { runId: workflow.runId, place: area.place, name: found.name, job },
                           { retries: 2, retryDelay: '10s' },
                         )
+                        if (listing.elsewhere) {
+                          const task = await workflow.do(
+                            `Ask for ${job.jobId} in ${area.place}`,
+                            'askSearchBrowser',
+                            { kind: 'job', runId: workflow.runId, place: area.place, job },
+                            { retries: 2, retryDelay: '5s' },
+                          )
+                          await workflow.do(
+                            `Wait for ${job.jobId} in ${area.place}`,
+                            'waitForTextTask',
+                            task,
+                            {
+                              retries: 2,
+                              retryDelay: '2s',
+                              compensate: false,
+                            },
+                          )
+                          listing = await workflow.do(
+                            `Take ${job.jobId} in ${area.place}`,
+                            'openSearchedJob',
+                            {
+                              runId: workflow.runId,
+                              place: area.place,
+                              name: found.name,
+                              job,
+                              task,
+                            },
+                            { retries: 2, retryDelay: '10s' },
+                          )
+                          await workflow.do(
+                            `Clear the task for ${job.jobId} in ${area.place}`,
+                            'clearTextTask',
+                            task,
+                            {
+                              retries: 2,
+                              retryDelay: '5s',
+                            },
+                          )
+                        }
                         stop = listing.stop
                         if (listing.found) {
                           ready = true

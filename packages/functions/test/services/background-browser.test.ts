@@ -5,15 +5,19 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import type { Kysely } from 'kysely'
+import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import {
   BackgroundBrowser,
   browserChoice,
   type Leave,
 } from '../../src/services/background-browser.js'
-import { browseForMain, inChosenBrowser } from '../../src/job-applier/browser-steps.js'
+import { browseForMain } from '../../src/job-applier/browser-steps.js'
+import { useBrowser } from '../../src/job-applier/use-browser.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { installedBrowser } from '../../src/providers/detect.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
+import { fakeProvider } from '../providers/fake-provider.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
 import { standInChrome, type StandInPage } from '../lib/fixtures/stand-in-chrome.js'
@@ -53,6 +57,7 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
       ? { ...html('', { location: '/feed/foryou/' }), status: 302 }
       : { ...html('', { location: '/login' }), status: 302 },
   '/feed/foryou/': () => html('<h1>Feed</h1>'),
+  '/checkpoint/challenge/': () => html('<h1>Quick check</h1>'),
   '/form': () =>
     html(`<form action=/sent method=post>
       <label>First name <input required></label>
@@ -82,6 +87,7 @@ const canned: Record<string, StandInPage> = {
   '/test-sign-out': { signs: 'out' },
   '/feed/': { otherwise: '/login', onward: '/feed/foryou/' },
   '/feed/foryou/': {},
+  '/checkpoint/challenge/': {},
   '/form': {},
   '/listing': {
     controls: [
@@ -191,9 +197,17 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
     assert.equal(state.signingIn, false)
     assert.equal(state.linkedin, 'signed_in')
     await browser.open(leave, 'https://www.linkedin.com/test-sign-out')
-    // Any task that lands on the sign-in page stops and records it.
-    await assert.rejects(browser.open(leave, 'https://www.linkedin.com/feed/'), needs('review'))
-    assert.equal((await browserChoice(db)).linkedin, 'signed_out')
+    // Any task that lands on the sign-in page stops and records it, as one end of one sign-in.
+    const feed = 'https://www.linkedin.com/feed/'
+    await assert.rejects(browser.open(leave, feed), needs('signIn'))
+    const { linkedin, expiredAt } = await browserChoice(db)
+    assert.equal(linkedin, 'signed_out')
+    await assert.rejects(browser.open(leave, feed), needs('signIn'))
+    assert.equal((await browserChoice(db)).expiredAt, expiredAt)
+    // LinkedIn's own check is no sign-in page. Nothing may go around it.
+    const check = new URL('/checkpoint/challenge/', feed).href
+    await assert.rejects(browser.open(leave, check), needs('review'))
+    assert.equal((await browserChoice(db)).linkedin, 'check')
     await browser.close('setup')
   })
 
@@ -313,21 +327,38 @@ void test('the choice decides which browser gets a task', async (t) => {
     catalogSheets: localSheetStore(db),
     backgroundBrowser: browser,
   }
-  const request = {
-    capability: 'browser.read',
-    taskId: 'task',
-    runId: 'run',
-    prompt: 'Read it',
-  } as unknown as TaskRequest<unknown>
-  // Nobody chose yet: everything stays as it was.
-  assert.equal(await inChosenBrowser(services, request), request)
+  const provider = fakeProvider(Array(9).fill({ answer: '{}' }))
+  setProviderForTests(provider)
+  t.after(() => setProviderForTests(null))
+  const asked = async (linkedin = true) => {
+    const taskId = `task-${provider.calls.length}`
+    const request = { capability: 'browser.read', taskId, runId: 'run', prompt: 'Read it' }
+    const more = { schema: z.object({}), effort: 'medium', tools: [], deadlineMs: 1000, linkedin }
+    const { browser: used } = await useBrowser(services, {
+      ...request,
+      ...more,
+    } as unknown as TaskRequest<unknown>)
+    const { steps, browser: given } = provider.calls.at(-1)!
+    assert.equal(given!.use, used)
+    assert.equal(steps?.handler, used === 'background' ? 'browser' : undefined)
+    return { used, steps, taskId, moves: given!.again !== null }
+  }
+  // Nobody chose yet, or the person chose their own: that one gets it, and no other ever does.
+  assert.deepEqual([(await asked()).used, (await asked()).moves], ['person', false])
   await browser.choose('person')
-  assert.equal(await inChosenBrowser(services, request), request)
+  assert.deepEqual([(await asked()).used, (await asked()).moves], ['person', false])
   await browser.choose('background')
-  const { steps } = await inChosenBrowser(services, request)
-  assert.equal(steps?.handler, 'browser')
-  assert.deepEqual(steps?.context, { run: 'run', kind: 'read', inner: null })
+  const { used, steps, taskId, moves } = await asked()
+  assert.deepEqual([used, moves], ['background', true])
+  assert.deepEqual(steps?.context, { task: taskId, run: 'run', kind: 'read', inner: null })
   assert.ok(!steps?.tools.some(({ name }) => /set|attach/.test(name)))
-  const text = { ...request, capability: 'text' } as TaskRequest<unknown>
-  assert.equal(await inChosenBrowser(services, text), text)
+  // Only LinkedIn's work goes around a sign-in that is over. A check stays where it is.
+  await browser.record('signed_out')
+  assert.deepEqual([(await asked()).used, (await asked(false)).used], ['person', 'background'])
+  await browser.record('check')
+  assert.equal((await asked()).used, 'background')
+  // Without a browser to start, everything moves.
+  setEnv(t, { JOB_APPLIER_BROWSER_BIN: '/nowhere/browser' })
+  assert.equal(await browser.starts(), false)
+  assert.equal((await asked(false)).used, 'person')
 })
