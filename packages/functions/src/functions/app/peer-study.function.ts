@@ -132,9 +132,7 @@ export const deletePeerStudy = pikkuSessionlessFunc({
   auth: false,
   input: StudyKey,
   output: PeerStudyDeleted,
-  func: async ({ kysely }, { studyId }) => ({
-    deleted: await deleteStudy(kysely, studyId),
-  }),
+  func: async ({ kysely }, { studyId }) => ({ deleted: await deleteStudy(kysely, studyId) }),
 })
 
 export const learnFromPeerPicks = pikkuSessionlessFunc({
@@ -155,10 +153,7 @@ export const learnFromPeerPicks = pikkuSessionlessFunc({
       throw new ConflictError('Vote up at least three examples that were read first.')
     const next = await nextRun({ kysely, workflowService }, learnWork(studyId))
     if (next.start) {
-      await setLearnState(kysely, studyId, 'running', {
-        learnRunId: next.runId,
-        problem: null,
-      })
+      await setLearnState(kysely, studyId, 'running', { learnRunId: next.runId, problem: null })
       try {
         await rpc.startWorkflow('learnFromPeers', { studyId }, next.start)
       } catch (error) {

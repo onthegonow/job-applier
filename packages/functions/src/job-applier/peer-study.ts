@@ -33,17 +33,9 @@ const gone = () => new NotFoundError('This study was deleted.')
 
 /** One reading run for each study. A study that is opened again gets a new one. */
 export const studyWork = (studyId: string) =>
-  ({
-    workflow: 'studyRolePeers',
-    key: 'peers:' + studyId,
-    again: 'when-finished',
-  }) as const
+  ({ workflow: 'studyRolePeers', key: 'peers:' + studyId, again: 'when-finished' }) as const
 export const learnWork = (studyId: string) =>
-  ({
-    workflow: 'learnFromPeers',
-    key: 'peers:' + studyId,
-    again: 'when-finished',
-  }) as const
+  ({ workflow: 'learnFromPeers', key: 'peers:' + studyId, again: 'when-finished' }) as const
 
 /** `https://www.linkedin.com/in/<slug>/` for any link to a profile, or null for another link. */
 export function profileUrl(link: string): string | null {

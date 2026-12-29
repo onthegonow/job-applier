@@ -125,10 +125,7 @@ export async function peerPrompt(services: Services, studyId: string) {
         applicantsNote: note,
         ...shown(profile),
       })),
-    notLikeThese: down.map(({ headline, note }) => ({
-      headline,
-      applicantsNote: note,
-    })),
+    notLikeThese: down.map(({ headline, note }) => ({ headline, applicantsNote: note })),
     alreadyRecommended: settled,
     applicant: {
       linkedin: own && shown(own),
@@ -384,14 +381,7 @@ export async function saveLearned(
       refused++
       return []
     }
-    return {
-      id: idOf('resume', i),
-      target: 'resume' as const,
-      section,
-      kind,
-      text,
-      support,
-    }
+    return { id: idOf('resume', i), target: 'resume' as const, section, kind, text, support }
   })
   const ideas = [...linkedin, ...rules]
   return { kept: await saveSuggestions(kysely, studyId, ideas, refused) }
