@@ -80,10 +80,10 @@ type Step = {
   content: ReactNode
 }
 
-const some = (names: string[]) =>
-  names.length > 3
-    ? m.settings__andMore({ names: names.slice(0, 3).join(', '), count: names.length - 3 })
-    : asI18n(names.join(', '))
+function some(all: string[]) {
+  const names = all.slice(0, 3).join(', ')
+  return all.length > 3 ? m.settings__andMore({ names, count: all.length - 3 }) : asI18n(names)
+}
 
 const readings = {
   none: () => m.settings__resumeSaved(),
