@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import { claudeApp } from '../../src/providers/adapters/apps.js'
+import { bakerBranch, bakerJob } from '../lib/fixtures/areas/documents.js'
 import { accepted, standIn } from '../lib/fixtures/flows/assistant.js'
 import { page, plugin, runFolder } from '../lib/fixtures/flows/calls.js'
 import { newPerson } from '../lib/fixtures/onboarding/personas.js'
@@ -57,5 +58,47 @@ export const findsTheAppSetUp = pikkuScenarioStep<void, { complete: boolean }>({
     const { mainThread } = await post('/assistant/setup', {})
     assert.equal(mainThread?.assistant, claudeApp.id)
     return { complete: setup.complete }
+  },
+})
+
+export const makesABranch = pikkuScenarioStep<void, { branchId: string }>({
+  name: 'makesABranch',
+  description: 'chooses a role and an industry, makes the résumé branch for them and opens it',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const { roles, industries, version } = await post('/search/targets/read', {})
+    const { role, industry } = bakerBranch
+    await post('/search/targets/save', {
+      roles: [role, ...roles],
+      industries: [{ name: industry }, ...industries],
+      version,
+    })
+    const pair = { role: role.name, industry }
+    const { branches } = await post('/resume/branches/create', pair)
+    const { resume, ...first } = branches[0]
+    assert.deepEqual(first, pair)
+    assert.ok(resume)
+    const { forks } = await post('/editor/getComparison', {})
+    const { region } = forks.find(({ id }) => id === resume.id)!
+    const opened = await post('/editor/getResume', { region, fork: resume.id })
+    const main = await post('/editor/getResume', { region })
+    assert.deepEqual(opened.fields, main.fields, 'it starts as an exact copy')
+    return { branchId: resume.id }
+  },
+})
+
+export const startsAJobFromIt = pikkuScenarioStep<{ branchId: string }, { jobId: string }>({
+  name: 'startsAJobFromIt',
+  description: 'adds a job it was told about and starts its résumé from that branch',
+  virtualUser: true,
+  default: async (_services, { branchId }) => {
+    const { tool } = plugin()
+    const { jobId } = await tool<{ jobId: string }>('addJob', bakerJob)
+    // The posting names no industry in these words, so the assistant offers the branch by meaning.
+    const fork = { jobId, parent: branchId }
+    const { resume } = await tool<{ resume: { parent: string } }>('forkResume', fork)
+    assert.equal(resume.parent, branchId)
+    return { jobId }
   },
 })

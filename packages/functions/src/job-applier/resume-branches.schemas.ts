@@ -16,4 +16,6 @@ export const ResumeBranches = z.object({
   mains: z.array(z.object({ id: z.string(), displayName: z.string() })),
   /** Top roles × top industries, by combined priority. */
   branches: z.array(ResumeBranch),
+  /** What the person has not chosen yet, without which no branch can be suggested. */
+  missing: z.enum(['roles', 'industries']).nullable(),
 })

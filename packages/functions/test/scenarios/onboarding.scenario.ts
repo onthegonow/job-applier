@@ -8,5 +8,14 @@ export const onboardingScenario = pikkuScenario<void, void>({
     await scenario.given('an empty app', 'appIsEmpty', undefined)
     await scenario.when('sets it up', 'setsTheAppUp', undefined, { virtualUser: assistant })
     await scenario.then('it is set up', 'findsTheAppSetUp', undefined, { virtualUser: visitor })
+    const branch = await scenario.when('makes a branch', 'makesABranch', undefined, {
+      virtualUser: visitor,
+    })
+    await scenario.then(
+      'a job starts from it',
+      'startsAJobFromIt',
+      { branchId: branch.branchId },
+      { virtualUser: assistant },
+    )
   },
 })

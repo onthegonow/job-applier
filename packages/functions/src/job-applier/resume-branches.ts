@@ -15,15 +15,26 @@ async function load(services: Services) {
     ...pair,
     forks: forks.filter(({ row }) => covers(row, pair, targets)),
   }))
-  return { mains, branches, named: (id: string) => ({ id, displayName: names.get(id) ?? id }) }
+  const missing = !targets.roles.length
+    ? ('roles' as const)
+    : !targets.industries.length
+      ? ('industries' as const)
+      : null
+  return {
+    mains,
+    branches,
+    missing,
+    named: (id: string) => ({ id, displayName: names.get(id) ?? id }),
+  }
 }
 
 export async function readResumeBranches(
   services: Services,
 ): Promise<z.infer<typeof ResumeBranches>> {
-  const { mains, branches, named } = await load(services)
+  const { mains, branches, missing, named } = await load(services)
   return {
     mains: mains.map(({ id }) => named(id)),
+    missing,
     branches: branches.map(({ role, industry, forks }) => {
       // The first main is the default one, so its branch stands for those of the others.
       const fork = mains.flatMap(({ id }) => forks.find(({ main }) => main === id) ?? [])[0]

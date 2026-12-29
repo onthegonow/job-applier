@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { z } from 'zod'
-import { resume } from '../../src/job-applier/drafts.js'
+import { replaceMain, resume } from '../../src/job-applier/drafts.js'
+import { resumeBase } from '../../src/job-applier/resume-base.js'
 import type {
   ExportResumePdfsOutput,
   ForkResumeOutput,
@@ -12,15 +13,19 @@ import type {
   ResumeNode,
   ResumeTree,
 } from '../../src/job-applier/resume-tree.schemas.js'
+import type { ResumeBranches } from '../../src/job-applier/resume-branches.schemas.js'
+import type { ResumeData } from '../../src/job-applier/resume.schemas.js'
 import {
   exportPdf,
   letterPdf,
   mergeChanges,
+  startFromBranch,
   treeParent,
 } from '../../src/job-applier/resume-tree.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
+import { bakerReading } from '../lib/fixtures/areas/documents.js'
 import { assistantServer } from '../providers/assistant-server.test.js'
 
 type Node = z.infer<typeof ResumeNode>
@@ -60,16 +65,20 @@ process.stdout.write('%PDF-' + (long ? '/Type /Page /Type /Page ' : '') + html)`
   put(join(root, 'outputs/opportunity-scout/jobs.json'), {
     41: { company: 'Acme', title: 'Baker', review: { location: 'Berlin, Germany' }, versions: [] },
     42: { company: 'Beta/Co', title: 'Cook', review: { market: 'US remote' }, versions: [] },
+    44: { company: 'Gamma', title: 'Night Cook', review: { market: 'US remote' }, versions: [] },
+    45: { company: 'Delta', title: 'Cook', review: { location: 'Berlin, Germany' }, versions: [] },
   })
   await importJobs(db, jobApplierPaths(root))
-  const call = async (name: string, input: unknown = {}) => {
-    const response = await fetch(access.url + '/assistant/tools/call', {
+  const post = async <T>(path: string, body: unknown) => {
+    const response = await fetch(access.url + path, {
       method: 'POST',
       headers: { Origin: new URL(access.url).origin, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name, input }),
+      body: JSON.stringify(body),
     })
-    return (await response.json()) as { result?: unknown; message?: string }
+    return (await response.json()) as T
   }
+  const call = (name: string, input: unknown = {}) =>
+    post<{ result?: unknown; message?: string }>('/assistant/tools/call', { name, input })
   const tool = async <T>(name: string, input?: unknown) => {
     const { result, message } = await call(name, input)
     assert.ok(result, message ?? name)
@@ -116,7 +125,7 @@ process.stdout.write('%PDF-' + (long ? '/Type /Page /Type /Page ' : '') + html)`
   }
   const path = put(join(made, 'handoff.json'), handoff)
   const load = () => tool<z.infer<typeof ImportResumesOutput>>('importResumes', { path })
-  return { root, home, db, content, tool, refused, tree, by, load, handoff, pdf, text, entry }
+  return { root, home, db, content, post, tool, refused, tree, by, load, handoff, pdf, text, entry }
 }
 
 void test('a handoff is imported once, and the editor opens what it can', async (t) => {
@@ -260,7 +269,7 @@ void test('forks follow the person, and wording goes up only as it was shown', a
     name: 'Bread',
     label: 'Experiment',
   })
-  assert.deepEqual([deep.label, deep.editable, deep.inEditor], ['experiment', true, false])
+  assert.deepEqual([deep.label, deep.editable, deep.inEditor], ['experiment', true, true])
   await refused('updateResume', { resume: role.id, parent: deep.id }, /own fork/)
   await refused('updateResume', { resume: deep.id, label: 'main', parent: eu.id }, /no parent/)
   await tool('updateResume', { resume: deep.id, parent: role.id, name: 'Loaves' })
@@ -313,6 +322,134 @@ void test('forks follow the person, and wording goes up only as it was shown', a
   assert.equal((await by('Acme')).letterPdf?.exists, true)
   rmSync(join(root, 'local/applications/41'), { recursive: true })
   assert.equal((await by('Acme')).editable, false)
+})
+
+void test('top roles and industries suggest branches, and a job starts from the one that fits', async (t) => {
+  const { root, db, content, post, tool, refused, tree, by, load } = await setup(t)
+  await load()
+  const services = { kysely: db, content }
+  type Branches = z.infer<typeof ResumeBranches>
+  const read = () => tool<Branches>('readResumeBranches')
+  const none = await read()
+  assert.deepEqual(
+    [none.mains.map((each) => each.displayName), none.branches, none.missing],
+    [['US main', 'EU main'], [], 'roles'],
+  )
+  const targets = {
+    roles: [
+      { name: 'Pastry', titles: ['Baker', 'Head Baker'] },
+      { name: 'Kitchen', titles: ['Cook'] },
+    ],
+    industries: [] as { name: string }[],
+  }
+  const save = async () => {
+    const { version } = await tool<{ version: number }>('readSearchTargets')
+    await tool('saveSearchTargets', { ...targets, version })
+  }
+  await save()
+  assert.deepEqual([(await read()).branches, (await read()).missing], [[], 'industries'])
+  targets.industries = [{ name: 'Hospitals' }, { name: 'Hotels' }]
+  await save()
+  const list = ({ branches }: Branches) =>
+    branches.map(({ role, industry, resume: made }) => [role, industry, made?.displayName ?? null])
+  assert.deepEqual(list(await read()), [
+    ['Pastry', 'Hospitals', null],
+    ['Pastry', 'Hotels', null],
+    ['Kitchen', 'Hospitals', null],
+    ['Kitchen', 'Hotels', null],
+  ])
+
+  // A fork the person made is recognised once its role and industry are clear, and stays as it is.
+  const own = await by('EU – Pastry')
+  await tool('updateResume', { resume: own.id, industry: 'Private hospitals' })
+  assert.deepEqual(list(await read())[0], ['Pastry', 'Hospitals', 'EU – Pastry'])
+
+  // Without a branch the main for the job's place is the parent.
+  const [us, eu] = await Promise.all(['US main', 'EU main'].map(by))
+  await db.updateTable('jobApplierCompanies').set({ industry: 'Hotels, Travel' }).execute()
+  const early = await tool<Fork>('forkResume', { jobId: '42' })
+  assert.equal(early.resume.parent, us.id)
+
+  // Each main gets an exact copy, once.
+  const pair = { role: 'Kitchen', industry: 'Hotels' }
+  await refused('createResumeBranch', { ...pair, industry: 'Trains' }, /not one of the suggested/)
+  const made = await tool<Branches>('createResumeBranch', pair)
+  assert.deepEqual(list(made)[3], ['Kitchen', 'Hotels', 'US – Kitchen – Hotels'])
+  const count = (await tree()).length
+  assert.deepEqual(await tool('createResumeBranch', pair), made)
+  assert.equal((await tree()).length, count)
+  const [ofUs, ofEu] = await Promise.all(['US – Kitchen – Hotels', 'EU – Kitchen – Hotels'].map(by))
+  assert.deepEqual([ofUs.parent, ofEu.parent, ofUs.inEditor], [us.id, eu.id, true])
+
+  // The job's place picks the main, and its role and industry the branch under it.
+  const late = await tool<Fork>('forkResume', { jobId: '44' })
+  assert.deepEqual([late.created, late.resume.parent], [true, ofUs.id])
+  const again = await tool<Fork>('forkResume', { jobId: '42' })
+  assert.deepEqual([again.created, again.resume.id], [false, early.resume.id])
+  // The window starts a first résumé the same way. The judged industry goes before the words.
+  await tool('createResumeBranch', { ...pair, industry: 'Hospitals' })
+  const factor = { score: null, reason: '' }
+  const factors = { location: factor, role: factor, experienceFit: factor, salary: factor }
+  await db
+    .insertInto('jobApplierJobScores')
+    .values({
+      ...{ jobId: '45', batch: 'synthetic', inputHash: 'synthetic' },
+      factorsJson: JSON.stringify({ ...factors, industry: factor, industryTarget: 'Hospitals' }),
+    })
+    .execute()
+  assert.equal(await startFromBranch(services, '45', 'us'), false)
+  assert.equal(await startFromBranch(services, '45', 'eu'), true)
+  assert.equal(await startFromBranch(services, '45', 'eu'), false)
+  const job = (await tree()).find((each) => each.jobId === '45')
+  assert.equal(job?.parent, (await by('EU – Kitchen – Hospitals')).id)
+
+  // A branch opens in the editor. An edit changes only its own text.
+  type Data = z.infer<typeof ResumeData>
+  const key = { region: 'us', fork: ofUs.id }
+  const shown = await post<{ forks: { id: string; parents: string[] }[] }>(
+    '/editor/getComparison',
+    {},
+  )
+  assert.deepEqual(shown.forks.find(({ id }) => id === ofUs.id)?.parents, ['US main'])
+  const opened = await post<Data>('/editor/getResume', key)
+  assert.equal(opened.fields.t2, 'Bakes')
+  const change = { ...key, changes: { t2: ['Bakes', 'Runs a kitchen'] } }
+  const edit = { ...change, expectedVersion: opened.version }
+  assert.equal((await post<Data>('/editor/saveResume', edit)).fields.t2, 'Runs a kitchen')
+  assert.equal((await post<Data>('/editor/getResume', key)).fields.t2, 'Runs a kitchen')
+  assert.match((await post<{ message: string }>('/editor/saveResume', edit)).message, /changed/)
+  assert.equal((await resume('us', undefined, root)).fields.t2, 'Bakes')
+  assert.equal((await resume('us', undefined, root, '44')).fields.t2, 'Bakes')
+  const note = { ...key, document: 'resume', run: 'manual' }
+  const notes = await post<{ version: string }>('/editor/annotations', note)
+  const markup = { ...note, save: { version: notes.version, snapshot: 'synthetic' } }
+  await post('/editor/annotations', markup)
+  const ofMain = await post<{ snapshot: string }>('/editor/annotations', {
+    ...note,
+    fork: undefined,
+  })
+  assert.equal(ofMain.snapshot, '')
+})
+
+void test('a branch of the only main résumé serves both paper sizes', async (t) => {
+  const { root, tool, by } = await setup(t)
+  for (const each of ['us', 'eu'] as const)
+    await replaceMain(each, resumeBase(bakerReading, each), root)
+  const role = { name: 'Kitchen', titles: ['Cook'] }
+  const { version } = await tool<{ version: number }>('readSearchTargets')
+  await tool('saveSearchTargets', { roles: [role], industries: [{ name: 'Hotels' }], version })
+  const pair = { role: 'Kitchen', industry: 'Hotels' }
+  const { mains, branches } = await tool<z.infer<typeof ResumeBranches>>('createResumeBranch', pair)
+  assert.equal(mains.length, 1)
+  const branch = await by('Kitchen – Hotels')
+  assert.equal(branches[0].resume?.id, branch.id)
+  for (const [jobId, region] of [
+    ['42', 'US'],
+    ['45', 'EU'],
+  ]) {
+    const { resume: made } = await tool<Fork>('forkResume', { jobId, parent: branch.id })
+    assert.deepEqual([made.parent, made.region, made.inEditor], [branch.id, region, true])
+  }
 })
 
 void test('résumés with other slots are lined up by the text they share', () => {

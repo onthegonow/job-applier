@@ -240,25 +240,27 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
                   ))}
                 </div>
               )}
-              {!branch && <NativeSelect
-                className="field-sizing-content"
-                size="sm"
-                value={key}
-                disabled={busy}
-                aria-label={side === 'left' ? m.job__left() : m.job__right()}
-                onChange={(e) => {
-                  attribution.select()
-                  const selected = e.target.value as Pair['left']
-                  if (selected === pair[side === 'left' ? 'right' : 'left']) swap()
-                  else select({ ...pair, [side]: selected })
-                }}
-              >
-                {Array.from(options).map(([key, title]) => (
-                  <NativeSelectOption key={key} value={key}>
-                    {title}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>}
+              {!branch && (
+                <NativeSelect
+                  className="field-sizing-content"
+                  size="sm"
+                  value={key}
+                  disabled={busy}
+                  aria-label={side === 'left' ? m.job__left() : m.job__right()}
+                  onChange={(e) => {
+                    attribution.select()
+                    const selected = e.target.value as Pair['left']
+                    if (selected === pair[side === 'left' ? 'right' : 'left']) swap()
+                    else select({ ...pair, [side]: selected })
+                  }}
+                >
+                  {Array.from(options).map(([key, title]) => (
+                    <NativeSelectOption key={key} value={key}>
+                      {title}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              )}
             </>
           )
           return key === 'posting' ? (

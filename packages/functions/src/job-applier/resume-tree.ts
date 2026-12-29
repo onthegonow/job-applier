@@ -38,7 +38,9 @@ import {
   setEnterpriseParent,
   type Draft,
 } from './drafts.js'
+import { JudgedScores } from './search-priorities.schemas.js'
 import { readTargets } from './search-targets.js'
+import { otherRole, roleOf } from './title-groups.js'
 import {
   documentProposal,
   documentProposals,
@@ -48,7 +50,7 @@ import {
 import { finishedLetterPdf, readDraft, syncLetterPdf } from './letters.js'
 import { onlyMain, resumeTreeGuide } from './onboarding-guide.js'
 import { resumePreferences } from './resume-reading.js'
-import { covers, industriesOf, roleOf } from './resume-branch-match.js'
+import { covers, industriesOf } from './resume-branch-match.js'
 import { buildResume, resumeFileStem } from './resumes.js'
 import {
   HandoffDraft,
@@ -726,18 +728,24 @@ async function startFor({ kysely: db, content }: Services, rows: Row[], jobId?: 
   const job =
     jobId &&
     (await trackedJobs(db)
-      .select(['c.industry', 'j.detailsJson'])
+      .leftJoin('jobApplierJobScores as s', 's.jobId', 'j.jobId')
+      .select(['c.industry', 'j.detailsJson', 's.factorsJson'])
       .where('j.jobId', '=', jobId)
       .executeTakeFirst())
   if (!job) return { parent: main, main }
   const [targets, paper] = await Promise.all([readTargets(db), paperOf(db)])
-  const role = roleOf(job.title, targets.roles)?.name
-  if (!role) return { parent: main, main }
+  const role = roleOf(job.title, targets.roles)
+  if (role === otherRole) return { parent: main, main }
   const details = JSON.parse(job.detailsJson) as { industry?: string }
-  const industries = industriesOf(
-    [job.industry, details.industry].filter(Boolean).join(', '),
-    targets.industries,
-  )
+  // The assistant that scored the job knows its industry by meaning. Until then its words count.
+  const judged = JudgedScores.safeParse(JSON.parse(job.factorsJson ?? 'null')).data?.industryTarget
+  const industries = [
+    ...(judged ? [judged] : []),
+    ...industriesOf(
+      [job.industry, details.industry].filter(Boolean).join(', '),
+      targets.industries,
+    ),
+  ]
   // The only main résumé in two paper sizes is one, so what hangs on either size belongs to it.
   const only = !!onlyOne(rows, paper)
   const mains = rows.filter((row) => row.label === 'main' && withText(row))
@@ -773,14 +781,16 @@ export const forkResume = (
     if (jobId && !(await trackedJob(db, jobId))) throw noSuchJob()
     const rows = await sync(db)
     const named = input.parent ? find(rows, input.parent) : undefined
-    // The only main résumé stands for both paper sizes, so the job's place picks between them.
-    const only = jobId && named && onlyOne(rows, await paperOf(db)) === named
-    const start = named && !only ? null : await startFor(services, rows, jobId)
-    const parent = !start ? named! : only ? start.main : start.parent
+    // The only main résumé stands for both paper sizes, and so does a branch of it. The job's place
+    // picks between them.
+    const sole = jobId ? onlyOne(rows, await paperOf(db)) : undefined
+    const start = named ? null : await startFor(services, rows, jobId)
+    const main = start?.main ?? (sole ? mainFor(rows, jobId) : undefined)
+    const parent = start?.parent ?? (named === sole && main ? main : named!)
     const label = input.label ?? (jobId ? 'opportunity' : 'role')
     if (label === 'main')
       throw new BadRequestError('Fork it first, then call setMainResume with the fork.')
-    const name = input.name ?? (jobId ? await jobName(db, jobId, start?.main ?? parent) : null)
+    const name = input.name ?? (jobId ? await jobName(db, jobId, main ?? parent) : null)
     if (!name) throw new BadRequestError('Name the fork.')
     // The parent, name and job are what a repeated call has in common with the first. When nobody
     // named a parent, a branch made since then does not start a second one.
@@ -793,8 +803,7 @@ export const forkResume = (
     if (there) return { resume: await viewOf(services, there.id), created: false }
     const draft = await draftOf(content, parent)
     if (!draft) throw new ConflictError('The résumé to fork from has no text here.')
-    // A branch of the only main résumé stands for both paper sizes too.
-    const own = start && madeByApp(draft.template) ? start.main.region : parent.region
+    const own = main && madeByApp(draft.template) ? main.region : parent.region
     const region: Paper = paper ? (paper === 'a4' ? 'eu' : 'us') : own
     if (region !== parent.region) {
       if (!madeByApp(draft.template))
@@ -812,7 +821,8 @@ export const forkResume = (
         description,
         role,
         industry,
-        location: location ?? (paper || region !== parent.region ? region.toUpperCase() : parent.location),
+        location:
+          location ?? (paper || region !== parent.region ? region.toUpperCase() : parent.location),
         placeholder: Number(hasPrompts(draft.fields)),
         ...(exportFolder && { exportFolder }),
       },

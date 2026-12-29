@@ -1421,5 +1421,9 @@
   "peers__learnSignedOut": "Your assistant is signed out. Sign in to it, then try again.",
   "peers__learnQuota": "Your assistant has reached its usage limit. Try again later.",
   "peers__disagree": "Your LinkedIn and résumé disagree",
-  "peers__rulesPaused": "Learning is switched off in your résumé rules, so no résumé preferences were made."
+  "peers__rulesPaused": "Learning is switched off in your résumé rules, so no résumé preferences were made.",
+  "branches__open": "Résumé to edit",
+  "branches__mains": "Main résumés",
+  "branches__edit": "Editing this résumé only. Its main résumé and the résumés already made for a job stay as they are.",
+  "branches__gone": "This résumé is no longer there."
 }

@@ -1,46 +1,30 @@
+import { hasTerm, titleWords } from './job-search.js'
 import type { SearchTargets } from './search-targets.schemas.js'
+import { roleOf } from './title-groups.js'
 
 type Targets = Pick<SearchTargets, 'roles' | 'industries'>
-type Role = Targets['roles'][number]
 type Pair = { role: string; industry: string }
 /** What a fork says about itself. */
 type Fork = { name: string; role: string; industry: string }
 
-/** The words of a text with a space around each, so that only whole ones are found in another. */
-const words = (text: string) =>
-  ` ${(
-    text
-      .normalize('NFKC')
-      .toLowerCase()
-      .match(/[\p{L}\p{M}\p{N}+#]+/gu) ?? []
-  ).join(' ')} `
-const has = (text: string, phrase: string) => !!phrase.trim() && words(text).includes(words(phrase))
-const says = (text: string, phrase: string) =>
-  text.split(/\s\p{Pd}+\s|[|/,;:·•()]/u).some((part) => words(part) === words(phrase))
-
-/**
- * The kind of role that a job title or a fork's name is about: the one with the longest of its
- * titles in it, or else the one whose own name stands there by itself.
- */
-export function roleOf(text: string, roles: Role[]): Role | undefined {
-  let found: { role: Role; length: number } | undefined
-  for (const role of roles)
-    for (const title of role.titles) {
-      const { length } = words(title)
-      if (has(text, title) && length > (found?.length ?? 0)) found = { role, length }
-    }
-  return found?.role ?? roles.find(({ name }) => says(text, name))
-}
+const same = (a: string, b: string) => titleWords(a).join(' ') === titleWords(b).join(' ')
 
 /** The industries a text names, most important first. "Big tech" does not also count as "Tech". */
 export function industriesOf(text: string, industries: Targets['industries']): string[] {
-  const found = industries.map(({ name }) => name).filter((name) => has(text, name))
-  return found.filter((name) => !found.some((more) => words(more) !== words(name) && has(more, name)))
+  const found = industries.map(({ name }) => name).filter((name) => hasTerm(text, [name]))
+  return found.filter((name) => !found.some((more) => !same(more, name) && hasTerm(more, [name])))
+}
+
+/** The kind of role a fork is for: by its own name, which stands by itself, or by a title of it. */
+function roleOfFork({ name, role }: Fork, roles: Targets['roles']) {
+  const parts = (role || name).split(/\s\p{Pd}+\s|[|/,;:·•()]/u)
+  const named = roles.find((each) => parts.some((part) => same(part, each.name)))
+  return named?.name ?? roleOf(role || name, roles)
 }
 
 /** Whether a fork is clearly for this role in this industry, by what is saved or by its name. */
 export const covers = (fork: Fork, pair: Pair, { roles, industries }: Targets) =>
-  roleOf(fork.role || fork.name, roles)?.name === pair.role &&
+  roleOfFork(fork, roles) === pair.role &&
   industriesOf(fork.industry || `${fork.name}, ${fork.role}`, industries).includes(pair.industry)
 
 const top = 3
