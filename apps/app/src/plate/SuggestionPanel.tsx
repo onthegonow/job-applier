@@ -85,9 +85,11 @@ export function EditGroups<T extends Pick<Suggestion, 'impact'> & { id: string }
               {m.impact__polish({ count: polish.length })}
             </Button>
           </CollapsibleTrigger>
-          <CollapsibleContent className="grid gap-2 pt-2">
-            <p className="text-xs text-muted-foreground">{m.impact__polishNote()}</p>
-            {draw(polish)}
+          <CollapsibleContent>
+            <div className="grid gap-2 pt-2">
+              <p className="text-xs text-muted-foreground">{m.impact__polishNote()}</p>
+              {draw(polish)}
+            </div>
           </CollapsibleContent>
         </Collapsible>
       )}
