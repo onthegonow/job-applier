@@ -95,9 +95,13 @@ export async function requestAssessment(
   input: z.infer<typeof AssessmentInput>,
   paths = jobApplierPaths(),
   dispatch?: 'background',
+  /** Leaves an assessment that is there as it is. */
+  onlyFirst = false,
 ) {
   loadJob(input.jobId, paths)
   return lockedApplication(applicationFolder(input.jobId, paths), () => {
+    const there = onlyFirst && assessment(input, paths)
+    if (there) return { review: there, citations: citations(input, paths) }
     const saved = citations(input, paths)
     const criteria = input.criteria.map((criterion) => ({
       ...criterion,

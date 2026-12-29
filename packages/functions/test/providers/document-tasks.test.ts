@@ -6,6 +6,10 @@ import { runPath } from '../../src/job-applier/outline.js'
 import { writeJson, writePrivate } from '../../src/job-applier/storage.js'
 import { runRules } from '../../src/learning/rules.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
+import { Extraction } from '../../src/job-applier/requirement.schemas.js'
+import { acceptExtraction, postingSnapshot } from '../../src/job-applier/requirements.js'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
+import { syntheticFiles } from '../lib/fixtures/synthetic.js'
 import { limitWait, usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
 import { documentAnswers, reviewedText } from '../lib/fixtures/areas/documents.js'
 import { answerAsWorker, app, mac, type Installed } from './setup-machine.test.js'
@@ -46,6 +50,20 @@ const input = DocumentContext.parse({
 async function writing(t: TestContext, installed: Installed) {
   const computer = mac(t, installed)
   const running = await app(t)
+  // Its requirements were read before, so a run starts to write at once.
+  syntheticFiles(computer.root)
+  await acceptExtraction(localSheetStore(running.db), {
+    ...{ jobId: '42', sourceHash: postingSnapshot('42').sourceHash },
+    extraction: Extraction.parse({
+      requirements: [
+        {
+          ...{ text: 'Sell B2B', quote: 'Synthetic' },
+          importance: 'required',
+          kind: 'qualification',
+        },
+      ],
+    }),
+  })
   const generate = async () => {
     const { runId } = await running.start('generateReviewedDocument', input)
     writeJson(runPath({ id: '42', region: 'EU', document: 'resume' }), runId)

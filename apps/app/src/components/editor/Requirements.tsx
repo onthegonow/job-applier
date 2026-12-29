@@ -432,7 +432,10 @@ export function useAssessment(
   const judged = review && !review.pending ? review : undefined
   // The model sees only the body. Compare the saved field revision so CSS
   // capitalization, separators and the private header cannot invalidate a review.
-  const bodyMatches = review?.bodyOnly && revision === review.revision
+  const bodyMatches =
+    !!review &&
+    !!revision &&
+    (review.version === revision || (review.bodyOnly && revision === review.revision))
   const previous = review && !bodyMatches ? review.text : text
   const stale = !!review && ((!bodyMatches && review.text !== text) || !sameCriteria)
   // Only the assistant judges a requirement, so one it has not seen is not checked yet.

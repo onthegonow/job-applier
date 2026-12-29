@@ -26,7 +26,7 @@ export type ProposalState = Key & { runId: string } & (
     | {
         state: 'waiting'
         proposal: Written
-        /** What the writer was given, for a letter's record. */
+        /** What the generation was started with. `writtenFrom` has what the writer was given. */
         data: z.infer<typeof DocumentContext>
         /** The changes nobody has decided on, for a résumé. */
         open: Written['changes']
@@ -113,6 +113,20 @@ export async function documentProposal(
   return state === 'waiting'
     ? { ...at, state, proposal, data, open: [] }
     : { ...at, state, proposal }
+}
+
+/**
+ * What the writer was given: the requirements that were read after the start, when there were none
+ * before. `document.workflow.ts` names this step.
+ */
+export async function writtenFrom(
+  runs: SingletonServices['workflowRunService'],
+  runId: string,
+  data: z.infer<typeof DocumentContext>,
+) {
+  const steps = (await runs?.getRunSteps(runId)) ?? []
+  const step = steps.find(({ stepName }) => stepName === 'Take in the requirements')
+  return DocumentContext.safeParse(step?.result).data ?? data
 }
 
 /** The generations of one of a job's documents, on either side of the editor. */

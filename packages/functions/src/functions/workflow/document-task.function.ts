@@ -7,7 +7,10 @@ import {
   draftTask,
   reviewTask,
 } from '../../job-applier/document-model.js'
+import { withRequirements } from '../../job-applier/document-context.js'
+import { readExtraction } from '../../requirements/extraction-run.js'
 import {
+  DocumentContext,
   DraftAnswer,
   DraftRequest,
   Proposal,
@@ -37,6 +40,17 @@ function request<T>(
   }
 }
 
+export const takeInRequirements = pikkuSessionlessFunc({
+  description:
+    'Give the writer the requirements as they are now, and say when they are an estimate.',
+  auth: false,
+  input: DocumentContext,
+  output: DocumentContext,
+  func: async ({ kysely, catalogSheets, content, workflowService }, data) => {
+    const { count } = await readExtraction({ kysely, catalogSheets, workflowService }, data.id)
+    return withRequirements({ kysely, catalogSheets, content }, data, !count)
+  },
+})
 export const startDocumentDraft = pikkuSessionlessFunc({
   description: 'Give the frozen prompt, résumé and ranked evidence to the writer.',
   auth: false,

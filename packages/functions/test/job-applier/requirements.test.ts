@@ -19,6 +19,7 @@ import {
   type GoogleSheetsGateway,
 } from '../../src/job-applier/google-sheets.js'
 import {
+  applicationFolder,
   loadCatalog,
   jobApplierPaths,
   writeJson,
@@ -367,6 +368,7 @@ async function reading(t: TestContext, script: FakeReply[]) {
     ...host,
     provider,
     ended,
+    launch: () => host.start(),
     start: (again?: boolean) => ask('extract', { again }),
     read: () => ask('extraction'),
   }
@@ -412,5 +414,56 @@ void test('a reading that is wrong twice saves nothing, says why and can be star
   assert.deepEqual([(await app.ended()).state, (await app.read()).count], ['done', 0])
   assert.equal((await app.start()).started, false)
   assert.equal((await app.start(true)).started, true)
+  assert.equal((await app.ended()).count, 1)
+})
+
+void test('a job the person took up is read by itself, also after a crash, but not without end', async (t) => {
+  const right = found('Lead two zeppelins.')
+  const wrong = found('Lead nine zeppelins.')
+  const app = await reading(t, [right, wrong, wrong, right])
+  const check = async () => {
+    await app.schedule('recoverRequirements')
+    return (await app.read()).state
+  }
+  const all = () => app.runs.listRuns({ workflowName: 'extractRequirements' })
+  const own = (name: string) => join(applicationFolder('42', app.paths), name)
+  await sql`update job_applier_jobs set archived=1 where job_id='42'`.execute(app.db)
+  await sql`delete from job_applier_catalog_rows where tab='Job Requirements'`.execute(app.db)
+  // Nothing of the person's own is there yet, then something that a reading would leave behind.
+  assert.equal(await check(), 'none')
+  writeJson(own('review.json'), {})
+  writeJson(own('requirement-order.json'), { sourceHash: '', ids: [], quotes: [] })
+  assert.equal(await check(), 'none')
+  rmSync(own('requirement-order.json'))
+
+  // Killed before the run exists, and again while the assistant is asked.
+  const unborn = app.dieStarting('extractRequirements')
+  void app.schedule('recoverRequirements').catch(() => {})
+  await unborn
+  await app.kill()
+  assert.equal((await all()).length, 0)
+  const asked = app.dieAt('startExtractionTask', 'after')
+  await app.launch()
+  await asked
+  await app.kill()
+  await app.launch()
+  assert.equal((await app.ended()).count, 1)
+  await Promise.all([check(), check()])
+  assert.equal((await all()).length, 1)
+
+  // Another posting makes that old. Two wrong answers wait for the person.
+  const [version] = loadCatalog(app.paths)['42'].versions
+  writePrivate(
+    join(app.paths.opportunities, version!.path),
+    '<article><p>We now pay more. Lead two zeppelins.</p></article>',
+  )
+  assert.equal(await check(), 'working')
+  assert.equal((await app.ended()).state, 'failed')
+  assert.equal(await check(), 'failed')
+  assert.equal((await all()).length, 2)
+  // One that Pikku gave up after crashes goes on.
+  const lost = JSON.stringify({ message: "Workflow step 'x' lost its worker on every attempt" })
+  await sql`update workflow_runs set error=${lost} where status='failed'`.execute(app.db)
+  assert.equal(await check(), 'working')
   assert.equal((await app.ended()).count, 1)
 })

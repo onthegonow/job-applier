@@ -11,7 +11,30 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
   output: Proposal,
   func: async (_, data, { workflow }) => {
     const chosen = await workflow.do('Choose the assistant', 'pickTextProvider', {}, { retries: 0 })
-    const write = { provider: chosen.provider, data: data }
+    // Written from the requirements that the assistant read, never silently from the estimate.
+    const reading = await workflow.do(
+      'Ask for the requirements',
+      'askForRequirements',
+      { jobId: data.id },
+      { retries: 2, retryDelay: '2s' },
+    )
+    let facts = data
+    if (!reading.count) {
+      if (reading.state === 'working') {
+        await workflow.waitFor('Wait for the requirements', {
+          check: 'readRequirementExtraction',
+          input: { jobId: data.id },
+          until: (r) => r.state !== 'working',
+          every: '10s',
+          timeout: '24h',
+        })
+      }
+      facts = await workflow.do('Take in the requirements', 'takeInRequirements', data, {
+        retries: 2,
+        retryDelay: '2s',
+      })
+    }
+    const write = { provider: chosen.provider, data: facts }
     let drafting = await workflow.do('Generate', 'startDocumentDraft', write, {
       retries: 1,
       retryDelay: '5s',
@@ -61,7 +84,7 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
       const draft = await workflow.do(
         'Check the draft',
         'saveDocumentDraft',
-        { data: data, task: drafting },
+        { data: facts, task: drafting },
         { retries: 1, retryDelay: '1s' },
       )
       await workflow.do('Clear the draft task', 'clearTextTask', drafting, {

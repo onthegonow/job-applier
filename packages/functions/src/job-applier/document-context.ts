@@ -1,7 +1,7 @@
 import { ConflictError } from '#pikku/error'
 import type { SingletonServices } from '../application-types.js'
 import type { z } from 'zod'
-import type { OutlineKey } from './outline.schemas.js'
+import { DocumentContext, type OutlineKey } from './outline.schemas.js'
 import { editorSnapshot, hasEditor, hasPrompts, jobRegion, parentSnapshot } from './drafts.js'
 import { planLetter, planResume, tailored } from './outline.js'
 import { savedNotes } from './document-evidence.js'
@@ -85,4 +85,28 @@ export async function resumeContext(services: Services, input: Key) {
     resumePreferences(services.kysely),
   ])
   return planResume(input, { ...found, maxPages })
+}
+
+/**
+ * What the writer is given once the requirements were read, or could not be. The version stays the
+ * one the person started from, so a letter they changed meanwhile is still not replaced.
+ */
+export async function withRequirements(
+  services: Services,
+  data: z.infer<typeof DocumentContext>,
+  estimated: boolean,
+) {
+  const key = { id: data.id, region: data.region }
+  const fresh =
+    data.document === 'resume'
+      ? (await resumeContext(services, key)).snapshot
+      : await context(services, key).then(({ view, facts }) => ({
+          ...facts,
+          ...key,
+          document: data.document,
+          contextHash: view.contextHash,
+        }))
+  if (!fresh.requirements.length)
+    throw new ConflictError('No requirements were found in the job description.')
+  return DocumentContext.parse({ ...fresh, version: data.version, estimated })
 }

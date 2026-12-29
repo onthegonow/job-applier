@@ -62,6 +62,8 @@ export const DocumentContext = GenerationKey.extend({
   voiceReference: z.string().trim().min(1).max(12000).optional(),
   companyInfo: z.string(),
   requirements: z.array(RequirementQuote),
+  /** They come from the headings of the posting, because the assistant has not read it. */
+  estimated: z.boolean().optional(),
   sections: z.array(SectionPlan),
   years: z.string(),
   source: z.string(),

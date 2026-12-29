@@ -58,6 +58,7 @@ const launchChecks = [
   'recoverCompanyResearch',
   'recoverLetterPdfs',
   'recoverPeerStudies',
+  'recoverRequirements',
   'renewSearchIdeas',
 ]
 

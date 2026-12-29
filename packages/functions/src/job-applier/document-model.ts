@@ -134,6 +134,10 @@ export function acceptReview(data: Draft, answer: unknown) {
   const { text, changes } = parseDocument(data, answer)
   const { critique, validation } = amended.parse(answer)
   const { id, region, contextHash, version, source } = data
+  if (data.estimated)
+    validation.concerns.push(
+      'The requirements were not read from the posting, so this was written from an estimate of them.',
+    )
   const opening = text
     .replace(/^(?:Dear|Hello|Hi)\b[^\n]*\n+/i, '')
     .trim()

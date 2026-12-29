@@ -228,8 +228,7 @@ export function lockedPlan(
 ) {
   if (plan.view.contextHash !== input.contextHash)
     throw Error('The posting, outline, priorities or evidence changed. Refresh before drafting.')
-  if (!plan.facts.requirements.length || input.document !== 'letter')
-    throw Error('Review the extracted requirements first.')
+  if (input.document !== 'letter') throw Error('This plan is for a letter.')
   return DocumentContext.parse({ ...input, ...plan.facts })
 }
 
@@ -238,6 +237,23 @@ export const tailored = (
   copy: Pick<ReturnType<typeof editorSnapshot>, 'branched' | 'raw' | 'template'>,
   parent: Pick<ReturnType<typeof parentSnapshot>, 'raw' | 'template'>,
 ) => copy.branched && (copy.raw !== parent.raw || copy.template !== parent.template)
+
+/** Every line of a résumé in the order of its page. */
+export function resumeLines({
+  template,
+  fields,
+}: {
+  template: string
+  fields: Record<string, string>
+}) {
+  const $ = load(withBullets(template, fields))
+  const lines = $('.page [data-field]')
+    .toArray()
+    .map((node) => $(node).attr('data-field')!)
+    .filter((key) => !!fields[key])
+  const text = lines.map((key) => fields[key].replace(/\s+/gu, ' ').trim()).join('\n')
+  return { lines, text }
+}
 
 export async function planResume(
   input: z.infer<typeof OutlineKey>,
@@ -265,11 +281,7 @@ export async function planResume(
       const field = $(node).attr('data-field')
       return field && fields[field]?.trim() ? [{ field, text: fields[field] }] : []
     })
-  const lines = $('.page [data-field]')
-    .toArray()
-    .map((node) => $(node).attr('data-field')!)
-    .filter((key) => !!fields[key])
-  const resume = lines.map((key) => fields[key].replace(/\s+/gu, ' ').trim()).join('\n')
+  const { lines, text: resume } = resumeLines({ template, fields })
   const posting = postingSnapshot(id, paths)
   if (posting.sourceHash !== sourceHash)
     throw Error('The posting changed. Refresh its requirements.')
