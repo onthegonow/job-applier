@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { KyselyLeaseService } from '@pikku/kysely'
 import { runScheduledTask } from '#pikku/scheduler'
 import {
   HELD,
@@ -177,19 +178,34 @@ void test('an update lifts its own hold and never the person’s Pause', async (
 void test('whoever pauses then counts sees every step that was let through', async (t) => {
   const { calls, call } = recorder()
   const { services, start, settled } = await setup(t, call)
-  for (let round = 0; round < 25; round++) {
+  // The update pauses at the worst moment: a step has just read that nothing is paused.
+  let pause: (() => Promise<void>) | undefined
+  const look = KyselyLeaseService.prototype.get
+  t.mock.method(
+    KyselyLeaseService.prototype,
+    'get',
+    async function (this: KyselyLeaseService, ...key: Parameters<typeof look>) {
+      const found = await look.apply(this, key)
+      if (calls.length === round) await pause?.()
+      return found
+    },
+  )
+  let round = 0
+  for (; round < every.length; round++) {
     calls.length = 0
-    const run = start(undefined, {
+    let counted = 0
+    pause = async () => {
+      pause = undefined
+      await holdForUpdate(services)
+      counted = workInProgress()
+    }
+    await start(undefined, {
       jobId: String(round),
       requestId: `00000000-0000-4000-8000-${String(round).padStart(12, '0')}`,
     })
-    for (let turns = 0; turns < round; turns++) await Promise.resolve()
-    await holdForUpdate(services)
-    while (workInProgress()) await new Promise((resolve) => setTimeout(resolve, 1))
-    const seen = calls.length
-    await run
     await settled()
-    assert.equal(calls.length, seen, `round ${round}: a step started after the count reached 0`)
+    assert.equal(counted, 1, `round ${round}: the step was let through and not counted`)
+    assert.deepEqual(calls, every.slice(0, round + 1), 'and none after it')
     await releaseUpdate(services)
     await settled()
     assert.deepEqual(calls, every)

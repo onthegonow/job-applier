@@ -339,9 +339,9 @@ void test('gives up clearly when the live database never rests', { timeout: 60_0
   withoutWal(file)
   writeFileSync(file + '-journal', 'unfinished')
   const before = snapshot(base)
-  // The command tries for 30 seconds. Its clock runs a hundred times faster here.
+  // The command tries for 30 seconds. Its clock runs a thousand times faster here.
   const quick = join(folder(t), 'quick.mjs')
-  writeFileSync(quick, 'const now = Date.now; Date.now = () => now() * 100')
+  writeFileSync(quick, 'const now = Date.now; Date.now = () => now() * 1000')
   const result = run(['--preload', quick], ['--from', from, '--to', to])
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /kept changing|unfinished journal/)
