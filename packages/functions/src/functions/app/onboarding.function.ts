@@ -107,7 +107,7 @@ export const saveMainResume = pikkuSessionlessFunc({
 export const suggestJobSearch = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read the main résumé for ideas of what to search for: role types, locations, workplaces, keywords and titles to leave out, each with its reason. It starts by itself with the first résumé, so call it only to try again or when the person asks for new ideas later. Read readOnboarding until `suggested.state` is no longer `reading`. The saved job search stays as it is until the person confirms a new one and you call saveJobSearch. When they say no to the ideas, call it with `decline: true`: it reads nothing, and the ideas are not offered again.',
+    'Read the main résumé for ideas of what to search for: kinds of role with their titles by level, industries, locations, workplaces, keywords and titles to leave out, each with its reason. It starts by itself with the first résumé, so call it only to try again or when the person asks for new ideas later. Read readOnboarding until `suggested.state` is no longer `reading`. The saved job search stays as it is until the person confirms a new one and you call saveSearchTargets or saveJobSearch. When they say no to the ideas, call it with `decline: true`: it reads nothing, and the ideas are not offered again.',
   tags: ['outbound'],
   auth: false,
   input: SuggestSearchInput,
@@ -150,7 +150,7 @@ export const readMainResume = pikkuSessionlessFunc({
 export const saveJobSearch = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Save the job search the person confirmed: role types, locations, workplaces, keywords and titles to leave out. Use it for the ideas from their résumé, for a job they described in their own words, and for any later change. The whole search is replaced, so repeat what stays. The LinkedIn searches come from it.',
+    'Save the job search the person confirmed: locations, workplaces, keywords and titles to leave out. Roles and industries belong to saveSearchTargets: save them there first, and leave `roles` out here, which keeps the saved roles and industries as they are. Use it for the ideas from their résumé, for a job they described in their own words, and for any later change. Everything else is replaced, so repeat what stays. The LinkedIn searches come from it.',
   auth: false,
   input: SaveJobSearchInput,
   output: Onboarding,

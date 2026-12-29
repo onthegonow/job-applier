@@ -18,7 +18,10 @@ function job(
     cells,
     ...changes,
   }
-  return classify(listing, ['Registered Nurse', 'Nurse Educator'])
+  return classify(
+    listing,
+    ['Registered Nurse', 'Nurse Educator'].map((name) => ({ name, titles: [name] })),
+  )
 }
 
 void test('salary medians compare matching roles, markets, units and compensation types', () => {

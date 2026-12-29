@@ -38,6 +38,8 @@ const tools: Record<string, string | null> = {
   exportLetterPdf: null,
   suggestJobSearch: '/onboarding/search/suggest',
   saveJobSearch: '/onboarding/search/save',
+  readSearchTargets: '/search/targets/read',
+  saveSearchTargets: '/search/targets/save',
   readSearchPriorities: null,
   saveSearchPriorities: null,
   finishOnboarding: '/onboarding/finish',

@@ -51,8 +51,9 @@ export const findsTheAppSetUp = pikkuScenarioStep<void, { complete: boolean }>({
     assert.equal(setup.assistant, claudeApp.name)
     assert.equal(resume.endsWith('/' + setup.resume?.file), true)
     assert.deepEqual([setup.resume?.reading, setup.resume?.paper], ['ready', expected.paper])
-    const { roles, locations, workplaces, keywords, exclude } = setup.search!
-    assert.deepEqual({ roles, locations, workplaces, keywords, exclude }, expected.search)
+    const { roles, industries, locations, workplaces, keywords, exclude } = setup.search!
+    const saved = { roles, industries, locations, workplaces, keywords, exclude }
+    assert.deepEqual(saved, expected.search)
     const { mainThread } = await post('/assistant/setup', {})
     assert.equal(mainThread?.assistant, claudeApp.id)
     return { complete: setup.complete }

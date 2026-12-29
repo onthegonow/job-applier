@@ -15,11 +15,13 @@ import { basename, dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 import { codexTurn } from '../../src/job-applier/codex-client.js'
 import { strToU8, zipSync } from 'fflate'
+import { sql } from 'kysely'
 import { z } from 'zod'
 import { letterInputs } from '../../src/job-applier/letters.js'
 import { onboardingGuide, prioritiesGuide } from '../../src/job-applier/onboarding-guide.js'
 import { linkedInSearches } from '../../src/job-applier/job-search.js'
-import { findResumes } from '../../src/job-applier/onboarding.js'
+import { findResumes, readJobSearch } from '../../src/job-applier/onboarding.js'
+import { inOrder, readTargets } from '../../src/job-applier/search-targets.js'
 import type { ActionList } from '../../src/job-applier/action-items.schemas.js'
 import type {
   BrowserSetupStep,
@@ -30,7 +32,8 @@ import type {
 import { comparison, jobRegion, resume, soleRegion } from '../../src/job-applier/drafts.js'
 import { draftTask, reviewTask } from '../../src/job-applier/document-model.js'
 import { lockedPlan, planLetter, planResume } from '../../src/job-applier/outline.js'
-import type { SearchIdeas } from '../../src/job-applier/search-ideas.schemas.js'
+import type { SearchTargetsView } from '../../src/job-applier/search-targets.schemas.js'
+import { SavedIdeas, type SearchIdeas } from '../../src/job-applier/search-ideas.schemas.js'
 import type {
   MainResumeReading,
   ResumeDocument,
@@ -49,6 +52,14 @@ import { readSettings } from '../../src/providers/settings.js'
 import { assistantServer } from '../providers/assistant-server.test.js'
 import { fakeProvider } from '../providers/fake-provider.js'
 import { app, mac } from '../providers/setup-machine.test.js'
+import { scores } from './fixtures/areas/discovery.js'
+import {
+  applyMigrations,
+  migratedFile,
+  migrationsBefore,
+  openDatabase,
+  scratchFile,
+} from './fixtures/synthetic.js'
 import { until } from './fixtures/until.js'
 
 const home = mkdtempSync(join(tmpdir(), 'job applier first run '))
@@ -154,6 +165,8 @@ void test('a first posting is saved before any setup, and its review uses the sa
       undefined,
       locations && {
         roles: ['Chief of Staff'],
+        targets: [{ name: 'Chief of Staff', titles: ['Chief of Staff'] }],
+        industries: [],
         locations,
         workplaces: [],
         keywords: [],
@@ -704,9 +717,17 @@ void test('the first résumé suggests a job search, and only the person’s yes
   const reason = 'Six years on a synthetic ward at Zorblatt Hospital.'
   const ideas: SearchIdeas = {
     roles: [
-      { text: 'Registered Nurse', reason },
-      { text: 'Charge Nurse', reason },
+      {
+        ...{ text: 'Nursing', reason },
+        titles: [
+          { title: 'Registered Nurse', fits: true },
+          { title: 'Senior Registered Nurse', fits: true },
+          { title: 'Director of Nursing', fits: false },
+        ],
+      },
+      { text: 'Teaching', reason, titles: [{ title: 'Nurse Educator', fits: true }] },
     ],
+    industries: [{ text: 'Hospitals', reason }],
     locations: [{ text: 'Ohio', reason }],
     workplaces: [{ text: 'onsite', reason }],
     keywords: [{ text: 'Intensive care', reason }],
@@ -759,6 +780,7 @@ void test('the first résumé suggests a job search, and only the person’s yes
 
   // Ideas that came after a search are offered until they are answered. A no needs no new search.
   await db.updateTable('jobApplierJobSearch').set({ savedMs: 1 }).execute()
+  await db.updateTable('jobApplierSearchTargets').set({ savedMs: 1 }).execute()
   assert.match(
     (await read()).guide!,
     /came after the job search[^]*After a no, call suggestJobSearch/,
@@ -774,6 +796,65 @@ void test('the first résumé suggests a job search, and only the person’s yes
   assert.match(own.guide!, /do not offer them again[^]*in their own words/)
   await run('saveJobSearch', { roles: saved.search!.roles })
 
+  // The same ideas in two lists for the person to pick from. What they pick is the job search.
+  const targets = (name: string, input = {}) => run(name, input) as Promise<SearchTargetsView>
+  const offered = await targets('readSearchTargets')
+  assert.deepEqual(
+    offered.roles,
+    ['Registered Nurse', 'School Nurse'].map((name) => ({ name, titles: [name] })),
+  )
+  assert.deepEqual(offered.suggested.roles[0], {
+    ...{ name: 'Nursing', reason, titles: ideas.roles[0].titles },
+  })
+  assert.deepEqual(offered.suggested.industries, [{ name: 'Hospitals', reason }])
+  const picked = {
+    roles: [
+      { name: 'Teaching', titles: ['Nurse Educator'] },
+      {
+        name: 'Nursing',
+        titles: [
+          'Registered Nurse',
+          'Senior Registered Nurse',
+          ' Director of Nursing',
+          'nurse educator',
+        ],
+      },
+    ],
+    industries: [{ name: 'Schools' }, { name: 'Hospitals' }, { name: 'schools ' }],
+  }
+  const { version } = offered
+  const mine = await targets('saveSearchTargets', { ...picked, version })
+  const nursing = ['Registered Nurse', 'Senior Registered Nurse', 'Director of Nursing']
+  assert.deepEqual(mine.roles, [picked.roles[0], { name: 'Nursing', titles: nursing }])
+  assert.deepEqual(mine.industries, picked.industries.slice(0, 2))
+  assert.equal(mine.version, version + 1)
+  await assert.rejects(targets('saveSearchTargets', { ...picked, version }), /changed meanwhile/)
+  await assert.rejects(
+    targets('saveSearchTargets', { roles: [], industries: [], version: version + 1 }),
+    /at least one role/,
+  )
+  assert.deepEqual((await targets('readSearchTargets')).roles, mine.roles)
+  // One search for each kind of role, and none for a title that another one already finds.
+  const search = (await run('saveJobSearch', { exclude: ['Intern'] })) as State
+  assert.deepEqual(search.search?.roles, ['Nurse Educator', ...nursing])
+  // Without roles, saving the search leaves the saved choice exactly as it was.
+  assert.deepEqual(await targets('readSearchTargets'), {
+    ...mine,
+    suggested: { ...mine.suggested, state: 'settled' },
+  })
+  assert.deepEqual(
+    search.search?.linkedin.map(({ keywords }) => keywords),
+    ['"Nurse Educator" NOT "Intern"', '("Registered Nurse" OR "Director of Nursing") NOT "Intern"'],
+  )
+  // Titles saved with the job search stay with their kind of role.
+  await run('saveJobSearch', { roles: ['Director of Nursing', 'School Nurse'] })
+  const kept = await targets('readSearchTargets')
+  assert.deepEqual(kept.roles, [
+    { name: 'Nursing', titles: ['Director of Nursing'] },
+    { name: 'School Nurse', titles: ['School Nurse'] },
+  ])
+  assert.deepEqual(kept.industries, mine.industries)
+
   // A failure says why and leaves the saved search alone. Ideas of a replaced résumé are gone.
   await run('saveMainResume', { text: 'Electrician Example\nJourneyman electrician' })
   assert.equal((await read()).suggested.state, 'none')
@@ -782,7 +863,7 @@ void test('the first résumé suggests a job search, and only the person’s yes
   await run('suggestJobSearch', {})
   const failed = await reach('failed')
   assert.match(failed.suggested.problem!, /Claude app is not installed/)
-  assert.deepEqual(failed.search?.roles, ['Registered Nurse', 'School Nurse'])
+  assert.deepEqual(failed.search?.roles, ['Director of Nursing', 'School Nurse'])
 
   const runs = await db
     .selectFrom('workflowRuns')
@@ -838,4 +919,45 @@ void test('work for a missing assistant says it is missing, not interrupted', as
   put(stops, '#!/bin/sh\nexit 0\n')
   chmodSync(stops, 0o700)
   await assert.rejects(turn(stops), { message: 'interrupted' })
+})
+
+void test('a search from before keeps its roles, searches and scores', async (t) => {
+  const file = scratchFile('.db')
+  await migratedFile(file, migrationsBefore('0061'))
+  const db = openDatabase(file)
+  t.after(() => db.destroy())
+  const roles = ['Nurse', 'Infirmier', 'Krankenpflege']
+  const idea = { text: 'Nurse', reason: 'Works on a ward.' }
+  await sql`insert into job_applier_job_search
+    (id, roles_json, locations_json, workplaces_json, queries_json, saved_ms)
+    values (1, ${JSON.stringify(roles)}, '[]', '[]', '[]', 5)`.execute(db)
+  await sql`insert into job_applier_search_ideas (id, file_key, data_json)
+    values (1, 'x', ${JSON.stringify({ roles: [idea], locations: [], workplaces: [], keywords: [], exclude: [], declined: true })})`.execute(
+    db,
+  )
+  await applyMigrations(file)
+  const targets = await readTargets(db)
+  assert.deepEqual(targets, {
+    roles: roles.map((name) => ({ name, titles: [name] })),
+    industries: [],
+    ranked: false,
+    version: 1,
+    savedAt: 5,
+  })
+  const search = (await readJobSearch(db))!
+  assert.deepEqual([search.roles, search.industries], [roles, []])
+  assert.deepEqual(
+    linkedInSearches(search).map(({ keywords }) => keywords),
+    roles.map((role) => `"${role}"`),
+  )
+  const { dataJson } = await db
+    .selectFrom('jobApplierSearchIdeas')
+    .select('dataJson')
+    .executeTakeFirstOrThrow()
+  const saved = SavedIdeas.parse(JSON.parse(dataJson))
+  assert.deepEqual(saved.roles, [{ ...idea, titles: [{ title: 'Nurse', fits: true }] }])
+  assert.deepEqual([saved.industries, saved.declined], [[], true])
+  // The order they were typed in was no ranking, so it changes no score until they rank them.
+  const judged = scores(80, 80, 80)
+  assert.deepEqual(inOrder(judged, 'Infirmier', targets), judged)
 })

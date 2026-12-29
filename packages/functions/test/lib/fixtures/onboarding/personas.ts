@@ -24,7 +24,7 @@ export type Answers = {
   lookForResume: { say: string }
   resume: { say: string }
   /** `change` is what the assistant makes of it. Without it, the ideas are taken as they are. */
-  ideas: { say: string; change?: Partial<Search> }
+  ideas: { say: string; change?: Partial<Search & { industries: string[] }> }
   /** Only asked when neither the ideas nor the person named a place. */
   where: { say: string; change: Partial<Search> }
   search: { say: string }
@@ -51,7 +51,7 @@ export type Persona = {
   ideas: SearchIdeas
   answers: Partial<Answers>
   expected: {
-    search: Required<Omit<Search, 'queries'>>
+    search: Required<Omit<Search, 'queries'>> & { industries: string[] }
     /** Null when they skipped the ranking. */
     weights: Weights | null
     paper: 'letter' | 'a4' | 'both'
@@ -77,6 +77,14 @@ const usual = {
 } satisfies Partial<Answers>
 
 const idea = (text: string, reason: string) => ({ text, reason })
+/** A kind of role with the titles that fit now, and those above them. */
+const role = (text: string, reason: string, fit = [text], above: string[] = []) => ({
+  ...idea(text, reason),
+  titles: [
+    ...fit.map((title) => ({ title, fits: true })),
+    ...above.map((title) => ({ title, fits: false })),
+  ],
+})
 const entry = { title: '', organization: '', place: '', dates: '', text: [], bullets: [] }
 const section = { text: [], bullets: [], entries: [] }
 
@@ -128,9 +136,15 @@ export const personas: Persona[] = [
     },
     ideas: {
       roles: [
-        idea('Chief of Staff', 'This is the title held since 2020.'),
-        idea('Director of Operations', 'Led operations before that.'),
+        role('Chief of Staff', 'This is the title held since 2020.'),
+        role(
+          'Operations',
+          'Led operations before that.',
+          ['Director of Operations'],
+          ['Chief Operating Officer'],
+        ),
       ],
+      industries: [idea('Health care', 'Works for a hospital group.')],
       locations: [idea('Pennsylvania', 'The résumé names Pittsburgh.')],
       workplaces: [{ text: 'hybrid', reason: 'The skills name hybrid teams.' }],
       keywords: [idea('Hospitals', 'Works for a hospital group.')],
@@ -151,6 +165,7 @@ export const personas: Persona[] = [
     expected: {
       search: {
         roles: ['Chief of Staff', 'Director of Operations'],
+        industries: ['Health care'],
         locations: ['Pennsylvania'],
         workplaces: ['hybrid'],
         keywords: ['Hospitals'],
@@ -205,9 +220,10 @@ export const personas: Persona[] = [
     },
     ideas: {
       roles: [
-        idea('Registered Nurse', 'This is the title held now.'),
-        idea('Charge Nurse', 'Eleven years on a ward.'),
+        role('Registered Nurse', 'This is the title held now.'),
+        role('Charge Nurse', 'Eleven years on a ward.'),
       ],
+      industries: [idea('Hospitals', 'Eleven years in one.')],
       locations: [idea('Ohio', 'The résumé names Columbus.')],
       workplaces: [{ text: 'onsite', reason: 'Works on a ward.' }],
       keywords: [idea('Patient care', 'Cares for patients in each shift.')],
@@ -219,6 +235,7 @@ export const personas: Persona[] = [
         say: 'No more ward work. I want to train clinical staff, from home or partly in Ohio. Leave out nurse jobs.',
         change: {
           roles: ['Clinical Educator', 'Healthcare Trainer'],
+          industries: ['Medical devices', 'Hospitals'],
           workplaces: ['remote', 'hybrid'],
           keywords: ['Staff training'],
           exclude: ['Registered Nurse', 'Charge Nurse'],
@@ -235,6 +252,7 @@ export const personas: Persona[] = [
     expected: {
       search: {
         roles: ['Clinical Educator', 'Healthcare Trainer'],
+        industries: ['Medical devices', 'Hospitals'],
         locations: ['Ohio'],
         workplaces: ['remote', 'hybrid'],
         keywords: ['Staff training'],
@@ -284,7 +302,8 @@ export const personas: Persona[] = [
       ],
     },
     ideas: {
-      roles: [idea('Junior GIS Analyst', 'A degree in geography and work with maps.')],
+      roles: [role('Junior GIS Analyst', 'A degree in geography and work with maps.')],
+      industries: [],
       locations: [],
       workplaces: [],
       keywords: [],
@@ -303,6 +322,7 @@ export const personas: Persona[] = [
     expected: {
       search: {
         roles: ['Junior GIS Analyst'],
+        industries: [],
         locations: ['Dublin', 'Cork'],
         workplaces: [],
         keywords: [],

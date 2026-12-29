@@ -6,6 +6,12 @@ import { otherRole, roleOf } from '../src/job-applier/title-groups.js'
 
 const search = {
   roles: ['Registered Nurse', 'Nurse', 'Electric'],
+  targets: [
+    { name: 'Nursing', titles: ['Registered Nurse'] },
+    { name: 'Nurse', titles: ['Nurse'] },
+    { name: 'Electric', titles: ['Electric'] },
+  ],
+  industries: ['Home Care'],
   locations: ['Pennsylvania'],
   workplaces: ['onsite' as const],
   keywords: ['Intensive Care'],
@@ -40,6 +46,8 @@ void test('triage follows the saved search of any profession', () => {
     )
   assert.equal(score('Registered Nurse, Nights', 'Philadelphia, PA'), 76)
   assert.equal(score('Nurse, Intensive Care', 'Pennsylvania, United States'), 90)
+  // An industry they look for counts like a keyword.
+  assert.equal(score('Nurse, Home Care', 'Philadelphia, PA'), 90)
   assert.equal(score('Senior Product Manager', 'Philadelphia, PA'), 48)
   // A title to leave out needs its whole words.
   assert.equal(score('Nurse Recruiter', 'Philadelphia, PA'), 48)
@@ -52,9 +60,9 @@ void test('triage follows the saved search of any profession', () => {
 })
 
 void test('a title belongs to the most exact of the person’s role types', () => {
-  const group = (title: string) => roleOf(title, search.roles)
+  const group = (title: string) => roleOf(title, search.targets)
   assert.deepEqual(['Senior Registered Nurse', 'School Nurse', 'Electrician', 'Chef'].map(group), [
-    'Registered Nurse',
+    'Nursing',
     'Nurse',
     'Electric',
     otherRole,

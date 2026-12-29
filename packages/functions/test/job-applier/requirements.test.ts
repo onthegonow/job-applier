@@ -248,6 +248,8 @@ void test('rank is job-specific, survives reopening, preserves shared evidence a
 
 const nurse = {
   roles: ['Registered Nurse', 'Nurse Educator'],
+  targets: ['Registered Nurse', 'Nurse Educator'].map((name) => ({ name, titles: [name] })),
+  industries: [],
   locations: [],
   workplaces: [],
   keywords: ['Intensive care'],
@@ -344,7 +346,7 @@ void test('the first manual ordering supplies one private example to both extrac
 })
 
 void test('ranking examples follow the person’s role types and stay apart by level', async (t) => {
-  const role = (title: string) => rankingRole(title, nurse.roles)
+  const role = (title: string) => rankingRole(title, nurse.targets)
   assert.equal(role('Sr. Registered Nurse, ICU'), role('Registered Nurse (Senior) – Nights'))
   const titles = [
     'Registered Nurse',
