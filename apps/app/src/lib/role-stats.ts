@@ -106,7 +106,7 @@ const replies = lower([...interviewing, 'Interview', 'Rejected'])
 // A recruiter can write first, so an interview stage alone does not show an application was sent.
 const reached = lower(['Applied', 'Offer', 'Negotiating', 'Rejected', 'Interviewing', 'Interview'])
 
-export function classify(job: Listing, roles: string[]) {
+export function classify(job: Listing, roles: Parameters<typeof roleOf>[1]) {
   const { cells, status } = job
   // The tracker projection keeps these source fields in its original column order.
   const workplace = cells[8] ?? ''

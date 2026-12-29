@@ -76,9 +76,18 @@ const FactorScore = z.object({
 export const FactorScores = byFactor(FactorScore)
 export type FactorScores = z.infer<typeof FactorScores>
 
+/**
+ * As the assistant gave them. The industry of the person's list that the employer is in is null
+ * when it is in none, and left out when they had no list.
+ */
+export const JudgedScores = FactorScores.extend({
+  industryTarget: z.string().max(100).nullable().optional(),
+})
+
 export const Triage = z.object({
   /** The factors by their weights, 0 to 100. Null when no factor that counts is known. */
   total: z.number().nullable(),
+  /** The person’s order of roles and of industries is in the scores of these two. */
   factors: FactorScores,
   /** The factors that the total leaves out because nothing is known about them. */
   unknown: z.array(Factor),
@@ -87,7 +96,7 @@ export const Triage = z.object({
 })
 
 export const JobScoresAnswer = z.object({
-  jobs: z.array(FactorScores.extend({ jobId: z.string() })).max(20),
+  jobs: z.array(JudgedScores.extend({ jobId: z.string() })).max(20),
 })
 
 export const StartJobScoringInput = z.object({

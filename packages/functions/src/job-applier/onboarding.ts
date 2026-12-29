@@ -29,7 +29,9 @@ import { mainResumeReading, queueReading, resumePreferences } from './resume-rea
 import { savedMainName } from './resume-tree.js'
 import { readScoringProfile } from './scout.js'
 import { searchSuggestion } from './search-ideas.js'
-import { readSearchPrioritiesState } from './search-priorities.js'
+import { readSearchPrioritiesState, updateTotals } from './search-priorities.js'
+import { readTargets, setTitles, writeTargets } from './search-targets.js'
+import type { SaveSearchTargetsInput, SearchTargetsView } from './search-targets.schemas.js'
 import {
   jobApplierPaths,
   localIntakeUrl,
@@ -49,10 +51,15 @@ const wrongType = 'Choose a PDF, Word (.docx), .md or .txt file. Export any othe
 
 /** The person's saved search, or null before they set one. */
 export async function readJobSearch(db: Db): Promise<JobSearch | null> {
-  const row = await db.selectFrom('jobApplierJobSearch').selectAll().executeTakeFirst()
+  const [row, { roles, industries }] = await Promise.all([
+    db.selectFrom('jobApplierJobSearch').selectAll().executeTakeFirst(),
+    readTargets(db),
+  ])
   if (!row) return null
   return JobSearch.parse({
-    roles: JSON.parse(row.rolesJson),
+    roles: roles.flatMap(({ titles }) => titles),
+    targets: roles,
+    industries: industries.map(({ name }) => name),
     locations: JSON.parse(row.locationsJson),
     workplaces: JSON.parse(row.workplacesJson),
     keywords: JSON.parse(row.keywordsJson),
@@ -101,6 +108,7 @@ export async function readOnboarding(
     { readyMs, runId: ideasRun, ...suggestion },
     choice,
     priorities,
+    targets,
   ] = await Promise.all([
     db.selectFrom('jobApplierMainResume').select(['name', 'savedMs']).executeTakeFirst(),
     hasMainResume(db, paths),
@@ -112,12 +120,14 @@ export async function readOnboarding(
     searchSuggestion({ kysely: db, workflowService }),
     browserChoice(db),
     searchPriorities(db),
+    readTargets(db),
   ])
   const browser = { ...choice, browser: installedBrowser()?.name ?? null }
   const signedIn = choice.use === 'person' || choice.linkedin === 'signed_in'
   const assistant = activeAssistant()?.name ?? null
   // Saving a search or ending setup settles the ideas there were, like the person's no.
-  const settled = !!saved && readyMs <= Math.max(saved.savedMs, finished?.completedMs ?? 0)
+  const settled =
+    !!saved && readyMs <= Math.max(saved.savedMs, targets.savedAt ?? 0, finished?.completedMs ?? 0)
   const suggested =
     suggestion.state === 'ready' && settled
       ? { ...suggestion, state: 'settled' as const }
@@ -339,15 +349,13 @@ const tidy = (items: string[] = []) => [
 ]
 
 export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchInput>) {
-  const roles = tidy(input.roles)
   const locations = tidy(input.locations)
   const workplaces = [...new Set(input.workplaces)]
   const keywords = tidy(input.keywords)
   const exclude = tidy(input.exclude)
   const queries = tidy(input.queries)
-  if (!roles.length) throw new BadRequestError('Name at least one role type.')
+  const roles = input.roles && tidy(input.roles)
   const row = {
-    rolesJson: JSON.stringify(roles),
     locationsJson: JSON.stringify(locations),
     workplacesJson: JSON.stringify(workplaces),
     keywordsJson: JSON.stringify(keywords),
@@ -355,11 +363,52 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
     queriesJson: JSON.stringify(queries),
     savedMs: Date.now(),
   }
-  await db
-    .insertInto('jobApplierJobSearch')
-    .values({ id: 1, ...row })
-    .onConflict((c) => c.column('id').doUpdateSet(row))
-    .execute()
+  await db.transaction().execute(async (tx) => {
+    if (roles) await setTitles(tx, roles)
+    if (roles ? !roles.length : !(await readTargets(tx)).roles.length)
+      throw new BadRequestError('Name at least one role type.')
+    await tx
+      .insertInto('jobApplierJobSearch')
+      .values({ id: 1, ...row })
+      .onConflict((c) => c.column('id').doUpdateSet(row))
+      .execute()
+    if (roles) await updateTotals(tx)
+  })
+}
+
+/** The person's roles and industries, with what their résumé suggests beside them. */
+export async function readSearchTargets(
+  services: Pick<SingletonServices, 'kysely' | 'workflowService'>,
+): Promise<SearchTargetsView> {
+  const [{ roles, industries, version, savedAt }, { suggested }] = await Promise.all([
+    readTargets(services.kysely),
+    readOnboarding(services.kysely, jobApplierPaths(), services.workflowService),
+  ])
+  const { state, problem, ideas } = suggested
+  return {
+    ...{ roles, industries, version, savedAt },
+    suggested: {
+      ...{ state, problem },
+      roles: (ideas?.roles ?? []).map(({ text: name, reason, titles }) => ({
+        ...{ name, reason, titles },
+      })),
+      industries: (ideas?.industries ?? []).map(({ text: name, reason }) => ({ name, reason })),
+    },
+  }
+}
+
+/** Saves the person's own order. The job search has its roles from here, so it needs one. */
+export async function saveSearchTargets(
+  db: Db,
+  { version, ...targets }: z.infer<typeof SaveSearchTargetsInput>,
+) {
+  await db.transaction().execute(async (tx) => {
+    await writeTargets(tx, targets, version)
+    const search = await readJobSearch(tx)
+    if (search && !search.roles.length)
+      throw new BadRequestError('Keep at least one role: the job search needs it.')
+    await updateTotals(tx)
+  })
 }
 
 export async function finishOnboarding(

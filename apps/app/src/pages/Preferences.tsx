@@ -376,7 +376,7 @@ function RuleForm({
   const [draft, setDraft] = useState<Draft>(
     rule ?? { text: '', kind: 'style', section: 'any', titleGroup: null },
   )
-  const roles = useOnboarding().data?.search?.roles ?? []
+  const roles = (useOnboarding().data?.search?.targets ?? []).map(({ name }) => name)
   // A rule keeps its role type when that is no longer in the job search.
   const groups = new Set([...roles, otherRole, ...(rule?.titleGroup ? [rule.titleGroup] : [])])
   const change = useRuleChange(

@@ -84,7 +84,7 @@ export async function ensureRun(
       .where('runId', '=', runId)
       .executeTakeFirst()
     if (saved) return saved
-    const titleGroup = roleOf(data.title, (await readJobSearch(tx))?.roles ?? [])
+    const titleGroup = roleOf(data.title, (await readJobSearch(tx))?.targets ?? [])
     const baseline = await isBaseline(tx, data.id)
     const rules = writing ? await rulesInForce(tx, resume, titleGroup, baseline) : []
     return tx

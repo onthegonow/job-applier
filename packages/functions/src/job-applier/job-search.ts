@@ -6,12 +6,38 @@ const linkedInSearch = 'https://www.linkedin.com/jobs/search/'
 const workplaceCodes = { onsite: '1', remote: '2', hybrid: '3' }
 
 /**
- * The LinkedIn searches for what the person looks for, one for each keyword and place. A place
+ * One search for a kind of role, however many of its titles the person picked. LinkedIn finds a
+ * quoted title also inside a longer one, so "Nurse" already finds "Head Nurse".
+ */
+function wordsOf({ titles }: { titles: string[] }) {
+  const phrase = (title: string) =>
+    ` ${title
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}+#]+/u)
+      .filter(Boolean)
+      .join(' ')} `
+  const needed = titles.filter(
+    (title, i) =>
+      !titles.some(
+        (other, j) =>
+          i !== j &&
+          phrase(title).includes(phrase(other)) &&
+          (phrase(title) !== phrase(other) || j < i),
+      ),
+  )
+  const any = needed.map(quoted).join(' OR ')
+  return needed.length > 1 ? `(${any})` : any
+}
+// Quoted, LinkedIn looks for the words of a title together.
+const quoted = (title: string) => `"${title.replaceAll('"', '')}"`
+
+/**
+ * The LinkedIn searches for what the person looks for, one for each kind of role and place. A place
  * leaves out the remote jobs that are listed elsewhere, so who wants remote work also gets a
  * remote search of each whole country, or of anywhere when a place does not tell its country.
  */
 export function linkedInSearches({
-  roles,
+  targets,
   locations,
   workplaces,
   exclude,
@@ -28,10 +54,8 @@ export function linkedInSearches({
         )
         .map((location) => ({ location, workplaces: ['remote' as const] }))
     : []
-  // Quoted, LinkedIn looks for the words of a title together.
-  const quoted = (title: string) => `"${title.replaceAll('"', '')}"`
   const without = exclude.map((title) => ' NOT ' + quoted(title)).join('')
-  const words = queries.length ? queries : roles.map((role) => quoted(role) + without)
+  const words = queries.length ? queries : targets.map((role) => wordsOf(role) + without)
   return words.flatMap((keywords) => {
     if (keywords.startsWith('https://www.linkedin.com/jobs/'))
       return [{ keywords, location: null, url: keywords }]

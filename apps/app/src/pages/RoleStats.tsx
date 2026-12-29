@@ -245,7 +245,7 @@ function Locations({ markets, total }: Pick<Summary, 'markets' | 'total'>) {
 }
 
 export function RoleStats({ jobs }: { jobs: Job[] }) {
-  const roles = useOnboarding().data?.search?.roles
+  const roles = useOnboarding().data?.search?.targets
   const listings = useMemo(() => jobs.map((job) => classify(job, roles ?? [])), [jobs, roles])
   const [chosen, chooseRole] = useState('all')
   // A role type can be renamed or dropped while it is chosen.
@@ -260,7 +260,7 @@ export function RoleStats({ jobs }: { jobs: Job[] }) {
     <div className="space-y-4 pt-2 tabular-nums">
       <div className="flex flex-wrap items-center gap-2">
         <div role="group" aria-label={m.stats__role()} className="me-auto flex flex-wrap gap-1.5">
-          {['all', ...(roles ?? []), otherRole].map((key) => {
+          {['all', ...(roles ?? []).map(({ name }) => name), otherRole].map((key) => {
             if (key !== 'all' && !listings.some((j) => j.role === key)) return null
             const count = key === 'all' ? scope.length : scope.filter((j) => j.role === key).length
             return (
