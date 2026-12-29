@@ -10,6 +10,8 @@ import { pageScript } from './browser-page-script.js'
 const site = {
   signIn: 'https://www.linkedin.com/login',
   home: 'https://www.linkedin.com/feed/',
+  /** The feed and its tabs, such as /feed/foryou/. A single post under it is shown to anyone. */
+  signedIn: /^\/feed(?:\/(?!update\b)|$)/,
   signedOut: /^\/(?:login|uas|checkpoint|authwall|signup|m\/login)\b/,
 }
 
@@ -482,14 +484,21 @@ export class BackgroundBrowser {
     else await this.during(() => this.newTab(signInTab, false, site.signIn))
   }
 
-  private atHome = (url = '') => URL.canParse(url) && place(url) === place(site.home)
+  private atHome(url = '') {
+    if (!URL.canParse(url)) return false
+    const { origin, pathname } = new URL(url)
+    return origin === new URL(site.home).origin && site.signedIn.test(pathname)
+  }
 
   /** Opens the site's first page out of sight. A signed-out browser is sent away from it. */
   async check() {
     const leave = { tab: 'check', goes: () => true }
     try {
       const { url } = await this.open(leave, site.home)
-      await this.record(this.atHome(url) ? 'signed_in' : 'signed_out')
+      const signedIn = this.atHome(url)
+      await this.record(signedIn ? 'signed_in' : 'signed_out')
+      // The person may have gone on from the feed, so their window has not closed by itself.
+      if (signedIn) await this.close(signInTab)
     } catch (error) {
       // Being sent to the sign-in page is an answer, which `view` has recorded.
       if (!(error instanceof NeedsPerson)) throw error

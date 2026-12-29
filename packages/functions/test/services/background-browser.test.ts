@@ -39,7 +39,10 @@ const html = (body: string, headers = {}) => ({
 })
 const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
   '/': () => html('<h1>Local fixture</h1>'),
-  '/login': () => html('<h1>Sign in</h1><input type=password aria-label=Password>'),
+  '/login': (cookie) =>
+    cookie?.includes('session=1')
+      ? { ...html('', { location: '/feed/' }), status: 302 }
+      : html('<h1>Sign in</h1><input type=password aria-label=Password>'),
   '/test-sign-in': () =>
     html('Welcome', {
       'set-cookie': 'session=1; Path=/; Max-Age=9999; Secure; HttpOnly',
@@ -47,8 +50,9 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
   '/test-sign-out': () => html('Bye', { 'set-cookie': 'session=; Path=/; Max-Age=0; Secure' }),
   '/feed/': (cookie) =>
     cookie?.includes('session=1')
-      ? html('<h1>Feed</h1>')
+      ? { ...html('', { location: '/feed/foryou/' }), status: 302 }
       : { ...html('', { location: '/login' }), status: 302 },
+  '/feed/foryou/': () => html('<h1>Feed</h1>'),
   '/form': () =>
     html(`<form action=/sent method=post>
       <label>First name <input required></label>
@@ -68,10 +72,11 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
 /** The same pages, as far as the stand-in needs them. */
 const canned: Record<string, StandInPage> = {
   '/': { text: 'Local fixture' },
-  '/login': {},
+  '/login': { onward: '/feed/' },
   '/test-sign-in': { signs: 'in' },
   '/test-sign-out': { signs: 'out' },
-  '/feed/': { otherwise: '/login' },
+  '/feed/': { otherwise: '/login', onward: '/feed/foryou/' },
+  '/feed/foryou/': {},
   '/form': {},
   '/listing': {
     controls: [
@@ -170,6 +175,16 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
     browser = make()
     await browser.check()
     assert.equal((await browser.state()).linkedin, 'signed_in')
+    // The sign-in window closes by itself on any tab of the feed.
+    await db.updateTable('jobApplierBackgroundBrowser').set({ linkedin: null }).execute()
+    await browser.signIn()
+    let state = await browser.state()
+    for (let i = 0; state.signingIn && i < 50; i++) {
+      await new Promise((next) => setTimeout(next, 100))
+      state = await browser.state()
+    }
+    assert.equal(state.signingIn, false)
+    assert.equal(state.linkedin, 'signed_in')
     await browser.open(leave, 'https://www.linkedin.com/test-sign-out')
     // Any task that lands on the sign-in page stops and records it.
     await assert.rejects(browser.open(leave, 'https://www.linkedin.com/feed/'), needs('review'))

@@ -12,6 +12,8 @@ export type StandInPage = {
   signs?: 'in' | 'out'
   /** Where a signed-out browser is sent instead. */
   otherwise?: string
+  /** Where a signed-in one is sent on to. */
+  onward?: string
 }
 
 const program = String.raw`
@@ -26,6 +28,7 @@ const go = (tab, url) => {
   if (url === 'about:blank') return
   const page = pages[new URL(url).pathname] ?? {}
   if (page.otherwise && !signedIn) return go(tab, new URL(page.otherwise, url).href)
+  if (page.onward && signedIn) return go(tab, new URL(page.onward, url).href)
   if (page.signs) signedIn = page.signs === 'in'
 }
 const evaluate = (tab, expression, emit) => {
