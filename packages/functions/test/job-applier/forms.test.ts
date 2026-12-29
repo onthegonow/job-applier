@@ -479,7 +479,10 @@ void test('an earlier answer goes only where the same is asked under the same ru
     'What is your country of residence?',
   ])
     assert.equal(same(label, abroad), false, label + ' abroad')
-  assert.equal(same('Do you need visa sponsorship?', { company: 'Quillfeather', location: '' }), false)
+  assert.equal(
+    same('Do you need visa sponsorship?', { company: 'Quillfeather', location: '' }),
+    false,
+  )
   // The country a question names counts, wherever the job is.
   assert.equal(same('Are you allowed to work in Germany?', abroad), true)
   for (const label of [
@@ -546,7 +549,12 @@ void test('fills a form from approved answers, the résumé and drafts, and says
       await new Promise((resolve) => setTimeout(resolve, 2))
     }
   }
-  const questions = ['Notice period in weeks', 'What tools do you use?', 'Your phone number', 'Cover letter']
+  const questions = [
+    'Notice period in weeks',
+    'What tools do you use?',
+    'Your phone number',
+    'Cover letter',
+  ]
   const first = await (await capture('41', questions))()
   const second = await (await capture('42', questions))()
   await give('41', first, questions[0], '4', 'save', 'approve')
@@ -605,14 +613,21 @@ void test('fills a form from approved answers, the résumé and drafts, and says
   await give('43', form, 'Your phone number', '+1 555 0100', 'save', 'approve', 'revoke')
   const { 'Given name': _name, 'Your phone number': _phone, ...rest } = all
   assert.deepEqual(await found(), rest)
-  assert.deepEqual(await saveQuestionMatches(f.sheets, '43', matches, f.paths), { filled: 7, open: 1 })
+  assert.deepEqual(await saveQuestionMatches(f.sheets, '43', matches, f.paths), {
+    filled: 7,
+    open: 1,
+  })
   // An answer that was taken over stays when the one it came from is edited.
   await give('43', form, questions[0], '6', 'save', 'approve')
   const { questionId } = second.fields[0]
   const about = { jobId: '42', formId: second.formId, questionId, scope: 'job' as const }
   const history = await listAnswerHistory(f.sheets, '42', second.formId, questionId)
   const expectedAnswerId = history.find(({ sourceJobId }) => sourceJobId === '42')!.answerId
-  await reviseSubmissionAnswer(f.sheets, { ...about, action: 'save', answer: '8', expectedAnswerId }, f.paths)
+  await reviseSubmissionAnswer(
+    f.sheets,
+    { ...about, action: 'save', answer: '8', expectedAnswerId },
+    f.paths,
+  )
   assert.match((await found())[questions[0]], /^approved \| Birchline \| 6/)
 })
 

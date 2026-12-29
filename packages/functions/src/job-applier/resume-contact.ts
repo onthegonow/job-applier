@@ -29,17 +29,21 @@ export function resumeContact(html: string): Contact {
     .get()
     .flatMap((text) => text.split(/[|·•\n]/))
     .map(clear)
-    .find((text) => text.includes(',') && text.length < 60 && !/[\d@]/.test(text) && countryOf(text))
+    .find(
+      (text) => text.includes(',') && text.length < 60 && !/[\d@]/.test(text) && countryOf(text),
+    )
   return {
     'full name': [$('h1').first(), header.find('[data-field]').first()]
       .map((each) => known(each.text()))
       .find((text) => text && nameLike(text)),
-    email: known(mail.text().includes('@') ? mail.text() : mail.attr('href')?.slice(7)) ??
+    email:
+      known(mail.text().includes('@') ? mail.text() : mail.attr('href')?.slice(7)) ??
       known(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(words)?.[0]),
     phone: known(tel.text()),
     linkedin: known(
-      (links ?? /(?:https?:\/\/)?(?:[a-z]+\.)?linkedin\.com\/in\/[^\s<>"|,]+/i.exec(words)?.[0])
-        ?.replace(/^(?!https?:)/, 'https://'),
+      (
+        links ?? /(?:https?:\/\/)?(?:[a-z]+\.)?linkedin\.com\/in\/[^\s<>"|,]+/i.exec(words)?.[0]
+      )?.replace(/^(?!https?:)/, 'https://'),
     ),
     location: known(place),
   }

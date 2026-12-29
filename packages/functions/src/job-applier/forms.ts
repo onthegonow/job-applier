@@ -607,7 +607,11 @@ function boundAnswer(q: Question, entry: Occurrence, all: Question[]): Revision 
     return
   const from = all.find((each) => each.id === link.questionId)
   const source = from?.history.find((each) => each.answerId === link.answerId)
-  if (!from || !source || (source.questionVersion ?? initialQuestionVersion(from.id)) !== from.version)
+  if (
+    !from ||
+    !source ||
+    (source.questionVersion ?? initialQuestionVersion(from.id)) !== from.version
+  )
     return
   if (currentAnswer(from, source.scope, source.sourceJobId ?? '')?.state === 'revoked') return
   const answer = compatible({ ...q, options: entry.observedOptions ?? q.options }, source.answer)
@@ -906,10 +910,7 @@ export async function reviseSubmissionAnswer(
           source.revision.sourceJobId === data.jobId
         ) &&
         JSON.stringify(
-          compatible(
-            { ...q, options: entry.observedOptions ?? q.options },
-            source.revision.answer,
-          ),
+          compatible({ ...q, options: entry.observedOptions ?? q.options }, source.revision.answer),
         ) === JSON.stringify(answer)
       ) {
         const { answerId } = source.revision

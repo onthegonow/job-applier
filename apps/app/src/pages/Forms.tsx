@@ -693,10 +693,9 @@ function ApplicationPage({
                 </Label>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {field.required ? m.flow__required() : m.flow__optional()}
-                  {!manualField(field) &&
-                    !edited(field) &&
-                    latest(field)?.state === 'approved' &&
-                    m.forms__approved()}
+                  {!manualField(field) && !edited(field) && latest(field)?.state === 'approved' && (
+                    <span>{m.forms__approved()}</span>
+                  )}
                   {report && !edited(field) && <FieldStatus field={report} />}
                 </div>
                 {field.context && (
@@ -942,11 +941,15 @@ function SavedAnswers({
     running
       ? m.fill__running()
       : !!open && run?.state === 'failed' && !start.isError && m.fill__failed(),
-  ].filter((line) => !!line)
+  ].flatMap((line) => line || [])
   return (
     <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3 text-sm shadow-sm">
       <p role="status" className="me-auto max-w-prose">
-        {asI18n(lines.join(' '))}
+        {lines.map((line) => (
+          <span key={line} className="me-1">
+            {line}
+          </span>
+        ))}
       </p>
       {(error || start.isError) && (
         <p role="alert" className="text-destructive">
