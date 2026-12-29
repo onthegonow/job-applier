@@ -452,11 +452,14 @@ void test('an earlier answer goes only where the same is asked under the same ru
     ...{ jobId, company: 'Quillfeather', location: '', ...place },
   })
   /** What `to` gets from one approved answer to `from`, when the assistant says they are the same. */
-  const reused = (from: string, to: string, here?: Place, there?: Place) => {
+  const reused = (from: string, to: string, here?: Place, there?: Place, scope = 'job') => {
     const source = asked('1', from, here)
-    const revision = { state: 'approved', scope: 'job', sourceJobId: '1', answer: 'Yes' }
+    const revision = { state: 'approved', scope, sourceJobId: '1', answer: 'Yes' }
     const sources = [{ asked: source, revision: { ...revision, changedAt: '1' } as Revision }]
-    return !!chooseAnswer(asked('2', to, there), sources, {}, source.id)
+    const target = asked('2', to, there)
+    // Kept for every application means for this very question.
+    if (scope === 'global') target.id = source.id
+    return !!chooseAnswer(target, sources, {}, source.id)
   }
   const other = { company: 'Quillfeather', location: 'Munich, Germany' }
   const abroad = { company: 'Quillfeather', location: 'Austin, TX' }
@@ -477,12 +480,29 @@ void test('an earlier answer goes only where the same is asked under the same ru
     'Do you need visa sponsorship?',
     'Would you relocate for this job?',
     'What is your country of residence?',
+    'What are your salary expectations?',
+    'What is your notice period?',
   ])
     assert.equal(same(label, abroad), false, label + ' abroad')
-  assert.equal(
-    same('Do you need visa sponsorship?', { company: 'Quillfeather', location: '' }),
-    false,
-  )
+  // The person can keep an answer for every application. What a country decides stays in it.
+  const kept = (label: string, there: Place) => reused(label, label, berlin, there, 'global')
+  const unknown = { company: 'Quillfeather', location: '' }
+  for (const label of ['What is your country of residence?', 'Why are you a good fit?'])
+    assert.equal(kept(label, abroad), true, label + ' kept')
+  for (const label of [
+    'Are you authorized to work in this country?',
+    'Do you have a work permit?',
+    'Do you need visa sponsorship?',
+    'Would you relocate for this job?',
+    'What are your salary expectations?',
+    'What is your notice period?',
+  ])
+    assert.deepEqual(
+      [other, abroad, unknown].map((there) => kept(label, there)),
+      [true, false, false],
+      label + ' kept',
+    )
+  assert.equal(same('Do you need visa sponsorship?', unknown), false)
   // The country a question names counts, wherever the job is.
   assert.equal(same('Are you allowed to work in Germany?', abroad), true)
   for (const label of [
