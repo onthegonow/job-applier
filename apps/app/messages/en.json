@@ -1490,6 +1490,7 @@
   "targets__unfinished": "Not kept, because these are only levels: {names}. Add them as whole titles, or tick them under a suggested role.",
   "targets__wholeTitle": "“{level}” is only a level. Write the whole title, as in “{example}”.",
   "targets__savesItself": "Every change saves by itself.",
+  "targets__scoring": "Saved. Job scores are being updated.",
   "targets__saved": "Saved",
   "targets__titlesAll": "All {count} titles",
   "targets__notSearched": "Ranked, not searched now",

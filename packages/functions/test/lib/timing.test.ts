@@ -78,6 +78,8 @@ void test('each pause and wait lasts as long as it should', () => {
     'resendBugReport: Send it until it arrives': '15min for 1d',
     'reviewApplication: Review the prepared application': '7d',
     'reviewApplicationInbox: tpl,Wait out the usage limit ,item,turn, ,item,again,': 'wait',
+    'scoreChangedSearch: Let the later change settle': '30s',
+    'scoreChangedSearch: tpl,Let their changes settle ,item,round,': '30s',
     'scoreInterviewAnswers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'scoreJobs: tpl,Wait out the usage limit ,item,again,': 'wait',
     'studyRolePeers: Wait for the browser': '30s for 24h',

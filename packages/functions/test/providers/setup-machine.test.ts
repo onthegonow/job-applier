@@ -138,7 +138,24 @@ export async function app(t: TestContext, { plugin = true } = {}) {
     scheduleSleep(runId: string, stepId: string, duration: unknown): Promise<boolean>
   }
   const scheduleSleep = real.scheduleSleep.bind(workflows)
-  real.scheduleSleep = (runId, stepId) => scheduleSleep(runId, stepId, 50)
+  /** While `held`, a wait lasts until `next`, which ends those that began. */
+  const pauses = {
+    held: false,
+    waiting: [] as (() => Promise<unknown>)[],
+    async reached() {
+      while (!pauses.waiting.length) await new Promise((r) => setTimeout(r, 1))
+    },
+    async next() {
+      await pauses.reached()
+      for (const go of pauses.waiting.splice(0)) await go()
+    },
+  }
+  real.scheduleSleep = async (runId, stepId) => {
+    const go = () => scheduleSleep(runId, stepId, 50)
+    if (!pauses.held) return go()
+    pauses.waiting.push(go)
+    return true
+  }
   const catalogSheets = localSheetStore(db)
   const services = {
     logger,
@@ -201,6 +218,7 @@ export async function app(t: TestContext, { plugin = true } = {}) {
   return {
     db,
     workflows,
+    pauses,
     queue: taskQueue(db),
     bind: (...choice: Parameters<typeof bindTo> extends [unknown, ...infer Rest] ? Rest : never) =>
       bindTo(db, ...choice),

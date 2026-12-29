@@ -56,6 +56,8 @@ export const SearchTargetsView = SearchTargets.extend({
   ranked: z.boolean(),
   /** Null: nothing chosen yet. */
   savedAt: z.number().nullable(),
+  /** Job scores are being brought up to date. */
+  scoring: z.boolean(),
   /** What the main résumé suggests. Only the person makes it a target. */
   suggested: z.object({
     state: SearchSuggestion.shape.state,

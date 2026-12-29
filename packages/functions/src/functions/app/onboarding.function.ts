@@ -154,8 +154,9 @@ export const saveJobSearch = pikkuSessionlessFunc({
   auth: false,
   input: SaveJobSearchInput,
   output: Onboarding,
-  func: async ({ kysely, workflowService }, input) => {
+  func: async ({ kysely, workflowService }, input, { rpc }) => {
     await saveSearch(kysely, input)
+    await rpc.invoke('scoreAfterChanges')
     return read({ kysely, workflowService })
   },
 })

@@ -392,7 +392,7 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
 /** The person's roles and industries, with what their résumé suggests beside them. */
 export async function readSearchTargets(
   services: Pick<SingletonServices, 'kysely' | 'workflowService'>,
-): Promise<SearchTargetsView> {
+): Promise<Omit<SearchTargetsView, 'scoring'>> {
   const [targets, { suggested }] = await Promise.all([
     readAllTargets(services.kysely),
     readOnboarding(services.kysely, jobApplierPaths(), services.workflowService),

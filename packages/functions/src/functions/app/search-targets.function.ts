@@ -1,6 +1,7 @@
-import { pikkuSessionlessFunc } from '#pikku/function'
+import { pikkuSessionlessFunc, type SingletonServices } from '#pikku/function'
+import { isScoring } from '../../job-applier/job-scores.js'
 import {
-  readSearchTargets as read,
+  readSearchTargets as readTargets,
   saveSearchTargets as save,
 } from '../../job-applier/onboarding.js'
 import {
@@ -8,6 +9,12 @@ import {
   SearchTargetsInput,
   SearchTargetsView,
 } from '../../job-applier/search-targets.schemas.js'
+
+type Services = Pick<SingletonServices, 'kysely' | 'workflowService' | 'workflowRunService'>
+const read = async (services: Services) => ({
+  ...(await readTargets(services)),
+  scoring: await isScoring(services.workflowRunService),
+})
 
 export const readSearchTargets = pikkuSessionlessFunc({
   mcp: true,
@@ -17,7 +24,8 @@ export const readSearchTargets = pikkuSessionlessFunc({
   readonly: true,
   input: SearchTargetsInput,
   output: SearchTargetsView,
-  func: async ({ kysely, workflowService }) => read({ kysely, workflowService }),
+  func: async ({ kysely, workflowService, workflowRunService }) =>
+    read({ kysely, workflowService, workflowRunService }),
 })
 
 export const saveSearchTargets = pikkuSessionlessFunc({
@@ -27,8 +35,9 @@ export const saveSearchTargets = pikkuSessionlessFunc({
   auth: false,
   input: SaveSearchTargetsInput,
   output: SearchTargetsView,
-  func: async ({ kysely, workflowService }, input) => {
+  func: async ({ kysely, workflowService, workflowRunService }, input, { rpc }) => {
     await save(kysely, input)
-    return read({ kysely, workflowService })
+    await rpc.invoke('scoreAfterChanges')
+    return read({ kysely, workflowService, workflowRunService })
   },
 })
