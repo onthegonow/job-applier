@@ -41,6 +41,13 @@ export function usePaneOpen(key: string, initial: boolean) {
   return usePaneChoice(key, initial, [true, false])
 }
 
+/** Scrolls just enough that the end of a row shows, and never so far that its start is hidden. */
+export function keepInView(list: Element, row: Element) {
+  const [shown, at] = [list.getBoundingClientRect(), row.getBoundingClientRect()]
+  const by = Math.min(at.bottom - shown.bottom, at.top - shown.top)
+  if (by > 0) list.scrollTop += by
+}
+
 // Scroll offsets belong to the document, even when it moves to the other side.
 export function usePaneScroll(key: string) {
   return useCallback(

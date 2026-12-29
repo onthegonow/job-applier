@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createTable, getCoreRowModel, type TableState } from '@tanstack/react-table'
 import {
   add,
@@ -20,6 +23,9 @@ import {
   type Idea,
   type Target,
 } from '../src/lib/priorities'
+import { AttributionProvider } from '../src/components/editor/Attribution'
+import { CoveragePanel, type Finding } from '../src/components/editor/Requirements'
+import { keepInView } from '../src/lib/pane'
 import { moveColumn, orderedColumns, readLayout, clampWidth } from '../src/lib/table-layout'
 
 const ids = ['a', 'b', 'c', 'd']
@@ -203,4 +209,159 @@ void test('factors go by their numbers, and a moved one takes the number of its 
     order: ['role', 'field', 'place', 'pay'],
     weights: { role: 150, field: 40, place: 40, pay: 0 },
   })
+})
+
+/** As much of a page as React needs to keep its elements in. It lays nothing out. */
+class Element {
+  childNodes: Element[] = []
+  parentNode: Element | null = null
+  attributes: Record<string, string> = {}
+  style = { setProperty() {} }
+  nodeType = 1
+  namespaceURI = 'http://www.w3.org/1999/xhtml'
+  ownerDocument: unknown
+  constructor(
+    public nodeName: string,
+    public nodeValue = '',
+  ) {
+    this.ownerDocument = page
+  }
+  get tagName() {
+    return this.nodeName
+  }
+  get all(): Element[] {
+    return [this, ...this.childNodes.flatMap((node) => node.all)]
+  }
+  set textContent(text: string) {
+    this.childNodes = text ? [new Element('#text', text)] : []
+  }
+  insertBefore(node: Element, before: Element | null) {
+    node.parentNode?.removeChild(node)
+    node.parentNode = this
+    this.childNodes.splice(before ? this.childNodes.indexOf(before) : Infinity, 0, node)
+  }
+  appendChild(node: Element) {
+    this.insertBefore(node, null)
+  }
+  removeChild(node: Element) {
+    this.childNodes = this.childNodes.filter((each) => each !== node)
+    node.parentNode = null
+  }
+  setAttribute(name: string, value: unknown) {
+    this.attributes[name] = String(value)
+  }
+  removeAttribute(name: string) {
+    delete this.attributes[name]
+  }
+  querySelector() {
+    return null
+  }
+  addEventListener() {}
+  removeEventListener() {}
+  /** What React would call for this event. */
+  handler(name: string): (event: object) => void {
+    const key = Object.keys(this).find((each) => each.startsWith('__reactProps$'))!
+    return (this as unknown as Record<string, Record<string, () => void>>)[key]![name]!
+  }
+}
+const page = {
+  nodeType: 9,
+  defaultView: null as unknown,
+  activeElement: null,
+  createElement: (name: string) => new Element(name.toUpperCase()),
+  createElementNS: (_: string, name: string) => new Element(name),
+  createTextNode: (text: string) => new Element('#text', text),
+  querySelectorAll: () => [],
+  addEventListener() {},
+  removeEventListener() {},
+}
+
+void test('choosing a requirement and refreshing the list keep every cell of its rows', async (t) => {
+  class Frame {}
+  const listeners = { addEventListener() {}, removeEventListener() {} }
+  const location = { search: '' }
+  const window = { document: page, HTMLIFrameElement: Frame, location, ...listeners }
+  page.defaultView = window
+  const globals = {
+    ...{ document: page, window, HTMLIFrameElement: Frame, IS_REACT_ACT_ENVIRONMENT: true },
+    ...{ requestAnimationFrame: () => 0, cancelAnimationFrame() {} },
+  }
+  for (const [name, value] of Object.entries(globals)) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => {
+      if (before) Object.defineProperty(globalThis, name, before)
+      else Reflect.deleteProperty(globalThis, name)
+    })
+  }
+
+  const quote = 'Sorted the tool shelf.'
+  // A missing requirement has no passage to show.
+  const findings = (reason: string) =>
+    (['covered', 'partial', 'missing'] as const).map((status, i): Finding => {
+      const refs = status === 'missing' ? [] : [{ quote, start: 0, end: quote.length }]
+      const text = 'Invented requirement ' + (i + 1)
+      return {
+        ...{ id: 'r' + (i + 1), number: i + 1, text, quote: text, group: 'core', nodes: [] },
+        ...{ status, reason, refs, citations: [] },
+      }
+    })
+  const container = new Element('DIV')
+  const root = createRoot(container as unknown as HTMLElement)
+  const client = new QueryClient()
+  const show = (reason: string) =>
+    act(async () =>
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(AttributionProvider, {
+            ...{ jobId: '42', step: 'letter' },
+            children: createElement(CoveragePanel, {
+              ...{ kind: 'letter', rows: findings(reason), review: true, toggle() {} },
+              ...{ fromSheet: true, extraction: { phase: 'done' } },
+            }),
+          }),
+        ),
+      ),
+    )
+  const named = (name: string) => container.all.filter((node) => node.nodeName === name)
+  const rows = () => named('TR').filter((row) => row.attributes['data-row-id'])
+  const cells = () => rows().flatMap((row) => row.all.filter((node) => node.nodeName !== '#text'))
+  await show('First reading')
+  const mounted = cells()
+  assert.equal(rows().length, 3)
+  for (const at of [2, 1, 0]) {
+    const row = rows()[at]!
+    await act(async () => row.handler('onClick')({ target: { closest: () => null } }))
+    const chosen = rows().map((each) => each.attributes['aria-selected'])
+    assert.deepEqual(
+      chosen,
+      [0, 1, 2].map((each) => String(each === at)),
+    )
+    assert.equal(named('SECTION').length, 1)
+    assert.equal(
+      cells().every((node, i) => node === mounted[i]),
+      true,
+      'cells were replaced',
+    )
+  }
+  await show('Second reading')
+  assert.equal(
+    cells().every((node, i) => node === mounted[i]),
+    true,
+    'cells were replaced',
+  )
+  await act(async () => root.unmount())
+})
+
+void test('a chosen row shows whole above the evidence, without hiding its start', () => {
+  const box = (top: number, bottom: number) => ({ getBoundingClientRect: () => ({ top, bottom }) })
+  const moved = (top: number, bottom: number) => {
+    const list = { ...box(100, 500), scrollTop: 1000 }
+    keepInView(list as unknown as globalThis.Element, box(top, bottom) as globalThis.Element)
+    return list.scrollTop - 1000
+  }
+  assert.deepEqual([moved(200, 400), moved(50, 300), moved(300, 540)], [0, 0, 40])
+  assert.deepEqual([moved(150, 900), moved(80, 900)], [50, 0])
 })

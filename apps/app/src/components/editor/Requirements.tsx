@@ -2,7 +2,7 @@ import { postingMissing, problem } from '@/lib/preview'
 import { ReviewLinks } from './ResumeChanges'
 import { useCodexStatus } from './CodexStatus'
 import { workProblem } from '@/lib/provider'
-import { usePaneOpen, usePaneScroll } from '@/lib/pane'
+import { keepInView, usePaneOpen, usePaneScroll } from '@/lib/pane'
 import {
   HighlightButton,
   CitationList,
@@ -17,7 +17,7 @@ import {
 import { PriorityHandle } from './PriorityHandle'
 import { ExtractionNotice, extractionTitle, type ExtractionState } from './Extraction'
 import { DataTable } from '@/components/DataTable'
-import { useContext, useEffect, useId, useMemo } from 'react'
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
@@ -115,6 +115,13 @@ export function CoveragePanel({
   const target = preview ?? active
   const selected =
     target?.kind === kind ? rows.find((r) => matches(r, target.criterion)) : undefined
+  const pane = useRef<HTMLDivElement>(null)
+  // The evidence opens below the list and shortens it.
+  useLayoutEffect(() => {
+    const row = pane.current?.querySelector('tr[aria-selected="true"]')
+    const list = row?.closest('.overflow-auto')
+    if (row && list) keepInView(list, row)
+  }, [selected?.id])
   function inspect(row: Finding) {
     if (preview && selected === row) {
       select()
@@ -198,6 +205,7 @@ export function CoveragePanel({
       {review && (
         <div
           id={reviewId}
+          ref={pane}
           className="requirement-review @container order-last flex min-h-0 min-w-0 basis-full max-h-60 text-sm"
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2 @3xl:flex-row">
