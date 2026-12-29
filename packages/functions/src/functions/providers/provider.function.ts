@@ -56,7 +56,7 @@ export const setUpAssistant = pikkuSessionlessFunc({
     for (const id of [connect, disconnect]) {
       const app = id && assistantById(id)
       if (!id) continue
-      if (!app || !isInstalled(app)) throw new ConflictError('This assistant is not installed.')
+      if (!app || !isInstalled(app)) throw new ConflictError('The app of this assistant is not installed. Install it, then try again.')
       await connectTools(services, id, id === connect)
     }
     if (choose) chooseAssistant(choose)
@@ -65,7 +65,7 @@ export const setUpAssistant = pikkuSessionlessFunc({
     if (check) {
       const app = assistantById(check)
       if (check !== 'all' && !(app && isInstalled(app)))
-        throw new ConflictError('This assistant is not installed.')
+        throw new ConflictError('The app of this assistant is not installed. Install it, then try again.')
       const { assistants } = await readSetup(services)
       const waiting = installedAssistants().filter(
         ({ id }) => assistants.find((each) => each.id === id)?.state === 'unchecked',

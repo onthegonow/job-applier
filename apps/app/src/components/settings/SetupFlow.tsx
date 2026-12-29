@@ -12,7 +12,6 @@ import {
   workplaces,
   type Onboarding,
 } from '@/lib/onboarding'
-import { usePaneChoice } from '@/lib/pane'
 import { studyOf, usePeerStudies, useStartStudy, type Started } from '@/lib/peers'
 import { problem, whatFailed } from '@/lib/preview'
 import { useAutomationRefusal } from '@/lib/provider'
@@ -30,13 +29,10 @@ function RoleExamplesOffer({ role }: { role: string }) {
   const refusal = useAutomationRefusal()
   const { data } = usePeerStudies()
   const start = useStartStudy()
-  const [offer, remember] = usePaneChoice('peers-offer', 'open', ['open', 'skipped'])
-  const button = useRef<HTMLButtonElement>(null)
-  const skipped = offer === 'skipped'
   const study = studyOf(data?.studies, role)
   return (
     <>
-      {!skipped && !study && <p>{m.peers__onboardNote({ role })}</p>}
+      {!study && <p>{m.peers__onboardNote({ role })}</p>}
       <div className="flex flex-wrap gap-2">
         {study ? (
           <Button asChild size="sm" variant="outline">
@@ -45,40 +41,24 @@ function RoleExamplesOffer({ role }: { role: string }) {
             </Link>
           </Button>
         ) : (
-          <>
-            <Button
-              ref={button}
-              size="sm"
-              variant="outline"
-              aria-disabled={refusal || start.isPending}
-              onClick={() =>
-                !refusal &&
-                !start.isPending &&
-                start.mutate(
-                  { role, origin: 'onboarding' },
-                  {
-                    onSuccess: (result: Started) =>
-                      void navigate({ to: '/app/peers', search: { study: result.study.id } }),
-                  },
-                )
-              }
-            >
-              {m.peers__onboardStart()}
-            </Button>
-            {!skipped && (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  remember('skipped')
-                  // This button goes away, so focus moves to the one beside it.
-                  button.current?.focus()
-                }}
-              >
-                {m.peers__onboardSkip()}
-              </Button>
-            )}
-          </>
+          <Button
+            size="sm"
+            variant="outline"
+            aria-disabled={refusal || start.isPending}
+            onClick={() =>
+              !refusal &&
+              !start.isPending &&
+              start.mutate(
+                { role, origin: 'onboarding' },
+                {
+                  onSuccess: (result: Started) =>
+                    void navigate({ to: '/app/peers', search: { study: result.study.id } }),
+                },
+              )
+            }
+          >
+            {m.peers__onboardStart()}
+          </Button>
         )}
       </div>
       {start.isError && (
@@ -123,7 +103,11 @@ function searchResult({ search, browser }: Onboarding) {
     places,
     workplaces: how || m.settings__anyWorkplace(),
     browser:
-      browser.use === 'background' ? m.settings__browserBackground() : m.settings__browserPerson(),
+      browser.use === 'background'
+        ? m.settings__browserBackground()
+        : browser.use || !browser.browser
+          ? m.settings__browserPerson()
+          : m.settings__browserNone(),
   })
 }
 
@@ -165,18 +149,6 @@ function useSteps(data: Onboarding | undefined): Step[] {
       done: !!search && connected,
       content: <SearchSetting {...data} />,
     },
-    ...(!complete && roles[0]
-      ? [
-          {
-            id: 'examples' as const,
-            title: m.settings__examples(),
-            result: m.peers__onboardOptional(),
-            done: false,
-            optional: true,
-            content: <RoleExamplesOffer role={roles[0]} />,
-          },
-        ]
-      : []),
     {
       id: 'ranking',
       title: m.settings__ranking(),
@@ -196,6 +168,18 @@ function useSteps(data: Onboarding | undefined): Step[] {
       optional: true,
       content: <ResumeBranches />,
     },
+    ...(!complete && roles[0]
+      ? [
+          {
+            id: 'examples' as const,
+            title: m.settings__examples(),
+            result: m.peers__onboardOptional(),
+            done: false,
+            optional: true,
+            content: <RoleExamplesOffer role={roles[0]} />,
+          },
+        ]
+      : []),
   ]
 }
 

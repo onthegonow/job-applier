@@ -42,7 +42,7 @@ export function Section({
         <div aria-hidden className="relative w-7 shrink-0">
           {step && !last && (
             <span
-              className={`absolute inset-x-0 top-11 -bottom-3 mx-auto w-px ${done ? 'bg-primary' : 'bg-border'} ${open ? 'max-sm:hidden' : ''}`}
+              className={`absolute inset-x-0 top-11 -bottom-3 mx-auto w-px ${done ? 'bg-primary' : 'bg-border'}`}
             />
           )}
           <span
@@ -60,8 +60,8 @@ export function Section({
           </span>
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex min-h-14 items-center gap-3 py-2">
-            <div className="min-w-0 flex-1 sm:flex sm:items-baseline sm:gap-4">
+          <div className="flex min-h-14 items-start gap-3 py-3">
+            <div className="min-w-0 flex-1 pt-1 sm:flex sm:items-baseline sm:gap-4">
               <h2 id={id} className="shrink-0 font-semibold sm:w-44">
                 {title}
               </h2>
@@ -90,7 +90,7 @@ export function Section({
             </CollapsibleTrigger>
           </div>
           <CollapsibleContent>
-            <div className="space-y-6 pt-1 pb-8 text-sm max-sm:-ms-10">{children}</div>
+            <div className="space-y-6 pt-1 pb-8 text-sm">{children}</div>
           </CollapsibleContent>
         </div>
       </div>

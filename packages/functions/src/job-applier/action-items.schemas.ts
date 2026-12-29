@@ -50,6 +50,7 @@ export const ActionRoute = z.enum([
   '/app/letters',
   '/app/workflows',
   '/app/peers',
+  '/app/settings',
 ])
 /** One thing that waits for the person. It holds no private text. */
 export const ActionItem = z.object({
