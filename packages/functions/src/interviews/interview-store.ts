@@ -5,7 +5,7 @@ import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError, NotFoundError } from '#pikku/error'
 import { Transcript } from './interview.schemas.js'
-import { markInterviewComplete } from './interview-status.js'
+import { markInterviewComplete, restoreStatus } from './interview-status.js'
 import { parseTranscriptText } from './transcript-text.js'
 
 const bucket = 'files'
@@ -127,17 +127,24 @@ export async function mapInterview(
         .select('jobId')
         .where('jobId', '=', jobId)
         .executeTakeFirstOrThrow(() => new NotFoundError('Job not found. Refresh the tracker.'))
+    const before = await tx
+      .selectFrom('jobApplierInterviews')
+      .select('jobId')
+      .where('id', '=', interviewId)
+      .executeTakeFirst()
     const interview = await tx
       .updateTable('jobApplierInterviews')
       .set({ jobId, round: round.trim(), mappedBy: jobId ? 'user' : null })
       .where('id', '=', interviewId)
       .returning(['startedAt', 'endedAt', 'createdAt'])
       .executeTakeFirstOrThrow(() => new NotFoundError('Interview not found.'))
+    if (before?.jobId && before.jobId !== jobId)
+      await restoreStatus(tx, { jobId: before.jobId, interviewId })
     if (!jobId) return
     // An imported file carries no times. Its transcript exists, so the call is over.
     const time = interview.endedAt ?? interview.startedAt
     const at = time ? Date.parse(time) : interview.createdAt
-    if (at <= Date.now()) await markInterviewComplete(tx, jobId, at, !!time)
+    if (at <= Date.now()) await markInterviewComplete(tx, { jobId, interviewId }, at, !!time)
   })
 }
 

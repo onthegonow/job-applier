@@ -25,6 +25,19 @@ export const JobState = z.object({
   status: z.string().max(120),
   statusSetAt: z.number().int().optional(),
   baseline: z.object({ status: z.string().max(120), at: z.number().int().optional() }).optional(),
+  /** What an attached interview replaced, so that taking it off again can put it back. */
+  beforeInterview: z
+    .object({
+      interviewId: z.string(),
+      /** The `statusSetAt` the interview gave. Another one means the status was set again. */
+      at: z.number().int(),
+      status: z.string().max(120),
+      statusSetAt: z.number().int().optional(),
+      baseline: z
+        .object({ status: z.string().max(120), at: z.number().int().optional() })
+        .optional(),
+    })
+    .optional(),
   applied: z.string().max(100),
   submittedAt: z.string().optional(),
   selected: z.boolean(),
@@ -109,6 +122,7 @@ export const TrackerChange = z.object({
     hiddenFromTracker: true,
     statusSetAt: true,
     baseline: true,
+    beforeInterview: true,
     submittedAt: true,
     requests: true,
     lastAction: true,
