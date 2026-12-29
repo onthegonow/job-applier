@@ -139,7 +139,7 @@ Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verif
 
 - Commit to your branch and open a pull request with what changed, the checks you ran with their results, and what you did not check. **Merge your own work.** Read your whole diff against these rules, then merge into `main` as soon as every GitHub check has passed. Keep the history linear: if `main` has moved, rebase and let the checks run again. Never force-push `main` or merge past a failed or running check.
 - **Then update the owner's dev app.** Run `bun run dev:deploy` and check that the page and the API answer. If `main` has a migration that the dev app does not have yet, leave the deploy to the main thread and say so.
-- **Update Job Applier RC when your work needs it.** Page changes need nothing while it shows live pages. For functions, migrations or the Mac window, run `bun run rc:refresh`, one agent at a time, from a clean checkout on the newest `main`. Never add `--empty` unless your brief says so.
+- **Update Job Applier RC when your work needs it.** Page changes need nothing while it shows live pages. For functions, migrations or the Mac window, run `bun run rc:refresh` from a clean checkout on the newest `main`. It builds the whole app here in one to two minutes, and a second run waits for the first. Never add `--empty` unless your brief says so.
 - Report a failure as a failure. Never raise a budget or a baseline, skip a test or silence lint to get a pass.
 - Fix the cause, not the symptom. If the cause is outside your task, report it.
 
