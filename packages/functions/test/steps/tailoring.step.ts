@@ -3,7 +3,7 @@ import { outdated } from '../../../../apps/app/src/lib/extraction.js'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import type { z } from 'zod'
 import type { JobRequirements } from '../../src/job-applier/requirement.schemas.js'
-import { replaceMain } from '../../src/job-applier/drafts.js'
+import { flowingPage, replaceMain } from '../../src/job-applier/drafts.js'
 import { resumeBase } from '../../src/job-applier/resume-base.js'
 import { bakerJob, bakerLetter, bakerLine, bakerReading } from '../lib/fixtures/areas/documents.js'
 import { writtenText } from '../lib/fixtures/flows/folders.js'
@@ -25,11 +25,15 @@ const actionsOf = async ({ post }: Page, jobId: string) =>
 
 export const hasMainResumes = pikkuScenarioStep<void, { regions: string[] }>({
   name: 'hasMainResumes',
-  description: 'has a main résumé for the US and one for the EU',
+  description: 'has a main résumé for the US and one for the EU, set up by hand',
   default: async () => {
     const regions = ['us', 'eu'] as const
-    for (const each of regions)
-      await replaceMain(each, resumeBase(bakerReading, each), dataFolder())
+    for (const each of regions) {
+      const { template, fields } = resumeBase(bakerReading, each)
+      const own = template.replace(flowingPage, '<main class="page">')
+      // The letter needs no other file beside it.
+      await replaceMain(each, { template: own, fields }, dataFolder())
+    }
     return { regions: [...regions] }
   },
 })

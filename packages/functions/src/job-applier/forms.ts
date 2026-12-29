@@ -1,15 +1,35 @@
-import { editorSnapshot } from './drafts.js'
+import {
+  chooseAnswer,
+  clear,
+  compatible,
+  contactKey,
+  couldFill,
+  fillable,
+  normalize,
+  personalValue,
+  safeAnswerValue,
+  secrets,
+  sensitive,
+  usableAnswer,
+  type Choice,
+  type Contact,
+  type Kind,
+  type Level,
+  type Revision,
+  type Source,
+  type Target,
+} from './answer-match.js'
+import { editorSnapshot, hasEditor, jobRegion, renderDraft } from './drafts.js'
+import { resumeContact } from './resume-contact.js'
 import { BadRequestError, ConflictError, NotFoundError, PayloadTooLargeError } from '#pikku/error'
 import { join } from 'node:path'
 import type { z } from 'zod'
 import type {
   AnswerInput,
-  AnswerRevision,
+  AnswerSuggestion,
   CaptureInput,
-  Classification,
   FormDetail,
   FormField,
-  FormKind,
   FormSummary,
   QuestionEditInput,
   QuestionTableRow,
@@ -64,10 +84,7 @@ export const QuestionHeaders = [
   'Form occurrences',
   'Answer history',
 ]
-type Kind = z.infer<typeof FormKind>
-type Level = z.infer<typeof Classification>
 type Capture = z.infer<typeof CaptureInput>
-type Revision = z.infer<typeof AnswerRevision>
 type Occurrence = {
   jobId: string
   formId: string
@@ -77,7 +94,9 @@ type Occurrence = {
   observedLabel?: string
   observedOptions?: string[]
   observedContext?: string
+  /** The person took this answer as it was approved before. */
   binding?: { state: 'draft' | 'approved'; changedAt: string; sourceId: string }
+  /** The saved question that asks the same, as the assistant found or as `binding` uses it. */
   match?: { questionId: string; answerId: string; targetVersion: string }
 }
 type Question = {
@@ -102,46 +121,11 @@ type Question = {
 
 const hash = (data: unknown): string => digest(JSON.stringify(data))
 const identifiers = /^[a-f0-9]{64}$/
-const clear = (text: string): string => text.replace(/\s+/g, ' ').trim()
-const normalize = (text: string): string =>
-  clear(text.normalize('NFKC'))
-    .replace(/[\s*：:]+$/, '')
-    .toLowerCase()
 const unique = <T>(values: T[]): T[] => [...new Set(values)]
-const secrets =
-  /\b(?:password|passphrase|pin code|captcha|session token|access token|api key|recovery code|social security|ssn|passport number|driver'?s? licen[cs]e number|bank account|credit card|security code|one.time code)\b/i
-const sensitive =
-  /\b(?:disability|gender|sex(?:ual orientation)?|pronouns|ethnicity|race|racial|veteran|birth date|date of birth|medical history|health status|diagnosis|religion|criminal record)\b/i
 const privateUrlSegment = /[\w.+-]+@[\w.-]+\.[a-z]{2,}|\b[A-Za-z0-9_.-]{64,}\b/i
-const personalValue =
-  /[\w.+-]+@[\w.-]+\.[a-z]{2,}|(?:\+\d{1,3}[- .]?)?(?:\d[- .()]?){9,15}|\b[A-Za-z0-9_.-]{64,}\b/i
 
 function redacted(text: string): string {
   return clear(text.replace(new RegExp(personalValue.source, 'gi'), '[redacted]'))
-}
-
-function contactKey(label: string) {
-  const cleanLabel = normalize(label)
-    .replace(/[?.:*]+$/, '')
-    .trim()
-    .replace(/^(?:(?:what is|what’s|what's|please (?:provide|enter|select)) )?(?:your )?/, '')
-  if (
-    /^(?:home country|country of (?:current )?residence|current country|country (?:you (?:currently )?live in|of residency)|country where you live)$/.test(
-      cleanLabel,
-    )
-  )
-    return 'residence'
-  if (/^(?:location|current location|city and country)$/.test(cleanLabel)) return 'location'
-  if (/^(?:e-?mail(?: address)?)$/.test(cleanLabel)) return 'email'
-  if (/^(?:phone|mobile|telephone)(?: number)?$/.test(cleanLabel)) return 'phone'
-  if (/^linkedin(?: profile)?(?: url| link)?$/.test(cleanLabel)) return 'linkedin'
-  if (
-    /^(?:first name|last name|full name|home address|city|country|postcode|zip code)$/.test(
-      cleanLabel,
-    )
-  )
-    return cleanLabel
-  return ''
 }
 
 function classification(label: string, context: string, kind: Kind): Level {
@@ -424,7 +408,6 @@ export async function captureSubmissionForm(
       required: field.required,
       id,
       level,
-      matchedQuestionId: field.matchedQuestionId,
     }
   })
   const baseId = hash([url, fields.map((field) => [field.id, field.required])])
@@ -441,7 +424,6 @@ export async function captureSubmissionForm(
       ? hash([baseId, fields.map((f) => [f.label, f.context, f.options])])
       : baseId
     const file = archiveRelative(formId)
-    const sources = answerSources(all)
     const byId = new Map(all.map((q) => [q.id, q]))
     const aliases = new Map(
       all.flatMap((q) =>
@@ -488,9 +470,7 @@ export async function captureSubmissionForm(
             item.formId === formId && item.jobId === data.jobId && item.position === position,
         )
       ) {
-        const match = matchSource(sources, q, field.matchedQuestionId)
         q.occurrences.push({
-          match,
           jobId: data.jobId,
           formId,
           position,
@@ -569,95 +549,68 @@ function currentAnswer(q: Question, scope: Revision['scope'], jobId: string): Re
   )
 }
 
-function safeAnswerValue(value: unknown, level: Level): boolean {
-  return (
-    typeof value === 'string' &&
-    Boolean(value.trim()) &&
-    !secrets.test(value) &&
-    !sensitive.test(value) &&
-    (level === 'contact' || !personalValue.test(value))
-  )
-}
+type Job = { company: string; location?: string; review?: { location?: string; market?: string } }
+type Jobs = Record<string, Job>
 
-function usableAnswer(answer: unknown, level: Level): answer is NonNullable<Revision['answer']> {
-  const values = Array.isArray(answer) ? answer : [answer]
-  return values.length > 0 && values.every((value) => safeAnswerValue(value, level))
-}
-
-// A capture maps a field to an approved or résumé-sourced revision. Only metadata leaves the database
-// for matching. A revoked, edited or conflicting source never supplies a value.
-function answerSources(all: Question[]) {
-  return all.flatMap((q) => {
-    if (q.level !== 'professional' && q.level !== 'contact') return []
-    const answers = [currentAnswer(q, 'global', '')]
-    for (const id of q.jobs) {
-      const row = currentAnswer(q, 'job', id)
-      if (q.level === 'contact' || row?.resumeSource) answers.push(row)
-    }
-    const approved = answers.filter(
-      (a): a is Revision =>
-        !!a &&
-        (a.state === 'approved' || (a.state === 'draft' && !!a.resumeSource)) &&
-        usableAnswer(a.answer, q.level),
-    )
-    if (new Set(approved.map((a) => JSON.stringify(a.answer))).size !== 1) return []
-    return [{ q, revision: approved[0] }]
-  })
-}
-type Sources = ReturnType<typeof answerSources>
-export async function matchingQuestions(store: GoogleSheetsGateway) {
-  return answerSources(await questions(store)).map(({ q }) => ({
+/** A question as one job's form asked it. */
+function targetOf(q: Question, entry: Occurrence | undefined, jobId: string, jobs: Jobs): Target {
+  const job = jobs[jobId]
+  return {
     id: q.id,
-    label: q.label,
-    context: q.context,
+    level: q.level,
     kind: q.kind,
-  }))
+    label: entry?.observedLabel ?? q.label,
+    context: entry?.observedContext ?? q.context,
+    options: entry?.observedOptions ?? q.options,
+    jobId,
+    company: job?.company ?? '',
+    location: job?.location || job?.review?.location || job?.review?.market || '',
+  }
 }
-function compatible(q: Question, revision: Revision) {
-  const answer = revision.answer
-  if (!usableAnswer(answer, q.level)) return
-  const many = q.kind === 'multiselect' || q.kind === 'checkbox'
-  if (many !== Array.isArray(answer)) return
-  if (q.kind === 'number' && !Number.isFinite(Number(answer))) return
-  const values = Array.isArray(answer) ? answer : [answer]
-  if (!q.options.length) return answer
-  const matched = values.map((value) =>
-    q.options.find((opt) => normalize(opt) === normalize(value)),
-  )
-  if (!matched.every((v): v is string => !!v)) return
-  return many ? matched : matched[0]
+
+/** Every answer the person gave and did not take back, newest first. */
+function answerSources(all: Question[], jobs: Jobs): Source[] {
+  return all
+    .flatMap((q) => {
+      if (q.level === 'blocked' || q.level === 'sensitive') return []
+      const given = [
+        currentAnswer(q, 'global', ''),
+        ...q.jobs.map((id) => currentAnswer(q, 'job', id)),
+      ]
+      return given.flatMap((revision) => {
+        if (!revision || revision.state === 'revoked' || !usableAnswer(revision.answer, q.level))
+          return []
+        const jobId = revision.sourceJobId ?? ''
+        const entry = q.occurrences.find((each) => each.jobId === jobId)
+        return [{ asked: targetOf(q, entry, jobId, jobs), revision }]
+      })
+    })
+    .sort((a, b) => b.revision.changedAt.localeCompare(a.revision.changedAt))
 }
-function matchSource(sources: Sources, target: Question, proposed?: string) {
-  if (
-    !['contact', 'professional'].includes(target.level) ||
-    /\b(?:citizenship|nationality|birth|consent|attest|certify|sponsor|visa|work authori|relocat|agree to|terms of|privacy policy)\w*/i.test(
-      target.label + ' ' + target.context,
-    )
-  )
-    return
-  const key = contactKey(target.label)
-  const matches = sources.filter(({ q }) => {
-    if (target.level !== q.level) return false
-    if (key) return key === contactKey(q.label)
-    return q.id === proposed || q.id === target.id
-  })
-  if (!matches.length || new Set(matches.map((m) => JSON.stringify(m.revision.answer))).size !== 1)
-    return
-  const { q, revision } = matches[0]
-  if (!compatible(target, revision)) return
-  return { questionId: q.id, answerId: revision.answerId, targetVersion: target.version }
+
+/** The top of the main résumé that this job uses. */
+function contactFor(jobId: string, paths: ReturnType<typeof jobApplierPaths>): Contact {
+  const job = loadCatalog(paths)[jobId]
+  if (!job) return {}
+  const region = jobRegion(jobId, job, paths) === 'EU' ? 'eu' : 'us'
+  if (!hasEditor(region, paths.root)) return {}
+  const { template, fields } = editorSnapshot(region, paths.root)
+  return resumeContact(renderDraft(template, fields))
 }
-// One immutable approved source. Each occurrence records only its own acceptance.
-function boundAnswer(q: Question, entry: Occurrence, sources: Sources): Revision | undefined {
+
+// An answer that was accepted as it was approved before. It stays when that one is edited later,
+// and goes when the person takes that one back.
+function boundAnswer(q: Question, entry: Occurrence, all: Question[]): Revision | undefined {
   const binding = entry.binding
   const link = entry.match
   if (!binding || !link || link.targetVersion !== q.version || binding.sourceId !== link.answerId)
     return
-  const source = sources.find(
-    (s) => s.q.id === link.questionId && s.revision.answerId === link.answerId,
-  )
-  if (!source || source.revision.state !== 'approved') return
-  const answer = compatible({ ...q, options: entry.observedOptions ?? q.options }, source.revision)
+  const from = all.find((each) => each.id === link.questionId)
+  const source = from?.history.find((each) => each.answerId === link.answerId)
+  if (!from || !source || (source.questionVersion ?? initialQuestionVersion(from.id)) !== from.version)
+    return
+  if (currentAnswer(from, source.scope, source.sourceJobId ?? '')?.state === 'revoked') return
+  const answer = compatible({ ...q, options: entry.observedOptions ?? q.options }, source.answer)
   if (!answer) return
   return {
     questionId: q.id,
@@ -670,41 +623,144 @@ function boundAnswer(q: Question, entry: Occurrence, sources: Sources): Revision
     formId: entry.formId,
     state: binding.state,
     changedAt: binding.changedAt,
-    revision: source.revision.revision,
+    revision: source.revision,
     answer,
   }
 }
-function suggestion(q: Question, entry: Occurrence, sources: Sources) {
-  if (['blocked', 'sensitive'].includes(q.level)) return undefined
-  const local = entry.binding
-    ? boundAnswer(q, entry, sources)
-    : currentAnswer(q, 'job', entry.jobId)
-  if (entry.binding && !local) return
-  const mapping = entry.match ?? matchSource(sources, q)
-  const source =
-    mapping?.targetVersion === q.version
-      ? sources.find(
-          (s) => s.q.id === mapping.questionId && s.revision.answerId === mapping.answerId,
-        )
-      : undefined
-  const match = local ?? currentAnswer(q, 'global', entry.jobId) ?? source?.revision
-  if (
-    !match ||
-    (match.state !== 'approved' &&
-      !(match.state === 'draft' && match.resumeSource && match === source?.revision))
-  )
-    return
-  const answer = compatible({ ...q, options: entry.observedOptions ?? q.options }, match)
-  if (!answer) return
-  const linked = match === source?.revision
+const mappedQuestion = (q: Question, { match }: Occurrence) =>
+  match?.targetVersion === q.version ? match.questionId : undefined
+
+/** What this job's own answer is, also one that was taken back. It goes before every other. */
+const ownAnswer = (q: Question, entry: Occurrence, all: Question[]) =>
+  entry.binding ? boundAnswer(q, entry, all) : currentAnswer(q, 'job', entry.jobId)
+
+/** Everything that decides which earlier answer a field gets. */
+type Known = { all: Question[]; jobs: Jobs; sources: Source[]; contact: Contact }
+function known(all: Question[], jobId: string, paths: ReturnType<typeof jobApplierPaths>): Known {
+  const jobs: Jobs = loadCatalog(paths)
+  return { all, jobs, sources: answerSources(all, jobs), contact: contactFor(jobId, paths) }
+}
+function earlierAnswer(q: Question, entry: Occurrence, { jobs, sources, contact }: Known) {
+  if (acceptsLetter(q, entry)) return
+  const target = targetOf(q, entry, entry.jobId, jobs)
+  return chooseAnswer(target, sources, contact, mappedQuestion(q, entry))
+}
+const acceptsLetter = (q: Question, entry: Occurrence) =>
+  isCoverLetterField({
+    kind: q.kind,
+    observedQuestion: entry.observedLabel ?? q.label,
+    context: q.context,
+  })
+
+type Suggestion = z.infer<typeof AnswerSuggestion>
+function shown(q: Question, choice: Choice, jobs: Jobs): Suggestion {
+  const revision = choice.source?.revision
+  const kept = revision?.scope === 'global' && choice.source?.asked.id === q.id
   return {
-    sourceLabel: linked ? source!.q.label : q.label,
-    answerId: match.answerId,
-    answer,
-    scope: match.scope,
-    requiresReview: linked || q.level !== 'professional' || match.scope !== 'global',
-    sourceJobId: match.sourceJobId,
+    from: choice.from,
+    company: jobs[revision?.sourceJobId ?? '']?.company ?? '',
+    sourceLabel: choice.source?.asked.label ?? '',
+    answerId: revision?.answerId,
+    answer: choice.answer,
+    scope: revision?.scope ?? 'job',
+    requiresReview: !(kept && choice.from === 'approved' && q.level === 'professional'),
+    look: choice.look,
+    sourceJobId: revision?.sourceJobId ?? null,
   }
+}
+function suggestion(q: Question, entry: Occurrence, facts: Known): Suggestion | undefined {
+  const own = ownAnswer(q, entry, facts.all)
+  // What the person took back stays empty.
+  if (entry.binding && !own) return
+  if (!own) {
+    const choice = earlierAnswer(q, entry, facts)
+    return choice && shown(q, choice, facts.jobs)
+  }
+  if (own.state !== 'approved' || ['blocked', 'sensitive'].includes(q.level)) return
+  const answer = compatible({ ...q, options: entry.observedOptions ?? q.options }, own.answer)
+  const source = { asked: targetOf(q, entry, entry.jobId, facts.jobs), revision: own }
+  if (answer) return shown(q, { from: 'approved', answer, source, look: null }, facts.jobs)
+}
+
+/** The fields of a job that no answer was given for, with what earlier answers offer for each. */
+function unanswered(jobId: string, facts: Known) {
+  return formEntries(facts.all, jobId).flatMap(({ q, entry }) => {
+    const target = targetOf(q, entry, jobId, facts.jobs)
+    if (entry.binding || ownAnswer(q, entry, facts.all)) return []
+    if (!fillable(target) || acceptsLetter(q, entry)) return []
+    return [{ q, entry, target, choice: earlierAnswer(q, entry, facts) }]
+  })
+}
+/** The newest questions, so that the task stays short. */
+const mostCompared = 200
+const shortId = (entry: Occurrence) => hash([entry.formId, entry.position]).slice(0, 12)
+
+/**
+ * How many fields of a job earlier answers fill, and for the ones they do not, the questions to
+ * compare. Only the words of questions are in it, never an answer.
+ */
+export async function savedAnswersFor(
+  sheets: GoogleSheetsGateway,
+  jobId: string,
+  paths = jobApplierPaths(),
+) {
+  const facts = known(await questions(sheets), jobId, paths)
+  const fields = unanswered(jobId, facts)
+  const open = fields.filter(({ choice }) => !choice)
+  const words = ({ label, context, kind }: Target) => ({ label, context, kind })
+  const saved = new Map<string, ReturnType<typeof words> & { id: string }>()
+  for (const source of facts.sources) {
+    const id = source.asked.id.slice(0, 12)
+    if (saved.size === mostCompared) break
+    if (!saved.has(id) && open.some(({ target }) => couldFill(source, target)))
+      saved.set(id, { id, ...words(source.asked) })
+  }
+  return {
+    filled: fields.length - open.length,
+    open: open.length,
+    fields: open.map(({ entry, target }) => ({
+      id: shortId(entry),
+      ...words(target),
+      options: target.options.slice(0, 40),
+    })),
+    saved: [...saved.values()],
+  }
+}
+/**
+ * Keeps which saved question asks the same as an open field. The rules and the field itself have
+ * the last word, so what does not fit is left out. It can be repeated.
+ */
+export async function saveQuestionMatches(
+  sheets: GoogleSheetsGateway,
+  jobId: string,
+  matches: { field: string; question: string }[],
+  paths = jobApplierPaths(),
+) {
+  return lockedApplication(join(paths.local, 'submission-forms'), async () => {
+    const facts = known(await questions(sheets), jobId, paths)
+    const fields = unanswered(jobId, facts)
+    const changed = new Set<Question>()
+    let filled = fields.filter(({ choice }) => choice).length
+    for (const { q, entry, target, choice } of fields) {
+      if (choice) continue
+      const match = matches.find(({ field }) => field === shortId(entry))
+      const source =
+        match && facts.sources.find(({ asked }) => asked.id.slice(0, 12) === match.question)
+      const revision =
+        source &&
+        chooseAnswer(target, facts.sources, facts.contact, source.asked.id)?.source?.revision
+      if (!source || !revision) continue
+      entry.match = {
+        questionId: source.asked.id,
+        answerId: revision.answerId,
+        targetVersion: q.version,
+      }
+      changed.add(q)
+      filled++
+    }
+    if (changed.size) await sheets.write([...changed].map(questionUpdate))
+    return { filled, open: fields.length - filled }
+  })
 }
 
 export async function getSubmissionForm(
@@ -718,7 +774,7 @@ export async function getSubmissionForm(
   if (!entries.length)
     throw new NotFoundError('No matching submission form is recorded for this job.')
   const record = summary(formId, entries)
-  const sources = answerSources(all)
+  const facts = known(all, jobId, paths)
   const fields = entries.map(({ q, entry }) => ({
     fieldId: hash([formId, entry.position]),
     questionId: q.id,
@@ -730,12 +786,8 @@ export async function getSubmissionForm(
     context: entry.observedContext ?? q.context,
     options: entry.observedOptions ?? q.options,
     observedLabel: entry.observedLabel ?? q.label,
-    acceptsLetter: isCoverLetterField({
-      kind: q.kind,
-      observedQuestion: entry.observedLabel ?? q.label,
-      context: q.context,
-    }),
-    suggestion: suggestion(q, entry, sources),
+    acceptsLetter: acceptsLetter(q, entry),
+    suggestion: suggestion(q, entry, facts),
   }))
   const file = archiveFile(formId, paths)
   const html = pathExists(file)
@@ -759,7 +811,7 @@ export async function listAnswerHistory(
   const all = await questions(sheets)
   const occurrence = formEntries(all, jobId, formId).find(({ q }) => q.id === questionId)
   if (!occurrence) throw new NotFoundError('Question is absent from this form.')
-  const linked = boundAnswer(occurrence.q, occurrence.entry, answerSources(all))
+  const linked = boundAnswer(occurrence.q, occurrence.entry, all)
   return [...occurrence.q.history, ...(linked ? [linked] : [])]
     .filter(
       (row) =>
@@ -780,7 +832,6 @@ export async function reviseSubmissionAnswer(
     )
     if (!occurrence) throw new NotFoundError('Question is absent from this form.')
     const { q, entry } = occurrence
-    const sources = answerSources(all)
     if (q.level === 'blocked' || q.level === 'sensitive')
       throw new Error('Handle this field in the employer form. Its answer is private.')
     if (data.resumeSource) {
@@ -813,7 +864,7 @@ export async function reviseSubmissionAnswer(
     const previous = latest(q.history, q.id, data.scope, data.jobId)
     const last =
       data.scope === 'job' && entry.binding
-        ? boundAnswer(q, entry, sources)
+        ? boundAnswer(q, entry, all)
         : currentAnswer(q, data.scope, data.jobId)
     if (data.expectedAnswerId !== last?.answerId)
       throw new ConflictError('Answer changed. Refresh its history before editing.')
@@ -843,27 +894,29 @@ export async function reviseSubmissionAnswer(
     if (last?.state === state && JSON.stringify(last.answer) === JSON.stringify(answer)) return last
 
     if (data.scope === 'job') {
-      const mapping = entry.match ?? matchSource(sources, q)
-      const source = sources.find(
-        (s) => s.q.id === mapping?.questionId && s.revision.answerId === mapping.answerId,
-      )
+      const source =
+        state !== 'revoked' && !data.resumeSource
+          ? earlierAnswer(q, entry, known(all, data.jobId, paths))?.source
+          : undefined
       if (
-        state !== 'revoked' &&
-        !data.resumeSource &&
-        mapping?.targetVersion === q.version &&
         source?.revision.state === 'approved' &&
         !(
-          source.q.id === q.id &&
+          source.asked.id === q.id &&
           source.revision.scope === 'job' &&
           source.revision.sourceJobId === data.jobId
         ) &&
         JSON.stringify(
-          compatible({ ...q, options: entry.observedOptions ?? q.options }, source.revision),
+          compatible(
+            { ...q, options: entry.observedOptions ?? q.options },
+            source.revision.answer,
+          ),
         ) === JSON.stringify(answer)
       ) {
-        entry.match = mapping
-        entry.binding = { state, sourceId: mapping.answerId, changedAt: new Date().toISOString() }
-        const linked = boundAnswer(q, entry, sources)
+        const { answerId } = source.revision
+        const state = data.action === 'approve' ? 'approved' : 'draft'
+        entry.match = { questionId: source.asked.id, answerId, targetVersion: q.version }
+        entry.binding = { state, sourceId: answerId, changedAt: new Date().toISOString() }
+        const linked = boundAnswer(q, entry, all)
         if (!linked) throw new ConflictError('The source answer changed.')
         await sheets.write([questionUpdate(q)])
         return linked
@@ -925,7 +978,6 @@ export async function listSubmissionQuestionTable(
   jobs: Record<string, { title: string; company: string }> = loadCatalog(paths),
 ): Promise<z.infer<typeof QuestionTableRow>[]> {
   const all = await questions(sheets)
-  const sources = answerSources(all)
   return all
     .flatMap((q) =>
       q.occurrences
@@ -933,7 +985,7 @@ export async function listSubmissionQuestionTable(
         .map((entry) => {
           const job = jobs[entry.jobId]
           const latestAnswer = entry.binding
-            ? boundAnswer(q, entry, sources)
+            ? boundAnswer(q, entry, all)
             : (currentAnswer(q, 'job', entry.jobId) ?? currentAnswer(q, 'global', entry.jobId))
           const answer =
             latestAnswer &&

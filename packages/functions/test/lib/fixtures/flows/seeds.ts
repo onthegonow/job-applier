@@ -2,7 +2,7 @@
 // starts: the app has its database to itself, and a second writer would break its own writes.
 import { saveMail } from '../../../../src/mail/mail-store.js'
 import { jobIds } from '../areas/applications.js'
-import { seedSavedAnswer } from '../areas/forms.js'
+import { seedSavedAnswers } from '../areas/forms.js'
 import { mailbox, mailItem } from '../areas/mail.js'
 import { openDatabase } from '../synthetic.js'
 
@@ -16,7 +16,7 @@ export const interviewRequest = mailItem('interview-request', {
 export async function seedTracker(file: string, root: string) {
   const db = openDatabase(file)
   try {
-    await seedSavedAnswer(db, root)
+    await seedSavedAnswers(db, root)
     await saveMail(db, requestMailbox, [interviewRequest])
     const lastCheck = Date.now() - 30 * hour
     await db

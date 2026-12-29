@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { StartedTextTask } from '../assistant/text-task.schemas.js'
 import { JobId } from '../applications/application-cli.schemas.js'
 
 export const FormKind = z.enum([
@@ -32,7 +33,6 @@ export const Classification = z.enum([
   'blocked',
 ])
 export const CaptureField = z.object({
-  matchedQuestionId: FormId.optional(),
   label: z.string().max(800),
   kind: FormKind,
   required: z.boolean(),
@@ -85,13 +85,40 @@ export const AnswerRevision = z.object({
   revision: z.number(),
 })
 export const AnswerSuggestion = z.object({
+  /** An approved answer, the top of the résumé, or the person's own draft for another job. */
+  from: z.enum(['approved', 'resume', 'draft']),
+  /** The employer it was given for. Empty for the résumé. */
+  company: z.string(),
   sourceLabel: z.string(),
-  answerId: FormId,
+  answerId: FormId.optional(),
   answer: EditableAnswer,
   scope: AnswerScope,
   requiresReview: z.boolean(),
+  /** Why it needs a look: approved answers disagree, or a name could be split in two ways. */
+  look: z.enum(['differs', 'name']).nullable(),
   sourceJobId: z.string().nullable(),
 })
+
+export const AnswerFillInput = z.object({ jobId: JobId })
+export const SavedAnswerCount = z.object({
+  filled: z.number().describe('Fields that show an earlier answer and wait for a yes.'),
+  open: z.number().describe('Fields that no earlier answer fits.'),
+})
+export const SavedAnswerMatch = SavedAnswerCount.extend({
+  ask: z.boolean().describe('Whether an assistant can compare the questions that are left.'),
+})
+export const AnswerMatchInput = AnswerFillInput.extend({ provider: z.string() })
+export const QuestionMatches = z.object({
+  matches: z.array(z.object({ field: z.string(), question: z.string() })),
+})
+export const SaveMatchesInput = AnswerFillInput.extend({ task: StartedTextTask })
+export const AnswerFillView = z.object({
+  run: SavedAnswerCount.extend({
+    runId: z.string(),
+    state: z.enum(['running', 'done', 'failed']),
+  }).nullable(),
+})
+export const AnswerFillStarted = AnswerFillView.extend({ started: z.boolean() })
 export const FormField = z.object({
   observedLabel: z.string().optional(),
   acceptsLetter: z.boolean(),

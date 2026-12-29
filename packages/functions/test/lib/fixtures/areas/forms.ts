@@ -42,12 +42,31 @@ export const formFields = [
 /** A page of the same questions without the ones that only the person can answer, but for one. */
 export const plannerForm = {
   url: 'https://jobs.example.org/apply/planner',
-  fields: formFields.filter(({ label }) =>
-    /^(Years|Why|Do you need|Country|Salary|Gender)/.test(label),
-  ),
+  fields: [
+    ...formFields.filter(({ label }) =>
+      /^(Years|Why|Do you need|Country|Salary|Gender)/.test(label),
+    ),
+    { label: 'How did you hear about us?', kind: 'text', required: false },
+  ],
 }
-/** An approved answer from an earlier application, which the app proposes again. */
-export const savedAnswer = { label: 'Years of experience', answer: '9' }
+/** Approved answers from an earlier application. */
+export const savedAnswers = [
+  { label: 'Years of experience', answer: '9', scope: 'global' },
+  { label: 'Wie haben Sie von uns gehört?', answer: 'Freunde', scope: 'job' },
+] as const
+/** Which of them the app proposes for the planner's page, one of them once the assistant said so. */
+export const proposedAnswers: Record<string, string> = {
+  'Years of experience': '9',
+  'How did you hear about us?': 'Freunde',
+}
+/** The one question that both pages ask in different words. */
+export function matchedQuestions(prompt: string) {
+  type Item = { id: string; label: string }
+  const { fields, saved } = JSON.parse(prompt.split('\n').at(-1)!) as Record<string, Item[]>
+  const idOf = (items: Item[], label: string) => items.find((each) => each.label === label)!.id
+  const field = idOf(fields, 'How did you hear about us?')
+  return { matches: [{ field, question: idOf(saved, savedAnswers[1].label) }] }
+}
 /** What the person types for the questions that have no saved answer. */
 export const typedAnswers: Record<string, string> = {
   'Why this role?': 'I plan synthetic workshops and like to see them run on time.',
@@ -55,19 +74,20 @@ export const typedAnswers: Record<string, string> = {
   Country: 'Germany',
   'Salary expectation': '100,000 a year',
 }
-/** Saves and approves that earlier answer, on the page that `seedForms` saved. */
-export async function seedSavedAnswer(db: Kysely<DB>, root: string) {
+/** Saves and approves those earlier answers, on the page that `seedForms` saved. */
+export async function seedSavedAnswers(db: Kysely<DB>, root: string) {
   const paths = jobApplierPaths(root)
   const store = localSheetStore(db, undefined, paths)
   const jobId = jobIds.applied
   const [{ formId }] = await listSubmissionForms(store, jobId)
   const { fields } = await getSubmissionForm(store, jobId, formId, paths)
-  const { questionId } = fields.find(({ label }) => label === savedAnswer.label)!
-  const about = { jobId, formId, questionId, scope: 'global' as const }
-  const { answer } = savedAnswer
-  const draft = await reviseSubmissionAnswer(store, { ...about, action: 'save', answer }, paths)
-  const approve = { ...about, action: 'approve' as const, expectedAnswerId: draft.answerId }
-  await reviseSubmissionAnswer(store, approve, paths)
+  for (const { label, answer, scope } of savedAnswers) {
+    const { questionId } = fields.find((field) => field.label === label)!
+    const about = { jobId, formId, questionId, scope }
+    const draft = await reviseSubmissionAnswer(store, { ...about, action: 'save', answer }, paths)
+    const approve = { ...about, action: 'approve' as const, expectedAnswerId: draft.answerId }
+    await reviseSubmissionAnswer(store, approve, paths)
+  }
 }
 
 const Assignment = z.object({

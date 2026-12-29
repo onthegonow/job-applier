@@ -346,6 +346,7 @@ function EmployerPages({ job }: { job: Job }) {
       void client.invalidateQueries({ queryKey: ['submission-forms', job.id] })
       void client.invalidateQueries({ queryKey: ['submission-questions'] })
       void client.invalidateQueries({ queryKey: ['submission-form'] })
+      void client.invalidateQueries({ queryKey: ['answer-fill', job.id] })
     }
     lastCapture.current = pending?.token
   }, [pending, client, job.id])
@@ -604,24 +605,29 @@ function ApplicationPage({
     const kept = now?.[f.questionId] ?? ''
     return Array.isArray(kept) ? kept : typed.text(f.questionId, kept)
   }
+  // The person approves the answers on screen, so exactly those are saved and approved.
+  const approveShown = async (chosen: Field[]) => {
+    const shown = chosen.map((f) => [f, trimmed(value(f))] as const)
+    typed.settle()
+    let view = await flush()
+    const kept = savedIn(view)
+    if (shown.some(([f, answer]) => !alike(kept[f.questionId], answer)))
+      throw refuse(m.targets__changedElsewhere())
+    const ids: string[] = []
+    for (const [f, answer] of shown) {
+      if (!nonempty(answer)) continue
+      if (!alike(latestIn(view, f)?.answer, answer))
+        view = withAnswer(view, f, await post(view, f, { action: 'save', answer }))
+      if (latestIn(view, f)?.state !== 'approved')
+        view = withAnswer(view, f, await post(view, f, { action: 'approve', answer }))
+      ids.push(latestIn(view, f)!.answerId)
+    }
+    return ids
+  }
+  const approve = useMutation({ mutationFn: approveShown, onSettled: refresh })
   const fill = useMutation({
     mutationFn: async () => {
-      // The person approves the answers on screen, so exactly those are saved and approved.
-      const shown = usable.map((f) => [f, trimmed(value(f))] as const)
-      typed.settle()
-      let view = await flush()
-      const kept = savedIn(view)
-      if (shown.some(([f, answer]) => !alike(kept[f.questionId], answer)))
-        throw refuse(m.targets__changedElsewhere())
-      const ids: string[] = []
-      for (const [f, answer] of shown) {
-        if (!nonempty(answer)) continue
-        if (!alike(latestIn(view, f)?.answer, answer))
-          view = withAnswer(view, f, await post(view, f, { action: 'save', answer }))
-        if (latestIn(view, f)?.state !== 'approved')
-          view = withAnswer(view, f, await post(view, f, { action: 'approve', answer }))
-        ids.push(latestIn(view, f)!.answerId)
-      }
+      const ids = await approveShown(usable)
       if (!ids.length) throw refuse(m.flow__nothing())
       await request.mutateAsync({
         jobId: job.id,
@@ -633,14 +639,27 @@ function ApplicationPage({
     },
     onSettled: refresh,
   })
-  const working = fill.isPending
+  const working = fill.isPending || approve.isPending
   const edited = (f: Field) =>
     !!now && !alike(trimmed(value(f)), savedIn(answers.data!)[f.questionId])
+  /** The earlier answer a field shows, until the person gives one for this job. */
+  const offered = (f: Field) => (latest(f) || edited(f) ? undefined : f.suggestion)
   if (page.isError || answers.isError) return <p role="alert">{m.flow__error()}</p>
   if (!page.data || !answers.data) return m.job__loading()
+  const waiting = usable.filter((f) => nonempty(value(f)) && latest(f)?.state !== 'approved')
+  const sure = waiting.filter((f) => !offered(f)?.look)
   return (
     // A link's question wins over the place this page was last scrolled to.
     <div ref={land ? undefined : attachScroll} className="space-y-4">
+      <SavedAnswers
+        jobId={job.id}
+        waiting={sure.length}
+        looks={waiting.length - sure.length}
+        open={usable.filter((f) => !nonempty(value(f))).length}
+        disabled={working}
+        approve={() => approve.mutate(sure)}
+        error={approve.error}
+      />
       <div className="divide-y rounded-xl border bg-background px-5 shadow-sm">
         {fields.map((field, i) => {
           const verified = receipt?.fields.find((f) => f.fieldId === field.fieldId)
@@ -653,8 +672,7 @@ function ApplicationPage({
           const answer = value(field)
           const problem = edited(field) ? refused[field.questionId] : undefined
           const mapped = !manualField(field) && !edited(field) && latest(field)?.resumeSource
-          const suggested =
-            !manualField(field) && !latest(field) && !edited(field) && field.suggestion
+          const suggested = !manualField(field) && offered(field)
           const prompt =
             entries.find((row) => row.fieldId === field.fieldId)?.observedQuestion || field.label
           const step = documentStep(field, prompt, job.cover === 'allowed')
@@ -675,6 +693,10 @@ function ApplicationPage({
                 </Label>
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   {field.required ? m.flow__required() : m.flow__optional()}
+                  {!manualField(field) &&
+                    !edited(field) &&
+                    latest(field)?.state === 'approved' &&
+                    m.forms__approved()}
                   {report && !edited(field) && <FieldStatus field={report} />}
                 </div>
                 {field.context && (
@@ -688,13 +710,12 @@ function ApplicationPage({
                   </div>
                 )}
                 {suggested && (
-                  <div
-                    className="flex items-center justify-end gap-1 text-right text-xs font-medium text-primary"
-                    title={suggested.sourceLabel}
-                  >
-                    <History className="size-3.5" aria-hidden="true" />
-                    {m.flow__suggested()}
-                  </div>
+                  <AnswerOrigin
+                    suggestion={suggested}
+                    prompt={prompt}
+                    disabled={working}
+                    approve={() => approve.mutate([field])}
+                  />
                 )}
                 {target && (
                   <Button asChild size="sm" variant={complete ? 'success' : 'default'}>
@@ -824,6 +845,130 @@ function ApplicationPage({
           {m.flow__fill()}
         </Button>
       </div>
+    </div>
+  )
+}
+
+/** Where a filled answer is from, and what to look at before the person approves it. */
+function AnswerOrigin({
+  suggestion: { from, company, scope, sourceLabel, look },
+  prompt,
+  disabled,
+  approve,
+}: {
+  suggestion: NonNullable<Field['suggestion']>
+  prompt: string
+  disabled: boolean
+  approve: () => void
+}) {
+  const origin =
+    from === 'resume'
+      ? m.fill__resume()
+      : from === 'draft'
+        ? company
+          ? m.fill__draft({ company })
+          : m.fill__ownDraft()
+        : company && scope === 'job'
+          ? m.fill__from({ company })
+          : m.fill__saved()
+  return (
+    <div className="space-y-1 text-xs">
+      <p className="flex items-center justify-end gap-1 text-right font-medium text-primary">
+        <History className="size-3.5 shrink-0" aria-hidden="true" />
+        {origin}
+      </p>
+      {sourceLabel && !sameWords(sourceLabel, prompt) && (
+        <p className="text-right text-muted-foreground">
+          {m.fill__asked({ question: sourceLabel })}
+        </p>
+      )}
+      {look && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md bg-muted p-2">
+          <p className="me-auto">{look === 'name' ? m.fill__name() : m.fill__differs()}</p>
+          <Button size="sm" variant="outline" disabled={disabled} onClick={approve}>
+            {m.fill__approveOne()}
+          </Button>
+        </div>
+      )}
+    </div>
+  )
+}
+const sameWords = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+const readFill = (jobId: string) => desktop.post('/forms/fill/read', { jobId })
+/** What earlier answers filled, with the one approval for all of it and a way to look again. */
+function SavedAnswers({
+  jobId,
+  waiting,
+  looks,
+  open,
+  disabled,
+  approve,
+  error,
+}: {
+  jobId: string
+  waiting: number
+  looks: number
+  open: number
+  disabled: boolean
+  approve: () => void
+  error: Error | null
+}) {
+  const client = useQueryClient()
+  const key = ['answer-fill', jobId]
+  const { data } = useQuery({
+    queryKey: key,
+    queryFn: () => readFill(jobId),
+    retry: false,
+    // A capture, or the main thread, starts one too.
+    refetchInterval: ({ state }) => (state.data?.run?.state === 'running' ? 3000 : 20_000),
+  })
+  const run = data?.run
+  const news = run && [run.runId, run.state, run.filled].join()
+  useEffect(() => {
+    if (news) void client.invalidateQueries({ queryKey: ['submission-form', jobId] })
+  }, [client, news, jobId])
+  const start = useMutation({
+    mutationFn: () => desktop.post('/forms/fill/start', { jobId }),
+    // Stays pending until the page knows the run.
+    onSuccess: () => client.invalidateQueries({ queryKey: key }),
+  })
+  const running = start.isPending || run?.state === 'running'
+  if (!waiting && !looks && !open) return null
+  const lines = [
+    waiting === 1 ? m.fill__waitingOne() : waiting > 1 && m.fill__waiting({ count: waiting }),
+    looks === 1 ? m.fill__looksOne() : looks > 1 && m.fill__looks({ count: looks }),
+    open === 1 ? m.fill__openOne() : open > 1 && m.fill__open({ count: open }),
+    running
+      ? m.fill__running()
+      : !!open && run?.state === 'failed' && !start.isError && m.fill__failed(),
+  ].filter((line) => !!line)
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-background p-3 text-sm shadow-sm">
+      <p role="status" className="me-auto max-w-prose">
+        {asI18n(lines.join(' '))}
+      </p>
+      {(error || start.isError) && (
+        <p role="alert" className="text-destructive">
+          {whatFailed(error ?? start.error, m.flow__error())}
+        </p>
+      )}
+      {open > 0 && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled || running}
+          onClick={() => start.mutate()}
+        >
+          {m.fill__start()}
+        </Button>
+      )}
+      {waiting > 0 && (
+        <Button size="sm" disabled={disabled} onClick={approve}>
+          <Check />
+          {m.fill__approveAll()}
+        </Button>
+      )}
     </div>
   )
 }

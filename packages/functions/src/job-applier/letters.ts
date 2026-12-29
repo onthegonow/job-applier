@@ -1,6 +1,5 @@
 import {
   hasEditor,
-  hasMadeEditor,
   jobRegion,
   parentSnapshot,
   type Draft,
@@ -10,6 +9,7 @@ import {
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { load } from 'cheerio'
+import { resumeContact } from './resume-contact.js'
 import { assembleResume } from './resumes.js'
 import {
   archiveLetterPdf,
@@ -98,11 +98,8 @@ export function letterInputs(
 ) {
   const key = region === 'EU' ? 'eu' : 'us'
   const profileFile = join(paths.local, 'letter-profile.json')
-  // A résumé made from the person's own file needs no other source.
-  const profile =
-    hasMadeEditor(key, paths.root) && !pathExists(profileFile)
-      ? null
-      : readJson<LetterProfile>(profileFile)
+  // The main résumé needs no other source.
+  const profile = pathExists(profileFile) ? readJson<LetterProfile>(profileFile) : null
   const listing = readPrivate(archivePath(id, job, paths)).toString('utf8')
   const archive = load(listing)
   // Follow the same whitespace normalization as the original archive parser.
@@ -131,10 +128,13 @@ export function letterInputs(
   }
   const main =
     useMain && hasEditor(key, paths.root) ? (parent ?? parentSnapshot(key, paths.root, id)) : null
-  const cv = load(main ? renderDraft(main.template, main.fields) : release.html)
-  const name = text(cv, 'h1')
-  const email = cv('a[href^="mailto:"]').first().attr('href')?.slice(7)
-  const link = cv('a[href^="https://"]').first().attr('href')
+  const page = main ? renderDraft(main.template, main.fields) : release.html
+  const cv = load(page)
+  // A résumé set up by hand can have these as plain text.
+  const top = resumeContact(page)
+  const name = text(cv, 'h1') || top['full name']
+  const email = cv('a[href^="mailto:"]').first().attr('href')?.slice(7) || top.email
+  const link = cv('a[href^="https://"]').first().attr('href') ?? top.linkedin
   // A profile link is no use without its path.
   const website = profile
     ? link?.match(/^https:\/\/([^/"]+)/)?.[1]
@@ -145,7 +145,7 @@ export function letterInputs(
         ? 'The verified résumé lacks contact information.'
         : 'Add your name and email address to the main résumé first.',
     )
-  const phone = text(cv, 'header a[href^="tel:"]:first')
+  const phone = text(cv, 'header a[href^="tel:"]:first') || top.phone
   const version = latestVersion(job)
   const saved = readJson<Brief>(join(applicationFolder(id, paths), 'letter-brief.json'), {})
   const brief = saved.archive === version.path ? saved : {}

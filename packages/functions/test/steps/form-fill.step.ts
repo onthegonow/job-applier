@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import { jobs } from '../lib/fixtures/areas/applications.js'
-import { plannerForm, savedAnswer, typedAnswers } from '../lib/fixtures/areas/forms.js'
+import { plannerForm, proposedAnswers, typedAnswers } from '../lib/fixtures/areas/forms.js'
 import { eventually, file, page, put } from '../lib/fixtures/flows/calls.js'
 
 const { id: jobId, company, title } = jobs.find((job) => job.company === 'Birchline')!
-const expected = { [savedAnswer.label]: savedAnswer.answer, ...typedAnswers }
+const expected = { ...proposedAnswers, ...typedAnswers }
 
 type Page = ReturnType<typeof page>
 const readJob = async ({ post }: Page) =>
@@ -40,9 +40,9 @@ const readForm = async ({ request }: Page, formId: string) => {
   return (body as { fields: FormField[] }).fields
 }
 
-export const hasASavedAnswer = pikkuScenarioStep<void, { jobId: string }>({
-  name: 'hasASavedAnswer',
-  description: 'has the posting saved, and one answer approved for an earlier application',
+export const hasSavedAnswers = pikkuScenarioStep<void, { jobId: string }>({
+  name: 'hasSavedAnswers',
+  description: 'has the posting saved, and answers approved for an earlier application',
   default: async () => {
     // The posting is saved, so the app takes a form for it.
     const saved = 'app/outputs/opportunity-scout/jobs.json'
@@ -63,7 +63,7 @@ export const asksToReadTheForm = pikkuScenarioStep<void, FormRequest>({
 
 export const seesTheQuestions = pikkuScenarioStep<FormRequest, FormRef>({
   name: 'seesTheQuestions',
-  description: 'sees the questions, with only the answer approved before as a proposal',
+  description: 'sees the questions, with only the answers approved before as proposals',
   virtualUser: true,
   default: async (_services, { requestId }, { scenarioStep }) => {
     const app = page(scenarioStep)
@@ -76,16 +76,21 @@ export const seesTheQuestions = pikkuScenarioStep<FormRequest, FormRef>({
       [plannerForm.url],
     )
     const [{ formId }] = forms
+    await eventually('the saved answers', async () => {
+      const { run } = await app.post('/forms/fill/read', { jobId })
+      assert.notEqual(run?.state, 'failed')
+      return run?.state === 'done'
+    })
     const fields = await readForm(app, formId)
     assert.deepEqual(
       fields.map(({ label }) => label),
       plannerForm.fields.map(({ label }) => label),
     )
     assert.deepEqual(
-      fields
-        .filter(({ suggestion }) => suggestion)
-        .map(({ label, suggestion }) => [label, suggestion!.answer]),
-      [[savedAnswer.label, savedAnswer.answer]],
+      Object.fromEntries(
+        fields.flatMap(({ label, suggestion }) => (suggestion ? [[label, suggestion.answer]] : [])),
+      ),
+      proposedAnswers,
     )
     return { formId }
   },

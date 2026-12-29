@@ -5,14 +5,14 @@ export const formFillScenario = pikkuScenario<void, void>({
   tags: ['filled'],
   func: async (_services, _data, { scenario, virtualUsers }) => {
     const { visitor, assistant } = virtualUsers
-    await scenario.given('a saved answer', 'hasASavedAnswer', undefined)
+    await scenario.given('saved answers', 'hasSavedAnswers', undefined)
     const reading = await scenario.when('asks to read it', 'asksToReadTheForm', undefined, {
       virtualUser: visitor,
     })
     await scenario.when(
-      'reads it',
+      'reads it and compares the questions',
       'answersTasks',
-      { tasks: ['read the form'] },
+      { tasks: ['read the form', 'compare the questions'] },
       { virtualUser: assistant },
     )
     const { formId } = await scenario.then('the questions', 'seesTheQuestions', reading, {
