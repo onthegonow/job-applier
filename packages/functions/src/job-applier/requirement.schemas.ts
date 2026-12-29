@@ -100,6 +100,8 @@ export const ExtractionStarted = z.object({
   started: z.boolean(),
   extraction: ExtractionView,
 })
+/** False when it was checked before, or has no résumé to check. */
+export const ResumeCheckStarted = z.object({ started: z.boolean() })
 export const RankingExample = z.object({
   title: z.string(),
   orderedRequirements: z.array(z.string()),

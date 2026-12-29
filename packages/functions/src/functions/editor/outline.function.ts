@@ -39,10 +39,12 @@ import {
   documentProposal,
   documentProposals,
   nextForProposal,
+  writtenFrom,
 } from '../../job-applier/document-proposals.js'
 import { hasPrompts, resume } from '../../job-applier/drafts.js'
 import { startFromBranch } from '../../job-applier/resume-tree.js'
 import { acceptedText } from '../../learning/learning-store.js'
+import { readExtraction } from '../../requirements/extraction-run.js'
 import { generationSentence, stepTitle } from '../../lib/step-name.js'
 export const readResumePlan = pikkuSessionlessFunc({
   mcp: true,
@@ -98,10 +100,15 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
     if (
       snapshot.version !== data.version ||
       snapshot.contextHash !== data.contextHash ||
-      !snapshot.requirements.length ||
       (previousDocument && previousDocument.version !== data.version)
     )
       throw new ConflictError('Refresh the document and its priorities before generating.')
+    // Without any, the run first has them read. A posting that was read and has none stays without.
+    if (
+      !snapshot.requirements.length &&
+      (await readExtraction({ ...services, workflowService }, data.id)).state === 'done'
+    )
+      throw new ConflictError('No requirements were found in the job description.')
     if (
       !data.replace &&
       (previousDocument?.current?.edited ||
@@ -189,7 +196,7 @@ export const decideDocumentProposal = pikkuSessionlessFunc({
   auth: false,
   input: DecideProposal,
   output: DecidedProposal,
-  func: async ({ kysely, workflowService }, input, { rpc }) => {
+  func: async ({ kysely, workflowService, workflowRunService }, input, { rpc }) => {
     const { jobId, document, runId, approve, omitPlaceholders } = input
     await assertOpen(kysely, jobId)
     const find = async () => {
@@ -230,7 +237,11 @@ export const decideDocumentProposal = pikkuSessionlessFunc({
         }
       }
       const { appliedVersion } = await rpc.invoke('adoptReviewedDocument', {
-        data: { ...data, text: proposal.text, changes: [] },
+        data: {
+          ...(await writtenFrom(workflowRunService, runId, data)),
+          text: proposal.text,
+          changes: [],
+        },
         result: proposal,
       })
       if (!appliedVersion)

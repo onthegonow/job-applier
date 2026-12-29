@@ -326,19 +326,36 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   const approvals = async () => (await reviews()).map(({ focus }: { focus: string }) => focus)
   // Answers the next task, as a worker of the assistant would.
   const queue = taskQueue(db)
-  const answerNext = async (answer: (prompt: string) => object) => {
-    const task = await until('a task', async () => (await queue.waiting())[0])
+  const tasks = () =>
+    db.selectFrom('jobApplierAssistantTasks').select('taskId').where('state', '=', 'waiting')
+  const answerNext = async (answer: (prompt: string) => object, about = '') => {
+    const task = await until('a task ' + about, () =>
+      tasks()
+        .where('prompt', 'like', '%' + about + '%')
+        .executeTakeFirst(),
+    )
     const { prompt, claimToken } = (await queue.claim(task.taskId, 'worker'))!
     await queue.submit(task.taskId, claimToken, JSON.stringify(answer(prompt)))
   }
+  // A résumé of its own has the job's requirements read, and then checked against them, once.
+  const reading = async () => (await tool('readRequirementExtraction', { jobId })).state
+  const read = () => answerNext(() => bakerRequirements, 'Extract every hiring')
+  await until('the reading', async () => (await reading()) === 'working')
+  await read()
+  await until('the requirements', async () => (await reading()) === 'done')
+  const missing = [1, 2].map((number) => ({
+    ...{ number, status: 'missing', reason: 'Not shown.', quotes: [] },
+  }))
+  await answerNext(() => ({ findings: missing }), 'Review the entire supplied document')
+  const checked = await until('the check', async () => {
+    const { review } = await app.post('/editor/assessment/read', { jobId, document: 'eu' })
+    return !review.pending && review
+  })
+  assert.deepEqual(checked.findings, missing)
+  assert.equal(checked.version, (await tool('readResumePlan', key)).version)
   // One prepared application for each job. The same documents keep it, and others replace it.
   const plain = await prepared()
   assert.match(plain.note, /untailored/)
-  // Preparing it has the requirements read, and does not wait for them.
-  const reading = async () => (await tool('readRequirementExtraction', { jobId })).state
-  assert.equal(await reading(), 'working')
-  await answerNext(() => bakerRequirements)
-  await until('the requirements', async () => (await reading()) === 'done')
   const { version: revision, contextHash } = await tool('readResumePlan', key)
   const start = { ...key, version: revision, contextHash, document: 'resume', replace: true }
   const tailoring = await tool('startDocumentGeneration', start)
@@ -398,18 +415,20 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   const proof = outline.sections.flatMap((each: { evidence: string[] }) => each.evidence)
   assert.ok(proof.includes('HACCP') || proof.includes('Speaks Spanish'), JSON.stringify(outline))
   await refused('exportLetterPdf', { jobId }, /no cover letter yet/)
-  const letter = async (text: string) => {
+  const letter = async (text: string, unread = false) => {
     const { version, contextHash } = await tool('readLetterOutline', key)
     const ask = { ...key, version, contextHash, document: 'letter', replace: true }
     const { runId } = await tool('startDocumentGeneration', ask)
     await refused('startApplicationReview', review, /letter .* still being written/)
+    // The writer gets what is read from this posting, not the estimate.
+    if (unread) await read()
     await write({ text })
     // Nothing uses it before the person's yes.
     assert.equal((await reach('letter', runId)).appliedVersion, undefined)
     assert.equal((await progress('letter', runId)).waiting, true)
     return runId
   }
-  const first = await letter('Dear team,\n\nI bake, and I would like to bake for you.')
+  const first = await letter('Dear team,\n\nI bake, and I would like to bake for you.', true)
   assert.deepEqual(await waiting(), ['letterDraft'])
   await refused('startApplicationReview', review, /cover letter .* waits for the person/)
   await refused('exportLetterPdf', { jobId }, /waits for the person.*decideDocumentProposal/)
@@ -437,7 +456,6 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   // The saved letter goes into a new prepared application, and the one without it is over.
   // Two calls at one moment make one.
   const [{ runId, run }, twin] = await Promise.all([prepared(), prepared()])
-  await answerNext(() => bakerRequirements)
   assert.equal(twin.runId, runId)
   assert.notEqual(runId, early.runId)
   assert.equal(run.review.jobId, jobId)

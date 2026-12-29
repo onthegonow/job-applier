@@ -31,6 +31,7 @@ import {
   SetMainResumeInput,
   UpdateResumeInput,
 } from '../../job-applier/resume-tree.schemas.js'
+import { readRequirementsSoon } from '../../requirements/taken-up.js'
 
 export const listResumes = pikkuSessionlessFunc({
   mcp: true,
@@ -60,7 +61,11 @@ export const forkResume = pikkuSessionlessFunc({
   auth: false,
   input: ForkResumeInput,
   output: ForkResumeOutput,
-  func: async ({ kysely, content }, input) => fork({ kysely, content }, input),
+  func: async ({ kysely, content, schedulerService, logger }, input) => {
+    const forked = await fork({ kysely, content }, input)
+    if (input.jobId) await readRequirementsSoon({ schedulerService, logger }, input.jobId)
+    return forked
+  },
 })
 
 export const previewResumeMerge = pikkuSessionlessFunc({

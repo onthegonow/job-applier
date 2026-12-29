@@ -12,7 +12,14 @@ import {
 import { unlessItFails } from '../../learning/learning-store.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { editableForks, openFork } from '../../job-applier/resume-tree.js'
-import { branches, comparison, enterpriseAvailable, resume } from '../../job-applier/drafts.js'
+import { readRequirementsSoon } from '../../requirements/taken-up.js'
+import {
+  branches,
+  comparison,
+  enterpriseAvailable,
+  hasCopy,
+  resume,
+} from '../../job-applier/drafts.js'
 
 export const getComparison = pikkuSessionlessFunc({
   description: 'Load the saved comparison layout.',
@@ -55,6 +62,8 @@ export const saveResume = pikkuSessionlessFunc({
   ) => {
     // The record of edits knows only the main résumés and the jobs, so a fork leaves none there.
     if (fork) return openFork({ kysely, content }, fork, { changes, expectedVersion })
+    const first =
+      !!jobId && region !== 'eu-enterprise' && !hasCopy(jobApplierPaths().root, region, jobId)
     const saved = await editApplication(kysely, jobId, () =>
       resume(
         region,
@@ -82,6 +91,7 @@ export const saveResume = pikkuSessionlessFunc({
         else await rpc.invoke('recordResumeEdit', edit)
       })
       await catalogSheets.requestSync()
+      if (first) await readRequirementsSoon({ schedulerService, logger }, jobId)
     }
     return saved
   },

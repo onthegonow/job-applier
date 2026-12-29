@@ -20,6 +20,8 @@ export const CitationChange = Subject.extend({
   text: z.string().max(50000).optional(),
 })
 export const AssessmentInput = Subject.extend({
+  /** The saved revision of the document that `text` is from, when the app took it from there. */
+  version: z.string().optional(),
   text: z.string().min(1).max(50000).regex(/\S/),
   criteria: z.array(Criterion).min(1).max(200),
 })

@@ -1,6 +1,6 @@
 import { ConflictError, ServiceUnavailableError } from '#pikku/error'
 import { assertOpen, editApplication } from '../../job-applier/submission.js'
-import { pikkuSessionlessFunc } from '#pikku/function'
+import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { readJobSearch } from '../../job-applier/onboarding.js'
 import { readTracker } from '../../job-applier/tracker.js'
 import {
@@ -21,6 +21,7 @@ import {
   ReviewJobRequirementInput,
   JobRequirements,
   RequirementCheckpoint,
+  ResumeCheckStarted,
   SaveExtractionInput,
   SelectedJobsInput,
   SelectedJobsOutput,
@@ -31,6 +32,12 @@ import { nextRun } from '../../lib/start-once.js'
 import { collectTask, startTask } from '../../providers/registry.js'
 import { requireText } from '../../providers/settings.js'
 import { extractionWork, readExtraction } from '../../requirements/extraction-run.js'
+import { readingDue, takenUpJobs } from '../../requirements/taken-up.js'
+import { requestAssessment } from '../../job-applier/assessment.js'
+import { queueAssessment } from '../../job-applier/codex-queue.js'
+import { editorSnapshot, hasEditor, jobRegion } from '../../job-applier/drafts.js'
+import { resumeLines } from '../../job-applier/outline.js'
+import { digest, jobApplierPaths, loadJob } from '../../job-applier/storage.js'
 import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 export const startRequirementExtraction = pikkuSessionlessFunc({
@@ -61,6 +68,56 @@ export const startRequirementExtraction = pikkuSessionlessFunc({
         started = false
       }
     return { started, extraction: await readExtraction(services, jobId) }
+  },
+})
+
+export const askForRequirements = pikkuSessionlessFunc({
+  description:
+    'Have the requirements of a job read when that is still missing and may start by itself, and say where it is.',
+  auth: false,
+  input: AnalyzeJobInput,
+  output: ExtractionView,
+  func: async (
+    { kysely, catalogSheets, workflowService, workflowRunService, logger },
+    { jobId },
+    { rpc },
+  ) => {
+    const now = await readExtraction({ kysely, catalogSheets, workflowService }, jobId)
+    const used = { kysely, catalogSheets, workflowService, workflowRunService }
+    if (!(await readingDue(used, now))) return now
+    try {
+      return (await rpc.invoke('startRequirementExtraction', { jobId })).extraction
+    } catch (error) {
+      logger.warn('The requirements of a job were not asked for.', error as Error)
+      return now
+    }
+  },
+})
+
+export const recoverRequirements = pikkuVoidFunc({
+  description:
+    'Have the requirements read for jobs the person took up, where that was cut off, never started or is about an older posting.',
+  func: async (
+    { kysely, catalogSheets, workflowService, workflowRunService, logger },
+    _data,
+    { rpc },
+  ) => {
+    const used = { kysely, catalogSheets, workflowService, workflowRunService }
+    // Every job uses the person's own assistant, so older ones are caught up a few at a time.
+    let room = 3
+    for (const jobId of await takenUpJobs(used)) {
+      if (!room) return
+      try {
+        const now = await readExtraction(used, jobId)
+        if (now.state === 'working') room--
+        else if (await readingDue(used, now)) {
+          await rpc.invoke('askForRequirements', { jobId })
+          room--
+        }
+      } catch (error) {
+        logger.warn('The requirements of a job are looked at again later.', error as Error)
+      }
+    }
   },
 })
 
@@ -133,11 +190,46 @@ export const saveExtractedRequirements = pikkuSessionlessFunc({
   },
 })
 
+export const checkResumeOnce = pikkuSessionlessFunc({
+  description:
+    'Have the job’s current résumé checked against its requirements, the first time only.',
+  auth: false,
+  input: AnalyzeJobInput,
+  output: ResumeCheckStarted,
+  func: async ({ kysely, catalogSheets, logger }, { jobId }, { rpc }) => {
+    // The requirements are saved, so whatever happens here must not make their run fail.
+    try {
+      const paths = jobApplierPaths()
+      const region = jobRegion(jobId, loadJob(jobId, paths), paths)
+      const document = region === 'EU' ? ('eu' as const) : ('us' as const)
+      if (!region || !hasEditor(document, paths.root)) return { started: false }
+      const { requirements } = await editorRequirements(catalogSheets, jobId)
+      const snapshot = editorSnapshot(document, paths.root, jobId)
+      const criteria = requirements.map(({ text, quote, importance }) => ({
+        ...{ text, quote },
+        group: importance === 'preferred' ? ('preferred' as const) : ('core' as const),
+      }))
+      const { text } = resumeLines(snapshot)
+      const version = digest(snapshot.raw)
+      const input = { jobId, document, text, criteria, version }
+      await editApplication(kysely, jobId, () =>
+        requestAssessment(input, undefined, 'background', true),
+      )
+      const ticket = await queueAssessment(kysely, { jobId, document })
+      if (ticket) await rpc.invoke('runCodexTurn', ticket)
+      return { started: !!ticket }
+    } catch (error) {
+      logger.warn('The résumé was not checked against its requirements.', error as Error)
+      return { started: false }
+    }
+  },
+})
+
 export const reviewJobRequirements = pikkuSessionlessFunc({
   description: 'Have the requirements of the selected posting read, without waiting for them.',
   input: ReviewJobRequirementInput,
   output: RequirementCheckpoint,
-  func: async ({ catalogSheets, kysely, logger }, { jobId, source }, { rpc }) => {
+  func: async ({ catalogSheets, kysely }, { jobId, source }, { rpc }) => {
     if (
       source === 'tracker' &&
       !(await readTracker(kysely, catalogSheets)).jobs.some(
@@ -145,15 +237,11 @@ export const reviewJobRequirements = pikkuSessionlessFunc({
       )
     )
       throw new ConflictError('Select a downloaded job in Tracker before starting.')
-    try {
-      const { extraction } = await rpc.invoke('startRequirementExtraction', { jobId })
-      const status = extraction.state === 'done' ? ('ready' as const) : ('working' as const)
-      return { status, count: extraction.count }
-    } catch (error) {
-      // The application holds the résumé and the letter, and nothing in it is made from these.
-      logger.warn('The requirements of a prepared application are not read yet.', error as Error)
-      return { status: 'failed' as const, count: 0 }
-    }
+    // The application holds the résumé and the letter, and nothing in it is made from these. So it
+    // does not wait for them.
+    const { state, count } = await rpc.invoke('askForRequirements', { jobId })
+    const status = { done: 'ready', working: 'working', none: 'failed', failed: 'failed' } as const
+    return { status: status[state], count }
   },
 })
 

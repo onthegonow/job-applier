@@ -9,7 +9,12 @@ export const extractRequirements = pikkuWorkflowFunc({
   input: PostingVersion,
   output: ExtractionSaved,
   func: async (_services, data, { workflow }) => {
-    const chosen = await workflow.do('Choose the assistant', 'pickTextProvider', {}, { retries: 0 })
+    const chosen = await workflow.do(
+      'Choose the assistant',
+      'pickTextProvider',
+      {},
+      { retries: 2, retryDelay: '2s' },
+    )
     let started = { taskId: '', provider: chosen.provider }
     let saved = { count: 0, refused: '' as string | null }
     let done = false
@@ -70,6 +75,14 @@ export const extractRequirements = pikkuWorkflowFunc({
       }
       if (limited) throw new Error('The assistant’s usage limit has not ended. Try again later.')
       if (saved.refused) throw new Error(saved.refused)
+      if (saved.count) {
+        await workflow.do(
+          'Check the résumé against them',
+          'checkResumeOnce',
+          { jobId: data.jobId },
+          { retries: 2, retryDelay: '5s' },
+        )
+      }
       return saved
     } catch (error) {
       if (started.taskId)

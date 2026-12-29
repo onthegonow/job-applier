@@ -48,13 +48,13 @@ export const addsTheJob = pikkuScenarioStep<void, JobRef & { resumeId: string; p
     const told = { ...bakerJob, coverLetter: true }
     const { jobId, created } = await tool<JobRef & { created: boolean }>('addJob', told)
     assert.equal(created, true)
-    type Fork = { id: string; region: string; pdf: { path: string } }
-    const { resume } = await tool<{ resume: Fork }>('forkResume', { jobId })
-    assert.equal(resume.region, region)
     const app = page(scenarioStep)
     const { state } = await app.post('/editor/requirements/extraction', { jobId })
     const { status } = await requirementsOf(app, jobId)
     assert.deepEqual([state, status], ['none', 'not-analyzed'], 'the page offers to extract them')
+    type Fork = { id: string; region: string; pdf: { path: string } }
+    const { resume } = await tool<{ resume: Fork }>('forkResume', { jobId })
+    assert.equal(resume.region, region)
     const { title, company, cover } = await readJob(app, jobId)
     assert.deepEqual([title, company, cover], [bakerJob.title, bakerJob.company, 'allowed'])
     return { jobId, resumeId: resume.id, pdf: resume.pdf.path }

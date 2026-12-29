@@ -12,6 +12,7 @@ import {
   PrintLetterInput,
   PrintLetterOutput,
 } from '../../job-applier/letter.schemas.js'
+import { readRequirementsSoon } from '../../requirements/taken-up.js'
 import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { listLetters, readArchive, letters } from '../../job-applier/letters.js'
@@ -38,7 +39,7 @@ export const editCoverLetter = pikkuSessionlessFunc({
   input: LetterCommand,
   output: LetterDraft,
   func: async (
-    { catalogSheets, kysely, logger, workflowService },
+    { catalogSheets, kysely, logger, workflowService, schedulerService },
     { id, action, ...data },
     { rpc },
   ) => {
@@ -60,6 +61,7 @@ export const editCoverLetter = pikkuSessionlessFunc({
         }
       }
       await catalogSheets.requestSync()
+      await readRequirementsSoon({ schedulerService, logger }, id)
     }
     return saved
   },

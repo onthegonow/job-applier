@@ -10,6 +10,12 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
     const { jobId, resumeId, pdf } = await scenario.when('adds the job', 'addsTheJob', undefined, {
       virtualUser: assistant,
     })
+    await scenario.when(
+      'reads the requirements',
+      'answersTasks',
+      { tasks: ['read the requirements', 'check the résumé'] },
+      { virtualUser: assistant },
+    )
     const resume = await scenario.when(
       'asks for the résumé',
       'asksForADocument',
@@ -79,12 +85,6 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
       'selectsTheJob',
       { jobId },
       { virtualUser: visitor },
-    )
-    await scenario.when(
-      'reads the requirements',
-      'answersTasks',
-      { tasks: ['read the requirements'] },
-      { virtualUser: assistant },
     )
     await scenario.when(
       'reviews it',

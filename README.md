@@ -29,17 +29,17 @@ bun run dev:deploy   # loads the branch of this worktree into the running dev:li
 - `dev:live` looks at `main` every 30 seconds and brings new commits in by itself, through the same `dev:deploy`. It waits while a page has unsaved changes, and before an API restart until no step runs. It never applies a migration or installs dependencies by itself: it prints one line, and that commit and all after it wait for `bun run dev:deploy`. A commit that does not start is taken back and not tried again. `dev:copy` does none of this.
 - In the worktree of a branch, `dev:deploy` also loads what is committed on that branch. Several branches can be loaded at once, on top of the newest `main`, and each leaves by itself once `main` has its content, also after a rebase. When two conflict, nothing changes and it names them. `--unload <branch>` takes one out. An applied migration can be neither changed nor taken out.
 
-| You change | What happens |
-| --- | --- |
-| Pages, components, styles, translations | The browser updates at once (Vite) |
-| The inside of a function, or a helper | The API server restarts by itself, in about 4 seconds |
-| A new function, route, schema, workflow or email | Pikku generates, then the server restarts, in about 20 seconds |
-| A migration in `db/sqlite` | `dev:copy` applies it and restarts the API server. `dev:live` waits for `dev:deploy` or its next start |
-| `apps/app/vite.config.ts` | Vite restarts itself, in about 2 seconds |
-| `pikku.config.json` | `dev:deploy` restarts the API server. After an edit by hand, save a function too |
-| Dependencies, in `package.json` or `bun.lock` | `dev:deploy` restarts everything. After an edit by hand, stop the command and run it again |
-| `scripts` or the description in a `package.json`, `scripts/preview-data.ts` | Nothing |
-| `scripts/dev-data.ts` | The running command keeps its old code until its next start |
+| You change                                                                  | What happens                                                                                           |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Pages, components, styles, translations                                     | The browser updates at once (Vite)                                                                     |
+| The inside of a function, or a helper                                       | The API server restarts by itself, in about 4 seconds                                                  |
+| A new function, route, schema, workflow or email                            | Pikku generates, then the server restarts, in about 20 seconds                                         |
+| A migration in `db/sqlite`                                                  | `dev:copy` applies it and restarts the API server. `dev:live` waits for `dev:deploy` or its next start |
+| `apps/app/vite.config.ts`                                                   | Vite restarts itself, in about 2 seconds                                                               |
+| `pikku.config.json`                                                         | `dev:deploy` restarts the API server. After an edit by hand, save a function too                       |
+| Dependencies, in `package.json` or `bun.lock`                               | `dev:deploy` restarts everything. After an edit by hand, stop the command and run it again             |
+| `scripts` or the description in a `package.json`, `scripts/preview-data.ts` | Nothing                                                                                                |
+| `scripts/dev-data.ts`                                                       | The running command keeps its old code until its next start                                            |
 
 A restart ends background work that is running, as quitting the app does.
 
@@ -98,7 +98,7 @@ Open [the editor](http://127.0.0.1:7104/app). Keep the UI and backend on loopbac
 - Select a requirement to see its saved highlights and assessment evidence outside the table. The posting scrolls to the matching wording and the document shows the corresponding passages. Select the same row again or press Escape to close the evidence.
 - Click the highlighter beside a requirement, select as many separate passages as needed in the document, then press Escape. Use the × beside a passage to remove it. **Reanalyze** asks Codex to check those passages first on the next run. Highlights are private annotations and stay out of exports.
 - Choose **Edit main résumés** to edit **US main** or **EU main**. With an opportunity selected, the first saved change creates a copy labeled by region and company. Job IDs keep different roles separate. Compare the copy against its main using either dropdown. Application PDFs retain their standard regional filenames.
-- The A/B editor and cover letter use the same job. **Extract requirements** has the assistant read them from the saved job description. Until then both pages show an estimate and say so. A requirement is “Not checked yet” until you have the document checked against it. Scores are review aids. Preview a PDF before approving it.
+- The A/B editor and cover letter use the same job. The assistant reads a job’s requirements from its saved description once you make a résumé or letter for it, and then checks the résumé against them. **Extract requirements** starts that for any other job. A résumé or letter that you generate waits for them, and says so if it had to use an estimate. Until then both pages show an estimate and say so. A requirement is “Not checked yet” until you have the document checked against it. Scores are review aids. Preview a PDF before approving it.
 - Workflows displays identifiers, steps, retry attempts, errors and approval state. Reopen a run by ID after a restart. Checksums bind review to an exact document. A local review never submits an application. Browser entry, submission, and outreach each require instructions from the user.
 - Optional direct API settings are in .env.example. They are unnecessary for the Codex connector path. Keep real credentials out of Git. The Vite and CSS parser minimums in package.json also cover transitive dependencies.
 

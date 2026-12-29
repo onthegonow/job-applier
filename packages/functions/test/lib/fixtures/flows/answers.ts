@@ -188,6 +188,15 @@ export const answers: Record<string, Answer> = {
     when: /^Extract every hiring qualification/,
     answer: bakerRequirements,
   },
+  'check the résumé': {
+    kind: 'text',
+    when: /^Review the entire supplied document/,
+    answer: {
+      findings: bakerRequirements.requirements.map((_, i) => ({
+        ...{ number: i + 1, status: 'missing', reason: 'Not shown.', quotes: [] },
+      })),
+    },
+  },
   'write the résumé': {
     kind: 'text',
     when: new RegExp(`${resumeTask}(?![^]*${reviewer})`),

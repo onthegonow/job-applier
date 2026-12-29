@@ -17,6 +17,7 @@ import {
   jobApplierPaths,
   readPrivate,
   lockedApplication,
+  pathExists,
 } from './storage.js'
 import {
   type RankRequirements,
@@ -393,6 +394,9 @@ const exampleFile = (
   title: string,
   roles: JobSearch['targets'] | undefined,
 ) => join(paths.local, 'ranking', digest(rankingRole(title, roles)) + '.json')
+/** Whether the person has put the requirements of this job in an order of their own. */
+export const hasOwnOrder = (jobId: string, paths = jobApplierPaths()) =>
+  pathExists(rankFile(jobId, paths))
 function readExample(
   jobId: string,
   paths: ReturnType<typeof jobApplierPaths>,
