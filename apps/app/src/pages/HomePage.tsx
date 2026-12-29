@@ -103,14 +103,14 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
     )
   if (fork && !branch)
     return (
-      <p role="alert">
-        {m.branches__gone()}{' '}
+      <div role="alert" className="flex flex-wrap items-center gap-2 py-5 text-sm">
+        {m.branches__gone()}
         <Button asChild size="inline" variant="link">
           <Link to="/app/resume" search={{ jobId: 'main' }}>
             {m.job__masters()}
           </Link>
         </Button>
-      </p>
+      </div>
     )
   function select(next: Pair) {
     const view = { left: next.left, right: next.right, mode: next.mode }
