@@ -6,7 +6,6 @@ import {
   ChevronDown,
   LoaderCircle,
   MessageCircle,
-  RefreshCw,
   X,
 } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type Ref } from 'react'
@@ -423,7 +422,6 @@ export function AssistantRow({ ref }: { ref?: Ref<HTMLButtonElement> }) {
   const subject = assistants.find((each) => each.id === (chosen ?? about))
   const needy = needsPerson(setup)
   const open = toggled ?? needy
-  const checking = installed.some(({ state }) => state === 'checking')
   const { title, note } = summary(setup, needy)
   const plugins = installed.filter(
     (each) => each === subject || ['no_plugin', 'old_plugin'].includes(each.problem ?? ''),
@@ -446,23 +444,6 @@ export function AssistantRow({ ref }: { ref?: Ref<HTMLButtonElement> }) {
                 }}
               />
             ))}
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  size="icon"
-                  variant="ghost"
-                  aria-label={m.provider__check()}
-                  aria-disabled={checking || change.isPending || !installed.length}
-                  onClick={() => {
-                    if (checking || change.isPending) return
-                    mutate({ check: chosen ? [chosen] : installed.map((each) => each.id) })
-                  }}
-                >
-                  <RefreshCw aria-hidden className={checking ? 'motion-safe:animate-spin' : ''} />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{m.provider__check()}</TooltipContent>
-            </Tooltip>
           </div>
           <div role="status" className="min-w-0 flex-1">
             <h2 id={id} className="text-sm font-semibold">
