@@ -35,6 +35,12 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
       { virtualUser: visitor },
     )
     await scenario.when(
+      'answers its question',
+      'answersTheQuestion',
+      { jobId, document: 'resume', runId: resume.runId },
+      { virtualUser: visitor },
+    )
+    await scenario.when(
       'approves the résumé',
       'approvesTheDocument',
       { jobId, document: 'resume', runId: resume.runId },

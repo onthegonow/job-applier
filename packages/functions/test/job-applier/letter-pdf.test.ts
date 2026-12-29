@@ -5,7 +5,7 @@ import { test, type TestContext } from 'node:test'
 import type { z } from 'zod'
 import type { DocumentComment as Comment } from '../../src/submissions/review.schemas.js'
 import { CaptureInput } from '../../src/schemas/forms/forms.schemas.js'
-import { replaceMain, resume as editorResume } from '../../src/job-applier/drafts.js'
+import { replaceMain } from '../../src/job-applier/drafts.js'
 import { captureSubmissionForm } from '../../src/job-applier/forms.js'
 import { letterPdfStates } from '../../src/job-applier/letter-pdf.js'
 import { letterPdfStatus, letters } from '../../src/job-applier/letters.js'
@@ -28,6 +28,8 @@ import {
   bakerLine,
   bakerReading,
   bakerRequirements,
+  bakerReviewed,
+  bakerTailored,
   judgedMissing,
   plainRenderer,
 } from '../lib/fixtures/areas/documents.js'
@@ -380,10 +382,9 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   const decide = (document: string, runId: string, approve = true) =>
     tool('decideDocumentProposal', { jobId, document, runId, approve })
 
-  const { fields: before } = await editorResume('eu', undefined, root, jobId)
-  const field = Object.keys(before).find((id) => before[id] === bakerLine.before)!
   const bread = bakerLine.after
-  await write({ changes: [{ field, text: bread, reason: 'Shows the lead.', requirementIds: [] }] })
+  await answerNext(bakerTailored)
+  await answerNext(bakerReviewed)
   await reach('resume', tailoring.runId)
   assert.deepEqual(await waiting(), ['resumeDraft'])
   await refused('startApplicationReview', review, /waits for the person.*decideDocumentProposal/)
