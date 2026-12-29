@@ -5,7 +5,10 @@ import { ErrorCode } from '../providers/contract.js'
 import { RequirementQuote } from './requirement.schemas.js'
 
 export const SectionKey = z.enum(['opening', 'primary', 'secondary', 'distinct', 'closing'])
-export const Section = z.object({ key: SectionKey, instruction: z.string().trim().min(1).max(900) })
+export const Section = z.object({
+  key: SectionKey,
+  instruction: z.string().trim().min(1).max(900),
+})
 export const Outline = z.array(Section).length(5)
 export const OutlineKey = JobKey.extend({ region: LetterRegion })
 export const OutlineSave = OutlineKey.extend({
@@ -27,7 +30,9 @@ export const OutlineView = OutlineKey.extend({
   contextHash: z.string(),
   runId: z.string().nullable(),
 })
-export const DocumentKey = OutlineKey.extend({ document: z.enum(['letter', 'resume']) })
+export const DocumentKey = OutlineKey.extend({
+  document: z.enum(['letter', 'resume']),
+})
 export const ResumePlan = OutlineKey.extend({
   branched: z.boolean(),
   version: z.string(),
@@ -35,21 +40,78 @@ export const ResumePlan = OutlineKey.extend({
   runId: z.string().nullable(),
 })
 export const EditableField = z.object({ field: z.string(), text: z.string() })
+const Status = AssessmentFinding.shape.status
+/** What an edit does for the requirement it helps most, as `edit-impact.ts` works it out. */
+export const EditImpact = z.object({
+  level: z.enum(['high', 'medium', 'low']),
+  requirementId: z.string(),
+  before: Status,
+  after: Status,
+  /** False when it only adds evidence: nothing moved, or another edit is credited with the move. */
+  moves: z.boolean(),
+})
+const EditText = z.string().trim().min(1).max(4000)
+const Reason = z.string().trim().min(1).max(600)
+// Labels of the preferences that shaped a change. A bad list never fails the draft.
+const Rules = z.array(z.string()).optional().catch(undefined)
+/** `placeholder` and `example` are only in proposals from before the app asked questions. */
 export const Changes = z
   .array(
     EditableField.extend({
-      text: z.string().trim().min(1).max(4000),
+      text: EditText,
       original: z.string().optional(),
       placeholder: z.string().trim().min(1).max(400).optional(),
       example: z.string().trim().min(1).max(600).optional(),
-      reason: z.string().trim().min(1).max(600).optional(),
+      reason: Reason.optional(),
       requirementIds: z.array(z.string().min(1)).max(100).optional(),
-      // Labels of the preferences that shaped this change. A bad list never fails the draft.
-      rules: z.array(z.string()).optional().catch(undefined),
+      rules: Rules,
+      adds: z.enum(['evidence', 'wording']).optional(),
+      /** Null for polish, which moves no requirement. Left out in older proposals. */
+      impact: EditImpact.nullable().optional(),
     }),
   )
   .max(100)
-export const GenerationKey = DocumentKey.extend({ version: z.string(), contextHash: z.string() })
+/** A missing fact that would help. It says nothing about whether the person has it. */
+export const ResumeQuestion = z.object({
+  id: z.string(),
+  question: z.string().trim().min(8).max(400),
+  /** What an answer would do for the application. */
+  helps: Reason,
+  requirementIds: z.array(z.string().min(1)).min(1).max(3),
+  /** The line of the résumé where an answer would go, or beside which it would. */
+  field: z.string(),
+})
+const Overview = z.string().trim().min(20).max(2000)
+/** All that an assistant may answer for a résumé. Anything else is repaired. */
+export const ResumeAnswer = z.strictObject({
+  overview: Overview,
+  questions: z.array(z.strictObject(ResumeQuestion.omit({ id: true }).shape)).max(3),
+  changes: z
+    .array(
+      z.strictObject({
+        field: z.string(),
+        text: EditText,
+        reason: Reason,
+        requirementIds: z.array(z.string().min(1)).max(100),
+        adds: z.enum(['evidence', 'wording']),
+        rules: Rules,
+      }),
+    )
+    .max(5),
+})
+/** How far the résumé shows each requirement without the edits, as the reviewer sees it. */
+export const StatusBefore = z.array(
+  z.strictObject({
+    number: z.number().int().positive(),
+    status: Status,
+    /** Why it differs from the assessment that was supplied. */
+    reason: z.string().max(1200).optional(),
+  }),
+)
+export const GenerationKey = DocumentKey.extend({
+  version: z.string(),
+  contextHash: z.string(),
+})
 export const StartGeneration = GenerationKey.extend({ replace: z.boolean() })
 export const DocumentContext = GenerationKey.extend({
   sourceHash: z.string(),
@@ -73,10 +135,16 @@ export const DocumentContext = GenerationKey.extend({
   lines: z.array(z.string()),
   /** Only when the person stated a length. */
   maxPages: z.number().optional(),
+  /** The saved assessment, by rank, when it judged exactly this résumé and these requirements. */
+  assessment: z.array(AssessmentFinding).optional(),
+  /** The requirements about which the person answered no for this job. */
+  declined: z.array(z.string()).optional(),
 })
 export const Written = DocumentContext.extend({
   text: z.string().min(1).max(50000),
   changes: Changes,
+  overview: Overview.optional(),
+  questions: z.array(ResumeQuestion.omit({ id: true })).optional(),
 })
 export const Critique = z.object({
   opening: z.string().min(1),
@@ -101,13 +169,19 @@ export const Proposal = GenerationKey.extend({
   critique: Critique,
   validation: Verification,
   eligible: z.boolean(),
+  /** For a résumé, but not in older proposals. */
+  overview: z.string().optional(),
+  questions: z.array(ResumeQuestion).optional(),
   /** The saved letter's version, when it has exactly this text. */
   appliedVersion: z.string().optional(),
 })
 const Assistant = z.object({ provider: z.string() })
 const AssistantTask = z.object({ taskId: z.string(), provider: z.string() })
 export const DraftRequest = Assistant.extend({ data: DocumentContext })
-export const DraftAnswer = z.object({ data: DocumentContext, task: AssistantTask })
+export const DraftAnswer = z.object({
+  data: DocumentContext,
+  task: AssistantTask,
+})
 export const ReviewRequest = Assistant.extend({ data: Written })
 export const ReviewAnswer = z.object({ data: Written, task: AssistantTask })
 export const ReviewedDocument = z.object({
@@ -127,7 +201,7 @@ export const DecideProposal = z.object({
     .boolean()
     .optional()
     .describe(
-      'For a résumé, only when the person does not want to give the details that `placeholder` asks for: the text is accepted without the [[prompts]].',
+      'Only for an older résumé proposal whose changes have a `placeholder`, when the person does not want to give those details: the text is accepted without the [[prompts]].',
     ),
 })
 export const DecidedProposal = z.object({
@@ -138,6 +212,36 @@ export const DecidedProposal = z.object({
   /** What comes next. */
   note: z.string(),
 })
+/** What the person answered to a question about their résumé. */
+export const SavedAnswer = z.object({
+  runId: z.string(),
+  question: z.string(),
+  asked: z.string(),
+  kind: z.enum(['fact', 'no']),
+  /** Empty for a no. */
+  text: z.string(),
+})
+export const AnswerQuestion = z.object({
+  jobId: JobKey.shape.id.describe('The job the résumé is for.'),
+  runId: z.string().min(1).max(128).describe('The generation that asked the question.'),
+  question: z
+    .string()
+    .min(1)
+    .max(40)
+    .describe('The `id` of the question in `proposal.questions`, such as q1.'),
+  kind: z
+    .enum(['fact', 'no', 'clear'])
+    .describe(
+      '`fact` with their answer in `text`. `no` when they have nothing to add: this job never claims it or asks again. `clear` takes an earlier answer back.',
+    ),
+  text: z
+    .string()
+    .trim()
+    .max(2000)
+    .optional()
+    .describe('For `fact`: what the person said, in their own words, with nothing added.'),
+})
+export const SavedAnswers = z.object({ answers: z.array(SavedAnswer) })
 export const GenerationStatus = z.object({
   status: z.string(),
   /** What it is doing, or the step at which it stopped. */
@@ -149,7 +253,11 @@ export const GenerationStatus = z.object({
   /** The name of the assistant that has this run. */
   assistant: z.string().optional(),
   proposal: Proposal.optional(),
+  /** For a résumé: every answer the person gave to its questions for this job, earlier runs too. */
+  answers: z.array(SavedAnswer).optional(),
   /** Whether a letter waits for the person's yes. */
   waiting: z.boolean().optional(),
 })
-export const GenerationRun = DocumentKey.extend({ runId: z.string().min(1).max(128) })
+export const GenerationRun = DocumentKey.extend({
+  runId: z.string().min(1).max(128),
+})

@@ -127,7 +127,7 @@ export async function requestAssessment(
 }
 /** The findings in order, or null unless every requirement has one with exact quotes. */
 export function checkedFindings(
-  review: Pick<z.infer<typeof AssessmentView>, 'criteria' | 'text'>,
+  review: { criteria: readonly unknown[]; text: string },
   answer: z.infer<typeof AssessmentResult>['findings'],
 ) {
   const findings = [...answer].sort((a, b) => a.number - b.number)
