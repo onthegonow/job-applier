@@ -13,14 +13,18 @@ type Lead = {
 export function preliminaryScore(
   { title, company, location, details }: Lead,
   profile: ScoringProfile,
-  { roles, keywords, exclude }: Pick<JobSearch, 'roles' | 'keywords' | 'exclude'>,
+  { roles, industries, keywords, exclude }: Omit<JobSearch, 'targets'>,
 ) {
   if (!profile.weights || !profile.markets || !profile.priority) return null
   const { weights, markets, priority } = profile
   const industry = details.industry ?? ''
   const tags = industry.split(',').map((s) => s.trim())
   const text = [title, company, industry].join(' ')
-  const estimated = !matchesRole(title, roles, exclude) ? 2 : hasTerm(text, keywords) ? 5 : 4
+  const estimated = !matchesRole(title, roles, exclude)
+    ? 2
+    : hasTerm(text, [...industries, ...keywords])
+      ? 5
+      : 4
   const fit = /^[1-5]$/.test(details.fit) ? Number(details.fit) : estimated
   const city = Object.keys(markets).find((key) => isIn(location, key))
   // Some labels are only in a scoring profile the person wrote. Without them, remote is remote.

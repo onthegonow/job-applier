@@ -3,15 +3,17 @@ import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError } from '#pikku/error'
 import {
-  FactorScores,
   factors,
+  JudgedScores,
   Preferences,
   Ranking,
   Weights,
+  type FactorScores,
   type SaveSearchPrioritiesInput,
   type SearchPriorities,
   type Triage,
 } from './search-priorities.schemas.js'
+import { inOrder, readTargets } from './search-targets.js'
 
 type Db = Kysely<DB>
 
@@ -64,6 +66,36 @@ export function triage(scores: FactorScores, weights: Weights): z.infer<typeof T
     total: weight ? Math.round((points / weight) * 10) / 10 : null,
     factors: scores,
     unknown: factors.filter((factor) => !known.includes(factor)),
+  }
+}
+
+/** The scores of a job as the person's order of roles and industries leaves them. */
+export const judged = (
+  { factorsJson, title }: { factorsJson: string | null; title: string },
+  targets: Awaited<ReturnType<typeof readTargets>>,
+) => inOrder(JudgedScores.parse(JSON.parse(factorsJson!)), title, targets)
+
+/** Works out every total again from the scores that are there. The assistant is not asked. */
+export async function updateTotals(tx: Db) {
+  const [{ weights }, targets, scored] = await Promise.all([
+    saved(tx),
+    readTargets(tx),
+    tx
+      .selectFrom('jobApplierJobScores as s')
+      .innerJoin('jobApplierJobs as j', 'j.jobId', 's.jobId')
+      .select(['s.jobId', 's.factorsJson', 's.total', 'j.title'])
+      .where('s.factorsJson', 'is not', null)
+      .execute(),
+  ])
+  if (!weights) return
+  for (const row of scored) {
+    const { total } = triage(judged(row, targets), weights)
+    if (total === row.total) continue
+    await tx
+      .updateTable('jobApplierJobScores')
+      .set({ total, previousTotal: null })
+      .where('jobId', '=', row.jobId)
+      .execute()
   }
 }
 
@@ -140,19 +172,6 @@ export async function saveSearchPriorities(
       .values({ id: 1, preferencesJson: '{}', savedMs: now, ...row, ...said })
       .onConflict((c) => c.column('id').doUpdateSet({ ...row, ...said }))
       .execute()
-    const scored = await tx
-      .selectFrom('jobApplierJobScores')
-      .select(['jobId', 'factorsJson', 'total'])
-      .where('factorsJson', 'is not', null)
-      .execute()
-    for (const { jobId, factorsJson, total: before } of scored) {
-      const { total } = triage(FactorScores.parse(JSON.parse(factorsJson!)), weights)
-      if (total === before) continue
-      await tx
-        .updateTable('jobApplierJobScores')
-        .set({ total, previousTotal: null })
-        .where('jobId', '=', jobId)
-        .execute()
-    }
+    await updateTotals(tx)
   })
 }

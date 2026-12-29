@@ -62,7 +62,7 @@ export async function recoverDecisions(
     undecided: 0,
   }
   const [jobs, search] = await Promise.all([trackedJobs(db).execute(), readJobSearch(db)])
-  const roles = search?.roles ?? []
+  const roles = search?.targets ?? []
   for (const job of jobs)
     for (const region of ['us', 'eu'] as const) {
       if (!hasEditor(region, paths.root)) continue

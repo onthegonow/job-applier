@@ -328,7 +328,7 @@ export async function analyzeJobRequirements(
       await extractor.extract(
         snapshot.text,
         candidates,
-        readExample(jobId, paths, options?.search?.roles),
+        readExample(jobId, paths, options?.search?.targets),
       ),
     )
   } catch (error) {
@@ -461,7 +461,7 @@ export async function extractionContext(
 ) {
   const { sourceHash, text } = postingSnapshot(jobId, paths)
   const rows = await readCatalog(catalog)
-  const rankingExample = readExample(jobId, paths, search?.roles)
+  const rankingExample = readExample(jobId, paths, search?.targets)
   return {
     jobId,
     sourceHash,
@@ -504,7 +504,7 @@ const levels = new Set(
  * Titles whose saved order can guide each other: the same role type of the person at the same
  * level. Any other title matches only its own words, in whatever order.
  */
-export function rankingRole(title: string, roles: string[] = []) {
+export function rankingRole(title: string, roles: JobSearch['targets'] = []) {
   const name = keyOf(title)
     .replace(/\bsr\b/g, 'senior')
     .replace(/\bjr\b/g, 'junior')
@@ -522,12 +522,12 @@ type ExampleSource = { jobId: string; title: string }
 const exampleFile = (
   paths: ReturnType<typeof jobApplierPaths>,
   title: string,
-  roles: string[] | undefined,
+  roles: JobSearch['targets'] | undefined,
 ) => join(paths.local, 'ranking', digest(rankingRole(title, roles)) + '.json')
 function readExample(
   jobId: string,
   paths: ReturnType<typeof jobApplierPaths>,
-  roles: string[] | undefined,
+  roles: JobSearch['targets'] | undefined,
 ): Example | undefined {
   const title = loadJob(jobId, paths).title
   const source = readJson<ExampleSource | null>(exampleFile(paths, title, roles), null)
@@ -637,7 +637,7 @@ export async function rankRequirements(
     await lockedApplication(join(paths.local, 'ranking'), () => {
       save()
       const title = loadJob(jobId, paths).title
-      const file = exampleFile(paths, title, search?.roles)
+      const file = exampleFile(paths, title, search?.targets)
       if (!readJson<ExampleSource | null>(file, null)) writeJson(file, { jobId, title })
     })
     return editorRequirements(sheets, jobId, paths, search)

@@ -6,7 +6,21 @@ const ideas = z.array(z.object({ text: z.string().max(100), reason })).max(10)
 
 /** What to search for, as far as a résumé shows it. Each reason names what in it says so. */
 export const SearchIdeas = z.object({
-  roles: ideas,
+  /** Kinds of role, best fit first, each with its titles by level. */
+  roles: z
+    .array(
+      z.object({
+        text: z.string().max(100),
+        reason,
+        /** `fits`: the résumé supports this level now. */
+        titles: z
+          .array(z.object({ title: z.string().min(1).max(100), fits: z.boolean() }))
+          .min(1)
+          .max(12),
+      }),
+    )
+    .max(8),
+  industries: ideas,
   locations: ideas,
   workplaces: z.array(z.object({ text: Workplace, reason })).max(3),
   keywords: ideas,

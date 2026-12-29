@@ -4,12 +4,18 @@ import { BrowserSetup } from './browser-setup.schemas.js'
 import { ReadingState, ResumePreferences } from './resume-reading.schemas.js'
 import { SearchSuggestion, Workplace } from './search-ideas.schemas.js'
 import { SearchPriorities } from './search-priorities.schemas.js'
+import { RoleTarget } from './search-targets.schemas.js'
 
 const term = z.string().max(100)
 
 /** What the person looks for. */
 export const JobSearch = z.object({
+  /** Every title of `targets`, most important kind of role first. */
   roles: z.array(term),
+  /** The kinds of role with their titles, as saveSearchTargets keeps them. */
+  targets: z.array(RoleTarget),
+  /** Most important first. */
+  industries: z.array(term),
   locations: z.array(term),
   /** Empty means all of them. */
   workplaces: z.array(Workplace),
@@ -26,8 +32,11 @@ export const SaveJobSearchInput = z
     roles: z
       .array(term)
       .min(1)
-      .max(10)
-      .describe('Role types to search for, of any profession, such as "Registered Nurse".'),
+      .max(120)
+      .optional()
+      .describe(
+        'Job titles to search for, of any profession, such as "Registered Nurse". Leave them out to keep the ones that saveSearchTargets saved. With it the person groups them by kind of role and puts them in order.',
+      ),
     locations: z
       .array(term)
       .max(10)
@@ -56,7 +65,9 @@ export const SaveJobSearchInput = z
         'Only searches the person worded themselves, word for word, or their own LinkedIn job search links. They are used instead of searches made from the roles.',
       ),
   })
-  .describe('The whole search. It replaces the saved one.')
+  .describe(
+    'The whole search. It replaces the saved one, except that `roles` and the industries stay when they are left out.',
+  )
 
 export const LinkedInSearch = z.object({
   keywords: z.string(),
