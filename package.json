@@ -29,6 +29,7 @@
     "dev": "bun scripts/lead.ts status && bunx --bun pikku dev",
     "dev:live": "bun --no-env-file scripts/dev-data.ts live",
     "dev:copy": "bun --no-env-file scripts/dev-data.ts copy",
+    "dev:app": "JOB_APPLIER_CHANNEL=dev bun scripts/package-mac.mjs",
     "dev:deploy": "bun --no-env-file scripts/dev-data.ts deploy",
     "scenarios": "bun --no-env-file scripts/scenarios.ts",
     "scenarios:filled": "bun run scenarios --data filled",

@@ -39,6 +39,38 @@ pub fn is_candidate(app: &AppHandle) -> bool {
     app.config().identifier.ends_with(".rc")
 }
 
+/// Only Job Applier Dev has this identifier. It comes from `tauri.dev.conf.json`.
+pub fn is_dev(app: &AppHandle) -> bool {
+    dev(&app.config().identifier)
+}
+
+fn dev(identifier: &str) -> bool {
+    identifier.ends_with(".dev")
+}
+
+/// What comes before the API's paths. The dev app's pages come from Vite, which passes on
+/// what is under `/api`.
+pub fn api_base(app: &AppHandle) -> &'static str {
+    if is_dev(app) {
+        "/api"
+    } else {
+        ""
+    }
+}
+
+/// Where `dev:live` serves its pages, unless the environment names another port.
+pub fn dev_port(env: &HashMap<String, String>) -> Result<u16, String> {
+    let named = env.get("JOB_APPLIER_PORT").filter(|port| !port.is_empty());
+    named.map_or(Ok(7204), |port| allowed_port(port))
+}
+
+fn allowed_port(text: &str) -> Result<u16, String> {
+    match text.parse::<u16>() {
+        Ok(port) if port != 0 && port != 7104 => Ok(port),
+        _ => Err(format!("JOB_APPLIER_PORT cannot be {text}.")),
+    }
+}
+
 /// The candidate's usual port. A release takes any free one, and `dev:live` 7204 and 7205.
 pub const CANDIDATE_PORT: u16 = 7304;
 
@@ -126,13 +158,7 @@ pub fn resolve(
         given = read_launch_file(launch_file)?;
     }
 
-    let port = match given.get("JOB_APPLIER_PORT") {
-        None => None,
-        Some(text) => match text.parse::<u16>() {
-            Ok(port) if port != 0 && port != 7104 => Some(port),
-            _ => return Err(format!("JOB_APPLIER_PORT cannot be {text}.")),
-        },
-    };
+    let port = given.get("JOB_APPLIER_PORT").map(|port| allowed_port(port)).transpose()?;
     let path = |key: &str, file: bool| -> Result<Option<PathBuf>, String> {
         let Some(value) = given.get(key) else {
             return Ok(None);
@@ -460,6 +486,17 @@ mod tests {
                 "{port}"
             );
         }
+    }
+
+    #[test]
+    fn only_the_dev_app_attaches_and_it_looks_for_dev_live() {
+        assert!(dev("tech.benpollack.jobapplier.dev"));
+        for other in ["tech.benpollack.job-applier", "tech.benpollack.jobapplier.rc"] {
+            assert!(!dev(other), "{other}");
+        }
+        assert_eq!(dev_port(&env(&[])), Ok(7204));
+        assert_eq!(dev_port(&env(&[("JOB_APPLIER_PORT", "4567")])), Ok(4567));
+        assert!(dev_port(&env(&[("JOB_APPLIER_PORT", "7104")])).is_err());
     }
 
     /// A folder that looks like a checkout or a worktree of this repository.

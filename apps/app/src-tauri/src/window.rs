@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use tauri::webview::{DownloadEvent, NewWindowResponse};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
-use crate::{server, update};
+use crate::{server, settings, update};
 
 #[derive(Clone)]
 pub struct Failed {
@@ -122,6 +122,15 @@ pub fn starting(app: &AppHandle) -> bool {
 
 /// False when nobody waits for this server any more.
 pub fn ready(app: &AppHandle, url: Url) -> bool {
+    let shown = arrive(app, url);
+    if shown {
+        show(app);
+    }
+    shown
+}
+
+/// `ready`, without bringing the window to the front or opening it.
+pub fn arrive(app: &AppHandle, url: Url) -> bool {
     {
         let mut page = page(app);
         if !matches!(*page, Page::Starting) {
@@ -130,8 +139,24 @@ pub fn ready(app: &AppHandle, url: Url) -> bool {
         *page = Page::Ready(url.clone());
     }
     go(app, url);
-    show(app);
     true
+}
+
+/// The dev server is away. A page that was loaded stays as it is. Without one, such as when
+/// the window is closed, the bundled page stands in until the server is back.
+pub fn lose(app: &AppHandle, failed: Failed) {
+    let Now::Ready(server) = now(app) else {
+        return;
+    };
+    let window = app.get_webview_window("main");
+    let at = window.as_ref().and_then(|window| window.url().ok());
+    if at.is_some_and(|at| at.origin() == server.origin()) {
+        return;
+    }
+    *page(app) = Page::Failed(failed);
+    if let Some(window) = window {
+        let _ = window.navigate(bundled());
+    }
 }
 
 pub fn fail(app: &AppHandle, failed: Failed) {
@@ -168,8 +193,9 @@ fn go(app: &AppHandle, to: Url) {
 }
 
 /// Whether closing the window quits the app: only when nothing is worth keeping open.
+/// The dev app goes on waiting for its server.
 pub fn closing_quits(app: &AppHandle) -> bool {
-    matches!(now(app), Now::Failed) && !update::installing(app)
+    matches!(now(app), Now::Failed) && !update::installing(app) && !settings::is_dev(app)
 }
 
 /// `JOB_APPLIER_TEST_WINDOW=x,y` opens the window there without taking the focus,

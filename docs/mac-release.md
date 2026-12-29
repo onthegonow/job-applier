@@ -89,7 +89,9 @@ One Mac runs two copies of Job Applier at once, with one plugin for both:
 | PDFs, unless a folder was chosen | `~/Documents/Job Applier/Résumés` | `~/Documents/Job Applier RC/Résumés` |
 | Address | `127.0.0.1:7204`, and 7205 for its API | `127.0.0.1:7304`, or a free port when that is taken |
 | Server log | In the terminal | `server-rc.log` in its data folder |
-| Identifier | | `tech.benpollack.jobapplier.rc` |
+| Identifier | `tech.benpollack.jobapplier.dev`, for the optional window | `tech.benpollack.jobapplier.rc` |
+
+`bun run dev:app` builds **Job Applier Dev**, a window for the running `dev:live`. It holds no server, is signed but not notarized, and never updates itself. See [Run locally](../README.md#in-the-mac-window).
 
 The release candidate says **Job Applier RC** in its window title and **RC** beside its menu-bar icon. It refuses to start on any folder but its own, whatever its settings or a link say. It has no update address or key, so it never updates itself.
 

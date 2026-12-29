@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Url};
 
-use crate::server;
+use crate::{server, settings};
 use crate::update::Problem;
 use crate::window::{self, Now};
 
@@ -46,7 +46,7 @@ impl Host for WindowOwned {
             Now::Ready(url) => url,
             Now::Starting | Now::Updating => return Err(()),
         };
-        let answer = post(&server, "/editor/updates/prepare", json!({})).await?;
+        let answer = post(&self.0, &server, "/editor/updates/prepare", json!({})).await?;
         match (answer["held"].as_bool(), answer["working"].as_u64()) {
             (Some(true), Some(working)) => {
                 Ok(Work::Running(working.try_into().unwrap_or(u32::MAX)))
@@ -57,7 +57,7 @@ impl Host for WindowOwned {
 
     async fn release(&self) {
         if let Now::Ready(server) = window::now(&self.0) {
-            let _ = post(&server, "/editor/updates/finish", json!({})).await;
+            let _ = post(&self.0, &server, "/editor/updates/finish", json!({})).await;
         }
     }
 
@@ -89,15 +89,16 @@ async fn freed(port: u16, wait: Duration) -> bool {
 }
 
 /// Calls the app's own server, which only answers its own origin.
-pub async fn post(server: &Url, path: &str, body: Value) -> Result<Value, ()> {
+pub async fn post(app: &AppHandle, server: &Url, path: &str, body: Value) -> Result<Value, ()> {
     let origin = server.origin().ascii_serialization();
+    let base = settings::api_base(app);
     let send = async {
         crate::update::tls();
         reqwest::Client::builder()
             .no_proxy()
             .timeout(Duration::from_secs(10))
             .build()?
-            .post(format!("{origin}{path}"))
+            .post(format!("{origin}{base}{path}"))
             .header("Origin", &origin)
             .json(&body)
             .send()
@@ -108,6 +109,23 @@ pub async fn post(server: &Url, path: &str, body: Value) -> Result<Value, ()> {
     };
     let answer: Result<Value, reqwest::Error> = send.await;
     answer.map_err(|error| eprintln!("{path} did not answer: {error}"))
+}
+
+/// Whether the dev server gives both its page and an answer from its API, which start apart.
+pub async fn answers(page: &Url) -> bool {
+    crate::update::tls();
+    // The first page after a start can take Vite a while.
+    let client = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(30)).build();
+    let (Ok(client), Ok(api)) = (client, page.join("/api/auth/ok")) else {
+        return false;
+    };
+    for url in [page.clone(), api] {
+        let answer = client.get(url).send().await;
+        if !answer.is_ok_and(|answer| answer.status().is_success()) {
+            return false;
+        }
+    }
+    true
 }
 
 #[cfg(test)]

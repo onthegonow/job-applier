@@ -17,6 +17,7 @@ compile_error!(
     "This app runs a bundled pikku server as a sidecar, which iOS and Android do not permit. Drop native.bundleServer from the frontend's config to bundle only the UI, or set native.url to open a deployed server."
 );
 
+mod attach;
 #[cfg(debug_assertions)]
 mod drive;
 mod host;
@@ -74,6 +75,7 @@ pub fn run() {
             app.manage(update::Updates::default());
             menu::add(app)?;
             server::start(app.handle().clone());
+            attach::watch(app.handle().clone());
             update::watch(app.handle().clone());
             notify::watch(app.handle().clone());
             #[cfg(debug_assertions)]

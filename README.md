@@ -36,6 +36,14 @@ bun run dev:deploy   # after a push to main: moves the running dev:live to it
 
 A restart ends background work that is running, as quitting the app does.
 
+#### In the Mac window
+
+`bun run dev:app` builds **Job Applier Dev**, a separate Mac app that shows the running `dev:live` in the real window, with the menu-bar icon, notifications, links and downloads. It prints where the app is; drag it to Applications. Page and server edits show in it without building it again. Only a change in `apps/app/src-tauri` or the recovery page needs a new build.
+
+- It has no server and opens no data folder. Quitting it leaves `dev:live` running.
+- Without `dev:live` it says so, and opens the page by itself once the server answers. During a restart it keeps the window.
+- It looks at port 7204. If `dev:live` had to take another port, start the app with `JOB_APPLIER_PORT` set to that one.
+
 ### Onboarding simulation
 
 Run this after a change to onboarding, in place of setting up a new person by hand. Invented people answer what the app's own guide asks, and a scripted assistant makes the calls that the plugin makes.

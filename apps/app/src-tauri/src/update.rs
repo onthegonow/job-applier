@@ -310,7 +310,7 @@ async fn report(app: &AppHandle) {
         })
     });
     if let Some(found) = found {
-        let _ = host::post(&server, "/editor/updates/found", found).await;
+        let _ = host::post(app, &server, "/editor/updates/found", found).await;
     }
 }
 
@@ -322,7 +322,7 @@ pub fn server_ready(app: &AppHandle) {
         let Now::Ready(server) = window::now(&app) else {
             return;
         };
-        let Ok(answer) = host::post(&server, "/editor/updates/finish", json!({})).await else {
+        let Ok(answer) = host::post(&app, &server, "/editor/updates/finish", json!({})).await else {
             return;
         };
         if answer["installed"] != app.package_info().version.to_string() {

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import app from '../package.json' with { type: 'json' }
 import mac from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
+import dev from '../apps/app/src-tauri/tauri.dev.conf.json' with { type: 'json' }
 import rc from '../apps/app/src-tauri/tauri.rc.conf.json' with { type: 'json' }
 import updateTest from '../apps/app/src-tauri/tauri.updatetest.conf.json' with { type: 'json' }
 import { installedVersion } from '../packages/functions/src/job-applier/updates.js'
@@ -58,6 +59,14 @@ test('the release candidate is another app that cannot update, and a release kno
     plugins: { updater: { pubkey: '', endpoints: [] } },
   })
   expect(channels.release.name).toBe(appFolders.dev)
+  // The window for `dev:live`: no server in it, and no update either.
+  expect(dev).toEqual({
+    $schema: 'https://schema.tauri.app/config/2',
+    productName: 'Job Applier Dev',
+    identifier: 'tech.benpollack.jobapplier.dev',
+    bundle: { externalBin: null, resources: null },
+    plugins: { updater: { pubkey: '', endpoints: [] } },
+  })
   for (const file of ['tauri.conf.json', 'tauri.macos.conf.json'])
     expect(readFileSync(join(shell, file), 'utf8')).not.toMatch(/\bRC\b|\.rc\b/)
 })

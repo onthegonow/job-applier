@@ -206,8 +206,8 @@ async fn look(app: &AppHandle, seen: &mut Seen, links: &Links) {
         return menu::show(app, None);
     };
     let (Ok(list), Ok(state)) = (
-        post(&server, "/editor/actions", json!({})).await,
-        post(&server, "/editor/menu", json!({})).await,
+        post(app, &server, "/editor/actions", json!({})).await,
+        post(app, &server, "/editor/menu", json!({})).await,
     ) else {
         return menu::show(app, None);
     };
@@ -240,7 +240,7 @@ async fn look(app: &AppHandle, seen: &mut Seen, links: &Links) {
     };
     // Settled before anything is shown. If this fails nothing is shown, and the next look asks again.
     let claim = json!({ "keys": keys, "shown": shown });
-    let Ok(answer) = post(&server, "/editor/notify/claim", claim).await else {
+    let Ok(answer) = post(app, &server, "/editor/notify/claim", claim).await else {
         return;
     };
     seen.known.extend(keys);

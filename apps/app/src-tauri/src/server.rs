@@ -39,6 +39,10 @@ pub struct Slot {
 }
 
 pub fn start(app: AppHandle) {
+    // Its server is someone else's. See `attach.rs`.
+    if settings::is_dev(&app) {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         if let Err(failed) = run(&app).await {
             window::fail(&app, failed);

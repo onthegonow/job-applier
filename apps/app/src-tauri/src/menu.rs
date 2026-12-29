@@ -59,6 +59,14 @@ fn line(status: Option<Status>) -> String {
     }
 }
 
+/// The first line of the menu. Without a server, the dev app says which app it is.
+fn first(app: &AppHandle, status: Option<Status>) -> String {
+    if status.is_none() && settings::is_dev(app) {
+        return app.package_info().name.clone();
+    }
+    line(status)
+}
+
 /// The words beside the icon. They tell the release candidate from the app in daily use.
 fn title(candidate: bool, count: Option<String>) -> Option<String> {
     match (candidate, count) {
@@ -96,7 +104,7 @@ pub fn show(app: &AppHandle, status: Option<Status>) {
         None => name.clone(),
         status => format!("{name}: {}", line(status)),
     }));
-    let _ = tray.line.set_text(line(status));
+    let _ = tray.line.set_text(first(app, status));
     let _ = tray.pause.set_enabled(status.is_some());
     let _ = tray.pause.set_text(match status {
         Some(Status { paused: true, .. }) => "Resume work",
@@ -111,7 +119,7 @@ async fn toggle(app: &AppHandle) {
         return;
     };
     let ask = json!({ "paused": !status.paused });
-    if let Ok(answer) = host::post(&server, "/editor/pause/set", ask).await {
+    if let Ok(answer) = host::post(app, &server, "/editor/pause/set", ask).await {
         if let Some(paused) = answer["person"].as_bool() {
             show(app, Some(Status { paused, ..status }));
         }
@@ -119,7 +127,7 @@ async fn toggle(app: &AppHandle) {
 }
 
 pub fn add(app: &App) -> tauri::Result<()> {
-    let line = MenuItem::with_id(app, "line", line(None), false, None::<&str>)?;
+    let line = MenuItem::with_id(app, "line", first(app.handle(), None), false, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause work", false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
