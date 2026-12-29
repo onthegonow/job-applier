@@ -19,11 +19,23 @@ const wording: Record<Need, (folder: string) => string> = {
   assistant: () => m.mac__setupAssistant(),
 }
 
+/** Where in Settings each one is set up. Cover letters start from a file of the person's own. */
+const sections = { scoringProfile: 'roles', resume: 'resume', assistant: 'assistant' } as const
+
 function Missing({ setup, needs }: { setup: Setup; needs: Need[] }) {
   return (
     <ul className="list-disc space-y-2 ps-5 wrap-anywhere">
       {needs.map((need) => (
-        <li key={need}>{wording[need](setup.folder)}</li>
+        <li key={need}>
+          <span className="me-2">{wording[need](setup.folder)}</span>
+          {need !== 'letterProfile' && (
+            <Button asChild size="inline" variant="link">
+              <Link to="/app/settings" search={{ focus: sections[need] }}>
+                {m.settings__openSettings()}
+              </Link>
+            </Button>
+          )}
+        </li>
       ))}
     </ul>
   )

@@ -1,22 +1,39 @@
 import { useQuery } from '@tanstack/react-query'
+import { Link, useRouterState } from '@tanstack/react-router'
 import type { FC } from 'react'
+import { Button } from '@project/blocks/ui/button'
 import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
+import { useOnboarding } from '@/lib/onboarding'
 import { assistantProblem, useAssistants, useAutomationRefusal } from '@/lib/provider'
+
+const OpenAssistant = () => (
+  <Button asChild size="sm" variant="outline">
+    <Link to="/app/settings" search={{ focus: 'assistant' }}>
+      {m.settings__openSettings()}
+    </Link>
+  </Button>
+)
 
 /** Says why this page's work cannot start: no assistant is chosen. */
 export const AssistantNotice: FC<{ feature?: string }> = () => {
   if (!useAutomationRefusal()) return null
   return (
-    <p role="note" className="rounded-lg border bg-muted p-3 text-sm">
-      {m.provider__chooseFirst()}
-    </p>
+    <div
+      role="note"
+      className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border bg-muted p-3 text-sm"
+    >
+      <p>{m.provider__chooseFirst()}</p>
+      <OpenAssistant />
+    </div>
   )
 }
 
 /** Says on every page what stops the assistant in use, since any work there depends on it. */
 export function AssistantBanner() {
   const { data } = useAssistants()
+  const onboarding = useOnboarding().data
+  const here = useRouterState({ select: (s) => s.location.pathname === '/app/settings' })
   const preview = useQuery({
     queryKey: ['preview'],
     queryFn: () => desktop.post('/editor/preview', {}),
@@ -24,11 +41,19 @@ export function AssistantBanner() {
   })
   // A preview copy hands out no work, and says so itself.
   if (preview.data?.preview !== false) return null
-  const assistant = data?.assistants.find(({ id }) => id === data.active)
-  if (assistant?.state !== 'problem') return null
+  // There the row itself says it.
+  if (here || !data) return null
+  const assistant = data.assistants.find(({ id }) => id === data.active)
+  // The steps of a new person ask for the choice themselves.
+  const unchosen = data.chosen === null && onboarding?.complete === true
+  if (!unchosen && assistant?.state !== 'problem') return null
   return (
-    <p role="alert" className="shrink-0 border-b bg-secondary px-3 py-2 text-center text-sm">
-      {assistantProblem(assistant)}
-    </p>
+    <div
+      role="alert"
+      className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-2 border-b bg-secondary px-3 py-2 text-sm"
+    >
+      <p>{unchosen || !assistant ? m.provider__chooseFirst() : assistantProblem(assistant)}</p>
+      <OpenAssistant />
+    </div>
   )
 }
