@@ -46,7 +46,8 @@ async function study(t: TestContext, script: Reply[], onAsk = (_count: number) =
       const { taskId, runId, deadlineMs, capability: kind } = request
       const reply = script[asked.push(request) - 1] ?? {}
       onAsk(asked.length)
-      const task = { taskId, runId, deadlineMs, kind, provider: 'stand-in' }
+      const { browser } = request
+      const task = { taskId, runId, deadlineMs, kind, browser, provider: 'stand-in' }
       const answer = 'error' in reply ? reply : { answer: JSON.stringify(reply) }
       await queue.store(task, Date.now(), answer)
     },
@@ -232,4 +233,47 @@ void test('a changed vote compares again, and keeps the votes and answers', asyn
   await host.post('/peers/vote', { studyId: id, url: undecided.url, vote: 1 })
   await host.ended(id)
   assert.equal(host.asked.length, 1)
+})
+
+void test('a sign-in that ended moves the reading to the person’s browser, and back once it is there', async (t) => {
+  const signIn = { blocked: 'signIn' }
+  let died: Promise<void> | undefined
+  const script = [
+    ...[people, signIn, profiles(0, 1, 2), signIn, profiles(3, 4), own],
+    ...[peerComments(5), advice],
+  ]
+  const host = await study(t, script, (count) => {
+    // The app dies once the reading was asked for in the other browser, before Pikku knows it.
+    if (count === 2) died = host.dieAt('askInReadyBrowser', 'after')
+  })
+  const { backgroundBrowser } = host.services()
+  await backgroundBrowser.choose('background')
+  await backgroundBrowser.record('signed_in')
+  const id = await host.begin()
+  await until('the crash', () => died?.then(() => true))
+  await host.lapse()
+  await host.start()
+  const used = () => host.asked.flatMap(({ browser }) => browser?.use ?? [])
+  // The next batch meets a sign-in page there too, so the run waits for the person.
+  const news = () =>
+    host.db.selectFrom('jobApplierEvents').selectAll().where('kind', '=', 'browserFallback')
+  await until('both to be told', async () => (await news().execute()).length === 2)
+  assert.deepEqual(used(), ['background', 'background', 'person', 'person'])
+  const [first, second] = await news().orderBy('sequence').execute()
+  assert.match(first.summary, /signed out of LinkedIn.*goes on in the person’s own browser/)
+  assert.match(second.summary, /signed out of LinkedIn too, so that work waits/)
+  const setup = await host.post('/browser/setup', {})
+  assert.deepEqual([setup.linkedin, setup.personProblem], ['signed_out', 'signed_out'])
+  const { items } = await host.post('/editor/actions', {})
+  assert.ok(items.some(({ kind }: { kind: string }) => kind === 'browserNone'))
+  const { waitsFor } = await readStudy(host.db, id)
+  assert.equal(waitsFor, 'signIn')
+  // The person signs in, and the work goes on where they chose.
+  await host.services().backgroundBrowser.record('signed_in')
+  const { study: done, ownProfile } = await host.ended(id)
+  assert.deepEqual([done.state, done.counts.read, ownProfile], ['ready', 5, true])
+  assert.deepEqual(used().slice(4), ['background', 'background'])
+  assert.equal((await news().execute()).length, 2, 'each expiry is told once')
+  const rows = await host.db.selectFrom('jobApplierAssistantTasks').select('request').execute()
+  assert.ok(rows.every(({ request }) => request === null))
 })

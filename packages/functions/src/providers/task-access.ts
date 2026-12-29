@@ -21,7 +21,7 @@ import { installedAssistants } from './detect.js'
 type Access = {
   url: string
   token: string
-  /** Browser work runs in the app's own browser, so the plugin's guard keeps workers out of any other. */
+  /** The browser task that is out, or else all browser work, runs in the app's own browser, so the plugin's guard keeps workers out of any other. */
   ownBrowser?: boolean
   /** The code that open chats load: a folder in `live`, and the SHA-256 of each file in it. */
   plugin?: { folder: string; files: Record<string, string> }
@@ -80,8 +80,10 @@ export function assistantAccess(): Access {
 }
 
 /** Tells the plugin's guard which browser the workers may use. */
-export const shareBrowserChoice = (ownBrowser: boolean) =>
-  saveLocal(accessFile(), { ...assistantAccess(), ownBrowser })
+export function shareBrowserChoice(ownBrowser: boolean) {
+  if ((sharedAccess()?.ownBrowser ?? false) !== ownBrowser)
+    saveLocal(accessFile(), { ...assistantAccess(), ownBrowser })
+}
 
 /**
  * Lets every installed assistant find this server. Called when the server starts, because its port

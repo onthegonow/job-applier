@@ -83,12 +83,22 @@ export type Sources = {
   studies: Awaited<ReturnType<typeof studiesForPerson>>
   setup: Pick<z.infer<typeof SetupView>, 'next' | 'about' | 'assistants'> | null
   inbox: { mailbox: string; failed: boolean } | null
-  /** Job Applier's own browser is in use and LinkedIn signed it out. */
-  signedOut?: boolean
+  /** What stops Job Applier's own browser, while it is in use. */
+  browserProblem?: 'browserSignIn' | 'browserCheck' | 'browserStart' | 'browserNone' | null
   /** The newest search for jobs, while something in it waits for the person. */
   search?: Pick<JobSearchRun, 'runId' | 'stop' | 'summary'> | null
   /** What a person who finished setup has not done yet. */
   firstSteps?: Awaited<ReturnType<typeof firstSteps>>
+}
+
+/** The one thing to say about the background browser. */
+function browserProblem(browser: Awaited<ReturnType<typeof browserChoice>>) {
+  if (browser.use !== 'background') return null
+  const signedOut = browser.linkedin === 'signed_out'
+  if (browser.personProblem && (signedOut || browser.startFailedAt)) return 'browserNone'
+  if (signedOut) return 'browserSignIn'
+  if (browser.linkedin === 'check') return 'browserCheck'
+  return browser.startFailedAt ? 'browserStart' : null
 }
 
 /** What the Working section is computed from. A request whose status is null could not be read. */
@@ -339,17 +349,17 @@ export function listItems(s: Sources): Draft[] {
       }),
     )
 
-  if (s.signedOut)
+  if (s.browserProblem)
     out.push(
-      item('browserSignIn', null, 'linkedin', '', {
+      item(s.browserProblem, null, 'linkedin', '', {
         urgency: 'high',
         route: '/app/settings',
         focus: 'browser',
       }),
     )
 
-  // A sign-in has the item above.
-  if (s.search && !(s.search.stop === 'sign_in' && s.signedOut))
+  // What stops the browser has the item above.
+  if (s.search && !(s.search.stop && s.search.stop !== 'limit' && s.browserProblem))
     out.push(
       item('jobSearch', null, 'search', s.search.runId, {
         route: '/app/settings',
@@ -726,7 +736,7 @@ async function sources(services: Services, now: number): Promise<Sources> {
     studies: await studiesForPerson(db),
     setup: await readSetup(services),
     inbox: mailbox ? { mailbox, failed: !!inbox?.lastError } : null,
-    signedOut: browser.use === 'background' && browser.linkedin === 'signed_out',
+    browserProblem: browserProblem(browser),
     firstSteps: await firstSteps(db, tracker.jobs.length, now),
   }
 }

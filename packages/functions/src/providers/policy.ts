@@ -44,6 +44,7 @@ export function nextStep(
       return pause
     case 'needs_user':
     case 'unavailable':
+    case 'no_browser':
       return { do: 'ask_user' }
     case 'unknown_outcome':
       return { do: 'mark_uncertain' }

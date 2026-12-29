@@ -33,7 +33,11 @@ export const words: Record<z.infer<typeof ActionKind>, string> = {
   assistantThread: 'Choose the assistant’s main thread.',
   browserTools: 'The assistant could not use the browser. Connect its browser extension.',
   mailTools: 'The assistant could not read mail. Connect Gmail in the assistant.',
-  browserSignIn: 'Job Applier’s browser is signed out of LinkedIn. Sign in to continue.',
+  browserSignIn:
+    'Job Applier’s browser is signed out of LinkedIn, so your own browser does that work. Sign in to switch back.',
+  browserCheck: 'LinkedIn asks for a check in Job Applier’s browser. That work stopped.',
+  browserStart: 'Job Applier’s browser does not start, so your own browser does its work.',
+  browserNone: 'Neither browser can use LinkedIn now, so that work waits. Sign in to continue.',
   mailCheck: 'The email check did not finish. Check the Gmail connection and account, then retry.',
   firstSearch: 'Setup is done. Ask your assistant to run your first job search.',
   connectMail: 'Connect your mail to track replies to your applications.',

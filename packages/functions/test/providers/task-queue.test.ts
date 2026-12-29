@@ -221,6 +221,39 @@ void test('once cancelled or cleared after a claim it is not asked again, but un
   assert.deepEqual(await queue.waiting(), [])
 })
 
+void test('work moves to another browser only before it began, and never past a check', async (t) => {
+  const browser = { use: 'background' as const, again: '{"prompt":"synthetic"}', moves: 0 }
+  const moving = { ...act, schema: {}, browser }
+  const ended = async (work: (s: Awaited<ReturnType<typeof setup>>) => Promise<unknown>) => {
+    const s = await setup(t)
+    await s.queue.offer(moving)
+    await work(s)
+    const { state, errorCode, request } = await s.row()
+    return { ...s, end: [state, errorCode, !!request] }
+  }
+  const says = (blocked: string) => async (s: Awaited<ReturnType<typeof setup>>) => {
+    const { claimToken } = await claimed(s.queue)
+    await s.queue.submit(id, claimToken, JSON.stringify({ blocked }))
+  }
+  const waits = await ended(says('signIn'))
+  assert.deepEqual(waits.end, ['failed', 'no_browser', true])
+  await waits.assertCleared()
+  // The same work under the same ID, once, in the other browser.
+  const again = { ...moving, browser: { ...browser, use: 'person' as const, moves: 1 } }
+  await waits.queue.offer(again)
+  await waits.queue.offer(again)
+  await claimed(waits.queue)
+  assert.equal(await waits.queue.claim(id, 'other'), null)
+  assert.deepEqual((await ended(says('review'))).end, ['answered', null, false])
+  const begun = async (s: Awaited<ReturnType<typeof setup>>) => {
+    const { claimToken } = await claimed(s.queue)
+    await s.queue.startedWork(id)
+    assert.equal(await s.queue.park(id, 'signIn'), false)
+    await s.queue.submit(id, claimToken, '{"blocked":"signIn"}')
+  }
+  assert.deepEqual((await ended(begun)).end, ['answered', null, false])
+})
+
 void test('each step renews the claim, and nothing is answered once it is over', async (t) => {
   const { queue, clock } = await setup(t)
   await queue.offer(act)

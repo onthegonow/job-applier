@@ -12,7 +12,9 @@ const site = {
   home: 'https://www.linkedin.com/feed/',
   /** The feed and its tabs, such as /feed/foryou/. A single post under it is shown to anyone. */
   signedIn: /^\/feed(?:\/(?!update\b)|$)/,
-  signedOut: /^\/(?:login|uas|checkpoint|authwall|signup|m\/login)\b/,
+  signedOut: /^\/(?:login|uas\/login|authwall|signup|m\/login)\b/,
+  /** A code, a check for robots or a restriction. No other browser may go around one. */
+  check: /^\/(?:checkpoint|uas)\b/,
 }
 
 export type Control = {
@@ -51,9 +53,12 @@ export type Leave = {
   goes: (url: string) => boolean
 }
 
-/** Ends the task: the person has to act. The message is a reason that every worker may give. */
+/**
+ * Ends the task in this browser. The message is a reason that every worker may give. Only
+ * `signIn`, a sign-in that is over, and `browser`, one that does not start, let it go on in another.
+ */
 export class NeedsPerson extends Error {
-  constructor(reason: 'review' | 'tab' = 'review') {
+  constructor(readonly reason: 'review' | 'tab' | 'signIn' | 'browser' = 'review') {
     super(reason)
   }
 }
@@ -87,7 +92,29 @@ export async function browserChoice(db: Kysely<DB>) {
     use: row ? (row.inUse ? ('background' as const) : ('person' as const)) : null,
     linkedin: row?.linkedin ?? null,
     checkedAt: row?.checkedMs ?? null,
+    /** When the sign-in was found to be over. */
+    expiredAt: row?.expiredMs ?? null,
+    /** When the background browser did not start. Null once it does. */
+    startFailedAt: row?.startFailedMs ?? null,
+    /** What stopped work in the person's own browser, since `personAt`. */
+    personProblem: row?.personProblem ?? null,
+    personAt: row?.personMs ?? null,
   }
+}
+
+/** Whether a run has browser work that no browser can do until the person acts. */
+export async function waitsForPerson(db: Kysely<DB>, runId: string) {
+  const { use, personProblem } = await browserChoice(db)
+  if (use !== 'background' || !personProblem) return false
+  const task = await db
+    .selectFrom('jobApplierAssistantTasks')
+    .select('taskId')
+    .where('runId', '=', runId)
+    .where('state', '=', 'failed')
+    .where('errorCode', '=', 'no_browser')
+    .where('request', 'is not', null)
+    .executeTakeFirst()
+  return !!task
 }
 
 /**
@@ -123,12 +150,33 @@ export class BackgroundBrowser {
       .execute()
   }
 
-  private async record(linkedin: 'signed_in' | 'signed_out') {
+  async record(linkedin: 'signed_in' | 'signed_out' | 'check') {
+    const now = Date.now()
     await this.db
       .updateTable(table)
-      .set({ linkedin, checkedMs: Date.now() })
+      .set((e) => ({
+        linkedin,
+        checkedMs: now,
+        // One sign-in ends once, however many steps find out.
+        expiredMs: linkedin === 'signed_out' ? e.fn.coalesce('expiredMs', e.val(now)) : null,
+        // The next time this sign-in ends, the person's own browser is tried afresh.
+        ...(linkedin === 'signed_in' ? { personProblem: null, personMs: null } : {}),
+      }))
       .where('id', '=', 1)
       .execute()
+  }
+
+  /** The person says that their own browser can work again. */
+  async retryPerson() {
+    await this.db.updateTable(table).set({ personProblem: null, personMs: null }).execute()
+  }
+
+  /** Whether it starts now. It quits again at once when it has nothing to do. */
+  starts() {
+    return this.during(() => this.browser()).then(
+      () => true,
+      () => false,
+    )
   }
 
   /** One browser at a time, because its folder can only be used once. */
@@ -161,8 +209,25 @@ export class BackgroundBrowser {
 
   private async launch() {
     await this.leaving
+    const failed = (at: number | null) =>
+      this.db
+        .updateTable(table)
+        .set((e) => ({ startFailedMs: at && e.fn.coalesce('startFailedMs', e.val(at)) }))
+        .where('id', '=', 1)
+        .execute()
+    try {
+      const connection = await this.startProgram()
+      await failed(null)
+      return connection
+    } catch {
+      await failed(Date.now())
+      throw new NeedsPerson('browser')
+    }
+  }
+
+  private async startProgram() {
     const program = installedBrowser()
-    if (!program) throw new NeedsPerson()
+    if (!program) throw new Error('No browser is installed.')
     const child = openBrowser(program.path, join(jobApplierPaths().local, 'browser'), [
       '--remote-debugging-pipe',
       '--no-first-run',
@@ -311,9 +376,15 @@ export class BackgroundBrowser {
     }
     const page = await read().catch(read)
     const { origin, pathname } = new URL(page.url)
-    if (origin === new URL(site.home).origin && site.signedOut.test(pathname)) {
-      await this.record('signed_out')
-      throw new NeedsPerson()
+    if (origin === new URL(site.home).origin) {
+      if (site.signedOut.test(pathname)) {
+        await this.record('signed_out')
+        throw new NeedsPerson('signIn')
+      }
+      if (site.check.test(pathname)) {
+        await this.record('check')
+        throw new NeedsPerson()
+      }
     }
     if (!web(page.url) || !leave.goes(page.url)) {
       if (!tab.keep) await this.go(connection, session, 'about:blank')
@@ -514,7 +585,7 @@ export class BackgroundBrowser {
       if (signedIn) await this.close(signInTab)
     } catch (error) {
       // Being sent to the sign-in page is an answer, which `view` has recorded.
-      if (!(error instanceof NeedsPerson)) throw error
+      if (!(error instanceof NeedsPerson) || error.reason === 'browser') throw error
     } finally {
       await this.close(leave.tab)
     }

@@ -9,7 +9,6 @@ import { placeKey, searchWords } from '../job-applier/job-search.js'
 import { readJobSearch } from '../job-applier/onboarding.js'
 import type { JobSearch } from '../job-applier/onboarding.schemas.js'
 import { hasEnded } from '../lib/start-once.js'
-import { browserChoice } from '../services/background-browser.js'
 import {
   FindPlaceInput,
   FoundPlace,
@@ -41,8 +40,7 @@ export const searchWork = {
 export const searchEventKey = (runId: string) => 'job-search:' + runId
 
 const stops: Record<SearchStop, string> = {
-  sign_in:
-    'Job Applier’s browser is signed out of LinkedIn. Sign in under Settings, then search again.',
+  sign_in: 'No browser is signed in to LinkedIn. Sign in under Settings, then search again.',
   limit: 'LinkedIn asked for a pause or a check. Wait some hours, then search again.',
   browser:
     'Job Applier’s browser could not be used. Close its window if it is open in front, check it under Settings, then search again.',
@@ -74,12 +72,6 @@ export async function placesToSearch(db: Kysely<DB>, asked?: string[]) {
   const places = differentPlaces(asked ?? search.locations)
   if (!places.length)
     throw new ConflictError('Add at least one place to the job search first, with its country.')
-  const { use, linkedin } = await browserChoice(db)
-  if (use !== 'background')
-    throw new ConflictError(
-      'This search works in Job Applier’s own browser only. Choose that browser under Settings first.',
-    )
-  if (linkedin === 'signed_out') throw new ConflictError(stops.sign_in)
   return places
 }
 
@@ -124,6 +116,8 @@ async function placesOf(runs: Runs, chain: Run[]) {
         jobs.set(sameJob(job), { ...job, tracked: false, reason: 'Job Applier could not save it.' })
       } else if (status === 'failed') place.problem ??= unreadPage
       if (status !== 'succeeded') continue
+      // It only found out that another browser has to do this.
+      if ((result as { elsewhere?: boolean } | undefined)?.elsewhere) continue
       if (rpcName === 'findSearchPlace') {
         const { name, problem } = FoundPlace.parse(result)
         place.name = name

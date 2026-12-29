@@ -78,6 +78,8 @@ export async function stopRun(db: Store, requestId: string) {
     .where('requestId', '=', requestId)
     .where('state', 'in', ['running', 'blocked', 'queued'])
     .execute()
+  // One that no worker has ends here. Any other stops at its worker's next call.
+  await taskQueue(db).withdraw(requestId)
 }
 /**
  * The person looked at the page and says an interrupted fill went in. Their word is the only

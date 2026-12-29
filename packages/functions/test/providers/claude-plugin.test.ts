@@ -33,6 +33,8 @@ import {
   unusualFolder,
   type AssistantPlugin,
 } from '../../src/providers/adapters/plugin-tools.js'
+import { shareTaskBrowser } from '../../src/job-applier/use-browser.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
 import { assistantAccess } from '../../src/providers/task-access.js'
 // @ts-expect-error The plugin ships plain JavaScript.
 import * as shipped from '../../../../integrations/claude-desktop/scripts/job-applier.mjs'
@@ -1000,7 +1002,7 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
 })
 
 void test('while the app’s own browser is in use, a worker cannot touch the person’s', async (t) => {
-  const { root } = await setup(t)
+  const { root, db } = await setup(t)
   const use = (tool: string) =>
     guard(
       {
@@ -1019,6 +1021,21 @@ void test('while the app’s own browser is in use, a worker cannot touch the pe
   assert.equal(use(ours + 'task_step'), 'open')
   choose(false)
   assert.equal(use(chrome + 'computer'), 'open')
+
+  // The app writes that file: a task that went to the person's browser opens it, until it ends.
+  await db.insertInto('jobApplierBackgroundBrowser').values({ id: 1, inUse: 1 }).execute()
+  await shareTaskBrowser(db)
+  assert.equal(use(chrome + 'computer'), 'deny')
+  const queue = taskQueue(db)
+  const browser = { use: 'person' as const, again: null, moves: 1 }
+  const task = { taskId: 'moved', provider: 'claude', kind: 'browser.read', deadlineMs: 60_000 }
+  await queue.offer({ ...task, prompt: 'synthetic', schema: {}, browser })
+  const { claimToken } = (await queue.claim('moved', 'worker'))!
+  await shareTaskBrowser(db)
+  assert.equal(use(chrome + 'computer'), 'open')
+  await queue.submit('moved', claimToken, '{}')
+  await shareTaskBrowser(db)
+  assert.equal(use(chrome + 'computer'), 'deny')
 })
 
 void test('the guard blocks our agents when it cannot decide, and nobody else ever', async (t) => {

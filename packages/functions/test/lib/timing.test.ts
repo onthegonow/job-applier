@@ -91,6 +91,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'studyRolePeers: tpl,Wait out the usage limit on ,item,part, ,item,again,': 'wait',
     'suggestSearch: tpl,Wait out the usage limit ,item,again,': 'wait',
     'waitForTextTask: The task ended': '',
+    'waitForTextTask: Wait for a browser that is signed in': '30s for 24h',
     'wakeMainThread: Wait for the thread to read it': '15s for 5min',
   })
   // Both the pause above and the check of an approval's age use this unless it is configured.

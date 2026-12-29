@@ -28,6 +28,45 @@ export const asksToStudyARole = pikkuScenarioStep<void, StudyRef & { earlier: st
   },
 })
 
+export const losesTheSignIn = pikkuScenarioStep<void, { linkedin: string }>({
+  name: 'losesTheSignIn',
+  description: 'uses Job Applier’s own browser, and LinkedIn signed it out',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    await post('/browser/setup', { use: 'background' })
+    const { linkedin } = await post('/browser/setup', { check: true })
+    assert.equal(linkedin, 'signed_out')
+    return { linkedin }
+  },
+})
+
+export const signsInAgain = pikkuScenarioStep<void, { told: number }>({
+  name: 'signsInAgain',
+  description: 'was told once that their own browser went on, signs in, and the notice is gone',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const notices = async () =>
+      (await post('/editor/actions', {})).items.filter(({ kind }) => kind.startsWith('browserS'))
+    assert.deepEqual(
+      (await notices()).map(({ kind }) => kind),
+      ['browserSignIn'],
+    )
+    const { done } = await post('/editor/actions', {})
+    const told = done.filter(({ kind }) => kind === 'browserFallback')
+    assert.equal(told.length, 1)
+    await post('/browser/setup', { signIn: true })
+    await eventually('the sign-in to be noticed', async () => {
+      const { linkedin } = await post('/browser/setup', {})
+      return linkedin === 'signed_in'
+    })
+    assert.deepEqual(await notices(), [])
+    await post('/browser/setup', { use: 'person' })
+    return { told: told.length }
+  },
+})
+
 export const seesEveryoneRead = pikkuScenarioStep<StudyRef, { read: number }>({
   name: 'seesEveryoneRead',
   description: 'sees that everyone found was read, with the assistant’s pick and comment on each',

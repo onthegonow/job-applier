@@ -1,6 +1,8 @@
 import { ConflictError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { releaseBrowser } from '../../job-applier/outreach-run.js'
+import { ownBrowserReady } from '../../job-applier/use-browser.js'
+import { askBrowser, takeJob, takePlace, takeResults } from '../../job-search/ask-browser.js'
 import {
   announce,
   closingSummary,
@@ -12,6 +14,7 @@ import {
   searchWork,
 } from '../../job-search/job-search-run.js'
 import {
+  AskSearchInput,
   FindPlaceInput,
   FoundPlace,
   JobSearchRunView,
@@ -27,13 +30,17 @@ import {
   SearchPlan,
   SearchPlanInput,
   SearchSettled,
+  type SearchStop,
   SettleSearchInput,
   StartJobSearchInput,
 } from '../../job-search/job-search-run.schemas.js'
 import { findPlace, openJob, saveJob, searchPlace } from '../../job-search/linkedin.js'
+import { knownPlace } from '../../job-search/places.js'
 import { previewMode, refuseInPreview } from '../../lib/preview.js'
 import { nextRun } from '../../lib/start-once.js'
 import { requireAutomation } from '../../providers/settings.js'
+import type { StepServices } from '../../providers/task-steps.js'
+import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 const noStorage = () => new ServiceUnavailableError('Workflow storage unavailable.')
 
@@ -122,13 +129,46 @@ export const planJobSearch = pikkuSessionlessFunc({
   },
 })
 
+/**
+ * Does a step in Job Applier's own browser. `elsewhere` when the person chose their own, or when a
+ * sign-in that is over or a browser that does not start has to be gone around.
+ */
+async function inOwnBrowser<T extends { stop: SearchStop | null }>(
+  services: StepServices,
+  empty: T,
+  work: () => Promise<T>,
+): Promise<T> {
+  if (!(await ownBrowserReady(services))) return { ...empty, elsewhere: true }
+  const result = await work()
+  const moves = result.stop && result.stop !== 'limit' && !(await ownBrowserReady(services))
+  return moves ? { ...empty, elsewhere: true } : result
+}
+
+export const askSearchBrowser = pikkuSessionlessFunc({
+  description: 'Ask an assistant what Job Applier’s own browser could not read on LinkedIn.',
+  auth: false,
+  input: AskSearchInput,
+  output: StartedTextTask,
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, input, { workflowStep }) => {
+    if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
+    return askBrowser({ kysely, catalogSheets, backgroundBrowser }, input, workflowStep)
+  },
+})
+
 export const findSearchPlace = pikkuSessionlessFunc({
   description: 'Look up LinkedIn’s own number for a place, once.',
   auth: false,
   input: FindPlaceInput,
   output: FoundPlace,
-  func: async ({ kysely, backgroundBrowser }, input) =>
-    findPlace({ kysely, backgroundBrowser }, input),
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, input) => {
+    if (input.task) return takePlace(kysely, input, input.task)
+    const none = { name: null, geoId: null, problem: null, stop: null }
+    const known = await knownPlace(kysely, input.place)
+    if (known) return { ...none, ...known }
+    return inOwnBrowser({ kysely, catalogSheets, backgroundBrowser }, none, () =>
+      findPlace({ kysely, backgroundBrowser }, input),
+    )
+  },
 })
 
 export const searchJobPlace = pikkuSessionlessFunc({
@@ -136,8 +176,14 @@ export const searchJobPlace = pikkuSessionlessFunc({
   auth: false,
   input: SearchPlaceInput,
   output: SearchedPlace,
-  func: async ({ kysely, backgroundBrowser }, input) =>
-    searchPlace({ kysely, backgroundBrowser }, input),
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, input) =>
+    input.task
+      ? takeResults(kysely, input, input.task)
+      : inOwnBrowser(
+          { kysely, catalogSheets, backgroundBrowser },
+          { seen: [], open: [], problem: null, stop: null },
+          () => searchPlace({ kysely, backgroundBrowser }, input),
+        ),
 })
 
 export const openSearchedJob = pikkuSessionlessFunc({
@@ -145,8 +191,14 @@ export const openSearchedJob = pikkuSessionlessFunc({
   auth: false,
   input: OpenJobInput,
   output: OpenedJob,
-  func: async ({ kysely, backgroundBrowser }, input) =>
-    openJob({ kysely, backgroundBrowser }, input),
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, input) =>
+    input.task
+      ? takeJob(kysely, input, input.task)
+      : inOwnBrowser(
+          { kysely, catalogSheets, backgroundBrowser },
+          { found: null, tracked: false, reason: null, stop: null },
+          () => openJob({ kysely, backgroundBrowser }, input),
+        ),
 })
 
 export const saveSearchedJob = pikkuSessionlessFunc({

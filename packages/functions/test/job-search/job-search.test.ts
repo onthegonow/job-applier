@@ -13,6 +13,10 @@ import {
   titleReason,
 } from '../../src/job-search/listing-text.js'
 import { linkedInSearches } from '../../src/job-applier/job-search.js'
+import { receiveIntake } from '../../src/job-applier/scout.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
+import { storedTask } from '../../src/providers/stored-task.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
 import { found, linkedInPages, searchPlaces } from '../lib/fixtures/areas/job-search.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { standInChrome, type StandInPage } from '../lib/fixtures/stand-in-chrome.js'
@@ -138,21 +142,55 @@ void test('a place that LinkedIn swaps saves nothing, and the next one is still 
   assert.match(run.places[0].problem!, /showed Amsterdam instead of Berlin/)
 })
 
-void test('a sign-in page stops the search, keeps what it has and refuses the next one', async (t) => {
+void test('a sign-in page hands the rest of the search to the person’s browser, told once', async (t) => {
   const host = await app(t, [berlin, amsterdam], {
     [`/jobs/view/${found.second.id}/`]: { otherwise: '/login' },
   })
+  const { second, dutch } = found
+  const link = (prompt: string) => /\/scout\/intake\/([\w-]{32})/.exec(prompt)![1]
+  const queue = taskQueue(host.db)
+  const asked: string[] = []
+  setProviderForTests({
+    id: 'stand-in',
+    ...storedTask(queue, 'stand-in', {} as never),
+    status: () => Promise.reject(new Error('Not asked')),
+    async start(request) {
+      const { prompt, browser, taskId, runId, deadlineMs, capability: kind } = request
+      asked.push(browser!.use)
+      const data = JSON.parse(prompt.split('Data: ').at(-1)!)
+      let answer: object
+      if (data.intake) {
+        const { url, title, company } = data
+        const listing = Object.values(found).find(({ id }) => url.includes(id))!
+        const workplace = (listing.workplace ?? 'onsite').toLowerCase()
+        answer = { saved: true, place: listing.full, workplace }
+        const body = `${company} looks for a ${title}. `.repeat(12)
+        const header = `${company}\n${title}\nSomewhere`
+        const html = `<p>${body}</p>`
+        await receiveIntake(link(prompt), [{ url, title, header, html, body }])
+      } else if (data.place)
+        answer = { places: [{ name: 'Amsterdam, North Holland, Netherlands', geoId: '102' }] }
+      else {
+        const { title, company, place } = dutch
+        const job = { title, company, place, workplace: 'hybrid', jobId: String(dutch.id) }
+        const other = { ...job, title: 'Product Specialist', jobId: '9000000099' }
+        answer = { place: 'Amsterdam', jobs: [other, job] }
+      }
+      const task = { taskId, runId, deadlineMs, kind, browser, provider: 'stand-in' }
+      await queue.store(task, Date.now(), { answer: JSON.stringify(answer) })
+    },
+  })
+  t.after(() => setProviderForTests(null))
   await host.begin()
   const run = await host.ended()
-  assert.deepEqual([run.state, run.stop], ['needs_person', 'sign_in'])
-  assert.deepEqual(ids(run), [[found.first.id], []])
-  assert.deepEqual(
-    run.places.map(({ state }) => state),
-    ['needs_person', 'waiting'],
-  )
-  const { status, body } = await host.request('POST', '/search/run/start', {})
-  assert.equal(status, 409)
-  assert.match(JSON.stringify(body), /signed out of LinkedIn/)
+  assert.deepEqual([run.state, run.stop], ['done', null])
+  assert.deepEqual(ids(run), [[found.first.id, second.id], [dutch.id]])
+  // Three listings, a place and its results. One listing says only on its page that it is on-site.
+  assert.deepEqual(asked, Array(5).fill('person'))
+  assert.match(JSON.stringify(run.places[0].skipped), /Tarnside.*On-site/)
+  assert.deepEqual(await host.tracked(), [found.first.id, second.id, dutch.id])
+  const news = host.db.selectFrom('jobApplierEvents').selectAll()
+  assert.equal((await news.where('kind', '=', 'browserFallback').execute()).length, 1)
 })
 
 void test('a search that cannot save its first job stops, and does not blame LinkedIn', async (t) => {

@@ -203,7 +203,7 @@ export const PeerStudyDetail = z.object({
    * What the work waits for now, or null: the one browser, the person to stop changing votes, or
    * the end of the assistant's usage limit.
    */
-  waitsFor: z.enum(['browser', 'votes', 'limit']).nullable(),
+  waitsFor: z.enum(['browser', 'signIn', 'votes', 'limit']).nullable(),
 })
 
 export const ListPeerStudiesInput = z.object({})

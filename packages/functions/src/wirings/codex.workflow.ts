@@ -29,13 +29,20 @@ export const dispatchCodex = pikkuWorkflowFunc({
         let started = await workflow.do('Ask the assistant', 'startAssistantTurn', assigned, {
           retries: 0,
         })
-        await workflow.waitFor('Wait for the answer', {
+        const answer = await workflow.waitFor('Wait for the answer', {
           check: 'checkAssistantTurn',
           input: started,
           until: (r) => r.done,
           every: '15s',
           timeout: '12h',
         })
+        if (answer.result.moves)
+          await workflow.do(
+            'Go on in a signed-in browser',
+            'waitForTextTask',
+            { taskId: started.requestId, provider: started.provider },
+            { retries: 2, retryDelay: '2s', compensate: false },
+          )
         // A usage limit is waited out and the request asked again, unless it enters a form:
         // that is asked once, whatever stopped it.
         if (!assigned.once) {
@@ -57,13 +64,20 @@ export const dispatchCodex = pikkuWorkflowFunc({
                   retries: 0,
                 },
               )
-              await workflow.waitFor(`Wait for the answer again ${again}`, {
+              const answer = await workflow.waitFor(`Wait for the answer again ${again}`, {
                 check: 'checkAssistantTurn',
                 input: started,
                 until: (r) => r.done,
                 every: '15s',
                 timeout: '12h',
               })
+              if (answer.result.moves)
+                await workflow.do(
+                  `Go on in a signed-in browser again ${again}`,
+                  'waitForTextTask',
+                  task,
+                  { retries: 2, retryDelay: '2s', compensate: false },
+                )
               const next = await workflow.do(
                 `Check for a usage limit again ${again}`,
                 'checkUsageLimit',

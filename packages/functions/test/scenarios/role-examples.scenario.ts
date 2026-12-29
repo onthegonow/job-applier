@@ -5,6 +5,9 @@ export const roleExamplesScenario = pikkuScenario<void, { studyId: string }>({
   tags: ['filled'],
   func: async (_services, _data, { scenario, virtualUsers }) => {
     const { visitor, assistant } = virtualUsers
+    await scenario.given('is signed out of LinkedIn', 'losesTheSignIn', undefined, {
+      virtualUser: visitor,
+    })
     const { studyId, earlier } = await scenario.when(
       'asks for examples',
       'asksToStudyARole',
@@ -36,6 +39,7 @@ export const roleExamplesScenario = pikkuScenario<void, { studyId: string }>({
       { studyId },
       { virtualUser: visitor },
     )
+    await scenario.then('signs in again', 'signsInAgain', undefined, { virtualUser: visitor })
     const { first } = await scenario.then(
       'the suggestions are there',
       'seesTheSuggestions',

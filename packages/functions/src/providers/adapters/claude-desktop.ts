@@ -46,6 +46,7 @@ const messages: Record<TaskError['code'], string> = {
   unknown_outcome: 'The outcome is not known.',
   unavailable: 'Claude cannot do this task yet.',
   cancelled: 'The task was cancelled.',
+  no_browser: 'No browser that is signed in can do this now.',
 }
 
 // Everything these two tell the worker is about its tools. The safety rules are in the prompts.
@@ -74,7 +75,7 @@ const browserRules = [
   'You see only tabs in your own group. Another worker may use the same group at the same time. Use a tab that already shows the exact page, or else open the exact address in a new tab. Keep the ID of your tab and give it in every call. Never read, change, navigate or close a tab that is not for this task. Never reload a page with anything typed in it. Close only tabs you opened, and keep an application form open for the person.',
   'Read a field’s full value or a page’s markup with `javascript_tool`, for reading only. Never use it to type, click, send or change a page. Enter text with `form_input`, never as typed keys: a line break typed as a key can send a message. Attach a file with `file_upload` and the exact path supplied, never another path. Do one field at a time.',
   'If a login, a permission question or a check for robots appears, stop. Never enter a password or a code.',
-  'When you must stop, submit `{"blocked":"browser"}` if Claude in Chrome is missing or not connected, `{"blocked":"tab"}` for a missing or different page, `{"blocked":"fileAccess"}` if the browser refuses the file, or `{"blocked":"review"}` for anything that needs the person. Do not release the task for these reasons.',
+  'When you must stop, submit `{"blocked":"browser"}` if Claude in Chrome is missing or not connected, `{"blocked":"signIn"}` if LinkedIn shows its plain sign-in page, `{"blocked":"tab"}` for a missing or different page, `{"blocked":"fileAccess"}` if the browser refuses the file, or `{"blocked":"review"}` for anything else that needs the person, such as a code, a check for robots, a limit or a restriction. Do not release the task for these reasons.',
   'A portrait must be a file the browser itself saved. You have none, so leave every `photo` out.',
 ].join('\n')
 
@@ -194,6 +195,7 @@ export function claudeDesktopProvider({
         runId: request.runId,
         prompt: promptFor(request),
         steps,
+        browser: request.browser,
         once: changesOutside(capability),
         schema: z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }),
       })

@@ -5,12 +5,12 @@ import { Button } from '@project/blocks/ui/button'
 import { Label } from '@project/blocks/ui/label'
 import { RadioGroup, RadioGroupItem } from '@project/blocks/ui/radio-group'
 import { m } from '@/i18n/messages'
+import { browserSetupKey as key, readBrowserSetup, signingInEvery } from '@/lib/browser-setup'
 import { desktop } from '@/lib/desktop'
 import { onboardingKey } from '@/lib/onboarding'
 import { whatFailed } from '@/lib/preview'
 import { localTime } from '@/lib/provider'
 
-const key = ['browser-setup']
 type Change = {
   use?: 'background' | 'person'
   signIn?: boolean
@@ -23,9 +23,8 @@ export function BrowserSetup() {
   const client = useQueryClient()
   const { data, isError } = useQuery({
     queryKey: key,
-    queryFn: () => desktop.post('/browser/setup', {}),
-    // The sign-in window closes by itself once the person is signed in.
-    refetchInterval: ({ state }) => (state.data?.signingIn ? 2000 : false),
+    queryFn: readBrowserSetup,
+    refetchInterval: ({ state }) => signingInEvery(state.data),
   })
   const change = useMutation({
     mutationFn: (input: Change) => desktop.post('/browser/setup', input),
@@ -58,7 +57,9 @@ export function BrowserSetup() {
       ? m.browser__signedIn({ date: localTime(checkedAt ?? 0) })
       : linkedin === 'signed_out'
         ? m.browser__signedOut()
-        : m.browser__unknown()
+        : linkedin === 'check'
+          ? m.browser__whyCheck()
+          : m.browser__unknown()
   const options = [
     ['background', m.browser__use(), m.settings__browserUseHelp({ name: browser })],
     ['person', m.browser__keep(), m.settings__browserKeepHelp()],

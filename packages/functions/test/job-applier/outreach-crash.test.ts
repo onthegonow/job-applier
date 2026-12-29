@@ -46,11 +46,13 @@ async function app(t: TestContext, boards: object) {
     setProviderForTests(provider)
   }
   t.after(() => setProviderForTests(null))
-  const stored = ({ taskId, runId, capability: kind, deadlineMs }: Request) => ({
+  const stored = ({ taskId, runId, capability: kind, deadlineMs, browser }: Request) => ({
     taskId,
     runId,
     kind,
     deadlineMs,
+    browser,
+    once: kind === 'browser.act',
     provider: 'stand-in',
   })
   const services = { kysely: db, catalogSheets: localSheetStore(db) }
@@ -492,4 +494,42 @@ void test('in the background browser only the verified text is sent, and once', 
   await host.windowPassed()
   await until('the send', async () => (await host.state('alex')) === 'sent')
   assert.deepEqual(clicks, ['set ' + a.text, 'click Send'])
+})
+
+void test('a send moves to the person’s browser only while nothing was begun', async (t) => {
+  for (const begun of [false, true]) {
+    const a = lead('alex')
+    const host = await app(t, { '42': { account, leads: [a] } })
+    const sends: string[] = []
+    host.finishes(async (request) => {
+      const own = request.browser!.use === 'background'
+      // A crash before the answer would find this, as it does for the assistant itself.
+      await host.queue.begin({ ...request, kind: request.capability, provider: 'stand-in' })
+      if (own && !begun) return '{"blocked":"signIn"}'
+      let ended = false
+      await Promise.race([
+        send(request.prompt, request.steps!.answer, sends, async (at) => {
+          if (!own || at !== 'claimed') return
+          ended = true
+          await never()
+        }),
+        until('the wall', () => ended).catch(() => {}),
+      ])
+      return own ? '{"blocked":"signIn"}' : '{}'
+    })
+    await host.start()
+    const { backgroundBrowser } = host.services()
+    await backgroundBrowser.choose('background')
+    await backgroundBrowser.record('signed_in')
+    await host.outreach(approval('42', a))
+    await host.windowPassed()
+    await until('the end', async () => (await host.runs()).length > 0 && host.settled())
+    assert.deepEqual(
+      host.asked.map(({ browser }) => browser!.use),
+      begun ? ['background'] : ['background', 'person'],
+    )
+    assert.equal(sends.length, begun ? 0 : 1)
+    assert.equal(await host.state('alex'), begun ? 'uncertain' : 'sent')
+    await host.crash()
+  }
 })

@@ -9,6 +9,7 @@ import {
   Blocked,
   browserSeats,
   browserWork,
+  type BrowserUse,
   type ErrorCode,
   type TaskError,
 } from './contract.js'
@@ -41,13 +42,20 @@ export type Offer = {
   deadlineMs: number
   /** What answers the worker's calls while it works. */
   steps?: { handler: string; context: Record<string, unknown> }
+  /** Only for a browser task. */
+  browser?: BrowserUse
   /** Hand it out once. When that claim is lost, what it did is unknown and it is never repeated. */
   once?: boolean
 }
 
-type Stored = Pick<Offer, 'taskId' | 'provider' | 'kind' | 'deadlineMs' | 'runId' | 'once'>
+type Stored = Pick<
+  Offer,
+  'taskId' | 'provider' | 'kind' | 'deadlineMs' | 'runId' | 'once' | 'browser'
+>
 
 const maxClaims = 3
+/** How often one task may move to the other browser. */
+const maxMoves = 6
 // Under the 50,000 characters above which the desktop app moves a tool result to a file,
 // which a worker cannot open. Measured as JSON, because that is how a part travels.
 const maxPart = 40_000
@@ -55,7 +63,8 @@ const announceAgainMs = 30 * 60_000
 
 const tasks = 'jobApplierAssistantTasks'
 const seats = 'jobApplierBrowserSeats'
-const noText = {
+/** All text but the request, which a task keeps while it waits for a browser. */
+const parkedText = {
   prompt: null,
   answerSchema: null,
   answer: null,
@@ -63,6 +72,24 @@ const noText = {
   stepHandler: null,
   stepContext: null,
 }
+const noText = { ...parkedText, request: null }
+const parked = {
+  ...parkedText,
+  state: 'failed' as const,
+  errorCode: 'no_browser' as const,
+  errorEffects: 'none' as const,
+  // Nothing was started, so it may be handed out again.
+  claims: 0,
+}
+const browserOf = (browser?: BrowserUse) => ({
+  browser: browser?.use ?? null,
+  request: browser?.again ?? null,
+  moves: browser?.moves ?? 0,
+})
+/** What an answer says about the browser it was asked in, when that could not do the work. */
+const BrowserStop = z.enum(['signIn', 'browser'])
+const stoppedBy = (value: unknown) =>
+  BrowserStop.safeParse(Blocked.safeParse(value).data?.blocked).data
 const newTask = {
   answer: null,
   claims: 0,
@@ -79,6 +106,7 @@ const newTask = {
   singleClaim: 0,
   toolMissing: 0,
   waiterRunId: null,
+  begun: 0,
 }
 
 /** The caller checks its own schema too, so a rule JSON Schema cannot carry is not lost. */
@@ -133,6 +161,14 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       .updateTable(tasks)
       .set({ ...noText, state: 'cancelled', updatedMs: now() })
       .where('state', 'in', ['waiting', 'claimed'])
+      .where('runId', 'is not', null)
+      .where('runId', 'not in', openRuns)
+      .execute()
+    await db
+      .updateTable(tasks)
+      .set({ ...noText, updatedMs: now() })
+      .where('state', '=', 'failed')
+      .where('request', 'is not', null)
       .where('runId', 'is not', null)
       .where('runId', 'not in', openRuns)
       .execute()
@@ -276,11 +312,13 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
 
     /** Stores a task, or attaches to it while it is open or its answer is not cleared. */
     async offer(offer: Offer) {
-      const { taskId, provider, runId, kind, prompt, schema, deadlineMs, steps, once } = offer
+      const { taskId, provider, runId, kind, prompt, schema, deadlineMs, steps, once, browser } =
+        offer
       await expire()
       const at = now()
       const fresh = {
         ...newTask,
+        ...browserOf(browser),
         provider,
         runId: runId ?? null,
         kind,
@@ -410,6 +448,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       const row = await db
         .selectFrom(tasks)
         .select(['prompt', 'answerSchema', 'rejected', 'partsRead', 'singleClaim'])
+        .select(['request', 'begun', 'moves'])
         .where('taskId', '=', taskId)
         .where('state', '=', 'claimed')
         .where('claimHash', '=', claimHash)
@@ -423,9 +462,12 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         }
       const parsed = parseAnswer(answer, answerSchema(row.answerSchema))
       if (parsed.ok) {
-        const { data } = Blocked.safeParse(parsed.value)
-        const toolMissing = data?.blocked === 'browser' ? 1 : 0
-        const done = { ...noText, state: 'answered' as const, answer, toolMissing }
+        const stop = stoppedBy(parsed.value)
+        const toolMissing = stop === 'browser' ? 1 : 0
+        const done =
+          stop && row.request && !row.begun && row.moves < maxMoves
+            ? { ...parked, errorMessage: stop, toolMissing }
+            : { ...noText, state: 'answered' as const, answer, toolMissing }
         const accepted = await update(taskId, claimHash, done)
         return accepted ? { result: 'accepted', message: 'Accepted. The task is done.' } : refused
       }
@@ -511,12 +553,14 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
      * Records work that is done once, by an assistant that runs inside the calling step. False
      * when it already began: if that call died, the task ends as unknown and is not repeated.
      */
-    async begin({ taskId, provider, runId, kind, deadlineMs }: Stored) {
+    async begin({ taskId, provider, runId, kind, deadlineMs, browser }: Stored) {
       await expire()
       const at = now()
       const row = {
         ...newTask,
         ...noText,
+        browser: browser?.use ?? null,
+        moves: browser?.moves ?? 0,
         provider,
         runId: runId ?? null,
         kind,
@@ -541,12 +585,26 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
 
     /** Stores the outcome of a task that was never offered to a worker. */
     async store(
-      { taskId, provider, kind, deadlineMs, runId, once }: Stored,
+      { taskId, provider, kind, deadlineMs, runId, once, browser }: Stored,
       startedMs: number,
       outcome: { answer: string } | { error: TaskError },
     ) {
-      const result =
-        'answer' in outcome
+      const before = await db
+        .selectFrom(tasks)
+        .select('begun')
+        .where('taskId', '=', taskId)
+        .executeTakeFirst()
+      const begun = before?.begun ?? 0
+      const stop =
+        browser && 'answer' in outcome ? stoppedBy(JSON.parse(outcome.answer)) : undefined
+      const waits =
+        !!browser?.again &&
+        !begun &&
+        browser.moves < maxMoves &&
+        (!!stop || ('error' in outcome && outcome.error.code === 'no_browser'))
+      const result = waits
+        ? { ...parked, request: browser.again, errorMessage: stop ?? null }
+        : 'answer' in outcome
           ? { state: 'answered' as const, answer: outcome.answer }
           : {
               state: 'failed' as const,
@@ -559,7 +617,10 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         ...newTask,
         ...noText,
         // Work that never began may be asked again. Any other may not.
-        ...(once && !('error' in outcome && outcome.error.effects === 'none')
+        browser: browser?.use ?? null,
+        moves: browser?.moves ?? 0,
+        begun,
+        ...(once && !waits && !('error' in outcome && outcome.error.effects === 'none')
           ? { singleClaim: 1, claims: 1 }
           : {}),
         provider,
@@ -575,6 +636,70 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .values({ taskId, ...row })
         .onConflict((c) => c.column('taskId').doUpdateSet(row))
         .execute()
+    },
+
+    /** A worker is about to do more than read, so from now on the task stays in its browser. */
+    async startedWork(taskId: string) {
+      await db.updateTable(tasks).set({ begun: 1 }).where('taskId', '=', taskId).execute()
+    },
+
+    /**
+     * Ends the attempt of a worker whose browser cannot do the task. The task then waits to be
+     * asked in one that can. False when it was started, or may not move: then it ends where it is.
+     */
+    async park(taskId: string, stop: z.infer<typeof BrowserStop>) {
+      const row = await db
+        .updateTable(tasks)
+        .set({ ...parked, errorMessage: stop, updatedMs: now() })
+        .where('taskId', '=', taskId)
+        .where('state', '=', 'claimed')
+        .where('request', 'is not', null)
+        .where('begun', '=', 0)
+        .where('moves', '<', maxMoves)
+        .returning('taskId')
+        .executeTakeFirst()
+      return Boolean(row)
+    },
+
+    /** The browser of the tasks that workers have now: the person's, if any of them needs it. */
+    async browserOut() {
+      const row = await db
+        .selectFrom(tasks)
+        .select('browser')
+        .where('state', '=', 'claimed')
+        .where('browser', 'is not', null)
+        .orderBy('browser', 'desc')
+        .executeTakeFirst()
+      return row?.browser ?? null
+    },
+
+    /** A task that waits for a browser. Undefined when it does not, or nobody wants it any more. */
+    async parked(taskId: string) {
+      await expire()
+      return db
+        .selectFrom(tasks)
+        .selectAll()
+        .where('taskId', '=', taskId)
+        .where('state', '=', 'failed')
+        .where('errorCode', '=', 'no_browser')
+        .where('request', 'is not', null)
+        .executeTakeFirst()
+    },
+
+    /** Withdraws a task that no worker has. */
+    async withdraw(taskId: string) {
+      await db
+        .updateTable(tasks)
+        .set({ ...noText, state: 'cancelled', updatedMs: now() })
+        .where('taskId', '=', taskId)
+        .where((e) => e.or([e('state', '=', 'waiting'), e('request', 'is not', null)]))
+        .where('state', 'in', ['waiting', 'failed'])
+        .execute()
+    },
+
+    /** Lets others use the browser while this run waits for the person. */
+    async leaveSeat(runId: string) {
+      await db.deleteFrom(seats).where('runId', '=', runId).execute()
     },
 
     /**
@@ -622,7 +747,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     async peek(taskId: string) {
       return db
         .selectFrom(tasks)
-        .select(['provider', 'resumeMs'])
+        .select(['provider', 'resumeMs', 'browser'])
         .where('taskId', '=', taskId)
         .executeTakeFirst()
     },

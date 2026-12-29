@@ -2,12 +2,14 @@ import { WorkflowApprovalResolvedError } from '@pikku/core/workflow'
 import { z } from 'zod'
 import { ConflictError, MissingServiceError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
+import { askAgain, browserReady, noteStop } from '../../job-applier/use-browser.js'
 import { hasEnded } from '../../lib/start-once.js'
 import { checkTask, clearTask, collectTask, startTask } from '../../providers/registry.js'
 import { taskQueue } from '../../providers/task-queue.js'
 import { limitWait } from '../../providers/usage-limit.js'
 import { taskEnded } from '../../wirings/text-task.workflow.js'
 import {
+  BrowserReady,
   StartedTextTask,
   TextCheckInput,
   TextCheckResult,
@@ -30,6 +32,7 @@ async function progress(
     done: task.state === 'ready' || task.state === 'failed',
     state: task.state,
     code: task.state === 'failed' ? task.error.code : null,
+    browser: (await taskQueue(kysely).peek(started.taskId))?.browser ?? null,
   }
 }
 
@@ -88,6 +91,36 @@ export const releaseTextTaskWait = pikkuSessionlessFunc({
       await workflowService.resumeWorkflow(runId)
     }
     return task
+  },
+})
+
+// Browser work that found no signed-in browser. The wait below in `text-task.workflow.ts` uses these.
+export const tellAboutBrowser = pikkuSessionlessFunc({
+  description: 'Say once what stopped browser work, which browser goes on, and what to do.',
+  auth: false,
+  input: StartedTextTask,
+  output: StartedTextTask,
+  func: async ({ kysely }, started) => {
+    await noteStop(kysely, started.taskId)
+    return started
+  },
+})
+export const checkBrowserReady = pikkuSessionlessFunc({
+  description: 'Say whether a browser that is signed in and free can do a task that waits for one.',
+  auth: false,
+  input: StartedTextTask,
+  output: BrowserReady,
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, { taskId }) =>
+    browserReady({ kysely, catalogSheets, backgroundBrowser }, taskId),
+})
+export const askInReadyBrowser = pikkuSessionlessFunc({
+  description: 'Ask a task again in the browser that can do it. Nothing was started before.',
+  auth: false,
+  input: StartedTextTask,
+  output: StartedTextTask,
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, started) => {
+    await askAgain({ kysely, catalogSheets, backgroundBrowser }, started.taskId)
+    return started
   },
 })
 

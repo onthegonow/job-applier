@@ -17,7 +17,12 @@ export const TextTaskProgress = z.object({
   done: z.boolean(),
   state: z.enum(['waiting', 'running', 'ready', 'failed']),
   code: ErrorCode.nullable(),
+  /** Which browser had it last. Null for work without one. */
+  browser: z.enum(['background', 'person']).nullable(),
 })
+
+/** `once` is work that changes something outside, so it is asked in a step that never repeats. */
+export const BrowserReady = z.object({ ready: z.boolean(), once: z.boolean() })
 
 /** Says only that the task ended. How it ended is in the task. */
 export const TaskEnded = z.object({ ended: z.literal(true) })
