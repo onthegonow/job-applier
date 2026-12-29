@@ -19,7 +19,6 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getGroupedRowModel,
@@ -27,6 +26,7 @@ import {
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
+  type ColumnDefTemplate,
   type SortingState,
   type VisibilityState,
   type ColumnFiltersState,
@@ -53,6 +53,22 @@ import { Label } from '@project/blocks/ui/label'
 import { Input } from '@project/blocks/ui/input'
 import { Button } from '@project/blocks/ui/button'
 import { m, asI18n } from '@/i18n/messages'
+
+/**
+ * What a column shows, in a component of its own that stays the same. `flexRender` mounts the
+ * column's own function as the component, and pages write their columns inline: each render then
+ * replaced every cell. That lost the focus and a click under way, and WebKit, which lays out the
+ * emptied rows in between, lost the scroll position.
+ */
+function Shown<Context extends object>({
+  content,
+  context,
+}: {
+  content: ColumnDefTemplate<Context> | undefined
+  context: Context
+}) {
+  return typeof content === 'function' ? (content(context) as ReactNode) : content
+}
 
 export function DataTable<T>({
   rows,
@@ -436,7 +452,9 @@ export function DataTable<T>({
                   sorted = column.getIsSorted()
                 const name = columnName(column)
                 const filter = column.getFilterValue()
-                const heading = flexRender(column.columnDef.header, header.getContext())
+                const heading = (
+                  <Shown content={column.columnDef.header} context={header.getContext()} />
+                )
                 const Icon =
                   sorted === 'asc' ? ArrowUp : sorted === 'desc' ? ArrowDown : ArrowUpDown
                 return (
@@ -584,7 +602,7 @@ export function DataTable<T>({
                           onCheckedChange={(value) => row.toggleSelected(value === true)}
                         />
                       ) : (
-                        flexRender(cell.column.columnDef.cell, cell.getContext())
+                        <Shown content={cell.column.columnDef.cell} context={cell.getContext()} />
                       )}
                     </TableCell>
                   ))}
