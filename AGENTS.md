@@ -18,7 +18,7 @@ An agent knows only its brief. Give it:
 - the full path of its worktree, and the instruction to read `AGENTS.md` there first, then `pikku-build`
 - the goal, what done looks like, and what is already decided or ruled out
 - the files it owns. Two agents never edit the same files at the same time.
-- whether it may run `dev:deploy`. Every agent may merge its own work.
+- that it merges its own work and then brings it to the owner's dev app, as *Hand over* says
 - which checks to run, and what to report: the skills it read, the checks with their results, the reason for each new file, anything that is not Pikku native and why, and what it did not check
 
 ## Where code goes
@@ -77,7 +77,7 @@ No function outside `functions/`, no wiring outside `wirings/`, and no new top-l
 
 The owner uses the app from a running dev server while you work. `bun run dev:live` serves their real data at port 7204, in a browser and in the Job Applier Dev window. [Run locally](README.md#work-on-the-app-with-hot-reload) says how long each kind of change takes to appear.
 
-- **Never start, stop or restart `dev:live`.** Only the owner's main thread does. Run `bun run dev:deploy`, which moves it to the newest `main`, only when your brief says that you may, and never with a migration in it. Stay off ports 7104, 7204, 7205 and 7304.
+- **Never start, stop or restart `dev:live`.** Only the owner's main thread does. `bun run dev:deploy` is the one way to bring merged work to it. Stay off ports 7104, 7204, 7205 and 7304.
 - **Try your change with `bun run dev:copy`** in your own worktree, and stop it when you are done. It is a private copy where nothing is sent.
 - **Every change must arrive through hot reload.** No step that a person has to do by hand after a save. When a change does need a restart, such as a migration, a dependency or `pikku.config.json`, say so in the pull request.
 - **A restart can come at any moment and ends work in progress.** Keep state in the database or the workflow run, never in memory, and let a page reload without losing what the person typed.
@@ -138,6 +138,8 @@ Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verif
 ### Hand over
 
 - Commit to your branch and open a pull request with what changed, the checks you ran with their results, and what you did not check. **Merge your own work.** Read your whole diff against these rules, then merge into `main` as soon as every GitHub check has passed. Keep the history linear: if `main` has moved, rebase and let the checks run again. Never force-push `main` or merge past a failed or running check.
+- **Then update the owner's dev app.** Run `bun run dev:deploy` and check that the page and the API answer. If `main` has a migration that the dev app does not have yet, leave the deploy to the main thread and say so.
+- **Update Job Applier RC when your work needs it.** Page changes need nothing while it shows live pages. For functions, migrations or the Mac window, run `bun run rc:refresh`, one agent at a time, from a clean checkout on the newest `main`. Never add `--empty` unless your brief says so.
 - Report a failure as a failure. Never raise a budget or a baseline, skip a test or silence lint to get a pass.
 - Fix the cause, not the symptom. If the cause is outside your task, report it.
 
