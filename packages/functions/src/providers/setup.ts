@@ -100,7 +100,8 @@ const providerOf = (services: Services, id: string) =>
 /** Gives the main thread of this assistant the app's tools, or takes them away. */
 export async function connectTools(services: Services, id: string, on: boolean) {
   const tools = providerOf(services, id)?.appTools
-  if (!tools) throw new ConflictError('Job Applier has no plugin for this assistant. Choose the other one.')
+  if (!tools)
+    throw new ConflictError('Job Applier has no plugin for this assistant. Choose the other one.')
   await (on ? tools.connect() : tools.disconnect())
 }
 
@@ -112,7 +113,7 @@ async function look(
   heardNow: Heard | null,
 ): Promise<View> {
   const installed = isInstalled(app)
-  const { id, name, download, wokenBy, threadVariable } = app
+  const { id, name, download, icon, wokenBy, threadVariable } = app
   const heard = binding?.assistant === id ? heardNow : null
   const tools = installed ? (providerOf(services, id)?.appTools?.state() ?? null) : null
   // An assistant that is not installed is never asked anything.
@@ -123,6 +124,7 @@ async function look(
     id,
     name,
     download,
+    icon,
     missing: await taskQueue(services.kysely).missingTools(id),
     wokenBy,
     threadVariable,

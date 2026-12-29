@@ -381,8 +381,7 @@ export function listItems(s: Sources): Draft[] {
         }),
       )
     if (assistant?.missing.browser) out.push(item('browserTools', null, assistant.id, '', all))
-    if (assistant?.missing.mail && s.inbox)
-      out.push(item('mailTools', null, assistant.id, '', to))
+    if (assistant?.missing.mail && s.inbox) out.push(item('mailTools', null, assistant.id, '', to))
   }
   return [...new Map(out.map((each) => [each.key, each])).values()]
 }

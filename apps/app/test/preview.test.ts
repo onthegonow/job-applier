@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import messages from '../messages/en.json'
-import { leavesPreview, refusedInPreview } from '../src/lib/preview'
+import { unsent } from '../src/lib/draft'
+import { leavesPreview, refusedInPreview, whatFailed } from '../src/lib/preview'
 
 const page = 'http://127.0.0.1:7114/app'
 
@@ -30,4 +31,20 @@ void test('only a preview refusal replaces an action’s own error', () => {
   assert.equal(refusedInPreview(Object.assign(new Error('x'), { status: 423 })), true)
   assert.equal(refusedInPreview(Object.assign(new Error('x'), { status: 409 })), false)
   assert.equal(refusedInPreview(new Error('offline')), false)
+})
+void test('a failed action says what the server refused, and nothing technical', () => {
+  const fallback = 'It did not work.' as Parameters<typeof whatFailed>[1]
+  const failed = (name: string, status: number) =>
+    whatFailed(Object.assign(new Error('Install Claude first.'), { name, status }), fallback)
+  assert.equal(failed('ConflictError', 409), 'Install Claude first.')
+  assert.equal(failed('BadRequestError', 400), 'Install Claude first.')
+  assert.equal(failed('ValidationError', 422), fallback)
+  assert.equal(failed('PreviewError', 423), messages.mac__previewRefused)
+  assert.equal(whatFailed(new TypeError('Load failed'), fallback), messages.settings__noAnswer)
+})
+void test('saving keeps what was typed after the save was sent', () => {
+  const sent = { places: 'Oslo', keywords: 'design' }
+  assert.equal(unsent(sent, sent), undefined)
+  assert.deepEqual(unsent({ ...sent, places: 'Oslo\nBergen' }, sent), { places: 'Oslo\nBergen' })
+  assert.equal(unsent(undefined, sent), undefined)
 })

@@ -39,6 +39,7 @@ export const AssistantView = z.object({
   /** Epoch milliseconds, when a usage limit's reset time is known. */
   resumeAt: z.number().nullable(),
   download: z.string(),
+  icon: z.enum(['chat', 'asterisk']),
   /** What its last task that needed the browser or mail did not have. */
   missing: z.object({ browser: z.boolean(), mail: z.boolean() }),
   wokenBy: z.enum(['heartbeat', 'plugin']),

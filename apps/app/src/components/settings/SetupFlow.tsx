@@ -112,7 +112,7 @@ function searchResult({ search, browser }: Onboarding) {
 }
 
 /** Every step with what was chosen in it, in the order in which each one feeds the next. */
-function useSteps(data: Onboarding | undefined): Step[] {
+function useSteps(data: Onboarding | undefined, browserFirst: boolean): Step[] {
   const targets = useSearchTargets().data
   const branches = useResumeBranches().data?.branches
   if (!data) return []
@@ -147,7 +147,7 @@ function useSteps(data: Onboarding | undefined): Step[] {
       title: m.setup__search(),
       result: searchResult(data),
       done: !!search && connected,
-      content: <SearchSetting {...data} />,
+      content: <SearchSetting {...data} browserFirst={browserFirst} />,
     },
     {
       id: 'ranking',
@@ -197,7 +197,7 @@ export function SetupFlow({
 }) {
   const query = useOnboarding()
   const { data } = query
-  const steps = useSteps(data)
+  const steps = useSteps(data, focus === 'browser')
   // Kept from the first look: a step the person works in must not close when it is saved.
   const [first, setFirst] = useState<string | null>()
   if (first === undefined && data)
@@ -315,7 +315,7 @@ export function FirstRun() {
     )
   if (!data || data.complete) return null
   return (
-    <section aria-labelledby="first-run" className="mx-auto mb-6 max-w-4xl space-y-4">
+    <section aria-labelledby="first-run" className="mx-auto mt-6 mb-6 max-w-4xl space-y-4">
       <div className="space-y-1">
         <h2 id="first-run" className="text-xl font-semibold tracking-tight">
           {m.setup__title()}

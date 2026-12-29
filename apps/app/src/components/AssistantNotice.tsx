@@ -17,7 +17,11 @@ const OpenAssistant = () => (
 
 /** Says why this page's work cannot start: no assistant is chosen. */
 export const AssistantNotice: FC<{ feature?: string }> = () => {
-  if (!useAutomationRefusal()) return null
+  const refusal = useAutomationRefusal()
+  const { data } = useOnboarding()
+  const tracker = useRouterState({ select: (s) => s.location.pathname === '/app' })
+  // The steps of a new person, on the tracker, ask for the choice themselves.
+  if (!refusal || (tracker && data?.complete === false)) return null
   return (
     <div
       role="note"
