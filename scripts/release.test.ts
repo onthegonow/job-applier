@@ -29,7 +29,8 @@ import {
 } from './release/build.ts'
 import { checkNext, commitInUse, promote, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
-import { checkDataFolder, installedCommit, needsWindow, options, plan } from './rc-refresh.ts'
+import { onlyOne } from './rc-build.ts'
+import { checkDataFolder, installedCommit, options, plan } from './rc-refresh.ts'
 
 const root = resolve(import.meta.dir, '..')
 const folder = mkdtempSync(join(tmpdir(), 'job-applier-release-test-'))
@@ -215,34 +216,48 @@ describe('the app from GitHub', () => {
 
 describe('refreshing the release candidate', () => {
   test('takes only its own options', () => {
-    const none = { empty: false, install: true, fast: false, help: false, trial: null }
+    const none = { empty: false, install: true, notarized: false, help: false, trial: null }
     expect(options([])).toEqual(none)
     expect(options(['--empty']).empty).toBe(true)
-    expect(options(['--no-install']).install).toBe(false)
+    expect(options(['--notarized', '--no-install']).install).toBe(false)
+    expect(() => options(['--no-install'])).toThrow('needs --notarized')
     expect(options(['--help']).help).toBe(true)
     expect(() => options(['--empty', '--no-install'])).toThrow('not both')
     expect(() => options(['--force'])).toThrow('--force')
     expect(() => options(['123'])).toThrow()
-    expect(() => options(['--fast', '--no-install'])).toThrow('not both')
-    const trial = (home: string, port: string) =>
-      options(['--fast', '--home', home, '--port', port]).trial
-    expect(trial('/tmp/a', '47311')).toEqual({ home: '/tmp/a', port: 47311 })
+    const trial = (home: string, port: string) => options(['--home', home, '--port', port]).trial
+    expect(trial('/tmp/a', '47311')).toEqual({
+      home: '/tmp/a',
+      port: 47311,
+      app: '/tmp/a/Job Applier RC.app',
+    })
     for (const port of ['7104', '7204', '7205', '7304'])
       expect(() => trial('/tmp/a', port)).toThrow('another Job Applier')
     expect(() => trial('a', '47311')).toThrow('full path')
-    expect(() => options(['--fast', '--port', '47311'])).toThrow('all three')
-    expect(() => options(['--home', '/tmp/a', '--port', '47311'])).toThrow('--fast')
+    expect(() => options(['--port', '47311'])).toThrow('both')
+    expect(() => options(['--notarized', '--home', '/tmp/a', '--port', '47311'])).toThrow(
+      'Leave out',
+    )
   })
 
-  test('builds the whole app for --fast only when its window is not the installed one', () => {
-    const installed = 'a'.repeat(40)
-    const files = ['packages/functions/src/config.ts', 'apps/app/src/main.tsx', 'db/sqlite/1.sql']
-    expect(needsWindow(installed, files)).toBe(null)
-    expect(needsWindow(installed, [''])).toBe(null)
-    for (const file of ['apps/app/src-tauri/src/server.rs', 'apps/app/src/recovery/main.tsx'])
-      expect(needsWindow(installed, [...files, file])).toContain(file)
-    expect(needsWindow(installed, null)).toContain('not known here')
-    expect(needsWindow(null, null)).toContain('which commit')
+  test('waits while another one runs', () => {
+    if (process.platform !== 'darwin') return
+    const place = mkdtempSync(join(folder, 'lock-'))
+    const said: string[] = []
+    const other = Bun.spawn(['/usr/bin/lockf', '-k', join(place, 'refresh.lock'), '/bin/cat'], {
+      stdin: 'pipe',
+      stdout: 'pipe',
+    })
+    const held = () =>
+      Bun.spawnSync(['/usr/bin/lockf', '-skt', '0', join(place, 'refresh.lock'), '/usr/bin/true'])
+        .exitCode !== 0
+    while (!held()) Bun.sleepSync(10)
+    onlyOne(() => {
+      said.push('waits')
+      other.kill()
+    }, place)
+    expect(said).toEqual(['waits'])
+    expect(held()).toBe(true)
   })
 
   test('builds only the newest main, and only when it is not installed yet', () => {
