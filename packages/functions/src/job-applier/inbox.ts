@@ -191,7 +191,7 @@ export async function collectOutcomes(
       // Part of another run, which reports the outcome.
       if (r.workflow === 'waitForTextTask' || r.workflow === 'backUpTextTask') continue
       // Setup shows its own checks where the person started them, and a wake is about other updates.
-      if (r.workflow === 'checkAssistant' || r.workflow === 'wakeMainThread') continue
+      if (['checkAssistant', 'lookUpMailboxes', 'wakeMainThread'].includes(r.workflow)) continue
       // Only a newer prepared application cancels one, and that one has its own item.
       if (r.workflow === 'reviewApplication' && r.status === 'cancelled') continue
       const own = ownOutcome[r.workflow]?.(r.input ?? {}, r.id)

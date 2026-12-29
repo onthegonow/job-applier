@@ -3,6 +3,7 @@ import { pikkuScenarioStep } from '#pikku/scenarios'
 import { jobIds, jobs as seeded } from '../lib/fixtures/areas/applications.js'
 import { mailbox } from '../lib/fixtures/areas/mail.js'
 import { mail } from '../lib/fixtures/flows/answers.js'
+import { requestMailbox } from '../lib/fixtures/flows/seeds.js'
 import { eventually, page, put } from '../lib/fixtures/flows/calls.js'
 
 const hour = 3_600_000
@@ -26,6 +27,37 @@ const news = async ({ post }: Page) =>
     }))
 const unsettled = async ({ post }: Page) =>
   (await post('/mail/review', {})).mail.map(({ messageId }) => messageId)
+
+export const looksForMailboxes = pikkuScenarioStep<void, { state: string }>({
+  name: 'looksForMailboxes',
+  description: 'asks which mailboxes the assistant can read',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const { state } = await page(scenarioStep).post('/mail/mailboxes/find', {})
+    assert.equal(state, 'looking')
+    return { state }
+  },
+})
+
+export const choosesAMailbox = pikkuScenarioStep<void, { chosen: string }>({
+  name: 'choosesAMailbox',
+  description: 'finds the mailboxes in a list and chooses one, which starts no checks by itself',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const before = await post('/editor/mail/settings', {})
+    const { mailboxes } = await eventually('the list of mailboxes', async () => {
+      const list = await post('/mail/mailboxes', {})
+      return list.state !== 'looking' && list
+    })
+    assert.deepEqual(mailboxes, [mailbox, requestMailbox])
+    // The lookup itself changed nothing.
+    assert.deepEqual(await post('/editor/mail/settings', {}), before)
+    const saved = await post('/editor/mail/settings', { mailbox })
+    assert.deepEqual(saved, { mailbox, enabled: before.enabled })
+    return { chosen: mailbox }
+  },
+})
 
 /** What the pages showed before the check. */
 export type BeforeTheCheck = { statuses: Statuses; waiting: string[]; news: string[] }

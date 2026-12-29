@@ -40,3 +40,6 @@ export const claudeApp: AssistantApp = {
 }
 
 export const assistantApps: readonly AssistantApp[] = [chatGptApp, claudeApp]
+
+/** The one to expect while the person has not chosen. */
+export const assumedApp = claudeApp

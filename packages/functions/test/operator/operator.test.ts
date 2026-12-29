@@ -114,6 +114,8 @@ const withoutTool: Record<string, string> = {
   startDiscovery: 'Discovery starts from a capture the person makes in their own browser.',
   getJobBoards: 'Discovery starts from a capture the person makes in their own browser.',
   mailSettings: 'Which mailbox is read is the person’s setting.',
+  listMailboxes: 'Which mailbox is read is the person’s setting.',
+  findMailboxes: 'Which mailbox is read is the person’s setting.',
   outreachLimits: 'The daily send limit is a safeguard the person sets.',
   getAppUpdates: 'Updates are installed from the window.',
   reportFoundUpdate: 'Updates are installed from the window.',

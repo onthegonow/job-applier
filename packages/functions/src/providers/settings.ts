@@ -8,7 +8,7 @@ import {
   readPrivate,
   writePrivate,
 } from '../job-applier/storage.js'
-import type { AssistantApp } from './adapters/apps.js'
+import { assumedApp, type AssistantApp } from './adapters/apps.js'
 import { previewError, previewMode } from '../lib/preview.js'
 import { assistantById, installedAssistants, isInstalled } from './detect.js'
 import { saveLocal } from './task-access.js'
@@ -66,6 +66,10 @@ export function activeAssistant(): AssistantApp | null {
   const installed = installedAssistants()
   return installed.length === 1 ? installed[0] : null
 }
+
+/** Whom to ask before the person chose: the assumed one, when it is installed. */
+export const assumedAssistant = () =>
+  (activeAssistant() ?? (isInstalled(assumedApp) ? assumedApp : null))?.id ?? null
 
 /** Why no work can start now, for a person to read, or null. */
 export function textRefusal(): string | null {

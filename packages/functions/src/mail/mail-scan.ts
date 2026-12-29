@@ -126,7 +126,8 @@ async function filings(db: Store, mailbox: string): Promise<Filing[]> {
 }
 
 /** Set by an assistant whose connectors the app may call itself. */
-const connectorsOf = (provider: Provider) => (provider as { connectors?: Connectors }).connectors
+export const connectorsOf = (provider: Provider) =>
+  (provider as { connectors?: Connectors }).connectors
 
 async function advance(db: Store, mailbox: string, cursorMs: number) {
   await db

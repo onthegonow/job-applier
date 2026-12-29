@@ -1,9 +1,26 @@
 import { z } from 'zod'
 import { pikkuSessionlessFunc } from '#pikku/function'
-import { NotFoundError } from '#pikku/error'
+import { ConflictError, NotFoundError } from '#pikku/error'
 import { settings } from '../../job-applier/inbox.js'
+import { nextRun } from '../../lib/start-once.js'
+import {
+  askForMailboxes as ask,
+  mailboxLookup,
+  readMailboxes,
+  saveMailboxes as save,
+} from '../../mail/mailboxes.js'
 import { fileMail } from '../../mail/mail-store.js'
-import { MailItem, MovesForward } from '../../mail/mail.schemas.js'
+import {
+  MailboxesAsked,
+  MailboxesFound,
+  MailboxList,
+  MailboxListInput,
+  MailboxLookup,
+  MailboxTask,
+  MailItem,
+  MovesForward,
+} from '../../mail/mail.schemas.js'
+import { assumedAssistant } from '../../providers/settings.js'
 import { JobId } from '../../schemas/applications/application-cli.schemas.js'
 
 export const MailToSettleInput = z.object({})
@@ -101,4 +118,55 @@ export const settleMail = pikkuSessionlessFunc({
     await fileMail(kysely, { mailbox, messageId, jobId })
     return { settled: jobId ? ('filed' as const) : ('dismissed' as const) }
   },
+})
+
+export const listMailboxes = pikkuSessionlessFunc({
+  description: 'List the mailboxes that the assistant was found to read, or say how the lookup is.',
+  auth: false,
+  readonly: true,
+  input: MailboxListInput,
+  output: MailboxList,
+  func: async ({ kysely, workflowService }) => readMailboxes({ kysely, workflowService }),
+})
+
+export const findMailboxes = pikkuSessionlessFunc({
+  description: 'Ask the assistant which mailboxes it can read. It chooses none of them.',
+  tags: ['outbound'],
+  auth: false,
+  input: MailboxListInput,
+  output: MailboxList,
+  func: async ({ kysely, workflowService }, _input, { rpc }) => {
+    const provider = assumedAssistant()
+    if (!provider) throw new ConflictError('Choose an assistant in Settings first.')
+    const work = { ...mailboxLookup(provider), again: 'when-finished' as const }
+    const next = await nextRun({ kysely, workflowService }, work)
+    if (next.start)
+      try {
+        await rpc.startWorkflow('lookUpMailboxes', { provider }, next.start)
+      } catch (error) {
+        if (!(await workflowService?.getRun(next.runId))) throw error
+      }
+    return readMailboxes({ kysely, workflowService })
+  },
+})
+
+// The steps of `mailboxes.workflow.ts`.
+
+export const askForMailboxes = pikkuSessionlessFunc({
+  description: 'Read the connected mail accounts, or give the assistant that task.',
+  auth: false,
+  input: MailboxLookup,
+  output: MailboxesAsked,
+  func: async ({ kysely }, { provider }, { workflowStep }) => {
+    if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
+    return ask(kysely, provider, workflowStep)
+  },
+})
+
+export const saveMailboxes = pikkuSessionlessFunc({
+  description: 'Check the addresses the assistant found and keep them for the person to choose.',
+  auth: false,
+  input: MailboxTask,
+  output: MailboxesFound,
+  func: async ({ kysely }, task) => save(kysely, task),
 })

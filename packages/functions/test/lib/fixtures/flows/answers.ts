@@ -5,7 +5,7 @@ import { bakerLetter, bakerLine, documentAsked, judgedMissing } from '../areas/d
 import { listingOf, scores } from '../areas/discovery.js'
 import { fillAsWorker, plannerForm, taskData } from '../areas/forms.js'
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
-import { newMail, readMailbox } from '../areas/mail.js'
+import { mailbox, newMail, readMailbox } from '../areas/mail.js'
 import { account, newcomer, send } from '../areas/outreach.js'
 import { requestMailbox } from './seeds.js'
 import { ownFound, peerRead, sessionIdeas, sessionPeers, stylePreference } from '../areas/peers.js'
@@ -57,6 +57,11 @@ export type AskedJob = {
 }
 
 export const answers: Record<string, Answer> = {
+  'list the mailboxes': {
+    kind: 'connector.gmail.read',
+    when: /Find out which mailboxes you can read here/,
+    answer: { mailboxes: [{ address: mailbox }, { address: requestMailbox }] },
+  },
   'read new mail': readsMail(Object.values(sent)),
   'read late mail': readsMail([...Object.values(sent), late]),
   'read the transcript': {
