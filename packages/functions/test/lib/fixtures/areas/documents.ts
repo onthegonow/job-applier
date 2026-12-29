@@ -55,6 +55,11 @@ export const bakerJob = {
   posting:
     'We need a head baker for our <new> shop. You lead a team of five.\n- Early shifts\n- Spanish and a HACCP certificate',
 }
+/** The kind of role and the industry that job belongs to. */
+export const bakerBranch = {
+  role: { name: 'Bakery', titles: ['Head Baker'] },
+  industry: 'Food shops',
+}
 /** What the assistant writes for that job: one line of the résumé, and the letter. */
 export const bakerLine = {
   before: bakerReading.summary[0],
