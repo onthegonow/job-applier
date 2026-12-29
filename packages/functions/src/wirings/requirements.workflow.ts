@@ -50,7 +50,12 @@ export const extractRequirements = pikkuWorkflowFunc({
             saved = await workflow.do(
               `Check the requirements and save ${turn}`,
               'saveExtractedRequirements',
-              { jobId: data.jobId, sourceHash: data.sourceHash, task: started },
+              {
+                jobId: data.jobId,
+                sourceHash: data.sourceHash,
+                task: started,
+                last: refused,
+              },
               { retries: 2, retryDelay: '5s' },
             )
             await workflow.do(`Clear the task text ${turn}`, 'clearTextTask', started, {

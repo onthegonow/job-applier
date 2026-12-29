@@ -15,17 +15,18 @@ import {
   type DocumentKind,
 } from './Attribution'
 import { PriorityHandle } from './PriorityHandle'
+import { ExtractionNotice, extractionTitle, type ExtractionState } from './Extraction'
 import { DataTable } from '@/components/DataTable'
-import { useContext, useEffect, useId, useMemo, useState } from 'react'
+import { useContext, useEffect, useId, useMemo } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { desktop } from '@/lib/desktop'
-import coverage from '@/lib/coverage.js'
 import { asI18n, m } from '@/i18n/messages'
 
 type Group = 'core' | 'preferred'
-type Level = 'covered' | 'partial' | 'missing'
+/** `unchecked` until the assistant has read this document against it. */
+type Level = 'covered' | 'partial' | 'missing' | 'unchecked'
 export type Requirement = {
   id: string
   text: string
@@ -70,17 +71,14 @@ export function useRequirements(jobId: string) {
     [sheet.data],
   )
   return {
+    sheet,
     archive,
     items,
     fromSheet,
-    error: sheet.isError,
     loading: sheet.isPending || archive.isPending,
   }
 }
 
-export function evaluate(items: Requirement[], text: string): Finding[] {
-  return coverage.analyze(items, text)
-}
 export function CoveragePanel({
   kind,
   onBegin,
@@ -88,6 +86,7 @@ export function CoveragePanel({
   review,
   toggle,
   fromSheet,
+  extraction,
   controls,
   title,
   onSelect,
@@ -97,7 +96,8 @@ export function CoveragePanel({
   onBegin?: () => void
   rows: Finding[]
   review: boolean
-  controls: React.ReactNode
+  extraction: ExtractionState
+  controls?: React.ReactNode
   onSelect?: (number: number) => void
   children?: React.ReactNode
   title?: string
@@ -129,6 +129,8 @@ export function CoveragePanel({
   const label = review ? m.job__hide() : m.job__review()
   const core = rows.filter((r) => r.group === 'core'),
     optional = rows.filter((r) => r.group === 'preferred')
+  const estimated = !fromSheet && !!rows.length
+  const checked = rows.some((r) => r.status !== 'unchecked')
   const count = (arr: Finding[], level: Level = 'covered') =>
     arr.filter((r) => r.status === level).length
   return (
@@ -143,13 +145,18 @@ export function CoveragePanel({
           title={fromSheet ? m.job__sourced() : m.job__fallback()}
         >
           {title && <span className="me-2 text-muted-foreground">{asI18n(title)}</span>}
-          {core.length
-            ? m.job__coreCounts({ matched: count(core), total: core.length })
-            : m.job__unscored()}
+          {!fromSheet || !core.length
+            ? extractionTitle(extraction)
+            : checked
+              ? m.job__coreCounts({ matched: count(core), total: core.length })
+              : m.req__core({ total: core.length })}
         </h3>
         <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-          <span className="sr-only">{fromSheet ? m.job__sourced() : m.job__fallback()}</span>
-          {!!core.length && (
+          {!!rows.length && (
+            <span className="sr-only">{fromSheet ? m.job__sourced() : m.job__fallback()}</span>
+          )}
+          {!!rows.length && !checked && <span>{m.job__unchecked()}</span>}
+          {!!core.length && checked && (
             <>
               <span>
                 {m.job__partial()} · {count(core, 'partial')}
@@ -157,51 +164,59 @@ export function CoveragePanel({
               <span>
                 {m.job__missing()} · {count(core, 'missing')}
               </span>
+              {!!count(core, 'unchecked') && (
+                <span>
+                  {m.job__unchecked()} · {count(core, 'unchecked')}
+                </span>
+              )}
             </>
           )}
-          {!!optional.length && (
+          {!!optional.length && checked && (
             <span>{m.job__extra({ matched: count(optional), total: optional.length })}</span>
           )}
         </div>
       </div>
       {controls}
-      {!!rows.length && (
-        <div
-          data-review-toggle={title ? 'draft' : 'shared'}
-          className={title ? 'absolute end-0 top-1' : 'absolute end-2 top-3'}
+      <div
+        data-review-toggle={title ? 'draft' : 'shared'}
+        className={title ? 'absolute end-0 top-1' : 'absolute end-2 top-3'}
+      >
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          title={label}
+          aria-label={title ? m.job__draftReviewLabel({ label, title }) : label}
+          aria-expanded={review}
+          aria-controls={review ? reviewId : undefined}
+          onClick={() => {
+            if (selected) select()
+            toggle()
+          }}
         >
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            title={label}
-            aria-label={title ? m.job__draftReviewLabel({ label, title }) : label}
-            aria-expanded={review}
-            aria-controls={review ? reviewId : undefined}
-            onClick={() => {
-              if (selected) select()
-              toggle()
-            }}
-          >
-            <ChevronDown aria-hidden="true" className={review ? 'rotate-180' : undefined} />
-          </Button>
-        </div>
-      )}
-      {!!rows.length && review && (
+          <ChevronDown aria-hidden="true" className={review ? 'rotate-180' : undefined} />
+        </Button>
+      </div>
+      {review && (
         <div
           id={reviewId}
           className="requirement-review @container order-last flex min-h-0 min-w-0 basis-full max-h-60 text-sm"
         >
           <div className="flex min-w-0 flex-1 flex-col gap-2 @3xl:flex-row">
             <div ref={scroll} className="min-h-0 min-w-0 flex-1 overflow-auto pe-4">
-              {onSelect && <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>}
-              <Review
-                kind={kind}
-                onBegin={onBegin}
-                rows={rows}
-                inspect={inspect}
-                selected={selected}
-              />
+              <ExtractionNotice state={extraction} estimated={estimated} />
+              {onSelect && checked && (
+                <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>
+              )}
+              {!!rows.length && (
+                <Review
+                  kind={kind}
+                  onBegin={onBegin}
+                  rows={rows}
+                  inspect={inspect}
+                  selected={selected}
+                />
+              )}
             </div>
             {selected && (
               <section
@@ -338,7 +353,7 @@ function Review({
                 {r.text !== r.quote && (
                   <blockquote className="text-xs text-muted-foreground">{r.quote}</blockquote>
                 )}
-                <p className="text-xs text-muted-foreground">{r.reason}</p>
+                {r.reason && <p className="text-xs text-muted-foreground">{r.reason}</p>}
               </div>
             ),
           },
@@ -380,10 +395,6 @@ export function useAssessment(
   })
   const review = query.data?.review
   const { data: run } = useCodexStatus(jobId, review?.pending ? review.revision : undefined)
-  // Keep the initial estimate fixed through autosaves. An explicit request creates
-  // a new, revision-bound model review. Old offsets are never used on changed text.
-  const [initial, remember] = useState('')
-  if (!initial && text) remember(text)
   // A rank change must never move a finding to another qualification.
   const indexes = useMemo(
     () => items.map((item) => review?.criteria.findIndex((c) => matches(c, item)) ?? -1),
@@ -391,51 +402,31 @@ export function useAssessment(
   )
   const sameCriteria =
     review && review.criteria.length === items.length && indexes.every((i) => i >= 0)
-  const model = !!review && !review.pending && sameCriteria
+  const judged = review && !review.pending ? review : undefined
   // The model sees only the body. Compare the saved field revision so CSS
   // capitalization, separators and the private header cannot invalidate a review.
   const bodyMatches = review?.bodyOnly && revision === review.revision
-  const previous = model ? (bodyMatches ? text : review.text) : initial
-  const stale = review ? (!bodyMatches && review.text !== text) || !sameCriteria : initial !== text
-  const rows = useMemo<Finding[]>(() => {
-    if (model && review)
-      return items.map((item, i) => {
-        const finding = review.findings[indexes[i]]
+  const previous = review && !bodyMatches ? review.text : text
+  const stale = !!review && ((!bodyMatches && review.text !== text) || !sameCriteria)
+  const rows = useMemo<Finding[]>(
+    () =>
+      items.map((item, i) => {
+        // Only the assistant judges a requirement, so one it has not seen is not checked yet.
+        const finding = judged?.findings[indexes[i]]
         return {
           ...item,
-          status: finding.status,
-          reason: finding.reason,
-          refs: finding.quotes
+          status: finding?.status ?? 'unchecked',
+          reason: finding?.reason ?? '',
+          refs: (finding?.quotes ?? [])
             .map((quote) => {
               const start = previous.indexOf(quote)
               return { start, end: start + quote.length, quote }
             })
             .filter((ref) => ref.start >= 0),
         }
-      })
-    if (!initial)
-      return items.map((item) => ({ ...item, status: 'missing' as const, reason: '', refs: [] }))
-    const narrative =
-      document === 'letter'
-        ? initial
-        : initial
-            .split('\n')
-            .map((line) =>
-              /^\s*(led|built|managed|created|coached|delivered|sold|launched|grew|took|defined|mentored|trained|shipped|designed|developed|implemented|reduced|owned|drove|increased)\b/i.test(
-                line,
-              )
-                ? 'I ' + line
-                : line,
-            )
-            .join('\n')
-    return evaluate(items, narrative).map((row) => ({
-      ...row,
-      refs: row.refs.map((ref) => ({
-        ...ref,
-        quote: initial.includes(ref.quote) ? ref.quote : ref.quote.replace(/^I /, ''),
-      })),
-    }))
-  }, [document, initial, items, model, review, indexes, previous])
+      }),
+    [items, judged, indexes, previous],
+  )
   const attributed = useMemo(
     () =>
       rows.map((row) => ({
@@ -446,13 +437,14 @@ export function useAssessment(
     [rows, previous, text, stale, query.data?.citations],
   )
   const evidenceChanged = attributed.some((row, i) => {
+    if (!review) return false
     const current = [...new Set(row.citations.filter((c) => c.offset >= 0).map((c) => c.quote))]
     return (
-      JSON.stringify(current) !== JSON.stringify(review?.criteria[indexes[i]]?.priorityQuotes ?? [])
+      JSON.stringify(current) !== JSON.stringify(review.criteria[indexes[i]]?.priorityQuotes ?? [])
     )
   })
   const controls = (
-    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-2 text-xs">
       <Button
         size="sm"
         variant="outline"
@@ -463,7 +455,6 @@ export function useAssessment(
           busy ||
           request.isPending ||
           saving ||
-          query.isPending ||
           (review?.pending && run?.state !== 'blocked' && !stale && !evidenceChanged)
         }
         onClick={() => {
@@ -471,20 +462,26 @@ export function useAssessment(
           request.mutate()
         }}
       >
-        {m.job__recalculate()}
+        {review
+          ? m.job__recalculate()
+          : document === 'letter'
+            ? m.req__checkLetter()
+            : m.req__checkResume()}
       </Button>
-      <span role="status" className="empty:hidden">
+      <span role="status" className="text-muted-foreground empty:hidden">
         {request.isError || query.isError
           ? problem(request.error, m.job__recalcFailed())
           : review?.pending || active?.kind === document
             ? run?.state === 'blocked'
               ? workProblem(run.reason, run.assistant, run.resumeAt)
-              : null
+              : review?.pending
+                ? m.req__checking()
+                : null
             : evidenceChanged
               ? m.cite__dirty()
               : stale
                 ? m.job__lastScore()
-                : model
+                : judged
                   ? m.job__llm()
                   : null}
       </span>
@@ -502,6 +499,7 @@ export function ResumeChecklist({
   text,
   revision,
   fromSheet,
+  extraction,
   jobId,
   region,
   busy,
@@ -510,6 +508,7 @@ export function ResumeChecklist({
   text: string
   revision?: string
   fromSheet: boolean
+  extraction: ExtractionState
   jobId: string
   title?: string
   region: Exclude<DocumentKind, 'letter'>
@@ -517,12 +516,11 @@ export function ResumeChecklist({
 }) {
   const { paneKey } = useAttribution()
   const linked = useContext(ReviewLinks)
-  const [show, set] = usePaneOpen(paneKey + ':' + region + ':expanded', true)
+  const [show, set] = usePaneOpen(paneKey + ':' + region + ':panel', true)
   useEffect(() => {
     if (linked?.kind === region && linked.ids.length && !show) set(true)
   }, [linked, region, show, set])
   const { rows, controls } = useAssessment(jobId, region, text, items, busy, revision)
-  if (!rows.length) return null
   return (
     <CoveragePanel
       kind={region}
@@ -530,6 +528,7 @@ export function ResumeChecklist({
       controls={controls}
       rows={rows}
       fromSheet={fromSheet}
+      extraction={extraction}
       review={show}
       toggle={() => set(!show)}
     />

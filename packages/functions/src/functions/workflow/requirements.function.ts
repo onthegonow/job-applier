@@ -24,6 +24,7 @@ import {
   SaveExtractionInput,
   SelectedJobsInput,
   SelectedJobsOutput,
+  StartExtractionInput,
   StartExtractionTaskInput,
 } from '../../job-applier/requirement.schemas.js'
 import { nextRun } from '../../lib/start-once.js'
@@ -35,16 +36,17 @@ import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 export const startRequirementExtraction = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Have the assistant read the requirements of one job from its saved posting, ranked by what matters to the employer. Until then the app only shows an estimate. Each requirement is saved with its exact words from the posting. `started` is false when this version of the posting is already read or being read. A reading that failed starts again. Then call readRequirementExtraction until its state is `done` or `failed`, and tell the person the result.',
+    'Have the assistant read the requirements of one job from its saved posting, ranked by what matters to the employer. Until then the app only shows an estimate. Each requirement is saved with its exact words from the posting. `started` is false when this version of the posting is already read or being read. A reading that failed starts again, and with `again` also one that found none. Then call readRequirementExtraction until its state is `done` or `failed`, and tell the person the result.',
   tags: ['outbound'],
   auth: false,
-  input: AnalyzeJobInput,
+  input: StartExtractionInput,
   output: ExtractionStarted,
-  func: async ({ kysely, catalogSheets, workflowService }, { jobId }, { rpc }) => {
+  func: async ({ kysely, catalogSheets, workflowService }, { jobId, again }, { rpc }) => {
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
     const services = { kysely, catalogSheets, workflowService }
     const now = await readExtraction(services, jobId)
-    if (now.state === 'done' || now.state === 'working') return { started: false, extraction: now }
+    const read = now.state === 'done' && (now.count > 0 || !again)
+    if (read || now.state === 'working') return { started: false, extraction: now }
     await assertOpen(kysely, jobId)
     requireText()
     const { sourceHash } = now
@@ -65,7 +67,7 @@ export const startRequirementExtraction = pikkuSessionlessFunc({
 export const readRequirementExtraction = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Say where the reading of a job’s requirements is: `none` was not started for this version of the posting, `working` waits for the assistant, `done` has `count` requirements saved, and `failed` says why in `problem`. startRequirementExtraction starts it, also again after it failed.',
+    'Say where the reading of a job’s requirements is: `none` was not started for this version of the posting, `working` waits for the assistant, `done` has `count` requirements saved, or 0 when the posting has none, and `failed` says why in `problem`. startRequirementExtraction starts it, also again after it failed.',
   auth: false,
   readonly: true,
   input: AnalyzeJobInput,
@@ -116,8 +118,9 @@ export const saveExtractedRequirements = pikkuSessionlessFunc({
   auth: false,
   input: SaveExtractionInput,
   output: ExtractionSaved,
-  func: async ({ kysely, catalogSheets }, { jobId, sourceHash, task }) => {
+  func: async ({ kysely, catalogSheets }, { jobId, sourceHash, task, last }) => {
     const extraction = await collectTask(kysely, task, Extraction)
+    if (last && !extraction.requirements.length) return { count: 0, refused: null }
     try {
       const { count } = await editApplication(kysely, jobId, () =>
         acceptExtraction(catalogSheets, { jobId, sourceHash, extraction }),

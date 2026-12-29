@@ -2,6 +2,7 @@ import { readPane, usePaneChoice, usePaneScroll } from '@/lib/pane'
 import { CitationSurface, type DocumentKind, useAttribution } from './Attribution'
 import { ListingLink } from '../ListingLink'
 import { useLayoutEffect, useState } from 'react'
+import { postingMissing } from '@/lib/preview'
 import { markPosting } from '@/lib/passages'
 import { createPortal } from 'react-dom'
 import { CompanyLink } from '../CompanySheet'
@@ -261,7 +262,14 @@ export function PostingPane({
           }}
         />
       ) : archive.error ? (
-        m.job__archiveError()
+        <div role="alert" className="flex flex-wrap items-center gap-2 p-4 text-sm">
+          <p className="basis-full">
+            {postingMissing(archive.error) ? m.job__postingMissing() : m.job__archiveError()}
+          </p>
+          <Button size="sm" variant="outline" onClick={() => void archive.refetch()}>
+            {m.job__retry()}
+          </Button>
+        </div>
       ) : (
         m.job__loading()
       )}

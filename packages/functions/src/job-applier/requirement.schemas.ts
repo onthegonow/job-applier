@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ErrorCode } from '../providers/contract.js'
 import { StartedTextTask } from '../schemas/assistant/text-task.schemas.js'
 
 export const RequirementImportance = z.enum(['required', 'preferred', 'unspecified'])
@@ -60,21 +61,38 @@ export const StartExtractionTaskInput = PostingVersion.extend({
   /** After an answer that was refused. */
   again: z.boolean(),
 })
-export const SaveExtractionInput = PostingVersion.extend({ task: StartedTextTask })
+export const SaveExtractionInput = PostingVersion.extend({
+  task: StartedTextTask,
+  /** The second answer. One without requirements then means that the posting has none. */
+  last: z.boolean().optional(),
+})
 export const ExtractionSaved = z.object({
   count: z.number().int(),
   /** Why the answer was refused, for a person to read, or null when it is saved. */
   refused: z.string().nullable(),
 })
+export const StartExtractionInput = AnalyzeJobInput.extend({
+  /** Also when it was read before and no requirements were found. */
+  again: z.boolean().optional(),
+})
 export const ExtractionState = z.enum(['none', 'working', 'done', 'failed'])
 export const ExtractionView = z.object({
   jobId: z.string(),
+  /** Which version of the posting this is about. */
+  sourceHash: z.string(),
   /** `none` was never asked for this version of the posting. `working` waits for the assistant. */
   state: ExtractionState,
-  /** How many requirements are saved. */
+  /** How many requirements are saved. `done` with 0 means that the posting has none. */
   count: z.number().int(),
+  /** What happens now, while it is `working`. */
+  step: z.enum(['asking', 'reading', 'checking', 'limited']).nullable(),
   /** Why it failed, for a person to read. */
   problem: z.string().nullable(),
+  /** The assistant's own reason, when it is why this failed. */
+  code: ErrorCode.nullable(),
+  assistant: z.string().nullable(),
+  /** When its usage limit ends. */
+  resumeAt: z.number().nullable(),
   runId: z.string().nullable(),
 })
 export const ExtractionStarted = z.object({

@@ -9,10 +9,21 @@ export function postingSide(pair: Pair): Side | undefined {
   if (pair.right === 'posting') return 'right'
 }
 
-// Opening a step always starts on the document, even for previously saved layouts.
-export function initialMode(pair: Pair): ComparisonMode {
+/** `default` until the person changes the layout of a job. Layouts saved before this do not count. */
+export const views = ['default', 'both', 'left', 'right'] as const
+
+/** How a job opens: the posting on the left and the document on the right, or as it was left. */
+export function openingPair<T extends Pair>(pair: T, view: (typeof views)[number]) {
+  if (view !== 'default') return { ...pair, mode: view }
   const side = postingSide(pair)
-  return side ? opposite(side) : pair.mode
+  const main = pair.mode === 'both' && pair.right.endsWith('-main')
+  const document = side ? opposite(side) : pair.mode === 'both' ? 'right' : pair.mode
+  return {
+    ...pair,
+    left: 'posting' as const,
+    right: pair[main ? 'left' : document],
+    mode: 'both' as const,
+  }
 }
 
 // Temporarily replace the reference pane without overwriting a saved A/B comparison.

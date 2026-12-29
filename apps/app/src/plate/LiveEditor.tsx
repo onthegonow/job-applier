@@ -95,6 +95,8 @@ function Session({
   useEffect(() => {
     onBusy(!!next)
   }, [next, onBusy])
+  // Taken off the page during a save, it would leave the page waiting for that save for good.
+  useEffect(() => () => onBusy(false), [onBusy])
   useEffect(() => {
     if (!next || isError || isPending || conflict) return
     const timer = setTimeout(() => mutate(next), 300)

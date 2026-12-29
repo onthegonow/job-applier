@@ -38,7 +38,7 @@ export function AppShell() {
     !peers &&
     !['/app/workflows', '/app/rules', '/app/settings'].includes(path)
   const current = job?.downloaded ? job : undefined
-  // These pages are all about the posting, so without it none of them can show anything.
+  // The form is all about the posting, so without it that page can show nothing. The documents stay.
   // One that was read stays open, with any edits in it.
   const documents = ['/app/resume', '/app/letters', '/app/forms'].includes(path)
   const submitted = !!current && isSubmitted(current)
@@ -168,7 +168,7 @@ export function AppShell() {
               </Button>
             ) : current && submitted && documents ? (
               <SubmittedView job={current} path={path} />
-            ) : !posting.data && postingMissing(posting.error) ? (
+            ) : path === '/app/forms' && !posting.data && postingMissing(posting.error) ? (
               <section role="alert" className="mx-auto my-6 max-w-2xl space-y-3 text-sm">
                 <p>{m.job__postingMissing()}</p>
                 <Button size="sm" variant="outline" onClick={() => void posting.refetch()}>
