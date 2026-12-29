@@ -269,7 +269,7 @@ async function add(
 }
 
 /**
- * Keeps a checked preference from Role examples as a suggestion for every résumé, switched off, and
+ * Keeps a checked preference from Analyze LI Profile as a suggestion for every résumé, switched off, and
  * returns its rule. One with the same words that is there already is used instead.
  */
 export async function suggestPeerRule(

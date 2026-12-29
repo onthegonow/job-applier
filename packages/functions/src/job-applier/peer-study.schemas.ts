@@ -63,7 +63,12 @@ export const PeerStudy = z.object({
   state: PeerStudyState,
   /** A short code for why it needs the person or failed, such as `assistant`. */
   problem: z.string().nullable(),
-  counts: z.object({ found: z.number(), read: z.number(), up: z.number(), down: z.number() }),
+  counts: z.object({
+    found: z.number(),
+    read: z.number(),
+    up: z.number(),
+    down: z.number(),
+  }),
   learnState: PeerLearnState,
   /** At least three examples are voted up and were read. */
   canLearn: z.boolean(),
@@ -77,15 +82,69 @@ export type PeerStudy = z.infer<typeof PeerStudy>
 
 /** `profile` is about the whole profile, such as a missing Featured section. */
 export const LinkedInSection = z.enum(['headline', 'about', 'experience', 'skills', 'profile'])
+export type LinkedInSection = z.infer<typeof LinkedInSection>
+/** `dismissed` is left only on résumé preferences from before. */
 export const PeerSuggestionState = z.enum(['suggested', 'done', 'dismissed'])
+export const PeerOptionKind = z
+  .enum(['wording', 'action', 'keep', 'linkedin', 'resume'])
+  .describe(
+    '`wording`: complete words for that place, ready to paste. `action`: something to do there that is no text to paste. `keep`: leave it as it is, with an empty text. `linkedin` and `resume`: the two versions, each as it is written there, where the person’s profile and résumé contradict each other.',
+  )
+export const PeerOption = z.object({
+  kind: PeerOptionKind,
+  text: z.string().max(2600).describe('It can have several lines.'),
+})
+export type PeerOption = z.infer<typeof PeerOption>
+/** The most options of one suggestion, with the one to leave it as it is. */
+export const maxOptions = 4
+export const PeerSource = z
+  .enum(['resume', 'research', 'both', 'search', 'profile'])
+  .describe(
+    'Where it comes from. `resume`: the résumé says otherwise or more. `research`: the examples show it. `both`: these two. `search`: the person’s saved job search, such as the places they look in. `profile`: their LinkedIn profile itself, such as a skill that is there twice.',
+  )
+export type PeerSource = z.infer<typeof PeerSource>
+/** What a recommendation for the LinkedIn profile says, from a comparison or from the main chat. */
+export const PeerRecommendation = z.object({
+  section: LinkedInSection.describe(
+    '`profile` is the profile as a whole, such as its location, a Featured section or recommendations.',
+  ),
+  source: PeerSource,
+  text: z.string().trim().min(1).max(300).describe('What to change and why.'),
+  current: z
+    .string()
+    .max(2600)
+    .nullable()
+    .describe('What the profile says in that place now, quoted exactly, or null.'),
+  options: z
+    .array(PeerOption)
+    .max(maxOptions)
+    .describe('The answers to choose from. The app adds "Write your own" and, with room, `keep`.'),
+  recommended: z
+    .number()
+    .int()
+    .min(0)
+    .max(maxOptions - 1)
+    .nullable()
+    .describe(
+      'The place of the best option in `options`, counted from 0. Null when only the person can know, as with a contradiction that nothing decides.',
+    ),
+})
+export type PeerRecommendation = z.infer<typeof PeerRecommendation>
+/** The place of an option in `options`, or the person's own words. */
+export const PeerChoice = z.union([
+  z
+    .number()
+    .int()
+    .min(0)
+    .max(maxOptions - 1),
+  z.literal('own'),
+])
 const suggestion = {
   id: z.string(),
   text: z.string(),
-  /**
-   * How many of the voted-up examples show it. 0 when it is about no example: the person's own
-   * LinkedIn profile and résumé disagree.
-   */
+  /** How many of the voted-up examples show it. 0 when it is about no example. */
   support: z.number(),
+  source: PeerSource,
   state: PeerSuggestionState,
 }
 export const PeerSuggestion = z.discriminatedUnion('target', [
@@ -93,20 +152,29 @@ export const PeerSuggestion = z.discriminatedUnion('target', [
     ...suggestion,
     target: z.literal('linkedin'),
     section: LinkedInSection,
-    /** Proposed words, made only from the person's own facts. */
-    wording: z.string().nullable(),
+    /** What the profile says there now. */
+    current: z.string().nullable(),
+    options: z.array(PeerOption),
+    /** The place of the assistant's choice, or null when nothing decides it. */
+    recommended: z.number().nullable(),
+    /** The person's answer, or null. */
+    choice: PeerChoice.nullable(),
+    ownText: z.string(),
     ruleId: z.null(),
   }),
   z.object({
     ...suggestion,
     target: z.literal('resume'),
     section: RuleSection,
-    wording: z.null(),
     /** The learned rule made from it, which the person switches on with their preferences. */
     ruleId: z.string().nullable(),
   }),
 ])
 export type PeerSuggestion = z.infer<typeof PeerSuggestion>
+
+/** Whether the person has answered it: chosen an option, written their own, or marked it done. */
+export const isAnswered = (each: { choice: unknown; ownText: string; state: string }) =>
+  each.state === 'done' || (each.choice === 'own' ? !!each.ownText.trim() : each.choice !== null)
 
 export const PeerStudyDetail = z.object({
   study: PeerStudy,
@@ -164,8 +232,55 @@ export const VotePeerInput = StudyKey.extend({
 })
 export const PeerSuggestionDecision = z.object({
   id: z.string().min(1).max(100).describe('The suggestion’s ID, as readPeerStudy gives it.'),
-  state: PeerSuggestionState.describe(
-    '"done" when the person made the change, "dismissed" when they do not want it, "suggested" to open it again.',
+  choice: PeerChoice.nullable()
+    .optional()
+    .describe(
+      'What the person chose: the place of the option in `options`, counted from 0, or "own" for their own words in `ownText`. Null takes the answer back. Leave it out to keep it.',
+    ),
+  ownText: z
+    .string()
+    .max(2600)
+    .optional()
+    .describe('The person’s own words for that place, exactly as they gave them.'),
+  done: z
+    .boolean()
+    .optional()
+    .describe(
+      'True only when the person said that they changed it on LinkedIn themselves, false to take that back.',
+    ),
+})
+export const PlacePeerSuggestionsInput = StudyKey.extend({
+  items: z
+    .array(
+      PeerRecommendation.extend({
+        support: z
+          .number()
+          .int()
+          .min(0)
+          .max(maxPeers)
+          .describe(
+            'How many of the voted-up examples show it. At least 2 for the sources `research` and `both`, and 0 for the others.',
+          ),
+        replaces: z
+          .string()
+          .min(1)
+          .max(100)
+          .optional()
+          .describe('The ID of a suggestion the person has not answered, which this one replaces.'),
+      }),
+    )
+    .min(1)
+    .max(30),
+})
+export const PlacedPeerSuggestions = z.object({
+  /** One for each item, in the same order. */
+  items: z.array(
+    z.object({
+      /** `unchanged`: it was there already. `refused`: nothing was saved for it, for `reason`. */
+      outcome: z.enum(['added', 'replaced', 'unchanged', 'refused']),
+      id: z.string().nullable(),
+      reason: z.string().nullable(),
+    }),
   ),
 })
 export const PeerStudyDeleted = z.object({ deleted: z.boolean() })
@@ -178,7 +293,9 @@ export const StudyRolePeersResult = z.object({
   outcome: z.enum(['ready', 'needs_person', 'failed', 'deleted']),
 })
 export const LearnFromPeersInput = StudyKey
-export const LearnFromPeersResult = z.object({ outcome: z.enum(['done', 'failed', 'deleted']) })
+export const LearnFromPeersResult = z.object({
+  outcome: z.enum(['done', 'failed', 'deleted']),
+})
 export const SettlePeerStudyInput = StudyKey.extend({
   state: PeerStudyState,
   problem: z.string().max(100).nullable(),

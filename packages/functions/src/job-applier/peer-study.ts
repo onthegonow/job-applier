@@ -16,9 +16,11 @@ import {
   picksToLearn,
   type PeerFound,
   type PeerLearnState,
+  type PeerRecommendation,
   type PeerStudyDetail,
   type PeerStudyState,
   type PeerSuggestionDecision,
+  type PlacedPeerSuggestions,
   type StartPeerStudyInput,
   type VotePeerInput,
 } from './peer-study.schemas.js'
@@ -31,9 +33,17 @@ const gone = () => new NotFoundError('This study was deleted.')
 
 /** One reading run for each study. A study that is opened again gets a new one. */
 export const studyWork = (studyId: string) =>
-  ({ workflow: 'studyRolePeers', key: 'peers:' + studyId, again: 'when-finished' }) as const
+  ({
+    workflow: 'studyRolePeers',
+    key: 'peers:' + studyId,
+    again: 'when-finished',
+  }) as const
 export const learnWork = (studyId: string) =>
-  ({ workflow: 'learnFromPeers', key: 'peers:' + studyId, again: 'when-finished' }) as const
+  ({
+    workflow: 'learnFromPeers',
+    key: 'peers:' + studyId,
+    again: 'when-finished',
+  }) as const
 
 /** `https://www.linkedin.com/in/<slug>/` for any link to a profile, or null for another link. */
 export function profileUrl(link: string): string | null {
@@ -127,7 +137,7 @@ export async function readStudy(db: Db, studyId: string): Promise<z.infer<typeof
   return {
     study: toStudy(row),
     profiles: people.map(toProfile),
-    suggestions: ideas.map((each) => PeerSuggestion.parse(each)),
+    suggestions: ideas.map(toSuggestion),
     ownProfile: row.ownProfileJson !== null,
   }
 }
@@ -250,7 +260,11 @@ export const setLearnState = (
   db: Db,
   studyId: string,
   learnState: PeerLearnState,
-  rest: { learnRunId?: string; refusedRules?: number; problem?: string | null } = {},
+  rest: {
+    learnRunId?: string
+    refusedRules?: number
+    problem?: string | null
+  } = {},
 ) => change(db, studyId, { learnState, ...rest })
 
 /** Keeps the person's own profile, to compare with. */
@@ -322,9 +336,14 @@ export async function saveRead(db: Db, studyId: string, read: PeerRead[]): Promi
       if (!url) continue
       const { name, headline, location, company, companySize, industry } = each
       const shown = Object.fromEntries(
-        Object.entries({ name, headline, location, company, companySize, industry }).filter(
-          ([, text]) => text.trim(),
-        ),
+        Object.entries({
+          name,
+          headline,
+          location,
+          company,
+          companySize,
+          industry,
+        }).filter(([, text]) => text.trim()),
       )
       await tx
         .updateTable(profiles)
@@ -380,18 +399,59 @@ export async function voteProfile(
   return study
 }
 
-/** Records what the person did with a suggestion. */
+/** How the person's own words are kept in the column that holds the place of an option. */
+const ownWords = -1
+const toSuggestion = (row: Selectable<DB['jobApplierPeerSuggestions']>): PeerSuggestion =>
+  PeerSuggestion.parse({
+    ...row,
+    current: row.currentText,
+    options: JSON.parse(row.optionsJson),
+    choice: row.choice === ownWords ? 'own' : row.choice,
+  })
+
+/**
+ * Records the person's answer to a suggestion. What is left out stays, except that another answer
+ * opens one again that was done.
+ */
 export async function decideSuggestion(
   db: Db,
-  { id, state }: z.infer<typeof PeerSuggestionDecision>,
+  { id, choice, ownText, done }: z.infer<typeof PeerSuggestionDecision>,
 ): Promise<PeerSuggestion> {
-  const row = await db
-    .updateTable(suggestions)
-    .set({ state })
-    .where('id', '=', id)
-    .returningAll()
-    .executeTakeFirstOrThrow(() => new NotFoundError('This suggestion is no longer there.'))
-  return PeerSuggestion.parse(row)
+  return db.transaction().execute(async (tx) => {
+    const now = toSuggestion(
+      await tx
+        .selectFrom(suggestions)
+        .selectAll()
+        .where('id', '=', id)
+        .executeTakeFirstOrThrow(() => new NotFoundError('This suggestion is no longer there.')),
+    )
+    if (now.target === 'resume')
+      throw new BadRequestError('The person switches this one on with their résumé rules.')
+    if (typeof choice === 'number' && !now.options[choice])
+      throw new BadRequestError('This suggestion has no such option.')
+    const other =
+      (choice !== undefined && choice !== now.choice) ||
+      (ownText !== undefined && ownText !== now.ownText)
+    const isDone = done ?? (other ? false : undefined)
+    const set = {
+      ...(choice !== undefined && {
+        choice: choice === 'own' ? ownWords : choice,
+      }),
+      ...(ownText !== undefined && { ownText }),
+      ...(isDone !== undefined && {
+        state: isDone ? ('done' as const) : ('suggested' as const),
+      }),
+    }
+    if (!Object.keys(set).length) return now
+    return toSuggestion(
+      await tx
+        .updateTable(suggestions)
+        .set(set)
+        .where('id', '=', id)
+        .returningAll()
+        .executeTakeFirstOrThrow(),
+    )
+  })
 }
 
 /**
@@ -426,18 +486,35 @@ export async function deleteStudy(db: Db, studyId: string): Promise<boolean> {
   return true
 }
 
-/** Studies that wait for the person: examples without a vote, or a run that had to stop. */
+/**
+ * Studies that wait for the person: a run that had to stop, or examples and recommendations that
+ * they have neither voted on nor answered.
+ */
 export async function studiesForPerson(db: Db) {
-  const rows = await studyRows(db).where('s.state', 'in', ['ready', 'needs_person']).execute()
-  return rows.flatMap(({ id, state, runId, found, up, down }) =>
-    state === 'needs_person' || (Number(found) && !Number(up) && !Number(down))
+  const rows = await studyRows(db)
+    .select((e) =>
+      e
+        .exists(
+          e
+            .selectFrom('jobApplierPeerSuggestions as g')
+            .select('g.id')
+            .whereRef('g.studyId', '=', 's.id')
+            .where((g) => g.or([g('g.choice', 'is not', null), g('g.state', '<>', 'suggested')])),
+        )
+        .as('answered'),
+    )
+    .where('s.state', 'in', ['ready', 'needs_person'])
+    .execute()
+  return rows.flatMap(({ id, state, runId, found, up, down, answered }) =>
+    state === 'needs_person' || (Number(found) && !Number(up) && !Number(down) && !answered)
       ? [{ id, state: state as 'ready' | 'needs_person', runId }]
       : [],
   )
 }
 
+type Recommended = Omit<PeerRecommendation, 'text'>
 type NewSuggestion = { id: string; text: string; support: number } & (
-  | { target: 'linkedin'; section: string; wording: string | null }
+  | ({ target: 'linkedin' } & Recommended)
   | {
       target: 'resume'
       section: z.infer<typeof Rule>['section']
@@ -445,9 +522,113 @@ type NewSuggestion = { id: string; text: string; support: number } & (
     }
 )
 
+const recommendedColumns = ({ source, current, options, recommended }: Recommended) => ({
+  source,
+  currentText: current,
+  optionsJson: JSON.stringify(options),
+  recommended,
+})
+/** Whether the person has left a suggestion alone. Words they began are theirs, too. */
+const isOpen = (row: { state: string; choice: number | null; ownText: string }) =>
+  row.state === 'suggested' && row.choice === null && !row.ownText.trim()
+
+/** What a comparison leaves as it is, and so must not suggest again in other words. */
+export async function settledSuggestions(db: Db, studyId: string) {
+  const rows = await db
+    .selectFrom(suggestions)
+    .select(['section', 'text', 'state', 'choice', 'ownText', 'placed'])
+    .where('studyId', '=', studyId)
+    .where('target', '=', 'linkedin')
+    .orderBy('id')
+    .execute()
+  return rows
+    .filter((row) => row.placed || !isOpen(row))
+    .map(({ section, text }) => ({ section, text }))
+}
+
+type Placed = z.infer<typeof PlacedPeerSuggestions>['items'][number]
+const refusedFor = (reason: string): Placed => ({
+  outcome: 'refused',
+  id: null,
+  reason,
+})
+
+/**
+ * Puts recommendations of the main chat on a study. One that is there already, with the same words
+ * in the same place, is brought up to date, so a second call adds nothing. What the person has
+ * answered stays as it is. A text in place of an item is why that item was refused before.
+ */
+export const placeSuggestions = (
+  db: Db,
+  studyId: string,
+  items: (string | (PeerRecommendation & { support: number; replaces?: string }))[],
+): Promise<Placed[]> =>
+  db.transaction().execute(async (tx) => {
+    if (!(await studyExists(tx, studyId))) throw gone()
+    const outcomes: Placed[] = []
+    for (const item of items) {
+      if (typeof item === 'string') {
+        outcomes.push(refusedFor(item))
+        continue
+      }
+      const { section, text, support, replaces } = item
+      const rows = await tx
+        .selectFrom(suggestions)
+        .selectAll()
+        .where('studyId', '=', studyId)
+        .where('target', '=', 'linkedin')
+        .execute()
+      const same = rows.find(
+        (row) => row.section === section && row.text.toLowerCase() === text.toLowerCase(),
+      )
+      const old = rows.find((row) => row.id === replaces)
+      const set = { text, support, placed: 1, ...recommendedColumns(item) }
+      const alike =
+        same && Object.entries(set).every(([key, value]) => same[key as keyof typeof set] === value)
+      if ((same && !alike && !isOpen(same)) || (old && old !== same && !isOpen(old))) {
+        outcomes.push(refusedFor('The person has answered that one, so it stays as it is.'))
+        continue
+      }
+      // Once it was replaced, the old one is gone and the new one is there.
+      if (replaces && !old && !same) {
+        outcomes.push(refusedFor('This study has no suggestion with the ID in `replaces`.'))
+        continue
+      }
+      const id = same?.id ?? old?.id ?? randomUUID()
+      if (same) {
+        if (!alike) await tx.updateTable(suggestions).set(set).where('id', '=', id).execute()
+        if (old && old !== same) await tx.deleteFrom(suggestions).where('id', '=', old.id).execute()
+      } else if (old)
+        await tx
+          .updateTable(suggestions)
+          .set({ section, ...set })
+          .where('id', '=', id)
+          .execute()
+      else
+        await tx
+          .insertInto(suggestions)
+          .values({
+            id,
+            studyId,
+            target: 'linkedin',
+            section,
+            ...set,
+            createdMs: Date.now(),
+          })
+          .execute()
+      const replaced = (old && old !== same) || (same && !alike)
+      outcomes.push({
+        outcome: replaced ? 'replaced' : same ? 'unchanged' : 'added',
+        id,
+        reason: null,
+      })
+    }
+    return outcomes
+  })
+
 /**
  * Keeps what a learning run found, in place of what earlier runs suggested and the person has not
- * decided. A résumé preference also becomes a rule, switched off, and is decided once that rule was
+ * answered. What the main chat put there stays. A résumé preference also becomes a rule, switched off, and is decided once that rule was
  * switched on or off. Every ID comes from the run, so saving again changes nothing. False when the
  * study was deleted.
  */
@@ -464,11 +645,15 @@ export async function saveSuggestions(
       .selectFrom('jobApplierPeerSuggestions as s')
       .leftJoin('jobApplierLearningRules as r', 'r.ruleId', 's.ruleId')
       .select(['s.id', 's.target', 's.section', 's.text', 's.state', 's.ruleId', 'r.status'])
+      .select(['s.choice', 's.ownText', 's.placed'])
       .where('s.studyId', '=', studyId)
       .execute()
     const old = rows.filter(
-      ({ id, state, status }) =>
-        !mine.has(id) && state === 'suggested' && (status ?? 'suggested') === 'suggested',
+      (row) =>
+        !mine.has(row.id) &&
+        !row.placed &&
+        isOpen(row) &&
+        (row.status ?? 'suggested') === 'suggested',
     )
     if (old.length)
       await tx
@@ -497,7 +682,7 @@ export async function saveSuggestions(
           section,
           text,
           support,
-          wording: resume ? null : idea.wording,
+          ...(!resume && recommendedColumns(idea)),
           ruleId: resume
             ? await suggestPeerRule(tx, { text, kind: idea.kind, section: idea.section }, id)
             : null,

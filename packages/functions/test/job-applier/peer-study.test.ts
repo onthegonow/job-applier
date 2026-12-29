@@ -1,6 +1,7 @@
-// The store behind Role examples. Every person, employer and text is invented.
+// The store behind Analyze LI Profile. Every person, employer and text is invented.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { sql } from 'kysely'
 import {
   decideSuggestion,
   defaultIndustries,
@@ -21,8 +22,19 @@ import {
   unreadProfiles,
   voteProfile,
 } from '../../src/job-applier/peer-study.js'
-import type { PeerFound, PeerRead } from '../../src/job-applier/peer-study.schemas.js'
-import { appDatabase } from '../lib/fixtures/synthetic.js'
+import {
+  isAnswered,
+  type PeerFound,
+  type PeerRead,
+} from '../../src/job-applier/peer-study.schemas.js'
+import {
+  appDatabase,
+  applyMigrations,
+  migratedFile,
+  migrationsBefore,
+  openDatabase,
+  scratchFile,
+} from '../lib/fixtures/synthetic.js'
 
 const link = (n: number) => `https://www.linkedin.com/in/p${n}/`
 const found = (n: number): PeerFound => ({
@@ -159,7 +171,7 @@ void test('a deleted study takes its data along, and a run that goes on saves no
       })
       .execute()
   }
-  assert.equal((await decideSuggestion(db, { id: 'idea-' + id, state: 'done' })).state, 'done')
+  assert.equal((await decideSuggestion(db, { id: 'idea-' + id, done: true })).state, 'done')
   assert.equal(await deleteStudy(db, id), true)
   assert.equal(await deleteStudy(db, id), false)
   assert.deepEqual(
@@ -173,11 +185,64 @@ void test('a deleted study takes its data along, and a run that goes on saves no
     [false, false, false, false, false],
   )
   await assert.rejects(readStudy(db, id), /deleted/)
-  await assert.rejects(decideSuggestion(db, { id: 'idea-' + id, state: 'done' }), /no longer/)
+  await assert.rejects(decideSuggestion(db, { id: 'idea-' + id, done: true }), /no longer/)
   for (const table of ['jobApplierPeerProfiles', 'jobApplierPeerSuggestions'] as const) {
     const left = await db.selectFrom(table).select('studyId').execute()
     assert.deepEqual(left, [{ studyId: other }], table)
   }
+})
+
+void test('suggestions from before keep their words, as an option nobody has chosen', async (t) => {
+  const file = scratchFile('.db')
+  await migratedFile(file, migrationsBefore('0063'))
+  const db = openDatabase(file)
+  t.after(() => db.destroy())
+  await sql`insert into job_applier_peer_studies
+    (id, role, industries_json, size, origin, state, learn_state, created_ms, updated_ms)
+    values ('old', 'Ward Lead', '[]', 'largest', 'page', 'ready', 'done', 1, 1)`.execute(db)
+  const rows = [
+    ['worded', 'linkedin', 'headline', 'Ward Lead | Logistics', 4, 'suggested'],
+    ['plain', 'linkedin', 'about', null, 3, 'suggested'],
+    ['differs', 'linkedin', 'profile', null, 0, 'suggested'],
+    ['unwanted', 'linkedin', 'skills', 'Triage', 2, 'dismissed'],
+    ['made', 'linkedin', 'skills', null, 2, 'done'],
+    ['rule', 'resume', 'bullet', null, 3, 'suggested'],
+  ] as const
+  for (const [id, target, section, wording, support, state] of rows)
+    await sql`insert into job_applier_peer_suggestions
+      (id, study_id, target, section, text, wording, support, state, created_ms)
+      values (${id}, 'old', ${target}, ${section}, ${id}, ${wording}, ${support}, ${state}, 1)`.execute(
+      db,
+    )
+  await applyMigrations(file)
+  const { suggestions } = await readStudy(db, 'old')
+  const words = { kind: 'wording', text: 'Ward Lead | Logistics' }
+  const keep = { kind: 'keep', text: '' }
+  assert.deepEqual(
+    Object.fromEntries(
+      suggestions.flatMap((each) =>
+        each.target === 'linkedin'
+          ? [
+              [
+                each.id,
+                [each.source, each.options, each.recommended, each.choice, isAnswered(each)],
+              ],
+            ]
+          : [],
+      ),
+    ),
+    {
+      worded: ['research', [words], 0, null, false],
+      plain: ['research', [], null, null, false],
+      differs: ['resume', [], null, null, false],
+      unwanted: ['research', [{ ...words, text: 'Triage' }, keep], 0, 1, true],
+      made: ['research', [], null, null, true],
+    },
+  )
+  assert.equal(suggestions.length, rows.length)
+  // Someone who answered has seen the study, so it waits for nobody.
+  await saveFound(db, 'old', [found(0)])
+  assert.deepEqual(await studiesForPerson(db), [])
 })
 
 void test('industries come from the tracked employers', async (t) => {

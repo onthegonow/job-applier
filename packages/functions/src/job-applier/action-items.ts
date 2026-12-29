@@ -79,7 +79,7 @@ export type Sources = {
   resume: { runId: string; revision: number } | null
   /** The opportunities that have an earlier round's questions and requirements saved. */
   readings: string[]
-  /** Role examples that wait for a first vote, or whose run stopped for the person. */
+  /** Studies of LinkedIn profiles that wait for a first vote, or whose run stopped for the person. */
   studies: Awaited<ReturnType<typeof studiesForPerson>>
   setup: Pick<z.infer<typeof SetupView>, 'next' | 'about' | 'assistants'> | null
   inbox: { mailbox: string; failed: boolean } | null

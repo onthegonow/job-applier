@@ -16,6 +16,8 @@ import {
   watchTextTask,
 } from '../../src/functions/assistant/text-task.function.js'
 import { pickTextProvider } from '../../src/functions/providers/provider.function.js'
+import { placeRecommendations } from '../../src/job-applier/peer-learning.js'
+import { isAnswered, PlacePeerSuggestionsInput } from '../../src/job-applier/peer-study.schemas.js'
 import {
   decideSuggestion,
   deleteStudy,
@@ -81,7 +83,10 @@ const all = [1, 2, 3]
 const advice = (text: string, extra: object = {}) => ({
   section: 'headline',
   text,
-  wording: null,
+  source: 'research',
+  current: null,
+  options: [] as object[],
+  recommended: 0,
   examples: all,
   ...extra,
 })
@@ -91,8 +96,9 @@ const preference = (text: string, examples = all) => ({
   text,
   examples,
 })
-const answer = (linkedin: object[], resume: object[], disagreements: object[] = []) => ({
-  answer: JSON.stringify({ linkedin, resume, disagreements }),
+const say = (...texts: string[]) => ({ options: texts.map((text) => ({ kind: 'wording', text })) })
+const answer = (linkedin: object[], resume: object[]) => ({
+  answer: JSON.stringify({ linkedin, resume }),
 })
 const scale = 'Lead bullets with the scale of the product or team.'
 
@@ -101,36 +107,55 @@ void test('picks give suggestions and a rule that is off until the person switch
     answer(
       [
         advice('Name your employer in the headline.', { examples: [1, 2, 2, 3, 9] }),
-        advice('Say since when.', { wording: 'Nurse since 2015', examples: [1, 2] }),
-        advice('Give a number.', { section: 'about', wording: 'Nurse with 40 staff' }),
-        advice('Name a clinic.', { section: 'about', wording: 'Nurse at Zorblatt Clinic' }),
+        advice('Say since when.', {
+          ...say('Nurse, since 2015', 'Nurse since 2015', 'A nurse since 2015'),
+          ...{ current: 'Nurse since 2015', recommended: 2, examples: [1, 2] },
+        }),
+        advice('Give a number.', { section: 'about', ...say('Nurse with 40 staff') }),
+        advice('Name a clinic.', { section: 'about', ...say('Nurse at Zorblatt Clinic') }),
         advice('Only one shows this.', { examples: [1] }),
+        advice('Say it as your résumé does.', { source: 'both', examples: [1] }),
+        advice('LinkedIn says “since 2015”. Which is right?', {
+          ...{ source: 'resume', recommended: null, examples: [] },
+          options: [
+            { kind: 'linkedin', text: 'since 2015' },
+            { kind: 'resume', text: fields.t5 },
+          ],
+        }),
+        advice('One says 1987 and the other does not.', {
+          ...{ source: 'resume', examples: [] },
+          options: [{ kind: 'linkedin', text: 'since 1987' }],
+        }),
       ],
       [preference(scale), preference('Put zorblatt work first.'), preference('Trim it.', [1, 2])],
-      [
-        { text: 'LinkedIn says “since 2015”. Which is right?', wording: null },
-        { text: 'One says 1987 and the other does not.', wording: null },
-      ],
     ),
   ])
   assert.deepEqual(await run('one'), { outcome: 'done' })
   const { study, suggestions } = await readStudy(db, studyId)
   assert.deepEqual([study.learnState, study.refusedRules], ['done', 1])
-  assert.deepEqual(
-    suggestions.map(({ section, support, wording }) => [section, support, wording]).slice(0, 1),
-    [['profile', 0, null]],
-    'where the own documents disagree comes first',
+  const shown = Object.fromEntries(
+    suggestions.map((each) => [
+      each.text,
+      each.target === 'linkedin'
+        ? [
+            ...[each.source, each.support, each.recommended, each.choice],
+            each.options.map(({ kind, text }) => text || kind),
+          ]
+        : [each.support],
+    ]),
   )
-  assert.deepEqual(
-    Object.fromEntries(suggestions.slice(1).map((s) => [s.text, [s.support, s.wording]])),
-    {
-      'Name your employer in the headline.': [3, null],
-      'Say since when.': [2, 'Nurse since 2015'],
-      'Give a number.': [3, null],
-      'Name a clinic.': [3, null],
-      [scale]: [3, null],
-    },
-  )
+  assert.deepEqual(shown, {
+    'Name your employer in the headline.': ['research', 3, null, null, ['keep']],
+    'Say since when.': ['research', 2, 0, null, ['A nurse since 2015', 'keep']],
+    'Give a number.': ['research', 3, null, null, ['keep']],
+    'Name a clinic.': ['research', 3, null, null, ['keep']],
+    'Say it as your résumé does.': ['resume', 0, null, null, ['keep']],
+    'LinkedIn says “since 2015”. Which is right?': [
+      ...['resume', 0, null, null],
+      ['since 2015', fields.t5],
+    ],
+    [scale]: [3],
+  })
   const [rule, ...others] = await rules()
   assert.equal(others.length, 0)
   assert.deepEqual([rule.text, rule.status, rule.resume], [scale, 'suggested', null])
@@ -181,11 +206,11 @@ void test('a replay writes nothing twice, and a new run replaces only what is un
   assert.deepEqual(await rules(), before[1])
 
   const employer = before[0].suggestions.find(({ text }) => text === 'Name your employer.')!
-  await decideSuggestion(db, { id: employer.id, state: 'dismissed' })
+  await decideSuggestion(db, { id: employer.id, choice: 0 })
   await run('two')
   const { suggestions } = await readStudy(db, studyId)
   assert.deepEqual(suggestions.map(({ text, state }) => `${text} ${state}`).sort(), [
-    'Name your employer. dismissed',
+    'Name your employer. suggested',
     'Open with the outcome. suggested',
     'State the team. suggested',
   ])
@@ -193,6 +218,70 @@ void test('a replay writes nothing twice, and a new run replaces only what is un
     (await rules()).map(({ text }) => text),
     ['Open with the outcome.'],
   )
+})
+
+void test('the main chat puts items on a study once, under the same checks', async (t) => {
+  const { db, studyId, run } = await learning(t, [answer([advice('Add skills.')], [])])
+  const place = async (...items: object[]) => {
+    const input = PlacePeerSuggestionsInput.parse({ studyId, items })
+    return (await placeRecommendations({ kysely: db } as never, input)).items
+  }
+  const item = (text: string, extra: object = {}) => {
+    const { examples: _examples, ...rest } = advice(text, extra)
+    return { support: 0, ...rest, source: 'profile', ...extra }
+  }
+  const lines = 'Nurse\nsince 2015'
+  const good = item('Set it out in two lines.', say(lines, 'Nurse, 2015'))
+  const [added, ...refused] = await place(
+    good,
+    item('Give a number.', say('Nurse with 40 staff')),
+    item('Name a clinic.', say('Nurse at Zorblatt Clinic')),
+    item('Too few.', { source: 'research', support: 1, recommended: null }),
+    item('Too many.', { source: 'research', support: 9, recommended: null }),
+    item('Quote it.', { current: 'Never written', recommended: null }),
+    item('Point at one.', { recommended: 2 }),
+    item('Replace it.', { replaces: 'nobody', recommended: null }),
+  )
+  assert.equal(added.outcome, 'added')
+  assert.ok(refused.every(({ outcome, id }) => outcome === 'refused' && id === null))
+  const reasons = [/“40”/, /“Zorblatt/, /two examples/, /Only 3/, /current/, /no option/]
+  for (const [i, reason] of [...reasons, /replaces/].entries())
+    assert.match(refused[i].reason!, reason)
+  assert.deepEqual(await place(good), [{ outcome: 'unchanged', id: added.id, reason: null }])
+
+  const placed = async () =>
+    (await readStudy(db, studyId)).suggestions.flatMap((each) =>
+      each.target === 'linkedin' ? [each] : [],
+    )
+  const [first, ...rest] = await placed()
+  assert.equal(rest.length, 0)
+  assert.deepEqual([first.options[0].text, first.options.length], [lines, 3])
+  assert.equal(isAnswered(first), false, 'a recommended option is no answer')
+
+  // A comparison leaves it there, and it can replace what a comparison found.
+  await run('one')
+  const found = (await placed()).find(({ text }) => text === 'Add skills.')!
+  const better = item('Name your skills.', { replaces: found.id, recommended: null })
+  assert.equal((await place(better))[0].outcome, 'replaced')
+  assert.equal((await place(better))[0].outcome, 'unchanged')
+  assert.deepEqual((await placed()).map(({ text }) => text).sort(), [
+    'Name your skills.',
+    'Set it out in two lines.',
+  ])
+
+  // The person's answer stays, whatever is put there afterwards.
+  await assert.rejects(decideSuggestion(db, { id: first.id, choice: 3 }), /no such option/)
+  await decideSuggestion(db, { id: first.id, choice: 0 })
+  const [changed, instead] = await place(
+    { ...good, recommended: 1 },
+    item('Something else.', { replaces: first.id, recommended: null }),
+  )
+  assert.deepEqual([changed.outcome, instead.outcome], ['refused', 'refused'])
+  const answered = (await placed()).find(({ id }) => id === first.id)!
+  assert.deepEqual([answered.choice, answered.recommended], [0, 0])
+  await decideSuggestion(db, { id: first.id, done: true })
+  const other = await decideSuggestion(db, { id: first.id, choice: 1 })
+  assert.equal(other.state, 'suggested', 'another answer is not on LinkedIn yet')
 })
 
 void test('a failure is kept as a code, and a deleted study ends quietly', async (t) => {

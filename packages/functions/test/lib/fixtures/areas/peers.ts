@@ -1,4 +1,4 @@
-// Role examples: five people who hold a role, as the assistant's answers give them. The people,
+// Analyze LI Profile: five people who hold a role, as the assistant's answers give them. The people,
 // employers and texts are all invented.
 import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
@@ -12,7 +12,12 @@ import {
   setStudyState,
   voteProfile,
 } from '../../../../src/job-applier/peer-study.js'
-import type { PeerFound, PeerRead } from '../../../../src/job-applier/peer-study.schemas.js'
+import type {
+  LinkedInSection,
+  PeerFound,
+  PeerOption,
+  PeerRead,
+} from '../../../../src/job-applier/peer-study.schemas.js'
 
 export const peerRole = { role: 'Ward Lead', industries: ['Health care', 'Logistics'] }
 export const peerLink = (name: string) => `https://www.linkedin.com/in/${name}/`
@@ -79,17 +84,43 @@ export const sessionVotes = session.flatMap(([name, , , vote, note]) =>
 )
 const differs = (what: string) =>
   `${what}: your profile says one thing and your résumé another. Which is right?`
-const idea = (n: number, section: string, support: number, text: string, wording: string | null) =>
-  ({ id: `synthetic-idea-${n}`, target: 'linkedin', section, support, text, wording }) as const
+const keep = { kind: 'keep', text: '' } as const
+const idea = (n: number, section: LinkedInSection, support: number, text: string) => ({
+  ...{ id: `synthetic-idea-${n}`, target: 'linkedin' as const, section, support, text },
+  source: support ? ('research' as const) : ('resume' as const),
+  ...{ current: null, options: [] as PeerOption[], recommended: null as number | null },
+})
 export const sessionIdeas = [
   ...['Years of practice', 'Placeholder Works revenue', 'Two job titles', 'A product count'].map(
-    (what, n) => idea(n, 'profile', 0, differs(what), null),
+    (what, n) => ({
+      ...idea(n, 'profile', 0, differs(what)),
+      options: [
+        { kind: 'linkedin' as const, text: 'Invented version one' },
+        { kind: 'resume' as const, text: 'Invented version two' },
+      ],
+    }),
   ),
-  idea(4, 'headline', 5, 'Put a divider between employer and field.', 'Ward Lead | Logistics'),
-  idea(5, 'experience', 4, 'Name the wards you ran in each role.', null),
-  idea(6, 'profile', 4, 'Your profile shows no recommendations; most examples have one.', null),
-  idea(7, 'skills', 3, 'List management skills by name.', null),
-  idea(8, 'about', 2, 'Say which role you hold now.', null),
+  {
+    ...idea(4, 'headline', 5, 'Put a divider between employer and field.'),
+    current: 'Ward Lead at Placeholder Works',
+    options: [
+      { kind: 'wording' as const, text: 'Ward Lead | Logistics' },
+      { kind: 'wording' as const, text: 'Ward Lead at Placeholder Works | Logistics' },
+      keep,
+    ],
+    recommended: 1,
+  },
+  {
+    ...idea(5, 'experience', 4, 'Name the wards you ran in each role.'),
+    options: [{ kind: 'action' as const, text: 'Add the wards to each role.' }, keep],
+    recommended: 0,
+  },
+  {
+    ...idea(6, 'profile', 4, 'Most examples have a recommendation, and you have none.'),
+    options: [keep],
+  },
+  { ...idea(7, 'skills', 3, 'List management skills by name.'), options: [keep] },
+  { ...idea(8, 'about', 2, 'Say which role you hold now.'), options: [keep] },
 ]
 
 export async function seedPeers(db: Kysely<DB>) {

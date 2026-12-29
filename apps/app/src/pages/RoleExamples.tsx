@@ -1,7 +1,8 @@
-import { useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { RotateCw, Search, Sparkles, Trash2 } from 'lucide-react'
+import { LoaderCircle, RotateCw, Search, Sparkles, Trash2, type LucideIcon } from 'lucide-react'
+import type { I18nString } from '@pikku/react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,19 +19,23 @@ import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
-import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
-import { picksToLearn } from '../../../../packages/functions/src/job-applier/peer-study.schemas'
+import { RadioGroup, RadioGroupItem } from '@project/blocks/ui/radio-group'
+import {
+  isAnswered,
+  picksToLearn,
+} from '../../../../packages/functions/src/job-applier/peer-study.schemas'
 import { AssistantNotice } from '@/components/AssistantNotice'
 import { PeerCard } from '@/components/PeerCard'
-import { CopyButton } from '@/components/editor/BrowserRequest'
+import { ProfileSuggestion } from '@/components/ProfileSuggestion'
+import { Section } from '@/components/settings/Section'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { useOnboarding } from '@/lib/onboarding'
 import {
   isGone,
+  isReading,
   studyLabel,
   studyOf,
-  useDecide,
   useDeleteStudy,
   useLearn,
   usePeerStudies,
@@ -39,7 +44,6 @@ import {
   type Detail,
   type Started,
   type Study,
-  type Suggestion,
 } from '@/lib/peers'
 import { problem } from '@/lib/preview'
 import { useAutomationRefusal } from '@/lib/provider'
@@ -58,61 +62,198 @@ const learnProblems: Record<string, typeof m.peers__learnFailed> = {
   quota: m.peers__learnQuota,
 }
 
+type StepId = 'role' | 'examples' | 'profile'
+
 export function RoleExamples() {
   const { study: wanted, role } = useSearch({ from: '/app/peers' })
   const navigate = useNavigate()
   const { data, isError, refetch } = usePeerStudies()
-  const start = useRef<HTMLButtonElement>(null)
   // A link names a study or a role. Without either, the newest study is open.
   const shown = wanted ?? (role ? studyOf(data?.studies, role) : data?.studies[0])?.id
   const open = (study: string) => void navigate({ to: '/app/peers', search: { study } })
   return (
-    <div className="mx-auto max-w-6xl space-y-6 py-5">
+    <div className="mx-auto max-w-4xl space-y-5 py-6">
       <div className="space-y-2">
         <h1 className="text-2xl font-semibold tracking-tight">{m.peers__title()}</h1>
-        <p className="max-w-3xl text-sm text-muted-foreground">{m.peers__intro()}</p>
+        <p className="text-sm text-muted-foreground">{m.peers__intro()}</p>
       </div>
       <AssistantNotice feature="peers" />
-      <div className="grid items-start gap-6 lg:grid-cols-4">
-        <div className="space-y-6">
-          <StartForm key={role} role={role} button={start} onStarted={open} />
-          <section aria-labelledby="peer-studies" className="space-y-2">
-            <h2 id="peer-studies" className="text-lg font-semibold">
-              {m.peers__listTitle()}
-            </h2>
-            {!data ? (
-              isError ? (
-                <Failed text={m.peers__listFailed()} retry={() => void refetch()} />
-              ) : (
-                <p role="status">{m.job__loading()}</p>
-              )
-            ) : data.studies.length ? (
-              <ul className="grid gap-1">
-                {data.studies.map((study) => (
-                  <li key={study.id}>
-                    <StudyLink study={study} current={study.id === shown} />
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm">{m.peers__listEmpty()}</p>
-            )}
-          </section>
-        </div>
-        {shown && (
-          <OpenStudy
-            key={shown}
-            studyId={shown}
-            onStarted={open}
-            onGone={() => {
-              void navigate({ to: '/app/peers', search: {} })
-              // The dialog's button goes away with the study.
-              requestAnimationFrame(() => start.current?.focus())
-            }}
-          />
-        )}
-      </div>
+      {data ? (
+        <Steps
+          key={shown ?? role}
+          studyId={shown}
+          role={role}
+          studies={data.studies}
+          onOpen={open}
+          onGone={() => void navigate({ to: '/app/peers', search: {} })}
+        />
+      ) : isError ? (
+        <Failed text={m.peers__listFailed()} retry={() => void refetch()} />
+      ) : (
+        <p role="status">{m.job__loading()}</p>
+      )}
     </div>
+  )
+}
+
+/** The sign of a step that runs, in place of its number. */
+const Working = (({ className }: { className?: string }) => (
+  <LoaderCircle aria-hidden className={`${className} motion-safe:animate-spin`} />
+)) as unknown as LucideIcon
+
+/** What the study does now, or null. */
+function working({ state, counts, learnState }: Study) {
+  if (state === 'finding') return m.peers__finding()
+  if (state === 'reading') return m.peers__reading({ read: counts.read, total: counts.found })
+  return learnState === 'running' ? m.peers__learning() : null
+}
+
+function Steps({
+  studyId,
+  role,
+  studies,
+  onOpen,
+  onGone,
+}: {
+  studyId: string | undefined
+  role: string | undefined
+  studies: Study[]
+  onOpen: (studyId: string) => void
+  onGone: () => void
+}) {
+  const query = usePeerStudy(studyId)
+  const detail = query.data
+  const missing = isGone(query.error)
+  const study = missing ? undefined : (detail?.study ?? studies.find(({ id }) => id === studyId))
+  const [chosen, choose] = useState<Partial<Record<StepId, boolean>>>({})
+  const forLinkedIn = detail?.suggestions.filter((each) => each.target === 'linkedin') ?? []
+  const answered = forLinkedIn.filter(isAnswered).length
+  const picks =
+    detail?.profiles.filter((each) => each.vote === 1 && each.readState === 'read').length ?? 0
+
+  const read = study?.state === 'ready'
+  const stopped = study?.state === 'needs_person' || study?.state === 'failed'
+  const compared = !!study && (study.learnState !== 'none' || forLinkedIn.length > 0)
+  // Until something can be compared, the person still has votes to give.
+  const current: StepId = !study
+    ? 'role'
+    : compared || (read && study.canLearn)
+      ? 'profile'
+      : 'examples'
+  const now = study ? working(study) : null
+  const steps = [
+    {
+      id: 'role' as const,
+      title: m.peers__stepRole(),
+      result: study ? asI18n(study.role) : m.peers__stepRoleNone(),
+      done: !!study,
+      running: false,
+      content: (
+        <>
+          {missing && <p role="status">{m.peers__studyMissing()}</p>}
+          <StartForm role={role} onStarted={onOpen} />
+          <Earlier studies={studies} shown={study?.id} />
+        </>
+      ),
+    },
+    {
+      id: 'examples' as const,
+      title: m.peers__stepExamples(),
+      result: !study
+        ? m.peers__stepExamplesNone()
+        : isReading(study)
+          ? now
+          : stopped
+            ? studyLabel(study)
+            : m.peers__stepExamplesDone(study.counts),
+      done: !!read,
+      running: !!study && isReading(study),
+      content: study ? (
+        <>
+          <StudyState study={study} onStarted={onOpen} onGone={onGone} />
+          {detail && <Examples detail={detail} />}
+        </>
+      ) : (
+        <p>{m.peers__stepExamplesNone()}</p>
+      ),
+    },
+    {
+      id: 'profile' as const,
+      title: m.peers__stepProfile(),
+      result:
+        study?.learnState === 'running'
+          ? m.peers__learning()
+          : forLinkedIn.length
+            ? m.peers__answered({ count: answered, total: forLinkedIn.length })
+            : study?.learnState === 'failed'
+              ? m.peers__stateFailed()
+              : m.peers__stepProfileNone(),
+      done: forLinkedIn.length > 0 && answered === forLinkedIn.length,
+      running: study?.learnState === 'running',
+      content:
+        detail && study ? (
+          <Learning detail={detail} picks={picks} answered={answered} />
+        ) : (
+          <p>{m.peers__stepProfileNone()}</p>
+        ),
+    },
+  ]
+  return (
+    <>
+      {/* The one place that says aloud what runs, also while its step is closed. */}
+      <p role="status" className="sr-only">
+        {now}
+      </p>
+      {query.isError && !missing && (
+        <Failed text={m.peers__studyFailed()} retry={() => void query.refetch()} />
+      )}
+      <div className="rounded-xl border bg-background py-3 shadow-sm">
+        {steps.map(({ id, title, result, done, running, content }, i) => (
+          <Section
+            key={id}
+            title={title}
+            result={result}
+            step={i + 1}
+            last={i === steps.length - 1}
+            icon={running ? Working : undefined}
+            done={done && !running}
+            open={chosen[id] ?? current === id}
+            onOpenChange={(to) => choose((all) => ({ ...all, [id]: to }))}
+          >
+            {content}
+          </Section>
+        ))}
+      </div>
+    </>
+  )
+}
+
+/** The studies of before, each a link that opens it. */
+function Earlier({ studies, shown }: { studies: Study[]; shown?: string }) {
+  if (!studies.length) return null
+  return (
+    <section aria-labelledby="peer-studies" className="space-y-2">
+      <h3 id="peer-studies" className="font-semibold">
+        {m.peers__listTitle()}
+      </h3>
+      <ul className="grid gap-1">
+        {studies.map((study) => (
+          <li key={study.id}>
+            <StudyLink study={study} current={study.id === shown} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+/** Something runs. It is said aloud once for the page, so this is only for the eye. */
+function Busy({ text }: { text: I18nString }) {
+  return (
+    <p className="flex items-start gap-2">
+      <LoaderCircle aria-hidden className="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />
+      {text}
+    </p>
   )
 }
 
@@ -156,16 +297,14 @@ function StudyLink({ study, current }: { study: Study; current: boolean }) {
 const other = ''
 function StartForm({
   role: linked,
-  button,
   onStarted,
 }: {
   role?: string
-  button: React.Ref<HTMLButtonElement>
   onStarted: (studyId: string) => void
 }) {
   const id = useId()
   const onboarding = useOnboarding()
-  const saved = onboarding.data?.search?.roles ?? []
+  const saved = onboarding.data?.search?.targets.map(({ name }) => name) ?? []
   const refusal = useAutomationRefusal()
   const start = useStartStudy()
   const [picked, pick] = useState<string>()
@@ -175,104 +314,74 @@ function StartForm({
     picked ?? (linked ? (saved.includes(linked) ? linked : other) : (saved[0] ?? other))
   const own = typed ?? linked ?? ''
   const role = (choice || own).trim()
+  if (onboarding.isPending) return <p role="status">{m.job__loading()}</p>
   return (
-    <section aria-labelledby={id} className="space-y-2">
-      <h2 id={id} className="text-lg font-semibold">
-        {m.peers__startTitle()}
-      </h2>
-      {onboarding.isPending ? (
-        <p role="status">{m.job__loading()}</p>
-      ) : (
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (!role || start.isPending) return
-            start.mutate(
-              { role, origin: role === linked ? 'tracker' : 'page' },
-              { onSuccess: (result: Started) => onStarted(result.study.id) },
-            )
-          }}
-        >
-          {saved.length > 0 && (
-            <div className="space-y-1">
-              <Label htmlFor={id + 'role'}>{m.peers__startRole()}</Label>
-              <NativeSelect
-                id={id + 'role'}
-                value={choice}
-                onChange={(event) => pick(event.target.value)}
-              >
-                {saved.map((each) => (
-                  <NativeSelectOption key={each} value={each}>
-                    {asI18n(each)}
-                  </NativeSelectOption>
-                ))}
-                <NativeSelectOption value={other}>{m.peers__startOther()}</NativeSelectOption>
-              </NativeSelect>
+    <form
+      className="space-y-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        if (!role || start.isPending) return
+        start.mutate(
+          { role, origin: role === linked ? 'tracker' : 'page' },
+          { onSuccess: (result: Started) => onStarted(result.study.id) },
+        )
+      }}
+    >
+      {saved.length > 0 && (
+        <div className="space-y-3">
+          <p id={id}>{m.peers__startRole()}</p>
+          <RadioGroup
+            aria-labelledby={id}
+            value={choice || 'other:'}
+            onValueChange={(value) => pick(value === 'other:' ? other : value)}
+          >
+            {saved.map((each, i) => (
+              <div key={each} className="flex items-center gap-3">
+                <RadioGroupItem id={id + i} value={each} />
+                <Label htmlFor={id + i} className="min-w-0 wrap-anywhere">
+                  {asI18n(each)}
+                </Label>
+                {/* The job search lists what matters most to the person first. */}
+                {i === 0 && <Badge>{m.targets__recommended()}</Badge>}
+              </div>
+            ))}
+            <div className="flex items-center gap-3">
+              <RadioGroupItem id={id + 'other'} value="other:" />
+              <Label htmlFor={id + 'other'}>{m.peers__startOther()}</Label>
             </div>
-          )}
-          {choice === other && (
-            <div className="space-y-1">
-              <Label htmlFor={id + 'own'}>{m.peers__startOwn()}</Label>
-              <Input
-                id={id + 'own'}
-                maxLength={100}
-                aria-describedby={id + 'hint'}
-                value={own}
-                onChange={(event) => type(event.target.value)}
-              />
-              <p id={id + 'hint'} className="text-xs text-muted-foreground">
-                {m.peers__startOwnHint()}
-              </p>
-            </div>
-          )}
-          <Button ref={button} type="submit" size="sm" disabled={!role || refusal}>
-            <Search aria-hidden />
-            {m.peers__start()}
-          </Button>
-          <p className="text-xs text-muted-foreground">{m.peers__startNote()}</p>
-          {start.isError && (
-            <p role="alert" className="text-sm text-destructive">
-              {problem(start.error, m.peers__startFailed())}
-            </p>
-          )}
-        </form>
+          </RadioGroup>
+        </div>
       )}
-    </section>
+      {choice === other && (
+        <div className="max-w-sm space-y-1">
+          <Label htmlFor={id + 'own'}>{m.peers__startOwn()}</Label>
+          <Input
+            id={id + 'own'}
+            maxLength={100}
+            aria-describedby={id + 'hint'}
+            value={own}
+            onChange={(event) => type(event.target.value)}
+          />
+          <p id={id + 'hint'} className="text-xs text-muted-foreground">
+            {m.peers__startOwnHint()}
+          </p>
+        </div>
+      )}
+      <Button type="submit" size="sm" disabled={!role || refusal}>
+        <Search aria-hidden />
+        {m.peers__start()}
+      </Button>
+      <p className="text-xs text-muted-foreground">{m.peers__startNote()}</p>
+      {start.isError && (
+        <p role="alert" className="text-destructive">
+          {problem(start.error, m.peers__startFailed())}
+        </p>
+      )}
+    </form>
   )
 }
 
-function OpenStudy({
-  studyId,
-  onStarted,
-  onGone,
-}: {
-  studyId: string
-  onStarted: (studyId: string) => void
-  onGone: () => void
-}) {
-  const { data, error, refetch } = usePeerStudy(studyId)
-  const gone = isGone(error)
-  return (
-    <div className="min-w-0 space-y-6 lg:col-span-3">
-      {gone ? (
-        <p role="status">{m.peers__studyMissing()}</p>
-      ) : data ? (
-        <>
-          <StudyHeader study={data.study} onStarted={onStarted} onGone={onGone} />
-          <Examples detail={data} />
-          {data.study.counts.read > 0 && <Learning detail={data} />}
-        </>
-      ) : error ? (
-        <Failed text={m.peers__studyFailed()} retry={() => void refetch()} />
-      ) : (
-        <p role="status">{m.job__loading()}</p>
-      )}
-    </div>
-  )
-}
-
-function StudyHeader({
+function StudyState({
   study,
   onStarted,
   onGone,
@@ -281,16 +390,29 @@ function StudyHeader({
   onStarted: (studyId: string) => void
   onGone: () => void
 }) {
-  const { id, role, state, counts, industries } = study
+  const { id, role, state, industries } = study
   const refusal = useAutomationRefusal()
   const again = useStartStudy()
   const remove = useDeleteStudy(id, onGone)
   const stopped = state === 'needs_person' || state === 'failed'
+  const now = isReading(study) && working(study)
   return (
-    <header className="space-y-3">
+    <div className="space-y-3">
+      {now && <Busy text={now} />}
+      {stopped && (
+        <Card variant="panel" role="alert">
+          <h3 className="font-semibold">
+            {state === 'failed' ? m.peers__failedTitle() : m.peers__needsTitle()}
+          </h3>
+          <p>{(problems[study.problem ?? ''] ?? m.peers__problem_other)()}</p>
+          {state === 'needs_person' && (
+            <p className="text-muted-foreground">{m.peers__needsNote()}</p>
+          )}
+          {study.problem === 'assistant' && <SettingsLink />}
+        </Card>
+      )}
       <div className="flex flex-wrap items-center gap-2">
-        <h2 className="me-auto text-xl font-semibold wrap-anywhere">{asI18n(role)}</h2>
-        {state !== 'finding' && state !== 'reading' && (
+        {!isReading(study) && (
           <Button
             size="sm"
             variant={state === 'needs_person' ? 'default' : 'outline'}
@@ -330,27 +452,11 @@ function StudyHeader({
         </AlertDialog>
       </div>
       {(remove.isError || again.isError) && (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="text-destructive">
           {remove.isError ? m.peers__deleteFailed() : problem(again.error, m.peers__startFailed())}
         </p>
       )}
-      <div role="status" className="text-sm">
-        {state === 'finding' && m.peers__finding()}
-        {state === 'reading' && m.peers__reading({ read: counts.read, total: counts.found })}
-        {stopped && (
-          <Card variant="panel">
-            <h3 className="font-semibold">
-              {state === 'failed' ? m.peers__failedTitle() : m.peers__needsTitle()}
-            </h3>
-            <p>{(problems[study.problem ?? ''] ?? m.peers__problem_other)()}</p>
-            {state === 'needs_person' && (
-              <p className="text-muted-foreground">{m.peers__needsNote()}</p>
-            )}
-            {study.problem === 'assistant' && <SettingsLink />}
-          </Card>
-        )}
-      </div>
-    </header>
+    </div>
   )
 }
 
@@ -365,11 +471,10 @@ function SettingsLink() {
 }
 
 function Examples({ detail: { study, profiles } }: { detail: Detail }) {
-  if (!profiles.length)
-    return study.state === 'ready' ? <p className="text-sm">{m.peers__examplesNone()}</p> : null
+  if (!profiles.length) return study.state === 'ready' ? <p>{m.peers__examplesNone()}</p> : null
   return (
     <section aria-labelledby="peer-examples" className="space-y-3">
-      <h3 id="peer-examples" className="text-lg font-semibold">
+      <h3 id="peer-examples" className="font-semibold">
         {m.peers__examples()}
       </h3>
       <ul className="grid gap-3 md:grid-cols-2">
@@ -384,11 +489,11 @@ function Examples({ detail: { study, profiles } }: { detail: Detail }) {
 }
 
 const linkedInSections: [section: string, label: typeof m.peers__headline][] = [
-  ['profile', m.peers__wholeProfile],
   ['headline', m.peers__headline],
   ['about', m.peers__about],
   ['experience', m.peers__experience],
   ['skills', m.peers__skills],
+  ['profile', m.peers__wholeProfile],
 ]
 const ruleSections = {
   any: m.rules__any,
@@ -397,26 +502,37 @@ const ruleSections = {
   bullet: m.rules__bullet,
 }
 
-function Learning({ detail: { study, profiles, suggestions, ownProfile } }: { detail: Detail }) {
+function Learning({
+  detail: { study, suggestions, ownProfile },
+  picks,
+  answered,
+}: {
+  detail: Detail
+  picks: number
+  answered: number
+}) {
   const refusal = useAutomationRefusal()
   const learn = useLearn(study.id)
-  const picks = profiles.filter((each) => each.vote === 1 && each.readState === 'read').length
   const running = learn.isPending || study.learnState === 'running'
   const more = picksToLearn - picks
   const done = study.learnState === 'done'
   const forLinkedIn = suggestions.filter((each) => each.target === 'linkedin')
   const forResume = suggestions.filter((each) => each.target === 'resume')
   return (
-    <section aria-labelledby="peer-learning" className="space-y-4">
-      <div className="space-y-2">
-        <h3 id="peer-learning" className="text-lg font-semibold">
-          {m.peers__learnTitle()}
-        </h3>
-        <p className="text-sm text-muted-foreground">{m.peers__learnNote()}</p>
-        <div className="flex flex-wrap items-center gap-2">
+    <>
+      <div className="space-y-3">
+        <p className="text-muted-foreground">{m.peers__learnNote()}</p>
+        {running && <Busy text={m.peers__learning()} />}
+        <div className="flex flex-wrap items-center gap-3">
+          {forLinkedIn.length > 0 && (
+            <p className="font-medium">
+              {m.peers__answered({ count: answered, total: forLinkedIn.length })}
+            </p>
+          )}
           {study.canLearn && (
             <Button
               size="sm"
+              variant={forLinkedIn.length ? 'outline' : 'default'}
               disabled={refusal}
               aria-disabled={running}
               onClick={() => !running && learn.mutate()}
@@ -425,12 +541,12 @@ function Learning({ detail: { study, profiles, suggestions, ownProfile } }: { de
               {done ? m.peers__learnAgain() : m.peers__learn()}
             </Button>
           )}
-          <span role="status" className="text-sm text-muted-foreground">
-            {running ? m.peers__learning() : more > 0 && m.peers__learnMore({ count: more })}
-          </span>
+          {!running && more > 0 && (
+            <span className="text-muted-foreground">{m.peers__learnMore({ count: more })}</span>
+          )}
         </div>
         {!running && (learn.isError || study.learnState === 'failed') && (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="text-destructive">
             {learn.isError
               ? problem(learn.error, m.peers__learnFailed())
               : (learnProblems[study.problem ?? ''] ?? m.peers__learnFailed)()}
@@ -438,54 +554,50 @@ function Learning({ detail: { study, profiles, suggestions, ownProfile } }: { de
         )}
         {done && !running && (
           <>
-            {!ownProfile && <p className="text-sm">{m.peers__ownMissing()}</p>}
-            {!suggestions.length && <p className="text-sm">{m.peers__suggestionsNone()}</p>}
+            {!ownProfile && <p>{m.peers__ownMissing()}</p>}
+            {!suggestions.length && <p>{m.peers__suggestionsNone()}</p>}
           </>
         )}
       </div>
-      {forLinkedIn.length > 0 && (
-        <section aria-labelledby="peer-linkedin" className="space-y-3">
-          <h4 id="peer-linkedin" className="font-semibold">
-            {m.peers__linkedin()}
-          </h4>
-          <p className="text-sm text-muted-foreground">{m.peers__linkedinNote()}</p>
-          {linkedInSections.map(([section, label]) => {
-            // A disagreement between the person's own texts comes before what the picks show.
-            const items = forLinkedIn
-              .filter((each) => each.section === section)
-              .sort((a, b) => Number(b.support === 0) - Number(a.support === 0))
-            if (!items.length) return null
-            return (
-              <div key={section} className="space-y-2">
-                <h5 className="text-sm font-medium">{label()}</h5>
-                <ul className="grid gap-2">
-                  {items.map((each) => (
-                    <li key={each.id}>
-                      <LinkedInCard studyId={study.id} suggestion={each} picks={picks} />
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )
-          })}
-        </section>
-      )}
+      {linkedInSections.map(([section, label]) => {
+        const items = forLinkedIn.filter((each) => each.section === section)
+        if (!items.length) return null
+        return (
+          <section key={section} aria-labelledby={'peer-' + section} className="space-y-3">
+            <h3 id={'peer-' + section} className="font-semibold">
+              {label()}
+            </h3>
+            <ul className="grid gap-3">
+              {items.map((each) => (
+                <li key={each.id} className="min-w-0">
+                  <ProfileSuggestion studyId={study.id} suggestion={each} picks={picks} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )
+      })}
       {(forResume.length > 0 || (done && (suggestions.length > 0 || study.refusedRules > 0))) && (
         <section aria-labelledby="peer-rules" className="space-y-2">
-          <h4 id="peer-rules" className="font-semibold">
+          <h3 id="peer-rules" className="font-semibold">
             {m.peers__rules()}
-          </h4>
+          </h3>
           {forResume.length ? (
             <>
-              <p className="text-sm text-muted-foreground">{m.peers__rulesNote()}</p>
+              <p className="text-muted-foreground">{m.peers__rulesNote()}</p>
               <ul className="grid gap-2">
                 {forResume.map((each) => (
                   <li key={each.id}>
                     <Card variant="panel">
-                      <p className="text-sm wrap-anywhere">{asI18n(each.text)}</p>
+                      <p className="wrap-anywhere">{asI18n(each.text)}</p>
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="secondary">{ruleSections[each.section]()}</Badge>
-                        <Support suggestion={each} picks={picks} />
+                        <span className="text-xs text-muted-foreground">
+                          {m.peers__support({
+                            count: each.support,
+                            total: Math.max(picks, each.support),
+                          })}
+                        </span>
                       </div>
                     </Card>
                   </li>
@@ -496,7 +608,7 @@ function Learning({ detail: { study, profiles, suggestions, ownProfile } }: { de
             <NoPreferences />
           )}
           {study.refusedRules > 0 && (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-muted-foreground">
               {m.peers__refused({ count: study.refusedRules })}
             </p>
           )}
@@ -507,7 +619,7 @@ function Learning({ detail: { study, profiles, suggestions, ownProfile } }: { de
           )}
         </section>
       )}
-    </section>
+    </>
   )
 }
 
@@ -519,73 +631,4 @@ function NoPreferences() {
   })
   if (!data) return null
   return <p className="text-sm">{data.enabled ? m.peers__rulesNone() : m.peers__rulesPaused()}</p>
-}
-
-/** Votes can change after the picks were learned from, so the total is never below the count. */
-function Support({ suggestion, picks }: { suggestion: Suggestion; picks: number }) {
-  const { support } = suggestion
-  return (
-    <span className="text-xs text-muted-foreground">
-      {support
-        ? m.peers__support({ count: support, total: Math.max(picks, support) })
-        : m.peers__disagree()}
-    </span>
-  )
-}
-
-function LinkedInCard({
-  studyId,
-  suggestion,
-  picks,
-}: {
-  studyId: string
-  suggestion: Extract<Suggestion, { target: 'linkedin' }>
-  picks: number
-}) {
-  const textId = useId()
-  const decide = useDecide(studyId)
-  const { id, state, text, wording } = suggestion
-  return (
-    <Card variant="panel">
-      <p id={textId} className="text-sm wrap-anywhere">
-        {asI18n(text)}
-      </p>
-      <Support suggestion={suggestion} picks={picks} />
-      {wording && (
-        <div className="space-y-1 rounded-md bg-muted p-3 text-sm">
-          <p className="text-xs text-muted-foreground">{m.peers__proposed()}</p>
-          <p className="whitespace-pre-wrap wrap-anywhere">{asI18n(wording)}</p>
-        </div>
-      )}
-      <div role="group" aria-labelledby={textId} className="flex flex-wrap gap-2">
-        {wording && <CopyButton text={wording} label={m.peers__copy()} />}
-        {(
-          [
-            ['done', m.peers__done()],
-            ['dismissed', m.peers__dismiss()],
-          ] as const
-        ).map(([value, label]) => (
-          // Pressing the chosen one again opens the suggestion again.
-          <Button
-            key={value}
-            size="sm"
-            variant={state === value ? 'default' : 'ghost'}
-            aria-pressed={state === value}
-            aria-disabled={decide.isPending}
-            onClick={() =>
-              !decide.isPending &&
-              decide.mutate({ id, state: state === value ? 'suggested' : value })
-            }
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
-      {decide.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {m.peers__suggestionFailed()}
-        </p>
-      )}
-    </Card>
-  )
 }

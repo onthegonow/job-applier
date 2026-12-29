@@ -175,6 +175,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
       startPeerStudy: () => rpc.invoke('startPeerStudy', data),
       votePeerProfile: () => rpc.invoke('votePeerProfile', data),
       decidePeerSuggestion: () => rpc.invoke('decidePeerSuggestion', data),
+      placePeerSuggestions: () => rpc.invoke('placePeerSuggestions', data),
       deletePeerStudy: () => rpc.invoke('deletePeerStudy', data),
       learnFromPeerPicks: () => rpc.invoke('learnFromPeerPicks', data),
     }
