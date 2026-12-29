@@ -816,7 +816,7 @@ void test(
     cpSync(plugin, copy, { recursive: true })
     const file = join(copy, 'hooks/hooks.json')
     const timeout = hookOf('Stop').timeout
-    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '60.4'))
+    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '60.2'))
     const started = Date.now()
     // That turn's end starts the next waiter, so the thread goes on listening.
     assert.deepEqual(await hook('Stop', {}, copy).done, {
@@ -824,7 +824,7 @@ void test(
       output:
         'Job Applier: still listening. Nothing waits. End this turn without a reply. This is not an error.\n',
     })
-    assert.ok(Date.now() - started >= 300)
+    assert.ok(Date.now() - started >= 200)
     // With the app closed nobody can say that this is still the main thread.
     await stop()
     assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })

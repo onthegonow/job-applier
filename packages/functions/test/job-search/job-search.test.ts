@@ -114,13 +114,14 @@ void test('new jobs of each place are added once, and an unclear place waits for
   assert.deepEqual(await host.tracked(), expected)
 })
 
-void test('a chosen place without a number gets it from the list of places searched before', async (t) => {
+void test('a swapped place saves nothing, and the next gets its number from the places searched before', async (t) => {
   // The address keeps the number of the place before. The box then lists the new one.
   const name = 'Amsterdam, North Holland, Netherlands'
   const list = { name, role: 'link', under: 'Recent', href: '/jobs/search/?geoId=102' }
   const pages: Record<string, StandInPage> = linkedInPages()
   const typed = `/jobs/search/?typed=${encodeURIComponent(unclear)}`
-  const host = await app(t, [amsterdam, unclear], {
+  const host = await app(t, [berlin, amsterdam, unclear], {
+    '/jobs/search/?geoId=101': pages['/jobs/search/?geoId=102'],
     '/jobs/search/?chosen=102&geoId=102': { controls: [] },
     '/jobs/search/?box=1': { controls: [...pages['/jobs/search/?box=1'].controls!, list] },
     // Nothing appears after the other place is typed, and the result says so.
@@ -128,18 +129,10 @@ void test('a chosen place without a number gets it from the list of places searc
   })
   await host.begin()
   const run = await host.ended()
-  assert.deepEqual([run.places[0].name, ids(run)], [name, [[found.dutch.id], []]])
-  assert.match(run.places[1].problem!, /listed no place after “Springfield, United States” was/)
-})
-
-void test('a place that LinkedIn swaps saves nothing, and the next one is still searched', async (t) => {
-  const other = linkedInPages()['/jobs/search/?geoId=102']
-  const host = await app(t, [berlin, amsterdam], { '/jobs/search/?geoId=101': other })
-  await host.begin()
-  const run = await host.ended()
-  assert.deepEqual(ids(run), [[], [found.dutch.id]])
+  assert.deepEqual([run.places[1].name, ids(run)], [name, [[], [found.dutch.id], []]])
   assert.equal(run.places[0].state, 'failed')
   assert.match(run.places[0].problem!, /showed Amsterdam instead of Berlin/)
+  assert.match(run.places[2].problem!, /listed no place after “Springfield, United States” was/)
 })
 
 void test('a sign-in page hands the rest of the search to the person’s browser, told once', async (t) => {
