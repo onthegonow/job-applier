@@ -10,6 +10,7 @@ import {
   TurnState,
   TurnTicket,
 } from '../../job-applier/codex.schemas.js'
+import { fillWork } from '../../job-applier/answer-fill.js'
 import { nextRun } from '../../lib/start-once.js'
 import {
   dropTask,
@@ -99,6 +100,23 @@ export const saveAssistantTurn = pikkuSessionlessFunc({
   output: TurnState,
   func: async ({ kysely, catalogSheets }, turn) =>
     TurnState.parse({ state: await saveTurn({ kysely, catalogSheets }, turn) }),
+})
+export const fillCapturedForm = pikkuSessionlessFunc({
+  description: 'Start filling a form with earlier answers once its questions were captured.',
+  input: TurnRequest,
+  func: async ({ kysely, workflowService, logger }, ticket, { rpc }) => {
+    if (!workflowService || (await lookup(kysely, ticket))?.kind !== 'capture') return
+    const { jobId, requestId } = ticket
+    const next = await nextRun({ kysely, workflowService }, fillWork(jobId, requestId))
+    if (!next.start) return
+    try {
+      await rpc.startWorkflow('fillSavedAnswers', { jobId }, next.start)
+    } catch (error) {
+      // The capture is saved, and that is what was asked for. The page can start this again.
+      if (!(await workflowService.getRun(next.runId)))
+        logger.warn('Saved answers were not compared with a new form.', error)
+    }
+  },
 })
 export const settleAssistantTurn = pikkuSessionlessFunc({
   description: 'Decide what a failed turn leaves: blocked, cancelled or already saved.',

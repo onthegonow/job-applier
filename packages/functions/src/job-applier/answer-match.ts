@@ -79,7 +79,8 @@ const subjects = {
     /\b(?:residen\w+|home country|current country|country (?:where )?you (?:currently )?live)\b/i,
   relocation: /\b(?:relocat\w*|umzug|umziehen)\b/i,
   pay: /\b(?:salary|compensation|pay|remuneration|gehalt\w*|day rate|hourly rate)\b/i,
-  start: /\b(?:start date|earliest start|start(?:ing)? (?:work|from)|available (?:to start|from)|availability|eintritt\w*)\b/i,
+  start:
+    /\b(?:start date|earliest start|start(?:ing)? (?:work|from)|available (?:to start|from)|availability|eintritt\w*)\b/i,
   notice: /\b(?:notice period|kündigungsfrist)\b/i,
   heard:
     /\b(?:(?:hear|heard|find out|found out|learn|learned|erfahren|gehört)\b.*\b(?:about|of|from|von)|where did you find|referral source|von uns gehört)\b/i,
@@ -178,7 +179,9 @@ export function countryOf(place: string): string | undefined {
 /** The countries a question is about: those it names, or else the job's own. */
 function countriesAsked({ label, context, location }: Asked) {
   const text = label + ' ' + context
-  const found = [...text.matchAll(countries().pattern)].map(([name]) => countries().codes.get(name.toLowerCase())!)
+  const found = [...text.matchAll(countries().pattern)].map(([name]) =>
+    countries().codes.get(name.toLowerCase())!,
+  )
   if (/\bUS\b/.test(text)) found.push('US')
   if (/\b(?:EU|European Union|EEA)\b/.test(text)) found.push('EU')
   if (found.length) return [...new Set(found)].sort().join()
@@ -224,7 +227,8 @@ export function splitName(name: string) {
   const words = clear(name).split(' ')
   if (words.length < 2 || name.includes(',')) return
   const particle = words.findIndex(
-    (word, i) => i > 0 && /^(?:van|von|de|del|della|di|da|dos|du|la|le|bin|ibn|al|ter|zu)$/i.test(word),
+    (word, i) =>
+      i > 0 && /^(?:van|von|de|del|della|di|da|dos|du|la|le|bin|ibn|al|ter|zu)$/i.test(word),
   )
   return {
     first: words[0],
@@ -325,7 +329,9 @@ function partOf(
 
 /** Whether earlier answers may go in this field at all. */
 export const fillable = (target: Target) =>
-  !['blocked', 'sensitive'].includes(target.level) && target.kind !== 'file' && !leftToPerson(target)
+  !['blocked', 'sensitive'].includes(target.level) &&
+  target.kind !== 'file' &&
+  !leftToPerson(target)
 
 /** Whether this answer could go in the field, once somebody says that both questions ask the same. */
 export const couldFill = ({ asked, revision }: Source, target: Target) =>
