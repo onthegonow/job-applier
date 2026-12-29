@@ -321,14 +321,15 @@ function checksOf({ read, own, resume, search }: Awaited<ReturnType<typeof mater
     const current = quoted && inProfile(quoted) ? quoted : null
     if (quoted && !current) problems.push('`current` is no quotation from their LinkedIn profile.')
     const said = new Set<string>()
-    const now = wordsOf(current ?? '').join(' ')
     const good = item.options.flatMap((option, at) => {
       const { kind } = option
       const text = kind === 'keep' ? '' : option.text.trim()
       const plain = kind === 'keep' ? kind : wordsOf(text).join(' ')
+      // A divider or a capital can be the whole change, so new wording is compared as it is.
+      const exact = kind === 'wording' ? text : plain
       const why = !plain
         ? 'is empty.'
-        : said.has(plain)
+        : said.has(exact)
           ? 'is there twice.'
           : kind === 'linkedin'
             ? inProfile(text)
@@ -340,14 +341,14 @@ function checksOf({ read, own, resume, search }: Awaited<ReturnType<typeof mater
                 : 'is no quotation from their résumé.'
               : kind === 'keep'
                 ? null
-                : plain === now
+                : text === current
                   ? 'is what the profile says already.'
                   : notTheirs(text)
       if (why) {
         problems.push(`Option ${at + 1} ${why}`)
         return []
       }
-      said.add(plain)
+      said.add(exact)
       return { at, option: { kind, text } satisfies PeerOption }
     })
     const options = good.map(({ option }) => option)
