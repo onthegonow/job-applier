@@ -88,13 +88,21 @@ export const titleWords = (text: string) =>
     .split(/[^\p{L}\p{N}+#]+/u)
     .filter((word) => word && !small.has(word))
 
+/** Short forms of a title, which count as the same words. */
+const shortTitles = new Map([
+  ['vp', ['vice', 'president']],
+  ['svp', ['senior', 'vice', 'president']],
+  ['cpo', ['chief', 'product', 'officer']],
+])
+const inFull = (text: string) => titleWords(text).flatMap((word) => shortTitles.get(word) ?? [word])
+
 const everyWord = (
   text: string,
   term: string,
   same: (found: string, wanted: string) => boolean,
 ) => {
-  const found = titleWords(text)
-  const wanted = titleWords(term)
+  const found = inFull(text)
+  const wanted = inFull(term)
   return wanted.length > 0 && wanted.every((word) => found.some((each) => same(each, word)))
 }
 
