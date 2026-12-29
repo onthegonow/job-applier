@@ -6,7 +6,6 @@ import { createAuditedKysely } from '@pikku/kysely'
 import { pikkuServices, pikkuWireServices } from '#pikku/setup'
 import { localSheetStore } from './job-applier/local-sheet-store.js'
 import { googleSheetsGateway } from './job-applier/google-sheets.js'
-import { requirementExtractor } from './job-applier/requirements.js'
 import { declareFlagsTo } from './lib/declared-flag-source.js'
 import { BackgroundBrowser } from './services/background-browser.js'
 import { holdBackgroundWork } from './lib/preview-guard.js'
@@ -26,18 +25,11 @@ export const createSingletonServices = pikkuServices(async (config, existingServ
   })
   const sheetsToken = (await secrets.getSecret('JOB_APPLIER_GOOGLE_ACCESS_TOKEN'))?.reveal()
   const googleSheets = sheetsToken ? googleSheetsGateway(sheetsToken) : undefined
-  const modelUrl = await variables.get('JOB_APPLIER_LLM_URL')
-  const model = await variables.get('JOB_APPLIER_LLM_MODEL')
-  const modelKey =
-    modelUrl && model ? (await secrets.getSecret('JOB_APPLIER_LLM_API_KEY'))?.reveal() : undefined
-  const requirementsModel =
-    modelUrl && model ? requirementExtractor(modelUrl, model, modelKey) : undefined
   return {
     config,
     emailService,
     googleSheets,
     catalogSheets: localSheetStore(kysely, googleSheets),
-    requirementsModel,
     backgroundBrowser: new BackgroundBrowser(kysely),
   }
 })

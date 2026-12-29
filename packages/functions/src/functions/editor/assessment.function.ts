@@ -19,32 +19,7 @@ import {
   completeAssessment,
   pendingAssessments,
 } from '../../job-applier/assessment.js'
-import {
-  AnalyzeJobInput,
-  ExtractionRequest,
-  PostingContext,
-  RequirementCheckpoint,
-} from '../../job-applier/requirement.schemas.js'
-import { readJobSearch } from '../../job-applier/onboarding.js'
-import { extractionContext, acceptExtraction } from '../../job-applier/requirements.js'
 
-export const readExtractionContext = pikkuSessionlessFunc({
-  description: 'Read the exact archived posting and matching catalog candidates for Codex.',
-  auth: false,
-  readonly: true,
-  input: AnalyzeJobInput,
-  output: PostingContext,
-  func: async ({ catalogSheets, kysely }, { jobId }) =>
-    extractionContext(catalogSheets, jobId, undefined, await readJobSearch(kysely)),
-})
-export const applyReviewedExtraction = pikkuSessionlessFunc({
-  description: 'Check a Codex extraction against the selected archive before saving.',
-  auth: false,
-  input: ExtractionRequest,
-  output: RequirementCheckpoint,
-  func: async ({ catalogSheets, kysely }, data) =>
-    editApplication(kysely, data.jobId, () => acceptExtraction(catalogSheets, data)),
-})
 export const readDocumentAssessment = pikkuSessionlessFunc({
   description: 'Read the last requested assessment for this document.',
   auth: false,

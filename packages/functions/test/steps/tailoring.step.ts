@@ -218,6 +218,11 @@ export const seesTheApplicationReviewed = pikkuScenarioStep<
       async () => (await readRun(app, runId)).output?.outcome,
     )
     assert.equal(outcome, 'reviewed')
+    const { state, count } = await eventually('the requirements', async () => {
+      const now = await app.post('/editor/requirements/extraction', { jobId })
+      return now.state !== 'working' && now
+    })
+    assert.deepEqual([state, count], ['done', 2])
     assert.deepEqual(await actionsOf(app, jobId), [])
     return { outcome }
   },

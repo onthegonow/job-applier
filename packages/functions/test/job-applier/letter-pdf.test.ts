@@ -20,6 +20,7 @@ import {
   bakerLetter,
   bakerLine,
   bakerReading,
+  bakerRequirements,
   judgedMissing,
   plainRenderer,
 } from '../lib/fixtures/areas/documents.js'
@@ -316,9 +317,21 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
       kind.startsWith('approval'),
     )
   const approvals = async () => (await reviews()).map(({ focus }: { focus: string }) => focus)
+  // Answers the next task, as a worker of the assistant would.
+  const queue = taskQueue(db)
+  const answerNext = async (answer: (prompt: string) => object) => {
+    const task = await until('a task', async () => (await queue.waiting())[0])
+    const { prompt, claimToken } = (await queue.claim(task.taskId, 'worker'))!
+    await queue.submit(task.taskId, claimToken, JSON.stringify(answer(prompt)))
+  }
   // One prepared application for each job. The same documents keep it, and others replace it.
   const plain = await prepared()
   assert.match(plain.note, /untailored/)
+  // Preparing it has the requirements read, and does not wait for them.
+  const reading = async () => (await tool('readRequirementExtraction', { jobId })).state
+  assert.equal(await reading(), 'working')
+  await answerNext(() => bakerRequirements)
+  await until('the requirements', async () => (await reading()) === 'done')
   const { version: revision, contextHash } = await tool('readResumePlan', key)
   const start = { ...key, version: revision, contextHash, document: 'resume', replace: true }
   const tailoring = await tool('startDocumentGeneration', start)
@@ -326,15 +339,9 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   await refused('startApplicationReview', review, /résumé .* still being written.*getDocumentGen/)
   const progress = (document: string, runId: string) =>
     tool('getDocumentGeneration', { ...key, document, runId })
-  // Writes and then reviews, as a worker of the assistant would.
-  const queue = taskQueue(db)
   const write = async (answer: object) => {
-    for (const reviews of [false, true]) {
-      const task = await until('a task', async () => (await queue.waiting())[0])
-      const { prompt, claimToken } = (await queue.claim(task.taskId, 'worker'))!
-      const reply = JSON.stringify({ ...answer, ...(reviews && judgedMissing(prompt)) })
-      await queue.submit(task.taskId, claimToken, reply)
-    }
+    await answerNext(() => answer)
+    await answerNext((prompt) => ({ ...answer, ...judgedMissing(prompt) }))
   }
   const reach = (document: string, runId: string) =>
     until('the proposal', async () => {
@@ -378,7 +385,7 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   assert.equal((await row()).cover, 'allowed')
   await refused('startApplicationReview', review, /needs a cover letter.*readLetterOutline/)
   const outline = await tool('readLetterOutline', key)
-  // Each sentence counts, as a few sentences have no list of requirements.
+  // This posting is worded differently, so what was read before does not count. Each sentence does.
   assert.equal(outline.sections[1].criteria[0], 'We need a head baker for our <new> shop.')
   // A certificate or a language is proved by its name, however short its line is.
   const proof = outline.sections.flatMap((each: { evidence: string[] }) => each.evidence)
@@ -423,6 +430,7 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   // The saved letter goes into a new prepared application, and the one without it is over.
   // Two calls at one moment make one.
   const [{ runId, run }, twin] = await Promise.all([prepared(), prepared()])
+  await answerNext(() => bakerRequirements)
   assert.equal(twin.runId, runId)
   assert.notEqual(runId, early.runId)
   assert.equal(run.review.jobId, jobId)

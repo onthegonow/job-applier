@@ -7,6 +7,7 @@ import { RequestStatus, status as requestStatus, type Store } from './codex-queu
 import { DocumentKey } from './outline.schemas.js'
 import { generationSentence } from '../lib/step-name.js'
 import { runPath } from './outline.js'
+import { PostingVersion } from './requirement.schemas.js'
 import { readJson, jobApplierPaths } from './storage.js'
 import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
 
@@ -48,7 +49,7 @@ export async function trackerActivity(
         step: pending.map((l) => l.name + ' · ' + l.state).join(', ') || undefined,
       })
   }
-  const [reviews, companies, generating] = await Promise.all([
+  const [reviews, companies, generating, reading] = await Promise.all([
     db
       .selectFrom(requests)
       .select(['jobId', 'state', 'document', 'threadId', 'requestId'])
@@ -62,6 +63,7 @@ export async function trackerActivity(
       .where('researchDue', 'is not', null)
       .execute(),
     runs?.listRuns({ workflowName: 'generateReviewedDocument', status: 'running' }) ?? [],
+    runs?.listRuns({ workflowName: 'extractRequirements', status: 'running' }) ?? [],
   ])
   for (const { jobId, state: rawState, document, threadId, requestId } of reviews) {
     const state = String(rawState)
@@ -105,6 +107,11 @@ export async function trackerActivity(
       state: 'running',
       step: step && generationSentence(step.stepName),
     })
+  }
+  for (const run of reading) {
+    const posting = PostingVersion.safeParse(run.input)
+    if (posting.success && ids.has(posting.data.jobId))
+      activity.push({ jobId: posting.data.jobId, kind: 'requirements', state: 'running' })
   }
   return activity
 }

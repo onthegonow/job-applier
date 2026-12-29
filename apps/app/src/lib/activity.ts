@@ -91,7 +91,7 @@ const pages = {
     'linkedinOutreach',
   ],
   '/app/forms': ['capture', 'fill'],
-  '/app/resume': ['generateReviewedDocument', 'review'],
+  '/app/resume': ['generateReviewedDocument', 'review', 'extractRequirements'],
   '/app/letters': ['refreshLetterPdf'],
   '/app/workflows': ['reviewApplication', 'discoverOpportunities'],
 } as const

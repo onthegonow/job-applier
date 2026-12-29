@@ -25,7 +25,6 @@ if (process.env.JOB_APPLIER_PREVIEW) {
 const src = '../../../src/'
 const storage = await import(src + 'job-applier/storage.js')
 const { googleSheetsGateway } = await import(src + 'job-applier/google-sheets.js')
-const { requirementExtractor } = await import(src + 'job-applier/requirements.js')
 const { fetchCompanyPage } = await import(src + 'job-applier/company-research.js')
 const { codexTurn } = await import(src + 'job-applier/codex-client.js')
 const { openCodex, archiveCodexThread } = await import(src + 'providers/adapters/codex-program.js')
@@ -65,8 +64,6 @@ const routes: Record<string, () => unknown> = {
   browserFocus: () => storage.focusApplicationTab('https://example.com/form'),
   sheetsRead: () => sheets.read('A1:B2'),
   sheetsWrite: () => sheets.write([{ range: 'A1', values: [['x']] }]),
-  requirementsModel: () =>
-    requirementExtractor('https://example.com/v1', 'synthetic').extract('text', []),
   companyPage: () => fetchCompanyPage('https://example.com/'),
   leadPoll: () => lead(['poll'], thread),
   spawn: () => named.spawn('/usr/bin/true'),
