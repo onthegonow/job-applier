@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { z } from 'zod'
+import type { DocumentComment as Comment } from '../../src/submissions/review.schemas.js'
 import { CaptureInput } from '../../src/schemas/forms/forms.schemas.js'
 import { replaceMain, resume as editorResume } from '../../src/job-applier/drafts.js'
 import { captureSubmissionForm } from '../../src/job-applier/forms.js'
@@ -472,6 +474,32 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
     const { output } = await tool('getJobApplierRun', { runId: renewed.runId })
     return output?.outcome === 'reviewed'
   })
+
+  // What was said and what each text was made from can still be read, also of the texts replaced.
+  const post = (route: string, input: object) => app.request('POST', route, { jobId, ...input })
+  const { review: about, versions, frozen } = (await post('/editor/submission', {})).body
+  assert.equal(frozen, false)
+  const answers = about.comments.letter.history.map(({ state, after }: z.infer<typeof Comment>) => [
+    state,
+    after,
+  ])
+  assert.deepEqual(
+    answers.map(([state]: string[]) => state),
+    ['accepted', 'rejected', 'accepted', 'rejected'],
+  )
+  assert.equal(answers[2][1], text)
+  const [line] = about.comments.resume.history
+  assert.deepEqual(
+    [line.state, line.before, line.after, line.reason, line.author],
+    ['accepted', bakerLine.before, bakerLine.after, 'Shows the lead.', 'assistant'],
+  )
+  assert.equal(about.letterFrom.generated, true)
+  assert.ok(about.letterFrom.requirements.length)
+  const earlier = async (document: 'resume' | 'letter', id: string) =>
+    (await post('/editor/submission/version', { document, region: 'eu', id })).body.content
+  assert.equal(await earlier('letter', versions.letter[0].id), text)
+  assert.match(await earlier('resume', versions.resume[0].id), new RegExp(bakerLine.before))
+  assert.equal(await earlier('resume', '../draft.json'), undefined)
 
   const fields = [{ label: 'Portfolio', kind: 'file', required: false }]
   await captureSubmissionForm(

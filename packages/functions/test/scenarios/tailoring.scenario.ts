@@ -1,7 +1,8 @@
 import { pikkuScenario } from '#pikku/scenarios'
 
 export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
-  title: 'A person gets a job’s résumé, cover letter, PDFs and prepared application',
+  title:
+    'A person gets a job’s résumé, cover letter, PDFs and prepared application, and reads it all after submitting',
   tags: ['filled'],
   func: async (_services, _data, { scenario, virtualUsers }) => {
     const { visitor, assistant } = virtualUsers
@@ -98,6 +99,14 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
       { virtualUser: visitor },
     )
     await scenario.then('nothing is left', 'hasNothingToDo', undefined, { virtualUser: assistant })
+    await scenario.when('comments', 'commentsOnTheLetter', { jobId }, { virtualUser: visitor })
+    await scenario.when('submits', 'marksItSubmitted', { jobId }, { virtualUser: visitor })
+    await scenario.then(
+      'it stays readable and locked',
+      'readsWhatWasSubmitted',
+      { jobId },
+      { virtualUser: visitor },
+    )
     return { jobId }
   },
 })

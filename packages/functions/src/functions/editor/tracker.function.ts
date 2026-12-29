@@ -1,6 +1,8 @@
 import { addJob as saveJob } from '../../job-applier/add-job.js'
 import { AddJobInput, AddJobOutput } from '../../job-applier/scout.schemas.js'
 import { readSubmission } from '../../job-applier/submission.js'
+import { earlierVersion } from '../../submissions/review.js'
+import { EarlierVersionInput, EarlierVersionText } from '../../submissions/review.schemas.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
 import { requestRun } from '../../job-applier/codex-queue.js'
 import { trackerActivity } from '../../job-applier/activity.js'
@@ -95,6 +97,9 @@ export const changeJobTracker = pikkuSessionlessFunc({
       kysely,
       catalogSheets,
       data,
+      undefined,
+      false,
+      workflowService,
     )
     if (letterChecked) {
       for (const pdf of await savedLetterPdf({ kysely, catalogSheets, logger }, row.id)) {
@@ -152,11 +157,20 @@ export const getJobBoards = pikkuSessionlessFunc({
 })
 
 export const readSubmittedApplication = pikkuSessionlessFunc({
-  description: 'Read the immutable application saved when the applicant confirmed submission.',
+  description:
+    'Read the application saved when the applicant confirmed submission, with its requirements, comments and earlier versions.',
   auth: false,
   readonly: true,
   input: FocusApplicationInput,
   output: SubmissionView,
-  func: async ({ kysely, catalogSheets }, { jobId }) =>
-    readSubmission(kysely, catalogSheets, jobId),
+  func: async ({ kysely, catalogSheets, workflowService }, { jobId }) =>
+    readSubmission({ kysely, catalogSheets, workflowService }, jobId),
+})
+export const readEarlierVersion = pikkuSessionlessFunc({
+  description: 'Read one earlier version of a job’s résumé or cover letter, as it was replaced.',
+  auth: false,
+  readonly: true,
+  input: EarlierVersionInput,
+  output: EarlierVersionText,
+  func: async (_, input) => ({ content: earlierVersion(input) }),
 })

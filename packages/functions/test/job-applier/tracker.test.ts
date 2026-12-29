@@ -1,5 +1,6 @@
 import { receiveIntake, refreshOpportunities, listScoutJobs } from '../../src/job-applier/scout.js'
 import { editApplication, readSubmission } from '../../src/job-applier/submission.js'
+import { markupFile, recordComments } from '../../src/submissions/comments.js'
 import { trackerActivity } from '../../src/job-applier/activity.js'
 import { indexPassages, savedNotes } from '../../src/job-applier/document-evidence.js'
 import {
@@ -946,6 +947,31 @@ async function confirmsOnce(t: TestContext, start: string, ends: string) {
     })
     .where('jobId', '=', jobId)
     .execute()
+  // One tracked change of the person's own is open with a reply, one was accepted, one has no record.
+  const place = { jobId, document: 'resume' as const, region: 'eu' as const, run: 'manual' }
+  const mark = (type: string) => ({ suggestion_c1: { id: 'c1', userId: 'local', type } })
+  const markup = {
+    fields: {},
+    value: [
+      {
+        children: [
+          { text: 'Old', ...mark('remove') },
+          { text: 'New', ...mark('insert') },
+        ],
+      },
+    ],
+    discussions: [
+      { id: 'c1', suggestion: true, comments: ['Before times were kept', 'Shorter'] },
+      { id: 'c0', suggestion: true, comments: ['Decided long ago'] },
+    ],
+  }
+  writeJson(markupFile(place, jobId, 'manual', paths), JSON.stringify(markup))
+  const entries = [
+    { id: 'e1', kind: 'comment' as const, thread: 'c1', body: 'Shorter' },
+    { id: 'e2', kind: 'accept' as const, thread: 'c2', before: 'Led', after: 'Ran' },
+  ]
+  await recordComments(db, place, entries)
+  await recordComments(db, place, entries)
   const saved = await confirm(ready.version)
   assert.match(saved.applied, /^\d{4}-\d{2}-\d{2}$/)
   assert.ok(Date.parse(saved.submittedAt!))
@@ -978,10 +1004,44 @@ async function confirmsOnce(t: TestContext, start: string, ends: string) {
     { ...meta, action: 'save', answer: '8', expectedAnswerId: answerId },
     paths,
   )
-  const { snapshot } = await readSubmission(db, store, jobId)
+  const reopened = () => readSubmission({ kysely: db, catalogSheets: store }, jobId, paths)
+  await recordComments(db, place, [{ id: 'e3', kind: 'reject', thread: 'c3', before: 'Late' }])
+  const sent = await reopened()
+  const { snapshot, frozen, review } = sent
+  assert.equal(frozen, true)
+  const [open, ...more] = review.comments.resume.open
+  assert.deepEqual([open.before, open.after, open.author, more], ['Old', 'New', 'person', []])
+  assert.deepEqual(
+    open.replies.map(({ text, atMs }) => [text, !!atMs]),
+    [
+      ['Before times were kept', false],
+      ['Shorter', true],
+    ],
+  )
+  const history = ({ review }: typeof sent) =>
+    review.comments.resume.history.map((each) => [each.state, each.before, !!each.atMs])
+  const kept = [
+    ['accepted', 'Led', true],
+    ['unknown', null, false],
+  ]
+  assert.deepEqual(history(sent), kept)
+  // What was sent before all this was kept is read from what is saved now, and says so.
+  await db
+    .updateTable('jobApplierSubmissions')
+    .set({ snapshotJson: JSON.stringify(snapshot) })
+    .execute()
+  const old = await reopened()
+  assert.deepEqual([old.frozen, old.snapshot?.pages.length], [false, 1])
+  assert.deepEqual(history(old), [['rejected', 'Late', true], ...kept])
   assert.equal(snapshot?.pages[0].fields[0].answer, '7')
   assert.equal(snapshot?.pages[0].fields[0].verified, true)
   assert.equal((await db.selectFrom('jobApplierSubmissions').selectAll().execute()).length, 1)
+  await db.deleteFrom('jobApplierSubmissions').execute()
+  const unsaved = await reopened()
+  assert.deepEqual(
+    [unsaved.snapshot, unsaved.frozen, history(unsaved)],
+    [null, false, history(old)],
+  )
 }
 void test('tray confirmation freezes the verified revision and steps once, leaving outreach open', (t) =>
   confirmsOnce(t, 'New', 'Applied'))

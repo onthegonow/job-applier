@@ -16,6 +16,7 @@ import {
 } from '../../job-applier/outline.schemas.js'
 
 import { WorkflowRunOutput } from '../../schemas/workflow/workflow.schemas.js'
+import { recordLetterAnswer } from '../../submissions/comments.js'
 import { saveOutline, runPath, lockedPlan } from '../../job-applier/outline.js'
 import { permitsLetter } from '../../job-applier/tracker.js'
 
@@ -216,8 +217,12 @@ export const decideDocumentProposal = pikkuSessionlessFunc({
     const { proposal, data, open, region } = found
 
     if (document === 'letter') {
+      const about = { jobId, region, runId }
+      const before = readDraft(jobId, jobApplierPaths()).current?.text ?? ''
+      const texts = { before, after: proposal.text }
       if (!approve) {
         await declineLetter(kysely, jobId, runId)
+        await recordLetterAnswer(kysely, about, false, texts)
         return {
           state: 'declined' as const,
           changes: [],
@@ -230,6 +235,7 @@ export const decideDocumentProposal = pikkuSessionlessFunc({
       })
       if (!appliedVersion)
         throw new ConflictError('The letter was changed meanwhile, so it was left as it is.')
+      await recordLetterAnswer(kysely, about, true, texts)
       return {
         state: 'accepted' as const,
         changes: [],
