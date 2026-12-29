@@ -123,9 +123,6 @@ async function saveResume(file: File) {
 }
 
 export const useSaveResume = () => useSave(saveResume)
-type Preferences = Parameters<typeof desktop.post<'/onboarding/resume/preferences'>>[1]
-export const useSavePreferences = () =>
-  useSave((input: Preferences) => desktop.post('/onboarding/resume/preferences', input))
 export const useSuggestSearch = () =>
   useSave<void>(() => desktop.post('/onboarding/search/suggest', {}))
 export const useFinish = () => useSave<void>(() => desktop.post('/onboarding/finish', {}))

@@ -196,7 +196,8 @@ export function Ranking() {
     )
   }
   return (
-    <div className="space-y-6">
+    // Relative, or the text for screen readers would stretch the window.
+    <div className="relative space-y-6">
       <div className="space-y-1 text-sm text-pretty">
         <p>{m.targets__rankIntro()}</p>
         <p className="text-muted-foreground">{m.targets__rankHow()}</p>

@@ -1,15 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle } from 'lucide-react'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef } from 'react'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
 import { RadioGroup, RadioGroupItem } from '@project/blocks/ui/radio-group'
 import { asI18n, m } from '@/i18n/messages'
+import { byField, unlike, useAutosave, useTyped } from '@/lib/autosave'
 import { desktop } from '@/lib/desktop'
 import { problem } from '@/lib/preview'
 import { workProblem, type Setup } from '@/lib/provider'
+import { SaveState } from './settings/SaveState'
 
 const mailKey = ['mail-settings']
 /** The choice that turns email checks off. No address is this word, so an empty field never is. */
@@ -42,8 +44,11 @@ function useMailboxes({ assistants, active }: Setup) {
   return { list, look, ready, name: assistant?.name ?? m.provider__theAssistant() }
 }
 
-export const useMailSettings = () =>
-  useQuery({ queryKey: mailKey, queryFn: () => desktop.post('/editor/mail/settings', {}) })
+const readMail = () => desktop.post('/editor/mail/settings', {})
+type MailView = Awaited<ReturnType<typeof readMail>>
+type Mail = { mailbox: string; enabled: boolean }
+const savedMail = ({ mailbox, enabled }: MailView): Mail => ({ mailbox: mailbox ?? '', enabled })
+export const useMailSettings = () => useQuery({ queryKey: mailKey, queryFn: readMail })
 
 /** Which mailbox email checks read. Until the person chose one, no email is checked. */
 export function MailSetting({ setup }: { setup: Setup }) {
@@ -51,20 +56,27 @@ export function MailSetting({ setup }: { setup: Setup }) {
   const id = useId()
   const saved = useMailSettings()
   const { list, look, ready, name } = useMailboxes(setup)
-  const [draft, edit] = useState<string>()
-  const save = useMutation({
-    mutationFn: (change: { mailbox?: string; enabled?: boolean }) =>
-      desktop.post('/editor/mail/settings', change),
-    onSuccess: (data, { mailbox }) => {
-      client.setQueryData(mailKey, data)
-      if (mailbox !== undefined) edit(undefined)
-      // The tray shows the email check only once a mailbox is set.
-      void client.invalidateQueries({ queryKey: ['actions'] })
-    },
+  const { now, change, ...saving } = useAutosave<Mail, MailView>({
+    name: 'mail-setting',
+    queryKey: mailKey,
+    view: saved.data,
+    read: readMail,
+    saved: savedMail,
+    merge: byField,
+    send: (mail, view) => desktop.post('/editor/mail/settings', unlike(mail, savedMail(view))),
+    // The tray shows the email check only once a mailbox is set.
+    onSaved: () => void client.invalidateQueries({ queryKey: ['actions'] }),
   })
-  if (!saved.data) return saved.isError ? <p role="alert">{m.flow__error()}</p> : null
+  const commit = (_field: 'mailbox', text: string) => {
+    const mailbox = text.trim()
+    if (!mailbox) return
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mailbox)) return m.provider__mailWrong()
+    change((mail) => ({ ...mail, mailbox }))
+  }
+  const typed = useTyped<'mailbox'>('mailbox', commit, { whole: true })
+  if (!now) return saved.isError ? <p role="alert">{m.flow__error()}</p> : null
 
-  const { mailbox: current, enabled } = saved.data
+  const { mailbox: current, enabled } = now
   const { state, mailboxes = [], unnamed = 0, problem: code } = list.data ?? {}
   const looking = state === 'looking' || look.isPending
   // Without a mail tool the assistant gives the task back. For the person that is the same.
@@ -73,10 +85,7 @@ export function MailSetting({ setup }: { setup: Setup }) {
     (state === 'failed' && code === 'unavailable')
   const failed = state === 'failed' && !none
   const options = [...new Set([...(current ? [current] : []), ...mailboxes])]
-  const only = !current && mailboxes.length === 1 && !unnamed ? mailboxes[0] : undefined
-  const choice = draft ?? current ?? only
   const types = !looking && (failed || unnamed > 0)
-  const typed = draft !== undefined && draft !== off && !options.includes(draft)
   const status = looking
     ? m.provider__mailLooking({ name })
     : none
@@ -99,83 +108,70 @@ export function MailSetting({ setup }: { setup: Setup }) {
         )}
         {status}
       </p>
-      <form
-        className="space-y-3"
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (save.isPending || !choice || choice === current) return
-          save.mutate(choice === off ? { mailbox: '', enabled: false } : { mailbox: choice.trim() })
-        }}
-      >
-        {options.length > 0 && (
-          <RadioGroup
-            aria-labelledby={id}
-            value={typed ? '' : (choice ?? '')}
-            onValueChange={(value) => edit(value)}
-          >
-            {options.map((address, i) => (
-              <div key={address} className="flex items-center gap-2">
-                <RadioGroupItem id={`${id}-${i}`} value={address} />
-                <Label htmlFor={`${id}-${i}`} className="min-w-0 break-all">
-                  {address === current ? m.provider__mailCurrent({ address }) : asI18n(address)}
-                </Label>
-              </div>
-            ))}
-            {current && (
-              <div className="flex items-center gap-2">
-                <RadioGroupItem id={`${id}-off`} value={off} />
-                <Label htmlFor={`${id}-off`}>{m.provider__mailOff()}</Label>
-              </div>
-            )}
-          </RadioGroup>
-        )}
-        {types && (
-          <div className="space-y-1">
-            <Label htmlFor={`${id}-typed`}>{m.provider__mailbox()}</Label>
-            <Input
-              id={`${id}-typed`}
-              type="email"
-              autoComplete="email"
-              value={typed ? draft : ''}
-              onChange={(event) => edit(event.target.value || undefined)}
-            />
-          </div>
-        )}
-        <div className="flex flex-wrap gap-2">
-          {(options.length > 0 || types) && (
-            <Button
-              type="submit"
-              size="sm"
-              aria-disabled={save.isPending || !choice || choice === current}
-            >
-              {choice === off ? m.provider__mailTurnOff() : m.provider__mailUse()}
-            </Button>
+      {options.length > 0 && (
+        <RadioGroup
+          aria-labelledby={id}
+          value={current}
+          onValueChange={(value) =>
+            change((mail) =>
+              value === off ? { mailbox: '', enabled: false } : { ...mail, mailbox: value },
+            )
+          }
+        >
+          {options.map((address, i) => (
+            <div key={address} className="flex items-center gap-2">
+              <RadioGroupItem id={`${id}-${i}`} value={address} />
+              <Label htmlFor={`${id}-${i}`} className="min-w-0 break-all">
+                {address === current ? m.provider__mailCurrent({ address }) : asI18n(address)}
+              </Label>
+            </div>
+          ))}
+          {current && (
+            <div className="flex items-center gap-2">
+              <RadioGroupItem id={`${id}-off`} value={off} />
+              <Label htmlFor={`${id}-off`}>{m.provider__mailOff()}</Label>
+            </div>
           )}
-          {ready && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              aria-disabled={looking}
-              onClick={() => {
-                if (!looking) look.mutate()
-              }}
-            >
-              {m.provider__mailLook()}
-            </Button>
-          )}
+        </RadioGroup>
+      )}
+      {types && (
+        <div className="space-y-1">
+          <Label htmlFor={`${id}-typed`}>{m.provider__mailbox()}</Label>
+          <Input
+            id={`${id}-typed`}
+            type="email"
+            autoComplete="email"
+            aria-invalid={!!typed.problems.mailbox}
+            value={typed.text('mailbox', '')}
+            onChange={(event) => typed.type('mailbox', event.target.value)}
+            onBlur={() => typed.leave('mailbox')}
+            onKeyDown={(event) => event.key === 'Enter' && typed.leave('mailbox')}
+          />
+          {typed.problems.mailbox && <p role="alert">{typed.problems.mailbox}</p>}
         </div>
-      </form>
+      )}
+      {ready && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          aria-disabled={looking}
+          onClick={() => {
+            if (!looking) look.mutate()
+          }}
+        >
+          {m.provider__mailLook()}
+        </Button>
+      )}
       <Label>
         <Checkbox
           checked={enabled}
-          disabled={save.isPending || !current}
-          onCheckedChange={(on) => save.mutate({ enabled: on === true })}
+          disabled={!current}
+          onCheckedChange={(on) => change((mail) => ({ ...mail, enabled: on === true }))}
         />
         {m.provider__mailAuto()}
       </Label>
-      {save.isSuccess && <p role="status">{m.provider__mailSaved()}</p>}
-      {save.isError && <p role="alert">{problem(save.error, m.flow__error())}</p>}
+      <SaveState {...saving} saved={!!current} />
       {(look.isError || list.isError) && (
         <p role="alert">{problem(look.error ?? list.error, m.provider__mailFailed({ name }))}</p>
       )}
