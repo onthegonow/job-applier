@@ -380,13 +380,13 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
 export async function readSearchTargets(
   services: Pick<SingletonServices, 'kysely' | 'workflowService'>,
 ): Promise<SearchTargetsView> {
-  const [{ roles, industries, version, savedAt }, { suggested }] = await Promise.all([
+  const [targets, { suggested }] = await Promise.all([
     readTargets(services.kysely),
     readOnboarding(services.kysely, jobApplierPaths(), services.workflowService),
   ])
   const { state, problem, ideas } = suggested
   return {
-    ...{ roles, industries, version, savedAt },
+    ...targets,
     suggested: {
       ...{ state, problem },
       roles: (ideas?.roles ?? []).map(({ text: name, reason, titles }) => ({
