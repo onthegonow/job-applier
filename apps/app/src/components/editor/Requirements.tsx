@@ -48,6 +48,12 @@ export const useArchive = (jobId: string) =>
     retry: (failures, error) => !postingMissing(error) && failures < 3,
     queryFn: () => desktop.post('/editor/getJobArchive', { id: jobId }),
   })
+type Extracted = Pick<Requirement, 'id' | 'text' | 'quote'> & { importance: string }
+export const toRequirements = (rows: Extracted[]): Requirement[] =>
+  rows.map(({ id, text, quote, importance }, i) => ({
+    ...{ id, text, quote, number: i + 1, nodes: [] },
+    group: importance === 'preferred' ? 'preferred' : 'core',
+  }))
 export function useRequirements(jobId: string) {
   const archive = useArchive(jobId)
   const sheet = useQuery({
@@ -59,15 +65,7 @@ export function useRequirements(jobId: string) {
   })
   const fromSheet = sheet.data?.status === 'ready'
   const items = useMemo<Requirement[]>(
-    () =>
-      (sheet.data?.requirements ?? []).map((row, i) => ({
-        id: row.id,
-        text: row.text,
-        quote: row.quote,
-        number: i + 1,
-        group: row.importance === 'preferred' ? 'preferred' : 'core',
-        nodes: [],
-      })),
+    () => toRequirements(sheet.data?.requirements ?? []),
     [sheet.data],
   )
   return {
@@ -270,7 +268,7 @@ function Review({
   inspect: (row: Finding) => void
   selected?: Finding
 }) {
-  const { paneKey, jobId, select, active } = useAttribution()
+  const { paneKey, jobId, select, active, saved } = useAttribution()
   const client = useQueryClient()
   const linked = useContext(ReviewLinks)
   const rankKey = ['rank', jobId]
@@ -315,21 +313,23 @@ function Review({
             enableHiding: false,
             cell: ({ table, row: { original: r } }) => (
               <div className="flex items-center gap-1">
-                <PriorityHandle
-                  position={r.number}
-                  text={r.text}
-                  disabled={!!active || pending}
-                  sorted={table
-                    .getState()
-                    .sorting.some((sort) => sort.id !== 'number' || sort.desc)}
-                  onMove={(to) => {
-                    const ids = rows.map((item) => item.id)
-                    const [moved] = ids.splice(r.number - 1, 1)
-                    ids.splice(to - 1, 0, moved)
-                    reorder.mutate(ids)
-                  }}
-                  count={rows.length}
-                />
+                {!saved && (
+                  <PriorityHandle
+                    position={r.number}
+                    text={r.text}
+                    disabled={!!active || pending}
+                    sorted={table
+                      .getState()
+                      .sorting.some((sort) => sort.id !== 'number' || sort.desc)}
+                    onMove={(to) => {
+                      const ids = rows.map((item) => item.id)
+                      const [moved] = ids.splice(r.number - 1, 1)
+                      ids.splice(to - 1, 0, moved)
+                      reorder.mutate(ids)
+                    }}
+                    count={rows.length}
+                  />
+                )}
                 <HighlightButton kind={kind} row={r} onBegin={onBegin} />
                 {m.job__rownum({ number: r.number })}
               </div>
@@ -371,6 +371,25 @@ function Review({
   )
 }
 
+type Assessed = NonNullable<NonNullable<ReturnType<typeof useReview>['data']>['review']>
+/** Each requirement with what a saved assessment says about it. Its quotes are found in `text`. */
+export function assessed(items: Requirement[], review: Assessed | null, text: string): Finding[] {
+  return items.map((item) => {
+    // A rank change must never move a finding to another qualification.
+    const at = review?.pending ? -1 : (review?.criteria.findIndex((c) => matches(c, item)) ?? -1)
+    const finding = review?.findings[at]
+    return {
+      ...item,
+      status: finding?.status ?? 'unchecked',
+      reason: finding?.reason ?? '',
+      refs: (finding?.quotes ?? []).map((quote) => {
+        const start = text.indexOf(quote)
+        return { start, end: start + quote.length, quote }
+      }),
+    }
+  })
+}
+
 export function useAssessment(
   jobId: string,
   document: DocumentKind,
@@ -408,24 +427,14 @@ export function useAssessment(
   const bodyMatches = review?.bodyOnly && revision === review.revision
   const previous = review && !bodyMatches ? review.text : text
   const stale = !!review && ((!bodyMatches && review.text !== text) || !sameCriteria)
+  // Only the assistant judges a requirement, so one it has not seen is not checked yet.
   const rows = useMemo<Finding[]>(
     () =>
-      items.map((item, i) => {
-        // Only the assistant judges a requirement, so one it has not seen is not checked yet.
-        const finding = judged?.findings[indexes[i]]
-        return {
-          ...item,
-          status: finding?.status ?? 'unchecked',
-          reason: finding?.reason ?? '',
-          refs: (finding?.quotes ?? [])
-            .map((quote) => {
-              const start = previous.indexOf(quote)
-              return { start, end: start + quote.length, quote }
-            })
-            .filter((ref) => ref.start >= 0),
-        }
-      }),
-    [items, judged, indexes, previous],
+      assessed(items, judged ?? null, previous).map((row) => ({
+        ...row,
+        refs: row.refs.filter((ref) => ref.start >= 0),
+      })),
+    [items, judged, previous],
   )
   const attributed = useMemo(
     () =>

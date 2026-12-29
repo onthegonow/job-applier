@@ -18,24 +18,21 @@ import { Popover, PopoverTrigger, PopoverContent } from '@project/blocks/ui/popo
 import { MessageSquarePlus, MessageSquareText } from 'lucide-react'
 import { asI18n, m } from '@/i18n/messages'
 import type { Reason } from './decisions'
+import { reasons } from './reasons'
 
 // Plate @plate/discussion-kit stores thread data in plugin options. The lab
 // has one local author and uses the existing requirement gutter for threads.
-export const DiscussionSave = createContext<((threads: Discussion[]) => void) | undefined>(
-  undefined,
-)
+/** What was written just now, for the record of comments. */
+type Written = { thread: string; quote?: string; body: string }
+export const DiscussionSave = createContext<
+  ((threads: Discussion[], written?: Written) => void) | undefined
+>(undefined)
 export type Discussion = {
   id: string
   quote?: string
   comments: string[]
   suggestion?: boolean
   reason?: Reason
-}
-const reasons: Record<Reason, typeof m.lab__reasonWording> = {
-  wording: m.lab__reasonWording,
-  untrue: m.lab__reasonUntrue,
-  irrelevant: m.lab__reasonIrrelevant,
-  length: m.lab__reasonLength,
 }
 export const discussionPlugin = createPlatePlugin({
   key: 'discussion',
@@ -134,7 +131,7 @@ export function CommentComposer({
       ? all.map((d) => (d.id === id ? { ...d, comments: [...d.comments, text.trim()] } : d))
       : [{ id, quote, comments: [text.trim()], suggestion: !!replyTo }, ...all]
     editor.setOption(discussionPlugin, 'discussions', next)
-    save?.(next)
+    save?.(next, { thread: id, quote, body: text.trim() })
     setRange(null)
     saved({ text })
     setOpen(false)

@@ -245,7 +245,7 @@ main:has([data-requirements-position]) {
 @container (width < 42rem) {
   .resume-changes {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: repeat(2, minmax(0, 1fr));
   }
 }
 

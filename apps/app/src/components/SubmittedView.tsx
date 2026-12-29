@@ -3,8 +3,9 @@ import { LockKeyhole, CircleCheck } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@project/blocks/ui/card'
 import { Button } from '@project/blocks/ui/button'
 import { m, asI18n } from '@/i18n/messages'
-import { desktop } from '@/lib/desktop'
 import type { Job } from '@/lib/tracker'
+import { readSubmission } from './submitted/submission'
+import { SubmittedDocument } from './submitted/SubmittedDocument'
 
 function savedAnswer(value: string | string[]) {
   const text = Array.isArray(value) ? value.join(', ') : value
@@ -14,12 +15,19 @@ function savedAnswer(value: string | string[]) {
 export function SubmittedView({ job, path }: { job: Job; path: string }) {
   const query = useQuery({
     queryKey: ['submission', job.id],
-    queryFn: () => desktop.post('/editor/submission', { jobId: job.id }),
+    queryFn: () => readSubmission(job.id),
   })
   const copy = query.data?.snapshot
-  const resume = path === '/app/resume'
-  const letter = path === '/app/letters'
-  const title = resume ? m.nav__home() : letter ? m.nav__letters() : m.nav__forms()
+  const document =
+    path === '/app/resume' ? 'resume' : path === '/app/letters' ? 'letter' : undefined
+  if (query.data && document)
+    return <SubmittedDocument key={document} job={job} document={document} data={query.data} />
+  const title =
+    document === 'resume'
+      ? m.nav__home()
+      : document === 'letter'
+        ? m.nav__letters()
+        : m.nav__forms()
   const missing = <p className="text-muted-foreground">{m.flow__noSnapshot()}</p>
   return (
     <Card className="mx-auto my-5 max-w-4xl">
@@ -41,23 +49,6 @@ export function SubmittedView({ job, path }: { job: Job; path: string }) {
           m.job__loading()
         ) : !copy ? (
           missing
-        ) : resume ? (
-          copy.resume ? (
-            <iframe
-              title={title}
-              sandbox=""
-              srcDoc={copy.resume}
-              className="h-192 max-h-dvh w-full rounded-md border"
-            />
-          ) : (
-            missing
-          )
-        ) : letter ? (
-          copy.letter ? (
-            <p className="whitespace-pre-wrap">{asI18n(copy.letter)}</p>
-          ) : (
-            missing
-          )
         ) : !copy.pages.length ? (
           missing
         ) : (

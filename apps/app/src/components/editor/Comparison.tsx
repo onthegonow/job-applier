@@ -46,7 +46,7 @@ export function Comparison({
   children: ReactNode
 }) {
   const { job } = useJob()
-  const { select, paneKey } = useAttribution()
+  const { select, paneKey, saved } = useAttribution()
   const [position, setPosition] = usePaneChoice(
     paneKey + ':position',
     readPane('requirements-position') === 'top' ? 'top' : 'left',
@@ -100,7 +100,7 @@ export function Comparison({
               )
             })}
           </div>
-          {job && <SheetReview paneKey={paneKey} />}
+          {job && !saved && <SheetReview paneKey={paneKey} />}
           <div className={single ? 'hidden' : 'flex items-center gap-1'}>
             <Button
               size="icon-sm"

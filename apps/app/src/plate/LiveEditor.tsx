@@ -4,10 +4,10 @@ import { Button } from '@project/blocks/ui/button'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { usePaneScroll } from '@/lib/pane'
 import { m } from '@/i18n/messages'
-import { PlateWorkspace, type PlateSnapshot } from './PlateWorkspace'
+import { PlateWorkspace, type Entry, type PlateSnapshot } from './PlateWorkspace'
 import { project } from './model'
 
-type Props = Omit<ComponentProps<typeof PlateWorkspace>, 'initial' | 'onSave'> & {
+type Props = Omit<ComponentProps<typeof PlateWorkspace>, 'initial' | 'onSave' | 'onRecord'> & {
   jobId?: string
   fork?: string
   region: 'eu' | 'us' | 'eu-enterprise'
@@ -64,6 +64,8 @@ function Session({
   const version = useRef(source.version)
   const [next, setNext] = useState<PlateSnapshot>()
   const [conflict, setConflict] = useState(false)
+  // Kept until a save took them, so a save that is tried again sends them again.
+  const entries = useRef<Entry[]>([])
   const scroll = usePaneScroll(['plate', jobId ?? fork, region, editor.kind].join(':'))
   const root = useRef<HTMLDivElement>(null)
   useEffect(
@@ -74,13 +76,14 @@ function Session({
     mutationFn: async (snapshot: PlateSnapshot) => {
       await commit?.(snapshot, previous.current)
       previous.current = snapshot.pending
+      const sent = entries.current
       const saved = await desktop.post('/editor/annotations', {
         document: editor.kind,
         jobId,
         fork,
         region,
         run,
-        save: { version: version.current, snapshot: JSON.stringify(snapshot) },
+        save: { version: version.current, snapshot: JSON.stringify(snapshot), entries: sent },
       })
       if (saved.conflict) {
         version.current = saved.version
@@ -88,6 +91,7 @@ function Session({
         return
       }
       version.current = saved.version
+      entries.current = entries.current.filter((entry) => !sent.includes(entry))
       setNext((old) => (old === snapshot ? undefined : old))
     },
   })
@@ -132,6 +136,7 @@ function Session({
         {...editor}
         changes={changes}
         initial={initial}
+        onRecord={(added) => entries.current.push(...added)}
         onSave={(snapshot) => {
           onEdit?.(snapshot)
           setNext(snapshot)
