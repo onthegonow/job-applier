@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
@@ -12,10 +12,32 @@ const base = process.env.PIKKUSTUDIO_FRONTEND_BASE || '/'
 // its own prepared packages and leaves compiling the translations to the first.
 const second = !!process.env.VITE_SECOND_SERVER
 
+/**
+ * Pikku writes its client again each time it generates, for a migration too, and mostly only the
+ * paths of types differ. Then nothing that runs has changed, so the page must not reload.
+ */
+function keepPageWhenGenerating(): Plugin {
+  const served = new Map<string, string>()
+  const running = (code: string) => code.replace(/^import type .*$/gm, '')
+  return {
+    name: 'keep-page-when-generating',
+    apply: 'serve',
+    enforce: 'pre',
+    transform(code, id) {
+      if (/\.gen\.ts$/.test(id)) served.set(id, running(code))
+    },
+    async hotUpdate({ file, read }) {
+      const before = served.get(file)
+      if (before !== undefined && before === running(await read())) return []
+    },
+  }
+}
+
 export default defineConfig({
   base,
   cacheDir: second ? 'node_modules/.vite-second' : 'node_modules/.vite',
   plugins: [
+    keepPageWhenGenerating(),
     // Compile messages/*.json → src/paraglide so `m` resolves, with HMR
     // on message edits. Must run first.
     !second && paraglideVitePlugin({ project: './project.inlang', outdir: './src/paraglide' }),

@@ -4,7 +4,7 @@ import { openLockFile } from '../job-applier/storage.js'
 /** `flock` flags, the same on macOS and Linux. */
 const EXCLUSIVE_OR_FAIL = 2 | 4
 
-let held = false
+const held = new Set<string>()
 
 /**
  * Takes the data folder for this process, so no second server migrates or
@@ -15,7 +15,7 @@ let held = false
  * runs, and Bun refuses that once any database has been opened.
  */
 export async function lockDataFolder(dir: string): Promise<void> {
-  if (held) return
+  if (held.has(dir)) return
   const { dlopen } = await import('bun:ffi')
   const { symbols } = dlopen(
     process.platform === 'darwin' ? '/usr/lib/libSystem.B.dylib' : 'libc.so.6',
@@ -26,5 +26,5 @@ export async function lockDataFolder(dir: string): Promise<void> {
     throw new Error(`Another Job Applier server is already using ${dir}.`)
   }
   // Left open for as long as the process lives.
-  held = true
+  held.add(dir)
 }

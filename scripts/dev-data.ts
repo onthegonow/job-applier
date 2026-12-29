@@ -1,6 +1,7 @@
 // The hot-reloading app on real data: `bun run dev:live` on the installed app's own data,
 // `bun run dev:copy` on a private preview copy, and `bun run dev:copy --onboarding` on the empty
-// folder of a new person. `bun run dev:deploy` moves a running dev:live to the newest main. See "Run locally" in the README.
+// folder of a new person. `bun run dev:deploy` moves a running dev:live to the newest main and
+// loads the branch it is run from. See "Run locally" in the README.
 //
 // Vite serves the pages and reloads them itself. A saved backend file restarts the API server,
 // after Pikku has generated again if the edit changed more than the inside of a function.
@@ -44,6 +45,10 @@ const checkout = fileURLToPath(new URL('..', import.meta.url))
 const scratch = join(checkout, '.pikku-runtime')
 const installed = join(homedir(), 'Library/Application Support/Job Applier/Data')
 const migrations = join(checkout, 'db/sqlite')
+const migrationFiles = () =>
+  readdirSync(migrations)
+    .filter((file) => /^[^.].*\.sql$/.test(file))
+    .sort()
 /** The exit code of `config.ts` when another server holds the data folder. */
 const inUse = 75
 /** The exit code of a live server that wants to be started again on newer code. */
@@ -101,11 +106,14 @@ async function prepare(data: string, backup: boolean) {
     const retried = existsSync(join(data, 'backups', before + '.db'))
     const saved = copy(retried ? `${before}-${Date.now()}` : before)
     // Never `allowDestructive`: Pikku then refuses a migration that drops data.
+    const said = (names: string[] = []) =>
+      names.length && console.log('Migrations applied: ' + names.join(', '))
     const { applied } = await migrate(executor, migrations).catch((error: Error) => {
+      said((error as Error & { applied?: string[] }).applied)
       const kept = backup ? ` The data from before it is in ${saved}` : ''
       throw new Error(`Migration failed: ${error.message.replace(/\s+/g, ' ')}${kept}`)
     })
-    console.log('Migrations applied: ' + applied.join(', '))
+    said(applied)
   } finally {
     db.close()
   }
@@ -240,7 +248,7 @@ const onboardingFile = join(scratch, 'dev-onboarding.json')
 async function onboardingSettings(fresh: boolean): Promise<Settings> {
   const data = onboardingFolder(resolve(checkout))
   if (fresh) {
-    // In a process of its own: one process can hold one folder's lock, and this one needs another.
+    // In a process of its own: removing it takes the folder's lock, which ends with the process.
     const args = ['--no-env-file', fileURLToPath(import.meta.url), 'copy', '--onboarding', '--done']
     if (spawnSync(process.execPath, args, { stdio: 'inherit' }).status) process.exit(1)
   }
@@ -255,8 +263,19 @@ async function onboardingSettings(fresh: boolean): Promise<Settings> {
 /** What dev:deploy asks of the running dev:live, and what that answers. Both are in `scratch`. */
 const deployFile = 'dev-deploy.json'
 const answerFile = 'dev-deployed.json'
-type Deploy = { id: string; restart: boolean }
-type Answer = { id: string | null; ok: boolean; notes: string[] }
+type Deploy = {
+  id: string
+  restarts: Restarts
+  /** Pikku generates first: something other than functions changed. */
+  generate: boolean
+  from: string
+  to: string
+  files: string[]
+  /** Why the code went back to `from`. */
+  failed?: string
+}
+/** `applied`: the migrations that the data has. A dev:live that is older than this gives none. */
+type Answer = { id: string | null; ok: boolean; notes: string[]; applied: string[] }
 
 function readFile<T>(folder: string, name: string): T | undefined {
   try {
@@ -271,13 +290,47 @@ function putFile(folder: string, name: string, value: Deploy | Answer) {
   renameSync(join(folder, name + '.part'), join(folder, name))
 }
 
-/** The changes that a running dev:live does not pick up by itself. */
-export const needsRestart = (files: string[]) =>
-  files.some((file) =>
-    /^(db\/sqlite\/|scripts\/(dev|preview)-data\.ts$|pikku\.config\.json$|bun\.lock$|(.+\/)?package\.json$)/.test(
-      file,
-    ),
-  )
+/** `all` is the page server too, `api` only the API server, and `null` nothing. */
+type Restarts = 'all' | 'api' | null
+
+/** What a package.json says that no running program depends on. */
+const asides = new Set(
+  'name version private description license author repository homepage bugs keywords scripts'.split(
+    ' ',
+  ),
+)
+const installs = (json: string) => {
+  try {
+    const fields = Object.entries(JSON.parse(json) as object).filter(([name]) => !asides.has(name))
+    return JSON.stringify(fields.sort(([a], [b]) => (a < b ? -1 : 1)))
+  } catch {
+    return json
+  }
+}
+
+/**
+ * What has to start again for these changed files. Vite reloads pages, styles, translations and
+ * its own settings itself, so only other dependencies end it: it prepares those when it starts.
+ * `versions` gives a file's text before and after.
+ */
+export function needsRestart(
+  files: string[],
+  versions: (file: string) => [string, string],
+): Restarts {
+  const packages = files.filter((file) => /(^|\/)package\.json$/.test(file))
+  if (files.some((file) => /^(bun\.lock$|patches\/)/.test(file))) return 'all'
+  for (const file of packages) {
+    const [before, after] = versions(file)
+    if (installs(before) !== installs(after)) return 'all'
+  }
+  const api =
+    /^((packages\/(functions|emails)\/src|db|integrations|release)\/|pikku\.config\.json$)/
+  if (files.some((file) => api.test(file) && written(file))) return 'api'
+  // The API reads the app's version when it starts.
+  const [before, after] = files.includes('package.json') ? versions('package.json') : ['', '']
+  const version = (json: string) => /"version":\s*"[^"]*"/.exec(json)?.[0]
+  return version(before) === version(after) ? null : 'api'
+}
 
 /** Why a checkout must stay where it is, or null. */
 export function blocked(state: { branch: string; changes: string; ahead: number }) {
@@ -288,57 +341,104 @@ export function blocked(state: { branch: string; changes: string; ahead: number 
   return null
 }
 
-async function deploy(target: string) {
-  if (!existsSync(join(target, '.git'))) throw new Error('No checkout at ' + target)
-  const command = (cwd: string, program: string, ...args: string[]) => {
-    const { status, stdout, stderr, error } = spawnSync(program, args, { cwd, encoding: 'utf8' })
-    if (status !== 0)
-      throw new Error(
-        `Failed: ${basename(program)} ${args.join(' ')}\n${error?.message ?? stderr + stdout}`,
-      )
-    return stdout.trimEnd()
+function command(cwd: string, program: string, ...args: string[]) {
+  const { status, stdout, stderr, error } = spawnSync(program, args, { cwd, encoding: 'utf8' })
+  if (status !== 0)
+    throw new Error(
+      `Failed: ${basename(program)} ${args.join(' ')}\n${error?.message ?? stderr + stdout}`,
+    )
+  return stdout.trimEnd()
+}
+
+/** Puts the newer code in place, or all of the older code back if that fails. */
+function move(target: string, { from, to, files, restarts }: Omit<Deploy, 'id' | 'generate'>) {
+  const place = (commit: string) => {
+    command(target, 'git', 'checkout', '--quiet', '--detach', commit)
+    if (restarts === 'all') command(target, process.execPath, 'install', '--frozen-lockfile')
+    // Vite compiles them too, but a page must not ask for a new text before it is there.
+    if (files.some((file) => /^apps\/app\/(messages|project\.inlang)\//.test(file)))
+      command(join(target, 'apps/app'), process.execPath, 'run', 'i18n:compile')
   }
-  const git = (...args: string[]) => command(target, 'git', ...args)
-
-  git('fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main')
-  const reason = blocked({
-    branch: git('branch', '--show-current'),
-    changes: git('status', '--porcelain'),
-    ahead: Number(git('rev-list', '--count', 'origin/main..HEAD')),
-  })
-  if (reason) throw new Error(`Not deployed. ${target} was left alone: ${reason}`)
-  const [from, to] = [git('rev-parse', 'HEAD'), git('rev-parse', 'origin/main')] as const
-  if (from === to) return console.log(`Already at ${to.slice(0, 7)}. Nothing to deploy.`)
-  const files = git('diff', '--name-only', '--no-renames', from, to).split('\n')
-
-  // Taking the lock says that no dev server runs there, and keeps one from starting meanwhile.
-  const there = join(target, '.pikku-runtime')
-  mkdirSync(there, { recursive: true })
-  const running = await lockDataFolder(there).then(
-    () => false,
-    () => true,
-  )
-  git('checkout', '--quiet', '--detach', to)
   try {
-    if (files.includes('bun.lock')) {
-      command(target, process.execPath, 'install', '--frozen-lockfile')
-      console.log('Dependencies installed.')
-    }
-    command(join(target, 'apps/app'), process.execPath, 'run', 'i18n:compile')
+    place(to)
   } catch (error) {
-    // Back, so that running this again does all of it again.
-    git('checkout', '--quiet', '--detach', from)
+    place(from)
     throw error
   }
-  console.log(`${target}: ${from.slice(0, 7)} → ${to.slice(0, 7)}`)
-  if (!running) return console.log('dev:live is not running there. It uses this when you start it.')
-  if (!readFile<Answer>(there, answerFile))
-    throw new Error(
-      'The dev server that runs there does not listen for deploys: it is an older one, dev:copy, or still starting. Run dev:live there again, once.',
-    )
+}
 
-  const request: Deploy = { id: randomBytes(8).toString('hex'), restart: needsRestart(files) }
-  const answer = await new Promise<Answer>((done, failed) => {
+/** A branch that is in the running dev:live and not on main yet. */
+type Loaded = { branch: string; commit: string }
+
+/** What `combine` wrote into its commit. No other commit has any. */
+const loadedIn = (message: string): Loaded[] =>
+  [...message.matchAll(/^Loaded: (\S+) ([0-9a-f]{40})$/gm)].map(([, branch, commit]) => ({
+    branch: branch!,
+    commit: commit!,
+  }))
+
+/** Both together without touching a file, or the files in which they conflict. */
+function merged(cwd: string, a: string, b: string): { tree: string } | { conflicts: string[] } {
+  const args = ['merge-tree', '--write-tree', '--name-only', '--no-messages', a, b]
+  const { status, stdout, stderr } = spawnSync('git', args, { cwd, encoding: 'utf8' })
+  const [tree, ...conflicts] = stdout.trim().split('\n')
+  if (status === 0) return { tree: tree! }
+  if (status === 1) return { conflicts }
+  throw new Error(`Failed: git ${args.join(' ')}\n${stderr}`)
+}
+
+/** Whether main has everything in a commit, also after a rebase or a squash gave it another ID. */
+function onMain(cwd: string, main: string, commit: string) {
+  // Each commit that main does not have by its content starts with a plus.
+  if (!/^\+/m.test(command(cwd, 'git', 'cherry', main, commit))) return true
+  const both = merged(cwd, main, commit)
+  return 'tree' in both && both.tree === command(cwd, 'git', 'rev-parse', main + '^{tree}')
+}
+
+/**
+ * The commit that dev:live shows: main, and on top of it the branches that are not merged yet. The
+ * commits that join them are only ever in that checkout. Which branches they are is in the message.
+ */
+export function combine(cwd: string, main: string, before: string, mine?: Loaded, unload?: string) {
+  const git = (...args: string[]) => command(cwd, 'git', ...args)
+  const landed = ({ branch, commit }: Loaded) => {
+    if (onMain(cwd, main, commit)) return true
+    // It may have been rebased with other content since. Then the branch itself says so.
+    const tip = git('for-each-ref', '--format=%(objectname)', `refs/heads/${branch}`)
+    return !!tip && git('merge-base', main, tip) !== tip && onMain(cwd, main, tip)
+  }
+  const said = (commit: string) => git('log', '-1', '--format=%B', commit)
+  const others = loadedIn(said(before)).filter(
+    ({ branch }) => branch !== mine?.branch && branch !== unload,
+  )
+  const all = mine ? [...others, mine] : others
+  const gone = new Set(all.filter(landed))
+  const branches = all.filter((one) => !gone.has(one))
+  let to = main
+  for (const [index, { branch, commit }] of branches.entries()) {
+    const both = merged(cwd, to, commit)
+    if ('conflicts' in both) {
+      const other = branches
+        .slice(0, index)
+        .find((one) => 'conflicts' in merged(cwd, one.commit, commit))
+      const what = 'conflicts' in merged(cwd, main, commit) || !other ? 'main' : other.branch
+      throw new Error(
+        `Not deployed: ${branch} conflicts with ${what} in ${both.conflicts.join(', ')}. The app stays as it is. Rebase one of them and deploy it again, or take one out with --unload <branch>.`,
+      )
+    }
+    const lines = branches.slice(0, index + 1).map((one) => `Loaded: ${one.branch} ${one.commit}`)
+    const message = `Only for dev:live: branches that are not on main yet\n\nMain: ${main}\n${lines.join('\n')}`
+    const by = ['-c', 'user.name=dev:deploy', '-c', 'user.email=dev-deploy@localhost']
+    to = git(...by, 'commit-tree', both.tree, '-p', to, '-p', commit, '-m', message)
+  }
+  // The message names all that went in.
+  if (branches.length && said(to) === said(before)) to = before
+  return { to, branches: branches.map(({ branch }) => branch), landed: [...gone] }
+}
+
+/** Asks the running dev:live to use the code that is there, and waits until it has. */
+const ask = (there: string, request: Deploy) =>
+  new Promise<Answer>((done, failed) => {
     const watcher = watch(there, () => {
       const found = readFile<Answer>(there, answerFile)
       if (found?.id !== request.id) return
@@ -350,14 +450,111 @@ async function deploy(target: string) {
     )
     putFile(there, deployFile, request)
   })
-  for (const note of answer.notes) console.log(note)
-  if (!answer.ok)
+
+/** The migrations that the data has and this code does not. The code must not start on that data. */
+const missing = (target: string, commit: string, applied: string[]) => {
+  const files = command(target, 'git', 'ls-tree', '--name-only', commit, 'db/sqlite/').split('\n')
+  return applied.filter((file) => !files.includes('db/sqlite/' + file))
+}
+const tooOld = (files: string[]) =>
+  `The new code stays, because the older code cannot run on the data any more: ${files.join(', ')} is applied. Fix the new code and deploy again.`
+
+async function deploy(target: string, unload?: string) {
+  if (!existsSync(join(target, '.git'))) throw new Error('No checkout at ' + target)
+  const git = (...args: string[]) => command(target, 'git', ...args)
+  const there = join(target, '.pikku-runtime')
+  mkdirSync(join(there, 'deploy'), { recursive: true })
+  // One at a time: each builds on what the last one loaded.
+  const until = Date.now() + 300_000
+  while (!(await free(join(there, 'deploy')))) {
+    if (Date.now() > until) throw new Error('Not deployed: another deploy is still under way.')
+    // pikku-allow-timer: Developer command, never deployed.
+    await new Promise((done) => setTimeout(done, 500))
+  }
+
+  // From the worktree of a branch, that branch is loaded.
+  let mine: Loaded | undefined
+  const here = (...args: string[]) => command(checkout, 'git', ...args)
+  const branch = resolve(checkout) === resolve(target) ? '' : here('branch', '--show-current')
+  if (branch && branch !== 'main' && !unload) {
+    if (here('status', '--porcelain'))
+      throw new Error(`Not deployed: ${branch} has changes that are not committed.`)
+    mine = { branch, commit: here('rev-parse', 'HEAD') }
+    git('fetch', '--quiet', resolve(checkout), mine.commit)
+  }
+  git('fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main')
+  // Another worktree can fetch at any moment, so the name is read once.
+  const main = git('rev-parse', 'origin/main')
+  const from = git('rev-parse', 'HEAD')
+  const reason = blocked({
+    branch: git('branch', '--show-current'),
+    changes: git('status', '--porcelain'),
+    ahead: loadedIn(git('log', '-1', '--format=%B')).length
+      ? 0
+      : Number(git('rev-list', '--count', `${main}..HEAD`)),
+  })
+  if (reason) throw new Error(`Not deployed. ${target} was left alone: ${reason}`)
+
+  const { to, branches, landed } = combine(target, main, from, mine, unload)
+  for (const one of landed) console.log(`${one.branch} is on main.`)
+  const shows = `main ${main.slice(0, 7)}${branches.map((name) => ` + ${name}`).join('')}`
+  if (from === to) return console.log(`Already at ${shows}. Nothing to deploy.`)
+  const files = git('diff', '--name-only', '--no-renames', from, to).split('\n').filter(Boolean)
+  const at = (commit: string, file: string) =>
+    git('ls-tree', commit, '--', file) ? git('show', `${commit}:${file}`) : ''
+  const last = readFile<Answer>(there, answerFile)
+  const frozen = (last?.applied ?? []).filter((file) => files.includes('db/sqlite/' + file))
+  if (frozen.length)
     throw new Error(
-      request.restart
-        ? 'The code is in place, but dev:live did not start on it. Its output says why. Fix that, then run dev:live there again.'
-        : 'The code is in place, but the API server did not restart with it. Its output says why.',
+      `Not deployed: ${frozen.join(', ')} is applied to the data already, and this changes or removes it. Keep the file as it was loaded, and put any correction in a new migration.`,
     )
-  console.log(request.restart ? 'dev:live restarted.' : 'dev:live reloaded the change.')
+  const request: Deploy = {
+    id: randomBytes(8).toString('hex'),
+    restarts: needsRestart(files, (file) => [at(from, file), at(to, file)]),
+    generate: files.some((file) => /^(db|packages\/emails)\/|^pikku\.config\.json$/.test(file)),
+    from,
+    to,
+    files,
+  }
+
+  // Taking the lock says that no dev server runs there, and keeps one from starting meanwhile.
+  const running = !(await free(there))
+  if (running && !last?.applied)
+    throw new Error(
+      last
+        ? 'Not deployed: the running dev:live is older than this command. The main thread has to stop it, move its checkout to the newest main and start it again, once.'
+        : 'Not deployed: the dev server that runs there does not listen for deploys. It is dev:copy, or still starting.',
+    )
+  // With new dependencies dev:live stops first and then moves the code itself. A page server
+  // that sees its files change and is then ended can leave a page half loaded.
+  if (!running || request.restarts !== 'all') move(target, request)
+  if (!running)
+    return console.log(`${shows}\ndev:live is not running there. It uses this when you start it.`)
+
+  const answer = await ask(there, request)
+  for (const note of answer.notes) console.log(note)
+  if (!answer.ok) {
+    if (git('rev-parse', 'HEAD') === from)
+      throw new Error('Not deployed: the new code did not start. The older code runs again.')
+    const without = missing(target, from, answer.applied)
+    if (without.length) throw new Error(`The new code did not start. ${tooOld(without)}`)
+    const back = { ...request, id: request.id + '-back', generate: true, from: to, to: from }
+    if (back.restarts !== 'all') move(target, back)
+    const { ok } = await ask(there, back)
+    throw new Error(
+      `Not deployed: the new code did not start, and the output of dev:live says why. The older code is back${ok ? ' and runs' : ', but does not start either'}.`,
+    )
+  }
+  console.log('Loaded: ' + shows)
+  if (files.includes('scripts/dev-data.ts'))
+    console.log('dev:live itself changed. It uses its new code from its next start.')
+  console.log(
+    {
+      all: 'dev:live restarted, because dependencies changed.',
+      api: 'The API server restarted. The pages stayed up.',
+      none: 'Nothing had to restart.',
+    }[request.restarts ?? 'none'],
+  )
 }
 
 /** Runs the live server, and runs it again on its newest code when a deploy asks for that. */
@@ -366,6 +563,8 @@ async function keepLive(args: string[]) {
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
     process.on(signal, () => child?.kill(signal))
   let code: number | null = again
+  // New dependencies that are in place, until the server has started on them.
+  let moved: Deploy | undefined
   while (code === again) {
     child = spawn(
       process.execPath,
@@ -373,9 +572,43 @@ async function keepLive(args: string[]) {
       { stdio: 'inherit' },
     )
     code = await new Promise((done) => child!.once('close', done))
+    const last = readFile<Answer>(scratch, answerFile)
+    if (code && code !== again && moved && last?.id === null) {
+      const without = missing(checkout, moved.from, last.applied)
+      if (without.length || moved.failed) {
+        console.error(without.length ? tooOld(without) : 'The older code does not start either.')
+        putFile(scratch, answerFile, { ...last, id: moved.id, ok: false })
+        break
+      }
+      const failed = 'The new code did not start.'
+      moved = { ...moved, failed }
+      move(checkout, { ...moved, from: moved.to, to: moved.from })
+      putFile(scratch, deployFile, moved)
+      code = again
+      continue
+    }
+    const request = code === again ? readFile<Deploy>(scratch, deployFile) : undefined
+    if (!request) continue
+    // Nothing of the old server runs any more.
+    try {
+      move(checkout, request)
+      moved = request
+    } catch (error) {
+      const failed = `The older code is back. ${error instanceof Error ? error.message : error}`
+      console.error(failed)
+      moved = { ...request, failed }
+      putFile(scratch, deployFile, moved)
+    }
   }
   process.exit(code ?? 1)
 }
+
+/** Takes a folder's lock. False when another process has it. */
+const free = (folder: string) =>
+  lockDataFolder(folder).then(
+    () => true,
+    () => false,
+  )
 
 /** Before anything is read or copied: one dev server for each checkout. */
 async function claimCheckout() {
@@ -397,14 +630,17 @@ async function serve({ data, env, live, onboarding }: Settings) {
         ),
     ),
   )
-  const children = new Set<ChildProcess>()
+  const running = new Set<{ child: ChildProcess; ended: Promise<number | null> }>()
   const address = join(scratch, live ? 'dev-live.url' : 'dev-copy.url')
   let stopping = false
   // A deploy that this start or this reload has still to answer.
   let deployed: string | null = null
   let notes: string[] = []
+  let failed = false
+  let started = false
+  let applied = (live && readFile<Answer>(scratch, answerFile)?.applied) || []
   const answer = (ok: boolean) => {
-    if (live) putFile(scratch, answerFile, { id: deployed, ok, notes })
+    if (live) putFile(scratch, answerFile, { id: deployed, ok, notes, applied })
     deployed = null
     notes = []
   }
@@ -419,7 +655,6 @@ async function serve({ data, env, live, onboarding }: Settings) {
       env: { ...clean, ...more.env },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
-    children.add(child)
     const held: string[] = []
     for (const stream of [child.stdout, child.stderr])
       createInterface(stream).on('line', (line) => {
@@ -433,17 +668,19 @@ async function serve({ data, env, live, onboarding }: Settings) {
     const ended = new Promise<number | null>((done) => {
       child.once('error', (error) => {
         console.error(`[${name}] ${error.message}`)
-        children.delete(child)
+        running.delete(it)
         done(null)
       })
       child.once('close', (code) => {
-        children.delete(child)
+        running.delete(it)
         // A step that went well has nothing to say.
         if (code && !stopping) for (const line of held) console.error(`[${name}] ${line}`)
         done(code)
       })
     })
-    return { child, ended }
+    const it = { child, ended }
+    running.add(it)
+    return it
   }
   const pikku = (...args: string[]) => [
     process.execPath,
@@ -466,10 +703,10 @@ async function serve({ data, env, live, onboarding }: Settings) {
     if (message) console.error(message)
     rmSync(address, { force: true })
     if (onboarding) rmSync(onboardingFile, { force: true })
-    if (deployed && code !== again) answer(false)
-    const others = [...children].filter((child) => child !== server?.child)
-    for (const child of others) child.kill('SIGTERM')
-    if (server) await end(server)
+    // Before the first start, `keepLive` decides what happens and answers the deploy.
+    if (!started) deployed = null
+    if ((deployed || !started) && code !== again) answer(false)
+    await Promise.all([...running].map(end))
     process.exit(code)
   }
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const)
@@ -480,6 +717,8 @@ async function serve({ data, env, live, onboarding }: Settings) {
     const command = [process.execPath, fileURLToPath(import.meta.url), ...args]
     const line = (text: string) => {
       if (/^(Safety copy|Migrations applied|Migration failed): /.test(text)) notes.push(text)
+      const [, names] = /^Migrations applied: (.*)/.exec(text) ?? []
+      if (names) applied = [...new Set([...applied, ...names.split(', ')])]
     }
     const code = await run('data', command, { line }).ended
     if (code === inUse)
@@ -487,10 +726,14 @@ async function serve({ data, env, live, onboarding }: Settings) {
         inUse,
         'Not started: another Job Applier is using this data. Quit the Job Applier app, or the other dev server, then run this again.',
       )
+    if (code === 0) applied = migrationFiles()
     return code === 0
   }
   if (live) {
-    deployed = readFile<Deploy>(scratch, deployFile)?.id ?? null
+    const request = readFile<Deploy>(scratch, deployFile)
+    deployed = request?.id ?? null
+    if (request?.failed) notes.push(request.failed)
+    failed = !!request?.failed
     rmSync(join(scratch, deployFile), { force: true })
   }
   // First of all, so a refusal is immediate and nothing is generated for it.
@@ -514,15 +757,16 @@ async function serve({ data, env, live, onboarding }: Settings) {
   let changed = true
   const finish = (...args: string[]) => run('pikku', pikku(...args), { quiet: true }).ended
 
-  const atStart = readdirSync(migrations).join()
+  // The migrations that may reach live data: those of the start, and of each deploy.
+  let allowed = migrationFiles().join()
   // Whether the running server has the newest code.
   let current = false
   const restart = async () => {
     current = false
     // A migration still being written must not reach live data because a file was saved.
-    if (live && readdirSync(migrations).join() !== atStart)
+    if (live && migrationFiles().join() !== allowed)
       return console.log(
-        'Not restarted: db/sqlite has changed. Run dev:live again to apply it to your live data.',
+        'Not restarted: db/sqlite has changed. A deploy, or a new start of dev:live, applies it to your live data.',
       )
     // Read before the running server stops, and handed to the new one: a server in a preview
     // cannot start the program that reads the code.
@@ -653,8 +897,12 @@ async function serve({ data, env, live, onboarding }: Settings) {
   const take = () => {
     const request = readFile<Deploy>(scratch, deployFile)
     if (!request || stopping) return
-    if (request.restart) return void stop(again, 'Restarting for a deploy.')
+    if (request.restarts === 'all')
+      return void stop(again, 'Restarting for a deploy with new dependencies.')
     rmSync(join(scratch, deployFile), { force: true })
+    allowed = migrationFiles().join()
+    if (request.restarts) changed = true
+    if (request.generate) built = undefined
     void update().then(
       () => {
         deployed = request.id
@@ -666,7 +914,8 @@ async function serve({ data, env, live, onboarding }: Settings) {
   watch(scratch, (_event, file) => {
     if (file === deployFile) take()
   })
-  answer(current)
+  started = true
+  answer(current && !failed)
   // One that was asked for during the start.
   take()
 }
@@ -675,6 +924,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
+      unload: { type: 'string' },
       data: { type: 'string' },
       from: { type: 'string' },
       fresh: { type: 'boolean', default: false },
@@ -701,7 +951,7 @@ async function main() {
     )
   }
   if (mode === 'prepare' && folder) return prepare(folder, values.backup)
-  if (mode === 'deploy') return deploy(resolve(values.checkout))
+  if (mode === 'deploy') return deploy(resolve(values.checkout), values.unload)
   if (mode === 'live') return keepLive(values.data ? ['--data', values.data] : [])
   if (mode === 'serve-live') {
     const settings = liveSettings(values.data ?? installed)
@@ -713,7 +963,7 @@ async function main() {
     return serve(await copySettings(values.from, values.fresh))
   }
   throw new Error(
-    'Use: bun run dev:live [--data <folder>] or bun run dev:copy [--fresh] [--from <folder>] or bun run dev:copy --onboarding [--fresh | --done] or bun run dev:deploy [--checkout <path>]',
+    'Use: bun run dev:live [--data <folder>] or bun run dev:copy [--fresh] [--from <folder>] or bun run dev:copy --onboarding [--fresh | --done] or bun run dev:deploy [--checkout <path>] [--unload <branch>]',
   )
 }
 if (import.meta.main)

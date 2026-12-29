@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use serde_json::json;
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Manager, Wry};
 
@@ -126,7 +126,30 @@ async fn toggle(app: &AppHandle) {
     }
 }
 
+/// View > Reload, in Job Applier Dev only. The other menus are the ones Tauri makes.
+fn add_reload(app: &App) -> tauri::Result<()> {
+    let menu = Menu::default(app.handle())?;
+    let reload = MenuItem::with_id(app, "reload", "Reload", true, Some("CmdOrCtrl+R"))?;
+    for item in menu.items()? {
+        if let MenuItemKind::Submenu(view) = item {
+            if view.text()? == "View" {
+                view.insert(&reload, 0)?;
+            }
+        }
+    }
+    app.set_menu(menu)?;
+    app.on_menu_event(|app, event| {
+        if event.id() == "reload" {
+            window::reload(app);
+        }
+    });
+    Ok(())
+}
+
 pub fn add(app: &App) -> tauri::Result<()> {
+    if settings::is_dev(app.handle()) {
+        add_reload(app)?;
+    }
     let line = MenuItem::with_id(app, "line", first(app.handle(), None), false, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause work", false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;

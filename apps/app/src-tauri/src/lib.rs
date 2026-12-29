@@ -52,7 +52,9 @@ pub fn run() {
     // told by its environment to use other data is a separate one, and the
     // server's lock on the data folder still keeps out a second writer.
     let mut builder =
-        tauri::Builder::default().activate_ignoring_other_apps(window::test_position().is_none());
+        tauri::Builder::default().activate_ignoring_other_apps(
+            window::test_position().is_none() && !window::hidden(),
+        );
     if !settings::in_environment() {
         builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             window::show(app);
@@ -85,7 +87,7 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while running the app");
     #[cfg(target_os = "macos")]
-    if no_window() {
+    if no_window() || window::hidden() {
         app.set_activation_policy(tauri::ActivationPolicy::Prohibited);
     }
     app.run(|app, event| match event {
