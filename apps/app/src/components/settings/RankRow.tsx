@@ -38,6 +38,7 @@ export function RankRow({
   actions?: ReactNode
   children: ReactNode
 }) {
+  const place = String(rank)
   // Never disabled, only marked so: a disabled button would lose the focus at the end of the list.
   const button = (by: -1 | 1, able: boolean) => {
     const label = by < 0 ? m.targets__up({ name }) : m.targets__down({ name })
@@ -71,7 +72,7 @@ export function RankRow({
         />
         <Badge variant={top ? 'default' : 'outline'} className="mt-1 h-5 w-7">
           <span className="sr-only">{m.targets__place()}</span>
-          {asI18n(String(rank))}
+          {asI18n(place)}
         </Badge>
         <ItemContent className="my-1 min-w-0">{children}</ItemContent>
         <ItemActions>

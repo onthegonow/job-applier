@@ -105,6 +105,7 @@ export function Ranking() {
     const tied = inside > 0
     const label = m.targets__tie({ name })
     const able = i > 0
+    const preference = data.preferences[factor]
     return (
       <RankRow
         key={factor}
@@ -152,21 +153,21 @@ export function Ranking() {
               })
             }}
           />
-          <Label htmlFor={id + factor} className="min-w-0 flex-1 wrap-anywhere">
+          <Label htmlFor={id + factor} className="min-w-0 flex-1 wrap-break-word">
             {name}
           </Label>
-          <span className="text-sm tabular-nums">
+        </div>
+        <div className="flex items-center gap-2">
+          <div aria-hidden className="flex h-1 flex-1 gap-px overflow-hidden rounded-full bg-muted">
+            <div className="stats-segment bg-primary" data-share={weights[factor]} />
+            <div className="stats-segment" data-share={100 - weights[factor]} />
+          </div>
+          <span className="w-9 text-end text-sm tabular-nums">
             {m.targets__percent({ percent: weights[factor] })}
           </span>
         </div>
-        <div aria-hidden className="flex h-1 gap-px overflow-hidden rounded-full bg-muted">
-          <div className="stats-segment bg-primary" data-share={weights[factor]} />
-          <div className="stats-segment" data-share={100 - weights[factor]} />
-        </div>
-        {data.preferences[factor] && (
-          <p className="text-sm text-muted-foreground wrap-anywhere">
-            {asI18n(data.preferences[factor])}
-          </p>
+        {preference && (
+          <p className="text-sm text-muted-foreground wrap-anywhere">{asI18n(preference)}</p>
         )}
       </RankRow>
     )
