@@ -7,8 +7,9 @@ export type Factor = z.infer<typeof Factor>
 const byFactor = <T extends z.ZodType>(value: T) =>
   z.object({ location: value, role: value, experienceFit: value, salary: value, industry: value })
 
-/** Whole numbers that add up to 100. */
-export const Weights = byFactor(z.number().min(0).max(100))
+/** How much each factor counts, next to the others. They add up to any sum. */
+export const maxWeight = 1000
+export const Weights = byFactor(z.number().min(0).max(maxWeight))
 export type Weights = z.infer<typeof Weights>
 
 export const Ranking = z.object({
@@ -33,14 +34,18 @@ export const SaveSearchPrioritiesInput = z
       .describe(
         'With a ranking: the factors that do not matter to the person, which are then not in `ranking`. They weigh 0.',
       ),
-    weights: byFactor(z.number().min(0).max(1000))
-      .optional()
-      .describe(
-        'Instead of a ranking, only when the person gave numbers themselves. Any scale: they are brought to a sum of 100.',
-      ),
+    weights: Weights.optional().describe(
+      'Instead of a ranking, only when the person gave numbers themselves. They are kept as given and need not add up to 100: what counts is how large each is next to the others. 0 is a factor that does not matter.',
+    ),
     preferences: Preferences.optional().describe(
       'What the person said about a factor, in short words, such as salary "At least 90,000 USD a year" or industry "Prefers health care, avoids gambling". It replaces all saved preferences, so repeat what stays. Leave it out to keep them.',
     ),
+    updatedAt: z
+      .number()
+      .optional()
+      .describe(
+        'The `updatedAt` of the priorities this replaces. When they were changed meanwhile, nothing is saved.',
+      ),
     skip: z
       .literal(true)
       .optional()

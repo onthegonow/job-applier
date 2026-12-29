@@ -19,14 +19,15 @@ export function RankRow({
   onMove,
   onStep,
   actions,
+  steps,
   children,
 }: {
   /** Names its controls, so that the one in use keeps the focus when the row moves. */
   id: string
   name: string
   position: number
-  /** Its place. Rows that are tied share one. */
-  rank?: number
+  /** Its place. Rows that are tied share one, and one that does not count has none. */
+  rank?: number | null
   count: number
   /** Whether it is one of those that count most. */
   top: boolean
@@ -36,6 +37,8 @@ export function RankRow({
   /** `part` is the control that was used, for the focus. */
   onStep: (by: -1 | 1, part: string) => void
   actions?: ReactNode
+  /** Buttons in place of up and down. */
+  steps?: ReactNode
   children: ReactNode
 }) {
   const place = String(rank)
@@ -71,15 +74,23 @@ export function RankRow({
           onStep={(by) => onStep(by, ':handle')}
         />
         <Badge variant={top ? 'default' : 'outline'} className="mt-1 h-5 w-7">
-          <span className="sr-only">{m.targets__place()}</span>
-          {asI18n(place)}
+          {rank !== null && (
+            <>
+              <span className="sr-only">{m.targets__place()}</span>
+              {asI18n(place)}
+            </>
+          )}
         </Badge>
         <ItemContent className="my-1 min-w-0">{children}</ItemContent>
         <ItemActions>
           <div className="flex">
             {actions}
-            {button(-1, up)}
-            {button(1, down)}
+            {steps ?? (
+              <>
+                {button(-1, up)}
+                {button(1, down)}
+              </>
+            )}
           </div>
         </ItemActions>
       </li>

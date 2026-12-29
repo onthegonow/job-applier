@@ -211,10 +211,25 @@ void test('new jobs are scored once, and new weights only change the totals', as
   assert.deepEqual(await run('startJobScoring', { again: true }), { started: 0 })
   const only = { role: 0, salary: 1, experienceFit: 0, location: 0, industry: 1 }
   const changed = await save({ weights: only })
-  assert.deepEqual([changed.weights?.salary, changed.weights?.industry], [50, 50])
+  assert.deepEqual([changed.weights?.salary, changed.weights?.industry], [1, 1])
   assert.deepEqual([changed.ranking, changed.preferences], [null, preferences])
   const now = await jobs()
   assert.deepEqual([now['101'].score, now['102'].score], [25, 50])
+  // Numbers are kept as given, also over 100, and a total stays between 0 and 100.
+  const large = { ...only, salary: 150, industry: 450 }
+  const over = await save({ weights: large, updatedAt: changed.updatedAt })
+  assert.deepEqual(over.weights, large)
+  assert.equal((await jobs())['102'].score, 50)
+  // The page changes numbers, and those of a ranking give the totals that the ranking gave.
+  const uneven = [['location'], ['industry'], ['role', 'salary'], ['experienceFit']]
+  const { weights: numbers } = await save({ ranking: uneven })
+  assert.deepEqual(numbers, { location: 33, industry: 27, role: 17, salary: 17, experienceFit: 6 })
+  const totalsNow = async () => Object.values(await jobs()).map(({ score }) => score)
+  const ranked = await totalsNow()
+  await save({ weights: numbers })
+  assert.deepEqual(await totalsNow(), ranked)
+  await assert.rejects(save({ weights: only, updatedAt: 1 }), /changed meanwhile/)
+  await assert.rejects(save({ weights: { ...only, salary: 0, industry: 0 } }), /must count/)
   assert.equal(provider.calls.length, 1)
 
   // Another wish is another question. A job the assistant left out waits until it is asked again.

@@ -1,5 +1,3 @@
-// Shared with the settings page, which shows the weights before they are saved. So it imports
-// nothing from the server.
 import { factors, type Factor, type Ranking, type Weights } from './search-priorities.schemas.js'
 
 /**
@@ -7,7 +5,7 @@ import { factors, type Factor, type Ranking, type Weights } from './search-prior
  * to the largest remainders. Of equal ones, the heavier factor comes first, then `factors` decides.
  * Points that are all 0 give null.
  */
-export function normalized(points: Weights): Weights | null {
+function normalized(points: Weights): Weights | null {
   const sum = factors.reduce((all, factor) => all + points[factor], 0)
   if (!sum) return null
   const exact = factors.map((factor) => {

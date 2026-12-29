@@ -284,43 +284,26 @@ const splice = <T>(list: T[], at: number, count: number, ...items: T[]) => [
   ...list.slice(at + count),
 ]
 
-/** Factors by importance. Those in one group count the same. */
-export type Order<T> = T[][]
+type Numbers<T extends string> = Record<T, number>
 
-/** One step up or down. A tied factor first leaves its group, to just before or after it. */
-export function step<T>(order: Order<T>, item: T, by: -1 | 1): Order<T> {
-  const at = order.findIndex((group) => group.includes(item))
-  const rest = order[at].filter((each) => each !== item)
-  if (!rest.length) return order[at + by] ? move(order, at, at + by) : order
-  return splice(order, at, 1, ...(by < 0 ? [[item], rest] : [rest, [item]]))
-}
+/** Factors by how much they count. Equal ones keep the order they are given in. */
+export const byWeight = <T extends string>(items: readonly T[], weights: Numbers<T>) =>
+  [...items].sort((a, b) => weights[b] - weights[a])
 
-/** Puts a factor on its own, before or after the group at a place in the whole list. */
-export function place<T>(order: Order<T>, item: T, to: number): Order<T> {
-  const flat = order.flat()
-  const target = flat[to]
-  if (target === undefined || target === item) return order
-  const after = to > flat.indexOf(item)
-  const rest = order.map((group) => group.filter((each) => each !== item))
-  const at = rest.findIndex((group) => group.includes(target))
-  return splice(rest, after ? at + 1 : at, 0, [item]).filter((group) => group.length)
-}
+/** The place of a factor. Equal ones share one, and one that does not count has none. */
+export const rankOf = <T extends string>(items: readonly T[], weights: Numbers<T>, item: T) =>
+  weights[item] ? 1 + items.filter((each) => weights[each] > weights[item]).length : null
 
-/** Ties a factor with the group above it, or ends that tie. */
-export function tie<T>(order: Order<T>, item: T): Order<T> {
-  const at = order.findIndex((group) => group.includes(item))
-  const inside = order[at].indexOf(item)
-  if (inside) return splice(order, at, 1, order[at].slice(0, inside), order[at].slice(inside))
-  return at ? splice(order, at - 1, 2, [...order[at - 1], ...order[at]]) : order
-}
-
-/** The order that given weights stand for. */
-export function byWeight<T extends string>(items: readonly T[], weights: Record<T, number>) {
-  const values = [...new Set(items.map((item) => weights[item]))].sort((a, b) => b - a)
+/** Moves a factor to another place in the list. The numbers stay with the places. */
+export function moveWeight<T extends string>(
+  list: T[],
+  weights: Numbers<T>,
+  from: number,
+  to: number,
+) {
+  const order = move(list, from, to)
   return {
-    order: values
-      .filter((value) => value > 0)
-      .map((value) => items.filter((item) => weights[item] === value)),
-    doesNotMatter: items.filter((item) => !weights[item]),
+    order,
+    weights: Object.fromEntries(order.map((item, i) => [item, weights[list[i]]])) as Numbers<T>,
   }
 }

@@ -1,8 +1,8 @@
 import type { Kysely } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
-import { BadRequestError } from '#pikku/error'
-import { normalized, orderWeights } from './ranking-weights.js'
+import { BadRequestError, ConflictError } from '#pikku/error'
+import { orderWeights } from './ranking-weights.js'
 import {
   factors,
   JudgedScores,
@@ -122,7 +122,7 @@ export async function saveSearchPriorities(
   db: Db,
   input: z.infer<typeof SaveSearchPrioritiesInput>,
 ) {
-  const { ranking: order, doesNotMatter = [], weights: given, preferences, skip } = input
+  const { ranking: order, doesNotMatter = [], weights: given, preferences, updatedAt, skip } = input
   if (skip) {
     if (order || given || preferences || doesNotMatter.length)
       throw new BadRequestError('Give `skip` alone, or leave it out.')
@@ -132,7 +132,9 @@ export async function saveSearchPriorities(
   if (given && doesNotMatter.length)
     throw new BadRequestError('With weights, give a factor that does not matter a weight of 0.')
   const ranking = order ? { order, doesNotMatter } : null
-  const weights = ranking ? rankingWeights(ranking) : counting(normalized(given!))
+  const weights = ranking
+    ? rankingWeights(ranking)
+    : counting(factors.some((factor) => given![factor]) ? given! : null)
   const now = Date.now()
   const row = {
     rankingJson: ranking && JSON.stringify(ranking),
@@ -141,6 +143,8 @@ export async function saveSearchPriorities(
   }
   const said = preferences && { preferencesJson: JSON.stringify(preferences) }
   await db.transaction().execute(async (tx) => {
+    if (updatedAt !== undefined && updatedAt !== (await saved(tx)).row?.updatedMs)
+      throw new ConflictError('The ranking was changed meanwhile. Read it again, then save.')
     // A skip before this is no earlier ranking.
     await tx.deleteFrom('jobApplierSearchPriorities').where('weightsJson', '=', 'null').execute()
     await tx
