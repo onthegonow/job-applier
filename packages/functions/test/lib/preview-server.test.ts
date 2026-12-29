@@ -32,6 +32,7 @@ const schedules = [
   'recoverCompanyResearch',
   'recoverJobSearch',
   'recoverPeerStudies',
+  'recoverRequirements',
   'renewSearchIdeas',
   'resendBugReports',
   'resumeCatalogSync',

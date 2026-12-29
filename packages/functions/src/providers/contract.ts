@@ -42,6 +42,10 @@ export const Blocker = z.enum([
   'not_listening',
 ])
 
+/** What an `interrupted` task says when sleep or a lost connection cut it off. */
+export const unreachable =
+  'The assistant could not be reached, because the Mac was asleep or offline.'
+
 export type TaskRequest<T> = {
   taskId: string
   capability: z.infer<typeof Capability>

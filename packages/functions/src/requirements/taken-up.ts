@@ -1,6 +1,7 @@
 // Which jobs have their requirements read without anyone pressing the button: the ones the person
 // works on, and only where nothing they have already is in the way.
 import type { SingletonServices } from '#pikku/function'
+import { askedAgain, mostTries, workedOn } from '../providers/policy.js'
 import { automationRefusal } from '../providers/settings.js'
 import { readReview } from '../job-applier/assessment.js'
 import { hasCopy } from '../job-applier/drafts.js'
@@ -19,22 +20,24 @@ type Services = Pick<
 >
 type Extraction = Awaited<ReturnType<typeof readExtraction>>
 
-/** How often one version of a posting is read before only the person can ask again. */
-const mostTries = 3
-
 /** Only what stopped from outside goes on by itself. An answer that was wrong twice stays failed. */
 async function goesOn({ workflowRunService }: Services, view: Extraction) {
   const { jobId, sourceHash, code, resumeAt, problem } = view
   const cutOff = /lost its worker/.test(problem ?? '')
   const limitOver = code === 'quota' && (resumeAt ?? 0) < Date.now()
-  if (!workflowRunService || !(cutOff || limitOver)) return false
+  const unanswered = code === 'timeout' || code === 'interrupted'
+  if (!workflowRunService || !(cutOff || limitOver || unanswered)) return false
   const { workflow, key } = extractionWork(jobId, sourceHash)
-  const runs = await workflowRunService.listRuns({ workflowName: workflow, status: 'failed' })
-  const tries = runs.filter(({ input }) => {
-    const posting = input as { jobId?: string; sourceHash?: string }
-    return extractionWork(posting.jobId ?? '', posting.sourceHash ?? '').key === key
-  })
-  return tries.length < mostTries
+  // Pikku lists 50 unless told otherwise, and one left out would be one try too many.
+  const all = { workflowName: workflow, status: 'failed', limit: 10_000 }
+  const runs = await workflowRunService.listRuns(all)
+  const tries = runs
+    .filter(({ input }) => {
+      const posting = input as { jobId?: string; sourceHash?: string }
+      return extractionWork(posting.jobId ?? '', posting.sourceHash ?? '').key === key
+    })
+    .map((run) => ({ ended: run.updatedAt.getTime(), message: run.error?.message }))
+  return unanswered ? askedAgain(tries) : tries.filter(workedOn).length < mostTries
 }
 
 /** Whether the person has an assessment, citations or an order for the requirements shown now. */

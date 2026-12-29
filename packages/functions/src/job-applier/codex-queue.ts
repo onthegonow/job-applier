@@ -3,6 +3,7 @@ import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
 import { refuseInPreview } from '../lib/preview.js'
 import { assistantById } from '../providers/detect.js'
+import { askedAgain } from '../providers/policy.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { assessment, pendingAssessments } from './assessment.js'
 import { applicationFolder, jobApplierPaths, lockedApplication } from './storage.js'
@@ -107,6 +108,32 @@ export async function replaceReviews(db: Store, run: Run) {
     .where('document', run.document ? '=' : 'is', run.document ?? null)
     .where('state', 'in', ['queued', 'running', 'blocked'])
     .execute()
+}
+
+/** Whether the review of a document got no answer and may be asked for again by itself. */
+export async function reviewLost(
+  db: Store,
+  { jobId, document }: Pick<Parameters<typeof assessment>[0], 'jobId' | 'document'>,
+) {
+  const review = assessment({ jobId, document })
+  if (!review?.pending) return false
+  const rows = await db
+    .selectFrom(table)
+    .select(['requestId', 'state', 'reason', 'updatedAt'])
+    .where('jobId', '=', jobId)
+    .where('kind', '=', 'review')
+    .where('document', '=', document)
+    .where('state', '!=', 'done')
+    .execute()
+  const last = rows.find((row) => row.requestId === review.revision)
+  if (last?.state !== 'blocked' || !['timeout', 'interrupted'].includes(last.reason ?? ''))
+    return false
+  // Asking again marks the ones before as cancelled, so their reason no longer tells.
+  const tries = rows.map(async (row) => ({
+    ended: row.updatedAt,
+    message: (await taskQueue(db).peek(row.requestId))?.errorMessage,
+  }))
+  return askedAgain(await Promise.all(tries))
 }
 
 /**

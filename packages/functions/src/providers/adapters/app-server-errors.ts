@@ -5,6 +5,8 @@ export type Failure = {
   resumeAt?: number
   /** `possible` when a tool may have run. */
   effects?: 'possible'
+  /** The assistant's service was not reached, so this says nothing about the work. */
+  unreachable?: boolean
 }
 
 const usedUp = [
@@ -15,6 +17,14 @@ const usedUp = [
   'organizationSpendLimitExceeded',
   'gatewaySpendLimitExceeded',
 ]
+// Without an HTTP status there was no answer at all, as when this Mac is offline.
+const noAnswer = z.object({ httpStatusCode: z.null().optional() })
+const lost = z.union([
+  z.object({ httpConnectionFailed: noAnswer }),
+  z.object({ responseStreamConnectionFailed: noAnswer }),
+  z.object({ responseStreamDisconnected: noAnswer }),
+  z.object({ responseTooManyFailedAttempts: noAnswer }),
+])
 const httpFailure = z.record(z.string(), z.object({ httpStatusCode: z.literal(401) }))
 
 /** Reads the app-server's structured `codexErrorInfo`. Its message text is never read. */
@@ -24,7 +34,7 @@ export function failureOf(error: unknown): Failure {
   const refused = httpFailure.safeParse(info)
   if (info === 'unauthorized' || (refused.success && Object.keys(refused.data).length))
     return { code: 'signed_out' }
-  return {}
+  return lost.safeParse(info).success ? { unreachable: true } : {}
 }
 
 const window = z.object({ usedPercent: z.number(), resetsAt: z.number().nullish() })

@@ -7,7 +7,8 @@ import { ActionError, codexTurn, type Turn } from '../../src/job-applier/codex-c
 import { failureOf } from '../../src/providers/adapters/app-server-errors.js'
 import { codexProvider as codexProviderWith } from '../../src/providers/adapters/codex-text.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
-import type { TaskRequest } from '../../src/providers/contract.js'
+import { unreachable, type TaskRequest } from '../../src/providers/contract.js'
+import { awakeDeadline } from '../../src/lib/awake.js'
 import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 import { complete, contractCases } from './contract-cases.js'
 import { standIn, turnInput } from '../lib/fixtures/stand-in-codex.js'
@@ -179,7 +180,10 @@ void test('the reason a turn failed is read from its code alone', () => {
     assert.deepEqual(read(info), { code: 'quota' }, info)
   for (const info of ['unauthorized', { responseStreamDisconnected: { httpStatusCode: 401 } }])
     assert.equal(read(info).code, 'signed_out')
-  assert.equal(read('serverOverloaded').code, undefined)
+  assert.deepEqual(read('serverOverloaded'), {})
+  // Without a status nothing answered, which is what a Mac without a network gets.
+  assert.deepEqual(read({ httpConnectionFailed: { httpStatusCode: null } }), { unreachable: true })
+  assert.deepEqual(read({ responseStreamDisconnected: { httpStatusCode: 503 } }), {})
 })
 
 void test('a quota failure resumes when the last used-up window resets', async (t) => {
@@ -214,6 +218,23 @@ void test('the real turn tells a deadline from a cancellation', { timeout: 10_00
   t.after(() => clearTimeout(timer))
   const stopped = await complete(codexProvider(), request({ signal: control.signal }))
   assert.equal(!stopped.ok && stopped.error.code, 'cancelled')
+})
+
+void test('a deadline leaves out the time asleep, and a turn lost to it says so', async () => {
+  const time = { awake: 0, now: 0 }
+  const clocks = { awake: () => time.awake, now: () => time.now }
+  let ended = false
+  const deadline = awakeDeadline(20, () => (ended = true), clocks)
+  // The timer comes due after a sleep of an hour, in which the Mac was awake for 5 ms.
+  Object.assign(time, { awake: 5, now: 60 * 60_000 })
+  await new Promise((resolve) => setTimeout(resolve, 28))
+  assert.deepEqual([ended, deadline.slept()], [false, true])
+  time.awake = 20
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal(ended, true)
+
+  const error = await failed(throwing(new ActionError('connection', { unreachable: true })))
+  assert.deepEqual([error.code, error.message], ['interrupted', unreachable])
 })
 
 void test('an isolated turn may bring its own instructions', async (t) => {

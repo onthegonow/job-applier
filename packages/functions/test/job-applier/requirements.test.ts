@@ -25,7 +25,9 @@ import {
   writeJson,
   writePrivate,
 } from '../../src/job-applier/storage.js'
-import type { TaskError } from '../../src/providers/contract.js'
+import { requestAssessment } from '../../src/job-applier/assessment.js'
+import { unreachable, type TaskError } from '../../src/providers/contract.js'
+import { reviewLost } from '../../src/job-applier/codex-queue.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { fakeProvider, type FakeReply } from '../providers/fake-provider.js'
@@ -420,7 +422,7 @@ void test('a reading that is wrong twice saves nothing, says why and can be star
 void test('a job the person took up is read by itself, also after a crash, but not without end', async (t) => {
   const right = found('Lead two zeppelins.')
   const wrong = found('Lead nine zeppelins.')
-  const app = await reading(t, [right, wrong, wrong, right])
+  const app = await reading(t, [right, wrong, wrong])
   const check = async () => {
     await app.schedule('recoverRequirements')
     return (await app.read()).state
@@ -465,5 +467,39 @@ void test('a job the person took up is read by itself, also after a crash, but n
   const lost = JSON.stringify({ message: "Workflow step 'x' lost its worker on every attempt" })
   await sql`update workflow_runs set error=${lost} where status='failed'`.execute(app.db)
   assert.equal(await check(), 'working')
-  assert.equal((await app.ended()).count, 1)
+  // One without an answer is asked again after an hour, and uses up no try when the Mac was asleep
+  // or offline. The stand-in leaves no task behind, so this is the row that the real queue would.
+  const unanswered = async (minutesAgo: number, message = 'The task took too long.') => {
+    const { runId } = await app.ended()
+    const then = new Date(Date.now() - minutesAgo * 60_000).toISOString()
+    await sql`insert or replace into job_applier_assistant_tasks
+      (task_id,provider,run_id,kind,state,error_code,error_message,deadline_ms,created_ms,updated_ms)
+      values (${runId},'fake',${runId},'text','failed','timeout',${message},1,1,1)`.execute(app.db)
+    const error = JSON.stringify({ message })
+    await sql`update workflow_runs set updated_at=${then} where status='failed'`.execute(app.db)
+    await sql`update workflow_runs set error=${error} where workflow_run_id=${runId}`.execute(
+      app.db,
+    )
+    return check()
+  }
+  assert.equal(await unanswered(50), 'failed')
+  assert.equal(await unanswered(70, unreachable), 'working')
+  assert.equal(await unanswered(70, unreachable), 'working')
+  assert.equal(await unanswered(70), 'working')
+  assert.equal(await unanswered(70), 'failed')
+
+  // The same goes for the check of the résumé that follows a reading.
+  const key = { jobId: '42', document: 'us' as const }
+  const criteria = [{ text: 'Leads', quote: 'Lead two zeppelins.', group: 'core' as const }]
+  const checked = await requestAssessment({ ...key, text: 'Led zeppelins.', criteria })
+  const again = () => reviewLost(app.db, key)
+  assert.equal(await again(), false)
+  await sql`insert into job_applier_codex_runs (request_id,job_id,kind,document,state,reason,updated_at)
+    values (${checked.review.revision},'42','review','us','blocked','timeout',1)`.execute(app.db)
+  assert.equal(await again(), true)
+  // Asking again marks the ones before as cancelled. They still count.
+  await sql`insert into job_applier_codex_runs (request_id,job_id,kind,document,state,reason,updated_at)
+    values ('a','42','review','us','blocked','cancelled',1),
+      ('b','42','review','us','blocked','cancelled',1)`.execute(app.db)
+  assert.equal(await again(), false)
 })

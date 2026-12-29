@@ -1,5 +1,5 @@
 import { editApplication } from '../../job-applier/submission.js'
-import { queueAssessment, requestRun } from '../../job-applier/codex-queue.js'
+import { queueAssessment, requestRun, reviewLost } from '../../job-applier/codex-queue.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { requireText } from '../../providers/settings.js'
 import { nextRun } from '../../lib/start-once.js'
@@ -44,8 +44,9 @@ export const requestDocumentAssessment = pikkuSessionlessFunc({
   func: async ({ kysely, logger, workflowService }, { onlyFirst, ...data }, { rpc }) => {
     requireText()
     // The marker lets the schedule queue this review if the app stops before the next line.
+    const keep = onlyFirst && !(await reviewLost(kysely, data))
     const saved = await editApplication(kysely, data.jobId, () =>
-      requestAssessment(data, undefined, 'background', onlyFirst),
+      requestAssessment(data, undefined, 'background', keep),
     )
     const ticket = await queueAssessment(kysely, data)
     if (!ticket) return saved

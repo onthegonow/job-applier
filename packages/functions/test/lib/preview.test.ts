@@ -258,6 +258,7 @@ const known = {
   'packages/functions/src/job-applier/form-capture.js': 'run by an assistant in its own browser',
   'packages/functions/src/job-applier/browser-capture.js': 'run by an assistant in its own browser',
   'packages/functions/src/lib/data-lock.ts': 'locks the data folder, no process or network',
+  'packages/functions/src/lib/awake.ts': 'reads a clock, no process or network',
   'packages/functions/src/lib/bun-ffi.d.ts': 'types only',
   'packages/functions/src/providers/terminal-setup.ts': 'setup command, this Mac only',
   'scripts/lead.ts': 'local event feed',

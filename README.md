@@ -29,17 +29,17 @@ bun run dev:deploy   # loads the branch of this worktree into the running dev:li
 - `dev:live` looks at `main` every 30 seconds and brings new commits in by itself, through the same `dev:deploy`. It waits while a page has unsaved changes, and before an API restart until no step runs. It never applies a migration or installs dependencies by itself: it prints one line, and that commit and all after it wait for `bun run dev:deploy`. A commit that does not start is taken back and not tried again. `dev:copy` does none of this.
 - In the worktree of a branch, `dev:deploy` also loads what is committed on that branch. Several branches can be loaded at once, on top of the newest `main`, and each leaves by itself once `main` has its content, also after a rebase. When two conflict, nothing changes and it names them. `--unload <branch>` takes one out. An applied migration can be neither changed nor taken out.
 
-| You change                                                                  | What happens                                                                                           |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| Pages, components, styles, translations                                     | The browser updates at once (Vite)                                                                     |
-| The inside of a function, or a helper                                       | The API server restarts by itself, in about 4 seconds                                                  |
-| A new function, route, schema, workflow or email                            | Pikku generates, then the server restarts, in about 20 seconds                                         |
-| A migration in `db/sqlite`                                                  | `dev:copy` applies it and restarts the API server. `dev:live` waits for `dev:deploy` or its next start |
-| `apps/app/vite.config.ts`                                                   | Vite restarts itself, in about 2 seconds                                                               |
-| `pikku.config.json`                                                         | `dev:deploy` restarts the API server. After an edit by hand, save a function too                       |
-| Dependencies, in `package.json` or `bun.lock`                               | `dev:deploy` restarts everything. After an edit by hand, stop the command and run it again             |
-| `scripts` or the description in a `package.json`, `scripts/preview-data.ts` | Nothing                                                                                                |
-| `scripts/dev-data.ts`                                                       | The running command keeps its old code until its next start                                            |
+| You change | What happens |
+| --- | --- |
+| Pages, components, styles, translations | The browser updates at once (Vite) |
+| The inside of a function, or a helper | The API server restarts by itself, in about 4 seconds |
+| A new function, route, schema, workflow or email | Pikku generates, then the server restarts, in about 20 seconds |
+| A migration in `db/sqlite` | `dev:copy` applies it and restarts the API server. `dev:live` waits for `dev:deploy` or its next start |
+| `apps/app/vite.config.ts` | Vite restarts itself, in about 2 seconds |
+| `pikku.config.json` | `dev:deploy` restarts the API server. After an edit by hand, save a function too |
+| Dependencies, in `package.json` or `bun.lock` | `dev:deploy` restarts everything. After an edit by hand, stop the command and run it again |
+| `scripts` or the description in a `package.json`, `scripts/preview-data.ts` | Nothing |
+| `scripts/dev-data.ts` | The running command keeps its old code until its next start |
 
 A restart ends background work that is running, as quitting the app does.
 

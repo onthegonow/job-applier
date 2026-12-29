@@ -747,7 +747,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     async peek(taskId: string) {
       return db
         .selectFrom(tasks)
-        .select(['provider', 'resumeMs', 'browser'])
+        .select(['provider', 'resumeMs', 'browser', 'errorMessage'])
         .where('taskId', '=', taskId)
         .executeTakeFirst()
     },
