@@ -1,5 +1,7 @@
 // The search for jobs, in the real app with a stand-in browser that shows invented LinkedIn pages.
 import assert from 'node:assert/strict'
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { JobSearchRun } from '../../src/job-search/job-search-run.schemas.js'
 import {
@@ -150,6 +152,24 @@ void test('a sign-in page stops the search, keeps what it has and refuses the ne
   const { status, body } = await host.request('POST', '/search/run/start', {})
   assert.equal(status, 409)
   assert.match(JSON.stringify(body), /signed out of LinkedIn/)
+})
+
+void test('a search that cannot save its first job stops, and does not blame LinkedIn', async (t) => {
+  const host = await app(t, [berlin, amsterdam])
+  mkdirSync(host.paths.opportunities, { recursive: true })
+  writeFileSync(join(host.paths.opportunities, 'jobs.json'), 'no catalogue')
+  await host.begin()
+  const run = await host.ended()
+  assert.deepEqual([run.state, run.stop, run.added], ['failed', null, 0])
+  assert.match(run.summary, /found “Head of Product” at Marrowby Tools but could not save it/)
+  assert.doesNotMatch(run.summary, /pages could not be read/)
+  assert.deepEqual(
+    run.places.map(({ state }) => state),
+    ['failed', 'waiting'],
+  )
+  const steps = await host.services().workflowRunService!.getRunSteps(run.runId)
+  assert.equal(steps.filter(({ rpcName }) => rpcName === 'openSearchedJob').length, 1)
+  assert.equal((await host.news().execute()).length, 1)
 })
 
 void test('a search goes on after a crash, and after it was cut off for good', async (t) => {

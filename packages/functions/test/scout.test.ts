@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { jobApplierPaths, writeJson } from '../src/job-applier/storage.js'
@@ -78,6 +78,21 @@ void test('sanitizes the archive and keeps a byte-exact inert copy', () => {
   assert.equal(changed!.versions.length, 2)
   assert.equal(changed!.review, undefined)
   assert.equal(readFileSync(path, 'utf8'), html)
+})
+
+void test('an old review without today’s fields stays as it is and stops no other posting', () => {
+  refreshOpportunities([sample()], { [id]: review }, paths)
+  const file = join(paths.opportunities, 'jobs.json')
+  const catalog = JSON.parse(readFileSync(file, 'utf8'))
+  const { age: _age, fit: _fit, ...older } = review
+  Object.assign(catalog[id], { review: older, score: 41 })
+  writeFileSync(file, JSON.stringify(catalog))
+  const other = { ...sample(), url: 'https://www.linkedin.com/jobs/view/9000000001/' }
+  const jobs = refreshOpportunities([other], {}, paths)
+  assert.equal(jobs.length, 2)
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8'))[id], catalog[id])
+  // A review that is given now is still checked in full.
+  assert.throws(() => refreshOpportunities([sample()], { [id]: older }, paths), /fit/)
 })
 
 void test('saves a posting from any site under an ID made from its address', () => {

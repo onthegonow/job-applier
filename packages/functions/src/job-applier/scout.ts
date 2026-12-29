@@ -345,7 +345,9 @@ export function savePostings(
   }
 
   for (const row of Object.values(rows)) {
-    row.score = row.review && row.review.track !== false ? rescore(row.review) : null
+    // An old review can lack what is asked for today. It stays as it is and stops no other job.
+    if (!row.review || postingReviewSchema.safeParse(row.review).success)
+      row.score = row.review && row.review.track !== false ? rescore(row.review) : null
     for (const version of row.versions) {
       const path = resolveArchive(row.id, version.path, paths)
       if (!pathsToWrite.has(path)) archivePath(row.id, { ...row, versions: [version] }, paths)
