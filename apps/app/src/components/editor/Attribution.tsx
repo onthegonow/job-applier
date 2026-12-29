@@ -21,6 +21,9 @@ import type { Finding } from './Requirements'
 export type DocumentKind = 'us' | 'eu' | 'us-main' | 'eu-main' | 'eu-enterprise' | 'letter'
 const read = (jobId: string, document: DocumentKind) =>
   desktop.post('/editor/assessment/read', { jobId, document })
+type Assessment = Awaited<ReturnType<typeof read>>
+/** Assessments as they were at submission. With them, nothing can be marked or changed. */
+export type SavedAssessments = Partial<Record<DocumentKind, Assessment>>
 type Citation = Awaited<ReturnType<typeof read>>['citations'][number]
 type Target = { kind: DocumentKind; number: number; criterion: Citation['criterion'] }
 type Preview = Target & { refs: Finding['refs'] }
@@ -51,6 +54,7 @@ type Controller = {
   select: (target?: Target | Preview) => void
   change: (update: Change) => void
   saving: boolean
+  saved?: SavedAssessments
 }
 const Mode = createContext<Controller | null>(null)
 export function useAttribution() {
@@ -62,7 +66,9 @@ export function AttributionProvider({
   jobId,
   children,
   step,
+  saved,
 }: {
+  saved?: SavedAssessments
   jobId: string
   children: ReactNode
   step: 'resume' | 'letter'
@@ -124,7 +130,10 @@ export function AttributionProvider({
   }, [target, select])
   return (
     <Mode.Provider
-      value={{ jobId, paneKey, restore, active, preview, select, change: update.mutate, saving }}
+      value={{
+        ...{ jobId, paneKey, restore, active, preview, select, saving, saved },
+        change: update.mutate,
+      }}
     >
       {failed && (
         <div role="alert" className="flex items-center gap-2 text-sm text-destructive">
@@ -170,7 +179,8 @@ export function HighlightButton({
   row: Finding
   onBegin?: () => void
 }) {
-  const { active, select } = useAttribution()
+  const { active, select, saved } = useAttribution()
+  if (saved) return null
   const selected = active?.kind === kind && matches(active.criterion, row)
   const label = selected ? m.cite__stop() : m.cite__start({ number: row.number })
   return (
@@ -204,7 +214,7 @@ export function CitationList({
   row: Finding
   entries: Evidence
 }) {
-  const { change } = useAttribution()
+  const { change, saved } = useAttribution()
   const other = row.refs.filter((r) => !entries.some((e) => e.quote === r.quote))
   return (
     <div className="space-y-1 break-words text-xs">
@@ -221,15 +231,17 @@ export function CitationList({
               {asI18n(citation.quote)}
               {offset < 0 && <p className="text-destructive">{m.cite__noMatch()}</p>}
             </div>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              title={label}
-              aria-label={label}
-              onClick={() => change({ document: kind, action: 'remove', citation })}
-            >
-              <X />
-            </Button>
+            {!saved && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                title={label}
+                aria-label={label}
+                onClick={() => change({ document: kind, action: 'remove', citation })}
+              >
+                <X />
+              </Button>
+            )}
           </div>
         )
       })}
@@ -257,10 +269,11 @@ export function CitationSurface({
   text: string
   children: ReactNode
 }) {
-  const { jobId, active, preview, select, change } = useAttribution()
+  const { jobId, active, preview, select, change, saved: kept } = useAttribution()
   const viewed = preview?.kind === kind ? preview : undefined
   const target = active?.kind === kind ? active : undefined
-  const { data } = useReview(jobId, kind, false)
+  const live = useReview(kept ? '' : jobId, kind, false)
+  const data = kept ? kept[kind] : live.data
   const surface = useRef<HTMLDivElement>(null)
   const [invalid, warn] = useState<Target>()
   const [loaded, reload] = useState(0)

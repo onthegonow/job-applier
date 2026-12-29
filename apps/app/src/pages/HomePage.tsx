@@ -1,5 +1,4 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { markPrompts } from '@/lib/passages'
 import { LiveEditor } from '@/plate/LiveEditor'
 import { resumeSuggestions, type PlateSnapshot } from '@/plate/PlateWorkspace'
 import { decisionsOf } from '@/plate/decisions'
@@ -14,10 +13,11 @@ import {
   type DocumentKind,
 } from '@/components/editor/Attribution'
 import { useDocumentBusy, useJob } from '@/lib/tracker'
+import { Paper } from '@/components/editor/Paper'
 import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
 import { useExtraction } from '@/components/editor/Extraction'
-import { type ReactNode, useCallback, useMemo, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useMemo, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
@@ -374,19 +374,11 @@ function Draft({
     queryFn: () => desktop.post('/editor/rules/run', { runId: run }),
     enabled: !!result && run !== 'manual',
   })
-  const frame = useRef<HTMLIFrameElement>(null)
   const scroll = usePaneScroll(paneKey + ':' + kind)
-  const bind = useCallback(
-    (el: HTMLIFrameElement | null) => {
-      frame.current = el
-      return scroll(el)
-    },
-    [scroll],
-  )
-  const callbacks = useRef({ onText, onBranch, report })
+  const callbacks = useRef({ onBranch, report })
   useEffect(() => {
-    callbacks.current = { onText, onBranch, report }
-  }, [onText, onBranch, report])
+    callbacks.current = { onBranch, report }
+  }, [onBranch, report])
   useEffect(() => report(busy), [busy, report])
   // A résumé that is taken off the page has nothing left to wait for.
   useEffect(() => () => callbacks.current.report(false), [])
@@ -414,36 +406,6 @@ function Draft({
       clearInterval(timer)
     }
   }, [busy, locked, conflict, data, request, cache])
-  useEffect(() => {
-    const el = frame.current
-    if (!el || !data) return
-    const paper = el.parentElement!
-    const fit = () => {
-      const doc = el.contentDocument
-      const page = doc?.querySelector<HTMLElement>('.page')
-      if (!page || !doc) return
-      const scale = paper.clientWidth / 816
-      if (!scale) return
-      el.style.height = paper.clientHeight / scale + 'px'
-      el.style.transform = 'scale(' + scale + ')'
-      markPrompts(doc)
-      callbacks.current.onText(page.innerText, data.version)
-      setPages(printedPages(doc, data.html))
-      setProblem(misfit(doc, data.fields))
-    }
-    const observer = new ResizeObserver(fit)
-    el.onload = () => {
-      const doc = el.contentDocument!
-      doc.querySelectorAll('a[href]').forEach((a) => a.removeAttribute('href'))
-      observer.observe(paper)
-      fit()
-    }
-    el.srcdoc = data.html
-    return () => {
-      observer.disconnect()
-      el.onload = null
-    }
-  }, [data])
   const changes = result?.eligible && result.document === 'resume' ? result.changes : []
   async function commit(snapshot: PlateSnapshot, prior: string[]) {
     if (!data) return
@@ -563,13 +525,16 @@ function Draft({
         ) : undefined
       }
     >
-      <iframe
-        ref={bind}
-        title={title}
-        sandbox="allow-same-origin"
-        width="816"
-        height="1056"
-        className="absolute origin-top-left border-0"
+      <Paper
+        bind={scroll}
+        title={asI18n(title)}
+        html={data?.html}
+        onFit={(doc, page) => {
+          if (!data) return
+          onText(page.innerText, data.version)
+          setPages(printedPages(doc, data.html))
+          setProblem(misfit(doc, data.fields))
+        }}
       />
     </DocumentPane>
   )

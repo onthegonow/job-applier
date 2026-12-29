@@ -196,6 +196,7 @@ export const SubmissionSnapshot = z.object({
     }),
   ),
 })
+const ShownDocument = z.object({ content: z.string(), sent: z.boolean() })
 export const SubmissionView = z.object({
   /** Null when the job was marked as submitted without the app saving a copy. */
   snapshot: SubmissionSnapshot.omit({ review: true }).nullable(),
@@ -203,5 +204,7 @@ export const SubmissionView = z.object({
   /** False when `review` was not kept at submission and is read from what is saved now. */
   frozen: z.boolean(),
   review: SubmissionReview,
+  /** `sent` is false when no copy was kept, and this is the text the app has now. */
+  documents: z.object({ resume: ShownDocument, letter: ShownDocument }),
   versions: EarlierVersions,
 })

@@ -63,6 +63,15 @@ export function earlierVersions(
   }
 }
 
+/** The texts as they are saved now, for a job without a copy of what was sent. */
+export function savedDocuments(jobId: string, region: Side, paths = jobApplierPaths()) {
+  const copy = resumeCopy(jobId, region, paths)
+  return {
+    resume: copy ? renderDraft(copy.template, copy.fields) : '',
+    letter: readDraft(jobId, paths).current?.text ?? '',
+  }
+}
+
 export function earlierVersion(
   { jobId, document, region, id }: z.infer<typeof EarlierVersionInput>,
   paths = jobApplierPaths(),

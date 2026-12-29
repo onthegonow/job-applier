@@ -30,7 +30,12 @@ import {
   type SubmissionView,
   type TrackerRow,
 } from './tracker.schemas.js'
-import { earlierVersions, submissionReview, type Services } from '../submissions/review.js'
+import {
+  earlierVersions,
+  savedDocuments,
+  submissionReview,
+  type Services,
+} from '../submissions/review.js'
 
 export const submitted = (job: Pick<z.infer<typeof JobState>, 'status' | 'applied'>) =>
   !!job.applied || job.status === 'Applied'
@@ -147,11 +152,18 @@ export async function readSubmission(
   for (const page of snapshot.pages)
     for (const field of page.fields)
       if (field.answerId) field.answer = answers.get(field.answerId) ?? undefined
+  const kept = 'resume' in snapshot ? snapshot : null
+  const now = savedDocuments(jobId, region, paths)
+  const shown = (document: 'resume' | 'letter') =>
+    kept?.[document]
+      ? { content: kept[document], sent: true }
+      : { content: now[document], sent: false }
   return {
-    snapshot: 'resume' in snapshot ? snapshot : null,
+    snapshot: kept,
     region,
     frozen: !!review,
     review: review ?? (await submissionReview(services, jobId, region, paths)),
+    documents: { resume: shown('resume'), letter: shown('letter') },
     versions: earlierVersions(jobId, region, paths),
   }
 }

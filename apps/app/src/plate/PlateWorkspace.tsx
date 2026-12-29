@@ -50,6 +50,8 @@ import {
 import { decided, type Decided } from './decisions'
 import { fixedFields } from './fields'
 import type { Value } from 'platejs'
+import type { z } from 'zod'
+import type { AnnotationInput } from '../../../../packages/functions/src/job-applier/annotations.schemas'
 import type { Suggestion } from './suggestion'
 import { makeDocument, project, resolveSuggestions } from './model'
 
@@ -160,6 +162,9 @@ export type PlateSnapshot = {
   discussions: Discussion[]
   decided: Decided
 }
+export type Entry = NonNullable<
+  NonNullable<z.infer<typeof AnnotationInput>['save']>['entries']
+>[number]
 type Props = {
   kind: 'resume' | 'letter'
   fields: Record<string, string>
@@ -168,6 +173,8 @@ type Props = {
   html?: string
   initial?: Pick<PlateSnapshot, 'value' | 'discussions'>
   onSave: (snapshot: PlateSnapshot) => void
+  /** What was said or decided, for the record. It comes before the save it belongs to. */
+  onRecord?: (entries: Entry[]) => void
   onSelect?: (ids: string[]) => void
   locked?: boolean
   /** Whether the PDF view is open, for a page that keeps it while the document reloads. */
@@ -184,6 +191,7 @@ export function PlateWorkspace({
   requirements,
   initial,
   onSave,
+  onRecord,
   onSelect,
   locked = false,
   print: printing,
@@ -287,6 +295,16 @@ export function PlateWorkspace({
       ...clicks.current,
       ...decided(ids, accept, proposals, opened.current, threads),
     }
+    // Decisions on the assistant's suggestions are recorded with the résumé's own save.
+    onRecord?.(
+      ids.flatMap((id) => {
+        const own = authored.get(id)
+        if (!own) return []
+        const kind = accept ? ('accept' as const) : ('reject' as const)
+        const text = { before: own.removed, after: own.added }
+        return [{ id: crypto.randomUUID(), kind, thread: id, ...text }]
+      }),
+    )
     editor
       .getApi(SuggestionPlugin)
       .suggestion.withoutSuggestions(() => resolveSuggestions(editor, ids, accept))
@@ -296,7 +314,15 @@ export function PlateWorkspace({
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2">
       <Styles.Provider value={styles}>
         <DiscussionSave.Provider
-          value={locked ? undefined : (threads) => save(editor.children, threads)}
+          value={
+            locked
+              ? undefined
+              : (threads, written) => {
+                  if (written)
+                    onRecord?.([{ id: crypto.randomUUID(), kind: 'comment', ...written }])
+                  save(editor.children, threads)
+                }
+          }
         >
           <Plate
             editor={editor}
