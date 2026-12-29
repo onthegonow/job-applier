@@ -1,6 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect } from 'react'
 import { desktop } from './desktop'
 
 // The Mac app finds, downloads and installs updates itself (`src-tauri/src/update.rs`), so the
@@ -69,12 +68,17 @@ const day = 86_400_000
 const deferred = 'job-applier:defer-update'
 const deferralKey = ['defer-update']
 
+/** What was put off on this page. It counts even where local storage is turned off. */
+let kept = ''
+
+/** The version the person put off, and until when. After that it counts no longer. */
 function readDeferral() {
   try {
-    return localStorage.getItem(deferred) ?? ''
+    kept = localStorage.getItem(deferred) ?? kept
   } catch {
-    return ''
+    // Then only this page knows.
   }
+  return Number(kept.split(':')[1]) > Date.now() ? kept : ''
 }
 
 /** The version in use, the newest one, and whether to say so. The header and Settings share it. */
@@ -95,14 +99,10 @@ export function useUpdates() {
     networkMode: 'always',
     initialData: readDeferral,
     staleTime: Infinity,
+    // So that it ends on a page that stays open.
+    refetchInterval: 60_000,
   }).data
-  const [hidden, until] = later.split(':')
-  useEffect(() => {
-    if (!until) return
-    const delay = Math.min(day, Math.max(0, Number(until) - Date.now()))
-    const timer = setTimeout(() => client.setQueryData(deferralKey, ''), delay)
-    return () => clearTimeout(timer)
-  }, [until, client])
+  const [hidden] = later.split(':')
   const installed = update?.installed ?? heard?.installed
   const latest = update ? update.latest : heard?.latest
   // In the app the notice waits until the download is ready to install.
@@ -115,12 +115,12 @@ export function useUpdates() {
     available,
     show: available && latest !== hidden,
     defer() {
-      const value = `${latest}:${Date.now() + day}`
-      client.setQueryData(deferralKey, value)
+      kept = `${latest}:${Date.now() + day}`
+      client.setQueryData(deferralKey, kept)
       try {
-        localStorage.setItem(deferred, value)
+        localStorage.setItem(deferred, kept)
       } catch {
-        // The choice still applies to this page if local storage is disabled.
+        // Then it lasts as long as this page.
       }
     },
   }
