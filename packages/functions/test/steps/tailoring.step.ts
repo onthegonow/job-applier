@@ -242,3 +242,75 @@ export const seesTheApplicationReviewed = pikkuScenarioStep<
     return { outcome }
   },
 })
+
+const markup = (jobId: string) =>
+  ({ jobId, region: 'eu', document: 'letter', run: 'letter' }) as const
+const comment = 'Say which shop.'
+
+export const commentsOnTheLetter = pikkuScenarioStep<JobRef, { version: string }>({
+  name: 'commentsOnTheLetter',
+  description: 'writes a comment on the letter',
+  virtualUser: true,
+  default: async (_services, { jobId }, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const id = crypto.randomUUID()
+    const snapshot = JSON.stringify({
+      value: [{ type: 'p', field: 'letter', children: [{ text: bakerLetter }] }],
+      fields: { letter: bakerLetter },
+      pending: [],
+      discussions: [{ id, quote: 'your shop', comments: [comment] }],
+      decided: {},
+    })
+    const { version } = await post('/editor/annotations', markup(jobId))
+    const entry = { id: crypto.randomUUID(), kind: 'comment', thread: id, body: comment } as const
+    const save = { version, snapshot, entries: [entry] }
+    const saved = await post('/editor/annotations', { ...markup(jobId), save })
+    assert.equal(saved.conflict, false)
+    return { version: saved.version }
+  },
+})
+
+export const marksItSubmitted = pikkuScenarioStep<JobRef, { applied: string }>({
+  name: 'marksItSubmitted',
+  description: 'marks the job as applied for',
+  virtualUser: true,
+  default: async (_services, { jobId }, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    const { version } = await readJob(app, jobId)
+    const change = { jobId, version, patch: { status: 'Applied' } }
+    const { applied } = await app.post('/editor/tracker/change', change)
+    assert.ok(applied)
+    return { applied }
+  },
+})
+
+export const readsWhatWasSubmitted = pikkuScenarioStep<JobRef, { refused: number }>({
+  name: 'readsWhatWasSubmitted',
+  description: 'reads the letter, its requirements and comments as submitted, and cannot edit them',
+  virtualUser: true,
+  default: async (_services, { jobId }, { scenarioStep }) => {
+    const { post, request } = page(scenarioStep)
+    const { snapshot, frozen, review } = await post('/editor/submission', { jobId })
+    assert.deepEqual([snapshot?.letter, frozen], [bakerLetter, true])
+    assert.ok(review.requirements?.requirements.length, 'the requirements')
+    assert.ok(review.letterFrom?.requirements.length, 'what the letter was made from')
+    const { open, history } = review.comments.letter
+    assert.deepEqual([open[0].replies[0].text, history[0].state], [comment, 'accepted'])
+    const { history: lines } = review.comments.resume
+    assert.deepEqual([lines[0].after, lines[0].state], [bakerLine.after, 'accepted'])
+
+    const { version } = await post('/editor/annotations', markup(jobId))
+    const letter = { id: jobId, region, document: 'letter', version: 'x', contextHash: 'x' }
+    const writes = {
+      '/editor/annotations': { ...markup(jobId), save: { version, snapshot: '{}' } },
+      '/editor/saveResume': { region: 'eu', jobId, changes: {} },
+      '/editor/editCoverLetter': { id: jobId, region, action: 'save', version: 'x', text: 'x' },
+      '/editor/generation/start': { ...letter, replace: true },
+      '/editor/generation/decide': { jobId, document: 'letter', runId: 'x', approve: false },
+      '/job-applier/runs/application': { jobId, source: 'tracker' },
+    }
+    for (const [route, input] of Object.entries(writes))
+      assert.equal((await request('POST', route, input)).status, 409, route)
+    return { refused: Object.keys(writes).length }
+  },
+})

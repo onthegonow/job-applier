@@ -1,5 +1,6 @@
 import { Criterion } from './assessment.schemas.js'
 import { CompanyId } from './company.schemas.js'
+import { EarlierVersions, SubmissionReview } from '../submissions/review.schemas.js'
 import { Triage } from './search-priorities.schemas.js'
 import { z } from 'zod'
 import { JobId } from '../schemas/applications/application-cli.schemas.js'
@@ -172,6 +173,8 @@ export const SubmissionSnapshot = z.object({
   resumeHash: z.string().optional(),
   letter: z.string(),
   letterVersion: z.string(),
+  /** Left out of what was sent before this was kept. */
+  review: SubmissionReview.optional(),
   pages: z.array(
     z.object({
       formId: FormId,
@@ -193,4 +196,12 @@ export const SubmissionSnapshot = z.object({
     }),
   ),
 })
-export const SubmissionView = z.object({ snapshot: SubmissionSnapshot.nullable() })
+export const SubmissionView = z.object({
+  /** Null when the job was marked as submitted without the app saving a copy. */
+  snapshot: SubmissionSnapshot.omit({ review: true }).nullable(),
+  region: SubmissionSnapshot.shape.region,
+  /** False when `review` was not kept at submission and is read from what is saved now. */
+  frozen: z.boolean(),
+  review: SubmissionReview,
+  versions: EarlierVersions,
+})

@@ -3,6 +3,7 @@ import {
   readJobTracker,
   setTrackerArchive,
   readSubmittedApplication,
+  readEarlierVersion,
   getJobBoards,
   changeJobTracker,
   getBrowserRequest,
@@ -59,5 +60,13 @@ wireHTTP({
   route: '/editor/submission',
   auth: false,
   func: readSubmittedApplication,
+  middleware: [localOperator],
+})
+
+wireHTTP({
+  method: 'post',
+  route: '/editor/submission/version',
+  auth: false,
+  func: readEarlierVersion,
   middleware: [localOperator],
 })

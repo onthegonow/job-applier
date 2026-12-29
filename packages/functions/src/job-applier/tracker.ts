@@ -17,6 +17,7 @@ import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
 import { ConflictError } from '#pikku/error'
+import type { SingletonServices } from '#pikku/function'
 import { planFields } from './fill-fields.js'
 import {
   getSubmissionForm,
@@ -442,14 +443,15 @@ export async function updateTracker(
   change: z.infer<typeof TrackerChange>,
   paths = jobApplierPaths(),
   fromWorker = false,
+  workflowService?: SingletonServices['workflowService'],
 ) {
   if (change.confirmSubmission || change.patch?.status === 'Applied' || change.patch?.applied)
     return applicationWrite(
       change.jobId,
-      () => commitTracker(db, store, change, paths, fromWorker),
+      () => commitTracker(db, store, change, paths, fromWorker, workflowService),
       paths,
     )
-  return commitTracker(db, store, change, paths, fromWorker)
+  return commitTracker(db, store, change, paths, fromWorker, workflowService)
 }
 async function commitTracker(
   db: DBConnection,
@@ -457,6 +459,7 @@ async function commitTracker(
   change: z.infer<typeof TrackerChange>,
   paths: ReturnType<typeof jobApplierPaths>,
   fromWorker: boolean,
+  workflowService: SingletonServices['workflowService'] | undefined,
 ) {
   const current = (await readTracker(db, store, paths)).jobs.find((j) => j.id === change.jobId)
   if (!current || current.version !== change.version)
@@ -624,7 +627,13 @@ async function commitTracker(
     next.statusSetAt = Date.now()
     next.baseline = { status: next.status, at: next.statusSetAt }
   }
-  const snapshot = submitting ? await snapshotSubmission(store, current, paths) : undefined
+  const snapshot = submitting
+    ? await snapshotSubmission(
+        { kysely: db, catalogSheets: store, workflowService },
+        current,
+        paths,
+      )
+    : undefined
 
   const version = change.version + 1,
     dataJson = JSON.stringify(next)

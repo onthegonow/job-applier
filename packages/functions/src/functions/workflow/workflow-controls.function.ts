@@ -12,6 +12,7 @@ import { resumeForReview } from '../../job-applier/document-context.js'
 import { nextRun } from '../../lib/start-once.js'
 import { stepTitle } from '../../lib/step-name.js'
 import { assertPosting } from '../../job-applier/storage.js'
+import { assertOpen } from '../../job-applier/submission.js'
 import {
   ApplicationStatus,
   DiscoveryResult,
@@ -46,6 +47,7 @@ export const startApplicationReview = pikkuSessionlessFunc({
       throw new ServiceUnavailableError('Workflow storage unavailable')
     const { jobId } = data
     assertPosting(jobId)
+    await assertOpen(kysely, jobId)
     await assertDocumentsSettled({ kysely, catalogSheets, workflowService }, jobId)
     const { note } = await resumeForReview({ kysely, content }, jobId, data.region)
     const waiting = await waitingReview(
