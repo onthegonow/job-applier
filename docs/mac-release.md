@@ -95,6 +95,16 @@ One Mac runs two copies of Job Applier at once, with one plugin for both:
 
 The release candidate says **Job Applier RC** in its window title and **RC** beside its menu-bar icon. It refuses to start on any folder but its own, whatever its settings or a link say. It has no update address or key, so it never updates itself.
 
+### See page changes in the release candidate at once
+
+While `dev:live` runs, an open Job Applier RC shows the pages of that checkout, with hot reload and without a new build. Its title then says **Job Applier RC (live pages)**. Without `dev:live` it shows its built-in pages. It changes over by itself both ways, and waits while the page has unsaved changes.
+
+- Only the pages come from dev. `dev:live` starts a second page server at `127.0.0.1:7305` when Job Applier RC is in Applications, and that one passes every call to RC's server at 7304. RC keeps its own server and test data.
+- It works only while RC's server has port 7304. A candidate that took another port keeps its built-in pages.
+- The live pages can be newer than RC's server. A change to functions, migrations or the native shell still needs `bun run rc:refresh`.
+- **Do the final check of a release candidate on its built-in pages.** Stop `dev:live` first, and see that the title has no “(live pages)”.
+- The released app never does this.
+
 ### Cut a release candidate
 
 One command builds the newest `main`, signs it and puts it in Applications. It needs the certificate and the notary sign-in, not the updater key:

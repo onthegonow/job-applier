@@ -60,8 +60,13 @@ pub fn api_base(app: &AppHandle) -> &'static str {
 
 /// Where `dev:live` serves its pages, unless the environment names another port.
 pub fn dev_port(env: &HashMap<String, String>) -> Result<u16, String> {
+    allowed_or(env, 7204)
+}
+
+/// The port the environment names, or `usual`.
+fn allowed_or(env: &HashMap<String, String>, usual: u16) -> Result<u16, String> {
     let named = env.get("JOB_APPLIER_PORT").filter(|port| !port.is_empty());
-    named.map_or(Ok(7204), |port| allowed_port(port))
+    named.map_or(Ok(usual), |port| allowed_port(port))
 }
 
 fn allowed_port(text: &str) -> Result<u16, String> {
@@ -73,6 +78,18 @@ fn allowed_port(text: &str) -> Result<u16, String> {
 
 /// The candidate's usual port. A release takes any free one, and `dev:live` 7204 and 7205.
 pub const CANDIDATE_PORT: u16 = 7304;
+
+/// Where `dev:live` serves the newest pages for the release candidate's own server: the port
+/// after the server's. `None` for every other app, and for a candidate that had to take
+/// another port than its own, because those pages would speak to someone else's server.
+pub fn live_pages_port(app: &AppHandle, server: u16) -> Option<u16> {
+    let own = allowed_or(&environment(), CANDIDATE_PORT).ok()?;
+    pages_port(is_candidate(app), own, server)
+}
+
+fn pages_port(candidate: bool, own: u16, server: u16) -> Option<u16> {
+    (candidate && server == own).then(|| own.checked_add(1)).flatten()
+}
 
 /// Where the server's output goes, in the data folder.
 pub fn log_name(candidate: bool) -> &'static str {
@@ -497,6 +514,13 @@ mod tests {
         assert_eq!(dev_port(&env(&[])), Ok(7204));
         assert_eq!(dev_port(&env(&[("JOB_APPLIER_PORT", "4567")])), Ok(4567));
         assert!(dev_port(&env(&[("JOB_APPLIER_PORT", "7104")])).is_err());
+    }
+
+    #[test]
+    fn only_a_candidate_on_its_own_port_shows_live_pages() {
+        assert_eq!(pages_port(true, CANDIDATE_PORT, CANDIDATE_PORT), Some(7305));
+        assert_eq!(pages_port(true, CANDIDATE_PORT, 51234), None);
+        assert_eq!(pages_port(false, CANDIDATE_PORT, CANDIDATE_PORT), None);
     }
 
     /// A folder that looks like a checkout or a worktree of this repository.

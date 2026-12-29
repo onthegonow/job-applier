@@ -42,6 +42,7 @@ A restart ends background work that is running, as quitting the app does.
 
 - It has no server and opens no data folder. Quitting it leaves `dev:live` running.
 - Without `dev:live` it says so, and opens the page by itself once the server answers. During a restart it keeps the window.
+- Job Applier RC shows the same pages on its own server and data while `dev:live` runs. See [Mac release](docs/mac-release.md#see-page-changes-in-the-release-candidate-at-once).
 - It looks at port 7204. If `dev:live` had to take another port, start the app with `JOB_APPLIER_PORT` set to that one.
 
 ### Onboarding simulation

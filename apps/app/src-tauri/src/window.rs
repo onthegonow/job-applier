@@ -49,6 +49,8 @@ pub enum Now {
 pub struct Shell {
     page: Mutex<Page>,
     pub server: Mutex<server::Slot>,
+    /// The release candidate only: where the newest pages of its server are shown from.
+    live: Mutex<Option<Url>>,
 }
 
 /// Added to the window before the page's own scripts.
@@ -64,16 +66,17 @@ enum Route {
 }
 
 /// The window shows the server's own pages, at its exact origin, and nothing
-/// else from the network. Without a server it shows the bundled page.
+/// else from the network. `own` holds that address, and in the release candidate the
+/// one of its live pages. Without a server it is empty: the window shows the bundled page.
 /// WebKit asks this about frames and new-window links too.
-fn route(url: &Url, server: Option<&Url>) -> Route {
-    let own = match url.scheme() {
+fn route(url: &Url, own: &[Url]) -> Route {
+    let allowed = match url.scheme() {
         "about" => matches!(url.path(), "blank" | "srcdoc"),
-        "tauri" => server.is_none() && url.host_str() == Some("localhost"),
-        _ => server.is_some_and(|server| server.origin() == url.origin()),
+        "tauri" => own.is_empty() && url.host_str() == Some("localhost"),
+        _ => own.iter().any(|own| own.origin() == url.origin()),
     };
     match url.scheme() {
-        _ if own => Route::Load,
+        _ if allowed => Route::Load,
         "http" | "https" | "mailto" => Route::Browser,
         _ => Route::Block,
     }
@@ -177,6 +180,52 @@ pub fn updating(app: &AppHandle) -> Option<u16> {
     }
 }
 
+fn live(app: &AppHandle) -> Option<Url> {
+    app.state::<Shell>().inner().live.lock().unwrap().clone()
+}
+
+pub fn is_live(app: &AppHandle) -> bool {
+    live(app).is_some()
+}
+
+fn title(app: &AppHandle) -> String {
+    let name = &app.package_info().name;
+    if is_live(app) {
+        format!("{name} (live pages)")
+    } else {
+        name.clone()
+    }
+}
+
+/// `to` on the server whose pages the window shows now.
+fn shown(app: &AppHandle, mut to: Url) -> Url {
+    if let Some(live) = live(app) {
+        let _ = to.set_port(live.port());
+    }
+    to
+}
+
+/// Changes over to the live pages, or with `None` back to the built-in ones, at the same
+/// place in the app. It waits while the page has unsaved changes.
+pub fn show_live(app: &AppHandle, to: Option<Url>) {
+    let before = live(app);
+    if before == to || (matches!(now(app), Now::Ready(_)) && update::unsaved(app)) {
+        return;
+    }
+    *app.state::<Shell>().inner().live.lock().unwrap() = to;
+    let (Some(window), Now::Ready(server)) = (app.get_webview_window("main"), now(app)) else {
+        return;
+    };
+    let _ = window.set_title(&title(app));
+    // Kept if the window is somewhere in the app, on either server.
+    let own: Vec<Url> = before.into_iter().chain([server.clone()]).collect();
+    let mut at = window.url().ok().filter(|at| at.scheme() == "http");
+    at = at.filter(|at| route(at, &own) == Route::Load);
+    let mut at = at.unwrap_or_else(|| server.clone());
+    let _ = at.set_port(server.port());
+    go(app, shown(app, at));
+}
+
 /// The page inside the app, which needs no server. See `apps/app/src/recovery`.
 fn bundled() -> Url {
     "tauri://localhost/index.html".parse().expect("an address")
@@ -219,22 +268,22 @@ pub fn show(app: &AppHandle) {
     }
     let url = match now(app) {
         Now::Starting => return,
-        Now::Ready(url) => WebviewUrl::External(url),
+        Now::Ready(url) => WebviewUrl::External(shown(app, url)),
         Now::Failed | Now::Updating => WebviewUrl::App("index.html".into()),
     };
     let downloads = app.path().download_dir().ok();
     let mut builder = WebviewWindowBuilder::new(app, "main", url)
-        .title(&app.package_info().name)
+        .title(title(app))
         .inner_size(1200.0, 800.0)
         .initialization_script(LINKS)
         .on_navigation({
             let app = app.clone();
             move |url| {
-                let server = match now(&app) {
-                    Now::Ready(server) => Some(server),
-                    _ => None,
+                let own: Vec<Url> = match now(&app) {
+                    Now::Ready(server) => [server].into_iter().chain(live(&app)).collect(),
+                    _ => Vec::new(),
                 };
-                match route(url, server.as_ref()) {
+                match route(url, &own) {
                     Route::Load => true,
                     Route::Browser => {
                         browse(url);
@@ -292,8 +341,8 @@ pub fn show(app: &AppHandle) {
 pub fn open(app: &AppHandle, to: Url) {
     show(app);
     if let Now::Ready(server) = now(app) {
-        if route(&to, Some(&server)) == Route::Load {
-            go(app, to);
+        if route(&to, &[server]) == Route::Load {
+            go(app, shown(app, to));
         }
     }
 }
@@ -312,7 +361,7 @@ pub fn updates(app: &AppHandle) {
     let built = WebviewWindowBuilder::new(app, "updates", WebviewUrl::App("index.html".into()))
         .title(&app.package_info().name)
         .inner_size(640.0, 480.0)
-        .on_navigation(|url| match route(url, None) {
+        .on_navigation(|url| match route(url, &[]) {
             Route::Load => true,
             Route::Browser => {
                 browse(url);
@@ -347,8 +396,8 @@ mod tests {
     use super::*;
 
     fn routed(url: &str, server: Option<&str>) -> Route {
-        let server = server.map(|server| server.parse().unwrap());
-        route(&url.parse().unwrap(), server.as_ref())
+        let own: Vec<Url> = server.iter().map(|server| server.parse().unwrap()).collect();
+        route(&url.parse().unwrap(), &own)
     }
 
     #[test]
@@ -380,6 +429,20 @@ mod tests {
             "tauri://localhost/index.html",
         ] {
             assert_eq!(routed(url, server), Route::Block, "{url}");
+        }
+    }
+
+    #[test]
+    fn live_pages_add_one_origin_and_no_other() {
+        let own = ["http://127.0.0.1:7304/app", "http://127.0.0.1:7305/app"];
+        let own = own.map(|own| own.parse().unwrap());
+        for (url, expected) in [
+            ("http://127.0.0.1:7305/app/stats", Route::Load),
+            ("http://127.0.0.1:7304/app", Route::Load),
+            ("http://127.0.0.1:7204/app", Route::Browser),
+            ("http://127.0.0.1:7205/", Route::Browser),
+        ] {
+            assert_eq!(route(&url.parse().unwrap(), &own), expected, "{url}");
         }
     }
 
