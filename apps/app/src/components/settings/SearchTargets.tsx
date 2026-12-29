@@ -385,6 +385,7 @@ function TargetList({
               const options = roles ? optionsOf(name) : []
               const alone = options.length === 1 && same(options[0].title, name)
               const isOpen = opened === name
+              const searched = list(titles)
               return (
                 <Fragment key={name}>
                   {i === 3 && (
@@ -430,7 +431,7 @@ function TargetList({
                                       picked: titles.length,
                                       count: options.length,
                                     })
-                                  : asI18n(list(titles))}
+                                  : asI18n(searched)}
                             </span>
                           </Button>
                         </CollapsibleTrigger>
