@@ -18,21 +18,26 @@ After `bun install --frozen-lockfile`, two commands run the app with hot reload 
 bun run dev:copy   # a private preview copy: sending, form filling and syncing are off
 bun run dev:copy --onboarding   # a new person's empty app, for testing setup with a throwaway chat
 bun run dev:live   # the installed app's own data: everything is on
-bun run dev:deploy   # after a push to main: moves the running dev:live to it
+bun run dev:deploy   # loads the branch of this worktree into the running dev:live, on the newest main
 ```
 
 - `dev:copy` picks free ports. It makes its copy once, with `preview:data`, from the installed app's data and keeps it in `~/Library/Caches/job-applier-dev/<worktree>`. Add `--fresh` to copy again, or `--from <folder>` to copy another data folder or checkout.
 - `dev:copy --onboarding` copies nothing. It starts setup from the beginning in an empty folder of its own, and prints the command that starts a Claude chat whose plugin talks to that folder's app only. It is not a preview, because a preview refuses the plugin: whatever you connect or approve in that chat is real. The installed app, its main thread and the installed plugin stay as they are. The details are also in `.pikku-runtime/dev-onboarding.json` while it runs. Afterwards end the chat, stop the server and run `bun run dev:copy --onboarding --done`, which removes the folder and the chat's place as main thread.
 - `dev:live` opens the data in `~/Library/Application Support/Job Applier/Data`, on port 7204 when it is free. Quit the installed app first: only one server can hold the data, and the second one refuses to start. Before the first start of each day, and before a migration, it saves a copy of `pikku.db` in the data folder's `backups`. Pending migrations are then applied, which leaves the installed app older than its data until you update it. `--data <folder>` uses another folder of the same shape.
-- `dev:deploy` moves the checkout that runs `dev:live` to the newest `main`: `../ja-live`, or `--checkout <path>`. It refuses a checkout that is on a branch, has local changes or has commits of its own. It installs dependencies when `bun.lock` changed and compiles the translations. Code reloads as after a save. New migrations, dependencies or changes to these commands restart `dev:live`, with the usual safety copy before a migration. If a migration fails, `dev:live` stops and `dev:deploy` names the safety copy. Nothing is deployed until you run it.
+- `dev:deploy` moves the checkout that runs `dev:live` to the newest `main`: `../ja-live`, or `--checkout <path>`. It refuses a checkout that is on a branch, has local changes or has commits of its own. The pages stay up: a change to functions, `pikku.config.json` or migrations restarts only the API server. A migration is applied while that is stopped, after the usual safety copy. If it fails, the API server stays stopped and `dev:deploy` names the safety copy. Only new dependencies restart everything, and `dev:live` then stops before the files change. If the new code does not start, the older code comes back, unless a migration was applied: older code cannot run on that data. Nothing is deployed until you run it.
+- In the worktree of a branch, `dev:deploy` also loads what is committed on that branch. Several branches can be loaded at once, on top of the newest `main`, and each leaves by itself once `main` has its content, also after a rebase. When two conflict, nothing changes and it names them. `--unload <branch>` takes one out. An applied migration can be neither changed nor taken out.
 
 | You change | What happens |
 | --- | --- |
 | Pages, components, styles, translations | The browser updates at once (Vite) |
 | The inside of a function, or a helper | The API server restarts by itself, in about 4 seconds |
 | A new function, route, schema, workflow or email | Pikku generates, then the server restarts, in about 20 seconds |
-| A migration in `db/sqlite` | `dev:copy` applies it and restarts. `dev:live` waits until you run it again, or `dev:deploy` does |
-| `package.json`, `pikku.config.json`, `.env` | Stop the command and run it again |
+| A migration in `db/sqlite` | `dev:copy` applies it and restarts the API server. `dev:live` waits for `dev:deploy` or its next start |
+| `apps/app/vite.config.ts` | Vite restarts itself, in about 2 seconds |
+| `pikku.config.json` | `dev:deploy` restarts the API server. After an edit by hand, save a function too |
+| Dependencies, in `package.json` or `bun.lock` | `dev:deploy` restarts everything. After an edit by hand, stop the command and run it again |
+| `scripts` or the description in a `package.json`, `scripts/preview-data.ts` | Nothing |
+| `scripts/dev-data.ts` | The running command keeps its old code until its next start |
 
 A restart ends background work that is running, as quitting the app does.
 
@@ -41,9 +46,11 @@ A restart ends background work that is running, as quitting the app does.
 `bun run dev:app` builds **Job Applier Dev**, a separate Mac app that shows the running `dev:live` in the real window, with the menu-bar icon, notifications, links and downloads. It prints where the app is; drag it to Applications. Page and server edits show in it without building it again. Only a change in `apps/app/src-tauri` or the recovery page needs a new build.
 
 - It has no server and opens no data folder. Quitting it leaves `dev:live` running.
-- Without `dev:live` it says so, and opens the page by itself once the server answers. During a restart it keeps the window.
+- Without `dev:live` it says so, and opens the page by itself once the server answers. All of this happens in the same window, which never moves or comes to the front for it.
+- A page that shows nothing for 8 seconds while the server answers is loaded again. A page that shows something is never reloaded by the window. **View > Reload** (Cmd-R) does it by hand.
+- It opens where it was: position, size and display are kept across a quit and a new build. If that display is gone, it opens on the main one.
 - Job Applier RC shows the same pages on its own server and data while `dev:live` runs. See [Mac release](docs/mac-release.md#see-page-changes-in-the-release-candidate-at-once).
-- It looks at port 7204. If `dev:live` had to take another port, start the app with `JOB_APPLIER_PORT` set to that one.
+- It looks at port 7204. If `dev:live` had to take another port, start the app with `JOB_APPLIER_PORT` set to that one. The window is then titled “Test copy, port … (not your data)”.
 
 ### Onboarding simulation
 

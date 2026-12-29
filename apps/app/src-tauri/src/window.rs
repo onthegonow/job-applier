@@ -2,8 +2,10 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use tauri::webview::{DownloadEvent, NewWindowResponse};
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
 use crate::{server, settings, update};
@@ -145,21 +147,68 @@ pub fn arrive(app: &AppHandle, url: Url) -> bool {
     true
 }
 
-/// The dev server is away. A page that was loaded stays as it is. Without one, such as when
-/// the window is closed, the bundled page stands in until the server is back.
+/// The dev server is away and the window has no page of it to keep. The bundled page stands in,
+/// in the same window, until the server is back.
 pub fn lose(app: &AppHandle, failed: Failed) {
+    *page(app) = Page::Failed(failed);
+    go(app, bundled());
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Life {
+    /// Something can be read. Also a page that is too busy to answer: it is never disturbed.
+    Shown,
+    /// The page started, and then shows nothing.
+    Blank,
+    /// The page's own scripts never ran, so nothing in it can load it again.
+    Never,
+}
+
+/// `__root.tsx` sets the attribute once, when the page is there. Vite's error screen loads
+/// the page again itself.
+const LIFE: &str = "(() => {
+  const has = (what) => !!document.querySelector(what)
+  if (has('vite-error-overlay')) return 'shown'
+  if (!has('html[data-app-mounted]')) return 'never'
+  return has('body :is(h1, h2, p, a, button)') ? 'shown' : 'blank'
+})()";
+
+/// What the page in the window says about itself. `None` when no window is open.
+pub async fn life(app: &AppHandle) -> Option<Life> {
+    let window = app.get_webview_window("main")?;
+    let (tell, mut told) = tauri::async_runtime::channel(1);
+    let asked = window.eval_with_callback(LIFE, move |answer| drop(tell.try_send(answer)));
+    let answer = match asked {
+        Ok(()) => tokio::time::timeout(Duration::from_secs(2), told.recv()).await,
+        Err(_) => return Some(Life::Shown),
+    };
+    Some(match answer {
+        Ok(Some(answer)) if answer.contains("never") || answer.is_empty() => Life::Never,
+        Ok(Some(answer)) if answer.contains("blank") => Life::Blank,
+        _ => Life::Shown,
+    })
+}
+
+/// Where in the app the window is, if it is there.
+pub fn place(app: &AppHandle) -> Option<Url> {
     let Now::Ready(server) = now(app) else {
+        return None;
+    };
+    let own: Vec<Url> = [server].into_iter().chain(live(app)).collect();
+    let at = app.get_webview_window("main")?.url().ok()?;
+    own.iter().any(|own| own.origin() == at.origin()).then_some(at)
+}
+
+/// Loads the page again, in the same window and at the same place in the app.
+pub fn reload(app: &AppHandle) {
+    let (Some(window), Now::Ready(server)) = (app.get_webview_window("main"), now(app)) else {
         return;
     };
-    let window = app.get_webview_window("main");
-    let at = window.as_ref().and_then(|window| window.url().ok());
-    if at.is_some_and(|at| at.origin() == server.origin()) {
-        return;
-    }
-    *page(app) = Page::Failed(failed);
-    if let Some(window) = window {
-        let _ = window.navigate(bundled());
-    }
+    let mut to = place(app).unwrap_or_else(|| shown(app, server));
+    // With one, WebKit only scrolls.
+    to.set_fragment(None);
+    update::page_left(app);
+    let _ = window.navigate(to);
 }
 
 pub fn fail(app: &AppHandle, failed: Failed) {
@@ -190,7 +239,9 @@ pub fn is_live(app: &AppHandle) -> bool {
 
 fn title(app: &AppHandle) -> String {
     let name = &app.package_info().name;
-    if is_live(app) {
+    if let Some(port) = settings::test_copy(app) {
+        format!("Test copy, port {port} (not your data)")
+    } else if is_live(app) {
         format!("{name} (live pages)")
     } else {
         name.clone()
@@ -205,22 +256,37 @@ fn shown(app: &AppHandle, mut to: Url) -> Url {
     to
 }
 
+/// Whether there is anything to do for `show_live`. `at` is the page in the window, if one is open.
+/// A window that is still being made opens at the pages of before, so it is not changed over yet,
+/// and one that shows other pages than was recorded is changed over again.
+fn changes_over(before: Option<&Url>, to: Option<&Url>, open: bool, at: Option<&Url>) -> bool {
+    match to {
+        None => before.is_some(),
+        Some(_) if !open => false,
+        Some(to) => before != Some(to) || at.is_some_and(|at| at.origin() != to.origin()),
+    }
+}
+
 /// Changes over to the live pages, or with `None` back to the built-in ones, at the same
 /// place in the app. It waits while the page has unsaved changes.
 pub fn show_live(app: &AppHandle, to: Option<Url>) {
     let before = live(app);
-    if before == to || (matches!(now(app), Now::Ready(_)) && update::unsaved(app)) {
+    let window = app.get_webview_window("main");
+    let at = window.as_ref().and_then(|window| window.url().ok());
+    let at = at.filter(|at| at.scheme() == "http");
+    if !changes_over(before.as_ref(), to.as_ref(), window.is_some(), at.as_ref())
+        || (matches!(now(app), Now::Ready(_)) && update::unsaved(app))
+    {
         return;
     }
     *app.state::<Shell>().inner().live.lock().unwrap() = to;
-    let (Some(window), Now::Ready(server)) = (app.get_webview_window("main"), now(app)) else {
+    let (Some(window), Now::Ready(server)) = (window, now(app)) else {
         return;
     };
     let _ = window.set_title(&title(app));
     // Kept if the window is somewhere in the app, on either server.
     let own: Vec<Url> = before.into_iter().chain([server.clone()]).collect();
-    let mut at = window.url().ok().filter(|at| at.scheme() == "http");
-    at = at.filter(|at| route(at, &own) == Route::Load);
+    let at = at.filter(|at| route(at, &own) == Route::Load);
     let mut at = at.unwrap_or_else(|| server.clone());
     let _ = at.set_port(server.port());
     go(app, shown(app, at));
@@ -255,12 +321,41 @@ pub fn test_position() -> Option<(f64, f64)> {
     Some((x.parse().ok()?, y.parse().ok()?))
 }
 
+/// Debug builds only: `JOB_APPLIER_TEST_WINDOW=hidden` runs the app with a window that is never
+/// shown. `drive.rs` says what is in it.
+pub fn hidden() -> bool {
+    cfg!(debug_assertions) && std::env::var("JOB_APPLIER_TEST_WINDOW").is_ok_and(|at| at == "hidden")
+}
+
+/// A hidden page is told that it is visible, because Vite waits with everything until then.
+const VISIBLE: &str =
+    "Object.defineProperty(Document.prototype, 'visibilityState', { get: () => 'visible' })";
+
+/// Puts the window where it was when it was last open, and lets macOS keep that up to date from
+/// here on. It moves the window to a display that is there if its own is gone.
+#[cfg(target_os = "macos")]
+fn remember(window: &tauri::WebviewWindow) {
+    use objc2_foundation::NSString;
+    let of = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(window) = of.ns_window() else { return };
+        // SAFETY: Tauri gives its own open NSWindow, and this is the main thread.
+        let window = unsafe { &*window.cast::<objc2_app_kit::NSWindow>() };
+        let name = NSString::from_str("main");
+        window.setFrameUsingName(&name);
+        window.setFrameAutosaveName(&name);
+    });
+}
+
 /// Brings the window to the front, opening it first if it was closed.
 pub fn show(app: &AppHandle) {
     if crate::no_window() {
         return;
     }
     if let Some(window) = app.get_webview_window("main") {
+        if hidden() {
+            return;
+        }
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -316,11 +411,22 @@ pub fn show(app: &AppHandle) {
     if let Some((x, y)) = place {
         builder = builder.position(x, y).focused(false);
     }
+    if hidden() {
+        builder = builder
+            .visible(false)
+            .focused(false)
+            .initialization_script(VISIBLE)
+            .background_throttling(BackgroundThrottlingPolicy::Disabled);
+    }
     match builder.build() {
         Ok(window) => {
             // Again once it is on that screen: macOS first keeps a strip of it on the main one.
             if let Some((x, y)) = place {
                 let _ = window.set_position(tauri::LogicalPosition::new(x, y));
+            }
+            #[cfg(target_os = "macos")]
+            if settings::is_dev(app) && place.is_none() {
+                remember(&window);
             }
             let app = app.clone();
             window.on_window_event(move |event| {
@@ -444,6 +550,20 @@ mod tests {
         ] {
             assert_eq!(route(&url.parse().unwrap(), &own), expected, "{url}");
         }
+    }
+
+    #[test]
+    fn live_pages_are_only_shown_in_a_window_that_is_there() {
+        let page = |port| -> Url { format!("http://127.0.0.1:{port}/app").parse().unwrap() };
+        let (own, live) = (page(7304), page(7305));
+        // The window is still being made, at its own pages.
+        assert!(!changes_over(None, Some(&live), false, None));
+        assert!(changes_over(None, Some(&live), true, Some(&own)));
+        // It was recorded, and the window came up with its own pages after all.
+        assert!(changes_over(Some(&live), Some(&live), true, Some(&own)));
+        assert!(!changes_over(Some(&live), Some(&live), true, Some(&live)));
+        assert!(changes_over(Some(&live), None, false, None));
+        assert!(!changes_over(None, None, true, Some(&own)));
     }
 
     #[test]

@@ -58,9 +58,17 @@ pub fn api_base(app: &AppHandle) -> &'static str {
     }
 }
 
+const LIVE_PORT: u16 = 7204;
+
 /// Where `dev:live` serves its pages, unless the environment names another port.
 pub fn dev_port(env: &HashMap<String, String>) -> Result<u16, String> {
-    allowed_or(env, 7204)
+    allowed_or(env, LIVE_PORT)
+}
+
+/// The port of a dev app that shows something else than the running `dev:live`, such as a test.
+pub fn test_copy(app: &AppHandle) -> Option<u16> {
+    let port = dev_port(&environment()).ok()?;
+    (is_dev(app) && port != LIVE_PORT).then_some(port)
 }
 
 /// The port the environment names, or `usual`.

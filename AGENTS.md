@@ -18,7 +18,7 @@ An agent knows only its brief. Give it:
 - the full path of its worktree, and the instruction to read `AGENTS.md` there first, then `pikku-build`
 - the goal, what done looks like, and what is already decided or ruled out
 - the files it owns. Two agents never edit the same files at the same time.
-- that it merges its own work and then brings it to the owner's dev app, as *Hand over* says
+- that it loads its work into the owner's dev app once its local checks pass, and then merges it, as *Hand over* says
 - which checks to run, and what to report: the skills it read, the checks with their results, the reason for each new file, anything that is not Pikku native and why, and what it did not check
 
 ## Where code goes
@@ -77,9 +77,12 @@ No function outside `functions/`, no wiring outside `wirings/`, and no new top-l
 
 The owner uses the app from a running dev server while you work. `bun run dev:live` serves their real data at port 7204, in a browser and in the Job Applier Dev window. [Run locally](README.md#work-on-the-app-with-hot-reload) says how long each kind of change takes to appear.
 
-- **Never start, stop or restart `dev:live`.** Only the owner's main thread does. `bun run dev:deploy` is the one way to bring merged work to it. Stay off ports 7104, 7204, 7205 and 7304.
+- **Never start, stop or restart `dev:live`.** Only the owner's main thread does. `bun run dev:deploy` is the one way to bring your work to it. Stay off ports 7104, 7204, 7205 and 7304.
+- **Load your branch as soon as your local checks pass**, before GitHub and the merge: commit, then run `bun run dev:deploy` in your own worktree. It puts your branch on the newest `main`, beside the branches that others have loaded, and hot-reloads. Run it again after each further commit. When a branch is on `main`, the next deploy takes it out by itself.
+- **It refuses rather than breaks something.** It names the branch that conflicts with yours: rebase, or settle it with that branch's builder. Never take out another builder's branch with `--unload`. If your code does not start, the older code comes back.
+- **A migration that was loaded is applied to the owner's real data.** From then on its file is frozen, name and content, though it is not on `main` yet. Correct it with a new migration, and merge that file as it is. Older code cannot run on that data, so there is no way back from it: test a migration on `dev:copy` first. `dev:live` makes the safety copy itself, only before a migration and at the first start of a day.
 - **Try your change with `bun run dev:copy`** in your own worktree, and stop it when you are done. It is a private copy where nothing is sent.
-- **Every change must arrive through hot reload.** No step that a person has to do by hand after a save. When a change does need a restart, such as a migration, a dependency or `pikku.config.json`, say so in the pull request.
+- **Every change must arrive through hot reload.** No step that a person has to do by hand after a save. Pages never restart anything. Functions, `pikku.config.json` and migrations restart only the API server. Only a dependency restarts the page server too: say so in the pull request.
 - **A restart can come at any moment and ends work in progress.** Keep state in the database or the workflow run, never in memory, and let a page reload without losing what the person typed.
 - Don't add a watcher or a second way to reload. Pages use Vite, functions use `scripts/dev-data.ts`.
 - A change in `apps/app/src-tauri` needs a new build of the window. Put nothing there that could live in a page or a function.
@@ -89,7 +92,8 @@ The owner uses the app from a running dev server while you work. `bun run dev:li
 - This repository is public. Never commit a real name, address, résumé, email, transcript or profile, or a key.
 - Never open, copy or change `~/Library/Application Support/Job Applier`. Tests use a fresh temporary folder.
 - Nothing you build or test sends a message, fills a real form, submits, connects or changes a calendar event. Never approve anything for the owner.
-- Visible test windows open on the second display without taking the focus: `JOB_APPLIER_TEST_WINDOW=x,y`. Quit them afterwards.
+- **Never show a test window of Job Applier Dev: the owner has the real one open.** Use a debug build with a name and identifier of its own and `JOB_APPLIER_TEST_WINDOW=hidden`; `drive.rs` says what is in the window. Any copy on another port is titled “Test copy”. Quit it right after use.
+- Other visible test windows open on the second display without taking the focus: `JOB_APPLIER_TEST_WINDOW=x,y`. Quit them right after use too.
 
 ## Frontend rules
 
@@ -99,6 +103,7 @@ The owner uses the app from a running dev server while you work. `bun run dev:li
 - Use TanStack for routing, data and table behavior. Keep plain markup noninteractive. Use `Button asChild` for links and label icon controls.
 - Use theme tokens and flow-relative layout. Edit presets in `packages/theme/themes`. Leave generated CSS untouched.
 - Use `m.*()` for UI strings and `asI18n()` for external text.
+- **Inputs save by themselves**, on each choice and when a person leaves a text field. Work that follows from a change waits in its workflow (`workflow.sleep`) until everything it needs is there and the changes have settled, then runs once with the newest values. Anything that leaves the Mac still needs the person's explicit go.
 
 ## Checks before you stop
 
@@ -137,8 +142,9 @@ Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verif
 
 ### Hand over
 
-- Commit to your branch and open a pull request with what changed, the checks you ran with their results, and what you did not check. **Merge your own work.** Read your whole diff against these rules, then merge into `main` as soon as every GitHub check has passed. Keep the history linear: if `main` has moved, rebase and let the checks run again. Never force-push `main` or merge past a failed or running check.
-- **Then update the owner's dev app.** Run `bun run dev:deploy` and check that the page and the API answer. If `main` has a migration that the dev app does not have yet, leave the deploy to the main thread and say so.
+- **When your local checks pass, load your branch into the owner's dev app**, migrations included: `bun run dev:deploy` in your worktree. Check that the page at 7204 and `/api/auth/ok` answer, and look at what it printed.
+- Then open a pull request with what changed, the checks you ran with their results, and what you did not check. **Merge your own work.** Read your whole diff against these rules, then merge into `main` as soon as every GitHub check has passed. Keep the history linear: if `main` has moved, rebase and let the checks run again. Never force-push `main` or merge past a failed or running check.
+- After the merge run `bun run dev:deploy` once more. The dev app then shows `main` without your branch beside it.
 - **Update Job Applier RC when your work needs it.** Page changes need nothing while it shows live pages. For functions, migrations or the Mac window, run `bun run rc:refresh` from a clean checkout on the newest `main`. It builds the whole app here in one to two minutes, and a second run waits for the first. Never add `--empty` unless your brief says so.
 - Report a failure as a failure. Never raise a budget or a baseline, skip a test or silence lint to get a pass.
 - Fix the cause, not the symptom. If the cause is outside your task, report it.

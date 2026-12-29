@@ -85,6 +85,8 @@ function RootDocument({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement
+    // Stays. By this the Mac app knows that the page came up (`src-tauri/src/window.rs`).
+    root.setAttribute('data-app-mounted', 'true')
     const publish = () => {
       if (!router.state.isLoading) root.setAttribute('data-app-hydrated', 'true')
     }

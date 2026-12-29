@@ -17,6 +17,7 @@ import { jobApplierPaths } from '../packages/functions/src/job-applier/storage.j
 import { setMachineForTests } from '../packages/functions/src/providers/detect.js'
 import {
   blocked,
+  combine,
   endOnboarding,
   freePort,
   needsRestart,
@@ -46,14 +47,80 @@ void test('only files a person writes restart the server', () => {
 })
 
 void test('a deploy restarts only for what cannot reload, and leaves work in a checkout alone', () => {
-  for (const file of ['db/sqlite/0053-new.sql', 'bun.lock', 'apps/app/package.json'])
-    assert.equal(needsRestart(['README.md', file]), true, file)
-  assert.equal(needsRestart(['packages/functions/src/lib/preview.ts', 'db/readme.md']), false)
+  const json = (more: object) =>
+    JSON.stringify({ version: '1.0.0', scripts: { a: 'b' }, dependencies: { a: '1' }, ...more })
+  const restarts = (file: string, after = '') =>
+    needsRestart(['README.md', file], () => [json({}), after || json({})])
+  for (const file of [
+    'apps/app/src/pages/Tracker.tsx',
+    'apps/app/messages/en.json',
+    'apps/app/vite.config.ts',
+    'packages/theme/themes/a.css',
+    'scripts/dev-data.ts',
+    'scripts/preview-data.ts',
+    'packages/functions/src/lib/preview.test.ts',
+  ])
+    assert.equal(restarts(file), null, file)
+  for (const file of [
+    'db/sqlite/0053-new.sql',
+    'packages/functions/src/lib/a.ts',
+    'pikku.config.json',
+  ])
+    assert.equal(restarts(file), 'api', file)
+  for (const file of ['bun.lock', 'patches/a.patch']) assert.equal(restarts(file), 'all', file)
+  const manifest = 'package.json'
+  assert.equal(restarts(manifest, json({ scripts: { a: 'c' }, description: 'New' })), null)
+  assert.equal(restarts(manifest, json({ version: '1.0.1' })), 'api')
+  assert.equal(restarts(manifest, json({ dependencies: { a: '2' } })), 'all')
+  assert.equal(restarts('apps/app/package.json', json({ overrides: { a: '2' } })), 'all')
   const clean = { branch: '', changes: '', ahead: 0 }
   assert.equal(blocked(clean), null)
   assert.match(blocked({ ...clean, branch: 'main' })!, /on the branch main/)
   assert.match(blocked({ ...clean, changes: ' M a.ts' })!, /local changes:\n M a.ts/)
   assert.match(blocked({ ...clean, ahead: 2 })!, /2 commits that are not on main/)
+})
+
+void test('unmerged branches stay loaded together, and go once main has them', (t) => {
+  const repo = mkdtempSync(join(tmpdir(), 'dev-deploy-'))
+  t.after(() => rmSync(repo, { recursive: true, force: true }))
+  const git = (...args: string[]) => {
+    const by = ['-c', 'user.name=Test', '-c', 'user.email=test@example.test']
+    const done = spawnSync('git', [...by, ...args], { cwd: repo, encoding: 'utf8' })
+    assert.equal(done.status, 0, done.stderr)
+    return done.stdout.trim()
+  }
+  const commit = (on: string, branch: string, file: string, text: string) => {
+    git('checkout', '-q', '-B', branch, on)
+    writeFileSync(join(repo, file), text)
+    git('add', '.')
+    git('commit', '-qm', branch + file)
+    return { branch, commit: git('rev-parse', 'HEAD') }
+  }
+  git('init', '-q')
+  git('commit', '-q', '--allow-empty', '-m', 'Start')
+  const { commit: main } = commit('HEAD', 'main', 'a.txt', 'one')
+  const a = commit(main, 'feat/a', 'a.txt', 'two')
+  const b = commit(main, 'feat/b', 'b.txt', 'b')
+  const first = combine(repo, main, main, a)
+  const both = combine(repo, main, first.to, b)
+  assert.deepEqual(both.branches, ['feat/a', 'feat/b'])
+  assert.equal(git('show', both.to + ':a.txt') + git('show', both.to + ':b.txt'), 'twob')
+  // Asked again without a branch, as a pull of main is.
+  assert.equal(combine(repo, main, both.to).to, both.to)
+  const c = commit(main, 'feat/c', 'a.txt', 'three')
+  assert.throws(() => combine(repo, main, both.to, c), /feat\/c conflicts with feat\/a in a\.txt/)
+  assert.deepEqual(combine(repo, main, both.to, c, 'feat/a').branches, ['feat/b', 'feat/c'])
+  // A newer commit of the same branch takes the place of the older one.
+  const newer = commit(main, 'feat/a', 'a.txt', 'four')
+  assert.equal(git('show', combine(repo, main, both.to, newer).to + ':a.txt'), 'four')
+  // Merged by a rebase, so under another ID, and then main went on.
+  commit(main, 'main', 'other.txt', 'x')
+  git('cherry-pick', a.commit)
+  const { commit: later } = commit('HEAD', 'main', 'a.txt', 'two, and more')
+  assert.deepEqual(combine(repo, later, both.to).branches, ['feat/b'])
+  assert.equal(combine(repo, later, first.to).to, later)
+  const d = commit(main, 'feat/d', 'a.txt', 'five')
+  assert.throws(() => combine(repo, later, later, d), /feat\/d conflicts with main/)
 })
 
 void test('a copy is refused before anything is copied while the checkout runs a server', async (t) => {
