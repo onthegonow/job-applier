@@ -1,7 +1,7 @@
 {
   "plugins": ["react", "typescript", "react-hooks"],
   "jsPlugins": ["@shadcn/lint"],
-  "ignorePatterns": ["src/paraglide", "src/routeTree.gen.ts", "dist"],
+  "ignorePatterns": ["src/paraglide", "src/routeTree.gen.ts", "dist", "public/pdfjs"],
   "rules": {
     "react/jsx-no-literals": [
       "error",

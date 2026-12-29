@@ -7,6 +7,7 @@
     "**/.pikku/**",
     "**/.deploy/**",
     "**/node_modules/**",
+    "**/public/pdfjs/**",
     "apps/app/src-tauri/capabilities/**",
     "apps/app/src-tauri/tauri.conf.json"
   ]
