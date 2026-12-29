@@ -35,6 +35,7 @@ void test('each schedule runs as often as the app needs', () => {
     recoverCompanyResearch: '0 * * * *',
     recoverJobSearch: '*/10 * * * *',
     recoverPeerStudies: '* * * * *',
+    recoverRequirements: '*/10 * * * *',
     renewSearchIdeas: '30 * * * *',
     resendBugReports: '20 * * * *',
     resumeCatalogSync: '* * * * *',
@@ -63,6 +64,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'dispatchCodex: tpl,Wait for the answer again ,item,again,': '15s for 12h',
     'dispatchCodex: tpl,Wait out the usage limit ,item,again,': 'wait',
     'extractRequirements: tpl,Wait out the usage limit ,item,turn,': 'wait',
+    'generateReviewedDocument: Wait for the requirements': '10s for 24h',
     'generateReviewedDocument: tpl,Wait out the usage limit on the draft ,item,again,': 'draftWait',
     'generateReviewedDocument: tpl,Wait out the usage limit on the review ,item,again,':
       'reviewWait',

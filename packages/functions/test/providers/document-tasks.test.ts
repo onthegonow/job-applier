@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { DocumentContext, Proposal } from '../../src/job-applier/outline.schemas.js'
+import { acceptReview } from '../../src/job-applier/document-model.js'
 import { runPath } from '../../src/job-applier/outline.js'
 import { writeJson, writePrivate } from '../../src/job-applier/storage.js'
 import { runRules } from '../../src/learning/rules.js'
@@ -86,6 +87,9 @@ void test('ChatGPT writes, then reviews in a thread of its own', async (t) => {
   assert.equal(status, 'completed')
   assert.equal(Proposal.parse(output).changes[0].text, reviewedText)
   assert.equal(prompts().length, 2)
+  // One that was written from an estimate says so.
+  const written = { ...input, estimated: true, text: reviewedText, changes: [] }
+  assert.match(acceptReview(written, structuredClone(review)).validation.concerns[0], /estimate/)
   assert.match(prompts()[1], /sole independent adversarial reviewer/)
   assert.match(prompts()[1], /room for improvement/)
   assert.deepEqual(new Set(tasks.map((task) => task.provider)), new Set(['codex']))

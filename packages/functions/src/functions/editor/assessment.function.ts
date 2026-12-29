@@ -6,7 +6,7 @@ import { nextRun } from '../../lib/start-once.js'
 import {
   Subject,
   CitationChange,
-  AssessmentInput,
+  RequestAssessment,
   AssessmentResult,
   AssessmentResponse,
   PendingAssessments,
@@ -39,13 +39,13 @@ export const requestDocumentAssessment = pikkuSessionlessFunc({
   description: 'Queue one explicitly requested assessment of a saved draft.',
   tags: ['outbound'],
   auth: false,
-  input: AssessmentInput,
+  input: RequestAssessment,
   output: AssessmentResponse,
-  func: async ({ kysely, logger, workflowService }, data, { rpc }) => {
+  func: async ({ kysely, logger, workflowService }, { onlyFirst, ...data }, { rpc }) => {
     requireText()
     // The marker lets the schedule queue this review if the app stops before the next line.
     const saved = await editApplication(kysely, data.jobId, () =>
-      requestAssessment(data, undefined, 'background'),
+      requestAssessment(data, undefined, 'background', onlyFirst),
     )
     const ticket = await queueAssessment(kysely, data)
     if (!ticket) return saved

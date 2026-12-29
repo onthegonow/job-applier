@@ -33,8 +33,6 @@ import { collectTask, startTask } from '../../providers/registry.js'
 import { requireText } from '../../providers/settings.js'
 import { extractionWork, readExtraction } from '../../requirements/extraction-run.js'
 import { readingDue, takenUpJobs } from '../../requirements/taken-up.js'
-import { requestAssessment } from '../../job-applier/assessment.js'
-import { queueAssessment } from '../../job-applier/codex-queue.js'
 import { editorSnapshot, hasEditor, jobRegion } from '../../job-applier/drafts.js'
 import { resumeLines } from '../../job-applier/outline.js'
 import { digest, jobApplierPaths, loadJob } from '../../job-applier/storage.js'
@@ -108,12 +106,10 @@ export const recoverRequirements = pikkuVoidFunc({
     for (const jobId of await takenUpJobs(used)) {
       if (!room) return
       try {
-        const now = await readExtraction(used, jobId)
+        let now = await readExtraction(used, jobId)
+        if (await readingDue(used, now)) now = await rpc.invoke('askForRequirements', { jobId })
+        // One that cannot start takes no place, so it never holds up the others.
         if (now.state === 'working') room--
-        else if (await readingDue(used, now)) {
-          await rpc.invoke('askForRequirements', { jobId })
-          room--
-        }
       } catch (error) {
         logger.warn('The requirements of a job are looked at again later.', error as Error)
       }
@@ -196,7 +192,7 @@ export const checkResumeOnce = pikkuSessionlessFunc({
   auth: false,
   input: AnalyzeJobInput,
   output: ResumeCheckStarted,
-  func: async ({ kysely, catalogSheets, logger }, { jobId }, { rpc }) => {
+  func: async ({ catalogSheets, logger }, { jobId }, { rpc }) => {
     // The requirements are saved, so whatever happens here must not make their run fail.
     try {
       const paths = jobApplierPaths()
@@ -212,12 +208,11 @@ export const checkResumeOnce = pikkuSessionlessFunc({
       const { text } = resumeLines(snapshot)
       const version = digest(snapshot.raw)
       const input = { jobId, document, text, criteria, version }
-      await editApplication(kysely, jobId, () =>
-        requestAssessment(input, undefined, 'background', true),
-      )
-      const ticket = await queueAssessment(kysely, { jobId, document })
-      if (ticket) await rpc.invoke('runCodexTurn', ticket)
-      return { started: !!ticket }
+      const { review } = await rpc.invoke('requestDocumentAssessment', {
+        ...input,
+        onlyFirst: true,
+      })
+      return { started: !!review?.pending }
     } catch (error) {
       logger.warn('The résumé was not checked against its requirements.', error as Error)
       return { started: false }
