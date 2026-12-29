@@ -30,6 +30,7 @@ const schedules = [
   'pollInbox',
   'pollOutcomes',
   'recoverCompanyResearch',
+  'renewSearchIdeas',
   'resendBugReports',
   'resumeCatalogSync',
   'startSavedRequests',
