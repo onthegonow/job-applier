@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useRouterState } from '@tanstack/react-router'
+import { useRouter, useRouterState } from '@tanstack/react-router'
 import { RefreshCw } from 'lucide-react'
 import { useContext } from 'react'
 import { Button } from '@project/blocks/ui/button'
@@ -7,15 +7,18 @@ import { m } from '@/i18n/messages'
 import { desktop, PendingSaveContext } from '@/lib/desktop'
 import { assistantKey, type Setup } from '@/lib/provider'
 
-/** Reads the open page again. It also tests the assistant, in Settings or when it has a problem. */
+/** Reads the open page again, and opens one that failed. It also tests the assistant, in Settings or when it has a problem. */
 export function RefreshButton({ onRefresh }: { onRefresh: () => void }) {
   const client = useQueryClient()
+  const router = useRouter()
   const unsaved = useContext(PendingSaveContext)
   const settings = useRouterState({ select: (s) => s.location.pathname === '/app/settings' })
   const refresh = useMutation({
     mutationFn: async () => {
       onRefresh()
-      const page = client.invalidateQueries()
+      // A page that failed on what it had read must not get the same again.
+      client.removeQueries({ type: 'inactive' })
+      const page = Promise.all([client.invalidateQueries(), router.invalidate()])
       const setup = client.getQueryData<Setup>(assistantKey)
       const installed = setup?.assistants.filter((each) => each.installed) ?? []
       const used = installed.filter(({ id }) => !setup?.chosen || id === setup.chosen)
