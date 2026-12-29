@@ -33,6 +33,7 @@ void test('each schedule runs as often as the app needs', () => {
     pollInbox: '*/5 * * * *',
     pollOutcomes: '*/5 * * * *',
     recoverCompanyResearch: '0 * * * *',
+    renewSearchIdeas: '30 * * * *',
     resendBugReports: '20 * * * *',
     resumeCatalogSync: '* * * * *',
     startSavedRequests: '* * * * *',

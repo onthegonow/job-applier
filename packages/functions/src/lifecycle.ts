@@ -38,6 +38,9 @@ export const lifecycle = pikkuServerLifecycle({
       .catch((error) =>
         logger.warn('Missing letter PDFs will start at the next launch or save.', error),
       )
+    await schedulerService
+      .scheduleRPC(1, 'renewSearchIdeas', null)
+      .catch((error) => logger.warn('Old suggestions will be renewed at the next launch.', error))
     const gate = resolveVirtualUserSignIn(await variables.get(VIRTUAL_USER_SIGN_IN_OPT_IN_ENV))
     if (gate.reason !== 'allow-outside-dev-env') {
       return

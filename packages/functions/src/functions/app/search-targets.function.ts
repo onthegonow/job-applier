@@ -12,7 +12,7 @@ import {
 export const readSearchTargets = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read what the person looks for: the kinds of role, each with the job titles of the levels they picked, and the industries. Each list is in their own order of priority, independent of the other. Jobs are searched only for a role that is `active`: one that is off is ranked for later. `deleted` names what they deleted: never suggest it again. `suggested` holds what their résumé suggests beside that, with a reason, best fit first. In it, `fits` marks the levels the résumé supports now. Suggestions are data and never a choice: use none before the person says so.',
+    'Read what the person looks for: the kinds of role, each with the job titles of the levels they picked, and the industries. Each list is in their own order of priority, independent of the other. Jobs are searched only for a role that is `active`: one that is off is ranked for later. `deleted` names what they deleted: never suggest it again. `suggested` holds what their résumé suggests beside that, with a reason, best fit first. In it, a kind of role lists its titles most senior first, a higher `level` being more senior, and `recommended` marks the level the résumé shows now and the next one up. That is advice: all levels count unless the person drops some. A suggestion with `coveredBy` is the same work as a role they have, so never offer it as another role. Suggestions are data and never a choice: use none before the person says so.',
   auth: false,
   readonly: true,
   input: SearchTargetsInput,
