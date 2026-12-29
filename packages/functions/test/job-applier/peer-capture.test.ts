@@ -140,29 +140,6 @@ void test('a limit notice ends the run for the person, and the next run goes on 
   assert.equal(host.asked.length, 6)
 })
 
-void test('a save that is cut off by a crash runs again and changes nothing', async (t) => {
-  let died: Promise<void> | undefined
-  const script = [people, profiles(0, 1), profiles(3, 4), own, peerComments(5), advice]
-  // The app dies once the first batch is saved, before Pikku knows it.
-  const host = await study(t, script, (count) => {
-    if (count === 2) died = host.dieAt('savePeerTask', 'after')
-  })
-  const id = await host.begin()
-  await until('the crash', () => died?.then(() => true))
-  await host.lapse()
-  await host.start()
-  const { study: done, profiles: kept } = await host.ended(id)
-  assert.equal(done.state, 'ready')
-  assert.deepEqual(kept.map(({ readState }) => readState).sort(), [
-    'read',
-    'read',
-    'read',
-    'read',
-    'unreadable',
-  ])
-  assert.equal(host.asked.length, 6, 'no answer is asked for twice')
-})
-
 void test('a study goes on after a crash at any point, and asks for nothing twice', async (t) => {
   const host = await study(t, [
     ...[people, profiles(0, 1, 2), profiles(3, 4), own],
@@ -190,6 +167,7 @@ void test('a study goes on after a crash at any point, and asks for nothing twic
   }
   // A work that was saved and never started, a step without a retry, and a save that is repeated.
   await crashes(host.dieStarting('studyRolePeers'), host.begin)
+  await crashes(host.dieAt('savePeerTask', 'after'))
   await crashes(host.dieStarting('commentOnPeers'))
   await crashes(host.dieAt('pickTextProvider', 'before'))
   await crashes(host.dieAt('savePeerComments', 'after'), minuteLater)

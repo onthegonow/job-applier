@@ -82,8 +82,10 @@ async function newMac(t: TestContext, persona: Persona, assistant: string) {
 
 const evenly = { location: 20, role: 20, experienceFit: 20, salary: 20, industry: 20 }
 
-for (const persona of personas)
-  for (const assistant of assistantIds)
+// What a person answers and which assistant asks do not depend on each other, so each person has one
+// assistant here and each assistant has a person.
+for (const [i, persona] of personas.entries())
+  for (const assistant of [assistantIds[i % assistantIds.length]])
     void test(`${persona.name} sets up with ${assistant}`, async (t) => {
       const { db, content, home, post } = await newMac(t, persona, assistant)
       await requireEmpty(post)

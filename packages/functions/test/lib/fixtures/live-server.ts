@@ -1,6 +1,7 @@
 // The packaged server's start order. Every way out is recorded and refused, except the stand-in
 // assistant and a made-up Google Sheet, kept in google.json so that it outlives a killed process.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import type { PikkuWorkflowService } from '@pikku/core/workflow'
 import './closed-process.js'
 
 globalThis.fetch = Object.assign(
@@ -33,9 +34,13 @@ InMemoryQueueService.prototype.add = function (name, data, options) {
 await import('./preview-server.js')
 
 const { runScheduledTask } = await import('@pikku/core/scheduler')
+const { getSingletonServices } = await import('@pikku/core/state')
 process.on('SIGUSR2', () => {
   for (const name of ['monitorOutreach', 'startSavedRequests', 'resumeCatalogSync'])
     void runScheduledTask({ name })
+  // Pikku sweeps by itself every so often, for example for a wait that is over.
+  const { workflowService } = getSingletonServices()
+  void (workflowService as unknown as PikkuWorkflowService).recoverWorkflows()
 })
 // Whoever started this server takes it along when it ends.
 process.stdin.on('close', () => process.exit(0)).resume()

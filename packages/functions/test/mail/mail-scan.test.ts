@@ -11,6 +11,8 @@ import type { Provider, TaskRequest, TaskState } from '../../src/providers/contr
 import { parseAnswer } from '../../src/providers/parse-answer.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import type { ConnectorSession, Connectors } from '../../src/mail/mail-source.js'
+import type { MailAnswer } from '../../src/mail/mail-decision.js'
+import { requireWhole } from '../../src/mail/mail-scan.js'
 import { MailboxAnswer } from '../../src/mail/mail.schemas.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import {
@@ -233,12 +235,6 @@ for (const shape of shapes) {
   const refusals: [string, Omit<Machine, 'mails'>, string][] = [
     ['another mailbox', { account: 'other@example.org' }, 'mailbox'],
     ['an incomplete reading', { alter: (a) => ({ ...a, complete: false }) }, 'incomplete'],
-    ['a missing decision', { alter: (a) => ({ ...a, decisions: [] }) }, 'incomplete'],
-    [
-      'a decision about a message it did not list',
-      { alter: (a) => ({ ...a, read: [] }) },
-      'incomplete',
-    ],
   ]
   // One function judges every answer. Only the mailbox is learned in two ways.
   for (const [name, change, reason] of shape === 'reads' ? refusals.slice(0, 1) : refusals)
@@ -341,6 +337,30 @@ for (const shape of shapes)
     assert.doesNotMatch(history, /example\.org/)
   })
 
+void test('an answer counts only when it covers this mailbox and every message, once', () => {
+  const mail = [email(1), email(2)]
+  const ids = mail.map(({ id }) => id)
+  const whole = decideAll(mail) as MailAnswer
+  const judge = (change: Partial<MailAnswer>, supplied?: string[]) =>
+    requireWhole({ ...whole, ...change }, mailbox, { supplied })
+  const [first] = whole.decisions
+  for (const supplied of [ids, undefined]) {
+    judge({}, supplied)
+    for (const [name, change] of Object.entries({
+      'an incomplete reading': { complete: false },
+      'a missing decision': { decisions: [first] },
+      'no decision': { decisions: [] },
+      'a decision about a message it did not list': { read: [ids[0]] },
+      'nothing listed': { read: [] },
+      'a message listed twice': { read: [...ids, ids[0]] },
+      'two decisions about one message': { decisions: [...whole.decisions, first] },
+    }))
+      assert.throws(() => judge(change, supplied), /^Error: incomplete$/, name)
+  }
+  assert.throws(() => judge({}, [ids[0]]), /^Error: incomplete$/, 'more than it was given')
+  assert.throws(() => judge({ mailbox: 'other@example.org' }), /^Error: mailbox$/)
+})
+
 void test('only plain addresses are taken from the assistant', () => {
   const answer = (address: unknown) => JSON.stringify({ mailboxes: [{ address }] })
   assert.ok(parseAnswer(answer(mailbox), MailboxAnswer).ok)
@@ -382,7 +402,9 @@ void test('what the first read of a mailbox finds is marked, and mail after it i
   assert.deepEqual(await marks(), [1, 1])
   // Sent before the first read ended, but Gmail listed it only afterwards.
   mails.push(email(now - hour / 2))
-  await until('the next second', () => Date.now() >= cursorMs + 1000)
+  // Gmail searches in whole seconds, so the next check is a second later.
+  const clock = Date.now
+  t.mock.method(Date, 'now', () => clock() + 1000)
   await feed(true)
   await over()
   assert.deepEqual(await marks(), [1, 1, 0])

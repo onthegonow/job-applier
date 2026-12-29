@@ -24,7 +24,7 @@ export function liveServer(root: string) {
       child!.kill('SIGKILL')
       await exit
     },
-    /** Has the server run its schedules now. */
+    /** Has the server run its schedules and Pikku's sweep for lost work now. */
     check: () => void child!.kill('SIGUSR2'),
     /** Where the running server answers. */
     origin: () => 'http://127.0.0.1:' + /READY (\d+)/.exec(output)![1],

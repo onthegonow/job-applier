@@ -215,7 +215,11 @@ export async function askAboutMail(
 }
 
 /** Throws unless the answer covers one mailbox and every message, once. */
-function requireWhole(answer: MailAnswer, mailbox: string, asked: MailAsked & { asked: true }) {
+export function requireWhole(
+  answer: MailAnswer,
+  mailbox: string,
+  asked: Pick<MailAsked & { asked: true }, 'supplied'>,
+) {
   if (!sameMailbox(answer.mailbox, mailbox)) throw Error('mailbox')
   const read = new Set(answer.read)
   const decided = new Set(answer.decisions.map((each) => each.messageId))
