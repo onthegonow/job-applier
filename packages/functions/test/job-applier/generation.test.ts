@@ -7,7 +7,7 @@ import {
   reviewTask,
 } from '../../src/job-applier/document-model.js'
 import { digest } from '../../src/job-applier/storage.js'
-import { rankEdits, rankQuestions, weightOf } from '../../src/job-applier/edit-impact.js'
+import { rankEdits, rankQuestions } from '../../src/job-applier/edit-impact.js'
 import { DocumentContext, Proposal } from '../../src/job-applier/outline.schemas.js'
 import { documentAnswers } from '../lib/fixtures/areas/documents.js'
 
@@ -57,7 +57,7 @@ function source(document: 'resume' | 'letter') {
 }
 /** A résumé answer with these edits, and nothing to ask. */
 const answered = (...changes: object[]) => ({
-  overview: 'This résumé is a fair fit.',
+  overview: { issue: 'No line shows sales.', fix: 'Say it in the summary.' },
   questions: [],
   changes,
 })
@@ -264,10 +264,11 @@ void test('a reviewed résumé says what each edit does, by the reviewer’s jud
   const same = { ...edit, text: input.editable[0].text }
   const asking = { ...answered(edit), questions: [question] }
   const { changes, questions, overview } = Proposal.parse(await accept(asking))
-  assert.equal(overview, 'This résumé is a fair fit.')
+  assert.deepEqual(overview, asking.overview)
   assert.equal(changes[0].original, input.editable[0].text)
   assert.deepEqual(changes[0].impact, {
     ...{ level: 'high', requirementId: 'one', before: 'missing', after: 'covered', moves: true },
+    more: 0,
   })
   // The résumé shows it in full now, so there is nothing left to ask.
   assert.deepEqual(questions, [])
@@ -280,7 +281,7 @@ void test('a reviewed résumé says what each edit does, by the reviewer’s jud
   }
   assert.equal(await impact({ number: 1, status: 'partial' }), null)
   const corrected = { number: 1, status: 'partial', reason: 'It names no company.' }
-  assert.equal((await impact(corrected))?.level, 'high')
+  assert.equal((await impact(corrected))?.level, 'medium')
   await assert.rejects(accept(answered(edit), {}, []), /every requirement once/)
   // An edit that changes nothing is dropped.
   const plain = { ...answered(same), ...review(evidence), ...missing }
@@ -291,34 +292,31 @@ void test('a reviewed résumé says what each edit does, by the reviewer’s jud
   assert.deepEqual(nothing.changes, [])
 })
 
-void test('edits are ranked by requirement and by how far each moves it, once', () => {
+void test('edits are ranked by gaps closed, then by sentences, and each gap counts once', () => {
   const importances = ['required', 'preferred', 'required', 'required', 'required'] as const
   const requirements = importances.map((importance, i) => ({
     ...{ id: 'r' + (i + 1), text: 'Requirement', quote: 'Requirement', importance },
     kind: 'qualification' as const,
   }))
-  assert.deepEqual(
-    requirements.map((_, i) => weightOf(requirements, i)),
-    [1, 0.5, 1, 0.7, 0.7],
-  )
   const text = ['Leads', 'Sells', 'Plans', 'Writes', 'Bakes'].join('\n')
   const lines = ['a', 'b', 'c', 'd', 'e']
   const finding = (number: number, status: 'covered' | 'partial', ...quotes: string[]) => ({
     ...{ number, status, reason: 'Shown', quotes },
   })
   const edits = [
-    { field: 'a', requirementIds: ['r1'], adds: 'wording' as const },
-    { field: 'b', requirementIds: ['r2'], adds: 'evidence' as const },
-    { field: 'c', requirementIds: ['r3', 'r4'], adds: 'evidence' as const },
+    // Closes as much as the second one, for a higher requirement, but in more sentences.
+    { field: 'a', text: 'Leads. Again.', requirementIds: ['r1'], adds: 'evidence' as const },
+    { field: 'b', text: 'Sells', requirementIds: ['r2'], adds: 'evidence' as const },
+    { field: 'c', text: 'Plans', requirementIds: ['r3', 'r4'], adds: 'evidence' as const },
     // Cites what the third one is credited with, and holds no proof of its own.
-    { field: 'd', requirementIds: ['r3'], adds: 'evidence' as const },
-    { field: 'e', requirementIds: ['r5'], adds: 'evidence' as const },
+    { field: 'd', text: 'Writes', requirementIds: ['r3'], adds: 'evidence' as const },
+    { field: 'e', text: 'Bakes', requirementIds: ['r5'], adds: 'evidence' as const },
   ]
   const ranked = rankEdits(edits, {
     ...{ requirements, lines, text },
-    before: ['partial', 'missing', 'missing', 'partial', 'partial'],
+    before: ['missing', 'missing', 'missing', 'partial', 'partial'],
     after: [
-      finding(1, 'partial', 'Leads'),
+      finding(1, 'covered', 'Leads'),
       finding(2, 'covered', 'Sells'),
       finding(3, 'covered', 'Plans'),
       finding(4, 'covered', 'Plans'),
@@ -330,11 +328,12 @@ void test('edits are ranked by requirement and by how far each moves it, once', 
     [
       ['c', 'high', 'r3', true],
       ['b', 'high', 'r2', true],
+      ['a', 'high', 'r1', true],
       ['e', 'low', 'r5', false],
-      ['a', undefined, undefined, undefined],
       ['d', undefined, undefined, undefined],
     ],
   )
+  assert.equal(ranked[0].impact?.more, 1)
   const ask = (id: string) => ({ ...question, requirementIds: [id] })
   const after = [
     finding(1, 'partial'),
@@ -356,7 +355,7 @@ void test('edits are ranked by requirement and by how far each moves it, once', 
   )
 })
 
-void test('a proposal from before questions still opens, with its placeholder', () => {
+void test('older proposals still open, with a placeholder or an overview in one text', () => {
   const { critique, validation } = documentAnswers.review
   const old = {
     ...{ id: '42', document: 'resume', region: 'EU', version: 'v', contextHash: 'context' },
@@ -371,4 +370,5 @@ void test('a proposal from before questions still opens, with its placeholder', 
   const { overview, questions, changes } = Proposal.parse(old)
   assert.deepEqual([overview, questions, changes[0].impact], [undefined, undefined, undefined])
   assert.equal(changes[0].placeholder, 'Which outcome?')
+  assert.equal(Proposal.parse({ ...old, overview: 'A fair fit.' }).overview, 'A fair fit.')
 })

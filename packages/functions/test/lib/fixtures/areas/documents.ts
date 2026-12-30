@@ -16,7 +16,7 @@ export const resumeFields = {
 export const reviewedText = 'In 12 years in product, I built a team and signed five customers.'
 const dimensions = 'opening proof stiffness flow specificity coverage accuracy economy'.split(' ')
 const change = (text: string, requirement = 'one') => ({
-  overview: 'The résumé fits this role. The edit shows the sales work.',
+  overview: { issue: 'No line shows sales work.', fix: 'Say it in the summary.' },
   questions: [],
   changes: [
     {
@@ -91,7 +91,10 @@ export const documentAsked = (prompt: string) =>
   }
 /** That line as the writer returns it, and a question about the job's second requirement. */
 export const bakerQuestion = 'Have you renewed a HACCP certificate? If so, when?'
-export const bakerOverview = 'You fit this role. The edit shows that you lead a team.'
+export const bakerOverview = {
+  issue: 'Your résumé does not show that you lead a team.',
+  fix: 'Say so in the summary.',
+}
 export function bakerTailored(prompt: string) {
   const { editable, requirements } = documentAsked(prompt)
   const { field } = editable.find(({ text }) => text === bakerLine.before)!

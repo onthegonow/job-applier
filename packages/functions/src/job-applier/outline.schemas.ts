@@ -48,6 +48,8 @@ export const EditImpact = z.object({
   after: Status,
   /** False when it only adds evidence: nothing moved, or another edit is credited with the move. */
   moves: z.boolean(),
+  /** How many other requirements it moves as well. Left out in older proposals. */
+  more: z.number().int().nonnegative().optional(),
 })
 export type Impact = z.infer<typeof EditImpact>
 const EditText = z.string().trim().min(1).max(4000)
@@ -81,7 +83,11 @@ export const ResumeQuestion = z.object({
   /** The line of the résumé where an answer would go, or beside which it would. */
   field: z.string(),
 })
-const Overview = z.string().trim().min(20).max(2000)
+/** What the person reads first: one sentence each. */
+const Overview = z.strictObject({
+  issue: z.string().trim().min(1).max(300),
+  fix: z.string().trim().min(1).max(300),
+})
 /** All that an assistant may answer for a résumé. Anything else is repaired. */
 export const ResumeAnswer = z.strictObject({
   overview: Overview,
@@ -169,8 +175,8 @@ export const Proposal = GenerationKey.extend({
   critique: Critique,
   validation: Verification,
   eligible: z.boolean(),
-  /** For a résumé, but not in older proposals. */
-  overview: z.string().optional(),
+  /** For a résumé, but not in older proposals. Some of those have it as one text. */
+  overview: z.union([Overview, z.string()]).optional(),
   questions: z.array(ResumeQuestion).optional(),
   /** The saved letter's version, when it has exactly this text. */
   appliedVersion: z.string().optional(),

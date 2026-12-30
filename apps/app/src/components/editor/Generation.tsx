@@ -119,6 +119,7 @@ export function GenerateButton({
   existing,
   asks = existing,
   disabled,
+  label,
   onStart,
 }: {
   state: State
@@ -126,6 +127,8 @@ export function GenerateButton({
   /** Whether something the person has not settled goes away. */
   asks?: boolean
   disabled: boolean
+  /** Makes it the main button of its place, with these words. */
+  label?: string
   onStart?: () => void
 }) {
   const [confirm, show] = useState(false)
@@ -138,7 +141,7 @@ export function GenerateButton({
   const letter = document === 'letter'
   const trigger = (
     <Button
-      variant="outline"
+      variant={label ? 'default' : 'outline'}
       size="sm"
       disabled={disabled || blocked}
       onClick={asks ? undefined : start}
@@ -151,7 +154,9 @@ export function GenerateButton({
             ? m.job__regenerate()
             : m.outline__generate()
           : existing
-            ? m.gen__redo()
+            ? label
+              ? asI18n(label)
+              : m.gen__redo()
             : m.gen__resume()}
     </Button>
   )
