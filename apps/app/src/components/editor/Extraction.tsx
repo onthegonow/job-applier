@@ -62,7 +62,8 @@ export function useExtraction(
           },
         }
   if (!sheet.data) return { phase: 'loading' }
-  if (sheet.data.status === 'ready') return { phase: 'done' }
+  const ready = sheet.data.status === 'ready'
+  if (ready && sheet.data.prioritized) return { phase: 'done' }
   if (start.isError)
     return {
       phase: 'failed',
@@ -86,9 +87,22 @@ export function useExtraction(
     case 'done':
       // Some were found a moment ago, and are being loaded.
       return view.count
-        ? { phase: 'loading' }
+        ? ready
+          ? {
+              phase: 'done',
+              detail: view.problem
+                ? (workProblem(
+                    view.code,
+                    view.assistant ?? undefined,
+                    view.resumeAt ?? undefined,
+                  ) ?? asI18n(view.problem))
+                : m.req__orderOnly(),
+              action: extract(m.req__prioritize()),
+            }
+          : { phase: 'loading' }
         : { phase: 'empty', detail: m.req__emptyHint(), action: extract(m.req__again()) }
     default:
+      if (ready) return { phase: 'done' }
       return { phase: 'none', detail: m.req__noneHint(), action: extract(m.req__extract()) }
   }
 }
@@ -104,7 +118,7 @@ export function ExtractionNotice({
   /** Below this, the page lists what it took from the posting without reading it. */
   estimated: boolean
 }) {
-  if (phase === 'done' || phase === 'loading') return null
+  if ((phase === 'done' && !action) || phase === 'loading') return null
   return (
     <div className="flex flex-wrap items-center gap-2 pb-3 text-sm">
       <p

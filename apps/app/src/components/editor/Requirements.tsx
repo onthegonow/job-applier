@@ -20,11 +20,15 @@ import { DataTable } from '@/components/DataTable'
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
+import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
+import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { desktop } from '@/lib/desktop'
 import { asI18n, m } from '@/i18n/messages'
 
 type Group = 'core' | 'preferred'
+const priorities = ['P1', 'P2', 'P3'] as const
+type Priority = (typeof priorities)[number]
 /** `unchecked` until the assistant has read this document against it. */
 type Level = 'covered' | 'partial' | 'missing' | 'unchecked'
 export type Requirement = {
@@ -32,6 +36,8 @@ export type Requirement = {
   text: string
   quote: string
   number: number
+  /** Missing in an application that was sent before requirements had one. */
+  priority?: Priority
   group: Group
   nodes: Text[]
 }
@@ -48,10 +54,10 @@ export const useArchive = (jobId: string) =>
     retry: (failures, error) => !postingMissing(error) && failures < 3,
     queryFn: () => desktop.post('/editor/getJobArchive', { id: jobId }),
   })
-type Extracted = Pick<Requirement, 'id' | 'text' | 'quote'> & { importance: string }
+type Extracted = Pick<Requirement, 'id' | 'text' | 'quote' | 'priority'> & { importance: string }
 export const toRequirements = (rows: Extracted[]): Requirement[] =>
-  rows.map(({ id, text, quote, importance }, i) => ({
-    ...{ id, text, quote, number: i + 1, nodes: [] },
+  rows.map(({ id, text, quote, importance, priority }, i) => ({
+    ...{ id, text, quote, priority, number: i + 1, nodes: [] },
     group: importance === 'preferred' ? 'preferred' : 'core',
   }))
 export function useRequirements(jobId: string) {
@@ -280,10 +286,19 @@ function Review({
   const client = useQueryClient()
   const linked = useContext(ReviewLinks)
   const rankKey = ['rank', jobId]
+  const root = useRef<HTMLDivElement>(null)
+  /** The control that gets the focus back once its change is saved. */
+  const focus = useRef<{ control?: string; keyboard: boolean }>(undefined)
   const pending = useIsMutating({ mutationKey: rankKey }) > 0
   const reorder = useMutation({
     mutationKey: rankKey,
-    mutationFn: async (order: string[]) => {
+    mutationFn: async ({
+      order = rows.map((r) => r.id),
+      moved,
+    }: {
+      order?: string[]
+      moved?: { id: string; priority: Priority }
+    }) => {
       const source = client.getQueryData<{ sourceHash: string }>(['requirements', jobId])
       if (!source) throw Error()
       return desktop.post('/editor/requirements/rank', {
@@ -291,7 +306,12 @@ function Review({
         sourceHash: source.sourceHash,
         previous: rows.map((r) => r.id),
         order,
+        moved,
       })
+    },
+    onMutate: () => {
+      const used = document.activeElement as HTMLElement | null
+      return { control: used?.dataset?.focus, keyboard: !!used?.matches?.(':focus-visible') }
     },
     onSuccess: (result) => {
       select()
@@ -300,9 +320,27 @@ function Review({
       void client.invalidateQueries({ queryKey: ['workflow-requirements', jobId] })
     },
     onError: () => void client.invalidateQueries({ queryKey: ['requirements', jobId] }),
+    onSettled: (_result, _error, _change, before) => {
+      focus.current = before
+    },
   })
+  // A row that moved, with controls that were disabled meanwhile, loses the focus.
+  useLayoutEffect(() => {
+    const wanted = focus.current
+    if (!wanted?.control || pending) return
+    focus.current = undefined
+    if (document.activeElement !== document.body) return
+    for (const element of root.current?.querySelectorAll<HTMLElement>('[data-focus]') ?? [])
+      // Only the keyboard follows the row. With the pointer the list stays where it is.
+      if (element.dataset.focus === wanted.control)
+        element.focus({ preventScroll: !wanted.keyboard })
+  })
+  const grouped = rows.every((r) => r.priority)
+  /** The server keeps the order within each group, so this lands at the nearest end of the other. */
+  const regroup = ({ id }: Finding, priority: Priority, order?: string[]) =>
+    reorder.mutate({ order, moved: { id, priority } })
   return (
-    <>
+    <div ref={root}>
       {reorder.isError && <p role="alert">{m.rank__error()}</p>}
       {pending && <p role="status">{m.rank__saving()}</p>}
       <DataTable
@@ -314,6 +352,8 @@ function Review({
         onRowSelect={inspect}
         selectedRow={selected}
         linkedIds={linked?.kind === kind ? linked.ids : undefined}
+        groupBy={grouped ? 'priority' : undefined}
+        groups={grouped ? [...priorities] : undefined}
         columns={[
           {
             accessorKey: 'number',
@@ -329,11 +369,29 @@ function Review({
                     sorted={table
                       .getState()
                       .sorting.some((sort) => sort.id !== 'number' || sort.desc)}
+                    focusId={r.id + ':handle'}
                     onMove={(to) => {
-                      const ids = rows.map((item) => item.id)
-                      const [moved] = ids.splice(r.number - 1, 1)
-                      ids.splice(to - 1, 0, moved)
-                      reorder.mutate(ids)
+                      const { priority } = rows[to - 1]!
+                      const order = rows.map((item) => item.id)
+                      order.splice(r.number - 1, 1)
+                      order.splice(to - 1, 0, r.id)
+                      if (priority && priority !== r.priority) regroup(r, priority, order)
+                      else reorder.mutate({ order })
+                    }}
+                    onGroup={(name) => {
+                      const priority = priorities.find((each) => each === name)
+                      const others = rows.map(({ id }) => id).filter((id) => id !== r.id)
+                      if (priority) regroup(r, priority, [r.id, ...others])
+                    }}
+                    onStep={(by) => {
+                      const next = rows[r.number - 1 + by]!
+                      const order = rows.map((item) => item.id)
+                      order[r.number - 1] = next.id
+                      order[r.number - 1 + by] = r.id
+                      if (next.priority === r.priority) return reorder.mutate({ order })
+                      // At the edge of its group, one step is into the group beside it.
+                      const beside = priorities[priorities.indexOf(r.priority!) + by]
+                      if (beside) regroup(r, beside)
                     }}
                     count={rows.length}
                   />
@@ -343,6 +401,34 @@ function Review({
               </div>
             ),
           },
+          ...(grouped
+            ? [
+                {
+                  accessorKey: 'priority',
+                  header: m.rank__priority(),
+                  cell: ({ row: { original: r } }: { row: { original: Finding } }) =>
+                    saved ? (
+                      <Badge variant="outline">{m.rank__level({ level: r.priority! })}</Badge>
+                    ) : (
+                      <NativeSelect
+                        size="sm"
+                        data-focus={r.id + ':priority'}
+                        aria-label={m.rank__priorityOf({ number: r.number })}
+                        title={m.rank__priorityOf({ number: r.number })}
+                        disabled={!!active || pending}
+                        value={r.priority}
+                        onChange={(event) => regroup(r, event.currentTarget.value as Priority)}
+                      >
+                        {priorities.map((each) => (
+                          <NativeSelectOption key={each} value={each}>
+                            {m.rank__level({ level: each })}
+                          </NativeSelectOption>
+                        ))}
+                      </NativeSelect>
+                    ),
+                },
+              ]
+            : []),
           {
             id: 'requirement',
             header: m.job__requirement(),
@@ -375,7 +461,7 @@ function Review({
           },
         ]}
       />
-    </>
+    </div>
   )
 }
 

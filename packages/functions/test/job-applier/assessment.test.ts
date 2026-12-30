@@ -103,6 +103,7 @@ void test('an extraction checks the archived hash before local deduplication', a
           quote: 'Lead two teams.',
           kind: 'responsibility' as const,
           importance: 'required' as const,
+          priority: 'P1' as const,
         },
       ],
     },

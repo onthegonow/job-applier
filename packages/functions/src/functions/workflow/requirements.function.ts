@@ -42,7 +42,7 @@ import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 export const startRequirementExtraction = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Have the assistant read the requirements of one job from its saved posting, ranked by what matters to the employer. Until then the app only shows an estimate. Each requirement is saved with its exact words from the posting. `started` is false when this version of the posting is already read or being read. A reading that failed starts again, and with `again` also one that found none. Then call readRequirementExtraction until its state is `done` or `failed`, and tell the person the result.',
+    'Have the assistant read the requirements of one job from its saved posting, each with a priority: P1 decides who is hired, P2 is weighed too and P3 rarely matters. Until then the app only shows an estimate. Each requirement is saved with its exact words from the posting. `started` is false when this version of the posting is already read or being read. A reading that failed starts again, and with `again` also one that found none, or whose requirements have no priorities yet (`prioritized` is false). Then call readRequirementExtraction until its state is `done` or `failed`, and tell the person the result.',
   tags: ['outbound'],
   auth: false,
   input: StartExtractionInput,
@@ -51,7 +51,7 @@ export const startRequirementExtraction = pikkuSessionlessFunc({
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
     const services = { kysely, catalogSheets, workflowService }
     const now = await readExtraction(services, jobId)
-    const read = now.state === 'done' && (now.count > 0 || !again)
+    const read = now.state === 'done' && ((now.count > 0 && now.prioritized) || !again)
     if (read || now.state === 'working') return { started: false, extraction: now }
     await assertOpen(kysely, jobId)
     requireText()
@@ -126,7 +126,7 @@ export const recoverRequirements = pikkuVoidFunc({
 export const readRequirementExtraction = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Say where the reading of a job’s requirements is: `none` was not started for this version of the posting, `working` waits for the assistant, `done` has `count` requirements saved, or 0 when the posting has none, and `failed` says why in `problem`. startRequirementExtraction starts it, also again after it failed.',
+    'Say where the reading of a job’s requirements is: `none` was not started for this version of the posting, `working` waits for the assistant, `done` has `count` requirements saved, or 0 when the posting has none, and `prioritized` when each has its priority, and `failed` says why in `problem`. startRequirementExtraction starts it, also again after it failed.',
   auth: false,
   readonly: true,
   input: AnalyzeJobInput,
@@ -273,7 +273,8 @@ export const listSelectedApplications = pikkuSessionlessFunc({
 })
 
 export const setRequirementPriority = pikkuSessionlessFunc({
-  description: 'Save a complete per-posting qualification order against the displayed revision.',
+  description:
+    'Save the order of a posting’s requirements against the displayed revision, and the priority of one that was moved to another group.',
   auth: false,
   input: RankRequirements,
   output: JobRequirements,

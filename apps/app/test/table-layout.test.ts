@@ -256,6 +256,10 @@ class Element {
   querySelector() {
     return null
   }
+  /** Of a select, which React sets one by one. */
+  get options() {
+    return this.all.filter((node) => node.nodeName === 'OPTION')
+  }
   addEventListener() {}
   removeEventListener() {}
   /** What React would call for this event. */
@@ -303,6 +307,7 @@ void test('choosing a requirement and refreshing the list keep every cell of its
       const text = 'Invented requirement ' + (i + 1)
       return {
         ...{ id: 'r' + (i + 1), number: i + 1, text, quote: text, group: 'core', nodes: [] },
+        priority: i ? 'P2' : 'P1',
         ...{ status, reason, refs, citations: [] },
       }
     })
@@ -331,6 +336,13 @@ void test('choosing a requirement and refreshing the list keep every cell of its
   await show('First reading')
   const mounted = cells()
   assert.equal(rows().length, 3)
+  // A group without rows keeps its heading, so that one can be dragged into it.
+  assert.deepEqual(
+    named('TR').flatMap(
+      (row) => row.attributes['data-group'] ?? row.attributes['data-row-id'] ?? [],
+    ),
+    ['P1', 'r1', 'P2', 'r2', 'r3', 'P3'],
+  )
   for (const at of [2, 1, 0]) {
     const row = rows()[at]!
     await act(async () => row.handler('onClick')({ target: { closest: () => null } }))
