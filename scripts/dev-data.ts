@@ -1003,7 +1003,9 @@ async function serve({ data, env, live, onboarding }: Settings) {
     if (shape === undefined || shape !== built) {
       console.log('Generating…')
       built = undefined
-      shape = (await finish('all')) === 0 ? await read() : undefined
+      // The types of the tables come first: `pikku all` refuses code that names a new one without them.
+      const exit = (await finish('db', 'codegen')) || (await finish('all'))
+      shape = exit === 0 ? await read() : undefined
       if (stopping || changed) return
       if (!shape) return console.error('Not restarted. Fix the error above and save again.')
       built = shape
