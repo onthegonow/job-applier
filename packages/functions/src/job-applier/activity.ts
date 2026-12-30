@@ -3,7 +3,13 @@ import type { SingletonServices } from '#pikku/function'
 import type { z } from 'zod'
 import { Subject } from './assessment.schemas.js'
 import { assessment } from './assessment.js'
-import { RequestStatus, status as requestStatus, type Store } from './codex-queue.js'
+import {
+  cancelled,
+  lookup,
+  RequestStatus,
+  status as requestStatus,
+  type Store,
+} from './codex-queue.js'
 import { DocumentKey } from './outline.schemas.js'
 import { generationSentence } from '../lib/step-name.js'
 import { runPath } from './outline.js'
@@ -20,6 +26,13 @@ export const stoppedRequests = (db: Store) =>
     .select(['requestId', 'jobId', 'kind', 'reason', 'document'])
     .where('state', '=', 'blocked')
     .execute()
+
+/** Whether an assistant has this assessment, or gets it soon. One whose request stopped has nobody. */
+export async function beingAnswered(db: Store, review: ReturnType<typeof assessment>) {
+  if (!review?.pending || review.dispatch !== 'background') return false
+  const row = await lookup(db, { jobId: review.jobId, requestId: review.revision })
+  return !row || (!cancelled(row) && ['queued', 'running'].includes(row.state))
+}
 
 // Return only display metadata. Workflow inputs include private application documents.
 export async function trackerActivity(

@@ -42,7 +42,7 @@ export function lookup(db: Store, ticket: Ticket) {
 }
 type Row = NonNullable<Awaited<ReturnType<typeof lookup>>>
 // A person's cancel is a mark. The workflow settles the state once the turn has stopped.
-const cancelled = (row: Pick<Row, 'state' | 'reason'>) =>
+export const cancelled = (row: Pick<Row, 'state' | 'reason'>) =>
   row.reason === 'cancelled' && row.state !== 'done'
 
 export async function status(db: Store, ticket: Ticket) {

@@ -78,6 +78,12 @@ export function useGeneration(
         client.invalidateQueries({ queryKey: ['tracker'] }),
       ]),
   })
+  // A résumé run checks the coverage first, so the list has news when the run goes on to its next step.
+  const step = status.data?.status === 'running' ? status.data.step : undefined
+  useEffect(() => {
+    if (document === 'resume' && runId)
+      void client.invalidateQueries({ queryKey: ['assessment', id, region?.toLowerCase()] })
+  }, [client, document, id, region, runId, step])
   const result = status.data?.proposal
   const waiting = !!status.data?.waiting && !!result
   const appliedVersion = document === 'letter' ? result?.appliedVersion : undefined
@@ -107,6 +113,7 @@ export function useGeneration(
     decide,
     runId,
     applying,
+    step,
     locked: running || (!!id && !!version && query.isPending),
     running,
     blocked: rankPending || running || !plan || !version,

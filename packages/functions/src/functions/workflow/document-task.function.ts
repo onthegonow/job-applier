@@ -7,13 +7,24 @@ import {
   draftTask,
   reviewTask,
 } from '../../job-applier/document-model.js'
+import { beingAnswered } from '../../job-applier/activity.js'
+import { assessment, assessmentTask } from '../../job-applier/assessment.js'
+import { AssessmentResult } from '../../job-applier/assessment.schemas.js'
 import { withRequirements } from '../../job-applier/document-context.js'
+import { keepAssessment, lookForAssessment } from '../../job-applier/document-evidence.js'
+import { editApplication } from '../../job-applier/submission.js'
 import { readExtraction } from '../../requirements/extraction-run.js'
 import {
+  AskedAssessment,
+  AssessmentAnswered,
+  CoverageAnswer,
+  CoverageFindings,
+  CoverageRequest,
   DocumentContext,
   DraftAnswer,
   DraftRequest,
   Proposal,
+  ResumeCoverage,
   ReviewAnswer,
   ReviewRequest,
   Written,
@@ -49,6 +60,50 @@ export const takeInRequirements = pikkuSessionlessFunc({
   func: async ({ kysely, catalogSheets, content, workflowService }, data) => {
     const { count } = await readExtraction({ kysely, catalogSheets, workflowService }, data.id)
     return withRequirements({ kysely, catalogSheets, content }, data, !count)
+  },
+})
+export const findResumeCoverage = pikkuSessionlessFunc({
+  description:
+    'Find the assessment of exactly this résumé and these requirements, or prepare a new one.',
+  auth: false,
+  input: DocumentContext,
+  output: ResumeCoverage,
+  func: async ({ kysely }, data) =>
+    editApplication(kysely, data.id, () => lookForAssessment(kysely, data)),
+})
+export const checkAskedCoverage = pikkuSessionlessFunc({
+  description: 'Say whether an assessment that was asked for before the run is over.',
+  auth: false,
+  input: AskedAssessment,
+  output: AssessmentAnswered,
+  func: async ({ kysely }, { revision, ...key }) => {
+    const review = assessment(key)
+    return { over: review?.revision !== revision || !(await beingAnswered(kysely, review)) }
+  },
+})
+export const startResumeCoverage = pikkuSessionlessFunc({
+  description: 'Have the résumé judged as it is, before anyone writes a suggestion.',
+  auth: false,
+  input: CoverageRequest,
+  output: StartedTextTask,
+  func: async ({ kysely }, { provider, review }, { workflowStep }) =>
+    startTask(kysely, request(workflowStep, assessmentTask(review)), provider),
+})
+export const saveResumeCoverage = pikkuSessionlessFunc({
+  description: 'Check every citation, then save the findings unless a newer assessment is there.',
+  auth: false,
+  input: CoverageAnswer,
+  output: CoverageFindings,
+  func: async ({ kysely }, { review, seen, task }) => {
+    const { schema } = assessmentTask(review)
+    const { findings } = AssessmentResult.pick({ findings: true }).parse(
+      await collectTask(kysely, task, schema),
+    )
+    findings.sort((a, b) => a.number - b.number)
+    await editApplication(kysely, review.jobId, () =>
+      keepAssessment(kysely, review, findings, seen),
+    )
+    return { findings }
   },
 })
 export const startDocumentDraft = pikkuSessionlessFunc({

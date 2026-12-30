@@ -369,7 +369,7 @@ function Draft({
     region === 'eu' ? 'EU' : 'US',
     key ?? '',
   )
-  const { locked, result } = generation.state
+  const { locked, result, step } = generation.state
   const run = generation.plan.data?.runId ?? 'manual'
   const shaped = useQuery({
     queryKey: ['run-rules', run],
@@ -527,7 +527,7 @@ function Draft({
         editable ? (
           <div className="absolute inset-0 bg-background">
             {locked && !result ? (
-              <p role="status">{m.gen__busy()}</p>
+              <p role="status">{step ? asI18n(step) : m.gen__busy()}</p>
             ) : (
               <LiveEditor
                 key={run + ':' + epoch}

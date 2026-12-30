@@ -10,6 +10,8 @@ export function generationSentence(name: string) {
   const title = stepTitle(name)
   if (/usage limit/i.test(title))
     return 'The assistant reached its usage limit. This goes on by itself once that ends.'
+  if (/coverage/i.test(title))
+    return 'The assistant is checking how far the résumé covers the requirements.'
   if (/requirements/i.test(title)) return 'The assistant is reading the requirements of the job.'
   if (/review/i.test(title)) return 'The assistant is reviewing the draft.'
   if (/draft|generat/i.test(title)) return 'The assistant is writing the draft.'

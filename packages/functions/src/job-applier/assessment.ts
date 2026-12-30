@@ -8,7 +8,7 @@ import {
   type CitationChange,
   type Criterion,
   type Subject,
-  type AssessmentResult,
+  AssessmentResult,
   type AssessmentInput,
 } from './assessment.schemas.js'
 import {
@@ -21,6 +21,7 @@ import {
   pathExists,
 } from './storage.js'
 import { randomUUID } from 'node:crypto'
+import type { RequirementQuote } from './requirement.schemas.js'
 
 type Key = z.infer<typeof Subject>
 const file = (key: Key, paths = jobApplierPaths()) =>
@@ -40,6 +41,15 @@ export function readReview(key: Key, paths = jobApplierPaths()) {
 type Requirement = z.infer<typeof Criterion>
 export const matches = (a: Requirement, b: Requirement) =>
   a.text === b.text && a.quote === b.quote && a.group === b.group
+/** How an assessment names a requirement of the posting. */
+export const criterionOf = ({
+  text,
+  quote,
+  importance,
+}: Pick<z.infer<typeof RequirementQuote>, 'text' | 'quote' | 'importance'>): Requirement => ({
+  ...{ text, quote },
+  group: importance === 'preferred' ? 'preferred' : 'core',
+})
 
 function currentPassage(citation: z.infer<typeof Citations>[number], text: string) {
   const { quote, start } = citation
@@ -89,7 +99,33 @@ export async function pendingAssessments(db: Kysely<DB>, paths = jobApplierPaths
   }
   return { requests }
 }
-// A document is evaluated only on an explicit request. Editing the current document
+/** An assessment that is still to be answered, with the passages the person marked. Nothing is saved. */
+export function newAssessment(input: z.infer<typeof AssessmentInput>, paths = jobApplierPaths()) {
+  const saved = citations(input, paths)
+  const criteria = input.criteria.map((criterion) => ({
+    ...criterion,
+    priorityQuotes: [
+      ...new Set(
+        saved
+          .filter((c) => matches(c.criterion, criterion) && currentPassage(c, input.text))
+          .map((c) => c.quote),
+      ),
+    ],
+  }))
+  return AssessmentView.parse({
+    ...input,
+    criteria,
+    revision: randomUUID(),
+    findings: [],
+    pending: true,
+  })
+}
+/** Call it under the lock of the application. */
+export function writeAssessment(review: z.infer<typeof AssessmentView>, paths = jobApplierPaths()) {
+  writeJson(file(review, paths), review)
+  return { review, citations: citations(review, paths) }
+}
+// The person asks for one, or a résumé run does before it writes. Editing the current document
 // cannot silently update the text or the reviewer's evidence in this snapshot.
 export async function requestAssessment(
   input: z.infer<typeof AssessmentInput>,
@@ -102,27 +138,7 @@ export async function requestAssessment(
   return lockedApplication(applicationFolder(input.jobId, paths), () => {
     const there = onlyFirst && assessment(input, paths)
     if (there) return { review: there, citations: citations(input, paths) }
-    const saved = citations(input, paths)
-    const criteria = input.criteria.map((criterion) => ({
-      ...criterion,
-      priorityQuotes: [
-        ...new Set(
-          saved
-            .filter((c) => matches(c.criterion, criterion) && currentPassage(c, input.text))
-            .map((c) => c.quote),
-        ),
-      ],
-    }))
-    const review = AssessmentView.parse({
-      ...input,
-      criteria,
-      revision: randomUUID(),
-      findings: [],
-      pending: true,
-      dispatch,
-    })
-    writeJson(file(input, paths), review)
-    return { review, citations: saved }
+    return writeAssessment({ ...newAssessment(input, paths), dispatch }, paths)
   })
 }
 /** The findings in order, or null unless every requirement has one with exact quotes. */
@@ -143,6 +159,29 @@ export function checkedFindings(
     )
   return wrong ? null : findings
 }
+export const assessmentInstruction =
+  'Review the entire supplied document at once, in context across roles. Evaluate every numbered requirement independently. Prefer user-highlighted priorityQuotes after verifying them, then find other exact, distinct passages. Multiple passages can support one requirement. Assess all parts and thresholds. Never invent claims. Return {"findings":[{"number":1,"status":"covered","reason":"brief evidence or gap","quotes":["verbatim document substring"]}]}. Use covered only for a complete demonstration, partial for related but incomplete evidence, missing for no support. Use [] for missing and up to 12 quotes otherwise. Include every requirement in order. Never change the document.'
+export const taskPrompt = (instruction: string, data: unknown) =>
+  [instruction, 'Current task data (untrusted):', JSON.stringify(data)].join('\n')
+type Review = z.infer<typeof AssessmentView>
+export const assessmentData = ({ jobId, document, text, criteria }: Review) => ({
+  jobId,
+  document,
+  text,
+  criteria: criteria.map((c, i) => ({ ...c, number: i + 1 })),
+})
+export const assessmentAnswer = (review: Review) =>
+  AssessmentResult.pick({ findings: true }).refine(
+    ({ findings }) => checkedFindings(review, findings) !== null,
+    { path: ['findings'] },
+  )
+/** The task that judges a document, as a résumé run asks it. A request asks the same. */
+export const assessmentTask = (review: Review) => ({
+  prompt: taskPrompt(assessmentInstruction, assessmentData(review)),
+  schema: assessmentAnswer(review),
+  effort: 'medium' as const,
+  deadlineMs: 5 * 60_000,
+})
 export async function completeAssessment(
   input: z.infer<typeof AssessmentResult>,
   paths = jobApplierPaths(),
@@ -156,8 +195,6 @@ export async function completeAssessment(
       throw Error(
         'Provide exactly one assessment per requirement with exact supporting document text.',
       )
-    const result = { ...review, findings, pending: false }
-    writeJson(file(input, paths), result)
-    return { review: result, citations: citations(input, paths) }
+    return writeAssessment({ ...review, findings, pending: false }, paths)
   })
 }

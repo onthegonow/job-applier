@@ -68,6 +68,23 @@ export const addsTheJob = pikkuScenarioStep<void, JobRef & { resumeId: string; p
   },
 })
 
+export const editsTheResume = pikkuScenarioStep<JobRef, { field: string }>({
+  name: 'editsTheResume',
+  description: 'changes a line of the résumé after it was checked',
+  virtualUser: true,
+  default: async (_services, { jobId }, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const { fields, version } = await post('/editor/getResume', { region: 'eu', jobId })
+    const [field, before] = Object.entries(fields)
+      .reverse()
+      .find(([, text]) => text.trim() && text !== bakerLine.before)!
+    const changes = { [field]: [before, before + ' and more'] }
+    const edit = { region: 'eu', jobId, changes, expectedVersion: version } as const
+    assert.deepEqual((await post('/editor/saveResume', edit)).conflicts, [])
+    return { field }
+  },
+})
+
 export type DocumentRun = JobRef & { document: DocumentKind; runId: string }
 
 /** What the Generate button does. */

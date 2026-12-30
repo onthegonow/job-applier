@@ -33,7 +33,7 @@ import { collectTask, startTask } from '../../providers/registry.js'
 import { requireText } from '../../providers/settings.js'
 import { extractionWork, readExtraction } from '../../requirements/extraction-run.js'
 import { readingDue, takenUpJobs } from '../../requirements/taken-up.js'
-import { readReview } from '../../job-applier/assessment.js'
+import { criterionOf, readReview } from '../../job-applier/assessment.js'
 import { editorSnapshot, hasEditor, jobRegion } from '../../job-applier/drafts.js'
 import { resumeLines } from '../../job-applier/outline.js'
 import { digest, jobApplierPaths, loadJob } from '../../job-applier/storage.js'
@@ -214,10 +214,7 @@ export const checkResumeOnce = pikkuSessionlessFunc({
       const before = readReview({ jobId, document }).review
       const { requirements } = await editorRequirements(catalogSheets, jobId)
       const snapshot = editorSnapshot(document, jobApplierPaths().root, jobId)
-      const criteria = requirements.map(({ text, quote, importance }) => ({
-        ...{ text, quote },
-        group: importance === 'preferred' ? ('preferred' as const) : ('core' as const),
-      }))
+      const criteria = requirements.map(criterionOf)
       const { text } = resumeLines(snapshot)
       const version = digest(snapshot.raw)
       const input = { jobId, document, text, criteria, version }
