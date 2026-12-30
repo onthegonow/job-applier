@@ -95,6 +95,8 @@ const tools: Record<string, string | null> = {
   learnFromPeerPicks: '/peers/learn',
   readHealthProspects: '/health-outreach/read',
   addHealthProspects: null,
+  startClinicSearch: '/health-outreach/search/start',
+  readClinicSearch: '/health-outreach/search/read',
 }
 
 /** Why the main agent has no tool for a function a page calls: by wiring file, or by name. */

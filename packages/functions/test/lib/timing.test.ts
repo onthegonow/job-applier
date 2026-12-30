@@ -32,6 +32,7 @@ void test('each schedule runs as often as the app needs', () => {
     monitorOutreach: '*/5 * * * *',
     pollInbox: '*/5 * * * *',
     pollOutcomes: '*/5 * * * *',
+    recoverClinicSearch: '*/10 * * * *',
     recoverCompanyResearch: '0 * * * *',
     recoverJobSearch: '*/10 * * * *',
     recoverPeerStudies: '* * * * *',
@@ -56,6 +57,7 @@ void test('each pause and wait lasts as long as it should', () => {
       ]),
   )
   assert.deepEqual(Object.fromEntries(waits), {
+    'askForClinics: tpl,Wait out the usage limit ,item,again,': 'wait',
     'backUpTextTask: Look at the task': '30s for data,within',
     'commentOnPeers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'connectorCatalogPlan: The connector confirms the planned rows': '15min',
@@ -64,6 +66,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'dispatchCodex: tpl,Wait for the answer again ,item,again,': '15s for 12h',
     'dispatchCodex: tpl,Wait out the usage limit ,item,again,': 'wait',
     'extractRequirements: tpl,Wait out the usage limit ,item,turn,': 'wait',
+    'findClinics: Wait for the browser': '30s for 24h',
     'generateReviewedDocument: Wait for the coverage asked for before': '10s for 24h',
     'generateReviewedDocument: Wait for the requirements': '10s for 24h',
     'generateReviewedDocument: tpl,Wait out the usage limit on the coverage ,item,again,':

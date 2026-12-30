@@ -8,6 +8,7 @@ import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Sheet } from '@project/blocks/ui/sheet'
 import { DataTable } from '@/components/DataTable'
+import { FindClinics } from '@/components/FindClinics'
 import { Glp1Badge, HealthProspect } from '@/components/HealthProspect'
 import { asI18n, m } from '@/i18n/messages'
 import {
@@ -64,6 +65,7 @@ export function HealthOutreach() {
         </h1>
         <p className="max-w-prose text-sm text-muted-foreground">{m.health__intro()}</p>
       </header>
+      <FindClinics />
       {all.length ? (
         <>
           <div role="group" aria-label={m.health__kinds()} className="flex flex-wrap gap-2">
