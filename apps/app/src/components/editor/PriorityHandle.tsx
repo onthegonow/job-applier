@@ -28,6 +28,7 @@ export function PriorityHandle({
   size = 'icon-sm',
   focusId,
   onMove,
+  onGroup,
   onStep = (by) => onMove(position + by),
 }: {
   text: string
@@ -40,6 +41,8 @@ export function PriorityHandle({
   /** Finds the handle again after the row has moved. */
   focusId?: string
   onMove: (to: number) => void
+  /** For a drop on the heading of a group. */
+  onGroup?: (name: string) => void
   /** For the arrow keys, where one step is more than the next position. */
   onStep?: (by: -1 | 1) => void
 }) {
@@ -101,6 +104,9 @@ export function PriorityHandle({
     if (to && over !== own) {
       current.target = over
       over.dataset.drop = to < position ? 'before' : 'after'
+    } else if (onGroup && over.dataset.group) {
+      current.target = over
+      over.dataset.drop = 'after'
     }
     const scroller = button.closest('.requirement-review')?.querySelector('.overflow-auto')
     if (scroller) {
@@ -151,7 +157,9 @@ export function PriorityHandle({
           const current = drag.current
           if (!current || current.pointer !== e.pointerId) return
           const to = current.target ? positionOf(current.target) : 0
+          const group = current.target?.dataset.group
           cancel()
+          if (group && !sorted && !disabled) onGroup?.(group)
           if (!sorted && !disabled && to > 0 && to <= count && to !== position) onMove(to)
         }}
         data-priority={position}

@@ -12,6 +12,7 @@ import {
   getReviewedRequirements,
   postingSnapshot,
   rankingRole,
+  requirementId,
   RefusedExtraction,
 } from '../../src/job-applier/requirements.js'
 import {
@@ -99,7 +100,7 @@ const accept = (
       sourceHash: postingSnapshot(jobId, paths).sourceHash,
       extraction: Extraction.parse({
         requirements: requirements.map((r) => ({
-          ...{ quote: r.text, kind: 'qualification', importance: 'required' },
+          ...{ quote: r.text, kind: 'qualification', importance: 'required', priority: 'P2' },
           ...r,
         })),
       }),
@@ -218,6 +219,80 @@ void test('rank is job-specific, survives reopening, preserves shared evidence a
     [1, 2],
   )
   await assert.rejects(rankRequirements(gateway, { ...first, sourceHash: 'bad' }, paths), /changed/)
+})
+
+void test('priorities group the list, follow the person and reach jobs that were read before', async (t) => {
+  const { root, paths } = syntheticJobs()
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const { gateway, values } = syntheticSheets()
+  const { editorRequirements, extractionContext, rankRequirements } =
+    await import('../../src/job-applier/requirements.js')
+  const names = ['Alpha', 'Bravo', 'Cocoa', 'Delta', 'Eagle', 'Flint']
+  const posting = `<article><ul>${names.map((name) => `<li>${name}</li>`).join('')}</ul></article>`
+  for (const id of ['42', '43'])
+    writePrivate(join(paths.opportunities, 'archive', id, 'job.html'), posting)
+  const shown = async (jobId: string) =>
+    (await editorRequirements(gateway, jobId, paths)).requirements
+      .map((r) => r.text[0] + r.priority!.slice(1))
+      .join(' ')
+  const move = async (jobId: string, name: string, priority: 'P1' | 'P2' | 'P3') => {
+    const { sourceHash, requirements } = await editorRequirements(gateway, jobId, paths)
+    const order = requirements.map((r) => r.id)
+    const moved = { id: requirements.find((r) => r.text === name)!.id, priority }
+    await rankRequirements(gateway, { jobId, sourceHash, previous: order, order, moved }, paths)
+  }
+  const answer = (given: string) =>
+    given.split(' ').map((each) => ({
+      text: names.find((name) => name.startsWith(each[0]!))!,
+      priority: ('P' + each[1]) as 'P1' | 'P2' | 'P3',
+    }))
+
+  // A long list that is nearly all P1 tells nothing apart, so its later half drops.
+  await accept(gateway, '42', answer('A1 B3 C1 D1 E1 F1'), paths)
+  assert.equal(await shown('42'), 'A1 C1 D1 E2 F2 B3')
+  await move('42', 'Bravo', 'P1')
+  await move('42', 'Alpha', 'P3')
+  assert.equal(await shown('42'), 'C1 D1 B1 E2 F2 A3')
+
+  // Read before there were priorities: the order stands, and only what the person moved is theirs.
+  await accept(gateway, '43', answer('F1 E1 D1 C2 B2 A3'), paths)
+  for (const row of values.slice(1))
+    row[4] = JSON.stringify(
+      JSON.parse(String(row[4])).map(
+        ({ priority, ...source }: { jobId: string; priority: string }) =>
+          source.jobId === '43' ? source : { ...source, priority },
+      ),
+    )
+  assert.equal(await shown('43'), 'F1 E1 D2 C2 B3 A3')
+  await move('43', 'Alpha', 'P1')
+  assert.equal(await shown('43'), 'F1 E1 A1 D2 C2 B3')
+  const before = await editorRequirements(gateway, '43', paths)
+  assert.equal(before.prioritized, false)
+  const context = await extractionContext(gateway, '43', paths)
+  assert.deepEqual(
+    new Set(context.catalog.map(({ id }) => id)),
+    new Set(before.requirements.map(({ id }) => id)),
+  )
+  const judged = (given: string) =>
+    answer(given).map((r) => ({
+      ...r,
+      existingId: before.requirements.find(({ text }) => text === r.text)!.id,
+    }))
+  await assert.rejects(accept(gateway, '43', judged('A3 B1'), paths), RefusedExtraction)
+  await accept(gateway, '43', judged('B1 C3 D2 E3 F2 A3'), paths)
+  assert.equal(await shown('43'), 'A1 B1 F2 D2 E3 C3')
+  const after = await editorRequirements(gateway, '43', paths)
+  assert.equal(after.prioritized, true)
+  const kept = (view: typeof after) =>
+    view.requirements.map(({ id, text, quote }) => [id, text, quote].join()).sort()
+  assert.deepEqual(kept(after), kept(before))
+
+  // An order of the whole list, from before there were groups, stays exactly as it is.
+  const ids = after.requirements.map((r) => r.id).reverse()
+  writeJson(join(applicationFolder('43', paths), 'requirement-order.json'), {
+    ...{ sourceHash: after.sourceHash, ids, quotes: [] },
+  })
+  assert.equal(await shown('43'), 'C1 E1 D2 F2 B3 A3')
 })
 
 const nurse = {
@@ -375,10 +450,13 @@ async function reading(t: TestContext, script: FakeReply[]) {
     read: () => ask('extraction'),
   }
 }
-const found = (quote: string): FakeReply => ({
+const found = (quote: string, existingId?: string): FakeReply => ({
   answer: JSON.stringify({
     requirements: [
-      { ...{ text: 'Leads two crews', quote }, kind: 'qualification', importance: 'required' },
+      {
+        ...{ text: 'Leads two crews', quote, existingId, priority: 'P1' },
+        ...{ kind: 'qualification', importance: 'required' },
+      },
     ],
   }),
 })
@@ -405,7 +483,9 @@ void test('a reading waits out a limit, is asked again after a made-up quote, an
 void test('a reading that is wrong twice saves nothing, says why and can be started again', async (t) => {
   const wrong = found('Lead nine zeppelins.')
   const none = { answer: JSON.stringify({ requirements: [] }) }
-  const app = await reading(t, [wrong, wrong, none, none, found('Lead two zeppelins.')])
+  const right = found('Lead two zeppelins.')
+  const prioritized = found('Lead two zeppelins.', requirementId('Leads two crews'))
+  const app = await reading(t, [wrong, wrong, none, none, right, prioritized])
   await app.start()
   const failed = await app.ended()
   assert.deepEqual([failed.state, failed.count], ['failed', 0])
@@ -417,6 +497,20 @@ void test('a reading that is wrong twice saves nothing, says why and can be star
   assert.equal((await app.start()).started, false)
   assert.equal((await app.start(true)).started, true)
   assert.equal((await app.ended()).count, 1)
+
+  // One read before there were priorities gets them only when it is asked for, and stays usable.
+  assert.equal((await app.start(true)).started, false)
+  const priority = String.raw`,\"priority\":\"P1\"`
+  await sql`update job_applier_catalog_rows set cells_json=replace(cells_json,${priority},'')`.execute(
+    app.db,
+  )
+  const { state, count, prioritized: done } = await app.ended()
+  assert.deepEqual([state, count, done], ['done', 1, false])
+  assert.equal((await app.start()).started, false)
+  assert.equal((await app.start(true)).started, true)
+  const { count: kept, prioritized: now } = await app.ended()
+  assert.deepEqual([kept, now], [1, true])
+  assert.match(app.provider.calls.at(-1)!.prompt, /Set the priority of each/)
 })
 
 void test('a job the person took up is read by itself, also after a crash, but not without end', async (t) => {

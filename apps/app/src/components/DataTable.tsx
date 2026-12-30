@@ -70,6 +70,17 @@ function Shown<Context extends object>({
   return typeof content === 'function' ? (content(context) as ReactNode) : content
 }
 
+function GroupHeading({ name, count, span }: { name: string; count: number; span: number }) {
+  return (
+    <TableRow data-group={name}>
+      <TableHead scope="rowgroup" colSpan={span}>
+        <span className="font-semibold">{name ? asI18n(name) : m.flow__unspecified()}</span>
+        <span className="ms-2 text-xs tabular-nums text-muted-foreground">{count}</span>
+      </TableHead>
+    </TableRow>
+  )
+}
+
 export function DataTable<T>({
   rows,
   columns,
@@ -77,6 +88,7 @@ export function DataTable<T>({
   initialSorting = [],
   selection,
   groupBy,
+  groups,
   firstGroup,
   priorityWithin,
   onRowSelect,
@@ -102,6 +114,8 @@ export function DataTable<T>({
   columns: ColumnDef<T>[]
   label: string
   groupBy?: string
+  /** Every group in its order. Each keeps its heading when it is empty, so rows can move into it. */
+  groups?: string[]
   firstGroup?: string
   priorityWithin?: { group: string; column: string }
   selection?: {
@@ -287,6 +301,17 @@ export function DataTable<T>({
     }
   }, [visibilityKey, current.columnVisibility])
   const model = table.getRowModel()
+  /** The headings of `groups` from one row's group up to, and without, the next row's. */
+  const emptyGroups = (after?: string, before?: string) => {
+    if (!groups) return null
+    const until = before === undefined ? groups.length : groups.indexOf(before)
+    return groups
+      .slice(after === undefined ? 0 : groups.indexOf(after) + 1, until)
+      .map((name) => <GroupHeading key={name} name={name} count={0} span={span} />)
+  }
+  const span = table.getVisibleLeafColumns().length
+  const groupOf = (row?: (typeof model.rows)[number]) =>
+    groupBy && row ? String(row.getValue(groupBy)) : undefined
   const selected = selection ? table.getFilteredSelectedRowModel().rows : []
   const page = current.pagination.pageIndex + 1
   const pages = unpaged ? 1 : Math.max(1, table.getPageCount())
@@ -549,17 +574,9 @@ export function DataTable<T>({
             const selectable = selection ? !selection.disabled : !!onRowSelect
             return (
               <Fragment key={row.id}>
+                {heading && emptyGroups(groupOf(model.rows[index - 1]), groupLabel)}
                 {heading && (
-                  <TableRow data-group={heading.id}>
-                    <TableHead scope="rowgroup" colSpan={row.getVisibleCells().length}>
-                      <span className="font-semibold">
-                        {groupLabel ? asI18n(groupLabel) : m.flow__unspecified()}
-                      </span>
-                      <span className="ms-2 text-xs tabular-nums text-muted-foreground">
-                        {heading.subRows.length}
-                      </span>
-                    </TableHead>
-                  </TableRow>
+                  <GroupHeading name={groupLabel} count={heading.subRows.length} span={span} />
                 )}
                 <TableRow
                   striped={striped}
@@ -610,6 +627,7 @@ export function DataTable<T>({
               </Fragment>
             )
           })}
+          {emptyGroups(groupOf(model.rows.at(-1)))}
         </TableBody>
       </Table>
       {!filtered && (

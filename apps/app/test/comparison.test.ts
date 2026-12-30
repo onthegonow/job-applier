@@ -21,13 +21,18 @@ void test('a job opens beside its posting until the person chooses another layou
 
 void test('an open page loads the requirements that somebody else had read', async () => {
   const client = new QueryClient()
-  const shown = (status: string, sourceHash = 'a') => ({ status, sourceHash })
-  const view = (state: string, count = 0) => ({ state, count, sourceHash: 'a' })
+  const shown = (status: string, sourceHash = 'a', prioritized = true) => ({
+    ...{ status, sourceHash, prioritized },
+  })
+  const view = (state: string, count = 0) => ({
+    ...{ state, count, sourceHash: 'a', prioritized: true },
+  })
   assert.equal(followEvery(view('none')) > followEvery(view('working')), true)
   assert.equal(outdated(view('working'), shown('not-analyzed')), false)
   assert.equal(outdated(view('done'), shown('not-analyzed')), false)
   assert.equal(outdated(view('done', 3), shown('not-analyzed')), true)
   assert.equal(outdated(view('done', 3), shown('ready')), false)
+  assert.equal(outdated(view('done', 3), shown('ready', 'a', false)), true)
   assert.equal(outdated(view('none'), shown('ready', 'b')), true)
   for (const id of ['42', '43']) client.setQueryData(['requirements', id], shown('not-analyzed'))
   await reloadRequirements(client, '42')

@@ -60,6 +60,7 @@ async function writing(t: TestContext, installed: Installed) {
         {
           ...{ text: 'Sell B2B', quote: 'Synthetic' },
           importance: 'required',
+          priority: 'P1',
           kind: 'qualification',
         },
       ],

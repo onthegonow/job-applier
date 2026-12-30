@@ -66,8 +66,18 @@ export const bakerJob = {
 /** What an assistant reads as that job's requirements, most important first. */
 export const bakerRequirements = {
   requirements: [
-    { text: 'Leads a team of five', quote: 'You lead a team of five.', kind: 'responsibility' },
-    { text: 'Holds a HACCP certificate', quote: 'a HACCP certificate', kind: 'qualification' },
+    {
+      text: 'Leads a team of five',
+      quote: 'You lead a team of five.',
+      kind: 'responsibility',
+      priority: 'P1',
+    },
+    {
+      text: 'Holds a HACCP certificate',
+      quote: 'a HACCP certificate',
+      kind: 'qualification',
+      priority: 'P2',
+    },
   ].map((each) => ({ ...each, importance: 'required', existingId: null })),
 }
 /** The kind of role and the industry that job belongs to. */

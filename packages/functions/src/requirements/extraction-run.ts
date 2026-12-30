@@ -35,17 +35,20 @@ export async function readExtraction(
 ): Promise<View> {
   const saved = await getReviewedRequirements(catalogSheets, jobId)
   const { sourceHash } = saved
+  const read = saved.status === 'ready'
   const at = (state: View['state'], rest: Partial<View> = {}) => ({
-    ...{ jobId, sourceHash, state, count: 0, step: null, runId: null },
+    ...{ jobId, sourceHash, state, count: read ? saved.requirements.length : 0 },
+    ...{ prioritized: read && saved.prioritized, step: null, runId: null },
     ...{ problem: null, code: null, assistant: null, resumeAt: null },
     ...rest,
   })
-  if (saved.status === 'ready') return at('done', { count: saved.requirements.length })
-  if (!workflowService) return at('none')
+  // Those that were saved without priorities are there to use, whatever a later run does.
+  const otherwise = read ? 'done' : 'none'
+  if ((read && saved.prioritized) || !workflowService) return at(otherwise)
   const work = { ...extractionWork(jobId, sourceHash), again: 'never' as const }
   const { runId } = await nextRun({ kysely, workflowService }, work)
   const run = await workflowService.getRun(runId)
-  if (!run) return at('none')
+  if (!run) return at(otherwise)
   if (!hasEnded(run.status)) {
     const status = await workflowService.getRunStatus(runId)
     const now = status?.steps.find((step) => step.status === 'running') ?? status?.steps.at(-1)
@@ -55,10 +58,10 @@ export async function readExtraction(
   if (run.status === 'completed')
     return ExtractionSaved.safeParse(run.output).data?.count === 0
       ? at('done', { runId })
-      : at('none')
+      : at(otherwise)
   const task = await taskQueue(kysely).ofRun(runId)
   const failed = task?.state === 'failed' ? task : undefined
-  return at('failed', {
+  return at(read ? 'done' : 'failed', {
     runId,
     problem: run.error?.message ?? null,
     code: ErrorCode.safeParse(failed?.errorCode).data ?? null,
