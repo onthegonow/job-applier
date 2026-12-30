@@ -102,12 +102,15 @@ void test(
       where record_id='synthetic-requirement' and cells_json is not baseline_json`.execute(db)
       return [lead?.state, (await lookup(db, ticket))?.state, rows[0].open]
     }
+    // The run that keeps approved résumé lines waits 30 seconds after launch and acts on nothing
+    // outside the app.
     const running = async () =>
       (
         await db
           .selectFrom('workflowRuns')
           .select('workflow')
           .where('status', '=', 'running')
+          .where('workflow', '!=', 'keepApprovedLines')
           .execute()
       ).map(({ workflow }) => workflow)
     // The fill's run asks for the seat every 15 seconds. This is the wait before its next look.
