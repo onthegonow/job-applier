@@ -163,10 +163,6 @@ export const BrowserWork = z.object({
   ),
 })
 
-export const JobBoardDirectory = z.object({
-  boards: z.array(z.object({ id: z.string(), cells: z.array(z.string()), url: z.string() })),
-})
-
 export const SubmissionSnapshot = z.object({
   region: z.enum(['us', 'eu']),
   resume: z.string(),

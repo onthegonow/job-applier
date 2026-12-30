@@ -18,7 +18,6 @@ import {
   SubmissionView,
   FocusApplicationInput,
   FocusApplicationResult,
-  JobBoardDirectory,
   TrackerChange,
   TrackerData,
   TrackerRow,
@@ -27,11 +26,12 @@ import {
 } from '../../job-applier/tracker.schemas.js'
 import {
   archiveTrackerJobs,
-  readJobBoards,
   readTracker,
   updateTracker,
   browserWork,
 } from '../../job-applier/tracker.js'
+import { jobBoards } from '../../job-search/job-boards.js'
+import { JobBoardDirectory } from '../../job-search/job-boards.schemas.js'
 
 export const readJobTracker = pikkuSessionlessFunc({
   mcp: true,
@@ -148,12 +148,12 @@ export const getBrowserRequest = pikkuSessionlessFunc({
 })
 
 export const getJobBoards = pikkuSessionlessFunc({
-  description: 'Read the locally imported job board directory with its original listing links.',
+  description: 'Read the directory of job boards that ships with the app.',
   auth: false,
   readonly: true,
   input: TrackerInput,
   output: JobBoardDirectory,
-  func: async ({ kysely }) => readJobBoards(kysely),
+  func: async () => ({ boards: jobBoards }),
 })
 
 export const readSubmittedApplication = pikkuSessionlessFunc({

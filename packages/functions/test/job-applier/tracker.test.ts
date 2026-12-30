@@ -47,11 +47,11 @@ import {
   archiveTrackerJobs,
   readTracker,
   importJobs,
-  readJobBoards,
   updateTracker,
   browserWork,
   coverStatus,
 } from '../../src/job-applier/tracker.js'
+import { jobBoards } from '../../src/job-search/job-boards.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { freshDatabase } from '../lib/fixtures/synthetic.js'
 import { browserAssistant, field } from './fixtures/browser-assistant.js'
@@ -232,33 +232,10 @@ void test('a fill handoff only accepts approved answers for that job and fails c
   await assert.rejects(work(), /no longer pending/)
 })
 
-void test('the board directory keeps all entries, including missing links, without mixing them into jobs', async (t) => {
-  const { db, store, paths, close } = await setup()
-  t.after(close)
-  const gridJson = JSON.stringify({
-    values: [
-      ['Source attribution'],
-      ['Source', 'Link'],
-      ['First'],
-      ['Second', 'javascript:void(0)'],
-      ['Third', 'https://jobs.example.org/search'],
-    ],
-    links: [['https://board.example.org/'], [], []],
-  })
-  await db
-    .insertInto('jobApplierWorkbook')
-    .values({ name: 'Job Boards', importedAt: '2026-01-01', gridJson })
-    .execute()
-  const { boards } = await readJobBoards(db)
-  assert.deepEqual(
-    boards.map((b) => b.url),
-    ['https://board.example.org/', '', 'https://jobs.example.org/search'],
-  )
-  assert.equal(boards[1].cells[0], 'Second')
-  const tracker = await readTracker(db, store, paths)
-  assert.equal(tracker.tabs.length, 0)
-  assert.equal(tracker.jobs[0].source, 'LinkedIn')
-  assert.equal(tracker.jobs.length, 2)
+void test('the job board directory that ships has unique entries, working links and no email address', () => {
+  assert.equal(new Set(jobBoards.map((b) => b.id)).size, jobBoards.length)
+  for (const { id, url } of jobBoards) if (url) assert.match(new URL(url).protocol, /^https?:$/, id)
+  assert.doesNotMatch(JSON.stringify(jobBoards), /[\w.+-]+@[\w-]+\.\w/)
 })
 
 void test('shared employer, independent applications and one durable research request per submission', async (t) => {

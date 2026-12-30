@@ -203,7 +203,7 @@ export async function readTracker(
   paths = jobApplierPaths(),
 ) {
   const [sheets, records, threads, triage] = await Promise.all([
-    db.selectFrom('jobApplierWorkbook').selectAll().where('name', '!=', 'Job Boards').execute(),
+    db.selectFrom('jobApplierWorkbook').selectAll().execute(),
     db
       .selectFrom('jobApplierJobs as j')
       .innerJoin('jobApplierCompanies as c', 'j.companyId', 'c.companyId')
@@ -738,37 +738,5 @@ export async function browserWork(
     application,
     request,
     answers,
-  }
-}
-
-// The template's first two rows are the attribution and column names.
-// Preserve the original cell text separately from its clickable target.
-export async function readJobBoards(db: DBConnection) {
-  const record = await db
-    .selectFrom('jobApplierWorkbook')
-    .select('gridJson')
-    .where('name', '=', 'Job Boards')
-    .executeTakeFirst()
-  if (!record) return { boards: [] }
-  const grid = JSON.parse(record.gridJson) as Grid & { links?: (string | null)[][] }
-  return {
-    boards: grid.values.slice(2).map((row, index) => {
-      const cells = Array.from({ length: 7 }, (_, i) => String(row[i] ?? ''))
-      const links = grid.links?.[index]
-      let url = ''
-      for (const candidate of [links?.[1], links?.[0], cells[1]]) {
-        if (!candidate || !/^https?:\/\//i.test(candidate)) continue
-        try {
-          const parsed = new URL(candidate)
-          if (!parsed.username && !parsed.password) {
-            url = parsed.href
-            break
-          }
-        } catch {
-          continue
-        }
-      }
-      return { id: String(index + 3), cells, url }
-    }),
   }
 }
