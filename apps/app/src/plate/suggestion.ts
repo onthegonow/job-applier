@@ -9,6 +9,8 @@ export type Suggestion = {
   requirementIds: string[]
   /** Null for polish. Left out for the person's own changes and in older proposals. */
   impact?: Impact | null
+  /** The job whose résumé has exactly this line, approved by the person. */
+  approvedFor?: string
   placeholder?: string
   example?: string
 }

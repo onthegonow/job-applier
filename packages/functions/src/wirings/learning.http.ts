@@ -10,6 +10,7 @@ import {
   readRunRules,
 } from '../functions/editor/learning.function.js'
 import {
+  fillApprovedLines,
   readRuleSuggestions,
   startRuleSuggestions,
 } from '../functions/workflow/learning.function.js'
@@ -74,5 +75,13 @@ wireHTTP({
   route: '/editor/rules/suggest/status',
   func: readRuleSuggestions,
   auth: false,
+  middleware: [localOperator],
+})
+// The launch hook calls this by name, and Pikku only registers functions that are wired.
+wireHTTP({
+  method: 'post',
+  route: '/editor/approved-lines/missing',
+  auth: false,
+  func: fillApprovedLines,
   middleware: [localOperator],
 })

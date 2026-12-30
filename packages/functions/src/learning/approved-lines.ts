@@ -1,0 +1,425 @@
+// The résumé lines the person approved, with the requirements each one meets, so that the next
+// résumé uses their wording before anything new is written. A line is approved when the person
+// accepted it, wrote it, or left it in a résumé that they completed or exported.
+import { load } from 'cheerio'
+import type { z } from 'zod'
+import type { SingletonServices } from '../application-types.js'
+import { assessment, criterionOf, readReview } from '../job-applier/assessment.js'
+import type { Criterion } from '../job-applier/assessment.schemas.js'
+import { words } from '../job-applier/document-evidence.js'
+import {
+  editorSnapshot,
+  hasCopy,
+  hasEditor,
+  jobFolder,
+  jobRegion,
+  withBullets,
+} from '../job-applier/drafts.js'
+import { MissingPostingError, PostingArchiveError } from '../job-applier/missing-posting.js'
+import type { ApprovedLine, DocumentContext } from '../job-applier/outline.schemas.js'
+import { editorRequirements, requirementId } from '../job-applier/requirements.js'
+import { digest, jobApplierPaths, loadJob } from '../job-applier/storage.js'
+import { submitted } from '../job-applier/submission.js'
+import { JobState } from '../job-applier/tracker.schemas.js'
+import { trackedJobs } from '../job-applier/tracked-jobs.js'
+import {
+  acceptedText,
+  idsOf,
+  mainResume,
+  sectionsOf,
+  suggestionsFor,
+  type Db,
+} from './learning-store.js'
+import type { LineMark } from './learning.schemas.js'
+import { headingNames } from './rule-check.js'
+
+/** The run that keeps a job's lines. It waits until the person has stopped editing. */
+export const linesWork = (jobId: string) => ({ workflow: 'keepApprovedLines', key: jobId })
+/** After ten minutes of edits without a pause it stops. The next edit starts another run. */
+export const editingRounds = Array.from({ length: 20 }, (_, i) => i + 1)
+
+type Services = Pick<SingletonServices, 'kysely' | 'catalogSheets'>
+type Paths = ReturnType<typeof jobApplierPaths>
+type Region = 'us' | 'eu'
+type Match = {
+  requirementId: string
+  requirement: string
+  importance: 'core' | 'preferred'
+  status: 'covered' | 'partial'
+}
+const regions = ['us', 'eu'] as const
+const documents = ['us', 'eu', 'us-main', 'eu-main', 'eu-enterprise'] as const
+const oneLine = (text: string) => text.replace(/\s+/gu, ' ').trim()
+
+/** The headline, summary and bullets of a résumé, and the employer and role each bullet is under. */
+function linesOf(template: string, fields: Record<string, string>) {
+  const $ = load(withBullets(template, fields))
+  const sectionOf = sectionsOf(template)
+  return $('.page [data-field]')
+    .toArray()
+    .flatMap((node) => {
+      const field = $(node).attr('data-field')!
+      const section = sectionOf(field)
+      const text = oneLine(fields[field] ?? '')
+      if (!section || !text) return []
+      const heading = $(node)
+        .closest('article')
+        .find('[data-field]')
+        .toArray()
+        .filter((each) => !$(each).closest('li,p').length)
+        .map((each) => oneLine(fields[$(each).attr('data-field')!] ?? ''))
+        .filter(Boolean)
+      return { field, section, text, place: section === 'bullet' ? heading.join(' · ') : '' }
+    })
+}
+
+/**
+ * Whether two places are the same employer and role. One main résumé may say more than another, such
+ * as the city, but a single shared name, which could be just the title, is not enough for that.
+ */
+export function samePlace(a: string, b: string) {
+  const [few, many] = [headingNames(a), headingNames(b)].sort((x, y) => x.size - y.size)
+  if (!few.size || (few.size < many.size && few.size < 2)) return false
+  return [...few].every((name) => many.has(name))
+}
+
+/** Another one after each decision, edit or check of this job's résumé. */
+export async function lineMark(
+  db: Db,
+  jobId: string,
+  paths = jobApplierPaths(),
+): Promise<z.infer<typeof LineMark>> {
+  const last = await db
+    .selectFrom('jobApplierLearningEvents')
+    .select((e) => e.fn.max('eventId').as('id'))
+    .where('jobId', '=', jobId)
+    .executeTakeFirst()
+  const checks = documents.map((document) => {
+    const review = assessment({ jobId, document }, paths)
+    return review && [review.revision, review.pending]
+  })
+  return { mark: digest(JSON.stringify([last?.id ?? 0, checks])) }
+}
+
+/** The requirements of the job by their text, as its checks name them. */
+async function requirementsOf(
+  catalogSheets: Services['catalogSheets'],
+  jobId: string,
+  paths: Paths,
+) {
+  try {
+    return (await editorRequirements(catalogSheets, jobId, paths)).requirements
+  } catch (error) {
+    // Without a saved posting there are none. The job's checks still name theirs.
+    if (error instanceof MissingPostingError || error instanceof PostingArchiveError) return []
+    throw error
+  }
+}
+type Requirements = Awaited<ReturnType<typeof requirementsOf>>
+
+/** What the last check says this line shows. Undefined when no check has read it as it is. */
+function checked(
+  jobId: string,
+  region: Region,
+  text: string,
+  requirements: Requirements,
+  paths: Paths,
+): Match[] | undefined {
+  const line = words(text)
+  // The page's text and the saved one differ in spaces and capitals only.
+  const about = (quote: string) => {
+    const said = words(quote)
+    return !!said && (line.includes(said) || said.includes(line))
+  }
+  const match = (
+    c: Pick<z.infer<typeof Criterion>, 'text' | 'group'>,
+    status: Match['status'],
+  ) => ({
+    requirementId: requirements.find((r) => r.text === c.text)?.id ?? requirementId(c.text),
+    ...{ requirement: c.text, importance: c.group, status },
+  })
+  const own = readReview({ jobId, document: region }, paths)
+  // The passages the person marked themselves.
+  const marked = own.citations
+    .filter(({ quote }) => about(quote))
+    .map(({ criterion }) => match(criterion, 'partial'))
+  for (const document of [region, `${region}-main`, 'eu-enterprise'] as const) {
+    const review = document === region ? own.review : assessment({ jobId, document }, paths)
+    if (!review || review.pending || !words(review.text).includes(line)) continue
+    const found = review.findings.flatMap(({ number, status, quotes }) =>
+      status !== 'missing' && quotes.some(about) ? match(review.criteria[number - 1], status) : [],
+    )
+    return [...marked, ...found]
+  }
+  return marked.length ? marked : undefined
+}
+
+const chosenKinds = ['accept', 'edit', 'undo'] as const
+/** When the person ticked this job's résumé or applied with it. Undefined when they did not yet. */
+async function finishedAt(db: Db, jobId: string) {
+  const [job, last] = await Promise.all([
+    db
+      .selectFrom('jobApplierApplications')
+      .select('dataJson')
+      .where('jobId', '=', jobId)
+      .executeTakeFirst(),
+    db
+      .selectFrom('jobApplierLearningEvents')
+      .select((e) => e.fn.max('atMs').as('atMs'))
+      .where('jobId', '=', jobId)
+      .where('kind', 'in', ['completed', 'submitted'])
+      .executeTakeFirst(),
+  ])
+  const state = job && JobState.parse(JSON.parse(job.dataJson))
+  if (!state || !(state.completed.includes('resume') || submitted(state))) return undefined
+  // Older ones have no time, so anything the person said counts for more.
+  return Number(last?.atMs ?? 0)
+}
+
+/** One side's approved lines as the résumé stands now. */
+async function standing(
+  db: Db,
+  { jobId, region, finished }: { jobId: string; region: Region; finished?: number },
+  requirements: Requirements,
+  paths: Paths,
+) {
+  const resume = mainResume(jobId, region, paths)
+  const [events, suggestions, lines, matches] = await Promise.all([
+    db
+      .selectFrom('jobApplierLearningEvents')
+      .select(['kind', 'field', 'textBefore', 'textAfter', 'atMs'])
+      .where('resume', '=', resume)
+      // What they wrote in the main résumé is in the job's copy too.
+      .where((e) => e.or([e('jobId', '=', jobId), e('jobId', 'is', null)]))
+      .where('kind', 'in', chosenKinds)
+      .orderBy('eventId', 'desc')
+      .execute(),
+    suggestionsFor(db, jobId, resume),
+    db
+      .selectFrom('jobApplierApprovedLines')
+      .selectAll()
+      .where('jobId', '=', jobId)
+      .where('region', '=', region)
+      .execute(),
+    db
+      .selectFrom('jobApplierApprovedMatches')
+      .selectAll()
+      .where('jobId', '=', jobId)
+      .where('region', '=', region)
+      .execute(),
+  ])
+  const { template, fields } = editorSnapshot(region, paths.root, jobId)
+  return linesOf(template, fields).flatMap(({ field, section, place, text }) => {
+    // A line with an open prompt is not finished.
+    if (/\[\[|\]\]/.test(text)) return []
+    const history = events.filter((event) => event.field === field)
+    const chosen = history.find((e) => e.kind !== 'undo' && oneLine(e.textAfter ?? '') === text)
+    const before = lines.find((line) => line.field === field)
+    const approved = [
+      chosen?.atMs,
+      finished,
+      before?.text === text ? before.approvedMs : undefined,
+    ].filter((at) => at !== undefined)
+    if (!approved.length) return []
+
+    const known = (wording: string): Match[] | undefined => {
+      const read = checked(jobId, region, wording, requirements, paths)
+      if (read) return read
+      if (before?.text === wording) return matches.filter((match) => match.field === field)
+      const suggestion = suggestions.find(
+        (s) =>
+          s.field === field && [s.proposedText, acceptedText(s)].map(oneLine).includes(wording),
+      )
+      return (
+        suggestion &&
+        idsOf(suggestion.requirementIdsJson).flatMap((id) => {
+          const requirement = requirements.find((r) => r.id === id)
+          if (!requirement) return []
+          const { text, group: importance } = criterionOf(requirement)
+          return { requirementId: id, requirement: text, importance, status: 'partial' as const }
+        })
+      )
+    }
+    // A line reworded by hand keeps what its earlier wording was for, until a check reads it.
+    let found = known(text)
+    for (const { textBefore } of history) {
+      const earlier = oneLine(textBefore ?? '')
+      if (found || !earlier) break
+      found = known(earlier)?.map((match) => ({ ...match, status: 'partial' }))
+    }
+    const key = { jobId, region, field }
+    const each = new Map((found ?? []).map((match) => [match.requirementId, match]))
+    return {
+      line: { ...key, section, place, text, approvedMs: Math.max(...approved) },
+      matches: [...each.values()].map(({ requirementId, requirement, importance, status }) => ({
+        ...key,
+        ...{ requirementId, requirement, importance, status },
+      })),
+    }
+  })
+}
+
+/**
+ * Brings a job's approved lines up to date with its résumé, whatever was saved before. `exported`
+ * names the side that the person just exported, which approves every line in it.
+ */
+export async function saveApprovedLines(
+  { kysely, catalogSheets }: Services,
+  jobId: string,
+  exported?: Region,
+  paths = jobApplierPaths(),
+) {
+  const used = jobRegion(jobId, loadJob(jobId, paths), paths)
+  const [finished, requirements] = await Promise.all([
+    finishedAt(kysely, jobId),
+    requirementsOf(catalogSheets, jobId, paths),
+  ])
+  const sides = await Promise.all(
+    regions
+      .filter((region) => hasEditor(region, paths.root))
+      .map((region) => {
+        const sent = used ? used.toLowerCase() === region : hasCopy(paths.root, region, jobId)
+        const at = exported === region ? Date.now() : sent ? finished : undefined
+        return standing(kysely, { jobId, region, finished: at }, requirements, paths)
+      }),
+  )
+  const lines = sides.flat().map(({ line }) => line)
+  const matches = sides.flat().flatMap((each) => each.matches)
+  await kysely.transaction().execute(async (tx) => {
+    await tx.deleteFrom('jobApplierApprovedMatches').where('jobId', '=', jobId).execute()
+    await tx.deleteFrom('jobApplierApprovedLines').where('jobId', '=', jobId).execute()
+    if (lines.length) await tx.insertInto('jobApplierApprovedLines').values(lines).execute()
+    // SQLite limits the values of one statement.
+    for (let i = 0; i < matches.length; i += 100)
+      await tx
+        .insertInto('jobApplierApprovedMatches')
+        .values(matches.slice(i, i + 100))
+        .execute()
+  })
+}
+
+/** Approves the lines of the résumé whose PDF the person asked for, if it is a job's own copy. */
+export async function approveExported(services: Services, resumeId: string) {
+  const row = await services.kysely
+    .selectFrom('jobApplierResumes')
+    .select(['jobId', 'region', 'folder'])
+    .where('id', '=', resumeId)
+    .executeTakeFirst()
+  if (row?.jobId && row.folder === jobFolder(row.region, row.jobId))
+    await saveApprovedLines(services, row.jobId, row.region)
+}
+
+/** The jobs whose résumé can have approved lines already: one with a copy, or one that is done. */
+export async function jobsWithLines(db: Db, paths = jobApplierPaths()) {
+  const jobs = await trackedJobs(db)
+    .leftJoin('jobApplierApplications as a', 'a.jobId', 'j.jobId')
+    .select(['j.jobId', 'a.dataJson'])
+    .execute()
+  return jobs
+    .filter(({ jobId, dataJson }) => {
+      if (regions.some((region) => hasCopy(paths.root, region, jobId))) return true
+      const state = dataJson && JobState.parse(JSON.parse(dataJson))
+      return !!state && (state.completed.includes('resume') || submitted(state))
+    })
+    .map(({ jobId }) => jobId)
+}
+
+/** When the person last turned down, undid, reworded or removed each text. */
+async function takenBack(db: Db, jobId: string) {
+  const events = await db
+    .selectFrom('jobApplierLearningEvents as e')
+    .leftJoin('jobApplierLearningSuggestions as s', 's.suggestionId', 'e.suggestionId')
+    .select(['e.kind', 'e.jobId', 'e.reason', 'e.textBefore', 'e.textAfter', 'e.atMs'])
+    .select('s.proposedText')
+    .where('e.kind', 'in', [...chosenKinds, 'reject'])
+    .orderBy('e.eventId')
+    .execute()
+  const gone = new Map<string, number>()
+  for (const { kind, atMs, ...event } of events) {
+    const after = oneLine(event.textAfter ?? '')
+    const text = oneLine((kind === 'reject' ? event.proposedText : event.textBefore) ?? '')
+    // “Irrelevant” is about that job, and says nothing against the wording.
+    const elsewhere = event.reason === 'irrelevant' && event.jobId !== jobId
+    // Accepting another line in its place says nothing about this one in other résumés.
+    if (kind !== 'accept' && text && text !== after && !elsewhere) gone.set(text, atMs)
+    // What an undo brings back is theirs again too.
+    if (kind !== 'reject') gone.delete(after)
+  }
+  return gone
+}
+
+const mostLines = 40
+const mostRequirements = 4
+type Offer = z.infer<typeof ApprovedLine>
+/**
+ * The approved lines this résumé could use, each with the fields it may go to: a bullet only under
+ * the employer and role it stood under. Those for a requirement this job has too come first, by its
+ * rank, then the newest. Which of the others are similar enough is for the assistant to judge.
+ */
+export async function approvedLinesFor(
+  db: Db,
+  {
+    id,
+    region,
+    editable,
+    requirements,
+  }: Pick<z.infer<typeof DocumentContext>, 'id' | 'region' | 'editable' | 'requirements'>,
+  paths = jobApplierPaths(),
+): Promise<Offer[]> {
+  const side = region === 'EU' ? 'eu' : 'us'
+  const [rows, gone] = await Promise.all([
+    trackedJobs(db)
+      .innerJoin('jobApplierApprovedLines as l', 'l.jobId', 'j.jobId')
+      .innerJoin('jobApplierApprovedMatches as m', (join) =>
+        join
+          .onRef('m.jobId', '=', 'l.jobId')
+          .onRef('m.region', '=', 'l.region')
+          .onRef('m.field', '=', 'l.field'),
+      )
+      .select(['l.section', 'l.place', 'l.text', 'l.approvedMs'])
+      .select(['m.requirementId', 'm.requirement'])
+      // This résumé's own lines stand in it, or were replaced.
+      .where((e) => e.not(e.and([e('l.jobId', '=', id), e('l.region', '=', side)])))
+      .orderBy('l.approvedMs', 'desc')
+      .orderBy('l.jobId')
+      .orderBy('l.field')
+      // What a line shows in full goes before what it only touches on.
+      .orderBy('m.status')
+      .orderBy('m.requirementId')
+      .execute(),
+    takenBack(db, id),
+  ])
+  if (!rows.length) return []
+  const { template, fields } = editorSnapshot(side, paths.root, id)
+  const here = linesOf(template, fields)
+  const found = new Map<
+    string,
+    Pick<Offer, 'text' | 'fields' | 'from'> & { shows: Map<string, string> }
+  >()
+  for (const { section, place, text, approvedMs, ...row } of rows) {
+    if ((gone.get(text) ?? -1) > approvedMs) continue
+    const places = here.filter(
+      (line) => line.section === section && (section !== 'bullet' || samePlace(line.place, place)),
+    )
+    const allowed = places
+      .map(({ field }) => field)
+      .filter((field) => editable.some((each) => each.field === field))
+    if (!allowed.length || places.some((line) => line.text === text)) continue
+    const key = JSON.stringify([text, allowed])
+    const line = found.get(key) ?? {
+      ...{ text, fields: allowed, from: `${row.title}, ${row.company}` },
+      shows: new Map(),
+    }
+    line.shows.set(row.requirementId, row.requirement)
+    found.set(key, line)
+  }
+  return [...found.values()]
+    .map(({ shows, ...line }) => {
+      const ranks = requirements.flatMap((r, i) => (shows.has(r.id) ? i + 1 : []))
+      const same = ranks.map((rank) => shows.get(requirements[rank - 1].id)!)
+      const all = [...new Set([...same, ...shows.values()])]
+      return { ...line, requirements: all.slice(0, mostRequirements), ranks }
+    })
+    .sort((a, b) => (a.ranks[0] ?? 1e6) - (b.ranks[0] ?? 1e6))
+    .slice(0, mostLines)
+}

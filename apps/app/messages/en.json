@@ -156,6 +156,7 @@
   "job__swap": "Swap sides",
   "job__undo": "Undo",
   "job__redo": "Redo",
+  "changes__approved": "Your wording from {job}",
   "changes__accept": "Accept change {number}",
   "changes__reject": "Reject change {number} and keep saved wording",
   "changes__final": "Final",

@@ -1,5 +1,10 @@
 import { pikkuWorkflowFunc } from '#pikku/workflow'
-import { SuggestedRules, SuggestRulesInput } from '../learning/learning.schemas.js'
+import {
+  LinesOfJob,
+  LinesSaved,
+  SuggestedRules,
+  SuggestRulesInput,
+} from '../learning/learning.schemas.js'
 
 // The shape in `text-task.workflow.ts`: start, wait, save, clear. Steps carry IDs and counts. The
 // person starts it, and every rule it stores is switched off.
@@ -52,5 +57,45 @@ export const suggestRules = pikkuWorkflowFunc({
       })
       throw new Error((error as Error).message)
     }
+  },
+})
+
+// Edits save themselves while the person types, so a line counts only after 30 seconds without one.
+export const keepApprovedLines = pikkuWorkflowFunc({
+  description: 'Keep the résumé lines the person approved, with the requirements each one meets.',
+  auth: false,
+  input: LinesOfJob,
+  output: LinesSaved,
+  func: async (_services, data, { workflow }) => {
+    const first = await workflow.do('See the last edit', 'readLineMark', data, { retries: 2 })
+    let mark = first.mark
+    let saved = false
+    for (const round of first.rounds) {
+      if (!saved) {
+        await workflow.sleep(`Let the edits settle ${round}`, '30s')
+        const now = await workflow.do(
+          `Save the lines ${round}`,
+          'saveApprovedLines',
+          { jobId: data.jobId, mark },
+          { retries: 2, retryDelay: '5s' },
+        )
+        saved = now.saved
+        mark = now.mark
+      }
+    }
+    // An edit that came during that step found this run, and started none.
+    const last = await workflow.do('Look for a later edit', 'readLineMark', data, { retries: 2 })
+    if (last.mark !== mark) {
+      await workflow.sleep('Let the later edit settle', '30s')
+      const later = await workflow.do(
+        'Save the lines once more',
+        'saveApprovedLines',
+        { jobId: data.jobId, mark: last.mark },
+        { retries: 2, retryDelay: '5s' },
+      )
+      saved = later.saved
+      mark = later.mark
+    }
+    return { mark, saved }
   },
 })

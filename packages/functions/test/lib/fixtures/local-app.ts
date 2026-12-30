@@ -55,6 +55,7 @@ type Pause = NonNullable<Parameters<typeof parseDurationString>[0]>
 const milliseconds = (pause: number | string) =>
   typeof pause === 'number' ? pause : parseDurationString(pause as Pause)
 const launchChecks = [
+  'fillApprovedLines',
   'recoverCompanyResearch',
   'recoverLetterPdfs',
   'recoverPeerStudies',

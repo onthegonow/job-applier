@@ -1,9 +1,20 @@
 import { ConflictError, ServiceUnavailableError } from '#pikku/error'
-import { pikkuSessionlessFunc, type SingletonServices } from '#pikku/function'
-import { nextRun } from '../../lib/start-once.js'
+import { pikkuSessionlessFunc, pikkuVoidFunc, type SingletonServices } from '#pikku/function'
+import { hasEnded, nextRun } from '../../lib/start-once.js'
+import {
+  editingRounds,
+  jobsWithLines,
+  lineMark,
+  linesWork,
+  saveApprovedLines as saveLines,
+} from '../../learning/approved-lines.js'
 import type { ResumeId } from '../../learning/learning-store.js'
 import {
+  LineRounds,
+  LinesOfJob,
+  LinesSaved,
   RuleEvidence,
+  SaveLinesInput,
   SaveRulesInput,
   StartRulesInput,
   SuggestedRules,
@@ -119,5 +130,73 @@ export const readRuleSuggestions = pikkuSessionlessFunc({
     const services = { kysely, workflowService }
     const last = await nextRun(services, { ...work(resume), again: 'never' })
     return statusOf(services, resume, last.runId)
+  },
+})
+
+export const readLineMark = pikkuSessionlessFunc({
+  description: 'Read a mark that is another one after each decision, edit or check of a résumé.',
+  auth: false,
+  readonly: true,
+  input: LinesOfJob,
+  output: LineRounds,
+  func: async ({ kysely }, { jobId }) => ({
+    ...(await lineMark(kysely, jobId)),
+    rounds: editingRounds,
+  }),
+})
+
+export const saveApprovedLines = pikkuSessionlessFunc({
+  description:
+    'Save which requirements the approved lines of a job’s résumé meet, unless it was edited since.',
+  auth: false,
+  input: SaveLinesInput,
+  output: LinesSaved,
+  func: async ({ kysely, catalogSheets }, { jobId, mark }) => {
+    const now = await lineMark(kysely, jobId)
+    if (now.mark !== mark) return { ...now, saved: false }
+    await saveLines({ kysely, catalogSheets }, jobId)
+    return { mark, saved: true }
+  },
+})
+
+export const keepLinesSoon = pikkuSessionlessFunc({
+  description:
+    'Keep the approved lines of a job’s résumé once the person has stopped editing. Many changes start one run.',
+  auth: false,
+  input: LinesOfJob,
+  func: async ({ kysely, workflowService, logger }, { jobId }, { rpc }) => {
+    if (!workflowService) return
+    try {
+      const work = { ...linesWork(jobId), again: 'when-finished' as const }
+      const next = await nextRun({ kysely, workflowService }, work)
+      if (next.start)
+        await rpc.startWorkflow('keepApprovedLines', { jobId }, next.start).catch(async (error) => {
+          if (!(await workflowService.getRun(next.runId))) throw error
+        })
+    } catch (error) {
+      // The edit or the check itself is saved.
+      logger.warn('Approved résumé lines are kept after the next edit.', error)
+    }
+  },
+})
+
+// Runs at launch: for what the person approved before the app kept it, and for what a crash or a
+// change that starts no run, such as a receipt by email, left out.
+export const fillApprovedLines = pikkuVoidFunc({
+  description: 'Keep the approved lines of every résumé whose last run does not cover it as it is.',
+  func: async ({ kysely, workflowService, logger }, _data, { rpc }) => {
+    if (!workflowService) return
+    for (const jobId of await jobsWithLines(kysely))
+      try {
+        const work = { ...linesWork(jobId), again: 'never' as const }
+        const next = await nextRun({ kysely, workflowService }, work)
+        const run = next.start ? null : await workflowService.getRun(next.runId)
+        if (run && !hasEnded(run.status)) continue
+        const last = LinesSaved.safeParse(run?.output).data
+        const { mark } = await lineMark(kysely, jobId)
+        if (!last?.saved || last.mark !== mark) await rpc.invoke('keepLinesSoon', { jobId })
+      } catch (error) {
+        logger.warn('Approved résumé lines of a job are kept at the next launch.', error)
+      }
   },
 })

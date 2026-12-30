@@ -54,6 +54,7 @@ class WrongAnswer extends Error {
     super(message)
   }
 }
+const spaced = (text: string) => text.replace(/\s+/gu, ' ').trim()
 function parseResume(data: Context, answer: z.infer<typeof ResumeAnswer>) {
   const { overview, questions, changes } = answer
   const known = (ids: string[]) =>
@@ -72,8 +73,15 @@ function parseResume(data: Context, answer: z.infer<typeof ResumeAnswer>) {
       throw new WrongAnswer('Ask for a missing fact in a question, never in the text.', 'changes')
     if (!known(requirementIds))
       throw new WrongAnswer('Each résumé edit needs valid requirement references.', 'changes')
+    const approved = data.approvedLines?.filter((line) => spaced(line.text) === spaced(text)) ?? []
+    const line = approved.find(({ fields }) => fields.includes(field))
+    if (approved.length && !line)
+      throw new WrongAnswer(
+        'An approved line stays under the employer and role it was written for.',
+        'changes',
+      )
     lines[i] = text
-    return { ...change, original: item.text }
+    return { ...change, original: item.text, ...(line && { approvedFor: line.from }) }
   })
   for (const { field, requirementIds } of questions)
     if (!known(requirementIds) || !data.editable.some((f) => f.field === field))

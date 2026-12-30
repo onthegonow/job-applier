@@ -98,6 +98,7 @@ export const documentAsked = (prompt: string) =>
     resume: string
     editable: { field: string; text: string }[]
     requirements: { id: string }[]
+    approvedLines?: { ranks: number[] }[]
   }
 /** That line as the writer returns it, and a question about the job's second requirement. */
 export const bakerQuestion = 'Have you renewed a HACCP certificate? If so, when?'

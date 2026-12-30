@@ -62,16 +62,23 @@ export function properNames(texts: string[]) {
   })
 }
 
+const withoutSuffix = (name: string) =>
+  name.replace(/[\s,]+(?:gmbh|inc|ltd|llc|ag|se|sa|bv|plc|corp|co|limited)\.?$/i, '')
 /** Names on a résumé heading, such as “Title, Employer · City”, and the name without its suffix. */
 export function namesIn(heading: string) {
   const parts = heading.split(/[,;|·•()@/–—]|\s-\s|\bat\b/).map((part) => part.trim())
   return parts
-    .flatMap((part) => [
-      part,
-      part.replace(/[\s,]+(?:gmbh|inc|ltd|llc|ag|se|sa|bv|plc|corp|co|limited)\.?$/i, ''),
-    ])
+    .flatMap((part) => [part, withoutSuffix(part)])
     .filter((part) => /\p{L}{2}/u.test(part) && !/^(?:remote|present|today|and|the)$/i.test(part))
 }
+
+/** The same names in one form each, to compare two headings. Dates are written in many ways. */
+export const headingNames = (heading: string) =>
+  new Set(
+    namesIn(heading)
+      .filter((name) => !/\b(?:19|20)\d{2}\b/.test(name))
+      .map((name) => plain(withoutSuffix(name))),
+  )
 
 /** Whether an assistant wrote the rule, from the person's decisions or from Analyze LI Profile. */
 export const isLearned = (origin: z.infer<typeof Rule>['origin']) =>

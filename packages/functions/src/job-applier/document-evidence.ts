@@ -25,7 +25,8 @@ type Judged = Pick<Snapshot, 'id' | 'region' | 'resume' | 'requirements'>
 type Assessed = z.infer<typeof AssessmentView>
 
 // User notes may support equivalent requirements elsewhere. Prior drafts never
-// become facts. Editorial preferences and exclusions belong to their original job.
+// become facts, except a line they approved, under its own employer (`learning/approved-lines.ts`).
+// Editorial preferences and exclusions belong to their original job.
 export async function savedNotes(db: Kysely<DB>, jobId: string, ids: string[]) {
   const links = await db
     .selectFrom('jobApplierNarrativeLinks as link')
@@ -156,8 +157,8 @@ export async function savedAnswers(db: Kysely<DB>, jobId: string) {
   }
 }
 
-// The page's text and the saved one differ in spaces, separators and capitals only.
-const words = (text: string) =>
+/** The page's text and the saved one differ in spaces, separators and capitals only. */
+export const words = (text: string) =>
   text
     .normalize('NFKC')
     .toLowerCase()

@@ -5,8 +5,11 @@ import { setSingletonServices } from '@pikku/core/state'
 import { saveResume } from '../../src/functions/editor/resume.function.js'
 import { resume } from '../../src/job-applier/drafts.js'
 import { suggestionsFor } from '../../src/learning/learning-store.js'
+import { approvedLinesFor, saveApprovedLines } from '../../src/learning/approved-lines.js'
+import { completeAssessment, requestAssessment } from '../../src/job-applier/assessment.js'
+import { requirementId } from '../../src/job-applier/requirements.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
-import { fields, logger, setup } from './fixture.test.js'
+import { fields, logger, setup, titles } from './fixture.test.js'
 
 void test('accept, reject, undo, bulk and hand edits each add a row, and an undo deletes nothing', async (t) => {
   const { change, suggest, save, events, db } = await setup(t)
@@ -172,4 +175,88 @@ void test('suggestions reach the person when they cannot be stored', async (t) =
   const { db, change, suggest } = await setup(t)
   await db.schema.dropTable('jobApplierLearningSuggestions').execute()
   await suggest('run', '1', [change('t2', 'One')])
+})
+
+const teaches = 'Trains new staff'
+/** Job 1 has a line that its person accepted, and a check that says what the line shows. */
+async function approved(t: Parameters<typeof setup>[0]) {
+  const kit = await setup(t)
+  const { db, change, suggest, save } = kit
+  const text = 'Trained twelve new colleagues.'
+  await suggest('run', '1', [change('t5', text)])
+  await save('1', { t5: text }, 'run', [{ field: 't5', action: 'accept' }])
+  const about = { jobId: '1', document: 'us' as const }
+  const { review } = await requestAssessment({
+    ...{ ...about, text: Object.values({ ...fields, t5: text }).join('\n') },
+    criteria: [teaches, 'Runs a budget'].map((each) => ({
+      ...{ text: each, quote: each, group: 'core' as const },
+    })),
+  })
+  await completeAssessment({
+    ...{ ...about, revision: review.revision },
+    findings: [
+      { number: 1, status: 'covered', reason: 'Shown.', quotes: [text] },
+      { number: 2, status: 'missing', reason: 'Not shown.', quotes: [] },
+    ],
+  })
+  const keep = (id = '1') => saveApprovedLines({ kysely: db, catalogSheets: {} as never }, id)
+  const offered = (requirement: string, region: 'US' | 'EU' = 'EU') =>
+    approvedLinesFor(db, {
+      ...{ id: '2', region },
+      editable: ['t2', 't3', 't5', 't6'].map((field) => ({ field, text: 'x' })),
+      requirements: [
+        {
+          ...{ id: requirementId(requirement), text: requirement, quote: requirement, rank: 1 },
+          ...{ importance: 'required', kind: 'responsibility' },
+        },
+      ],
+    })
+  await keep()
+  return { ...kit, text, keep, offered }
+}
+
+void test('a line the person approved is offered to another job, under the same employer only', async (t) => {
+  const { db, text, save, offered } = await approved(t)
+  const line = {
+    text,
+    fields: ['t5', 't6'],
+    requirements: [teaches],
+    from: titles['1'] + ', Example 1',
+  }
+  // The other main résumé too. The same requirement is named, and a similar one is left to judge.
+  assert.deepEqual(await offered(teaches), [{ ...line, ranks: [1] }])
+  assert.deepEqual(await offered('Onboards colleagues', 'US'), [{ ...line, ranks: [] }])
+  // What nobody approved is not kept.
+  const kept = await db.selectFrom('jobApplierApprovedLines').select(['field', 'place']).execute()
+  assert.deepEqual(kept, [{ field: 't5', place: fields.t4 }])
+
+  await save('2', { t4: 'Zorblatt' }, 'manual', [], 'eu')
+  assert.equal((await offered(teaches)).length, 1, 'the same employer, written shorter')
+  await save('2', { t4: 'Quux Works' }, 'manual', [], 'eu')
+  assert.deepEqual(await offered(teaches), [])
+})
+
+void test('the newest wording is offered, and what was reworded or rejected is not', async (t) => {
+  const { change, suggest, save, keep, text, offered } = await approved(t)
+  const texts = async () => (await offered(teaches)).map((line) => line.text)
+  const newer = 'Trained twelve new colleagues in a month.'
+  await save('1', { t5: newer })
+  assert.deepEqual(await texts(), [], 'at once, before the edits settle')
+  await keep()
+  // It is for what its earlier wording was for, until a check reads it.
+  assert.deepEqual(await texts(), [newer])
+
+  await suggest('other', '3', [change('t6', newer)])
+  await save('3', { t6: fields.t6 }, 'other', [
+    { field: 't6', action: 'reject', reason: 'irrelevant' },
+  ])
+  assert.deepEqual(await texts(), [newer], 'it did not fit that job')
+  await suggest('again', '4', [change('t6', newer)])
+  await save('4', { t6: fields.t6 }, 'again', [
+    { field: 't6', action: 'reject', reason: 'wording' },
+  ])
+  assert.deepEqual(await texts(), [])
+  await save('1', { t5: text })
+  await keep()
+  assert.deepEqual(await texts(), [text], 'the person wrote it again')
 })

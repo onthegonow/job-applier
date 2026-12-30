@@ -64,8 +64,11 @@ export const finishDocumentAssessment = pikkuSessionlessFunc({
   auth: false,
   input: AssessmentResult,
   output: AssessmentResponse,
-  func: async ({ kysely }, data) =>
-    editApplication(kysely, data.jobId, () => completeAssessment(data)),
+  func: async ({ kysely }, data, { rpc }) => {
+    const done = await editApplication(kysely, data.jobId, () => completeAssessment(data))
+    await rpc.invoke('keepLinesSoon', { jobId: data.jobId })
+    return done
+  },
 })
 export const listPendingAssessments = pikkuSessionlessFunc({
   description: 'List explicit document review requests awaiting Codex.',

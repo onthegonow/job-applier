@@ -249,6 +249,16 @@ void test('a résumé answer names only known lines, requirements and parts', as
     assert.equal(reviewTask(draft).schema.safeParse(reviewed).success, false)
   }
   assert.ok(draftTask(input).schema.safeParse(answered(edit)).success)
+  // Wording from another résumé stays under its employer, and says where it is from.
+  const line = { text: first, requirements: ['Sells'], ranks: [], from: 'Seller, Example' }
+  const given = (field: string) => ({ ...input, approvedLines: [{ ...line, fields: [field] }] })
+  await assert.rejects(
+    writeDocument(given('sales'), async () => answered(edit)),
+    /stays under the employer/,
+  )
+  const reused = await writeDocument(given('summary'), async () => answered(edit))
+  assert.equal(reused.changes[0].approvedFor, line.from)
+  assert.ok(reviewTask(reused).prompt.includes(line.from), 'the reviewer sees the same lines')
 })
 
 void test('a reviewed résumé says what each edit does, by the reviewer’s judgement', async () => {

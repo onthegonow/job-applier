@@ -27,6 +27,14 @@ export const SavedEdit = z.object({
 })
 export const RecordedEdit = z.object({ events: z.number() })
 
+export const LinesOfJob = z.object({ jobId: z.string() })
+/** `mark` is another one after each decision, edit or check of the job's résumé. */
+export const LineMark = z.object({ mark: z.string() })
+export const LineRounds = LineMark.extend({ rounds: z.array(z.number()) })
+export const SaveLinesInput = LinesOfJob.extend(LineMark.shape)
+/** Not `saved` when the person went on editing. `mark` is the newest one. */
+export const LinesSaved = LineMark.extend({ saved: z.boolean() })
+
 export const RecoverDecisionsInput = z.object({ write: z.boolean().optional() })
 /** Counts only. Nothing a person wrote is printed. */
 export const RecoveredDecisions = z.object({
