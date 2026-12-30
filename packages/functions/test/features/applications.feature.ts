@@ -2,6 +2,7 @@ import { pikkuFeature } from '#pikku/scenarios'
 import { bugReportScenario } from '../scenarios/bug-report.scenario.js'
 import { discoveryScoringScenario } from '../scenarios/discovery-scoring.scenario.js'
 import { formFillScenario } from '../scenarios/form-fill.scenario.js'
+import { healthOutreachScenario } from '../scenarios/health-outreach.scenario.js'
 import { interviewReplyScenario } from '../scenarios/interview-reply.scenario.js'
 import { mailCheckScenario } from '../scenarios/mail-check.scenario.js'
 import { mainThreadWakeScenario } from '../scenarios/main-thread-wake.scenario.js'
@@ -31,6 +32,7 @@ export const filledTrackerFeature = pikkuFeature({
     roleExamplesScenario,
     tailoringScenario,
     outreachScenario,
+    healthOutreachScenario,
     interviewReplyScenario,
     mailCheckScenario,
     transcriptReadingScenario,

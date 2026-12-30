@@ -93,6 +93,8 @@ const tools: Record<string, string | null> = {
   deletePeerStudy: '/peers/delete',
   commentOnPeerExamples: '/peers/comment',
   learnFromPeerPicks: '/peers/learn',
+  readHealthProspects: '/health-outreach/read',
+  addHealthProspects: null,
 }
 
 /** Why the main agent has no tool for a function a page calls: by wiring file, or by name. */
@@ -132,6 +134,8 @@ const withoutTool: Record<string, string> = {
   listMailboxes: 'Which mailbox is read is the person’s setting.',
   findMailboxes: 'Which mailbox is read is the person’s setting.',
   outreachLimits: 'The daily send limit is a safeguard the person sets.',
+  changeHealthProspect: 'What to do with a clinic, and what was sent, is the person’s to say.',
+  deleteHealthProspect: 'What to do with a clinic, and what was sent, is the person’s to say.',
   getAppUpdates: 'Updates are installed from the window.',
   reportFoundUpdate: 'Updates are installed from the window.',
   prepareForUpdate: 'Updates are installed from the window.',
