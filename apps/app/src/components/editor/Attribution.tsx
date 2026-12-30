@@ -1,6 +1,5 @@
 import { readPane, writePane } from '@/lib/pane'
 import {
-  createContext,
   useContext,
   useCallback,
   useEffect,
@@ -16,6 +15,7 @@ import { Card } from '@project/blocks/ui/card'
 import { desktop } from '@/lib/desktop'
 import { asI18n, m } from '@/i18n/messages'
 import { locate, paint, readSelection } from '@/lib/passages'
+import { AttributionContext } from '@/lib/attribution'
 import type { Finding } from './Requirements'
 
 export type DocumentKind = 'us' | 'eu' | 'us-main' | 'eu-main' | 'eu-enterprise' | 'letter'
@@ -45,7 +45,7 @@ export function useReview(jobId: string, kind: DocumentKind, watch = true) {
     refetchInterval: (state) => (watch && state.state.data?.review?.pending ? 4000 : false),
   })
 }
-type Controller = {
+export type Controller = {
   jobId: string
   paneKey: string
   restore: string | null
@@ -56,9 +56,8 @@ type Controller = {
   saving: boolean
   saved?: SavedAssessments
 }
-const Mode = createContext<Controller | null>(null)
 export function useAttribution() {
-  const value = useContext(Mode)
+  const value = useContext(AttributionContext)
   if (!value) throw new Error('Missing citation provider')
   return value
 }
@@ -129,7 +128,7 @@ export function AttributionProvider({
     }
   }, [target, select])
   return (
-    <Mode.Provider
+    <AttributionContext.Provider
       value={{
         ...{ jobId, paneKey, restore, active, preview, select, saving, saved },
         change: update.mutate,
@@ -151,7 +150,7 @@ export function AttributionProvider({
         </div>
       )}
       {children}
-    </Mode.Provider>
+    </AttributionContext.Provider>
   )
 }
 
