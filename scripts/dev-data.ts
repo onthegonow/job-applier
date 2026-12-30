@@ -11,8 +11,9 @@
 // in-process reload also keeps the old copy of an edited helper in the functions that import
 // it, and cannot run in a preview copy, where starting a program is refused.
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -428,6 +429,22 @@ function merged(cwd: string, a: string, b: string): { tree: string } | { conflic
   throw new Error(`Failed: git ${args.join(' ')}\n${stderr}`)
 }
 
+/**
+ * What to do about a branch that was stacked on one that is on main now: it still has the older
+ * copies of those commits, and git can join both copies without a conflict.
+ */
+function stacked(cwd: string, main: string, branches: Loaded[]) {
+  return branches.flatMap(({ branch, commit }) => {
+    // A minus is a commit that main has under another ID, a plus one that it does not have.
+    const copies = command(cwd, 'git', 'cherry', main, commit).match(/^-/gm)?.length
+    return copies
+      ? [
+          `${branch} still has older copies of ${copies} commits that are on main. Rebase it onto main and deploy it again.`,
+        ]
+      : []
+  })
+}
+
 /** Whether main has everything in a commit, also after a rebase or a squash gave it another ID. */
 function onMain(cwd: string, main: string, commit: string) {
   // Each commit that main does not have by its content starts with a plus.
@@ -464,7 +481,10 @@ export function combine(cwd: string, main: string, before: string, mine?: Loaded
         .find((one) => 'conflicts' in merged(cwd, one.commit, commit))
       const what = 'conflicts' in merged(cwd, main, commit) || !other ? 'main' : other.branch
       throw new Error(
-        `Not deployed: ${branch} conflicts with ${what} in ${both.conflicts.join(', ')}. The app stays as it is. Rebase one of them and deploy it again, or take one out with --unload <branch>.`,
+        [
+          `Not deployed: ${branch} conflicts with ${what} in ${both.conflicts.join(', ')}. The app stays as it is. Rebase one of them and deploy it again, or take one out with --unload <branch>.`,
+          ...stacked(cwd, main, branches),
+        ].join('\n'),
       )
     }
     const lines = branches.slice(0, index + 1).map((one) => `Loaded: ${one.branch} ${one.commit}`)
@@ -475,6 +495,70 @@ export function combine(cwd: string, main: string, before: string, mine?: Loaded
   // The message names all that went in.
   if (branches.length && said(to) === said(before)) to = before
   return { to, branches: branches.map(({ branch }) => branch), landed: [...gone] }
+}
+
+/**
+ * TypeScript's codes for syntax (1000 to 1999), for a name declared twice, and for a name, file or
+ * export that is not there. Bun runs the second of two functions with one name and says nothing.
+ */
+const breaks = /^(1\d{3}|2300|2304|2305|2306|2307|2323|2393|2451|2459|2460|2528|2552|2614|2724)$/
+/** Made by Pikku and the pages' build, which the check does not run. It has some of the code that runs now. */
+const generated = /@project\/emails|#pikku|#job-db|@sdk\/api|\.pikku\/|\.gen\b|paraglide/
+
+/** The mistakes that stop this code or hide a part of it. Other type errors are left to `verify`. */
+export async function brokenCode(folder: string, projects: string[]) {
+  const tsc = join(checkout, 'node_modules/.bin/tsc')
+  const outputs = projects.map(async (project) => {
+    const args = [tsc, '--noEmit', '--pretty', 'false', '-p', project]
+    const child = spawn(process.execPath, args, { cwd: folder, stdio: ['ignore', 'pipe', 'pipe'] })
+    let said = ''
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', (text) => (said += text))
+    const code = await new Promise((done, failed) =>
+      child.once('error', failed).once('close', done),
+    )
+    // Without a single error in a file, the check itself went wrong.
+    if (code && !/\(\d+,\d+\): error TS/.test(said))
+      throw new Error('The code check failed: ' + said)
+    return said
+  })
+  const found = (await Promise.all(outputs))
+    .join('\n')
+    .matchAll(/^(.+\(\d+),\d+\): error TS(\d+): (.*)$/gm)
+  const lines = [...found]
+    .filter(([line, , code]) => breaks.test(code!) && !generated.test(line))
+    .map(([, at, , reason]) => `${at!.replace(/^(\.\.\/)+/, '').replace('(', ':')}: ${reason}`)
+  return [...new Set(lines)]
+}
+
+/** Refuses a commit whose code is broken, before the running app moves to it. */
+async function checkCode(target: string, to: string, main: string) {
+  const folder = join(target, '.pikku-runtime/deploy/check')
+  if (existsSync(join(folder, '.git')))
+    command(folder, 'git', 'checkout', '--quiet', '--force', '--detach', to)
+  else {
+    command(target, 'git', 'worktree', 'prune')
+    command(target, 'git', 'worktree', 'add', '--quiet', '--force', '--detach', folder, to)
+  }
+  const needs = command(folder, 'git', 'ls-files', '-s', '*package.json', 'bun.lock', 'patches')
+  const stamp = join(folder, 'node_modules/.checked')
+  const wanted = createHash('sha256').update(needs).digest('hex')
+  if (!existsSync(stamp) || readFileSync(stamp, 'utf8') !== wanted) {
+    command(folder, process.execPath, 'install', '--frozen-lockfile', '--ignore-scripts')
+    writeFileSync(stamp, wanted)
+  }
+  for (const made of ['.pikku', 'packages/functions/.pikku', 'packages/functions/src/scaffold'])
+    if (existsSync(join(target, made)))
+      cpSync(join(target, made), join(folder, made), { recursive: true })
+  const broken = await brokenCode(folder, ['.', 'apps/app'])
+  if (!broken.length) return
+  const more = broken.length > 10 ? [`and ${broken.length - 10} more`] : []
+  throw new Error(
+    [
+      'Not deployed: the combined code is broken. The app stays as it is.',
+      ...[...broken.slice(0, 10), ...more].map((line) => '  ' + line),
+      ...stacked(target, main, loadedIn(command(target, 'git', 'log', '-1', '--format=%B', to))),
+    ].join('\n'),
+  )
 }
 
 /** Asks the running dev:live to use the code that is there, and waits until it has. */
@@ -500,18 +584,21 @@ const missing = (target: string, commit: string, applied: string[]) => {
 const tooOld = (files: string[]) =>
   `The new code stays, because the older code cannot run on the data any more: ${files.join(', ')} is applied. Fix the new code and deploy again.`
 
-/** The updater's own hold: no new step starts, and it says how many still run. */
-async function holdWork(there: string, what: 'prepare' | 'finish') {
+async function askApi(there: string, what: string): Promise<unknown> {
   const page = new URL(readFileSync(join(there, 'dev-live.url'), 'utf8').trim())
-  const response = await fetch(new URL('/api/editor/updates/' + what, page), {
+  const response = await fetch(new URL('/api/editor/' + what, page), {
     method: 'POST',
     headers: { origin: page.origin, 'content-type': 'application/json' },
     body: '{}',
     signal: AbortSignal.timeout(10_000),
   })
   if (!response.ok) throw new Error(`The API answered ${response.status}.`)
-  return (await response.json()) as { held?: boolean; working?: number }
+  return response.json()
 }
+/** The updater's own hold: no new step starts, and it says how many still run. */
+const holdWork = (there: string, what: 'prepare' | 'finish') =>
+  askApi(there, 'updates/' + what) as Promise<{ held?: boolean; working?: number }>
+
 /**
  * Whether nothing runs, and nothing new starts. It gives up soon: the next pull asks again. An API
  * that never answers is down, and then the new commit may be what repairs it.
@@ -579,6 +666,7 @@ async function deploy(target: string, { unload, pull }: { unload?: string; pull?
     throw new Error(
       `Not deployed: ${frozen.join(', ')} is applied to the data already, and this changes or removes it. Keep the file as it was loaded, and put any correction in a new migration.`,
     )
+  await checkCode(target, to, main)
   const request: Deploy = {
     id: randomBytes(8).toString('hex'),
     restarts: needsRestart(files, (file) => [at(from, file), at(to, file)]),
@@ -623,6 +711,23 @@ const letGo = (there: string, code = 0) =>
     () => code,
   )
 
+/** Asks the API itself which commit it started on, and throws unless that is the code of `to`. */
+export async function answering(target: string, there: string, to: string) {
+  const { commit } = (await askApi(there, 'preview')) as { commit?: string }
+  if (!commit)
+    return 'Not proven: this dev:live is older than the check that asks the API for its commit. It works from the next start of dev:live.'
+  const git = (...args: string[]) => command(target, 'git', ...args)
+  const files = git('diff', '--name-only', '--no-renames', commit, to).split('\n').filter(Boolean)
+  const at = (from: string, file: string) =>
+    git('ls-tree', from, '--', file) ? git('show', `${from}:${file}`) : ''
+  // Pages alone do not restart the API, so it may have started on an older commit.
+  if (needsRestart(files, (file) => [at(commit, file), at(to, file)]))
+    throw new Error(
+      `The new code is in place, but the API that answers started on ${commit.slice(0, 7)} and not on ${to.slice(0, 7)}. Look at the output of dev:live.`,
+    )
+  return `The API answers with the code of ${to.slice(0, 7)}.`
+}
+
 /** Has the running dev:live use a commit, and brings the older one back if that fails. */
 async function load(target: string, there: string, request: Deploy, shows: string) {
   const { from, to, files } = request
@@ -645,7 +750,9 @@ async function load(target: string, there: string, request: Deploy, shows: strin
       `Not deployed: the new code did not start, and the output of dev:live says why. The older code is back${ok ? ' and runs' : ', but does not start either'}.`,
     )
   }
+  const proof = await answering(target, there, to)
   console.log('Loaded: ' + shows)
+  console.log(proof)
   if (files.includes('scripts/dev-data.ts'))
     console.log('dev:live itself changed. It uses its new code from its next start.')
   console.log(
@@ -927,7 +1034,13 @@ async function serve({ data, env, live, onboarding }: Settings) {
         `--state-input=${state}`,
       ),
       {
-        env: { ...env, FRONTEND_URL: url, PIKKU_RUNTIME_DIR: runtime },
+        env: {
+          ...env,
+          FRONTEND_URL: url,
+          PIKKU_RUNTIME_DIR: runtime,
+          // Read now, because this is the code that the new process loads.
+          JOB_APPLIER_DEV_COMMIT: command(checkout, 'git', 'rev-parse', 'HEAD'),
+        },
         line: (line) => line.includes('pikku: ready on http://') && listening(),
       },
     )

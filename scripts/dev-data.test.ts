@@ -1,8 +1,9 @@
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +17,9 @@ import { readOnboarding } from '../packages/functions/src/job-applier/onboarding
 import { jobApplierPaths } from '../packages/functions/src/job-applier/storage.js'
 import { setMachineForTests } from '../packages/functions/src/providers/detect.js'
 import {
+  answering,
   blocked,
+  brokenCode,
   combine,
   endOnboarding,
   freePort,
@@ -91,25 +94,41 @@ void test('what loads open pages again, and what main does not bring in by itsel
   assert.match(waitsForPerson(['bun.lock'], 'all')!, /new dependencies/)
 })
 
-void test('unmerged branches stay loaded together, and go once main has them', (t) => {
+/** A repo with one file on main, and a way to add a commit to any branch. */
+function repository(t: TestContext) {
   const repo = mkdtempSync(join(tmpdir(), 'dev-deploy-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
-  const git = (...args: string[]) => {
-    const by = ['-c', 'user.name=Test', '-c', 'user.email=test@example.test']
-    const done = spawnSync('git', [...by, ...args], { cwd: repo, encoding: 'utf8' })
+  const by = { NAME: 'Test', EMAIL: 'test@example.test' }
+  const env = {
+    ...process.env,
+    ...Object.fromEntries(
+      Object.entries(by).flatMap(([name, value]) =>
+        ['AUTHOR', 'COMMITTER'].map((who) => [`GIT_${who}_${name}`, value]),
+      ),
+    ),
+  }
+  const run = (program: string, ...args: string[]) => {
+    const done = spawnSync(program, args, { cwd: repo, encoding: 'utf8', env })
     assert.equal(done.status, 0, done.stderr)
     return done.stdout.trim()
   }
-  const commit = (on: string, branch: string, file: string, text: string) => {
-    git('checkout', '-q', '-B', branch, on)
-    writeFileSync(join(repo, file), text)
-    git('add', '.')
-    git('commit', '-qm', branch + file)
-    return { branch, commit: git('rev-parse', 'HEAD') }
-  }
+  const git = (...args: string[]) => run('git', ...args)
+  // In one shell, because starting a process from here takes longer than git does.
+  const steps =
+    'git checkout -q -B "$1" "$0" && printf %s "$3" > "$2" && git add . && git commit -qm "$1$2" && git rev-parse HEAD'
+  const commit = (on: string, branch: string, file: string, text: string) => ({
+    branch,
+    commit: run('sh', '-c', steps, on, branch, file, text),
+  })
   git('init', '-q')
   git('commit', '-q', '--allow-empty', '-m', 'Start')
-  const { commit: main } = commit('HEAD', 'main', 'a.txt', 'one')
+  return { repo, git, commit, main: commit('HEAD', 'main', 'a.txt', 'one').commit }
+}
+
+// Many small git calls, which take seconds on a busy Mac.
+const patient = { timeout: 20_000 }
+void test('unmerged branches stay loaded together, and go once main has them', patient, (t) => {
+  const { repo, git, commit, main } = repository(t)
   const a = commit(main, 'feat/a', 'a.txt', 'two')
   const b = commit(main, 'feat/b', 'b.txt', 'b')
   const first = combine(repo, main, main, a)
@@ -132,6 +151,64 @@ void test('unmerged branches stay loaded together, and go once main has them', (
   assert.equal(combine(repo, later, first.to).to, later)
   const d = commit(main, 'feat/d', 'a.txt', 'five')
   assert.throws(() => combine(repo, later, later, d), /feat\/d conflicts with main/)
+})
+
+void test('a branch that holds older copies of what is on main is told to rebase', (t) => {
+  const { repo, git, commit, main } = repository(t)
+  const base = commit(main, 'feat/base', 'a.txt', 'two')
+  const top = commit(base.commit, 'feat/top', 'b.txt', 'mine')
+  commit(main, 'main', 'b.txt', 'theirs')
+  git('cherry-pick', base.commit)
+  const now = git('rev-parse', 'HEAD')
+  assert.throws(
+    () => combine(repo, now, now, top),
+    /older copies of 1 commits.+Rebase it onto main/,
+  )
+})
+
+void test('code that Bun runs with a function twice, or cannot load, is not deployed', async (t) => {
+  const folder = mkdtempSync(join(tmpdir(), 'dev-deploy-'))
+  t.after(() => rmSync(folder, { recursive: true, force: true }))
+  const put = (file: string, ...lines: string[]) =>
+    writeFileSync(join(folder, file), lines.join('\n'))
+  put('tsconfig.json', '{ "include": ["*.ts"] }')
+  // What git makes of two branches that each have the function, without a conflict.
+  const copy = 'export async function twice() {}'
+  put('code.ts', copy, 'export const two = 2', copy)
+  // A wrong type and a file that Pikku makes are left to other checks.
+  put(
+    'import.ts',
+    "import { gone, two } from './code'",
+    "import './rpc.gen.js'",
+    'export const text: string = two',
+  )
+  const found = await brokenCode(folder, ['.'])
+  assert.deepEqual([...new Set(found.map((line) => line.split(': ')[0]))].toSorted(), [
+    'code.ts:1',
+    'code.ts:3',
+    'import.ts:1',
+  ])
+  assert.ok(found.includes('code.ts:3: Duplicate function implementation.'))
+})
+
+void test('a deploy ends well only when the API says that it started on the new code', async (t) => {
+  const { repo, commit, main } = repository(t)
+  const code = 'packages/functions/src/'
+  mkdirSync(join(repo, code), { recursive: true })
+  const { commit: older } = commit(main, 'main', code + 'a.ts', '1')
+  const { commit: newer } = commit(older, 'main', code + 'a.ts', '2')
+  const { commit: page } = commit(newer, 'main', 'b.txt', 'only a page')
+  let says: string | undefined = older
+  const api = createHttpServer((_, answer) => answer.end(JSON.stringify({ commit: says })))
+  t.after(() => api.close())
+  await once(api.listen(0, '127.0.0.1'), 'listening')
+  const { port } = api.address() as { port: number }
+  writeFileSync(join(repo, 'dev-live.url'), `http://127.0.0.1:${port}/app\n`)
+  await assert.rejects(answering(repo, repo, newer), /API that answers started on/)
+  says = newer
+  assert.match(await answering(repo, repo, page), /answers with the code of/)
+  says = undefined
+  assert.match(await answering(repo, repo, page), /Not proven/)
 })
 
 void test('a copy is refused before anything is copied while the checkout runs a server', async (t) => {
