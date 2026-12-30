@@ -30,6 +30,7 @@ const schedules = [
   'monitorOutreach',
   'pollInbox',
   'pollOutcomes',
+  'recoverClinicSearch',
   'recoverCompanyResearch',
   'recoverJobSearch',
   'recoverPeerStudies',

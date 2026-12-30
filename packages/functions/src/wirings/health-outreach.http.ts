@@ -1,5 +1,9 @@
 import { wireHTTP } from '#pikku/http'
 import {
+  readClinicSearch,
+  startClinicSearch,
+} from '../functions/health-outreach/find-clinics.function.js'
+import {
   changeHealthProspect,
   deleteHealthProspect,
   readHealthProspects,
@@ -25,5 +29,19 @@ wireHTTP({
   route: '/health-outreach/delete',
   auth: false,
   func: deleteHealthProspect,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/health-outreach/search/start',
+  auth: false,
+  func: startClinicSearch,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/health-outreach/search/read',
+  auth: false,
+  func: readClinicSearch,
   middleware: [localOperator],
 })

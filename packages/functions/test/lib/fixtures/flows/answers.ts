@@ -12,6 +12,7 @@ import { listingOf, scores } from '../areas/discovery.js'
 import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/forms.js'
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
 import { mailbox, newMail, readMailbox } from '../areas/mail.js'
+import { clinicMessage, clinicsListed, contactFound, websiteOf } from '../areas/health.js'
 import { account, newcomer, send } from '../areas/outreach.js'
 import { requestMailbox } from './seeds.js'
 import {
@@ -123,6 +124,29 @@ export const answers: Record<string, Answer> = {
       sends.forEach(note)
       return {}
     },
+  },
+  'find clinics': {
+    kind: 'browser.read',
+    when: /^Find clinics and practices/m,
+    answer: { clinics: clinicsListed },
+  },
+  'read a clinic’s website': {
+    kind: 'browser.read',
+    when: /^Read the supplied clinic’s own website/m,
+    answer: ({ prompt }) => {
+      const { name, website } = JSON.parse(prompt.split('Data: ').at(-1)!)
+      return websiteOf(name, website)
+    },
+  },
+  'find a clinic’s contact': {
+    kind: 'browser.read',
+    when: /^Find the LinkedIn page of the supplied clinic/m,
+    answer: contactFound,
+  },
+  'write to a clinic': {
+    kind: 'text',
+    when: /^Write a short first message from the person to a clinic/m,
+    answer: { message: clinicMessage },
   },
   'score jobs': {
     kind: 'text',

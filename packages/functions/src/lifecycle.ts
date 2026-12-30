@@ -46,6 +46,9 @@ export const lifecycle = pikkuServerLifecycle({
       .scheduleRPC(1, 'recoverJobSearch', null)
       .catch((error) => logger.warn('A search goes on at the next schedule.', error))
     await schedulerService
+      .scheduleRPC(1, 'recoverClinicSearch', null)
+      .catch((error) => logger.warn('A search for clinics goes on at the next schedule.', error))
+    await schedulerService
       .scheduleRPC(1, 'recoverRequirements', null)
       .catch((error) => logger.warn('Requirements are read at the next schedule.', error))
     await schedulerService

@@ -291,6 +291,8 @@ export const callOperatorTool = pikkuSessionlessFunc({
       learnFromPeerPicks: () => rpc.invoke('learnFromPeerPicks', data),
       readHealthProspects: () => rpc.invoke('readHealthProspects', data),
       addHealthProspects: () => rpc.invoke('addHealthProspects', data),
+      startClinicSearch: () => rpc.invoke('startClinicSearch', data),
+      readClinicSearch: () => rpc.invoke('readClinicSearch', data),
     }
     if (!Object.hasOwn(tools, name) || !Object.hasOwn(getMCPToolsMeta(), name))
       throw new NotFoundError('No such tool.')

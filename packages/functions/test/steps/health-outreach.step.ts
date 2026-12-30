@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import type { HealthProspects } from '../../src/health-outreach/prospects.schemas.js'
 import type { z } from 'zod'
-import { clinics } from '../lib/fixtures/areas/health.js'
-import { page, plugin } from '../lib/fixtures/flows/calls.js'
+import { clinics, clinicSearch, foundClinics } from '../lib/fixtures/areas/health.js'
+import { eventually, page, plugin } from '../lib/fixtures/flows/calls.js'
 
 const domain = 'longevity.example'
 const found = { checkedAt: '2026-12-30', clinics }
@@ -71,5 +71,47 @@ export const findsTheirClinicAsLeft = pikkuScenarioStep<Tracked, { deleted: bool
     const { deleted } = await post('/health-outreach/delete', { domain })
     assert.equal((await read()).length, 2)
     return { deleted }
+  },
+})
+
+export const asksForClinics = pikkuScenarioStep<void, { runId: string }>({
+  name: 'asksForClinics',
+  description: 'picks a city and a kind, says what they offer, and starts the search',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const { started, run } = await post('/health-outreach/search/start', clinicSearch)
+    assert.deepEqual([started, run.state], [true, 'running'])
+    // A second press gives the search that runs.
+    const again = await post('/health-outreach/search/start', {
+      ...clinicSearch,
+      city: 'Elsewhere',
+    })
+    assert.deepEqual([again.started, again.run.runId], [false, run.runId])
+    return { runId: run.runId }
+  },
+})
+
+export const seesTheClinicsFound = pikkuScenarioStep<void, { added: number }>({
+  name: 'seesTheClinicsFound',
+  description: 'sees the new clinics, one with a contact and a draft and one left out',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const run = await eventually('the end of the search', async () => {
+      const { run } = await post('/health-outreach/search/read', {})
+      return run?.state !== 'running' && run
+    })
+    assert.deepEqual([run.state, run.found, run.alreadyListed, run.checked], ['done', 3, 1, 2])
+    const { prospects } = await post('/health-outreach/read', {})
+    const seen = foundClinics.map(({ domain }) => {
+      const { glp1, state, homeopathy, people, draft } = prospects.find(
+        (each) => each.domain === domain,
+      )!
+      const names = people.map(({ name }) => name)
+      return { domain, glp1: glp1.status, state, homeopathy: homeopathy.status, names, draft }
+    })
+    assert.deepEqual(seen, foundClinics)
+    return { added: run.added.length }
   },
 })

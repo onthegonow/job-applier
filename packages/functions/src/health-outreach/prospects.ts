@@ -25,9 +25,9 @@ type Row = Selectable<JobApplierHealthProspects>
 
 /** Many clinics have a page on these, so the host does not say which one it is. */
 const shared =
-  /(?:^|\.)(?:linkedin|facebook|instagram|tiktok|youtube|yelp|google|x|twitter)\.com$|(?:^|\.)linktr\.ee$/
+  /(?:^|\.)(?:linkedin|facebook|instagram|tiktok|youtube|yelp|google|x|twitter)\.com$|(?:^|\.)(?:linktr\.ee|jameda\.de|doctolib\.[a-z]+)$/
 
-function siteOf(website: string | null | undefined) {
+export function siteOf(website: string | null | undefined) {
   const given = website?.trim()
   const url = given && URL.parse(/^https?:\/\//i.test(given) ? given : 'https://' + given)
   if (!url) return null
@@ -148,7 +148,13 @@ export async function addProspects(
       const update = { ...facts, updatedMs: now, ...(checkedAt && { checkedAt }) }
       await tx
         .insertInto('jobApplierHealthProspects')
-        .values({ ...update, draft, createdMs: now })
+        .values({
+          ...update,
+          draft,
+          createdMs: now,
+          // One that offers homeopathy is kept with its mark, and never proposed.
+          ...(facts.homeopathyStatus === 'found' && { state: 'skipped' }),
+        })
         .onConflict((c) =>
           c.column('domain').doUpdateSet((eb) => ({
             ...update,
@@ -287,6 +293,20 @@ export async function changeProspect(
         .execute()
   })
   return (await readProspects(db, domain))[0]
+}
+
+/** A prepared draft, for a clinic that may be written to and whose draft nobody ever wrote. */
+export async function fillDraft(db: Db, domain: string, draft: string) {
+  const { numUpdatedRows } = await db
+    .updateTable('jobApplierHealthProspects')
+    .set({ draft })
+    .where('domain', '=', domain)
+    .where('state', 'in', ['found', 'kept'])
+    .where('doNotContact', '=', 0)
+    .where('draftEdited', '=', 0)
+    .where('draft', '=', '')
+    .executeTakeFirst()
+  return numUpdatedRows > 0n
 }
 
 /** Removes the clinic with its people, the draft and the notes. */
