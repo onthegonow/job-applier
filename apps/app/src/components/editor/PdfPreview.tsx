@@ -50,12 +50,14 @@ const places = new Map<string, string>()
 
 /** The viewer has no options for these. */
 function fitToPanel(page: Window) {
-  // Opening another file. The sidebar makes room for the zoom menu, which a narrow panel hides.
+  const overlay = page.document.createElement('link')
+  overlay.rel = 'stylesheet'
+  overlay.href = import.meta.env.BASE_URL + 'pdfjs-overlay.css'
+  page.document.head.append(overlay)
+  // Opening another file, and the sidebar of a document of a page or two.
   const unused = ['secondaryOpenFile', 'viewBookmark', 'viewBookmarkSeparator']
   for (const id of [...unused, 'viewsManagerToggleButton'])
     page.document.getElementById(id)?.classList.add('hidden')
-  const zoom = page.document.getElementById('scaleSelectContainer')
-  if (zoom) zoom.style.display = 'inline-block'
   for (const name of ['dragover', 'drop'])
     page.addEventListener(
       name,

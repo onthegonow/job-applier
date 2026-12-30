@@ -345,7 +345,8 @@ export function PlateWorkspace({
               save(value)
             }}
           >
-            <Card variant="panel" className="flex-row flex-wrap items-center">
+            {/* The PDF has the whole panel. What stands around it stays mounted, with what was typed. */}
+            <Card variant="panel" className={print ? 'hidden' : 'flex-row flex-wrap items-center'}>
               <HistoryButtons
                 disabled={readOnly}
                 revert={(redo) => (redo ? editor.tf.redo() : editor.tf.undo())}
@@ -401,15 +402,15 @@ export function PlateWorkspace({
             <div
               ref={refs}
               className={
-                showComments
+                showComments && !print
                   ? 'grid min-h-0 flex-1 grid-cols-3 gap-2'
                   : 'grid min-h-0 flex-1 grid-cols-1'
               }
             >
               <Card
-                variant="panel"
+                variant={print ? 'bleed' : 'panel'}
                 className={
-                  showComments
+                  showComments && !print
                     ? 'col-span-2 min-h-0 min-w-0 overflow-hidden'
                     : 'min-h-0 min-w-0 overflow-hidden'
                 }
@@ -427,7 +428,10 @@ export function PlateWorkspace({
                 )}
               </Card>
               {showComments && (
-                <Card variant="panel" className="min-h-0 min-w-0 overflow-auto">
+                <Card
+                  variant="panel"
+                  className={print ? 'hidden' : 'min-h-0 min-w-0 overflow-auto'}
+                >
                   {landing.done && (
                     <p role="status" className="text-sm text-muted-foreground">
                       {m.out__alreadyDone()}

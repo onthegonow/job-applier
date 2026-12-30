@@ -1,0 +1,119 @@
+/* Mozilla's own controls, floating over the page in place of its toolbar: zoom at the top right,
+   search and page at the bottom. Loaded after viewer.css by PdfPreview.tsx. */
+#viewerContainer {
+  inset: 0;
+}
+
+.toolbar {
+  position: absolute;
+  inset: 0;
+  height: auto;
+  pointer-events: none;
+}
+
+#toolbarContainer {
+  height: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  box-shadow: none;
+}
+
+#toolbarContainer #loadingBar {
+  top: 0;
+}
+
+#toolbarContainer #toolbarViewer #toolbarViewerLeft,
+#toolbarContainer #toolbarViewer #toolbarViewerMiddle {
+  position: absolute;
+  width: max-content;
+  height: 36px;
+  margin: 0;
+  padding: 4px;
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--toolbar-bg-color) 85%, transparent);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+  opacity: 0.6;
+  pointer-events: auto;
+  transition: opacity 150ms;
+}
+
+#toolbarContainer
+  #toolbarViewer
+  #toolbarViewerLeft:is(:hover, :focus-within, :has(#findbar:not(.hidden))),
+#toolbarContainer #toolbarViewer #toolbarViewerMiddle:is(:hover, :focus-within) {
+  opacity: 1;
+}
+
+/* Upright, so it stands in the page's margin and not on its text. */
+#toolbarContainer #toolbarViewer #toolbarViewerMiddle {
+  flex-direction: column;
+  height: auto;
+  inset-block-start: 12px;
+  inset-inline-end: 22px;
+}
+
+#toolbarViewerMiddle .toolbarHorizontalGroup {
+  flex-direction: column-reverse;
+  height: auto;
+}
+
+#toolbarViewerMiddle .toolbarButton {
+  height: 28px;
+}
+
+#toolbarViewerMiddle .splitToolbarButtonSeparator {
+  display: none;
+}
+
+#toolbarContainer #toolbarViewer #toolbarViewerLeft {
+  inset-block-end: 12px;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+}
+
+#toolbarContainer #toolbarViewer :is(.toolbarButtonSpacer, #toolbarViewerRight) {
+  display: none;
+}
+
+/* Only its arrow. It also stays in a narrow panel, where the viewer leaves it out. */
+#toolbarViewerMiddle #scaleSelectContainer {
+  display: inline flex;
+  width: 28px;
+  min-width: 0;
+  height: 28px;
+  background: none;
+}
+
+#toolbarViewerMiddle #scaleSelectContainer::after {
+  inset-inline-end: 6px;
+}
+
+#toolbarViewerMiddle #scaleSelect {
+  width: 28px;
+  min-width: 0;
+  padding: 0;
+  color: transparent;
+  background: none;
+}
+
+#toolbarViewerMiddle #scaleSelect > option {
+  color: var(--main-color);
+}
+
+/* Search opens upwards, centred on the panel. */
+#toolbarViewerLeft .toolbarButtonWithContainer {
+  position: static;
+}
+
+#toolbarViewerLeft #findbar {
+  inset-block: auto calc(100% + 8px);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  border-radius: 10px;
+}
+
+#toolbarViewerLeft #findbar::before,
+#toolbarViewerLeft #findbar::after {
+  display: none;
+}
