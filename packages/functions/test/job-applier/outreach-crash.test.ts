@@ -109,7 +109,9 @@ async function app(t: TestContext, boards: object) {
         .where('workflow', '=', 'linkedinOutreach')
         .orderBy('createdAt')
         .execute(),
-    settled: async () => (await host.runs.listRuns({ status: 'running' })).length === 0,
+    settled: async () =>
+      (await host.runs.listRuns({ workflowName: 'linkedinOutreach', status: 'running' })).length ===
+      0,
     state: async (name: string) =>
       (
         await db
