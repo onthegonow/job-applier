@@ -113,6 +113,7 @@ export function bakerTailored(prompt: string) {
     overview: bakerOverview,
     questions: ids.slice(1).map((id) => ({
       ...{ question: bakerQuestion, helps: 'It shows that the certificate is current.' },
+      example: 'At the bakery, I renewed my HACCP certificate in [May 2026].',
       ...{ requirementIds: [id], field },
     })),
     changes: [

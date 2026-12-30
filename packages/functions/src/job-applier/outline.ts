@@ -1,7 +1,14 @@
 import { ConflictError } from '#pikku/error'
 import { postingSnapshot } from './requirements.js'
 import { load } from 'cheerio'
-import { editorSnapshot, madeByApp, withBullets, type parentSnapshot } from './drafts.js'
+import {
+  editorSnapshot,
+  madeByApp,
+  parentSnapshot,
+  resume as savedResume,
+  withBullets,
+  type Draft,
+} from './drafts.js'
 import { join } from 'node:path'
 import { type z } from 'zod'
 import {
@@ -259,6 +266,7 @@ export async function planResume(
     maxPages,
   }: Evidence & { maxPages?: number | null },
   paths = jobApplierPaths(),
+  given?: Draft | null,
 ) {
   const { id, region } = input
   const job = loadJob(id, paths)
@@ -308,5 +316,21 @@ export async function planResume(
     contextHash,
     runId: readJson<string | null>(runPath(key, paths), null),
   }
-  return { view, snapshot: DocumentContext.parse({ ...facts, ...key, contextHash, version }) }
+  // What the person decided on: the suggestions they answered, and the lines that differ from the parent.
+  const { resolved } = await savedResume(keyRegion, undefined, paths.root, id)
+  const parent = given ?? parentSnapshot(keyRegion, paths.root, id)
+  const settled = editable
+    .filter(
+      ({ field, text }) =>
+        Object.hasOwn(resolved, field) ||
+        (parent.template === template && parent.fields[field] !== text),
+    )
+    .map(({ field }) => field)
+  return {
+    view,
+    snapshot: DocumentContext.parse({
+      ...{ ...facts, ...key, contextHash, version },
+      ...(settled.length && { settled }),
+    }),
+  }
 }

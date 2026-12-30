@@ -217,6 +217,7 @@ const edit = {
 }
 const question = {
   ...{ question: 'Have you sold to banks? If so, what did you sign?', helps: 'Shows the market.' },
+  example: 'I signed [3] banks.',
   ...{ requirementIds: ['one'], field: 'summary' },
 }
 const missing = { before: [{ number: 1, status: 'missing' }] }
@@ -254,7 +255,7 @@ void test('a reviewed résumé says what each edit does, by the reviewer’s jud
   const input = source('resume')
   const accept = async (
     answer: object,
-    given: Pick<Draft, 'assessment'> = {},
+    given: Pick<Draft, 'assessment' | 'settled'> = {},
     before: object[] = missing.before,
   ) =>
     reviewAndAmend(
@@ -282,6 +283,13 @@ void test('a reviewed résumé says what each edit does, by the reviewer’s jud
   assert.equal(await impact({ number: 1, status: 'partial' }), null)
   const corrected = { number: 1, status: 'partial', reason: 'It names no company.' }
   assert.equal((await impact(corrected))?.level, 'medium')
+  // A line they decided on changes only when that closes a gap. Else it keeps their wording.
+  const settled = [edit.field]
+  assert.equal((await accept(answered(edit), { settled })).changes.length, 1)
+  const reworded = await accept(answered(edit), { settled, assessment }, [
+    { number: 1, status: 'partial' },
+  ])
+  assert.deepEqual([reworded.changes, reworded.text], [[], input.resume])
   await assert.rejects(accept(answered(edit), {}, []), /every requirement once/)
   // An edit that changes nothing is dropped.
   const plain = { ...answered(same), ...review(evidence), ...missing }

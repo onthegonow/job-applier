@@ -126,9 +126,13 @@ export const answersTheQuestion = pikkuScenarioStep<DocumentRun, { answer: strin
     assert.deepEqual(overview, bakerOverview)
     const { level, before, after } = changes[0].impact!
     assert.deepEqual([level, before, after], ['high', 'missing', 'covered'])
-    const { id, question } = questions![0]
+    const { id, question, example } = questions![0]
     assert.equal(question, bakerQuestion)
     const about = { jobId, runId, question: id } as const
+    // The example is a guess, so its brackets have to go before it is an answer.
+    await assert.rejects(
+      app.post('/editor/generation/answer', { ...about, kind: 'fact', text: example! }),
+    )
     await app.post('/editor/generation/answer', { ...about, kind: 'fact', text: 'In 2025.' })
     // They change their mind. The last answer is the one that counts.
     await app.post('/editor/generation/answer', { ...about, kind: 'no' })

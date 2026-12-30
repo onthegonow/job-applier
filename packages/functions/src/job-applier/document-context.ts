@@ -82,7 +82,8 @@ export async function resumeContext(services: Services, input: Key) {
     resumePreferences(services.kysely),
     savedAnswers(services.kysely, input.id),
   ])
-  const { view, snapshot } = await planResume(input, { ...found, maxPages })
+  const parent = await treeParent(services, input.id, input.region === 'EU' ? 'eu' : 'us')
+  const { view, snapshot } = await planResume(input, { ...found, maxPages }, undefined, parent)
   // An assessment can finish while the page is open, so it is no part of `contextHash`.
   const assessment = currentAssessment(snapshot)
   return {

@@ -219,7 +219,7 @@ export function SuggestionSummary({
 
 function Ask({
   runId,
-  question: { id, question, helps, requirementIds, field },
+  question: { id, question, helps, example, requirementIds, field },
   saved,
   answer,
   requirements,
@@ -241,13 +241,24 @@ function Ask({
   const { draft, edit, saved: kept } = useDraft<{ text: string }>(`answer:${runId}:${id}`)
   const [failed, setFailed] = useState<unknown>()
   const [saving, setSaving] = useState(false)
-  const text = draft?.text ?? saved?.text ?? ''
+  // The field starts with a guess to correct. As it stands, or in brackets, a guess is not an answer.
+  const start = example && !locked ? m.ask__example({ text: example }) : ''
+  const text = draft?.text ?? saved?.text ?? start
+  const untouched = !text.trim() || text === start
+  const prefix = m.ask__example({ text: '' }).trim()
+  const own = (value: string) =>
+    (value.trim().startsWith(prefix) ? value.trim().slice(prefix.length) : value).trim()
   const no = saved?.kind === 'no'
+  const guessed = (value: string) => /\[[^\]]+\]/.test(value)
+  function type(value: string) {
+    edit({ text: value })
+    onType(value !== start && !!own(value) && !guessed(value))
+  }
   async function save(kind: 'fact' | 'no' | 'clear') {
     setFailed(undefined)
     setSaving(true)
     try {
-      await answer({ runId, question: id, kind, ...(kind === 'fact' && { text: text.trim() }) })
+      await answer({ runId, question: id, kind, ...(kind === 'fact' && { text: own(text) }) })
       kept({ text })
     } catch (error) {
       setFailed(error)
@@ -257,8 +268,8 @@ function Ask({
   }
   function leave() {
     if (draft?.text === undefined) return
-    if (text.trim() === (saved?.text ?? '')) kept({ text })
-    else void save(text.trim() ? 'fact' : 'clear')
+    if (text === start || own(text) === (saved?.text ?? '')) kept({ text })
+    else if (!guessed(text)) void save(own(text) ? 'fact' : 'clear')
   }
   return (
     <div role="group" aria-label={asI18n(question)} className="grid gap-2 rounded-md border p-3">
@@ -300,14 +311,11 @@ function Ask({
             value={text}
             maxLength={2000}
             disabled={locked}
-            onChange={(event) => {
-              edit({ text: event.target.value })
-              onType(!!event.target.value.trim())
-            }}
+            onChange={(event) => type(event.target.value)}
             onBlur={leave}
           />
           <div className="flex flex-wrap items-center gap-2">
-            {!text.trim() && (
+            {untouched && (
               <Button
                 size="sm"
                 variant="outline"
@@ -318,7 +326,13 @@ function Ask({
               </Button>
             )}
             <span role="status" className="text-xs text-muted-foreground">
-              {saving ? m.job__saving() : saved && draft?.text === undefined && m.job__saved()}
+              {saving
+                ? m.job__saving()
+                : text && text === start
+                  ? m.ask__guess()
+                  : guessed(text)
+                    ? m.ask__brackets()
+                    : saved && draft?.text === undefined && m.job__saved()}
             </span>
           </div>
         </>
