@@ -13,10 +13,13 @@ import {
   completeAssessment,
 } from '../../src/job-applier/assessment.js'
 import { extractionContext, acceptExtraction } from '../../src/job-applier/requirements.js'
+import { keepAssessment, lookForAssessment } from '../../src/job-applier/document-evidence.js'
+import { DocumentContext } from '../../src/job-applier/outline.schemas.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
 import { freshDatabase } from '../lib/fixtures/synthetic.js'
 import type { GoogleSheetsGateway } from '../../src/job-applier/google-sheets.js'
 
+const ranked = { id: 'one', kind: 'responsibility', rank: 1 }
 function workspace() {
   const paths = jobApplierPaths(mkdtempSync(join(tmpdir(), 'codex-assessment-')))
   const path = 'archive/42/post.html'
@@ -157,6 +160,48 @@ void test('citation edits persist independently, are replay safe, and attach onl
     paths,
   )
   assert.deepEqual(ambiguous.review.criteria[0].priorityQuotes, [])
+})
+
+void test('a run saves its assessment only over the one it saw, and keeps what the person marked', async (t) => {
+  const paths = workspace()
+  const db = await freshDatabase()
+  t.after(async () => {
+    await db.destroy()
+    rmSync(paths.root, { recursive: true, force: true })
+  })
+  await importJobs(db, paths)
+  const key = { jobId: '42', document: 'eu' as const }
+  const requirement = { text: 'Leadership', quote: 'Lead two teams.', importance: 'required' }
+  const criterion = { text: 'Leadership', quote: 'Lead two teams.', group: 'core' as const }
+  const data = DocumentContext.parse({
+    ...{ id: '42', region: 'EU', document: 'resume', version: 'v', contextHash: 'c', name: '' },
+    ...{ sourceHash: '', company: '', title: '', description: '', profileFacts: [], notes: '' },
+    ...{ companyInfo: '', sections: [], years: '', source: '', editable: [], lines: [] },
+    ...{ resume: 'I led two teams.', requirements: [{ ...requirement, ...ranked }] },
+  })
+  const findings = [
+    { number: 1, status: 'covered' as const, reason: 'Said.', quotes: [data.resume] },
+  ]
+  const older = { ...key, text: 'An older text.', criteria: [criterion] }
+  const citation = { criterion, quote: 'two teams', start: 6 }
+  await changeCitation({ ...key, action: 'add', text: data.resume, citation }, paths)
+
+  // One for an older text that nobody answers gives way. One that is being answered does not.
+  await requestAssessment(older, paths)
+  const first = await lookForAssessment(db, data, paths)
+  await keepAssessment(db, first.review!, findings, first.seen, paths)
+  assert.deepEqual(assessment(key, paths)?.findings, findings)
+  assert.deepEqual(assessment(key, paths)?.criteria[0].priorityQuotes, ['two teams'])
+  assert.deepEqual(readReview(key, paths).citations, [citation])
+  const { review: pending } = await requestAssessment(older, paths, 'background')
+  const second = await lookForAssessment(db, data, paths)
+  await keepAssessment(db, second.review!, findings, second.seen, paths)
+  assert.equal(assessment(key, paths)?.revision, pending.revision)
+  // Its answer came after the run looked, so it is the newer one.
+  const answer = [{ number: 1, status: 'missing' as const, reason: 'Not said.', quotes: [] }]
+  await completeAssessment({ ...key, revision: pending.revision, findings: answer }, paths)
+  await keepAssessment(db, second.review!, findings, second.seen, paths)
+  assert.equal(assessment(key, paths)?.revision, pending.revision)
 })
 
 void test('a multi-line letter selection can be priority evidence without forcing a covered score', async (t) => {

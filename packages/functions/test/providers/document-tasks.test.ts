@@ -2,6 +2,12 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { DocumentContext, Proposal } from '../../src/job-applier/outline.schemas.js'
+import {
+  assessment,
+  completeAssessment,
+  requestAssessment,
+} from '../../src/job-applier/assessment.js'
+import { lookForAssessment } from '../../src/job-applier/document-evidence.js'
 import { acceptReview } from '../../src/job-applier/document-model.js'
 import { runPath } from '../../src/job-applier/outline.js'
 import { writeJson, writePrivate } from '../../src/job-applier/storage.js'
@@ -48,10 +54,39 @@ const input = DocumentContext.parse({
   lines: ['summary', 'sales'],
 })
 
-async function writing(t: TestContext, installed: Installed) {
+const own = { jobId: '42', document: 'eu' as const }
+const asked = {
+  ...{ ...own, text: input.resume },
+  criteria: [{ text: 'Sell B2B', quote: 'Sell B2B', group: 'core' as const }],
+}
+const judged = {
+  findings: [{ number: 1, status: 'missing' as const, reason: 'No sales.', quotes: [] }],
+}
+/** What the last line of a prompt gives the assistant. */
+const givenIn = (prompt: string) =>
+  JSON.parse(prompt.split('\n').find((line) => line.startsWith('{'))!) as {
+    assessment?: object[]
+  }
+
+/** The two lines of the résumé, as every main one. */
+function mainResumes(root: string) {
+  const [summary, sales] = input.resume.split('\n')
+  const line = (field: string) => `<p><span data-field="${field}"></span></p>`
+  for (const name of ['', 'us-main', 'eu-enterprise']) {
+    const folder = join(root, 'local/cv-editor', name)
+    writeJson(join(folder, 'draft.json'), { summary, sales })
+    writePrivate(
+      join(folder, 'template.html'),
+      `<main class="page">${line('summary')}${line('sales')}</main>`,
+    )
+  }
+}
+
+/** `checked`: the résumé was assessed as it is, so a run starts to write at once. */
+async function writing(t: TestContext, installed: Installed, checked = true) {
   const computer = mac(t, installed)
   const running = await app(t)
-  // Its requirements were read before, so a run starts to write at once.
+  // Its requirements were read before.
   syntheticFiles(computer.root)
   await acceptExtraction(localSheetStore(running.db), {
     ...{ jobId: '42', sourceHash: postingSnapshot('42').sourceHash },
@@ -66,6 +101,10 @@ async function writing(t: TestContext, installed: Installed) {
       ],
     }),
   })
+  if (checked) {
+    const { review } = await requestAssessment(asked)
+    await completeAssessment({ ...own, revision: review.revision, ...judged })
+  }
   const generate = async () => {
     const { runId } = await running.start('generateReviewedDocument', input)
     writeJson(runPath({ id: '42', region: 'EU', document: 'resume' }), runId)
@@ -98,17 +137,76 @@ void test('ChatGPT writes, then reviews in a thread of its own', async (t) => {
   assert.ok(tasks.every((task) => task.prompt === null && task.answer === null))
 })
 
+void test('a run has the résumé assessed first, saves that and gives it to both turns', async (t) => {
+  const { db, plan, prompts, generate, finished } = await writing(t, { chatGpt: true }, false)
+  plan({ answer: [judged, draft, review] })
+  assert.equal((await finished(await generate())).status, 'completed')
+  assert.match(prompts()[0], /^Review the entire supplied document/)
+  assert.deepEqual(
+    prompts().map((prompt) => givenIn(prompt).assessment),
+    [undefined, judged.findings, judged.findings],
+  )
+  const saved = assessment(own)!
+  assert.deepEqual([saved.text, saved.pending], [input.resume, false])
+  assert.deepEqual(saved.findings, judged.findings)
+  // The next run finds it, and one that is asked for already is waited for.
+  assert.deepEqual(await lookForAssessment(db, input), { findings: judged.findings })
+  const { revision } = (await requestAssessment(asked, undefined, 'background')).review
+  assert.deepEqual(await lookForAssessment(db, input), { asked: { ...own, revision } })
+})
+
+void test('accepted suggestions bring their assessment once the résumé says just what was reviewed', async (t) => {
+  const { root, plan, prompts, generate, finished, run } = await writing(t, { chatGpt: true })
+  mainResumes(root)
+  plan({ answer: [draft, review] })
+  const runId = await generate()
+  assert.equal((await finished(runId)).status, 'completed')
+  const [summary, sales] = input.resume.split('\n')
+  const save = (changes: Record<string, string[]>, expectedVersion?: string) => {
+    const decisions = [{ field: 'summary', run: runId, reopen: false, action: 'accept' }]
+    const edit = { region: 'eu', jobId: '42', changes, decisions, expectedVersion }
+    return run('saveResume', edit) as Promise<{ version: string }>
+  }
+  const { version } = await run('getResume', { region: 'eu', jobId: '42' }).then(
+    (now) => now as { version: string },
+  )
+  // Another line changed too, so nobody judged this text.
+  const other = await save(
+    { summary: [summary, reviewedText], sales: [sales, 'Signed six customers.'] },
+    version,
+  )
+  assert.equal(assessment(own)?.text, input.resume)
+  const same = await save(
+    { summary: [summary, reviewedText], sales: ['Signed six customers.', sales] },
+    other.version,
+  )
+  const saved = assessment(own)!
+  assert.deepEqual([saved.text, saved.version], [reviewedText + '\n' + sales, same.version])
+  assert.deepEqual(saved.findings, review.validation.findings)
+  assert.equal(prompts().length, 2)
+})
+
+void test('without an assessment the run goes on, and its history shows the failure', async (t) => {
+  const { plan, prompts, generate, finished, workflows } = await writing(
+    t,
+    { chatGpt: true },
+    false,
+  )
+  const wrong = { findings: [] }
+  plan({ answer: [wrong, wrong, draft, review] })
+  const runId = await generate()
+  assert.equal((await finished(runId)).status, 'completed')
+  assert.equal(givenIn(prompts().at(-1)!).assessment, undefined)
+  assert.equal(assessment(own), null)
+  const steps = await workflows.getRunHistory(runId)
+  const failed = steps.filter(({ status }) => status === 'failed').map(({ stepName }) => stepName)
+  assert.deepEqual([...new Set(failed)], ['Save the coverage'])
+})
+
 void test('a saved résumé rule reaches both turns, and what it changed is recorded', async (t) => {
   const { db, root, plan, prompts, generate, finished } = await writing(t, { chatGpt: true })
   // Recording looks the changed field up in the main résumé's template.
-  for (const name of ['', 'us-main', 'eu-enterprise']) {
-    const folder = join(root, 'local/cv-editor', name)
-    writeJson(join(folder, 'draft.json'), { summary: '12 years in product.' })
-    writePrivate(
-      join(folder, 'template.html'),
-      '<main class="page"><p><span data-field="summary"></span></p></main>',
-    )
-  }
+  mainResumes(root)
   await db
     .insertInto('jobApplierLearningRules')
     .values({

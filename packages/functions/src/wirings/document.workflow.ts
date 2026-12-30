@@ -34,6 +34,108 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
         retryDelay: '2s',
       })
     }
+    // Judged by a task of its own before anyone writes, so nobody grades their own edits. Without an
+    // answer the suggestions are written all the same, and the failed step stays in the run's history.
+    if (facts.document === 'resume' && facts.requirements.length > 0 && !facts.estimated) {
+      try {
+        let coverage = await workflow.do('Look for the coverage', 'findResumeCoverage', facts, {
+          retries: 2,
+          retryDelay: '2s',
+        })
+        if (coverage.asked) {
+          await workflow.waitFor('Wait for the coverage asked for before', {
+            check: 'checkAskedCoverage',
+            input: coverage.asked,
+            until: (r) => r.over,
+            every: '10s',
+            timeout: '24h',
+          })
+          coverage = await workflow.do('Look for the coverage again', 'findResumeCoverage', facts, {
+            retries: 2,
+            retryDelay: '2s',
+          })
+        }
+        if (coverage.findings) facts = { ...facts, assessment: coverage.findings }
+        if (coverage.review) {
+          const judge = { provider: chosen.provider, review: coverage.review }
+          let judging = await workflow.do('Check the coverage', 'startResumeCoverage', judge, {
+            retries: 1,
+            retryDelay: '5s',
+          })
+          try {
+            await workflow.do('Wait for the coverage', 'waitForTextTask', judging, {
+              retries: 2,
+              retryDelay: '2s',
+              compensate: false,
+            })
+            const judgeLimit = await workflow.do(
+              'Check the coverage for a limit',
+              'checkUsageLimit',
+              judging,
+              {
+                retries: 2,
+                retryDelay: '2s',
+              },
+            )
+            let judgeLimited = judgeLimit.limited
+            let judgeWait = judgeLimit.wait
+            for (const again of judgeLimit.rounds) {
+              if (judgeLimited) {
+                await workflow.sleep(`Wait out the usage limit on the coverage ${again}`, judgeWait)
+                judging = await workflow.do(
+                  `Check the coverage again ${again}`,
+                  'startResumeCoverage',
+                  judge,
+                  {
+                    retries: 1,
+                    retryDelay: '5s',
+                  },
+                )
+                await workflow.do(
+                  `Wait for the coverage again ${again}`,
+                  'waitForTextTask',
+                  judging,
+                  {
+                    retries: 2,
+                    retryDelay: '2s',
+                    compensate: false,
+                  },
+                )
+                const judgeNext = await workflow.do(
+                  `Check the coverage for a limit again ${again}`,
+                  'checkUsageLimit',
+                  judging,
+                  {
+                    retries: 2,
+                    retryDelay: '2s',
+                  },
+                )
+                judgeLimited = judgeNext.limited
+                judgeWait = judgeNext.wait
+              }
+            }
+            const judged = await workflow.do(
+              'Save the coverage',
+              'saveResumeCoverage',
+              { review: coverage.review, seen: coverage.seen, task: judging },
+              { retries: 1, retryDelay: '1s' },
+            )
+            facts = { ...facts, assessment: judged.findings }
+            await workflow.do('Clear the coverage task', 'clearTextTask', judging, {
+              retries: 2,
+              retryDelay: '5s',
+            })
+          } catch {
+            await workflow.do('Settle the failed coverage', 'clearTextTask', judging, {
+              retries: 2,
+              retryDelay: '5s',
+            })
+          }
+        }
+      } catch {
+        // The failed step says why.
+      }
+    }
     const write = { provider: chosen.provider, data: facts }
     let drafting = await workflow.do('Generate', 'startDocumentDraft', write, {
       retries: 1,

@@ -464,6 +464,7 @@
   "req__checkResume": "Check résumé against requirements",
   "req__checkLetter": "Check letter against requirements",
   "req__checking": "Your assistant is checking the document.",
+  "req__resumeChanged": "The résumé changed since it was checked.",
   "activity__requirements": "Read the job’s requirements",
   "activity__usageLimit": "Assistant usage limit",
   "activity__waiting": "Waiting",

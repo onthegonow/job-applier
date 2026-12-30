@@ -9,6 +9,7 @@ import {
   GetResumeInput,
   SaveResumeInput,
 } from '../../job-applier/resume.schemas.js'
+import { keepReviewed } from '../../job-applier/document-proposals.js'
 import { unlessItFails } from '../../learning/learning-store.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { editableForks, openFork } from '../../job-applier/resume-tree.js'
@@ -56,7 +57,15 @@ export const saveResume = pikkuSessionlessFunc({
   input: SaveResumeInput,
   output: ResumeData,
   func: async (
-    { catalogSheets, kysely, content, schedulerService, logger },
+    {
+      catalogSheets,
+      kysely,
+      content,
+      schedulerService,
+      logger,
+      workflowService,
+      workflowRunService,
+    },
     { region, changes, jobId, fork, decision, decisions, expectedVersion },
     { rpc },
   ) => {
@@ -90,6 +99,16 @@ export const saveResume = pikkuSessionlessFunc({
         if (schedulerService) await schedulerService.scheduleRPC(1, 'recordResumeEdit', edit)
         else await rpc.invoke('recordResumeEdit', edit)
       })
+      const accepted = decisions?.find(({ action, reopen }) => action === 'accept' && !reopen)
+      if (accepted && jobId && region !== 'eu-enterprise') {
+        const from = { jobId, region, runId: accepted.run }
+        // Before the answer, so the page finds it when it looks again.
+        await unlessItFails(logger, () =>
+          editApplication(kysely, jobId, () =>
+            keepReviewed({ kysely, workflowService, workflowRunService }, from),
+          ),
+        )
+      }
       await catalogSheets.requestSync()
       if (first) await readRequirementsSoon({ schedulerService, logger }, jobId)
     }

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { JobKey, LetterRegion } from './letter.schemas.js'
-import { AssessmentFinding } from './assessment.schemas.js'
+import { AssessmentFinding, AssessmentView, Subject } from './assessment.schemas.js'
 import { ErrorCode } from '../providers/contract.js'
 import { RequirementQuote } from './requirement.schemas.js'
 
@@ -194,6 +194,23 @@ export const Proposal = GenerationKey.extend({
 })
 const Assistant = z.object({ provider: z.string() })
 const AssistantTask = z.object({ taskId: z.string(), provider: z.string() })
+export const AskedAssessment = Subject.extend({ revision: z.string() })
+/** One of three: `findings` that are current, one that is `asked` for already, or a `review` to ask for. */
+export const ResumeCoverage = z.object({
+  findings: z.array(AssessmentFinding).optional(),
+  asked: AskedAssessment.optional(),
+  review: AssessmentView.optional(),
+  /** Marks the saved assessment that `review` may replace. */
+  seen: z.string().optional(),
+})
+export const AssessmentAnswered = z.object({ over: z.boolean() })
+export const CoverageRequest = Assistant.extend({ review: AssessmentView })
+export const CoverageAnswer = z.object({
+  review: AssessmentView,
+  seen: z.string().optional(),
+  task: AssistantTask,
+})
+export const CoverageFindings = z.object({ findings: z.array(AssessmentFinding) })
 export const DraftRequest = Assistant.extend({ data: DocumentContext })
 export const DraftAnswer = z.object({
   data: DocumentContext,

@@ -2,11 +2,12 @@ import type { z } from 'zod'
 import { ConflictError, NotFoundError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
 import { hasEnded } from '../lib/start-once.js'
-import { resume } from './drafts.js'
+import { currentAssessment, keepAssessment, unjudged } from './document-evidence.js'
+import { editorSnapshot, resume } from './drafts.js'
 import { letterSource, readDraft } from './letters.js'
-import { runPath } from './outline.js'
+import { resumeLines, runPath } from './outline.js'
 import { DocumentContext, Proposal, type DocumentKey } from './outline.schemas.js'
-import { jobApplierPaths, readJson } from './storage.js'
+import { digest, jobApplierPaths, readJson } from './storage.js'
 import { needsLetter } from './tracker.js'
 import { JobState } from './tracker.schemas.js'
 
@@ -141,6 +142,35 @@ export async function writtenFrom(
   const steps = (await runs?.getRunSteps(runId)) ?? []
   const step = steps.find(({ stepName }) => stepName === 'Take in the requirements')
   return DocumentContext.safeParse(step?.result).data ?? data
+}
+
+/**
+ * Keeps the reviewer's findings as the job's assessment once the résumé says exactly what they are
+ * about. In every other case the saved assessment stays, and the page says that the résumé changed.
+ */
+export async function keepReviewed(
+  {
+    kysely,
+    workflowService,
+    workflowRunService,
+  }: Pick<SingletonServices, 'kysely' | 'workflowService' | 'workflowRunService'>,
+  { jobId, region, runId }: { jobId: string; region: 'eu' | 'us'; runId: string },
+  paths = jobApplierPaths(),
+) {
+  const key = { id: jobId, document: 'resume', region: region === 'eu' ? 'EU' : 'US' } as const
+  const each = await documentProposal({ kysely, workflowService }, key, paths)
+  if (each?.runId !== runId || (each.state !== 'waiting' && each.state !== 'settled')) return
+  const { text, validation } = each.proposal
+  const saved = editorSnapshot(region, paths.root, jobId)
+  const spaced = (line: string) => line.replace(/\s+/gu, ' ').trim()
+  if (resumeLines(saved).text !== text.split('\n').map(spaced).join('\n')) return
+  const given = DocumentContext.parse((await workflowService?.getRun(runId))?.input)
+  const data = await writtenFrom(workflowRunService, runId, given)
+  // Headings of the posting stand in for requirements that nobody read. They are not judged.
+  if (data.estimated || !data.requirements.length) return
+  const now = { ...data, resume: text, version: digest(saved.raw) }
+  if (currentAssessment(now, paths, true)) return
+  await keepAssessment(kysely, unjudged(now, paths), validation.findings, undefined, paths)
 }
 
 /** The generations of one of a job's documents, on either side of the editor. */

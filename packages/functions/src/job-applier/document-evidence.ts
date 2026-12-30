@@ -1,11 +1,28 @@
 import type { Kysely, Transaction } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
-import { matches, readReview } from './assessment.js'
-import type { DocumentContext, Proposal, ResumeQuestion, SavedAnswer } from './outline.schemas.js'
-import { digest, jobApplierPaths } from './storage.js'
+import {
+  assessment,
+  criterionOf,
+  matches,
+  newAssessment,
+  readReview,
+  writeAssessment,
+} from './assessment.js'
+import type { AssessmentFinding, AssessmentView } from './assessment.schemas.js'
+import { beingAnswered } from './activity.js'
+import type {
+  DocumentContext,
+  Proposal,
+  ResumeCoverage,
+  ResumeQuestion,
+  SavedAnswer,
+} from './outline.schemas.js'
+import { applicationFolder, digest, jobApplierPaths, lockedApplication } from './storage.js'
 
 type Snapshot = z.infer<typeof DocumentContext>
+type Judged = Pick<Snapshot, 'id' | 'region' | 'resume' | 'requirements'>
+type Assessed = z.infer<typeof AssessmentView>
 
 // User notes may support equivalent requirements elsewhere. Prior drafts never
 // become facts. Editorial preferences and exclusions belong to their original job.
@@ -145,26 +162,82 @@ const words = (text: string) =>
     .normalize('NFKC')
     .toLowerCase()
     .replace(/[^\p{L}\p{N}%+#]+/gu, '')
+const sideOf = (region: Snapshot['region']) => (region === 'EU' ? ('eu' as const) : ('us' as const))
+/** Where each requirement stands in this assessment, if it is about exactly this text and these. */
+function placesIn(review: Assessed, { resume, requirements }: Judged) {
+  if (words(review.text) !== words(resume) || review.criteria.length !== requirements.length) return
+  const places = requirements.map((requirement) =>
+    review.criteria.findIndex((c) => matches(c, criterionOf(requirement))),
+  )
+  return places.includes(-1) ? undefined : places
+}
 /**
  * The saved assessment of exactly this résumé against exactly these requirements, by their rank. One of
  * its parent counts too, as long as the job's copy still says the same.
  */
 export function currentAssessment(
-  { id, region, resume, requirements }: Snapshot,
+  data: Judged,
   paths = jobApplierPaths(),
+  /** Only the one that the page shows beside the job's own résumé. */
+  own = false,
 ) {
-  const side = region === 'EU' ? ('eu' as const) : ('us' as const)
-  for (const document of [side, `${side}-main`, 'eu-enterprise'] as const) {
-    const { review } = readReview({ jobId: id, document }, paths)
-    if (!review || review.pending || words(review.text) !== words(resume)) continue
-    if (review.criteria.length !== requirements.length) continue
-    const findings = requirements.flatMap(({ text, quote, importance }, i) => {
-      const group = importance === 'preferred' ? ('preferred' as const) : ('core' as const)
-      const at = review.criteria.findIndex((c) => matches(c, { text, quote, group }))
-      return review.findings[at] ? [{ ...review.findings[at], number: i + 1 }] : []
-    })
-    if (findings.length === requirements.length) return findings
+  const side = sideOf(data.region)
+  for (const document of own ? [side] : ([side, `${side}-main`, 'eu-enterprise'] as const)) {
+    const { review } = readReview({ jobId: data.id, document }, paths)
+    if (!review || review.pending) continue
+    const findings = placesIn(review, data)?.flatMap((at, i) =>
+      review.findings[at] ? [{ ...review.findings[at], number: i + 1 }] : [],
+    )
+    if (findings?.length === data.requirements.length) return findings
   }
+}
+const stampOf = (review: Assessed | null) => digest(JSON.stringify(review))
+/** This résumé against these requirements, before anyone judged it. */
+export const unjudged = (
+  { id, region, version, resume, requirements }: Judged & Pick<Snapshot, 'version'>,
+  paths = jobApplierPaths(),
+) =>
+  newAssessment(
+    {
+      ...{ jobId: id, document: sideOf(region), version, text: resume },
+      criteria: requirements.map(criterionOf),
+    },
+    paths,
+  )
+/**
+ * Saves findings as the job's assessment. One that an assistant still answers stays, and so does one
+ * that was saved or asked for after `seen`. A repeated call changes nothing.
+ */
+export const keepAssessment = (
+  db: Kysely<DB>,
+  review: Assessed,
+  findings: z.infer<typeof AssessmentFinding>[],
+  seen?: string,
+  paths = jobApplierPaths(),
+) =>
+  lockedApplication(applicationFolder(review.jobId, paths), async () => {
+    const there = assessment(review, paths)
+    if (there?.revision === review.revision) return
+    if ((seen && seen !== stampOf(there)) || (await beingAnswered(db, there))) return
+    writeAssessment({ ...review, findings, pending: false }, paths)
+  })
+/** What a run has to do before it knows how far the résumé covers the requirements. */
+export async function lookForAssessment(
+  db: Kysely<DB>,
+  data: Snapshot,
+  paths = jobApplierPaths(),
+): Promise<z.infer<typeof ResumeCoverage>> {
+  const there = assessment({ jobId: data.id, document: sideOf(data.region) }, paths)
+  const findings = currentAssessment(data, paths)
+  if (findings) {
+    // One of the parent was found. The page shows the job's own.
+    if (!currentAssessment(data, paths, true))
+      await keepAssessment(db, unjudged(data, paths), findings, stampOf(there), paths)
+    return { findings }
+  }
+  if (there && placesIn(there, data) && (await beingAnswered(db, there)))
+    return { asked: { jobId: there.jobId, document: there.document, revision: there.revision } }
+  return { review: unjudged(data, paths), seen: stampOf(there) }
 }
 
 const linkOf = (

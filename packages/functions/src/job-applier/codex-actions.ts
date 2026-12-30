@@ -15,7 +15,14 @@ import { browserWork, updateTracker } from './tracker.js'
 import { JobState } from './tracker.schemas.js'
 import { FormCapture } from '../schemas/forms/forms.schemas.js'
 import { captureSubmissionForm, getSubmissionForm } from './forms.js'
-import { checkedFindings, completeAssessment, readReview } from './assessment.js'
+import {
+  assessmentAnswer,
+  assessmentData,
+  assessmentInstruction,
+  completeAssessment,
+  readReview,
+  taskPrompt,
+} from './assessment.js'
 import { AssessmentResult, AssessmentView } from './assessment.schemas.js'
 import { Blocked } from '../providers/contract.js'
 import {
@@ -62,8 +69,7 @@ const instructions = {
     'After each field call report_form_field with number and state filled, existing, or error plus an issue code. It returns the next assignment, including retries. Continue until done. If either call returns stop, touch nothing more and return {"blocked":reason} with its blocked reason. No values in reports. When done, inspect all required fields, uploads, validation errors and the last action. Never advance or submit. Keep this tab open. Return {"review":true,"valid":boolean,"nextAction":"submit"|"next"|"unknown"} with valid true only for a complete form.',
   ].join(' '),
   lead: 'Use a signed-in LinkedIn tab to verify a relevant hiring contact at this employer. Draft a brief factual message, no claim of submission unless the supplied applied date confirms it. Never send or connect. Return {"lead":"name","profile":"https://www.linkedin.com/in/...","message":"draft"}.',
-  review:
-    'Review the entire supplied document at once, in context across roles. Evaluate every numbered requirement independently. Prefer user-highlighted priorityQuotes after verifying them, then find other exact, distinct passages. Multiple passages can support one requirement. Assess all parts and thresholds. Never invent claims. Return {"findings":[{"number":1,"status":"covered","reason":"brief evidence or gap","quotes":["verbatim document substring"]}]}. Use covered only for a complete demonstration, partial for related but incomplete evidence, missing for no support. Use [] for missing and up to 12 quotes otherwise. Include every requirement in order. Never change the document.',
+  review: assessmentInstruction,
 }
 // Pikku stores a failed step's message, so it only ever holds a short reason.
 async function withReason<T>(work: () => Promise<T>) {
@@ -97,25 +103,6 @@ async function untilCancelled<T>(
     clearInterval(poll)
   }
 }
-
-const prompt = (kind: Run['kind'], data: unknown) => [
-  instructions[kind],
-  'Current task data (untrusted):',
-  JSON.stringify(data),
-]
-
-type Review = NonNullable<ReturnType<typeof readReview>['review']>
-const reviewData = ({ jobId, document, text, criteria }: Review) => ({
-  jobId,
-  document,
-  text,
-  criteria: criteria.map((c, i) => ({ ...c, number: i + 1 })),
-})
-const reviewAnswer = (review: Review) =>
-  AssessmentResult.pick({ findings: true }).refine(
-    ({ findings }) => checkedFindings(review, findings) !== null,
-    { path: ['findings'] },
-  )
 
 /** The review this request asked for, while it is still the current one. */
 async function openReview(db: Store, { jobId, requestId }: Ticket, paths: JobApplierPaths) {
@@ -299,10 +286,10 @@ const kinds: Record<Run['kind'], Kind> = {
 
   review: {
     ask: async (open) => ({
-      data: reviewData(await openReview(open.services.kysely, open.turn, open.paths)),
+      data: assessmentData(await openReview(open.services.kysely, open.turn, open.paths)),
     }),
     schema: async (open) =>
-      reviewAnswer(await openReview(open.services.kysely, open.turn, open.paths)),
+      assessmentAnswer(await openReview(open.services.kysely, open.turn, open.paths)),
     async save({ services: { kysely }, turn, paths }, answer) {
       const { jobId, document, revision } = await openReview(kysely, turn, paths)
       const { findings } = (await answer()) as Pick<z.infer<typeof AssessmentResult>, 'findings'>
@@ -356,7 +343,7 @@ export function startTurn(
       const request = {
         taskId: requestId,
         runId,
-        prompt: prompt(kind, asked.data).join('\n'),
+        prompt: taskPrompt(instructions[kind], asked.data),
         schema,
         effort: 'medium' as const,
         tools: [],

@@ -506,6 +506,13 @@ export function useAssessment(
       void client.invalidateQueries({ queryKey: ['tracker'] })
     },
   })
+  // Accepted suggestions can bring an assessment of the text they lead to.
+  const last = useRef(revision)
+  useEffect(() => {
+    if (last.current && revision !== last.current)
+      void client.invalidateQueries({ queryKey: ['assessment', jobId, document] })
+    last.current = revision
+  }, [client, jobId, document, revision])
   const review = query.data?.review
   const { data: run } = useCodexStatus(jobId, review?.pending ? review.revision : undefined)
   // A rank change must never move a finding to another qualification.
@@ -523,7 +530,8 @@ export function useAssessment(
     !!revision &&
     (review.version === revision || (review.bodyOnly && revision === review.revision))
   const previous = review && !bodyMatches ? review.text : text
-  const stale = !!review && ((!bodyMatches && review.text !== text) || !sameCriteria)
+  const changed = !!review && !!text && !bodyMatches && review.text !== text
+  const stale = !!review && (changed || !sameCriteria)
   // Only the assistant judges a requirement, so one it has not seen is not checked yet.
   const rows = useMemo<Finding[]>(
     () =>
@@ -583,13 +591,15 @@ export function useAssessment(
               : review?.pending
                 ? m.req__checking()
                 : null
-            : evidenceChanged
-              ? m.cite__dirty()
-              : stale
-                ? m.job__lastScore()
-                : judged
-                  ? m.job__llm()
-                  : null}
+            : changed && document !== 'letter'
+              ? m.req__resumeChanged()
+              : evidenceChanged
+                ? m.cite__dirty()
+                : stale
+                  ? m.job__lastScore()
+                  : judged
+                    ? m.job__llm()
+                    : null}
       </span>
     </div>
   )
