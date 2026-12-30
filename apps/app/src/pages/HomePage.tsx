@@ -1,6 +1,7 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { LiveEditor } from '@/plate/LiveEditor'
-import { resumeSuggestions, type PlateSnapshot } from '@/plate/PlateWorkspace'
+import type { PlateSnapshot } from '@/plate/PlateWorkspace'
+import { resumeSuggestions } from '@/plate/suggestion'
 import { SuggestionSummary } from '@/plate/SuggestionPanel'
 import { decisionsOf } from '@/plate/decisions'
 import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
@@ -408,6 +409,12 @@ function Draft({
     }
   }, [busy, locked, conflict, data, request, cache])
   const changes = result?.eligible && result.document === 'resume' ? result.changes : []
+  const { suggestions, outdated } = resumeSuggestions(
+    changes,
+    data?.fields ?? {},
+    run,
+    data?.resolved,
+  )
   async function commit(snapshot: PlateSnapshot, prior: string[]) {
     if (!data) return
     const before = data.fields,
@@ -459,7 +466,13 @@ function Draft({
       toolbar={
         <>
           {picker}
-          {jobId && editable && <ResumeGeneration {...generation} disabled={busy || conflict} />}
+          {jobId && editable && (
+            <ResumeGeneration
+              {...generation}
+              open={!!suggestions.length}
+              disabled={busy || conflict}
+            />
+          )}
           {editable && (
             <Button asChild size="sm" variant="link">
               <Link to="/app/rules">{m.rules__title()}</Link>
@@ -509,7 +522,8 @@ function Draft({
                 requirements={items}
                 fields={data.fields}
                 html={data.html}
-                changes={resumeSuggestions(changes, data.fields, run, data.resolved)}
+                changes={suggestions}
+                outdated={outdated}
                 onBusy={setBusy}
                 commit={commit}
                 locked={locked || conflict}
@@ -523,6 +537,7 @@ function Draft({
                       proposal={result}
                       requirements={items}
                       fields={data.fields}
+                      open={!!suggestions.length}
                       locked={locked || conflict}
                       show={show}
                     />

@@ -69,6 +69,23 @@ export function project(value: Value) {
   return { fields, pending, blocked, authored }
 }
 
+/** Takes the reviewer's marks off the lines whose suggestion is no longer shown. */
+export function withoutMarks(value: Value, shown: ReadonlySet<string>): Value {
+  return value.map((block) => {
+    if (typeof block.field !== 'string' || shown.has(block.field)) return block
+    const key = getSuggestionKey(block.field)
+    const children = (block.children as TText[]).flatMap((leaf) => {
+      const mark = leaf[key] as { type: string; userId: string } | undefined
+      if (mark?.userId !== userId) return [leaf]
+      if (mark.type === 'insert') return []
+      const { [key]: _mark, suggestion: _flag, ...kept } = leaf
+      const others = Object.keys(kept).some((name) => name.startsWith(getSuggestionKey('')))
+      return [(others ? { ...kept, suggestion: true } : kept) as TText]
+    })
+    return { ...block, children: children.length ? children : [{ text: '' }] }
+  })
+}
+
 export function resolveSuggestions(editor: SlateEditor, fields: string[], accept: boolean) {
   const transform = accept ? acceptSuggestion : rejectSuggestion
   editor.tf.withNewBatch(() => {

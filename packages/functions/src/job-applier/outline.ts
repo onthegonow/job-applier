@@ -1,7 +1,7 @@
 import { ConflictError } from '#pikku/error'
 import { postingSnapshot } from './requirements.js'
 import { load } from 'cheerio'
-import { editorSnapshot, madeByApp, parentSnapshot, withBullets } from './drafts.js'
+import { editorSnapshot, madeByApp, withBullets, type parentSnapshot } from './drafts.js'
 import { join } from 'node:path'
 import { type z } from 'zod'
 import {
@@ -105,20 +105,13 @@ const wordIn = (word: string, text: string) =>
 
 export async function planLetter(
   input: z.infer<typeof OutlineKey>,
-  { companyInfo, requirements, sourceHash, notes, answers, parent }: Evidence,
+  { companyInfo, requirements, sourceHash, notes, answers }: Evidence,
   paths = jobApplierPaths(),
 ) {
   const { id, region } = input
   const job = loadJob(id, paths)
-  const { current: existing, version } = readDraft(id, paths)
-  const { draft, resume, profileFacts, brief, description } = letterInputs(
-    id,
-    job,
-    region,
-    paths,
-    !!(existing?.edited || existing?.text.trim()),
-    parent,
-  )
+  const { version } = readDraft(id, paths)
+  const { draft, resume, profileFacts, brief, description } = letterInputs(id, job, region, paths)
   const config = settings(id, paths)
   const { review, citations } = readReview(
     { jobId: id, document: region === 'EU' ? 'eu' : 'us' },
@@ -263,7 +256,6 @@ export async function planResume(
     sourceHash,
     notes,
     answers,
-    parent,
     maxPages,
   }: Evidence & { maxPages?: number | null },
   paths = jobApplierPaths(),
@@ -271,8 +263,8 @@ export async function planResume(
   const { id, region } = input
   const job = loadJob(id, paths)
   const keyRegion = region === 'EU' ? 'eu' : 'us'
-  const current = editorSnapshot(keyRegion, paths.root, id)
-  const { raw, template, fields } = parent ?? parentSnapshot(keyRegion, paths.root, id)
+  // The job's own copy with all the person changed in it, or the parent when there is no copy.
+  const { raw, template, fields } = editorSnapshot(keyRegion, paths.root, id)
   const $ = load(withBullets(template, fields))
   const headlineField = $('.page .headline [data-field]').first().attr('data-field')
   const editable = $('.page .headline [data-field],.page > p [data-field],article li [data-field]')
@@ -286,7 +278,7 @@ export async function planResume(
   if (posting.sourceHash !== sourceHash)
     throw Error('The posting changed. Refresh its requirements.')
   const description = posting.text
-  const version = digest(current.raw)
+  const version = digest(raw)
   const facts = {
     company: job.company,
     title: job.title,
@@ -312,7 +304,6 @@ export async function planResume(
   const view = {
     id,
     region,
-    branched: tailored(current, { raw, template }),
     version,
     contextHash,
     runId: readJson<string | null>(runPath(key, paths), null),

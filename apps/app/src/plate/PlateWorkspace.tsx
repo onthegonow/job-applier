@@ -169,23 +169,6 @@ function Edit(props: PlateLeafProps) {
   )
 }
 export type { Suggestion }
-type LiveChange = Pick<Suggestion, 'field' | 'text'> & Partial<Suggestion>
-export function resumeSuggestions(
-  changes: LiveChange[],
-  fields: Record<string, string>,
-  run: string,
-  resolved?: Record<string, string>,
-): Suggestion[] {
-  return changes.flatMap((c) => {
-    if (
-      !Object.hasOwn(fields, c.field) ||
-      resolved?.[c.field] === run ||
-      (fields[c.field] === c.text && !c.placeholder)
-    )
-      return []
-    return [{ ...c, reason: c.reason ?? '', requirementIds: c.requirementIds ?? [] }]
-  })
-}
 export type PlateSnapshot = {
   value: Value
   fields: Record<string, string>
@@ -200,6 +183,8 @@ type Props = {
   kind: 'resume' | 'letter'
   fields: Record<string, string>
   changes: Suggestion[]
+  /** How many suggestions are left out, because their line was rewritten. */
+  outdated?: number
   requirements: { id: string; text: string }[]
   html?: string
   initial?: Pick<PlateSnapshot, 'value' | 'discussions'>
@@ -222,6 +207,7 @@ export function PlateWorkspace({
   kind,
   fields: input,
   changes: proposals,
+  outdated,
   html,
   requirements,
   initial,
@@ -503,6 +489,11 @@ export function PlateWorkspace({
                     </>
                   ) : (
                     <p className="text-sm">{m.changes__emptyReview()}</p>
+                  )}
+                  {!!outdated && (
+                    <p className="text-xs text-muted-foreground">
+                      {m.changes__outdated({ count: outdated })}
+                    </p>
                   )}
                   <EditGroups edits={changes} selected={selected}>
                     {({ id, text, reason, requirementIds, placeholder, example, impact }, i) => (

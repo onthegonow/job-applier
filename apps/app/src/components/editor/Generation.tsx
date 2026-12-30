@@ -117,16 +117,19 @@ type State = ReturnType<typeof useGeneration>
 export function GenerateButton({
   state,
   existing,
+  asks = existing,
   disabled,
   onStart,
 }: {
   state: State
   existing: boolean
+  /** Whether something the person has not settled goes away. */
+  asks?: boolean
   disabled: boolean
   onStart?: () => void
 }) {
   const [confirm, show] = useState(false)
-  const { document, region, running, blocked, generate } = state
+  const { document, running, blocked, generate } = state
   const start = () => {
     show(false)
     onStart?.()
@@ -138,7 +141,7 @@ export function GenerateButton({
       variant="outline"
       size="sm"
       disabled={disabled || blocked}
-      onClick={existing ? undefined : start}
+      onClick={asks ? undefined : start}
     >
       <RefreshCw className={running ? 'animate-spin' : undefined} />
       {running
@@ -152,7 +155,7 @@ export function GenerateButton({
             : m.gen__resume()}
     </Button>
   )
-  if (!existing) return trigger
+  if (!asks) return trigger
   return (
     <Dialog open={confirm} onOpenChange={show}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
@@ -162,7 +165,7 @@ export function GenerateButton({
             <span className="block pe-6">{letter ? m.gen__letterTitle() : m.gen__title()}</span>
           </DialogTitle>
           <DialogDescription>
-            {letter ? m.gen__letterMessage() : m.gen__message({ region: region ?? '' })}
+            {letter ? m.gen__letterMessage() : m.gen__message()}
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
@@ -330,14 +333,20 @@ export function ResumeGeneration({
   plan,
   state,
   version,
+  open,
   disabled,
-}: Omit<ReturnType<typeof useResumeGeneration>, 'answer'> & { disabled: boolean }) {
+}: Omit<ReturnType<typeof useResumeGeneration>, 'answer'> & {
+  /** Whether suggestions wait for a decision. */
+  open: boolean
+  disabled: boolean
+}) {
   const [report, show] = useState(false)
   return (
     <>
       <GenerateButton
         state={state}
-        existing={!!plan.data?.branched || !!plan.data?.runId}
+        existing={!!plan.data?.runId}
+        asks={open}
         disabled={disabled || plan.data?.version !== version}
       />
       {plan.isError ? (

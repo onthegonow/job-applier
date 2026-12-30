@@ -31,7 +31,6 @@ async function evidence(services: Services, input: Key) {
     companyInfo(services, input),
     listApprovedFormEvidence(services.catalogSheets),
   ])
-  const parent = await treeParent(services, input.id, input.region === 'EU' ? 'eu' : 'us')
   const notes = await savedNotes(
     services.kysely,
     input.id,
@@ -42,12 +41,10 @@ async function evidence(services: Services, input: Key) {
     sourceHash,
     companyInfo: company,
     notes,
-    parent,
     answers: answers.map((a) => a.question + ' — ' + a.answer),
   }
 }
-type Found = Awaited<ReturnType<typeof evidence>>
-export type Evidence = Omit<Found, 'parent'> & Partial<Pick<Found, 'parent'>>
+export type Evidence = Awaited<ReturnType<typeof evidence>>
 /**
  * Refuses a résumé that cannot be sent yet, and says when it is not tailored to the job. A job whose
  * region is not settled is left to the preparation, which asks for it.
