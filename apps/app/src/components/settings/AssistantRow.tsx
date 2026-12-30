@@ -40,9 +40,10 @@ type Input = {
   releaseThread?: boolean
   connect?: string
   disconnect?: string
+  unasked?: boolean
 }
 
-function useChange() {
+export function useChange() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: async ({ check = [], ...input }: Input) => {

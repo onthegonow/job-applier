@@ -47,6 +47,15 @@ export const AssistantView = z.object({
   /** Whether it has the app's plugin. Null while the assistant is not installed. */
   tools: Connection.nullable(),
   thread: z.enum(['chosen', 'declined', 'open']),
+  /** The person's answer to letting it use the app's tools without a question, where it can. */
+  questions: z
+    .object({
+      /** Null until the person answers. */
+      off: z.boolean().nullable(),
+      /** The installed plugin's hook has asked this app about a call, so the answer reaches it. */
+      works: z.boolean(),
+    })
+    .nullable(),
 })
 
 /** The chosen main thread, whichever assistant it is in. */
@@ -89,6 +98,8 @@ export const SetupInput = z.object({
   connect: z.string().max(50).optional(),
   /** Takes them away again. */
   disconnect: z.string().max(50).optional(),
+  /** Whether the assistant may use the app's harmless tools without asking the person each time. */
+  unasked: z.boolean().optional(),
 })
 
 export const AssistantLook = z.object({ problem: Blocker.nullable() })

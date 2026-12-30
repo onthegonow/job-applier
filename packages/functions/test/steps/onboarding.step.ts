@@ -61,6 +61,22 @@ export const findsTheAppSetUp = pikkuScenarioStep<void, { complete: boolean }>({
   },
 })
 
+export const letsClaudeAskLess = pikkuScenarioStep<void, { off: boolean }>({
+  name: 'letsClaudeAskLess',
+  description: 'lets Claude run the app without asking, and has it ask again',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const answer = async (input: { unasked?: boolean }) =>
+      (await post('/assistant/setup', input)).assistants.map(({ questions }) => questions?.off)
+    // ChatGPT is never offered this.
+    assert.deepEqual(await answer({}), [undefined, null])
+    assert.deepEqual(await answer({ unasked: true }), [undefined, true])
+    assert.deepEqual(await answer({ unasked: false }), [undefined, false])
+    return { off: false }
+  },
+})
+
 export const makesABranch = pikkuScenarioStep<void, { branchId: string }>({
   name: 'makesABranch',
   description:

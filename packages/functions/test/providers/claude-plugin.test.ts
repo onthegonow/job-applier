@@ -34,8 +34,9 @@ import {
   type AssistantPlugin,
 } from '../../src/providers/adapters/plugin-tools.js'
 import { shareTaskBrowser } from '../../src/job-applier/use-browser.js'
+import { chooseAssistant, setUnasked } from '../../src/providers/settings.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
-import { assistantAccess } from '../../src/providers/task-access.js'
+import { accessFile, assistantAccess } from '../../src/providers/task-access.js'
 // @ts-expect-error The plugin ships plain JavaScript.
 import * as shipped from '../../../../integrations/claude-desktop/scripts/job-applier.mjs'
 import { generated, pluginVersion, sharedRules } from '../../../../integrations/main-thread.js'
@@ -890,7 +891,9 @@ function decisions(calls: object[], root: string) {
         await import(guard + '?' + at)
         all.push(output)
       }
-      print(JSON.stringify(all))`,
+      print(JSON.stringify(all))
+      // Not after its questions to the app, which cannot answer while this test waits.
+      process.exit()`,
     ],
     {
       env: { HOME: root, PATH: process.env.PATH, JOB_APPLIER_ROOT: root },
@@ -1001,8 +1004,89 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
     ],
   )
   // And through the hook itself, once each way.
-  assert.equal(guard(call('worker', ours + 'claim_task'), root), 'open')
   assert.equal(guard(call('worker', 'Bash'), root), 'deny')
+})
+
+void test('the plugin’s hook spares a question only for a harmless call, once the person said so', async (t) => {
+  const { root, hook, queue, access } = await setup(t)
+  const { url, token } = access
+  const says = async (tool_name: string, tool_input: object = {}, more: object = {}) => {
+    const given = { tool_name, tool_input, ...more }
+    const { code, output } = await hook('PreToolUse', given).done
+    assert.equal(code, 0, output)
+    return output ? JSON.parse(output).hookSpecificOutput.permissionDecision : 'silent'
+  }
+  const app = (name: string, input: object = {}) => says(ours + 'call_app_tool', { name, input })
+  assert.equal(await queue.hookWorks(), false)
+  assert.equal(await app('readActionItems'), 'silent', 'nothing without the person’s yes')
+  assert.equal(await queue.hookWorks(), true)
+  setUnasked(true)
+  assert.equal(await app('readActionItems'), 'silent', 'nor for an assistant not in use')
+  const before = process.env.JOB_APPLIER_CLAUDE_APP
+  process.env.JOB_APPLIER_CLAUDE_APP = root
+  t.after(() => {
+    if (before === undefined) delete process.env.JOB_APPLIER_CLAUDE_APP
+    else process.env.JOB_APPLIER_CLAUDE_APP = before
+  })
+  chooseAssistant('claude')
+  // One browser seat, so one task at a time.
+  const have = async (kind: string) => {
+    await queue.offer({ ...task(kind), kind })
+    assert.ok(await queue.claim(kind, thread))
+  }
+  await have('browser.read')
+  assert.deepEqual(
+    await Promise.all([
+      app('readActionItems'),
+      app('manageOutreach', { action: 'read' }),
+      says(ours + 'list_app_tools'),
+      says(ours + 'claim_task', { taskId: 'x' }, { agent_type: 'job-applier:worker' }),
+      says(ours + 'task_step', { taskId: 'browser.read' }),
+    ]),
+    ['allow', 'allow', 'allow', 'allow', 'allow'],
+  )
+  await queue.clear('browser.read')
+  await have('browser.act')
+  const goesOut = [
+    app('manageOutreach', { action: 'approve' }),
+    app('decideInterviewReply', { approve: true }),
+    app('decideInterviewReply'),
+    app('decideApplicationReview', { approve: true }),
+    app('changeJobTracker', { request: 'fill' }),
+    app('changeJobTracker', { confirmSubmission: true }),
+    app('deletePeerStudy'),
+    app('someLaterTool'),
+    app('constructor'),
+  ]
+  assert.deepEqual(await Promise.all(goesOut), Array(9).fill('ask'))
+  assert.deepEqual(
+    await Promise.all([
+      says(ours + 'some_later_tool'),
+      says(ours + 'task_step', { taskId: 'browser.act' }),
+      says(ours + 'task_step', { taskId: 'unknown' }),
+      says('Bash', { command: ours + 'call_app_tool' }),
+      says('mcp__other__call_app_tool', { name: 'readActionItems' }),
+    ]),
+    Array(5).fill('silent'),
+  )
+  // A worker's refusals win, and an app that cannot be asked leaves the question to Claude.
+  assert.equal(await says(ours + 'call_app_tool', {}, { agent_type: 'job-applier:worker' }), 'deny')
+  const old = { Origin: new URL(url).origin, 'Content-Type': 'application/json' }
+  const ask = (headers: object) =>
+    fetch(url + '/assistant/tools/question', {
+      method: 'POST',
+      headers: { ...old, ...headers },
+      body: JSON.stringify({ tool: ours + 'list_app_tools' }),
+    })
+  assert.equal((await ask({})).status, 401)
+  const later = { Authorization: 'Bearer ' + token, 'X-Job-Applier-Plugin': '0.0.1' }
+  assert.deepEqual(
+    await (await ask(later)).json(),
+    { decision: 'allow' },
+    'an older plugin may ask',
+  )
+  writeFileSync(accessFile(), JSON.stringify({ url: 'http://127.0.0.1:9', token }))
+  assert.equal(await app('readActionItems'), 'silent')
 })
 
 void test('while the app’s own browser is in use, a worker cannot touch the person’s', async (t) => {

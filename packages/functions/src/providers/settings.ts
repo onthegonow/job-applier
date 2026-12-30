@@ -18,6 +18,8 @@ const Settings = z.looseObject({
   provider: z.string().optional(),
   /** Assistants for which the person did not want a main thread. */
   withoutThread: z.array(z.string()).optional(),
+  /** Whether the assistant may use the app's harmless tools without a question. Left out, not answered. */
+  unasked: z.boolean().optional(),
 })
 type Settings = z.infer<typeof Settings>
 
@@ -55,6 +57,10 @@ export function declineThread(id: string) {
   const { withoutThread = [] } = readSettings() ?? {}
   change({ withoutThread: [...new Set([...withoutThread, id])] })
 }
+
+export const setUnasked = (unasked: boolean) => change({ unasked })
+/** Only while the assistant in use is the one whose step in setup shows this choice. */
+export const runsUnasked = () => !!activeAssistant()?.hook && readSettings()?.unasked === true
 
 /**
  * The assistant that new work goes to: the person's choice, or the only one installed until

@@ -6,7 +6,7 @@ import { nextRun } from '../../lib/start-once.js'
 import { refuseInPreview } from '../../lib/preview.js'
 import { chosenProvider, providerFor } from '../../providers/registry.js'
 import { assistantById, installedAssistants, isInstalled } from '../../providers/detect.js'
-import { chooseAssistant, declineThread } from '../../providers/settings.js'
+import { chooseAssistant, declineThread, setUnasked } from '../../providers/settings.js'
 import { checkRun, connectTools, readSetup } from '../../providers/setup.js'
 import { postSetup, setUpFromTerminal } from '../../providers/terminal-setup.js'
 import {
@@ -51,7 +51,7 @@ export const setUpAssistant = pikkuSessionlessFunc({
   output: SetupView,
   func: async ({ kysely, workflowService }, input, { rpc }) => {
     const { choose, check, withoutThread, releaseThread: release, connect, disconnect } = input
-    if (Object.values(input).some(Boolean)) refuseInPreview()
+    if (Object.values(input).some((value) => value !== undefined)) refuseInPreview()
     const services = { kysely, workflowService }
     for (const id of [connect, disconnect]) {
       const app = id && assistantById(id)
@@ -65,6 +65,7 @@ export const setUpAssistant = pikkuSessionlessFunc({
     if (choose) chooseAssistant(choose)
     if (release) await releaseThread(kysely)
     if (withoutThread) declineThread(withoutThread)
+    if (input.unasked !== undefined) setUnasked(input.unasked)
     if (check) {
       const app = assistantById(check)
       if (check !== 'all' && !(app && isInstalled(app)))

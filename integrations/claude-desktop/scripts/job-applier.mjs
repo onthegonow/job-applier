@@ -108,7 +108,7 @@ export function notice({ target, root }) {
 
 export const localFile = (...parts) => join(currentApp().root, 'local', ...parts)
 /** Sent with every call, so the app can refuse code that is not its own. */
-const plugin = { version: '0.6.12' }
+const plugin = { version: '0.6.13' }
 export const { version } = plugin
 
 /** The status of the refusal that says how to update this plugin. Its error has the cause `version`. */
@@ -129,6 +129,13 @@ export const call = (path, body, timeoutMs) => post('tasks/' + path, body, timeo
  * comes back in the app's words, which are for the main thread to read.
  */
 export const appTool = (path, body) => post('tools/' + path, body, 30_000, true)
+
+/**
+ * Whether Claude has to ask the person before this call: `allow`, `ask`, or null to leave it to
+ * Claude. The app decides, because it holds the person's choice and knows what each call does.
+ */
+export const questionFor = async (tool, input) =>
+  (await post('tools/question', { tool, input }, 3000)).decision
 
 /** The main thread's scheduled check: `poll`, or `acknowledge` with the last sequence it handled. */
 export const updates = (path, body) => post('updates/' + path, body, 30_000, true)
