@@ -851,15 +851,19 @@ const chrome = 'mcp__claude-in-chrome__'
 const gmail = 'mcp__f0930f65-78d5-4f9e-9d65-000000000000__'
 
 /** Runs the shipped guard as the desktop app does before a tool call. */
-function guard(input: unknown, root: string, folder = plugin, path = process.env.PATH) {
+async function guard(input: unknown, root: string, folder = plugin, path = process.env.PATH) {
   // Without a matcher the hook runs before every tool.
   const [{ matcher, hooks }] = json('hooks/hooks.json').hooks.PreToolUse
   assert.equal(matcher, undefined)
-  const { status, stdout } = spawnSync('/bin/sh', ['-c', hooks[0].command], {
+  // Not in this process's way: its server answers the guard.
+  const child = spawn('/bin/sh', ['-c', hooks[0].command], {
     env: { HOME: root, PATH: path, CLAUDE_PLUGIN_ROOT: folder, JOB_APPLIER_ROOT: root },
-    input: typeof input === 'string' ? input : JSON.stringify(input),
-    encoding: 'utf8',
+    stdio: ['pipe', 'pipe', 'ignore'],
   })
+  let stdout = ''
+  child.stdout.on('data', (chunk) => (stdout += chunk))
+  child.stdin.end(typeof input === 'string' ? input : JSON.stringify(input))
+  const status = await new Promise((done) => child.on('close', done))
   if (status !== 0) return status === 2 ? 'blocked' : 'failed ' + status
   if (!stdout) return 'open'
   const { hookEventName, permissionDecision } = JSON.parse(stdout).hookSpecificOutput
@@ -1004,7 +1008,7 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
     ],
   )
   // And through the hook itself, once each way.
-  assert.equal(guard(call('worker', 'Bash'), root), 'deny')
+  assert.equal(await guard(call('worker', 'Bash'), root), 'deny')
 })
 
 void test('the plugin’s hook spares a question only for a harmless call, once the person said so', async (t) => {
@@ -1105,25 +1109,25 @@ void test('while the app’s own browser is in use, a worker cannot touch the pe
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ownBrowser }))
   }
   choose(true)
-  assert.equal(use(chrome + 'computer'), 'deny')
-  assert.equal(use(ours + 'task_step'), 'open')
+  assert.equal(await use(chrome + 'computer'), 'deny')
+  assert.equal(await use(ours + 'task_step'), 'open')
   choose(false)
-  assert.equal(use(chrome + 'computer'), 'open')
+  assert.equal(await use(chrome + 'computer'), 'open')
 
   // The app writes that file: a task that went to the person's browser opens it, until it ends.
   await db.insertInto('jobApplierBackgroundBrowser').values({ id: 1, inUse: 1 }).execute()
   await shareTaskBrowser(db)
-  assert.equal(use(chrome + 'computer'), 'deny')
+  assert.equal(await use(chrome + 'computer'), 'deny')
   const queue = taskQueue(db)
   const browser = { use: 'person' as const, again: null, moves: 1 }
   const task = { taskId: 'moved', provider: 'claude', kind: 'browser.read', deadlineMs: 60_000 }
   await queue.offer({ ...task, prompt: 'synthetic', schema: {}, browser })
   const { claimToken } = (await queue.claim('moved', 'worker'))!
   await shareTaskBrowser(db)
-  assert.equal(use(chrome + 'computer'), 'open')
+  assert.equal(await use(chrome + 'computer'), 'open')
   await queue.submit('moved', claimToken, '{}')
   await shareTaskBrowser(db)
-  assert.equal(use(chrome + 'computer'), 'deny')
+  assert.equal(await use(chrome + 'computer'), 'deny')
 })
 
 void test('the guard blocks our agents when it cannot decide, and nobody else ever', async (t) => {
@@ -1138,19 +1142,19 @@ void test('the guard blocks our agents when it cannot decide, and nobody else ev
     { tool_name: 'Write', tool_input: { content: JSON.stringify(ourCall) } },
     { agent_type: 'other', tool_name: 'X', tool_input: { agent_type: 'job-applier:worker' } },
   ]
-  for (const other of others) assert.equal(guard(other, root), 'open', JSON.stringify(other))
-  assert.equal(guard({ agent_type: 'job-applier:mail-reader' }, root), 'blocked')
-  assert.equal(guard(JSON.stringify(ourCall).slice(0, -1), root), 'blocked')
-  assert.equal(guard(JSON.stringify(ourCall, null, 2), root), 'open')
+  for (const other of others) assert.equal(await guard(other, root), 'open', JSON.stringify(other))
+  assert.equal(await guard({ agent_type: 'job-applier:mail-reader' }, root), 'blocked')
+  assert.equal(await guard(JSON.stringify(ourCall).slice(0, -1), root), 'blocked')
+  assert.equal(await guard(JSON.stringify(ourCall, null, 2), root), 'open')
   const broken = join(root, 'broken')
   cpSync(plugin, broken, { recursive: true })
   writeFileSync(join(broken, 'scripts/guard.mjs'), 'this is not a program')
-  assert.equal(guard(ourCall, root, broken), 'blocked')
-  assert.equal(guard(others[0], root, broken), 'open')
+  assert.equal(await guard(ourCall, root, broken), 'blocked')
+  assert.equal(await guard(others[0], root, broken), 'open')
   // No Bun and no Node.js on this Mac.
   writeFileSync(join(broken, 'scripts/run.sh'), 'exit 1')
-  assert.equal(guard(ourCall, root, broken), 'blocked')
-  assert.equal(guard(others[0], root, broken), 'open')
+  assert.equal(await guard(ourCall, root, broken), 'blocked')
+  assert.equal(await guard(others[0], root, broken), 'open')
 })
 
 void test('browser and mail tasks reach only the agent that the guard has just seen', async (t) => {
@@ -1161,7 +1165,7 @@ void test('browser and mail tasks reach only the agent that the guard has just s
   await queue.offer({ ...task('mail'), kind: 'connector.gmail.read' })
   const claim = async (agent?: string) => {
     if (agent)
-      guard(
+      await guard(
         {
           agent_type: 'job-applier:' + agent,
           tool_name: ours + 'claim_task',
