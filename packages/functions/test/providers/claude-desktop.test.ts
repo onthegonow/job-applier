@@ -17,6 +17,7 @@ import {
   claimNext,
   mcpClient,
   plugin,
+  type McpClient,
 } from './assistant-server.test.js'
 import { outreachSteps } from '../../src/job-applier/outreach-steps.js'
 import { bindSteps, type StepHandler } from '../../src/providers/task-steps.js'
@@ -30,7 +31,7 @@ const closeAll = async () => {
 after(closeAll)
 
 /** A stand-in for the desktop app's worker, on the real MCP server and routes. */
-async function standIn(client: ReturnType<typeof mcpClient>, reply: FakeReply) {
+async function standIn(client: McpClient, reply: FakeReply) {
   const { taskId, claimToken } = await claimNext(client)
   if ('hang' in reply) {
     // A worker that never answers loses its claim. Two more get the task, then it has failed.
@@ -46,13 +47,22 @@ async function standIn(client: ReturnType<typeof mcpClient>, reply: FakeReply) {
   if (JSON.parse(first.text).result === 'repair') await client.tool('submit_result', given)
 }
 
+type Machine = { server: Awaited<ReturnType<typeof assistantServer>>; client: McpClient }
+let shared: Machine | undefined
 contractCases('claude', async (reply) => {
-  await closeAll()
-  const server = await assistantServer()
-  const client = mcpClient(server.root)
-  open.push(() => server.close(), client.close)
-  await client.ready
-  claudeHasPlugin()
+  // Cases whose worker answers share a server. One that hangs asks for tasks until it is closed.
+  const hangs = 'hang' in reply
+  if (!shared || hangs) {
+    await closeAll()
+    const server = await assistantServer()
+    shared = { server, client: mcpClient(server.root) }
+    open.push(() => server.close(), shared.client.close)
+    await shared.client.ready
+    claudeHasPlugin()
+  }
+  const { server, client } = shared
+  if (hangs) shared = undefined
+  await server.db.deleteFrom('jobApplierAssistantTasks').execute()
   standIn(client, reply).catch(() => {})
   return claudeDesktopProvider({ kysely: server.db, app: server.root })
 })
@@ -69,18 +79,21 @@ const request = (changes: Partial<TaskRequest<{ ok: boolean }>> = {}) => ({
   ...changes,
 })
 
-async function setup(t: TestContext, { plugin = true } = {}) {
+async function appOnly(t: TestContext, { plugin = true } = {}) {
   await closeAll()
   const server = await assistantServer()
-  const client = mcpClient(server.root)
-  t.after(async () => {
-    client.close()
-    await server.close()
-  })
-  await client.ready
+  t.after(server.close)
   claudeHasPlugin(plugin)
   const provider = claudeDesktopProvider({ kysely: server.db, app: server.root })
-  return { ...server, client, provider }
+  return { ...server, provider }
+}
+/** The app and the plugin's own server, as a worker has them. */
+async function setup(t: TestContext, options = {}) {
+  const app = await appOnly(t, options)
+  const client = mcpClient(app.root)
+  t.after(client.close)
+  await client.ready
+  return { ...app, client }
 }
 
 void test('an unclaimed task outlives its deadline, which counts from the claim', async (t) => {
@@ -206,7 +219,7 @@ void test('task text reaches only the claim: not the list, logs, arguments or er
 })
 
 void test('the routes refuse a caller without the token and any preview copy', async (t) => {
-  const { access, db } = await setup(t)
+  const { access, db } = await appOnly(t)
   assert.equal(statSync(accessFile()).mode & 0o777, 0o600)
   const send = (token: string, version = pluginVersion) =>
     fetch(access.url + '/assistant/tasks/list', {
@@ -239,7 +252,7 @@ void test('the routes refuse a caller without the token and any preview copy', a
 })
 
 void test('a main thread on an old plugin is named as such until it is heard again', async (t) => {
-  const { access, db, provider, queue } = await setup(t)
+  const { access, db, provider, queue } = await appOnly(t)
   const thread = '00000000-0000-4000-8000-000000000001'
   const refuse = async (path: string, body: unknown) => {
     const headers = {
@@ -272,7 +285,7 @@ void test('a main thread on an old plugin is named as such until it is heard aga
 })
 
 void test('an old plugin is told how to update by every tool of both assistants', async (t) => {
-  const { root, requests, access } = await setup(t)
+  const { root, requests, access } = await appOnly(t)
   // An app without code to publish leaves the plugin with its own.
   writeFileSync(accessFile(), JSON.stringify({ url: access.url, token: access.token }))
   // Both plugins ship these scripts. ChatGPT's server is started with --main-thread.
@@ -309,7 +322,7 @@ void test('an old plugin is told how to update by every tool of both assistants'
 })
 
 void test('each start looks for the plugin, and names it when it is missing', async (t) => {
-  const { provider, queue } = await setup(t, { plugin: false })
+  const { provider, queue } = await appOnly(t, { plugin: false })
   await provider.start(request())
   const state = await provider.check('synthetic-task')
   assert.ok(state.state === 'failed' && state.error.code === 'unavailable')
@@ -322,7 +335,7 @@ void test('each start looks for the plugin, and names it when it is missing', as
 })
 
 void test('other capabilities are unavailable and store no text', async (t) => {
-  const { provider, db } = await setup(t)
+  const { provider, db } = await appOnly(t)
   const result = await complete(provider, request({ capability: 'connector.calendar.write' }))
   assert.equal(!result.ok && result.error.code, 'unavailable')
   const row = await db.selectFrom('jobApplierAssistantTasks').selectAll().executeTakeFirstOrThrow()
@@ -396,7 +409,7 @@ const post = (access: { url: string; token: string }, path: string, body: unknow
   })
 
 void test('a browser worker asks for leave from saved context, across a restart', async (t) => {
-  const { db, provider, access, stop, start, logged } = await setup(t)
+  const { db, provider, access, stop, start, logged } = await appOnly(t)
   const calls: unknown[] = []
   stubSteps(t, async (_services, context, call) => {
     calls.push({ context, call })
