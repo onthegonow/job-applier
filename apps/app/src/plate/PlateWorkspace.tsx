@@ -18,16 +18,7 @@ import {
 } from 'platejs/react'
 import { getInlineSuggestionData } from '@platejs/suggestion'
 import { SuggestionPlugin } from '@platejs/suggestion/react'
-import {
-  FileText,
-  Eye,
-  Pen,
-  PencilLine,
-  ChevronDown,
-  Check,
-  X,
-  MessageSquareText,
-} from 'lucide-react'
+import { Eye, Pen, PencilLine, ChevronDown, Check, X, MessageSquareText } from 'lucide-react'
 import { Editor, EditorContainer } from '@project/blocks/ui/editor'
 
 import {
@@ -216,7 +207,7 @@ export function PlateWorkspace({
   onSelect,
   locked = false,
   pdf,
-  print: printing,
+  print = false,
   onPrint,
   shaped,
   summary,
@@ -228,9 +219,6 @@ export function PlateWorkspace({
   const { pending, fields, blocked, authored } = useMemo(() => project(value), [value])
   const [mode, setMode] = useState(pending.size ? 'suggestion' : 'editing')
   const [showComments, toggleComments] = usePaneOpen('plate:' + kind + ':comments', true)
-  const [ownPrint, setOwnPrint] = useState(false)
-  const print = printing ?? ownPrint
-  const setPrint = onPrint ?? setOwnPrint
   const modes = [
     { value: 'editing', label: m.lab__editing(), icon: Pen },
     { value: 'suggestion', label: m.lab__suggesting(), icon: PencilLine },
@@ -378,7 +366,7 @@ export function PlateWorkspace({
                       onValueChange={(next) => {
                         editor.setOption(SuggestionPlugin, 'isSuggesting', next === 'suggestion')
                         setMode(next)
-                        setPrint(false)
+                        onPrint?.(false)
                       }}
                     >
                       {modes.map(({ label, value, icon: Icon }) => (
@@ -401,17 +389,6 @@ export function PlateWorkspace({
                 {showComments ? m.lab__hide() : m.lab__show()}
               </Button>
               <CommentComposer show={() => toggleComments(true)} />
-              {pdf && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-pressed={print}
-                  onClick={() => setPrint(!print)}
-                >
-                  {print ? <PencilLine /> : <FileText />}
-                  {print ? m.lab__back() : m.lab__print()}
-                </Button>
-              )}
               {blocked && (
                 <span
                   role="status"

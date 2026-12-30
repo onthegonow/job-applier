@@ -5,7 +5,7 @@ import { resumeSuggestions } from '@/plate/suggestion'
 import { SuggestionSummary } from '@/plate/SuggestionPanel'
 import { decisionsOf } from '@/plate/decisions'
 import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
-import { GitBranch, ChevronRight } from 'lucide-react'
+import { ChevronRight, FileText, GitBranch, PencilLine } from 'lucide-react'
 import { ResumeGeneration, useResumeGeneration } from '@/components/editor/Generation'
 import { openingPair, opposite, postingSide, views, withPosting } from '@/lib/comparison'
 import { usePaneChoice, usePaneScroll } from '@/lib/pane'
@@ -459,6 +459,7 @@ function Draft({
     if (saved.branched) callbacks.current.onBranch()
   }
   const editable = data && !readOnly && !source.error
+  const printing = print && !citing
   return (
     <DocumentPane
       kind={kind}
@@ -472,6 +473,22 @@ function Draft({
               open={!!suggestions.length}
               disabled={busy || conflict}
             />
+          )}
+          {editable && (
+            // Here and not in the editor, which a chosen requirement covers with its evidence.
+            <Button
+              size="sm"
+              variant="outline"
+              aria-pressed={printing}
+              disabled={locked && !result}
+              onClick={() => {
+                select()
+                setPrint(!printing)
+              }}
+            >
+              {printing ? <PencilLine /> : <FileText />}
+              {printing ? m.lab__back() : m.lab__print()}
+            </Button>
           )}
           {editable && (
             <Button asChild size="sm" variant="link">
