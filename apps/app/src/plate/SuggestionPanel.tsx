@@ -36,7 +36,7 @@ export function Impact({
   requirements: Requirement[]
 }) {
   if (!impact) return null
-  const { level, before, after, moves, requirementId } = impact
+  const { level, before, after, moves, requirementId, more } = impact
   const at = requirements.findIndex(({ id }) => id === requirementId)
   return (
     <span className="flex flex-col items-start gap-1 text-xs">
@@ -53,6 +53,7 @@ export function Impact({
           {m.impact__helps({ number: at + 1, text: requirements[at].text })}
         </span>
       )}
+      {!!more && <span className="font-medium">{m.impact__more({ count: more })}</span>}
     </span>
   )
 }
@@ -97,6 +98,24 @@ export function EditGroups<T extends Pick<Suggestion, 'impact'> & { id: string }
   )
 }
 
+function OverviewText({ overview }: { overview: NonNullable<Proposal['overview']> }) {
+  // Older suggestions have it as one text.
+  if (typeof overview === 'string')
+    return <p className="whitespace-pre-wrap wrap-anywhere">{asI18n(overview)}</p>
+  const part = (title: ReturnType<typeof asI18n>, body: string) => (
+    <div className="wrap-anywhere">
+      <dt className="text-xs font-medium text-muted-foreground">{title}</dt>
+      <dd>{asI18n(body)}</dd>
+    </div>
+  )
+  return (
+    <dl className="grid gap-2">
+      {part(m.ask__issue(), overview.issue)}
+      {part(m.ask__fix(), overview.fix)}
+    </dl>
+  )
+}
+
 export function SuggestionSummary({
   generation,
   proposal: { overview, questions = [], eligible },
@@ -116,6 +135,8 @@ export function SuggestionSummary({
   show: Show
 }) {
   const { state, answer } = generation
+  // The questions with words in them that are not saved yet. Leaving the field saves them.
+  const [typed, setTyped] = useState<string[]>([])
   const answers = state.status.data?.answers ?? []
   const now = answers.filter(({ runId }) => runId === state.runId)
   const earlier = answers.filter(({ runId }) => runId !== state.runId)
@@ -124,9 +145,9 @@ export function SuggestionSummary({
   return (
     <div className="grid gap-4 border-b pb-4 text-sm">
       {eligible && overview && (
-        <section className="grid gap-1">
+        <section className="grid gap-2">
           <h2 className="font-semibold">{m.ask__overview()}</h2>
-          <p className="whitespace-pre-wrap wrap-anywhere">{asI18n(overview)}</p>
+          <OverviewText overview={overview} />
         </section>
       )}
       {!!questions.length && (
@@ -146,14 +167,26 @@ export function SuggestionSummary({
               place={fields[question.field] ?? ''}
               locked={locked}
               show={show}
+              onType={(has) =>
+                setTyped((all) => [
+                  ...all.filter((each) => each !== question.id),
+                  ...(has ? [question.id] : []),
+                ])
+              }
             />
           ))}
-          {!!now.length && (
-            <div role="status" className="grid justify-items-start gap-2">
-              <p>{m.ask__regenerate()}</p>
-              <GenerateButton state={state} existing asks={open} disabled={locked} />
-            </div>
-          )}
+          <div className="grid justify-items-start gap-2">
+            <GenerateButton
+              state={state}
+              existing
+              asks={open}
+              disabled={locked || (!now.length && !typed.length)}
+              label={m.ask__use()}
+            />
+            <p role="status" className="text-xs text-muted-foreground">
+              {m.ask__answered({ count: now.length, total: questions.length })}
+            </p>
+          </div>
         </section>
       )}
       {!!earlier.length && (
@@ -193,6 +226,7 @@ function Ask({
   place,
   locked,
   show,
+  onType,
 }: {
   runId: string
   question: Question
@@ -202,6 +236,7 @@ function Ask({
   place: string
   locked: boolean
   show: Show
+  onType: (has: boolean) => void
 }) {
   const { draft, edit, saved: kept } = useDraft<{ text: string }>(`answer:${runId}:${id}`)
   const [failed, setFailed] = useState<unknown>()
@@ -265,7 +300,10 @@ function Ask({
             value={text}
             maxLength={2000}
             disabled={locked}
-            onChange={(event) => edit({ text: event.target.value })}
+            onChange={(event) => {
+              edit({ text: event.target.value })
+              onType(!!event.target.value.trim())
+            }}
             onBlur={leave}
           />
           <div className="flex flex-wrap items-center gap-2">

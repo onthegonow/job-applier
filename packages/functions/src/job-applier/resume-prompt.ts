@@ -7,7 +7,7 @@ export const resumePrompt = [
   ...list('# Task', [
     'Tailor the supplied résumé to this role with the few edits that help the most. Return an overview, up to three questions and up to five edits.',
     'Read the entire posting (description), the full résumé (resume) and all requirements before you write anything.',
-    'The requirements are ranked, the most important first. Respect that order.',
+    'The requirements are ranked, the most important first. The rank decides only between edits or questions that would otherwise help equally.',
     'assessment, when supplied, is an earlier opinion on how far this same résumé shows each requirement, by requirement number. Start from it. Correct it only for a reason you can point to in the résumé.',
   ]),
   ...list('# Facts', [
@@ -20,7 +20,8 @@ export const resumePrompt = [
     'Neither a question nor anything you suppose may become a claim, in an edit, a reason or the overview.',
   ]),
   ...list('# Edits', [
-    'Choose the edits that move the most important requirements the furthest. Fewer edits are better: never fill up to five, and return none if none helps.',
+    'Choose the edits with the most leverage. First, close as many gaps as you can: requirements that are missing or only partial. Second, do it in as few sentences as you can: one sentence that proves three requirements beats three that prove one each. Rank comes last.',
+    'Fewer edits are better: never fill up to five, and return none if none helps.',
     'Keep the current layout and make minimal edits. Return only changed fields, each once, and only fields listed in editable: headline, summary and experience.',
     'headlineField, when supplied, is the headline. Tailor only its suffix, to the highest-ranked requirements that are supported. Use a different opening only when a specific requirement clearly justifies it. Then justify it in the reason and cite that requirement. Never change historical job titles.',
     'The opening summary must show strong, supported fit.',
@@ -30,8 +31,8 @@ export const resumePrompt = [
     'adds is "evidence" when the edit shows a supported fact that the résumé did not show there before, and "wording" when it says the same thing better.',
   ]),
   ...list('# Questions', [
-    'Ask for up to three missing facts that would help the application most, the most helpful first. Ask instead of inventing, and ask none if none would help.',
-    'Ask about a gap in an important requirement also when no line of the résumé covers it yet.',
+    'Ask for up to three missing facts, the ones first whose answer could close the most gaps. Ask instead of inventing, and ask none if none would help.',
+    'Ask about a gap also when no line of the résumé covers it yet.',
     'question is one short question that the applicant can answer with a project, decision, number or outcome. Never imply that they have done it: write “Have you …? If so, …”, not “When you …”.',
     'helps says briefly what an answer would show the employer.',
     'requirementIds holds one to three ids, only of requirements that the answer itself would help to show.',
@@ -39,20 +40,22 @@ export const resumePrompt = [
     'Never ask what the evidence already answers. The résumé can hold lines that the applicant wrote or changed for this job, so check every line of it first. Never ask again about a gap that an exclusion covers, or about a requirement in declined, when supplied.',
   ]),
   ...list('# Overview', [
-    'Write three to five short, plain sentences to the applicant: how well the résumé fits this role, the two or three gaps that matter most, and what these edits would change.',
+    'Write exactly two plain sentences to the applicant, each no longer than 25 words.',
+    'issue is one sentence: the biggest issue that this résumé has for this role.',
+    'fix is one sentence: the best way to solve that issue. Name the edit that does it, or the fact that the applicant would have to add when no edit can.',
     'Be honest and specific. Do not promise more than the edits do. Give no score, percentage or requirement number, and do not repeat the questions.',
   ]),
 ].join('\n')
 
 const parts =
-  '"overview":"plain sentences","questions":[{"question":"Have you …? If so, …","helps":"what an answer would show","requirementIds":["exact id"],"field":"t12"}],"changes":[{"field":"t12","text":"revised field","reason":"why this edit helps","requirementIds":["exact id"],"adds":"evidence|wording"}]'
+  '"overview":{"issue":"…","fix":"…"},"questions":[{"question":"Have you …? If so, …","helps":"what an answer would show","requirementIds":["exact id"],"field":"t12"}],"changes":[{"field":"t12","text":"revised field","reason":"why this edit helps","requirementIds":["exact id"],"adds":"evidence|wording"}]'
 
 export const resumeDraftPrompt = ['# Answer', 'Return only JSON {' + parts + '}.'].join('\n')
 
 export const resumeReviewPrompt = [
   ...list('# Your part', [
     'You are the sole independent adversarial reviewer and editor. In one pass, challenge the supplied draft, amend it yourself and assess the amended text.',
-    'Return the complete final overview, questions and changes, relative to the original résumé and including what you keep. Preserve strong phrasing. Remove unsupported claims and edits that do not earn their place, fix the opening and address the top priorities with verified examples.',
+    'Return the complete final overview, questions and changes, relative to the original résumé and including what you keep. Preserve strong phrasing. Remove unsupported claims and edits that do not earn their place, fix the opening and close the most gaps in the fewest sentences, with verified examples.',
     'Restore the preferred headline opening unless the exception is justified. For any exception, explain in critique.opening why the suffix alone is insufficient and cite the exact requirement ID.',
     'Challenge each question too: drop one that the evidence answers, that implies the applicant has done something or that would not help.',
   ]),

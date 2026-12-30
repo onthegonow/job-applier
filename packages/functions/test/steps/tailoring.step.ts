@@ -123,7 +123,7 @@ export const answersTheQuestion = pikkuScenarioStep<DocumentRun, { answer: strin
     const read = () =>
       app.post('/editor/generation/status', { id: jobId, region, document, runId } as const)
     const { overview, questions, changes } = (await read()).proposal!
-    assert.equal(overview, bakerOverview)
+    assert.deepEqual(overview, bakerOverview)
     const { level, before, after } = changes[0].impact!
     assert.deepEqual([level, before, after], ['high', 'missing', 'covered'])
     const { id, question } = questions![0]
