@@ -134,6 +134,13 @@ async function look(
     // The plugin finds each copy of the app itself, so one that another copy installed can work.
     tools: tools === 'other_copy' && heard?.works ? 'shared' : tools,
     thread: binding?.assistant === id ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
+    questions:
+      installed && app.hook
+        ? {
+            off: readSettings()?.unasked ?? null,
+            works: await taskQueue(services.kysely).hookWorks(),
+          }
+        : null,
   }
 }
 

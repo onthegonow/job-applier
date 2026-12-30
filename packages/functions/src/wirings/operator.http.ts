@@ -3,6 +3,7 @@ import {
   acknowledgeMainThread,
   callOperatorTool,
   listOperatorTools,
+  needsQuestion,
   pollMainThread,
 } from '../functions/operator/operator.function.js'
 import {
@@ -11,6 +12,7 @@ import {
   releaseMainThread,
 } from '../functions/providers/main-thread.function.js'
 import {
+  anyPlugin,
   assistantOnly,
   currentPlugin,
   heardFromThread,
@@ -31,6 +33,14 @@ wireHTTP({
   auth: false,
   func: callOperatorTool,
   middleware: [localOperator, currentPlugin, heardFromThread],
+})
+// The hook that asks comes with the installed plugin, which can be older than the app.
+wireHTTP({
+  method: 'post',
+  route: '/assistant/tools/question',
+  auth: false,
+  func: needsQuestion,
+  middleware: [localOperator, anyPlugin],
 })
 // The main thread's scheduled check. Reading is apart from everything that acts, so it may run
 // with nobody there.

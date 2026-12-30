@@ -16,6 +16,8 @@ export type AssistantApp = {
   wokenBy: 'heartbeat' | 'plugin'
   /** The variable that holds the thread's ID inside that assistant's own shell. */
   threadVariable: string
+  /** Its plugin can answer whether a call of the app's tools needs a question. */
+  hook?: true
 }
 
 const codexProgram =
@@ -41,6 +43,7 @@ export const claudeApp: AssistantApp = {
   icon: 'asterisk',
   wokenBy: 'plugin',
   threadVariable: 'CLAUDE_CODE_SESSION_ID',
+  hook: true,
 }
 
 export const assistantApps: readonly AssistantApp[] = [chatGptApp, claudeApp]

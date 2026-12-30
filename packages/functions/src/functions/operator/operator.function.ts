@@ -9,6 +9,9 @@ import { JobId } from '../../schemas/applications/application-cli.schemas.js'
 import { FeedView } from '../../job-applier/inbox.schemas.js'
 import { checkFeed } from '../../job-applier/lead-feed.js'
 import { ActionItem, WorkItem } from '../../job-applier/action-items.schemas.js'
+import { hookTool } from '../../providers/adapters/plugin-files.js'
+import { runsUnasked } from '../../providers/settings.js'
+import { taskQueue } from '../../providers/task-queue.js'
 import { TrackerActivity, TrackerRow } from '../../job-applier/tracker.schemas.js'
 
 export const OpportunityInput = z.object({ jobId: JobId })
@@ -35,6 +38,108 @@ export const OperatorCall = z.object({
   input: z.record(z.string(), Json).optional(),
 })
 export const OperatorAnswer = z.object({ result: Json })
+
+/**
+ * The tools that the person can let the assistant use without a question: each stays on this Mac and can
+ * be undone or done again. Any other tool, also one that is new here, asks.
+ */
+const harmless = [
+  'readOnboarding',
+  'chooseAssistant',
+  'findResumes',
+  'saveMainResume',
+  'readMainResume',
+  'getResumeReading',
+  'approveMainResume',
+  'readResumeAgain',
+  'saveResumePreferences',
+  'listResumes',
+  'setMainResume',
+  'forkResume',
+  'readResumeBranches',
+  'createResumeBranch',
+  'updateResume',
+  'setResumeFolder',
+  'previewResumeMerge',
+  'mergeResumeUp',
+  'importResumes',
+  'exportResumePdfs',
+  'exportLetterPdf',
+  'suggestJobSearch',
+  'saveJobSearch',
+  'readSearchTargets',
+  'saveSearchTargets',
+  'readSearchPriorities',
+  'saveSearchPriorities',
+  'finishOnboarding',
+  'setUpBrowser',
+  'browseInBackground',
+  'startJobSearch',
+  'readJobSearchRun',
+  'startRequirementExtraction',
+  'readRequirementExtraction',
+  'readActionItems',
+  'readOpportunity',
+  'addJob',
+  'readJobTracker',
+  'setTrackerArchive',
+  'getPause',
+  'setPause',
+  'readAgentUpdates',
+  'listMailToSettle',
+  'settleMail',
+  'readResumePlan',
+  'readLetterOutline',
+  'startDocumentGeneration',
+  'getDocumentGeneration',
+  'answerResumeQuestion',
+  'decideDocumentProposal',
+  'startApplicationReview',
+  'getJobApplierRun',
+  'listLocalSubmissionForms',
+  'startAnswerFill',
+  'readAnswerFill',
+  'getLocalSubmissionForm',
+  'editLocalSubmissionAnswer',
+  'getInterviewReplies',
+  'saveInterviewReplyDraft',
+  'settleInterviewReplySend',
+  'readInterviewPrep',
+  'readInterviewScores',
+  'startInterviewScoring',
+  'listPeerStudies',
+  'readPeerStudy',
+  'startPeerStudy',
+  'votePeerProfile',
+  'decidePeerSuggestion',
+  'placePeerSuggestions',
+  'commentOnPeerExamples',
+  'learnFromPeerPicks',
+]
+/** Of these only the calls named here are. The others send, fill in a form or approve. */
+const harmlessWhen: Record<string, (input: Record<string, unknown>) => boolean> = {
+  decideInterviewReply: ({ approve }) => approve === false,
+  decideApplicationReview: ({ approve }) => approve === false,
+  manageOutreach: ({ action }) =>
+    ['read', 'find', 'edit', 'cancel', 'photo', 'wentOut', 'didNot'].some((a) => a === action),
+  changeJobTracker: ({ request, confirmSubmission }) =>
+    confirmSubmission === undefined &&
+    (request === undefined || request === 'capture' || request === 'lead'),
+}
+const isHarmless = ({ name, input = {} }: z.infer<typeof OperatorCall>) =>
+  harmless.includes(name) || (Object.hasOwn(harmlessWhen, name) && harmlessWhen[name](input))
+/** The plugin's other tools that run without a question too. A step of a task depends on it. */
+const around = [
+  'list_tasks',
+  'claim_task',
+  'submit_result',
+  'release_task',
+  'read_main_thread',
+  'bind_main_thread',
+  'release_main_thread',
+  'use_app',
+  'list_app_tools',
+]
 
 /** The thread as the assistant itself reports it, never as the model writes it. */
 const MainThread = z.string().max(100).optional()
@@ -188,6 +293,34 @@ export const callOperatorTool = pikkuSessionlessFunc({
     if (!Object.hasOwn(tools, name) || !Object.hasOwn(getMCPToolsMeta(), name))
       throw new NotFoundError('No such tool.')
     return { result: (await tools[name as keyof typeof tools]()) as JSONValue }
+  },
+})
+
+export const QuestionInput = z.object({
+  tool: z.string().max(200),
+  input: z.record(z.string(), Json).optional(),
+})
+export const Question = z.object({ decision: z.enum(['allow', 'ask']).nullable() })
+/** The plugin's hook asks this before each call of its tools. */
+export const needsQuestion = pikkuSessionlessFunc({
+  description:
+    'Say whether the assistant has to ask the person before this call of the plugin. It never does the call.',
+  auth: false,
+  input: QuestionInput,
+  output: Question,
+  func: async ({ kysely }, { tool, input = {} }) => {
+    const queue = taskQueue(kysely)
+    await queue.hookAsked()
+    const allow = { decision: runsUnasked() ? ('allow' as const) : null }
+    const name = hookTool(tool)
+    if (name === 'call_app_tool') {
+      const { data } = OperatorCall.safeParse(input)
+      return data && isHarmless(data) ? allow : { decision: 'ask' as const }
+    }
+    // The other steps lead to a form that is filled in or a message that is sent.
+    const reads =
+      name === 'task_step' && (await queue.onlyReads(z.string().catch('').parse(input.taskId)))
+    return reads || around.some((each) => each === name) ? allow : { decision: null }
   },
 })
 

@@ -16,7 +16,8 @@ import {
 } from '@/lib/onboarding'
 import { studyOf, usePeerStudies, useStartStudy, type Started } from '@/lib/peers'
 import { problem, whatFailed } from '@/lib/preview'
-import { useAutomationRefusal } from '@/lib/provider'
+import { useAssistants, useAutomationRefusal, type Assistant } from '@/lib/provider'
+import { AssistantQuestions } from './AssistantQuestions'
 import { AssistantRow } from './AssistantRow'
 import { Ranking } from './Ranking'
 import { ResumeBranches } from './ResumeBranches'
@@ -73,7 +74,7 @@ function RoleExamplesOffer({ role }: { role: string }) {
 }
 
 type Step = {
-  id: 'resume' | 'roles' | 'search' | 'examples' | 'ranking' | 'branches'
+  id: 'questions' | 'resume' | 'roles' | 'search' | 'examples' | 'ranking' | 'branches'
   title: I18nString
   result: I18nString | null
   done: boolean
@@ -114,7 +115,11 @@ function searchResult({ search, browser }: Onboarding) {
 }
 
 /** Every step with what was chosen in it, in the order in which each one feeds the next. */
-function useSteps(data: Onboarding | undefined, browserFirst: boolean): Step[] {
+function useSteps(
+  data: Onboarding | undefined,
+  assistant: Assistant | undefined,
+  browserFirst: boolean,
+): Step[] {
   const targets = useSearchTargets().data
   const weights = useRanking().data?.weights
   const branches = useResumeBranches().data?.branches
@@ -126,7 +131,21 @@ function useSteps(data: Onboarding | undefined, browserFirst: boolean): Step[] {
   const industries = targets?.industries.map(({ name }) => name) ?? search?.industries ?? []
   const made = branches?.filter((branch) => branch.resume).length ?? 0
   const connected = !browser.browser || browser.use === 'person' || browser.linkedin === 'signed_in'
+  const questions = assistant?.questions
   return [
+    ...(questions
+      ? [
+          {
+            id: 'questions' as const,
+            title: m.questions__title({ name: assistant.name }),
+            result: questions.off ? m.questions__on() : m.questions__off(),
+            done: questions.off !== null,
+            // Offered once, while somebody sets the app up.
+            optional: complete,
+            content: <AssistantQuestions {...assistant} />,
+          },
+        ]
+      : []),
     {
       id: 'resume',
       title: m.setup__resume(),
@@ -204,13 +223,22 @@ export function SetupFlow({
 }) {
   const query = useOnboarding()
   const { data } = query
-  const steps = useSteps(data, focus === 'browser')
+  const assistants = useAssistants()
+  const { active } = assistants.data ?? {}
+  const assistant = assistants.data?.assistants.find(({ id }) => id === active)
+  const steps = useSteps(data, assistant, focus === 'browser')
   // Kept from the first look: a step the person works in must not close when it is saved.
   const [first, setFirst] = useState<string | null>()
-  if (first === undefined && data)
+  if (first === undefined && data && !assistants.isPending)
     setFirst(steps.find((step) => !step.done && !step.optional)?.id ?? null)
   const [chosen, choose] = useState<Partial<Record<string, boolean>>>({})
   const set = (id: string, open: boolean) => choose((all) => ({ ...all, [id]: open }))
+  // The first step can appear later, once its assistant is chosen. It then opens by itself.
+  const [offered, offer] = useState(false)
+  if (!offered && first !== undefined && !focus && steps[0]?.id === 'questions') {
+    offer(true)
+    if (!steps[0].done && !steps[0].optional) set('questions', true)
+  }
   // The browser choice is part of the search.
   const target = focus === 'browser' ? 'search' : focus
   const here = target === 'assistant' || steps.some(({ id }) => id === target)

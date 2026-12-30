@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { claudeHasPlugin } from './assistant-server.test.js'
+import { runsUnasked } from '../../src/providers/settings.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { answerAsWorker, app, mac } from './setup-machine.test.js'
 
@@ -275,6 +276,33 @@ for (const { id, before, fresh, bad } of [
     await assert.rejects(setup({ connect: id }), /did not accept/)
     assert.equal(read(), bad, 'what cannot be read is not written over')
   })
+
+void test('only Claude can go ahead without asking, only on a yes, and it is taken back', async (t) => {
+  const { claudeConfig, settings } = mac(t, { chatGpt: true, claude: true })
+  const { setup } = await app(t)
+  const before = readFileSync(claudeConfig, 'utf8')
+  const off = async (input = {}) => {
+    const { assistants } = await setup(input)
+    assert.equal(of(assistants, 'codex').questions, null)
+    return of(assistants, 'claude').questions?.off
+  }
+  assert.equal(await off({ choose: 'claude' }), null)
+  assert.equal(runsUnasked(), false)
+  for (const unasked of [false, true, true]) {
+    assert.equal(await off({ unasked }), unasked)
+    assert.equal(runsUnasked(), unasked)
+  }
+  assert.equal(await off({ choose: 'codex' }), true)
+  assert.equal(runsUnasked(), false, 'not while its step is out of sight')
+  await setup({ choose: 'claude' })
+  process.env.JOB_APPLIER_PREVIEW = '1'
+  t.after(() => delete process.env.JOB_APPLIER_PREVIEW)
+  await assert.rejects(setup({ unasked: false }), /preview/i)
+  delete process.env.JOB_APPLIER_PREVIEW
+  assert.equal(await off({ unasked: false }), false)
+  assert.match(settings()!, /"unasked": false/)
+  assert.equal(readFileSync(claudeConfig, 'utf8'), before, 'Claude’s own settings stay as they are')
+})
 
 void test('without the program that installs plugins, setup says what to open', async (t) => {
   const { root } = mac(t, { claude: true })

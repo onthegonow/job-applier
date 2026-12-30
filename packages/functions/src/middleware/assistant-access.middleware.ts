@@ -24,6 +24,17 @@ const Calling = z.object({
   caller: z.object({ thread: z.string().optional() }).optional(),
 })
 
+export const anyPlugin = pikkuMiddleware({
+  name: 'anyPlugin',
+  description:
+    "Requires this installation's assistant token, from a plugin of any version. Refuses everything in a preview copy.",
+  func: async (_services, { http }, next) => {
+    if (!allowsAssistant(http?.request?.header('authorization')))
+      throw new UnauthorizedError('Use the Job Applier plugin.')
+    await next()
+  },
+})
+
 export const assistantOnly = pikkuMiddleware({
   name: 'assistantOnly',
   description:

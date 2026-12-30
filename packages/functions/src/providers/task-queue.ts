@@ -12,6 +12,8 @@ import {
   type BrowserUse,
   type ErrorCode,
   type TaskError,
+  Capability,
+  changesOutside,
 } from './contract.js'
 import { parseAnswer } from './parse-answer.js'
 
@@ -145,6 +147,8 @@ const awaited = (e: ExpressionBuilder<DB, typeof tasks>) =>
 export type TaskQueue = ReturnType<typeof taskQueue>
 
 /** Tasks a desktop assistant collects. Every change is one conditional statement. */
+const pluginHook = 'plugin hook'
+
 export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
   /** Workflow runs that can still act. */
   const openRuns = db
@@ -432,6 +436,21 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       if (row.partsRead < promptParts(row.prompt).length) return null
       if (!(await update(taskId, claimHash, { claimMs: now() }))) return null
       return { handler: row.stepHandler, context: JSON.parse(row.stepContext ?? '{}') as unknown }
+    },
+
+    /** The hook of an installed plugin asked about a call, so it can spare questions. */
+    hookAsked: () => saw(pluginHook),
+    hookWorks: async () => (await lastSeen(pluginHook)) !== null,
+
+    /** Whether the calls of this claimed task change nothing outside. */
+    async onlyReads(taskId: string) {
+      const row = await db
+        .selectFrom(tasks)
+        .select('kind')
+        .where('taskId', '=', taskId)
+        .where('state', '=', 'claimed')
+        .executeTakeFirst()
+      return !!row && !changesOutside(Capability.parse(row.kind))
     },
 
     async submit(
