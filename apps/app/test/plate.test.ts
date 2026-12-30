@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPlateEditor } from 'platejs/react'
 import { SuggestionPlugin } from '@platejs/suggestion/react'
-import { makeDocument, project, resolveSuggestions } from '../src/plate/model'
+import { makeDocument, project, resolveSuggestions, withoutMarks } from '../src/plate/model'
+import { resumeSuggestions } from '../src/plate/suggestion'
 import { fixedFields } from '../src/plate/fields'
 
 const fields = { t1: 'Name', t2: 'First bullet', t3: 'Another bullet' }
@@ -41,6 +42,28 @@ void test('reject, accept, undo, redo and manual edits preserve the export bound
   editor.tf.select({ path: [0, 0], offset: 0 })
   editor.tf.insertText('[[manual]]')
   assert.equal(saved().fields.t1, '[[manual]]Name')
+})
+void test('a suggestion for a line that was rewritten since is left out, with its marks', () => {
+  const proposed = [
+    { field: 't2', original: 'First bullet', text: 'Better first bullet' },
+    { field: 't3', original: 'Another bullet', text: 'Better other bullet' },
+    { field: 't9', original: 'Removed bullet', text: 'Better removed bullet' },
+  ]
+  const shown = (now: Record<string, string>, resolved?: Record<string, string>) => {
+    const { suggestions, outdated } = resumeSuggestions(proposed, now, 'run', resolved)
+    return [suggestions.map(({ field }) => field), outdated]
+  }
+  assert.deepEqual(shown(fields), [['t2', 't3'], 1])
+  const rewritten = { ...fields, t3: 'My own bullet' }
+  assert.deepEqual(shown(rewritten), [['t2'], 2])
+  // One that was decided, or whose text is there already, is not left out but done.
+  assert.deepEqual(shown(rewritten, { t3: 'run', t9: 'run' }), [['t2'], 0])
+  assert.deepEqual(shown({ ...fields, t2: 'Better first bullet' }), [['t3'], 1])
+
+  const { suggestions } = resumeSuggestions(proposed, fields, 'run')
+  const saved = withoutMarks(makeDocument(fields, suggestions), new Set(['t2']))
+  assert.deepEqual([project(saved).fields, [...project(saved).pending]], [fields, ['t2']])
+  assert.doesNotMatch(JSON.stringify(saved[2]), /suggestion|Better/)
 })
 void test('field boundaries, pending text and split identifiers survive keyboard editing', () => {
   const editor = setup()

@@ -1,11 +1,4 @@
-import {
-  hasEditor,
-  jobRegion,
-  parentSnapshot,
-  type Draft,
-  renderDraft,
-  soleRegion,
-} from './drafts.js'
+import { jobRegion, soleRegion } from './drafts.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { load } from 'cheerio'
@@ -88,15 +81,7 @@ function localDate(): string {
   return `${date.getFullYear()}-${month}-${day}`
 }
 
-export function letterInputs(
-  id: string,
-  job: JobRecord,
-  region: Region,
-  paths: JobApplierPaths,
-  useMain = false,
-  parent?: Draft | null,
-) {
-  const key = region === 'EU' ? 'eu' : 'us'
+export function letterInputs(id: string, job: JobRecord, region: Region, paths: JobApplierPaths) {
   const profileFile = join(paths.local, 'letter-profile.json')
   // The main résumé needs no other source.
   const profile = pathExists(profileFile) ? readJson<LetterProfile>(profileFile) : null
@@ -126,9 +111,8 @@ export function letterInputs(
     if (!linkedin || !release.html.includes(linkedin))
       throw new Error('LinkedIn profile and résumé do not match.')
   }
-  const main =
-    useMain && hasEditor(key, paths.root) ? (parent ?? parentSnapshot(key, paths.root, id)) : null
-  const page = main ? renderDraft(main.template, main.fields) : release.html
+  // The job's own copy, or its parent when there is none.
+  const page = release.html
   const cv = load(page)
   // A résumé set up by hand can have these as plain text.
   const top = resumeContact(page)

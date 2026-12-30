@@ -48,6 +48,7 @@ import {
   documentProposal,
   documentProposals,
   nextForProposal,
+  rewritten,
   writtenFrom,
 } from '../../job-applier/document-proposals.js'
 import { hasPrompts, resume } from '../../job-applier/drafts.js'
@@ -58,7 +59,7 @@ import { generationSentence, stepTitle } from '../../lib/step-name.js'
 export const readResumePlan = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Call this after forkResume and before startDocumentGeneration with `document: resume`, which takes the `version` and `contextHash` it returns. It names the job’s active résumé revision, generated from the parent of the job’s own fork, or else from the main for this region. `runId` is the last generation: getDocumentGeneration shows its proposal, and decideDocumentProposal takes the person’s answer.',
+    'Call this after forkResume and before startDocumentGeneration with `document: resume`, which takes the `version` and `contextHash` it returns. It names the job’s active résumé revision, written from the job’s own fork as it is now, with every edit in it, or else from the main for this region. `runId` is the last generation: getDocumentGeneration shows its proposal, and decideDocumentProposal takes the person’s answer.',
   auth: false,
   readonly: true,
   input: OutlineKey,
@@ -120,9 +121,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
       throw new ConflictError('No requirements were found in the job description.')
     if (
       !data.replace &&
-      (previousDocument?.current?.edited ||
-        previousDocument?.current?.text.trim() ||
-        resume?.view.branched)
+      (previousDocument?.current?.edited || previousDocument?.current?.text.trim())
     )
       throw new ConflictError('Confirm before replacing a draft.')
     return lockedApplication(
@@ -152,7 +151,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
 export const getDocumentGeneration = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person the `overview`, then each of the `questions`, then the `changes` in their order, each with its `original`, `text` and `reason`. `impact` says how much a change helps and what it does for its main requirement. Null means polish: say so, and claim no more for it. Save what they answer to a question with answerResumeQuestion. `answers` has what they said before. An older proposal can have no overview, questions or impact, and a `placeholder` that asks for a detail. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter is `waiting` until they answered, and has `appliedVersion` once it is the saved one. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
+    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person the `overview`, then each of the `questions`, then the `changes` in their order, each with its `original`, `text` and `reason`. `impact` says how much a change helps and what it does for its main requirement. Null means polish: say so, and claim no more for it. Save what they answer to a question with answerResumeQuestion. `answers` has what they said before. Leave out the changes whose `field` is in `outdated`: the person rewrote those lines since, so accepting skips them. An older proposal can have no overview, questions or impact, and a `placeholder` that asks for a detail. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter is `waiting` until they answered, and has `appliedVersion` once it is the saved one. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
   auth: false,
   readonly: true,
   input: GenerationRun,
@@ -196,6 +195,7 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
       }),
       ...(proposal?.document === 'resume' && {
         answers: (await savedAnswers(kysely, id)).answers,
+        outdated: await rewritten(proposal),
       }),
     }
   },
@@ -249,7 +249,7 @@ export const decideDocumentProposal = pikkuSessionlessFunc({
       note:
         document === 'letter' && !approve
           ? 'This proposal is not waiting, so nothing changed. If its text is the saved letter, generate a new one with `replace` or let the person edit it on the Letters page.'
-          : 'This proposal was answered before, or its text is in use already. Nothing changed.',
+          : 'This proposal was answered before, or its text is in use already, or its lines were rewritten since. Nothing changed.',
     }
     const found = await find()
     if (!found)

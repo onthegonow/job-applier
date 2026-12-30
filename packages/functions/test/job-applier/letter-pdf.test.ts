@@ -30,6 +30,7 @@ import {
   bakerRequirements,
   bakerReviewed,
   bakerTailored,
+  documentAsked,
   judgedMissing,
   plainRenderer,
 } from '../lib/fixtures/areas/documents.js'
@@ -366,7 +367,11 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   const progress = (document: string, runId: string) =>
     tool('getDocumentGeneration', { ...key, document, runId })
   const write = async (answer: object) => {
-    await answerNext(() => answer)
+    await answerNext((prompt) => {
+      // Also when a letter exists, it is written from the job's own résumé.
+      assert.ok(documentAsked(prompt).resume.includes(bakerLine.after))
+      return answer
+    })
     await answerNext((prompt) => ({ ...answer, ...judgedMissing(prompt) }))
   }
   const reach = (document: string, runId: string) =>
@@ -387,6 +392,16 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   await answerNext(bakerReviewed)
   await reach('resume', tailoring.runId)
   assert.deepEqual(await waiting(), ['resumeDraft'])
+  // It is no longer offered for a line that the person rewrote, and is again with the old wording.
+  const lines = (await app.post('/editor/getResume', { region: 'eu', jobId })).fields
+  const summary = Object.keys(lines).find((field) => lines[field] === bakerLine.before)!
+  const rewrite = (...change: string[]) =>
+    app.post('/editor/saveResume', { region: 'eu', jobId, changes: { [summary]: change } })
+  await rewrite(bakerLine.before, 'Bakes for three hospitals.')
+  assert.deepEqual(await waiting(), [])
+  assert.deepEqual((await progress('resume', tailoring.runId)).outdated, [summary])
+  assert.equal((await decide('resume', tailoring.runId)).state, 'already')
+  await rewrite('Bakes for three hospitals.', bakerLine.before)
   await refused('startApplicationReview', review, /waits for the person.*decideDocumentProposal/)
   const pdfs = async () => (await tool('exportResumePdfs', { resume: resume.id })).pdfs[0]
   assert.match((await pdfs()).note, /without its proposal.*decideDocumentProposal/)

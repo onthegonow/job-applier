@@ -102,6 +102,7 @@ export function SuggestionSummary({
   proposal: { overview, questions = [], eligible },
   requirements,
   fields,
+  open,
   locked,
   show,
 }: {
@@ -109,6 +110,8 @@ export function SuggestionSummary({
   proposal: Proposal
   requirements: Requirement[]
   fields: Record<string, string>
+  /** Whether suggestions wait for a decision. */
+  open: boolean
   locked: boolean
   show: Show
 }) {
@@ -148,7 +151,7 @@ export function SuggestionSummary({
           {!!now.length && (
             <div role="status" className="grid justify-items-start gap-2">
               <p>{m.ask__regenerate()}</p>
-              <GenerateButton state={state} existing disabled={locked} />
+              <GenerateButton state={state} existing asks={open} disabled={locked} />
             </div>
           )}
         </section>

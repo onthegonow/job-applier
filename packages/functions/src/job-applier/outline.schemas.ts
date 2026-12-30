@@ -34,7 +34,6 @@ export const DocumentKey = OutlineKey.extend({
   document: z.enum(['letter', 'resume']),
 })
 export const ResumePlan = OutlineKey.extend({
-  branched: z.boolean(),
   version: z.string(),
   contextHash: z.string(),
   runId: z.string().nullable(),
@@ -256,6 +255,8 @@ export const GenerationStatus = z.object({
   proposal: Proposal.optional(),
   /** For a résumé: every answer the person gave to its questions for this job, earlier runs too. */
   answers: z.array(SavedAnswer).optional(),
+  /** For a résumé: the fields of the changes whose line was rewritten since. Nobody is asked about them. */
+  outdated: z.array(z.string()).optional(),
   /** Whether a letter waits for the person's yes. */
   waiting: z.boolean().optional(),
 })

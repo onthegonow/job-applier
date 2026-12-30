@@ -6,7 +6,7 @@ const list = (title: string, lines: string[]) => [title, ...lines.map((line) => 
 export const resumePrompt = [
   ...list('# Task', [
     'Tailor the supplied résumé to this role with the few edits that help the most. Return an overview, up to three questions and up to five edits.',
-    'Read the entire posting (description), the full parent résumé (resume) and all requirements before you write anything.',
+    'Read the entire posting (description), the full résumé (resume) and all requirements before you write anything.',
     'The requirements are ranked, the most important first. Respect that order.',
     'assessment, when supplied, is an earlier opinion on how far this same résumé shows each requirement, by requirement number. Start from it. Correct it only for a reason you can point to in the résumé.',
   ]),
@@ -36,7 +36,7 @@ export const resumePrompt = [
     'helps says briefly what an answer would show the employer.',
     'requirementIds holds one to three ids, only of requirements that the answer itself would help to show.',
     'field is the editable field where an answer would go, or the one beside which it would.',
-    'Never ask what the evidence already answers. Never ask again about a gap that an exclusion covers, or about a requirement in declined, when supplied.',
+    'Never ask what the evidence already answers. The résumé can hold lines that the applicant wrote or changed for this job, so check every line of it first. Never ask again about a gap that an exclusion covers, or about a requirement in declined, when supplied.',
   ]),
   ...list('# Overview', [
     'Write three to five short, plain sentences to the applicant: how well the résumé fits this role, the two or three gaps that matter most, and what these edits would change.',

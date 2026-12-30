@@ -21,7 +21,8 @@ import { assessment } from './assessment.js'
 import { listSubmissionQuestionTable } from './forms.js'
 import { feed, settings } from './inbox.js'
 import { letterPdfStates } from './letter-pdf.js'
-import { documentProposals } from './document-proposals.js'
+import { documentProposals, fits } from './document-proposals.js'
+import { editorSnapshot } from './drafts.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
 import { pauseState } from './pause.js'
 import { studiesForPerson } from './peer-study.js'
@@ -597,14 +598,14 @@ export async function writtenDrafts(
   jobs: Pick<Sources['jobs'][number], 'id' | 'downloaded'>[],
   paths = jobApplierPaths(),
 ): Promise<Sources['drafts']> {
-  const open = await kysely
+  const undecided = await kysely
     .selectFrom('jobApplierLearningSuggestions as s')
     .innerJoin('jobApplierLearningRuns as r', 'r.runId', 's.runId')
-    .select(['r.jobId', 'r.runId'])
-    .distinct()
+    .select(['r.jobId', 'r.runId', 'r.resume'])
+    .select(['s.field', 's.proposedText', 's.originalText', 's.placeholder'])
     // Rebuilt from old runs, so nobody waits for an answer to them.
     .where('r.recovered', '=', 0)
-    // A suggestion whose last word is an undo is open again. An edit of the text settles nothing.
+    // A suggestion whose last word is an undo is open again. An edit of the text is no decision.
     .where((e) =>
       e.not(
         e.exists(
@@ -629,11 +630,30 @@ export async function writtenDrafts(
       ),
     )
     .execute()
-  const drafts: Sources['drafts'] = open.map(({ jobId, runId }) => ({
-    jobId,
-    document: 'resume',
-    revision: runId,
-  }))
+  // The editor offers nothing for a line that was rewritten since, so that waits for nobody.
+  const texts = new Map<string, Record<string, string> | null>()
+  const textOf = ({ jobId, runId, resume }: (typeof undecided)[number]) => {
+    if (!texts.has(runId))
+      try {
+        const side = resume === 'us' ? 'us' : 'eu'
+        texts.set(runId, editorSnapshot(side, paths.root, jobId).fields)
+      } catch (error) {
+        logger.warn('A résumé could not be read for the Needs-you list.', error as Error)
+        texts.set(runId, null)
+      }
+    return texts.get(runId)
+  }
+  const open = undecided.filter((row) => {
+    const fields = textOf(row)
+    const change = {
+      ...{ field: row.field, text: row.proposedText },
+      ...{ original: row.originalText ?? undefined, placeholder: row.placeholder ?? undefined },
+    }
+    return !fields || fits(fields, change)
+  })
+  const drafts: Sources['drafts'] = [
+    ...new Map(open.map(({ jobId, runId }) => [runId, jobId])),
+  ].map(([runId, jobId]) => ({ jobId, document: 'resume', revision: runId }))
   for (const { id, downloaded } of jobs) {
     if (!downloaded) continue
     try {

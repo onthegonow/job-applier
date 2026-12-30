@@ -146,8 +146,8 @@ const words = (text: string) =>
     .toLowerCase()
     .replace(/[^\p{L}\p{N}%+#]+/gu, '')
 /**
- * The saved assessment of exactly this résumé against exactly these requirements, by their rank. The
- * job's copy counts as long as it still says what its parent says.
+ * The saved assessment of exactly this résumé against exactly these requirements, by their rank. One of
+ * its parent counts too, as long as the job's copy still says the same.
  */
 export function currentAssessment(
   { id, region, resume, requirements }: Snapshot,

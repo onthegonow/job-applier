@@ -199,11 +199,11 @@ void test('resume planning carries the whole parent, full posting and saved prio
     importance: 'required' as const,
     kind: 'qualification' as const,
   }))
-  const { snapshot } = await planResume(
-    { id: '42', region: 'EU' },
-    { companyInfo: '', sourceHash: digest(html), notes: [], answers: [], requirements },
-    paths,
-  )
+  const key = { id: '42', region: 'EU' as const }
+  const evidence = {
+    ...{ companyInfo: '', sourceHash: digest(html), notes: [], answers: [], requirements },
+  }
+  const { snapshot } = await planResume(key, evidence, paths)
   assert.deepEqual(snapshot.requirements, requirements)
   assert.equal(snapshot.resume, 'Name\nProduct Leader\nBuilt tools.\nEducation')
   assert.deepEqual(
@@ -211,6 +211,25 @@ void test('resume planning carries the whole parent, full posting and saved prio
     ['t2', 't3'],
   )
   assert.equal(snapshot.description, 'First line\nLast line')
+
+  // The job's own copy, with a line the person rewrote and one they added, is what counts from then on.
+  const edits = {
+    t1: ['Name', 'Name'],
+    t3: ['Built tools.', 'Built ovens.'],
+    t3b5: ['', 'Holds a permit.'],
+  }
+  await resume('eu', edits, root, '42')
+  const { view, snapshot: own } = await planResume(key, evidence, paths)
+  assert.equal(own.resume, 'Name\nProduct Leader\nBuilt ovens.\nHolds a permit.\nEducation')
+  assert.deepEqual(own.editable.slice(1), [
+    { field: 't3', text: 'Built ovens.' },
+    { field: 't3b5', text: 'Holds a permit.' },
+  ])
+  assert.notEqual(own.contextHash, snapshot.contextHash)
+  assert.notEqual(own.source, snapshot.source)
+  assert.equal(view.version, own.version)
+  const { fields } = await resume('eu-enterprise', undefined, root)
+  assert.equal(fields.t3, 'Built tools.')
 })
 
 void test('review decisions stay local to the job and accepted or typed prompts block readiness', async (t) => {

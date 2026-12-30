@@ -85,6 +85,7 @@ export const bakerLetter = 'Dear team,\n\nI lead a team that bakes bread for hos
 /** What the task's prompt says about the document, which is its last line. */
 export const documentAsked = (prompt: string) =>
   JSON.parse(prompt.split('\n').at(-1)!) as {
+    resume: string
     editable: { field: string; text: string }[]
     requirements: { id: string }[]
   }

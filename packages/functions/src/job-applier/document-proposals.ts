@@ -48,15 +48,29 @@ function letterState(proposal: Written, paths = jobApplierPaths()) {
   }
 }
 
+/**
+ * Whether a change can still be offered for this text. One whose line says something else than when
+ * it was written cannot, as in the editor's `resumeSuggestions`.
+ */
+export const fits = (
+  fields: Record<string, string>,
+  { field, text, original, placeholder }: Written['changes'][number],
+) =>
+  Object.hasOwn(fields, field) &&
+  (fields[field] === text ? !!placeholder : original === undefined || fields[field] === original)
+
 /** The changes that the editor still shows as suggestions. */
 async function openChanges({ id, region, changes }: Written, runId: string, root: string) {
   const { fields, resolved } = await resume(region === 'EU' ? 'eu' : 'us', undefined, root, id)
-  return changes.filter(
-    ({ field, text, placeholder }) =>
-      Object.hasOwn(fields, field) &&
-      resolved[field] !== runId &&
-      (fields[field] !== text || !!placeholder),
-  )
+  return changes.filter((change) => resolved[change.field] !== runId && fits(fields, change))
+}
+
+/** The fields of the changes whose line says neither what it said then nor what they propose. */
+export async function rewritten({ id, region, changes }: Written, paths = jobApplierPaths()) {
+  const { fields } = await resume(region === 'EU' ? 'eu' : 'us', undefined, paths.root, id)
+  return changes
+    .filter((change) => !fits(fields, change) && fields[change.field] !== change.text)
+    .map(({ field }) => field)
 }
 
 const jobState = async (db: SingletonServices['kysely'], jobId: string) => {

@@ -6,7 +6,7 @@ import { usePaneScroll } from '@/lib/pane'
 import { PdfPreview } from '@/components/editor/PdfPreview'
 import { m } from '@/i18n/messages'
 import { PlateWorkspace, type Entry, type PlateSnapshot } from './PlateWorkspace'
-import { project } from './model'
+import { project, withoutMarks } from './model'
 
 type Props = Omit<
   ComponentProps<typeof PlateWorkspace>,
@@ -20,7 +20,7 @@ type Props = Omit<
   onEdit?: (snapshot: PlateSnapshot) => void
   commit?: (snapshot: PlateSnapshot, prior: string[]) => Promise<void>
 }
-function restore(raw: string, fields: Record<string, string>) {
+function restore(raw: string, fields: Record<string, string>, changes: { field: string }[]) {
   if (!raw) return
   const state = JSON.parse(raw) as PlateSnapshot
   const accepted = project(state.value).fields
@@ -31,7 +31,8 @@ function restore(raw: string, fields: Record<string, string>) {
     )
   )
     return
-  return state
+  const value = withoutMarks(state.value, new Set(changes.map(({ field }) => field)))
+  return { ...state, value, pending: [...project(value).pending] }
 }
 export function LiveEditor(props: Props) {
   const { jobId, fork, region, kind: document, run } = props
@@ -62,8 +63,9 @@ function Session({
   commit,
   ...editor
 }: Props & { source: { version: string; snapshot: string } }) {
-  const [initial] = useState(() => restore(source.snapshot, editor.fields))
+  const [initial] = useState(() => restore(source.snapshot, editor.fields, editor.changes))
   const [changes] = useState(editor.changes)
+  const [outdated] = useState(editor.outdated)
   const previous = useRef(initial?.pending ?? changes.map((c) => c.field))
   const version = useRef(source.version)
   const [next, setNext] = useState<PlateSnapshot>()
@@ -139,6 +141,7 @@ function Session({
       <PlateWorkspace
         {...editor}
         changes={changes}
+        outdated={outdated}
         initial={initial}
         pdf={
           editor.kind === 'resume' &&
