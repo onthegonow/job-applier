@@ -28,8 +28,9 @@ type ViewerWindow = Window & {
   PDFViewerApplicationOptions: { setAll: (options: Record<string, unknown>) => void }
 }
 
-const zoomKey = 'pdf:zoom'
-const zoomOption = () => ({ defaultZoomValue: readPane(zoomKey) ?? 'page-width' })
+/** Kept only once the person picks another zoom than the automatic one. */
+const zoomKey = 'pdf:zoom-picked'
+const zoomOption = () => ({ defaultZoomValue: readPane(zoomKey) || 'auto' })
 
 /** Only looking: nothing here changes, saves, prints or opens a file. */
 const options = () => ({
@@ -131,7 +132,10 @@ export function PdfPreview({
         fitToPanel(page)
         app.pdfLinkService.externalLinkEnabled = false
         app.eventBus.on('scalechanging', ({ scale, presetValue }) =>
-          writePane(zoomKey, presetValue ?? String(Math.round(scale * 10_000) / 100)),
+          writePane(
+            zoomKey,
+            presetValue === 'auto' ? '' : (presetValue ?? String(Math.round(scale * 10_000) / 100)),
+          ),
         )
         setViewer(app)
       })
