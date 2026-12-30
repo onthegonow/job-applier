@@ -2,7 +2,7 @@ import { problem } from '@/lib/preview'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { useJob, isSubmitted, type Job } from '@/lib/tracker'
-import { useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import {
   ImageOff,
@@ -23,11 +23,50 @@ import { focused, useLanding } from '@/lib/landing'
 import { useAutomationRefusal } from '@/lib/provider'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@project/blocks/ui/tabs'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
+import { HealthOutreach } from '@/pages/HealthOutreach'
+/** The outreach for one application, and beside it the Health track, which belongs to no job. */
 export function Outreach() {
   const { job } = useJob()
-  return job ? <Board job={job} key={job.id} /> : null
+  const { track } = useSearch({ from: '/app/outreach' })
+  const navigate = useNavigate()
+  return (
+    <Tabs
+      value={track ?? 'jobs'}
+      onValueChange={(next) =>
+        void navigate({
+          to: '/app/outreach',
+          search: ({ jobId }) => ({ jobId, ...(next === 'health' && { track: next }) }),
+        })
+      }
+    >
+      <div className="mx-auto w-full max-w-6xl px-5 pt-5">
+        <TabsList aria-label={m.out__tracks()}>
+          <TabsTrigger value="jobs">{m.out__trackJobs()}</TabsTrigger>
+          <TabsTrigger value="health">{m.out__trackHealth()}</TabsTrigger>
+        </TabsList>
+      </div>
+      <TabsContent value="jobs" className="min-w-0">
+        {job?.downloaded ? (
+          <Board job={job} key={job.id} />
+        ) : (
+          <div className="mx-auto max-w-6xl space-y-3 px-5 py-5 text-sm">
+            <p>{m.out__noJob()}</p>
+            <Button asChild size="sm" variant="outline">
+              <Link to="/app">{m.nav__tracker()}</Link>
+            </Button>
+          </div>
+        )}
+      </TabsContent>
+      <TabsContent value="health" className="min-w-0">
+        <div className="mx-auto w-full max-w-6xl px-5 py-4">
+          <HealthOutreach />
+        </div>
+      </TabsContent>
+    </Tabs>
+  )
 }
 type Person = { id: string; name: string; photo?: string }
 function Profile({
@@ -179,7 +218,7 @@ function Board({ job }: { job: Job }) {
     m.out__replies({ count: leads.filter((l) => l.state === 'replied').length }),
   ]
   return (
-    <main className="mx-auto max-w-6xl space-y-5 px-5 py-7">
+    <main className="mx-auto max-w-6xl space-y-5 px-5 pt-3 pb-7">
       <h1 className="text-xl font-semibold">{m.out__title()}</h1>
       <AssistantNotice feature="outreach" />
       {landing.done && (

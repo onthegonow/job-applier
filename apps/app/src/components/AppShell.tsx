@@ -32,8 +32,12 @@ export function AppShell() {
   const stats = useRouterState({ select: (s) => s.location.search.tab === 'stats' })
   const interviews = path === '/app/interviews'
   const peers = path === '/app/peers'
+  const outreach = path === '/app/outreach'
+  // The clinics of the Health track belong to no job, so no job is shown above them.
+  const health = useRouterState({ select: (s) => s.location.search.track === 'health' })
   const workflow =
     !home &&
+    !(outreach && health) &&
     !interviews &&
     !peers &&
     !['/app/workflows', '/app/rules', '/app/settings'].includes(path)
@@ -155,14 +159,14 @@ export function AppShell() {
             {workflow && current && <Steps job={current} documentBusy={documentBusy} />}
           </header>
           <main
-            key={(workflow ? path + id : path) + ':' + refreshed}
+            key={(workflow && !outreach ? path + id : path) + ':' + refreshed}
             className="min-h-0 flex-1 overflow-auto px-3 pb-6 md:px-6 print:overflow-visible"
           >
             {query.isError && workflow ? (
               <Button onClick={() => void query.refetch()}>{m.job__retry()}</Button>
             ) : query.isPending && workflow ? (
               m.job__loading()
-            ) : workflow && !current && path !== '/app/resume' ? (
+            ) : workflow && !current && path !== '/app/resume' && !outreach ? (
               <Button asChild variant="link">
                 <Link to="/app">{m.nav__tracker()}</Link>
               </Button>
