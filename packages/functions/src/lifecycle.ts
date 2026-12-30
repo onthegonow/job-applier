@@ -52,6 +52,9 @@ export const lifecycle = pikkuServerLifecycle({
       .scheduleRPC(1, 'recoverRequirements', null)
       .catch((error) => logger.warn('Requirements are read at the next schedule.', error))
     await schedulerService
+      .scheduleRPC(1, 'fillApprovedLines', null)
+      .catch((error) => logger.warn('Approved résumé lines are kept at the next launch.', error))
+    await schedulerService
       .scheduleRPC(1, 'recoverPeerStudies', null)
       .catch((error) => logger.warn('Unfinished studies go on with the next schedule.', error))
     const gate = resolveVirtualUserSignIn(await variables.get(VIRTUAL_USER_SIGN_IN_OPT_IN_ENV))

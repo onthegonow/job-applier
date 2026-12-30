@@ -31,6 +31,8 @@ import {
   SetMainResumeInput,
   UpdateResumeInput,
 } from '../../job-applier/resume-tree.schemas.js'
+import { approveExported } from '../../learning/approved-lines.js'
+import { unlessItFails } from '../../learning/learning-store.js'
 import { readRequirementsSoon } from '../../requirements/taken-up.js'
 
 export const listResumes = pikkuSessionlessFunc({
@@ -105,8 +107,13 @@ export const exportResumePdfs = pikkuSessionlessFunc({
   auth: false,
   input: ExportResumePdfsInput,
   output: ExportResumePdfsOutput,
-  func: async ({ kysely, content, workflowService }, { resume }) =>
-    exportPdfs({ kysely, content, workflowService }, resume),
+  func: async ({ kysely, content, catalogSheets, workflowService, logger }, { resume }) => {
+    const made = await exportPdfs({ kysely, content, workflowService }, resume)
+    // Asking for the PDF of this one says that its lines are good. An export of all does not.
+    if (resume && made.pdfs.some(({ state }) => state === 'written' || state === 'kept'))
+      await unlessItFails(logger, () => approveExported({ kysely, catalogSheets }, resume))
+    return made
+  },
 })
 
 export const exportLetterPdf = pikkuSessionlessFunc({

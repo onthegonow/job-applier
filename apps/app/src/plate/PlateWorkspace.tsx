@@ -477,7 +477,19 @@ export function PlateWorkspace({
                     </p>
                   )}
                   <EditGroups edits={changes} selected={selected}>
-                    {({ id, text, reason, requirementIds, placeholder, example, impact }, i) => (
+                    {(
+                      {
+                        id,
+                        text,
+                        reason,
+                        requirementIds,
+                        placeholder,
+                        example,
+                        impact,
+                        approvedFor,
+                      },
+                      i,
+                    ) => (
                       <div className="relative" key={id}>
                         <Button
                           ref={id === wanted ? landing.ref : undefined}
@@ -491,6 +503,11 @@ export function PlateWorkspace({
                           </span>
                           <Impact impact={impact} requirements={requirements} />
                           <span className="font-semibold">{asI18n(text)}</span>
+                          {!!approvedFor && (
+                            <span className="text-xs text-muted-foreground">
+                              {m.changes__approved({ job: approvedFor })}
+                            </span>
+                          )}
                           <span>{asI18n(reason)}</span>
                           {!authored.has(id) &&
                             shaped?.fields[id]?.map((rule) => (

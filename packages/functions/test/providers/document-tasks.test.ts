@@ -9,9 +9,12 @@ import {
 } from '../../src/job-applier/assessment.js'
 import { lookForAssessment } from '../../src/job-applier/document-evidence.js'
 import { acceptReview } from '../../src/job-applier/document-model.js'
+import { resume } from '../../src/job-applier/drafts.js'
 import { runPath } from '../../src/job-applier/outline.js'
 import { writeJson, writePrivate } from '../../src/job-applier/storage.js'
+import { recordEdit } from '../../src/learning/learning-store.js'
 import { runRules } from '../../src/learning/rules.js'
+import { importJobs } from '../../src/job-applier/tracker.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { Extraction } from '../../src/job-applier/requirement.schemas.js'
 import { acceptExtraction, postingSnapshot } from '../../src/job-applier/requirements.js'
@@ -184,6 +187,37 @@ void test('accepted suggestions bring their assessment once the résumé says ju
   assert.deepEqual([saved.text, saved.version], [reviewedText + '\n' + sales, same.version])
   assert.deepEqual(saved.findings, review.validation.findings)
   assert.equal(prompts().length, 2)
+})
+
+void test('earlier lines are kept once at launch, and never while the person still types', async (t) => {
+  const { root, db, run, over, workflows, pauses } = await writing(t, { chatGpt: true })
+  mainResumes(root)
+  await importJobs(db)
+  const write = async (text: string) => {
+    const { fields, version } = await resume('eu', undefined, root, '42')
+    const changes = { sales: [fields.sales, text] }
+    await resume('eu', changes, root, '42', version)
+    await recordEdit(db, { jobId: '42', region: 'eu', atMs: Date.now(), changes, decisions: [] })
+  }
+  const kept = () => db.selectFrom('jobApplierApprovedLines').select(['field', 'text']).execute()
+  await write('Signed six customers.')
+  pauses.held = true
+  await run('fillApprovedLines', undefined)
+  await pauses.reached()
+  await write('Signed six cust')
+  await pauses.next()
+  await pauses.reached()
+  assert.deepEqual(await kept(), [])
+  await write('Signed seven customers.')
+  await pauses.next()
+  await pauses.reached()
+  pauses.held = false
+  await pauses.next()
+  const runs = await workflows.listRuns({ workflowName: 'keepApprovedLines' })
+  assert.equal((await over(runs[0].id)).status, 'completed')
+  assert.deepEqual(await kept(), [{ field: 'sales', text: 'Signed seven customers.' }])
+  await run('fillApprovedLines', undefined)
+  assert.equal((await workflows.listRuns({ workflowName: 'keepApprovedLines' })).length, 1)
 })
 
 void test('without an assessment the run goes on, and its history shows the failure', async (t) => {

@@ -70,6 +70,8 @@ export const Changes = z
       adds: z.enum(['evidence', 'wording']).optional(),
       /** Null for polish, which moves no requirement. Left out in older proposals. */
       impact: EditImpact.nullable().optional(),
+      /** The job whose résumé has exactly this line, approved by the person. */
+      approvedFor: z.string().optional(),
     }),
   )
   .max(100)
@@ -128,6 +130,18 @@ export const GenerationKey = DocumentKey.extend({
   contextHash: z.string(),
 })
 export const StartGeneration = GenerationKey.extend({ replace: z.boolean() })
+/** Wording the person accepted, wrote or kept in another résumé. */
+export const ApprovedLine = z.object({
+  text: z.string(),
+  /** The only fields it may go to: a bullet stays under its employer and role. */
+  fields: z.array(z.string()),
+  /** What it showed there, in the words of those postings. */
+  requirements: z.array(z.string()),
+  /** The ranks of the requirements here that are the same ones. */
+  ranks: z.array(z.number()),
+  /** The job whose résumé it stands in. */
+  from: z.string(),
+})
 export const DocumentContext = GenerationKey.extend({
   sourceHash: z.string(),
   company: z.string(),
@@ -156,6 +170,8 @@ export const DocumentContext = GenerationKey.extend({
   declined: z.array(z.string()).optional(),
   /** The editable fields whose wording the person accepted, wrote or kept for this job. */
   settled: z.array(z.string()).optional(),
+  /** For a résumé: what to use before anything new is written, the closest first. */
+  approvedLines: z.array(ApprovedLine).optional(),
 })
 export const Written = DocumentContext.extend({
   text: z.string().min(1).max(50000),
@@ -203,6 +219,7 @@ export const ResumeCoverage = z.object({
   /** Marks the saved assessment that `review` may replace. */
   seen: z.string().optional(),
 })
+export const ApprovedLines = z.object({ lines: z.array(ApprovedLine) })
 export const AssessmentAnswered = z.object({ over: z.boolean() })
 export const CoverageRequest = Assistant.extend({ review: AssessmentView })
 export const CoverageAnswer = z.object({

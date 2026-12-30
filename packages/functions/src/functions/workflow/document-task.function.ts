@@ -15,6 +15,7 @@ import { keepAssessment, lookForAssessment } from '../../job-applier/document-ev
 import { editApplication } from '../../job-applier/submission.js'
 import { readExtraction } from '../../requirements/extraction-run.js'
 import {
+  ApprovedLines,
   AskedAssessment,
   AssessmentAnswered,
   CoverageAnswer,
@@ -29,6 +30,7 @@ import {
   ReviewRequest,
   Written,
 } from '../../job-applier/outline.schemas.js'
+import { approvedLinesFor } from '../../learning/approved-lines.js'
 import { recordSuggestions } from '../../learning/learning-store.js'
 import { preferencesFor } from '../../learning/preferences.js'
 import { collectTask, startTask } from '../../providers/registry.js'
@@ -94,7 +96,7 @@ export const saveResumeCoverage = pikkuSessionlessFunc({
   auth: false,
   input: CoverageAnswer,
   output: CoverageFindings,
-  func: async ({ kysely }, { review, seen, task }) => {
+  func: async ({ kysely }, { review, seen, task }, { rpc }) => {
     const { schema } = assessmentTask(review)
     const { findings } = AssessmentResult.pick({ findings: true }).parse(
       await collectTask(kysely, task, schema),
@@ -103,8 +105,16 @@ export const saveResumeCoverage = pikkuSessionlessFunc({
     await editApplication(kysely, review.jobId, () =>
       keepAssessment(kysely, review, findings, seen),
     )
+    await rpc.invoke('keepLinesSoon', { jobId: review.jobId })
     return { findings }
   },
+})
+export const findApprovedLines = pikkuSessionlessFunc({
+  description: 'Find the wording the person approved in other résumés that this one could use.',
+  auth: false,
+  input: DocumentContext,
+  output: ApprovedLines,
+  func: async ({ kysely }, data) => ({ lines: await approvedLinesFor(kysely, data) }),
 })
 export const startDocumentDraft = pikkuSessionlessFunc({
   description: 'Give the frozen prompt, résumé and ranked evidence to the writer.',

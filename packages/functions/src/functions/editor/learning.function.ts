@@ -31,7 +31,11 @@ export const recordResumeEdit = pikkuSessionlessFunc({
   auth: false,
   input: SavedEdit,
   output: RecordedEdit,
-  func: async ({ kysely }, edit) => ({ events: (await recordEdit(kysely, edit)).length }),
+  func: async ({ kysely }, edit, { rpc }) => {
+    const { length: events } = await recordEdit(kysely, edit)
+    if (events && edit.jobId) await rpc.invoke('keepLinesSoon', { jobId: edit.jobId })
+    return { events }
+  },
 })
 
 export const recoverResumeDecisions = pikkuSessionlessFunc({

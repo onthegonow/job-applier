@@ -136,6 +136,18 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
         // The failed step says why.
       }
     }
+    // What the person approved elsewhere goes before anything new. Both turns see the same list.
+    if (facts.document === 'resume') {
+      try {
+        const approved = await workflow.do('Look for approved lines', 'findApprovedLines', facts, {
+          retries: 2,
+          retryDelay: '2s',
+        })
+        if (approved.lines.length > 0) facts = { ...facts, approvedLines: approved.lines }
+      } catch {
+        // The failed step says why. The suggestions are written without them.
+      }
+    }
     const write = { provider: chosen.provider, data: facts }
     let drafting = await workflow.do('Generate', 'startDocumentDraft', write, {
       retries: 1,

@@ -12,6 +12,7 @@ import {
   bakerOverview,
   bakerQuestion,
   bakerReading,
+  documentAsked,
 } from '../lib/fixtures/areas/documents.js'
 import { writtenText } from '../lib/fixtures/flows/folders.js'
 import { eventually, dataFolder, page, plugin } from '../lib/fixtures/flows/calls.js'
@@ -45,14 +46,16 @@ export const hasMainResumes = pikkuScenarioStep<void, { regions: string[] }>({
   },
 })
 
-export const addsTheJob = pikkuScenarioStep<void, JobRef & { resumeId: string; pdf: string }>({
+export type AddedJob = JobRef & { resumeId: string; pdf: string }
+export const addsTheJob = pikkuScenarioStep<{ company: string }, AddedJob>({
   name: 'addsTheJob',
   description: 'adds the job it was told about and forks the résumé for it',
+  template: 'adds the job at {company} and forks the résumé for it',
   virtualUser: true,
-  default: async (_services, _data, { scenarioStep }) => {
+  default: async (_services, { company: at }, { scenarioStep }) => {
     // The app has no button for these: the person tells the assistant, which has these tools.
     const { tool } = plugin()
-    const told = { ...bakerJob, coverLetter: true }
+    const told = { ...bakerJob, company: at, coverLetter: true }
     const { jobId, created } = await tool<JobRef & { created: boolean }>('addJob', told)
     assert.equal(created, true)
     const app = page(scenarioStep)
@@ -63,7 +66,7 @@ export const addsTheJob = pikkuScenarioStep<void, JobRef & { resumeId: string; p
     const { resume } = await tool<{ resume: Fork }>('forkResume', { jobId })
     assert.equal(resume.region, region)
     const { title, company, cover } = await readJob(app, jobId)
-    assert.deepEqual([title, company, cover], [bakerJob.title, bakerJob.company, 'allowed'])
+    assert.deepEqual([title, company, cover], [bakerJob.title, at, 'allowed'])
     return { jobId, resumeId: resume.id, pdf: resume.pdf.path }
   },
 })
@@ -128,6 +131,26 @@ export const isAskedToApprove = pikkuScenarioStep<DocumentRun, { eligible: boole
     const early = await app.request('POST', '/job-applier/runs/application', prepare)
     assert.equal(early.status, 409, 'nothing is prepared before the answer')
     return { eligible: true }
+  },
+})
+
+export const seesTheirWording = pikkuScenarioStep<
+  DocumentRun & { prompts: string[] },
+  { from: string }
+>({
+  name: 'seesTheirWording',
+  description: 'sees that the edit is their own wording, and from which job',
+  virtualUser: true,
+  default: async (_services, { jobId, document, runId, prompts }, { scenarioStep }) => {
+    const ask = { id: jobId, region, document, runId } as const
+    const { proposal } = await page(scenarioStep).post('/editor/generation/status', ask)
+    const [{ text, approvedFor }] = proposal!.changes
+    const from = `${bakerJob.title}, ${bakerJob.company}`
+    assert.deepEqual([text, approvedFor], [bakerLine.after, from])
+    const given = prompts.map((prompt) => documentAsked(prompt).approvedLines)
+    assert.deepEqual(given[0]?.[0].ranks, [1], 'it was for the same requirement')
+    assert.deepEqual(given[1], given[0], 'the reviewer sees what the writer saw')
+    return { from }
   },
 })
 

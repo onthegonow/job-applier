@@ -2,14 +2,17 @@ import { pikkuScenario } from '#pikku/scenarios'
 
 export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
   title:
-    'A person gets a job’s résumé, cover letter, PDFs and prepared application, and reads it all after submitting',
+    'A person gets a job’s résumé, cover letter, PDFs and prepared application, reads it all after submitting, and has their wording used for the next job',
   tags: ['filled'],
   func: async (_services, _data, { scenario, virtualUsers }) => {
     const { visitor, assistant } = virtualUsers
     await scenario.given('main résumés', 'hasMainResumes', undefined)
-    const { jobId, resumeId, pdf } = await scenario.when('adds the job', 'addsTheJob', undefined, {
-      virtualUser: assistant,
-    })
+    const { jobId, resumeId, pdf } = await scenario.when(
+      'adds the job',
+      'addsTheJob',
+      { company: 'Zorblatt & Co' },
+      { virtualUser: assistant },
+    )
     await scenario.when(
       'reads the requirements',
       'answersTasks',
@@ -112,6 +115,39 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
       'it stays readable and locked',
       'readsWhatWasSubmitted',
       { jobId },
+      { virtualUser: visitor },
+    )
+
+    const next = await scenario.when(
+      'adds a similar job',
+      'addsTheJob',
+      { company: 'Quux Bakeries' },
+      { virtualUser: assistant },
+    )
+    await scenario.when(
+      'reads its requirements',
+      'answersTasks',
+      { tasks: ['read the requirements', 'check the résumé'] },
+      { virtualUser: assistant },
+    )
+    const again = await scenario.when(
+      'asks for its résumé',
+      'asksForADocument',
+      { jobId: next.jobId, document: 'resume' },
+      { virtualUser: visitor },
+    )
+    const { prompts } = await scenario.when(
+      'tailors it',
+      'answersTasks',
+      { tasks: ['write the résumé', 'review the résumé'] },
+      { virtualUser: assistant },
+    )
+    const asked = { jobId: next.jobId, document: 'resume' as const, runId: again.runId }
+    await scenario.then('it waits', 'isAskedToApprove', asked, { virtualUser: visitor })
+    await scenario.then(
+      'their wording is used again',
+      'seesTheirWording',
+      { ...asked, prompts },
       { virtualUser: visitor },
     )
     return { jobId }

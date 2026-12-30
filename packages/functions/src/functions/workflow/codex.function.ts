@@ -98,8 +98,12 @@ export const saveAssistantTurn = pikkuSessionlessFunc({
   description: 'Check an answer against the saved records, save it and finish the request.',
   input: StartedTurn,
   output: TurnState,
-  func: async ({ kysely, catalogSheets }, turn) =>
-    TurnState.parse({ state: await saveTurn({ kysely, catalogSheets }, turn) }),
+  func: async ({ kysely, catalogSheets }, turn, { rpc }) => {
+    const { state } = TurnState.parse({ state: await saveTurn({ kysely, catalogSheets }, turn) })
+    if ((await lookup(kysely, turn))?.kind === 'review')
+      await rpc.invoke('keepLinesSoon', { jobId: turn.jobId })
+    return { state }
+  },
 })
 export const fillCapturedForm = pikkuSessionlessFunc({
   description: 'Start filling a form with earlier answers once its questions were captured.',
