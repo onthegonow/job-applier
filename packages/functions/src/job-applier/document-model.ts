@@ -194,9 +194,35 @@ function rankResume(
     }),
   }
 }
+/**
+ * Leaves out the edits that only reword a line the person already decided on. The text gets their
+ * wording back, and no finding quotes what is gone.
+ */
+function keepSettled(
+  { lines, settled = [] }: Draft,
+  ranked: ReturnType<typeof rankResume>,
+  text: string,
+  findings: z.infer<typeof Verification>['findings'],
+) {
+  const dropped = ranked.changes.filter(
+    ({ field, impact }) => settled.includes(field) && !impact?.moves,
+  )
+  if (!dropped.length) return { ranked, text, findings }
+  const rows = text.split('\n')
+  for (const { field, original } of dropped) rows[lines.indexOf(field)] = original
+  const kept = rows.join('\n')
+  return {
+    ranked: { ...ranked, changes: ranked.changes.filter((each) => !dropped.includes(each)) },
+    text: kept,
+    findings: findings.map((each) => ({
+      ...each,
+      quotes: each.quotes.filter((quote) => kept.includes(quote)),
+    })),
+  }
+}
 export function acceptReview(data: Draft, answer: unknown) {
   const written = parseDocument(data, answer)
-  const { text } = written
+  let { text } = written
   const { critique, validation } = amended.parse(answer)
   const { id, region, contextHash, version, source } = data
   if (data.estimated)
@@ -224,10 +250,15 @@ export function acceptReview(data: Draft, answer: unknown) {
       'validation',
     )
   validation.findings = findings
-  const ranked =
-    'questions' in written
-      ? rankResume(data, written, answer, validation)
-      : { changes: written.changes }
+  let ranked: ReturnType<typeof rankResume> | { changes: typeof written.changes } = {
+    changes: written.changes,
+  }
+  if ('questions' in written) {
+    const kept = keepSettled(data, rankResume(data, written, answer, validation), text, findings)
+    ranked = kept.ranked
+    text = kept.text
+    validation.findings = kept.findings
+  }
   return {
     id,
     document: data.document,

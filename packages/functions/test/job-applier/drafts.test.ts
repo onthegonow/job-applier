@@ -225,6 +225,8 @@ void test('resume planning carries the whole parent, full posting and saved prio
     { field: 't3', text: 'Built ovens.' },
     { field: 't3b5', text: 'Holds a permit.' },
   ])
+  // The lines they decided on are named, so that no suggestion only rewords them.
+  assert.deepEqual([snapshot.settled, own.settled], [undefined, ['t3', 't3b5']])
   assert.notEqual(own.contextHash, snapshot.contextHash)
   assert.notEqual(own.source, snapshot.source)
   assert.equal(view.version, own.version)

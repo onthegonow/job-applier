@@ -79,6 +79,8 @@ export const ResumeQuestion = z.object({
   question: z.string().trim().min(8).max(400),
   /** What an answer would do for the application. */
   helps: Reason,
+  /** A guess at the best true answer, for the person to correct. Never a fact. Older proposals have none. */
+  example: z.string().trim().min(1).max(600).optional(),
   requirementIds: z.array(z.string().min(1)).min(1).max(3),
   /** The line of the résumé where an answer would go, or beside which it would. */
   field: z.string(),
@@ -91,7 +93,14 @@ const Overview = z.strictObject({
 /** All that an assistant may answer for a résumé. Anything else is repaired. */
 export const ResumeAnswer = z.strictObject({
   overview: Overview,
-  questions: z.array(z.strictObject(ResumeQuestion.omit({ id: true }).shape)).max(3),
+  questions: z
+    .array(
+      z.strictObject({
+        ...ResumeQuestion.omit({ id: true }).shape,
+        example: ResumeQuestion.shape.example.unwrap(),
+      }),
+    )
+    .max(3),
   changes: z
     .array(
       z.strictObject({
@@ -145,6 +154,8 @@ export const DocumentContext = GenerationKey.extend({
   assessment: z.array(AssessmentFinding).optional(),
   /** The requirements about which the person answered no for this job. */
   declined: z.array(z.string()).optional(),
+  /** The editable fields whose wording the person accepted, wrote or kept for this job. */
+  settled: z.array(z.string()).optional(),
 })
 export const Written = DocumentContext.extend({
   text: z.string().min(1).max(50000),

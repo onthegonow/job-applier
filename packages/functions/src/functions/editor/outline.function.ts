@@ -151,7 +151,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
 export const getDocumentGeneration = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person the `overview`, then each of the `questions`, then the `changes` in their order, each with its `original`, `text` and `reason`. `impact` says how much a change helps and what it does for its main requirement. Null means polish: say so, and claim no more for it. Save what they answer to a question with answerResumeQuestion. `answers` has what they said before. Leave out the changes whose `field` is in `outdated`: the person rewrote those lines since, so accepting skips them. An older proposal can have no overview, questions or impact, and a `placeholder` that asks for a detail. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter is `waiting` until they answered, and has `appliedVersion` once it is the saved one. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
+    'Show how far a generation is, and its proposal once it is ready. For a résumé, show the person the `overview`, then each of the `questions`, then the `changes` in their order, each with its `original`, `text` and `reason`. `impact` says how much a change helps and what it does for its main requirement. Null means polish: say so, and claim no more for it. The `example` of a question is a guess at an answer: show it as one, for them to correct. Save what they answer to a question with answerResumeQuestion. `answers` has what they said before. Leave out the changes whose `field` is in `outdated`: the person rewrote those lines since, so accepting skips them. An older proposal can have no overview, questions or impact, and a `placeholder` that asks for a detail. For a letter, show them `text`. Then call decideDocumentProposal with their answer. A letter is `waiting` until they answered, and has `appliedVersion` once it is the saved one. One that is not `eligible` cannot be accepted: `validation.concerns` says why.',
   auth: false,
   readonly: true,
   input: GenerationRun,
@@ -204,13 +204,15 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
 export const answerResumeQuestion = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Save what the person answered to one of the `questions` of a résumé proposal, as getDocumentGeneration gives them. Call it only with what they said in this conversation, never with a guess or your own wording of a fact. A fact becomes evidence for the next generation, and changes nothing in the résumé now. After a no, this job never claims it or asks again. Then offer to generate again: call readResumePlan and startDocumentGeneration once they have answered all they want to.',
+    'Save what the person answered to one of the `questions` of a résumé proposal, as getDocumentGeneration gives them. Call it only with what they said in this conversation, never with a guess, an `example` they have not confirmed or your own wording of a fact. A fact becomes evidence for the next generation, and changes nothing in the résumé now. After a no, this job never claims it or asks again. Then offer to generate again: call readResumePlan and startDocumentGeneration once they have answered all they want to.',
   auth: false,
   input: AnswerQuestion,
   output: SavedAnswers,
   func: async ({ kysely, workflowService, workflowRunService }, input) => {
     const { jobId, runId, question: asked, kind, text } = input
     if (kind === 'fact' && !text) throw new BadRequestError('Give their answer in `text`.')
+    if (kind === 'fact' && /\[[^\]]+\]/.test(text!))
+      throw new BadRequestError('Replace each part in [brackets] with what is true, or remove it.')
     await editApplication(kysely, jobId, async () => {
       if (kind === 'clear') return clearAnswer(kysely, jobId, runId, asked)
       const all = await documentProposals({ kysely, workflowService }, jobId, 'resume')
