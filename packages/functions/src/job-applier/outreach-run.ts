@@ -393,11 +393,15 @@ export async function replyChecks(
     .filter(({ at }) => at > worked)
     .sort((a, b) => b.at - a.at)
   const wait = failure && stops.includes(failure.reason) ? Math.max(every, retryAfter) : retryAfter
-  const triedAt = (b: (typeof rows)[number]) =>
-    // After a failure it is due as if that had not been tried, once the wait is over.
-    failure ? (b.checkedAt ?? 0) : Math.max(b.attemptedAt ?? 0, b.checkedAt ?? 0)
+  /** Only a finished look counts, on this very application. One that failed is made up for soon. */
+  const nextAt = (b: (typeof rows)[number]) => {
+    const failed = failureOf(b)
+    // Every look finds the other account again, so that alone never makes one due sooner.
+    if (failed?.reason === 'account') return failed.at + every
+    return Math.max((b.checkedAt ?? 0) + every, failed ? failed.at + retryAfter : 0)
+  }
   const at = covered.length
-    ? Math.max(failure ? failure.at + wait : 0, Math.min(...covered.map(triedAt)) + every)
+    ? Math.max(failure ? failure.at + wait : 0, Math.min(...covered.map(nextAt)))
     : null
   return {
     at,

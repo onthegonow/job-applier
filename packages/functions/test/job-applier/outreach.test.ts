@@ -631,7 +631,8 @@ void test('Replies are looked for at the interval, sooner after a failure, and n
     const { at: next, check } = await replyChecks(db, () => jobs(services), at)
     return { next: next && (next - now) / hour, check }
   }
-  const set = (jobId: string, values: { attemptedAt?: number; error?: string }) =>
+  type Times = { attemptedAt?: number; checkedAt?: number; error?: string }
+  const set = (jobId: string, values: Times) =>
     db.updateTable('jobApplierOutreachBoards').set(values).where('jobId', '=', jobId).execute()
   assert.deepEqual(await look(), { next: 3, check: false })
   saveSettings({ linkedinIntervalHours: 1 })
@@ -653,6 +654,17 @@ void test('Replies are looked for at the interval, sooner after a failure, and n
   assert.equal((await loadBoard(db, jobA))!.error, stopAt(profile, 'A limit.', 'review'))
   await set(jobA, { attemptedAt: now })
   assert.deepEqual(await look(now + 5 * hour), { next: 6, check: false })
+  // A search for the other application worked since. The failed look is still to be made up for.
+  await set(jobA, { attemptedAt: now - hour, checkedAt: now - 99 * hour })
+  await set(jobB, { attemptedAt: now, checkedAt: now })
+  assert.equal((await look()).check, true)
+  await set(jobA, { attemptedAt: now - hour / 4 })
+  assert.deepEqual(await look(), { next: 0.25, check: false })
+  // An application of another LinkedIn account fails at every look, and that asks for no other.
+  await set(jobA, { error: 'account' })
+  assert.deepEqual(await look(), { next: 5.75, check: false })
+  await set(jobA, { attemptedAt: now, checkedAt: now - 3 * hour, error: 'review' })
+  await set(jobB, { attemptedAt: now - 2 * hour, checkedAt: now - 2 * hour })
 
   const seen = async (paused = false) => {
     const known = { jobs: await jobs(services), setup: null, paused, mailRuns: false }
