@@ -61,7 +61,11 @@ export type Leave = {
 }
 
 /** A person's photo from an open page, with the address of the profile it belongs to. */
-export type Portrait = { profile: string; bytes: Buffer }
+export type Portrait = {
+  profile: string
+  /** Null when the browser did not have them any more. */
+  bytes: Buffer | null
+}
 
 /**
  * Ends the task in this browser. The message is a reason that every worker may give. Only
@@ -516,27 +520,22 @@ export class BackgroundBrowser {
     if (page === 'other') return { found: [], note: '' }
     const connection = await this.browser()
     const session = await this.hold(connection, tab)
-    const taken: Portrait[] = []
-    let missing = 0
+    const read: Portrait[] = []
     for (const { profile, src } of found) {
       const bytes = await this.loaded(connection, session, tab.images?.get(src), src)
-      if (bytes) taken.push({ profile, bytes })
-      else missing += 1
+      read.push({ profile, bytes })
     }
     const counts = new Map<string, number>()
     for (const { why } of judged) counts.set(why, (counts.get(why) ?? 0) + 1)
-    const reasons = [...counts].map(([why, count]) => `${count} ${why}`)
-    if (missing) reasons.push(`${missing} without bytes`)
     const refused = judged
       .filter(({ why }) => !['fits', 'tiny or hidden'].includes(why))
       .slice(0, 4)
-    const shapes = taken.length ? [] : refused.map(({ why, shape }) => `(${why}) ${shape}`)
     const note = [
-      `${page}: ${judged.length} pictures, ${taken.length} taken`,
-      reasons.join(', ') || 'none in sight',
-      ...shapes,
+      `${page}: ${judged.length} pictures`,
+      [...counts].map(([why, count]) => `${count} ${why}`).join(', ') || 'none in sight',
+      ...(found.length ? [] : refused.map(({ why, shape }) => `(${why}) ${shape}`)),
     ].join('; ')
-    return { found: taken, note }
+    return { found: read, note }
   }
 
   /** Whether this note about a tab's portraits is a new one. */

@@ -167,7 +167,7 @@ export const saveOutreachSearch = pikkuSessionlessFunc({
   description: 'Keep the people that a search found.',
   input: OutreachSearchAnswer,
   output: OutreachSearched,
-  func: async ({ kysely, content }, data) => saveSearch(kysely, data, content),
+  func: async ({ kysely, content, logger }, data) => saveSearch(kysely, data, content, logger),
 })
 export const checkLinkedIn = pikkuSessionlessFunc({
   description:

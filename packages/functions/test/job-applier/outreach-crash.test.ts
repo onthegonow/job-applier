@@ -380,16 +380,25 @@ void test('a photo is kept for its person, linked for the page and gone once rem
     leads: [{ ...found.leads[0], mutuals: 1, mutualProfiles: [] as object[] }],
   }
   search.leads[0].mutualProfiles = [{ id: person('drew'), name: 'Drew' }]
-  const host = await app(t, { '42': { account, leads: [lead('alex')] } })
+  const host = await app(t, { '42': { account, leads: [lead('alex'), lead('blake')] } })
   const jpeg = (mark: string, size = 9) =>
     Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(size, mark)])
+  // As a photo of 800 pixels can be, in the format that Chrome asks for first.
+  const avif = Buffer.concat([
+    Buffer.from([0, 0, 0, 28]),
+    Buffer.from('ftypmif1\0\0\0\0mif1avif'),
+    Buffer.alloc(300_000, 'b'),
+  ])
   const shown = [
     { profile: person('Casey'), bytes: jpeg('c') },
     { profile: person('casey'), bytes: jpeg('later') },
     { profile: person('drew'), bytes: jpeg('d') },
     { profile: account, bytes: jpeg('me') },
-    { profile: person('alex'), bytes: jpeg('big', 256_000) },
-    { profile: person('alex'), bytes: Buffer.from('<svg>') },
+    { profile: person('alex'), bytes: jpeg('big', 2_000_000) },
+    { profile: person('alex'), bytes: Buffer.from('<svg> made up') },
+    { profile: person('alex'), bytes: null },
+    { profile: 'https://example.org/', bytes: jpeg('x') },
+    { profile: person('blake'), bytes: avif },
   ]
   host.finishes(async (request) => {
     // The call of an assistant, through everything between it and the store.
@@ -413,6 +422,13 @@ void test('a photo is kept for its person, linked for the page and gone once rem
   const files = () => host.services().content.listFilesByPrefix('files', 'outreach-photos/')
   const first = await find()
   assert.equal(first.alex.photo, undefined)
+  assert.match(first.blake.photo, /^http.*\.avif/)
+  // The log says what became of each one, and names nobody.
+  const lines = host.output().match(/Outreach photos, .*/g)
+  assert.deepEqual(lines, [
+    'Outreach photos, a note; 4 saved, 1 there already, 1 too large (2000 kB), 1 of an unknown kind (3c7376673e206d6164652075), 1 without bytes, 1 without a usable profile address',
+    'Outreach photos, search saved: 4 photos, 1 not used; without a photo: 1 of 3 leads, 0 of 1 shared contacts',
+  ])
   const { photo } = await host.db
     .selectFrom('jobApplierOutreachLeads')
     .select('photo')
@@ -426,17 +442,17 @@ void test('a photo is kept for its person, linked for the page and gone once rem
   )
   assert.match(first.Casey.photo, new RegExp('^http.*' + photo))
   assert.match(first.Casey.mutualProfiles[0].photo, /^http.*\.jpg/)
-  assert.equal((await files()).length, 2)
+  assert.equal((await files()).length, 3)
   // A later search changes nothing, and leaves no second copy behind.
   assert.equal((await find()).Casey.photo.split('?')[0], first.Casey.photo.split('?')[0])
-  assert.equal((await files()).length, 2)
+  assert.equal((await files()).length, 3)
   const { id, revision } = (await find()).Casey
   await host.outreach({ jobId: '42', action: 'photo', id, revision })
-  assert.equal((await files()).length, 1)
+  assert.equal((await files()).length, 2)
   const last = await find()
   assert.equal(last.Casey.photo, '')
   assert.ok(last.Casey.mutualProfiles[0].photo)
-  assert.equal((await files()).length, 1)
+  assert.equal((await files()).length, 2)
   // Only a search for people takes photos, and nobody deletes them while its run goes on.
   const { content } = host.services()
   const works = (search: 'find' | 'monitor') =>
@@ -452,7 +468,7 @@ void test('a photo is kept for its person, linked for the page and gone once rem
   }
   await host.db.updateTable('jobApplierOutreachBoards').set({ searchRun: null }).execute()
   await sweep()
-  assert.equal((await files()).length, 1)
+  assert.equal((await files()).length, 2)
 })
 
 void test('a failed search shows as failed and leaves no text behind', async (t) => {
