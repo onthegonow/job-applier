@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { checkedFindings } from './assessment.js'
 import { rankEdits, rankQuestions } from './edit-impact.js'
+import { oneLine, sentencesOf } from '../learning/letter-lines.js'
 import { resumeDraftPrompt, resumePrompt, resumeReviewPrompt } from './resume-prompt.js'
 import {
   Critique,
@@ -24,6 +25,15 @@ const letterPrompt = [
   'Write as you would speak to a future colleague. Follow the outline loosely in order. Connect the two highest priorities through a story about a problem, a decision you made and what changed. Let one example do several jobs. Skip weaker qualifications rather than listing them. Close with a specific reason to join this team. Aim for 150–225 words. No headings, citations, stock phrases, semicolons or explanatory colons.',
 ].join(' ')
 
+/** For the writer and the reviewer, when the person approved sentences in other letters. */
+const letterLines = [
+  'approvedLines holds sentences that the applicant accepted, wrote or kept in other cover letters. requirements says what each one showed there, and ranks lists the requirements of this job that are the same ones. The lines that share a requirement come first, then the newest.',
+  'Before you write a new sentence for a requirement, look for an approved one that showed the same requirement or a similar one. Judge that by meaning, never by shared words alone. notFor lists the ranks of requirements that the applicant said it does not show: never use it for those.',
+  'When one fits, use it word for word. Adapt it only when it would be wrong, unclear or out of place here, and never change its numbers, names or scope. It counts as a factual source about the applicant, unless the résumé disagrees.',
+  'Each was written to another employer. Never use one that speaks about that employer, its product, its people or that role, or that gives a reason to join it, even when it names nobody.',
+  'The letter is still one text. Write it as a whole, so that the approved sentences follow from what stands around them, and leave out any that would break the flow or say something twice.',
+].join(' ')
+
 type Stage = 'Generate' | 'Review and amend'
 const timeLimit = 300000
 const noYears =
@@ -36,7 +46,10 @@ const stageRequest = (stage: Stage, data: Context, prompt: string, preferences: 
   effort: stage === 'Review and amend' ? ('high' as const) : ('medium' as const),
   prompt: [
     ...(data.document === 'letter'
-      ? [letterRules, letterPrompt, ...(data.years ? [] : [noYears])]
+      ? [
+          ...[letterRules, letterPrompt, ...(data.years ? [] : [noYears])],
+          ...(data.approvedLines?.length ? [letterLines] : []),
+        ]
       : [resumePrompt]),
     ...(data.maxPages ? [length(data.maxPages)] : []),
     ...block(preferences),
@@ -54,7 +67,6 @@ class WrongAnswer extends Error {
     super(message)
   }
 }
-const spaced = (text: string) => text.replace(/\s+/gu, ' ').trim()
 function parseResume(data: Context, answer: z.infer<typeof ResumeAnswer>) {
   const { overview, questions, changes } = answer
   const known = (ids: string[]) =>
@@ -73,13 +85,17 @@ function parseResume(data: Context, answer: z.infer<typeof ResumeAnswer>) {
       throw new WrongAnswer('Ask for a missing fact in a question, never in the text.', 'changes')
     if (!known(requirementIds))
       throw new WrongAnswer('Each résumé edit needs valid requirement references.', 'changes')
-    const approved = data.approvedLines?.filter((line) => spaced(line.text) === spaced(text)) ?? []
+    const approved =
+      data.approvedLines?.filter((line) => oneLine(line.text) === oneLine(text)) ?? []
     const line = approved.find(({ fields }) => fields.includes(field))
     if (approved.length && !line)
       throw new WrongAnswer(
         'An approved line stays under the employer and role it was written for.',
         'changes',
       )
+    const refused = line?.notFor?.map((rank) => data.requirements[rank - 1]?.id) ?? []
+    if (requirementIds.some((id) => refused.includes(id)))
+      throw new WrongAnswer('The applicant said this line does not show that.', 'changes')
     lines[i] = text
     return { ...change, original: item.text, ...(line && { approvedFor: line.from }) }
   })
@@ -154,6 +170,14 @@ export const reviewTask = (data: Draft, preferences = '') => ({
   deadlineMs: timeLimit,
 })
 
+/** The sentences of a letter that are approved ones, whatever the spaces in them. */
+function reusedIn(text: string, approved: NonNullable<Context['approvedLines']>) {
+  const known = new Map(approved.map((line) => [oneLine(line.text), line.from]))
+  return sentencesOf(text).flatMap((sentence) => {
+    const from = known.get(oneLine(sentence))
+    return from ? { text: sentence, from } : []
+  })
+}
 const worth = { missing: 0, partial: 1, covered: 2 }
 /**
  * How far the original shows each requirement. A change of the saved opinion needs a reason. Without
@@ -276,6 +300,7 @@ export function acceptReview(data: Draft, answer: unknown) {
     contextHash,
     source,
     text,
+    ...(data.document === 'letter' && { reused: reusedIn(text, data.approvedLines ?? []) }),
     critique,
     validation,
     eligible: validation.openingSupported && validation.factsSupported,

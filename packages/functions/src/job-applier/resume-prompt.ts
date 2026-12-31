@@ -25,6 +25,7 @@ export const resumePrompt = [
     'When one shows the requirement, use it word for word in one of its fields, in place of the line there that matters least for this role. Adapt it only when it would be wrong or unclear here, and never change its numbers, names or scope. Write something new only when no approved line does the job.',
     'An approved line is the applicant’s own claim about the employer and role it stood under. It is evidence only in its fields. Never move it, or a fact in it, to another employer or role.',
     'When two of them say the same, the first is the wording to use.',
+    'notFor, when supplied, lists the ranks of requirements that the applicant said the line does not show. Never use it for those.',
   ]),
   ...list('# Edits', [
     'Choose the edits with the most leverage. First, close as many gaps as you can: requirements that are missing or only partial. Second, do it in as few sentences as you can: one sentence that proves three requirements beats three that prove one each. Rank comes last.',

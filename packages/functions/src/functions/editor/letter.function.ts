@@ -15,7 +15,11 @@ import {
 import { readRequirementsSoon } from '../../requirements/taken-up.js'
 import { nextRun } from '../../lib/start-once.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
-import { listLetters, readArchive, letters } from '../../job-applier/letters.js'
+import { listLetters, readArchive, readDraft, letters } from '../../job-applier/letters.js'
+import { jobApplierPaths } from '../../job-applier/storage.js'
+import { saveApprovedLines } from '../../learning/approved-lines.js'
+import { unlessItFails } from '../../learning/learning-store.js'
+import { recordLetterEdit } from '../../learning/letter-lines.js'
 
 export const listOpportunities = pikkuSessionlessFunc({
   description: 'List local job archives and available draft regions.',
@@ -45,8 +49,15 @@ export const editCoverLetter = pikkuSessionlessFunc({
   ) => {
     if (!(await permitsLetter(catalogSheets, id)))
       throw new ConflictError('Capture the employer’s cover letter field first.')
-    const saved = await editApplication(kysely, id, () => letters(action, id, data))
+    const saved = await editApplication(kysely, id, async () => {
+      const before = readDraft(id, jobApplierPaths()).current?.text ?? ''
+      const draft = await letters(action, id, data)
+      if (action === 'save')
+        await unlessItFails(logger, () => recordLetterEdit(kysely, before, draft.text))
+      return draft
+    })
     if (action === 'save') {
+      await rpc.invoke('keepLinesSoon', { jobId: id })
       for (const pdf of await savedLetterPdf({ kysely, catalogSheets, logger }, id)) {
         try {
           const next = await nextRun({ kysely, workflowService }, pdf)
@@ -71,9 +82,11 @@ export const printCoverLetter = pikkuSessionlessFunc({
   auth: false,
   input: PrintLetterInput,
   output: PrintLetterOutput,
-  func: async ({ kysely }, { id, action, version }) => ({
-    base64: (await editApplication(kysely, id, () => letters(action, id, { version }))).toString(
-      'base64',
-    ),
-  }),
+  func: async ({ kysely, catalogSheets, logger }, { id, action, version }) => {
+    const pdf = await editApplication(kysely, id, () => letters(action, id, { version }))
+    // Exporting it approves every sentence in it.
+    if (action === 'export')
+      await unlessItFails(logger, () => saveApprovedLines({ kysely, catalogSheets }, id, 'letter'))
+    return { base64: pdf.toString('base64') }
+  },
 })

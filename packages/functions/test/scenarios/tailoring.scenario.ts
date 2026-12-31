@@ -150,6 +150,30 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
       { ...asked, prompts },
       { virtualUser: visitor },
     )
+    const second = await scenario.when(
+      'asks for its letter',
+      'asksForADocument',
+      { jobId: next.jobId, document: 'letter' },
+      { virtualUser: visitor },
+    )
+    await scenario.when(
+      'writes it',
+      'answersTasks',
+      { tasks: ['write the letter', 'review the letter'] },
+      { virtualUser: assistant },
+    )
+    await scenario.then(
+      'their sentence is used again',
+      'seesTheirSentence',
+      { jobId: next.jobId, document: 'letter', runId: second.runId },
+      { virtualUser: visitor },
+    )
+    await scenario.then(
+      'they correct what shows a requirement',
+      'correctsTheResponses',
+      { jobId: next.jobId, from: jobId },
+      { virtualUser: visitor },
+    )
     return { jobId }
   },
 })

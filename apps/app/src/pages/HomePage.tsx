@@ -8,6 +8,7 @@ import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges
 import { ChevronRight, FileText, GitBranch, PencilLine } from 'lucide-react'
 import { ResumeGeneration, useResumeGeneration } from '@/components/editor/Generation'
 import { openingPair, opposite, postingSide, views, withPosting } from '@/lib/comparison'
+import { targetKey } from '@/lib/line-targets'
 import { usePaneChoice, usePaneScroll } from '@/lib/pane'
 import {
   AttributionProvider,
@@ -19,7 +20,7 @@ import { Paper } from '@/components/editor/Paper'
 import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
 import { useExtraction } from '@/components/editor/Extraction'
-import { type ReactNode, useMemo, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useMemo, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
@@ -458,6 +459,10 @@ function Draft({
     cache.setQueryData(['plate-resume', request], saved)
     if (saved.branched) callbacks.current.onBranch()
   }
+  const bringUp = useCallback(() => {
+    select()
+    setPrint(false)
+  }, [select])
   const editable = data && !readOnly && !source.error
   const printing = print && !citing
   return (
@@ -545,6 +550,8 @@ function Draft({
                 commit={commit}
                 locked={locked || conflict}
                 print={print}
+                reuseKey={jobId && targetKey(jobId, 'resume', region)}
+                onReuse={bringUp}
                 onPrint={setPrint}
                 shaped={shaped.data}
                 summary={(show) =>

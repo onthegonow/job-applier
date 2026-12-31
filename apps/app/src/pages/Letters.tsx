@@ -13,6 +13,7 @@ import { PdfPreview } from '@/components/editor/PdfPreview'
 import { LiveEditor } from '@/plate/LiveEditor'
 import { useNavigate } from '@tanstack/react-router'
 import { opposite } from '@/lib/comparison'
+import { targetKey } from '@/lib/line-targets'
 import { usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { AttributionProvider, useAttribution } from '@/components/editor/Attribution'
 import { CompanyLink } from '@/components/CompanySheet'
@@ -24,7 +25,7 @@ import {
   visibleSides,
   type ComparisonMode,
 } from '@/components/editor/Comparison'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, FileDown } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -244,6 +245,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     override(next)
     view('citation')
   }
+  const { select } = attribution
+  const bringUp = useCallback(() => {
+    select()
+    view('edit')
+  }, [select])
   function showOutline() {
     attribution.select()
     if (layout === postingSide) setLayout('both')
@@ -538,6 +544,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                         changes={[]}
                         run="letter"
                         locked={generating}
+                        reuseKey={targetKey(id, 'letter', draft.region === 'EU' ? 'eu' : 'us')}
+                        onReuse={bringUp}
                         onBusy={setReviewBusy}
                         onEdit={(s) => {
                           if (s.fields.letter !== text) changeText(s.fields.letter)

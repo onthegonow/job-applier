@@ -1,14 +1,31 @@
 import assert from 'node:assert/strict'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { sql } from 'kysely'
 import { InMemorySchedulerService } from '@pikku/schedule'
 import { setSingletonServices } from '@pikku/core/state'
 import { saveResume } from '../../src/functions/editor/resume.function.js'
 import { resume } from '../../src/job-applier/drafts.js'
 import { suggestionsFor } from '../../src/learning/learning-store.js'
-import { approvedLinesFor, saveApprovedLines } from '../../src/learning/approved-lines.js'
+import {
+  approvedLinesFor,
+  samePlace,
+  saveApprovedLines,
+} from '../../src/learning/approved-lines.js'
 import { completeAssessment, requestAssessment } from '../../src/job-applier/assessment.js'
 import { requirementId } from '../../src/job-applier/requirements.js'
+import { applicationFolder, writeJson } from '../../src/job-applier/storage.js'
+import { recordLetterEdit } from '../../src/learning/letter-lines.js'
+import { removeMatch, restoreMatch } from '../../src/learning/removed-matches.js'
+import { requirementLines } from '../../src/learning/requirement-lines.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
+import {
+  applyMigrations,
+  migratedFile,
+  migrationsBefore,
+  openDatabase,
+  scratchFile,
+} from '../lib/fixtures/synthetic.js'
 import { fields, logger, setup, titles } from './fixture.test.js'
 
 void test('accept, reject, undo, bulk and hand edits each add a row, and an undo deletes nothing', async (t) => {
@@ -200,9 +217,10 @@ async function approved(t: Parameters<typeof setup>[0]) {
     ],
   })
   const keep = (id = '1') => saveApprovedLines({ kysely: db, catalogSheets: {} as never }, id)
-  const offered = (requirement: string, region: 'US' | 'EU' = 'EU') =>
+  const offered = (requirement: string, region: 'US' | 'EU' = 'EU', letter?: { company: string }) =>
     approvedLinesFor(db, {
-      ...{ id: '2', region },
+      ...{ id: '2', region, company: letter?.company ?? 'Example 2' },
+      document: letter ? 'letter' : 'resume',
       editable: ['t2', 't3', 't5', 't6'].map((field) => ({ field, text: 'x' })),
       requirements: [
         {
@@ -259,4 +277,111 @@ void test('the newest wording is offered, and what was reworded or rejected is n
   await save('1', { t5: text })
   await keep()
   assert.deepEqual(await texts(), [text], 'the person wrote it again')
+})
+
+void test('a match the person removed stays removed, and only for that wording', async (t) => {
+  const { db, text, save, keep, offered } = await approved(t)
+  const about = { id: requirementId(teaches), text: teaches }
+  const table = async () => {
+    const input = { jobId: '2', document: 'resume' as const }
+    const { rows } = await requirementLines({ kysely: db, catalogSheets: {} as never }, input)
+    return rows.map((row) => [row.requirement, row.text, row.fields.us])
+  }
+  assert.deepEqual(await table(), [[teaches, text, ['t5', 't6']]])
+  await save('2', { t4: 'Quux Works' })
+  assert.deepEqual(await table(), [[teaches, text, []]], 'no bullet goes under another employer')
+  await save('2', { t4: fields.t4 })
+
+  await removeMatch(db, text, about)
+  await keep()
+  assert.deepEqual([await table(), await offered(teaches)], [[], []])
+  const reworded = 'Trained twelve new colleagues at once.'
+  await save('1', { t5: reworded })
+  await keep()
+  assert.deepEqual(await table(), [], 'a new wording does not bring it back')
+  await save('1', { t5: text })
+  await keep()
+  await restoreMatch(db, text, about)
+  assert.deepEqual(await table(), [[teaches, text, ['t5', 't6']]])
+})
+
+void test('sentences of an approved letter are offered, except about its employer', async (t) => {
+  const { db, paths, keep, offered } = await approved(t)
+  const [mine, theirs, plain] = [
+    'I trained twelve new colleagues in one year.',
+    'Training people at Example 1 is why I write to you.',
+    'I would be glad to hear from you soon.',
+  ]
+  const text = ['Dear team,', `${mine} ${theirs}`, plain, 'Kind regards,\nSynthetic Person'].join(
+    '\n\n',
+  )
+  const write = (edited: boolean) =>
+    writeJson(join(applicationFolder('1', paths), 'cover-letter.json'), {
+      ...{ region: 'US', text, edited },
+    })
+  write(false)
+  const about = { jobId: '1', document: 'letter' as const }
+  const { review } = await requestAssessment({
+    ...{ ...about, text },
+    criteria: [{ text: teaches, quote: teaches, group: 'core' }],
+  })
+  // A passage of the check is only part of a sentence.
+  const quotes = ['trained twelve new colleagues', 'Training people']
+  await completeAssessment({
+    ...{ ...about, revision: review.revision },
+    findings: [{ number: 1, status: 'covered', reason: 'Shown.', quotes }],
+  })
+  const texts = async (company = 'Example 2') =>
+    (await offered(teaches, 'US', { company })).map((line) => line.text)
+  await keep()
+  assert.deepEqual(await texts(), [], 'nobody approved it yet')
+  write(true)
+  await keep()
+  assert.deepEqual(await texts(), [mine])
+  assert.deepEqual(new Set(await texts('Example 1')), new Set([mine, theirs]))
+  assert.ok(
+    (await offered(teaches)).every((line) => line.text !== mine),
+    'none in a résumé',
+  )
+
+  await recordLetterEdit(db, text, text.replace(mine, 'I trained people.'))
+  assert.deepEqual(await texts(), [], 'they took the sentence back')
+  await recordLetterEdit(db, '', text)
+  assert.deepEqual(await texts(), [mine])
+
+  // Reworded after the check, it is still about the same. Another sentence is not.
+  const now = 'In one year I trained twelve new colleagues and a manager.'
+  writeJson(join(applicationFolder('1', paths), 'cover-letter.json'), {
+    ...{ region: 'US', edited: true, text: `${now} I also opened a second shop in the city.` },
+  })
+  await keep()
+  assert.deepEqual(await texts(), [now])
+})
+
+void test('approved lines from before letters had any are all still there', async (t) => {
+  const file = scratchFile('.db')
+  await migratedFile(file, migrationsBefore('0068'))
+  const db = openDatabase(file)
+  t.after(() => db.destroy())
+  const key = { jobId: '1', region: 'us' as const, field: 't5' }
+  const line = { ...key, section: 'bullet' as const, place: 'Zorblatt', text: 'A.', approvedMs: 5 }
+  const match = { ...key, requirementId: 'one', requirement: teaches }
+  const matches = [{ ...match, importance: 'core' as const, status: 'covered' as const }]
+  await db.insertInto('jobApplierApprovedLines').values(line).execute()
+  await db.insertInto('jobApplierApprovedMatches').values(matches).execute()
+  await applyMigrations(file)
+  assert.deepEqual(await db.selectFrom('jobApplierApprovedLines').selectAll().execute(), [line])
+  assert.deepEqual(await db.selectFrom('jobApplierApprovedMatches').selectAll().execute(), matches)
+  const { rows } = await sql<{ table: string }>`
+    pragma foreign_key_list(job_applier_approved_matches)`.execute(db)
+  assert.deepEqual([...new Set(rows.map((r) => r.table))], ['job_applier_approved_lines'])
+})
+
+void test('a bullet stays under its employer and role, however the employer is described', () => {
+  const at = (employer: string, about: string, years = '2019 – 2021') =>
+    `Shop Lead · — ${employer} · · ${about} · ${years} · Springfield`
+  const place = at('Zorblatt', 'Bread for Hospitals')
+  assert.equal(samePlace(place, at('Zorblatt', 'bakery for Regulated Kitchens')), true)
+  assert.equal(samePlace(place, at('Quux Works', 'Bread for Hospitals')), false)
+  assert.equal(samePlace(place, place.replace('Shop Lead', 'Founder')), false)
 })

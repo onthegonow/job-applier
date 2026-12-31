@@ -48,6 +48,7 @@ export function useReview(jobId: string, kind: DocumentKind, watch = true) {
 export type Controller = {
   jobId: string
   paneKey: string
+  step: 'resume' | 'letter'
   restore: string | null
   active?: Target
   preview?: Preview
@@ -130,7 +131,7 @@ export function AttributionProvider({
   return (
     <AttributionContext.Provider
       value={{
-        ...{ jobId, paneKey, restore, active, preview, select, saving, saved },
+        ...{ jobId, paneKey, step, restore, active, preview, select, saving, saved },
         change: update.mutate,
       }}
     >
