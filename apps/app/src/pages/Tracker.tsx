@@ -1,13 +1,10 @@
-import { usePendingEdit } from '@/lib/desktop'
-import {
-  inProgress,
-  statusChoices,
-} from '../../../../packages/functions/src/job-applier/application-status'
+import { inProgress } from '../../../../packages/functions/src/job-applier/application-status'
 import { ListingLink } from '@/components/ListingLink'
-import { CompanyLink } from '@/components/CompanySheet'
-import { useState, useMemo, useRef, useEffect, useEffectEvent } from 'react'
+import { CompanyFetch, CompanyLink } from '@/components/CompanySheet'
+import { NotesField, opportunityColumns, StatusPicker } from '@/components/OpportunityCells'
+import { useState, useMemo } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import type { CellContext, ColumnDef } from '@tanstack/react-table'
+import type { ColumnDef } from '@tanstack/react-table'
 import { Archive, ArchiveRestore, Share2, RefreshCw, Star } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
 import { RoleStats } from './RoleStats'
@@ -17,7 +14,6 @@ import { HealthOutreach } from './HealthOutreach'
 import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
-import { Textarea } from '@project/blocks/ui/textarea'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import {
@@ -51,23 +47,6 @@ const started = (job: Job) =>
   job.requests.length > 0 ||
   !!job.message ||
   inProgress(job.status)
-const statusLabels: Record<string, typeof m.flow__new> = {
-  New: m.flow__new,
-  'In review': m.flow__inReview,
-  'In Review': m.flow__inReview,
-  Preparing: m.flow__inReview,
-  Applied: m.flow__applied,
-  'Interview Requested': m.flow__interviewRequested,
-  'Interview Scheduled': m.flow__interviewScheduled,
-  'Interview Complete': m.flow__interviewComplete,
-  Interviewing: m.flow__interview,
-  Offer: m.flow__offer,
-  Negotiating: m.flow__negotiating,
-  Rejected: m.flow__rejected,
-  Closed: m.flow__closed,
-}
-// A status this list does not know came from an imported sheet, so it is shown as stored.
-const statusLabel = (status: string) => statusLabels[status]?.() ?? asI18n(status)
 const groupingOptions = ['progress', 'company', 'status', 'location', 'source', 'none'] as const
 function Priority({ job }: { job: Job }) {
   const edit = useChange()
@@ -97,27 +76,15 @@ function Priority({ job }: { job: Job }) {
 }
 function Status({ job }: { job: Job }) {
   const edit = useChange()
-  const { value, choices } = statusChoices(job.status, applied(job))
   return (
-    <>
-      <NativeSelect
-        size="sm"
-        aria-label={m.flow__status() + ' ' + jobName(job)}
-        value={value}
-        disabled={edit.isPending}
-        onChange={(event) => {
-          const status = event.target.value
-          edit.mutate({ jobId: job.id, version: job.version, patch: { status } })
-        }}
-      >
-        {choices.map((c) => (
-          <NativeSelectOption key={c} value={c}>
-            {statusLabel(c)}
-          </NativeSelectOption>
-        ))}
-      </NativeSelect>
-      {edit.isError && <span role="alert">{m.flow__error()}</span>}
-    </>
+    <StatusPicker
+      name={jobName(job)}
+      status={job.status}
+      submitted={applied(job)}
+      pending={edit.isPending}
+      error={edit.isError && m.flow__error()}
+      onPick={(status) => edit.mutate({ jobId: job.id, version: job.version, patch: { status } })}
+    />
   )
 }
 function listingValue(job: Job, column: number) {
@@ -125,71 +92,15 @@ function listingValue(job: Job, column: number) {
   if (column === 15) return job.ageAtCapture ?? ''
   return job.cells[column] ?? ''
 }
-// Keep the cell component stable when the tracker refreshes during typing.
-function NotesCell({ row: { original: job } }: CellContext<Job, unknown>) {
+function Notes({ job }: { job: Job }) {
   const edit = useChange()
-  const [draft, setDraft] = useState<string>()
-  const latest = useRef<string | undefined>(undefined)
-  const saving = useRef(false)
-  usePendingEdit(draft !== undefined && (draft !== job.notes || edit.isPending))
-
-  async function save() {
-    if (saving.current || latest.current === undefined) return
-    saving.current = true
-    try {
-      // Edits made during a request must use the version returned by that request.
-      let current = job
-      while (latest.current !== current.notes) {
-        const notes = latest.current
-        current = await edit.mutateAsync({
-          jobId: job.id,
-          version: current.version,
-          patch: { notes },
-        })
-      }
-      latest.current = undefined
-      setDraft(undefined)
-    } catch {
-      // Keep the draft in the cell for retry after the tracker refetches.
-    } finally {
-      saving.current = false
-    }
-  }
-  const autosave = useEffectEvent(() => void save())
-  useEffect(() => {
-    if (draft === undefined || edit.isError) return
-    const timer = setTimeout(autosave, 400)
-    return () => clearTimeout(timer)
-  }, [draft, edit.isError])
   return (
-    <>
-      <Textarea
-        variant="cell"
-        rows={1}
-        maxLength={8000}
-        aria-label={m.flow__notesFor({ title: jobName(job) })}
-        placeholder={m.flow__addNote()}
-        value={draft ?? job.notes}
-        onChange={(e) => {
-          if (edit.isError) edit.reset()
-          latest.current = e.target.value
-          setDraft(e.target.value)
-        }}
-        onBlur={() => {
-          if (!edit.isError) void save()
-        }}
-        aria-busy={edit.isPending}
-        aria-invalid={edit.isError}
-      />
-      {edit.isError && (
-        <div role="alert" className="text-sm text-destructive">
-          {m.flow__noteFailed()}
-          <Button size="sm" variant="link" onClick={() => void save()}>
-            {m.job__retry()}
-          </Button>
-        </div>
-      )}
-    </>
+    <NotesField
+      row={job}
+      name={jobName(job)}
+      edit={edit}
+      save={({ id, version }, notes) => edit.mutateAsync({ jobId: id, version, patch: { notes } })}
+    />
   )
 }
 type Group = 'all' | 'active' | 'applied' | 'finished' | 'priority' | 'archived'
@@ -228,6 +139,21 @@ export function Tracker() {
   )
   const [min, setMin] = useState(() => sessionStorage.getItem('tracker-min') ?? '')
   const columns = useMemo<ColumnDef<Job>[]>(() => {
+    const shared = opportunityColumns<Job>({
+      company: (j) => j.company,
+      companyCell: (j) => (
+        <CompanyFetch of={{ companyId: j.companyId }} name={j.company} info={j.companyInfo}>
+          <CompanyLink jobId={j.id} />
+        </CompanyFetch>
+      ),
+      status: (j) => j.status,
+      statusCell: (j) => <Status job={j} />,
+      location: (j) => j.location,
+      listing: (j) => j,
+      applied: (j) => j.applied,
+      notes: (j) => j.notes,
+      notesCell: (j) => <Notes job={j} />,
+    })
     const cols: ColumnDef<Job>[] = [
       {
         id: 'selected',
@@ -262,14 +188,7 @@ export function Tracker() {
             </span>
           ),
       },
-      {
-        id: 'company',
-        size: 126,
-        minSize: 80,
-        header: m.forms__tableCompany(),
-        accessorFn: (j) => j.company,
-        cell: ({ row }) => <CompanyLink jobId={row.original.id} />,
-      },
+      shared.company,
       {
         id: 'score',
         size: 87,
@@ -329,52 +248,12 @@ export function Tracker() {
           </div>
         ),
       },
-      {
-        id: 'status',
-        size: 128,
-        minSize: 112,
-        header: m.flow__status(),
-        accessorFn: (j) => statusLabel(j.status),
-        cell: ({ row }) => <Status job={row.original} />,
-      },
-      {
-        id: 'location',
-        size: 103,
-        minSize: 84,
-        header: m.flow__location(),
-        accessorFn: (j) => j.location,
-      },
-      {
-        id: 'source',
-        size: 159,
-        minSize: 111,
-        header: m.flow__source(),
-        accessorFn: (j) => j.source,
-        cell: ({ row: { original: j } }) => <ListingLink job={j} />,
-      },
-      {
-        id: 'applied',
-        size: 118,
-        minSize: 85,
-        header: m.flow__date(),
-        accessorFn: (j) => j.applied,
-      },
-      {
-        id: 'listing',
-        size: 87,
-        minSize: 85,
-        header: m.flow__listing(),
-        accessorFn: (j) => j.url,
-        cell: ({ row }) => <ListingLink job={row.original} label={m.flow__listing()} />,
-      },
-      {
-        id: 'notes',
-        size: 135,
-        minSize: 112,
-        header: m.flow__notes(),
-        accessorFn: (j) => j.notes,
-        cell: NotesCell,
-      },
+      shared.status,
+      shared.location,
+      shared.source,
+      shared.applied,
+      shared.listing,
+      shared.notes,
     ]
     data?.headers.forEach((head, i) => {
       if ([0, 1, 2, 3, 7, 9, 18, 19, 24].includes(i)) return

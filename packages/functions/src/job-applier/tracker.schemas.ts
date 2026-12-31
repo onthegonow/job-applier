@@ -1,5 +1,5 @@
 import { Criterion } from './assessment.schemas.js'
-import { CompanyId } from './company.schemas.js'
+import { CompanyId, CompanyLookup } from './company.schemas.js'
 import { EarlierVersions, SubmissionReview } from '../submissions/review.schemas.js'
 import { Triage } from './search-priorities.schemas.js'
 import { z } from 'zod'
@@ -69,6 +69,7 @@ export const TrackerRow = JobState.extend({
   title: z.string(),
   company: z.string(),
   companyId: CompanyId,
+  companyInfo: CompanyLookup,
   ageAtCapture: z.string().nullable(),
   compensation: z.string().nullable(),
   url: z.string(),

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CompanyId, CompanyLookup } from '../job-applier/company.schemas.js'
 
 /**
  * The kinds of clinic in the Health track, each with its name. To add one, add it here and give the
@@ -16,18 +17,6 @@ export const HealthKind = z.enum(Object.keys(healthKinds) as [HealthKind, ...Hea
 
 export const Glp1Status = z.enum(['yes', 'likely', 'none'])
 export const HomeopathyStatus = z.enum(['clear', 'hold', 'found', 'unchecked'])
-export const ProspectState = z.enum(['found', 'kept', 'skipped', 'contacted', 'talking', 'closed'])
-export type ProspectState = z.infer<typeof ProspectState>
-
-/** What the person can do next in each state. The other way round, a step is taken back. */
-export const nextStates: Record<ProspectState, readonly ProspectState[]> = {
-  found: ['kept', 'skipped', 'contacted'],
-  kept: ['skipped', 'contacted'],
-  skipped: ['kept'],
-  contacted: ['talking', 'closed', 'kept'],
-  talking: ['closed', 'contacted'],
-  closed: ['kept', 'contacted', 'talking'],
-}
 
 export const maxPeople = 2
 export const maxText = 10_000
@@ -74,6 +63,12 @@ export const AddHealthProspectsOutput = z.object({
   refused: z.array(z.object({ name: z.string(), reason: z.string() })),
 })
 
+/**
+ * One of `Status` in `application-status.ts`, as for a job. It is written as text like a job's:
+ * Pikku leaves out the type of an answer that has a choice with a space in it, such as “In review”.
+ */
+const status = z.string().max(120)
+
 const fact = z.string().nullable()
 export const HealthPerson = z.object({
   name: z.string(),
@@ -99,7 +94,8 @@ export const HealthProspect = z.object({
   jobs: z.array(HealthJob),
   why: fact,
   concerns: fact,
-  state: ProspectState,
+  /** “Applied” says that the person wrote to it. */
+  status,
   doNotContact: z.boolean(),
   notes: z.string(),
   draft: z.string(),
@@ -108,6 +104,9 @@ export const HealthProspect = z.object({
   checkedAt: fact,
   createdAt: z.number(),
   updatedAt: z.number(),
+  /** Its company, once somebody asked for the info, and whether that is there. */
+  companyId: CompanyId.nullable(),
+  companyInfo: CompanyLookup,
   /** The tracked company that this seems to be, and whether LinkedIn outreach has people there. */
   known: z.object({ company: z.string(), outreach: z.boolean() }).nullable(),
 })
@@ -121,7 +120,7 @@ export const HealthProspects = z.object({ prospects: z.array(HealthProspect) })
 export const HealthProspectKey = z.object({ domain: z.string().max(300) })
 /** What the person changes. Whatever is left out stays. */
 export const ChangeHealthProspectInput = HealthProspectKey.extend({
-  state: ProspectState.optional(),
+  status: status.optional(),
   doNotContact: z.boolean().optional(),
   notes: z.string().max(maxText).optional(),
   draft: z.string().max(maxText).optional(),

@@ -1,5 +1,6 @@
-import type { Kysely } from 'kysely'
-import type { DB } from '#job-db/schema.gen.js'
+import type { Kysely, Selectable } from 'kysely'
+import type { DB, JobApplierCompanies } from '#job-db/schema.gen.js'
+import { ConflictError, NotFoundError } from '#pikku/error'
 import type { z } from 'zod'
 import { join } from 'node:path'
 import { recordOutcomes } from '../learning/outcomes.js'
@@ -9,6 +10,7 @@ import { markSubmitted, startBaseline, undecided } from './application-status.js
 import { applyMail } from '../mail/mail-store.js'
 import {
   CompanySources,
+  type CompanyLookup,
   type CompanyReading,
   type ResearchTicket,
   CompanyProfile,
@@ -17,6 +19,7 @@ import {
 type Db = Kysely<DB>
 type Row = z.infer<typeof TrackerRow>
 type Ticket = z.infer<typeof ResearchTicket>
+type Company = Selectable<JobApplierCompanies>
 export const normalizedName = (name: string) =>
   name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase()
 export const companyIdFor = (name: string) => digest(normalizedName(name))
@@ -28,10 +31,25 @@ export function companySources(name: string, paths = jobApplierPaths()) {
   return CompanySources.safeParse(supplied?.review?.companySources ?? sites[normalizedName(name)])
     .data
 }
+/** Where to read about it. Sources are kept by an employer's name, which a clinic can share. */
+export function siteOfCompany({
+  companyId,
+  name,
+  website,
+}: Pick<Company, 'companyId' | 'name' | 'website'>) {
+  const sources = companyId === companyIdFor(name) ? companySources(name) : undefined
+  return sources ?? (website ? { website } : undefined)
+}
+export const lookupOf = ({
+  researchedAt,
+  researchKey,
+  researchDue,
+}: Pick<Company, 'researchedAt' | 'researchKey' | 'researchDue'>): CompanyLookup =>
+  researchedAt ? 'done' : researchDue !== null ? 'pending' : researchKey ? 'failed' : 'none'
 
 export type ImportedJob = Omit<
   Row,
-  'application' | 'pages' | 'cover' | 'done' | 'total' | 'version'
+  'application' | 'pages' | 'cover' | 'done' | 'total' | 'version' | 'companyInfo'
 > & {
   captureHash: string
   /** Its review said so before it was listed. */
@@ -111,12 +129,35 @@ export async function queueCompany(
   row: Pick<Row, 'id' | 'companyId' | 'version' | 'applied'>,
 ): Promise<Ticket> {
   const idempotencyKey = digest(JSON.stringify([row.companyId, row.id, row.version, row.applied]))
+  return queue(tx, { companyId: row.companyId, idempotencyKey })
+}
+async function queue(tx: Db, ticket: Ticket) {
   await tx
     .updateTable('jobApplierCompanies')
-    .set({ researchKey: idempotencyKey, researchDue: Date.now() + 300000 })
-    .where('companyId', '=', row.companyId)
+    .set({ researchKey: ticket.idempotencyKey, researchDue: Date.now() + 300000 })
+    .where('companyId', '=', ticket.companyId)
     .execute()
-  return { companyId: row.companyId, idempotencyKey }
+  return ticket
+}
+/** The lookup that the person asks for, or null when its facts are there. One under way is kept. */
+export async function askForResearch(db: Db, companyId: string): Promise<Ticket | null> {
+  return db.transaction().execute(async (tx) => {
+    const company = await tx
+      .selectFrom('jobApplierCompanies')
+      .selectAll()
+      .where('companyId', '=', companyId)
+      .executeTakeFirstOrThrow(() => new NotFoundError('This company is not in the tracker.'))
+    const lookup = lookupOf(company)
+    if (lookup === 'done') return null
+    const { researchKey } = company
+    if (lookup === 'pending' && researchKey)
+      return { companyId, idempotencyKey: researchKey, asked: true }
+    if (!siteOfCompany(company))
+      throw new ConflictError('No website is known for this company, so there is nothing to read.')
+    // It follows from the last one, so two presses at once ask for the same lookup.
+    const idempotencyKey = digest(JSON.stringify([companyId, 'asked', researchKey]))
+    return queue(tx, { companyId, idempotencyKey, asked: true })
+  })
 }
 export async function readProfile(db: Db, companyId: string) {
   const row = await db

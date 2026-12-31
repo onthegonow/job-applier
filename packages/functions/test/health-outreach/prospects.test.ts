@@ -5,8 +5,10 @@ import {
   changeProspect,
   deleteProspect,
   fillDraft,
+  linkCompany,
   readProspects,
 } from '../../src/health-outreach/prospects.js'
+import { companyIdFor, lookupOf, saveResearch } from '../../src/job-applier/companies.js'
 import type { FoundProspect } from '../../src/health-outreach/prospects.schemas.js'
 import type { ClinicSearch } from '../../src/health-outreach/find-clinics.schemas.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
@@ -18,6 +20,7 @@ import {
   fullClinic,
   likelyClinic,
   readWebsite,
+  trackedClinic,
 } from '../lib/fixtures/areas/health.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { workspace } from '../lib/fixtures/workspace.js'
@@ -42,15 +45,15 @@ void test('a clinic is known by its domain, and an update never touches what the
     ],
   )
 
-  await changeProspect(db, { domain, state: 'kept', notes: 'Call first' }, 2)
+  await changeProspect(db, { domain, status: 'In review', notes: 'Call first' }, 2)
   // A prepared draft fills an empty one, and nothing replaces it afterwards.
   const again = { ...fullClinic, website: 'http://LONGEVITY.example', sites: 4 }
   await add([{ ...again, draft: 'Prepared' }], 3)
   await add([{ ...again, draft: 'Another' }], 4)
   assert.equal((await read()).draft, 'Prepared')
   await changeProspect(db, { domain, draft: '' }, 5)
-  await changeProspect(db, { domain, state: 'contacted' }, 6)
-  await changeProspect(db, { domain, state: 'talking', doNotContact: true }, 7)
+  await changeProspect(db, { domain, status: 'Applied' }, 6)
+  await changeProspect(db, { domain, status: 'Interview Requested', doNotContact: true }, 7)
   const before = await read()
 
   // Everything unknown, and a new status whose evidence is not known.
@@ -64,8 +67,8 @@ void test('a clinic is known by its domain, and an update never touches what the
     updatedAt: 8,
   })
   assert.deepEqual(
-    [before.state, before.doNotContact, before.notes, before.draft, before.sites],
-    ['talking', true, 'Call first', '', '4'],
+    [before.status, before.doNotContact, before.notes, before.draft, before.sites],
+    ['Interview Requested', true, 'Call first', '', '4'],
   )
   assert.deepEqual([before.contactedAt, before.repliedAt], [6, 7])
 
@@ -87,11 +90,14 @@ void test('a message is recorded once it may be sent, and a clinic goes with its
   const db = await workspace(t)
   await addProspects(db, { clinics: [fullClinic] }, 1)
   await changeProspect(db, { domain, doNotContact: true })
-  await assert.rejects(changeProspect(db, { domain, state: 'contacted' }), /Do not contact/)
-  await assert.rejects(changeProspect(db, { domain, state: 'talking' }), /changed meanwhile/)
-  await changeProspect(db, { domain, doNotContact: false, state: 'contacted' }, 2)
-  const undone = await changeProspect(db, { domain, state: 'kept' }, 3)
-  assert.deepEqual([undone.state, undone.contactedAt], ['kept', null])
+  await assert.rejects(changeProspect(db, { domain, status: 'Applied' }), /Do not contact/)
+  await changeProspect(db, { domain, doNotContact: false, status: 'Applied' }, 2)
+  // An answer has a date only after a message, and closing keeps both.
+  await changeProspect(db, { domain, status: 'Rejected' }, 3)
+  const closed = await changeProspect(db, { domain, status: 'Closed' }, 4)
+  assert.deepEqual([closed.contactedAt, closed.repliedAt], [2, 3])
+  const undone = await changeProspect(db, { domain, status: 'New' }, 5)
+  assert.deepEqual([undone.contactedAt, undone.repliedAt], [null, null])
   assert.equal(await deleteProspect(db, domain), true)
   assert.equal(await deleteProspect(db, domain), false)
   assert.deepEqual(await readProspects(db), [])
@@ -102,7 +108,7 @@ void test('a prepared draft never replaces words, and never goes to a clinic tha
   const homeopathic = { ...likelyClinic, homeopathy: { status: 'found' as const, url: null } }
   await addProspects(db, { clinics: [fullClinic, homeopathic] })
   const fill = (to = domain) => fillDraft(db, to, 'Prepared')
-  assert.equal((await readProspects(db, 'skin.example'))[0].state, 'skipped')
+  assert.equal((await readProspects(db, 'skin.example'))[0].status, 'New')
   assert.equal(await fill('skin.example'), false)
   await changeProspect(db, { domain, doNotContact: true })
   assert.equal(await fill(), false)
@@ -111,6 +117,40 @@ void test('a prepared draft never replaces words, and never goes to a clinic tha
   // Emptied by the person is their decision too.
   await changeProspect(db, { domain, draft: '' })
   assert.equal(await fill(), false)
+})
+
+void test('a clinic has a company of its own, unless a tracked one has its website', async (t) => {
+  const db = await workspace(t)
+  await addProspects(db, { clinics: [fullClinic, trackedClinic] })
+  const zorblatt = companyIdFor('Zorblatt Tools')
+  const companies = db.selectFrom('jobApplierCompanies').selectAll()
+  const count = (await companies.execute()).length
+  // The same name does not make it the same company.
+  const own = await linkCompany(db, 'zorblatt-clinic.example')
+  assert.notEqual(own, zorblatt)
+  assert.equal(await linkCompany(db, 'zorblatt-clinic.example'), own)
+  await db
+    .updateTable('jobApplierCompanies')
+    .set({ website: 'https://longevity.example' })
+    .where('companyId', '=', zorblatt)
+    .execute()
+  assert.equal(await linkCompany(db, domain), zorblatt)
+  assert.equal((await companies.execute()).length, count + 1)
+  const row = await companies.where('companyId', '=', own).executeTakeFirstOrThrow()
+  assert.deepEqual([row.website, lookupOf(row)], ['https://zorblatt-clinic.example/', 'none'])
+
+  // A company that only a clinic has is no employer, so it does not make the clinic a known one.
+  const [clinic] = await readProspects(db, 'zorblatt-clinic.example')
+  assert.deepEqual([clinic.companyId, clinic.known?.company], [own, 'Zorblatt Tools'])
+  await db.updateTable('jobApplierHealthProspects').set({ name: 'Renamed' }).execute()
+  assert.equal((await readProspects(db, 'zorblatt-clinic.example'))[0].known, null)
+
+  // It goes with its clinic, and a tracked one stays.
+  await deleteProspect(db, 'zorblatt-clinic.example')
+  await deleteProspect(db, domain)
+  assert.equal((await companies.execute()).length, count)
+  const facts = { companyId: own, idempotencyKey: own, facts: {}, available: true }
+  assert.deepEqual(await saveResearch(db, facts), { saved: false })
 })
 
 /** The app with an assistant that answers each question by its kind and the clinic it is about. */
