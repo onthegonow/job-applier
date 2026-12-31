@@ -11,6 +11,8 @@ export type Suggestion = {
   impact?: Impact | null
   /** The job whose résumé has exactly this line, approved by the person. */
   approvedFor?: string
+  /** The approved line that this one adapts, and the job it is from. */
+  adaptedFrom?: { text: string; from: string }
   placeholder?: string
   example?: string
 }

@@ -18,6 +18,8 @@ import { applicationFolder, writeJson } from '../../src/job-applier/storage.js'
 import { recordLetterEdit } from '../../src/learning/letter-lines.js'
 import { removeMatch, restoreMatch } from '../../src/learning/removed-matches.js'
 import { requirementLines } from '../../src/learning/requirement-lines.js'
+import { saveComparison } from '../../src/learning/requirement-relations.js'
+import { comparisonAnswer, comparisonPrompt } from '../../src/learning/similar-requirements.js'
 import '../../.pikku/pikku-bootstrap.gen.js'
 import {
   applyMigrations,
@@ -233,6 +235,15 @@ async function approved(t: Parameters<typeof setup>[0]) {
   return { ...kit, text, keep, offered }
 }
 
+/** The assistant compared each of these with the requirement of the approved line. */
+const alike = 'Onboards colleagues'
+const other = 'Trains new staff dogs'
+const question = {
+  requirements: [alike, other].map((text) => ({ id: requirementId(text), text })),
+  earlier: [{ id: requirementId(teaches), text: teaches }],
+}
+const match = { requirement: 'R1', earlier: 'E1', relation: 'same' as const, part: '', reason: 'x' }
+
 void test('a line the person approved is offered to another job, under the same employer only', async (t) => {
   const { db, text, save, offered } = await approved(t)
   const line = {
@@ -241,9 +252,21 @@ void test('a line the person approved is offered to another job, under the same 
     requirements: [teaches],
     from: titles['1'] + ', Example 1',
   }
-  // The other main résumé too. The same requirement is named, and a similar one is left to judge.
-  assert.deepEqual(await offered(teaches), [{ ...line, ranks: [1] }])
-  assert.deepEqual(await offered('Onboards colleagues', 'US'), [{ ...line, ranks: [] }])
+  assert.deepEqual(await offered(teaches), [{ id: 'A1', ...line, ranks: [1] }])
+  // Another requirement only as the assistant judged it, whatever words they share.
+  assert.deepEqual([await offered(alike, 'US'), await offered(other)], [[], []])
+  await saveComparison(db, 'one', question, { matches: [match] })
+  assert.deepEqual(await offered(alike, 'US'), [{ id: 'A1', ...line, ranks: [1] }])
+  assert.deepEqual(await offered(other), [])
+  // What was judged stays, also when the same pair is in a later answer.
+  const part = { ...match, requirement: 'R2', relation: 'overlapping' as const, part: 'training' }
+  await saveComparison(db, 'two', question, { matches: [part] })
+  assert.deepEqual(await offered(other), [])
+  const more = 'Trains apprentices'
+  const next = { ...question, requirements: [{ id: requirementId(more), text: more }] }
+  await saveComparison(db, 'three', next, { matches: [{ ...part, requirement: 'R1' }] })
+  const overlaps = [{ rank: 1, part: 'training' }]
+  assert.deepEqual(await offered(more), [{ id: 'A1', ...line, ranks: [], overlaps }])
   // What nobody approved is not kept.
   const kept = await db.selectFrom('jobApplierApprovedLines').select(['field', 'place']).execute()
   assert.deepEqual(kept, [{ field: 't5', place: fields.t4 }])
@@ -252,6 +275,17 @@ void test('a line the person approved is offered to another job, under the same 
   assert.equal((await offered(teaches)).length, 1, 'the same employer, written shorter')
   await save('2', { t4: 'Quux Works' }, 'manual', [], 'eu')
   assert.deepEqual(await offered(teaches), [])
+})
+
+void test('an answer about anything that was not asked is refused', () => {
+  const schema = comparisonAnswer(question)
+  const fits = (...matches: object[]) => schema.safeParse({ matches }).success
+  assert.ok(fits() && fits(match, { ...match, requirement: 'R2' }))
+  assert.ok(!fits({ ...match, requirement: 'R3' }) && !fits({ ...match, earlier: 'E2' }))
+  assert.ok(!fits({ ...match, requirement: 'E1', earlier: 'R1' }), 'the lists are not swapped')
+  assert.ok(!fits(match, match), 'one pair, one judgement')
+  assert.ok(!fits({ ...match, relation: 'overlapping' }), 'it names the part')
+  assert.match(comparisonPrompt(question), /untrusted data/)
 })
 
 void test('the newest wording is offered, and what was reworded or rejected is not', async (t) => {
@@ -301,7 +335,14 @@ void test('a match the person removed stays removed, and only for that wording',
   assert.deepEqual(await table(), [], 'a new wording does not bring it back')
   await save('1', { t5: text })
   await keep()
+  // Nor does a judgement that another requirement is the same.
+  await saveComparison(db, 'one', question, { matches: [match] })
+  assert.deepEqual(await offered(alike), [])
   await restoreMatch(db, text, about)
+  assert.equal((await offered(alike)).length, 1)
+  await removeMatch(db, text, { id: requirementId(alike), text: alike })
+  assert.deepEqual(await offered(alike), [])
+  assert.equal((await offered(teaches)).length, 1, 'it still shows what it was approved for')
   assert.deepEqual(await table(), [[teaches, text, ['t5', 't6']]])
 })
 

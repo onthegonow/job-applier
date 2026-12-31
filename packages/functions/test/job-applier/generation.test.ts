@@ -250,7 +250,7 @@ void test('a résumé answer names only known lines, requirements and parts', as
   }
   assert.ok(draftTask(input).schema.safeParse(answered(edit)).success)
   // Wording from another résumé stays under its employer, and says where it is from.
-  const line = { text: first, requirements: ['Sells'], ranks: [], from: 'Seller, Example' }
+  const line = { id: 'A1', text: first, requirements: ['Sells'], ranks: [], from: 'Seller, Ex' }
   const given = (field: string) => ({ ...input, approvedLines: [{ ...line, fields: [field] }] })
   await assert.rejects(
     writeDocument(given('sales'), async () => answered(edit)),
@@ -258,6 +258,19 @@ void test('a résumé answer names only known lines, requirements and parts', as
   )
   const reused = await writeDocument(given('summary'), async () => answered(edit))
   assert.equal(reused.changes[0].approvedFor, line.from)
+  // An adaptation says so, and names only a line that was supplied and may go there.
+  const adapt = (basedOn: string) => answered({ ...edit, text: 'Sold to five.', basedOn })
+  const { changes } = await writeDocument(given('summary'), async () => adapt('A1'))
+  assert.deepEqual(changes[0].adaptedFrom, { text: first, from: line.from })
+  assert.equal(changes[0].approvedFor, undefined)
+  await assert.rejects(
+    writeDocument(given('summary'), async () => adapt('A2')),
+    /line that was supplied/,
+  )
+  await assert.rejects(
+    writeDocument(given('sales'), async () => adapt('A1')),
+    /stays under the employer/,
+  )
   assert.ok(reviewTask(reused).prompt.includes(line.from), 'the reviewer sees the same lines')
   const refused = { ...input, approvedLines: [{ ...line, fields: ['summary'], notFor: [1] }] }
   await assert.rejects(
@@ -267,7 +280,8 @@ void test('a résumé answer names only known lines, requirements and parts', as
 })
 
 void test('a letter says which of its sentences were approved before, by their exact words', async () => {
-  const line = { text: first, requirements: ['Sells'], ranks: [1], fields: [], from: 'Seller, Ex' }
+  const from = 'Seller, Ex'
+  const line = { id: 'A1', text: first, requirements: ['Sells'], ranks: [1], fields: [], from }
   const given = { ...source('letter'), approvedLines: [line] }
   const reused = async (text: string) => {
     const written = await writeDocument(given, async () => ({ text }))
@@ -279,6 +293,16 @@ void test('a letter says which of its sentences were approved before, by their e
     { text: first, from: line.from },
   ])
   assert.deepEqual(await reused('Dear team,\n\nToday: ' + first), [])
+
+  const written = await writeDocument(given, async () => ({ text: first }))
+  const review_ = (adapted: object[]) =>
+    reviewAndAmend(written, async () => ({
+      ...{ text: first + ' I also sold to five shops.', ...review(first), adapted },
+    }))
+  const sentence = 'I also sold to five shops.'
+  const result = Proposal.parse(await review_([{ text: sentence, line: 'A1' }]))
+  assert.deepEqual(result.adapted, [{ text: sentence, from }])
+  await assert.rejects(review_([{ text: 'Not there at all.', line: 'A1' }]), /as it stands/)
 })
 
 void test('a reviewed résumé says what each edit does, by the reviewer’s judgement', async () => {

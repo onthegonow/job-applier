@@ -119,8 +119,8 @@ export const readRequirementLines = pikkuSessionlessFunc({
   readonly: true,
   input: RequirementLinesInput,
   output: RequirementLines,
-  func: async ({ kysely, catalogSheets }, input) =>
-    requirementLines({ kysely, catalogSheets }, input),
+  func: async ({ kysely, catalogSheets, workflowService }, input) =>
+    requirementLines({ kysely, catalogSheets, workflowService }, input),
 })
 
 export const removeRequirementLine = pikkuSessionlessFunc({

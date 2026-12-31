@@ -14,9 +14,12 @@ export async function removedMatches(db: Db) {
     .select(['text', 'requirementId'])
     .execute()
   const removed = new Set(rows.map((row) => JSON.stringify([row.text, row.requirementId])))
-  return (texts: Iterable<string>, requirement: Requirement) =>
+  /** Without its text, a requirement is known by its ID alone. */
+  return (texts: Iterable<string>, { id, text: words }: { id: string; text?: string }) =>
     [...texts].some((text) =>
-      idsOf(requirement).some((id) => removed.has(JSON.stringify([text, id]))),
+      (words === undefined ? [id] : idsOf({ id, text: words })).some((each) =>
+        removed.has(JSON.stringify([text, each])),
+      ),
     )
 }
 

@@ -34,6 +34,20 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
         retryDelay: '2s',
       })
     }
+    // Which earlier requirements are alike decides what approved wording is offered below. It is
+    // asked now and waited for there, so that the coverage is judged meanwhile.
+    let comparing = false
+    try {
+      const comparison = await workflow.do(
+        'Ask which requirements are alike',
+        'askForComparison',
+        { jobId: data.id },
+        { retries: 2, retryDelay: '2s' },
+      )
+      comparing = comparison.state === 'working'
+    } catch {
+      // The failed step says why.
+    }
     // Judged by a task of its own before anyone writes, so nobody grades their own edits. Without an
     // answer the suggestions are written all the same, and the failed step stays in the run's history.
     if (facts.document === 'resume' && facts.requirements.length > 0 && !facts.estimated) {
@@ -132,6 +146,20 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
             })
           }
         }
+      } catch {
+        // The failed step says why.
+      }
+    }
+    // Without an answer only the lines for exactly the same requirements are offered.
+    if (comparing) {
+      try {
+        await workflow.waitFor('Wait for the comparison', {
+          check: 'readRequirementComparison',
+          input: { jobId: data.id },
+          until: (r) => r.state !== 'working',
+          every: '10s',
+          timeout: '24h',
+        })
       } catch {
         // The failed step says why.
       }

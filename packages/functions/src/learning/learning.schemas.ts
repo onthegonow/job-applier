@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Subject } from '../job-applier/assessment.schemas.js'
+import { StartedTextTask } from '../schemas/assistant/text-task.schemas.js'
 
 /** The main résumé that a job's copy comes from. */
 export const Resume = z.enum(['us', 'eu', 'eu-enterprise'])
@@ -140,8 +141,52 @@ export const RequirementLinesInput = z.object({
   jobId: Subject.shape.jobId,
   document: z.enum(['resume', 'letter']),
 })
+const RequirementText = z.object({ id: z.string(), text: z.string() })
+/** What one call compares: each requirement of the job with each earlier one. Empty when nothing is left. */
+export const Comparison = z.object({
+  requirements: z.array(RequirementText),
+  earlier: z.array(RequirementText),
+})
+const Relation = z.enum(['same', 'overlapping'])
+/** All that an assistant may answer. `comparisonAnswer` checks the IDs as well. */
+export const ComparisonAnswer = z.object({
+  matches: z
+    .array(
+      z.object({
+        requirement: z.string(),
+        earlier: z.string(),
+        relation: Relation,
+        /** What both ask for, when that is not all of it. */
+        part: z.string().trim().max(200),
+        reason: z.string().trim().min(1).max(300),
+      }),
+    )
+    .max(2000),
+})
+export const ComparisonJob = z.object({ jobId: z.string().regex(/^\d{1,24}$/) })
+export const StartComparisonInput = z.object({ question: Comparison, provider: z.string() })
+export const SaveComparisonInput = z.object({ question: Comparison, task: StartedTextTask })
+/** How many pairs were found to match. */
+export const ComparisonSaved = z.object({ found: z.number() })
+export const ComparisonView = z.object({
+  jobId: z.string(),
+  /** `none` is something to compare that nobody asked about yet. `working` waits for the assistant. */
+  state: z.enum(['none', 'working', 'done', 'failed']),
+  /** How many requirements of the job still have to be compared with something. */
+  open: z.number(),
+  /** Why it failed, for a person to read. */
+  problem: z.string().nullable(),
+})
+export const ComparisonStarted = z.object({
+  /** False when nothing is left to compare, or it is being compared. */
+  started: z.boolean(),
+  comparison: ComparisonView,
+})
+
 /** One requirement with one approved line that shows it. A requirement without any has a row too. */
 export const RequirementLines = z.object({
+  /** Whether the assistant has compared this job’s requirements. Until then only exact matches show. */
+  comparison: z.enum(['done', 'pending', 'failed']),
   rows: z.array(
     z.object({
       requirementId: z.string(),
@@ -159,8 +204,10 @@ export const RequirementLines = z.object({
       /** For a letter: the employer it is about, so that no other one gets it. */
       names: z.string().nullable(),
       status: z.enum(['covered', 'partial', 'similar', 'none']),
-      /** What it was matched to, when that only resembles this requirement. */
+      /** What it was matched to, when that is another requirement. */
       similar: z.string().nullable(),
+      /** What the assistant said of the two then. */
+      judged: z.object({ relation: Relation, part: z.string(), reason: z.string() }).nullable(),
     }),
   ),
 })

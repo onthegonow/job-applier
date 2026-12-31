@@ -2,6 +2,8 @@
 // are in `../fixtures/areas/`.
 import type { Fixture, Task } from './assistant.js'
 import {
+  alikeRequirements,
+  bakersCompared,
   bakerLetter,
   bakerRequirements,
   bakerReviewed,
@@ -204,6 +206,16 @@ export const answers: Record<string, Answer> = {
     kind: 'text',
     when: /^Extract every hiring qualification/,
     answer: bakerRequirements,
+  },
+  'read the similar requirements': {
+    kind: 'text',
+    when: /^Extract every hiring qualification/,
+    answer: alikeRequirements,
+  },
+  'compare the requirements': {
+    kind: 'text',
+    when: /^Compare the requirements of a new job posting/,
+    answer: ({ prompt }) => bakersCompared(prompt),
   },
   'check the résumé': {
     kind: 'text',

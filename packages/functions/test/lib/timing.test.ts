@@ -60,6 +60,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'askForClinics: tpl,Wait out the usage limit ,item,again,': 'wait',
     'backUpTextTask: Look at the task': '30s for data,within',
     'commentOnPeers: tpl,Wait out the usage limit ,item,again,': 'wait',
+    'compareRequirements: tpl,Wait out the usage limit ,item,turn,': 'wait',
     'connectorCatalogPlan: The connector confirms the planned rows': '15min',
     'dispatchCodex: Wait for this job': '15s for 1h',
     'dispatchCodex: Wait for the answer': '15s for 12h',
@@ -67,6 +68,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'dispatchCodex: tpl,Wait out the usage limit ,item,again,': 'wait',
     'extractRequirements: tpl,Wait out the usage limit ,item,turn,': 'wait',
     'findClinics: Wait for the browser': '30s for 24h',
+    'generateReviewedDocument: Wait for the comparison': '10s for 24h',
     'generateReviewedDocument: Wait for the coverage asked for before': '10s for 24h',
     'generateReviewedDocument: Wait for the requirements': '10s for 24h',
     'generateReviewedDocument: tpl,Wait out the usage limit on the coverage ,item,again,':

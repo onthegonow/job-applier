@@ -41,6 +41,7 @@ import {
   sentencesOf,
 } from './letter-lines.js'
 import { removedMatches } from './removed-matches.js'
+import { requirementLinks } from './requirement-relations.js'
 import { headingNames } from './rule-check.js'
 
 /** The run that keeps a job's lines. It waits until the person has stopped editing. */
@@ -494,8 +495,9 @@ type Offer = z.infer<typeof ApprovedLine>
 /**
  * The approved lines this document could use, each with the fields it may go to: a bullet only under
  * the employer and role it stood under, and a sentence anywhere in a letter, unless it is about
- * another employer. Those for a requirement this job has too come first, by its rank, then the
- * newest. Which of the others are similar enough is for the assistant to judge.
+ * another employer. Those for a requirement this job has too come first, by its rank, then those for
+ * one that overlaps, then the newest. Which requirements are the same or overlap is what the
+ * assistant judged before (`similar-requirements.ts`). A line for none of them is left out.
  */
 export async function approvedLinesFor(
   db: Db,
@@ -518,13 +520,16 @@ export async function approvedLinesFor(
     takenBack(db, id, document),
   ])
   if (!rows.length) return []
+  const linkOf = await requirementLinks(db, removed)
   const letter = document === 'letter'
   const { template, fields } = editorSnapshot(side, paths.root, id)
   const here = linesOf(template, fields)
   const own = Object.values(fields).join('\n')
   const found = new Map<
     string,
-    Pick<Offer, 'text' | 'fields' | 'from'> & { shows: Map<string, string> }
+    Pick<Offer, 'text' | 'fields' | 'from'> & {
+      shows: Map<string, { id: string; text: string; status: Match['status'] }>
+    }
   >()
   for (const { section, place, text, approvedMs, ...row } of rows) {
     // This document's own lines stand in it, or were replaced.
@@ -543,20 +548,39 @@ export async function approvedLinesFor(
       ...{ text, fields: allowed, from: `${row.title}, ${row.company}` },
       shows: new Map(),
     }
-    line.shows.set(row.requirementId, row.requirement)
+    if (line.shows.get(row.requirementId)?.status !== 'covered')
+      line.shows.set(row.requirementId, {
+        ...{ id: row.requirementId, text: row.requirement, status: row.status },
+      })
     found.set(key, line)
   }
   return [...found.values()]
-    .map(({ shows, ...line }) => {
-      const ranks = requirements.flatMap((r, i) => (shows.has(r.id) ? i + 1 : []))
-      const notFor = requirements.flatMap((r, i) => (removed([line.text], r) ? i + 1 : []))
-      const same = ranks.map((rank) => shows.get(requirements[rank - 1].id)!)
-      const all = [...new Set([...same, ...shows.values()])]
-      return {
-        ...{ ...line, requirements: all.slice(0, mostRequirements), ranks },
-        ...(notFor.length && { notFor }),
-      }
+    .flatMap(({ shows, ...line }) => {
+      const all = [...shows.values()]
+      const links = requirements.map((r, i) => ({ ...linkOf(r, line.text, all), rank: i + 1 }))
+      const linked = links.flatMap(({ link, rank }) => (link ? [{ ...link, rank }] : []))
+      if (!linked.length) return []
+      const [overlaps, same] = [true, false].map((partly) =>
+        linked.filter(({ judged }) => (judged?.relation === 'overlapping') === partly),
+      )
+      const notFor = links.flatMap(({ refused, rank }) => (refused ? [rank] : []))
+      const showed = [...same, ...overlaps].map(({ shown }) => shown.text)
+      const texts = [...new Set([...showed, ...all.map(({ text }) => text)])]
+      return [
+        {
+          ...{ ...line, requirements: texts.slice(0, mostRequirements) },
+          ranks: same.map(({ rank }) => rank),
+          ...(overlaps.length && {
+            overlaps: overlaps.map(({ rank, judged }) => ({ rank, part: judged!.part })),
+          }),
+          ...(notFor.length && { notFor }),
+        },
+      ]
     })
-    .sort((a, b) => (a.ranks[0] ?? 1e6) - (b.ranks[0] ?? 1e6))
+    .sort((a, b) => firstRank(a) - firstRank(b))
     .slice(0, mostLines)
+    .map((line, i) => ({ id: 'A' + (i + 1), ...line }))
 }
+/** Every line for the same requirement goes before one that only overlaps. */
+const firstRank = ({ ranks, overlaps }: Pick<Offer, 'ranks' | 'overlaps'>) =>
+  ranks[0] ?? 1e6 + (overlaps?.[0].rank ?? 0)
