@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Issue } from '../../job-applier/fill-progress.js'
 import { jobApplierPaths, trackerWindow } from '../../job-applier/storage.js'
 import { backgroundRules, formRules } from '../../job-applier/browser-steps.js'
-import { Blocked, noCall, oneLook, type TaskRequest } from '../contract.js'
+import { Blocked, maxUnused, noCall, oneLook, type TaskRequest } from '../contract.js'
 import { stepTools, type BoundSteps } from '../task-steps.js'
 import { ActionError, runTurn, type BrowserHalf, type ToolItem } from './codex-turn.js'
 
@@ -190,7 +190,9 @@ export async function browserTurn(request: TaskRequest<unknown>, asked: () => vo
   })
   const blocked = own && Blocked.safeParse(answer).data?.blocked
   if (blocked && !called) throw new ActionError(noCall)
-  if (blocked && own?.context.kind === 'outreach' && looks < 2 && !certain)
+  // Once it is not asked again, its answer counts, with the reason it gives.
+  const asksAgain = !!request.browser?.again && request.browser.moves < maxUnused
+  if (blocked && own?.context.kind === 'outreach' && looks < 2 && !certain && asksAgain)
     throw new ActionError(oneLook)
   return blocked === 'browser' && !missing ? { blocked: 'review' } : answer
 }

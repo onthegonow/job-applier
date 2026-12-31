@@ -34,6 +34,8 @@ export const OutreachLead = z.object({
   duplicate: z.boolean().optional(),
   invite: z.boolean().optional(),
   verifiedRevision: z.string().optional(),
+  /** Why the assistant did not send it, in its own words. */
+  stopped: z.string().optional(),
 })
 const cap = z.number().int().min(0).max(100)
 const DayCount = z.object({ sent: z.number(), cap })

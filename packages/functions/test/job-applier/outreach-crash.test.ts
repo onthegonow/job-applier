@@ -550,7 +550,9 @@ void test('a released message that no click can have sent is kept, and any other
       ).catch(() => {})
       assert.deepEqual(did.slice(1), spoils ? [] : clicks.map((name) => 'click ' + name))
       reached = true
-      return killed ? never() : '{"blocked":"review"}'
+      return killed
+        ? never()
+        : JSON.stringify({ blocked: 'review', why: ' The page\nshowed a limit. ' })
     })
     await host.start()
     const { backgroundBrowser } = host.services()
@@ -566,11 +568,18 @@ void test('a released message that no click can have sent is kept, and any other
       await host.check()
     }
     await until('the end', async () => (await host.state('alex')) === end)
-    const [{ revision, text }] = (await host.outreach({ jobId: '42', action: 'read' })).leads
+    const { leads: now, error } = await host.outreach({ jobId: '42', action: 'read' })
+    const [{ revision, text, stopped }] = now
     assert.equal(text, a.text)
+    // The page says why, beside this person and not as a failed search.
+    const told = killed || use === 'person' ? undefined : 'The page showed a limit.'
+    assert.deepEqual([stopped, error], [told, undefined])
+    // Only what identifies the person and the message is in the task.
+    const sent = host.asked[0].prompt
+    assert.doesNotMatch(sent.slice(sent.lastIndexOf('Targets ')), /company|role|Synthetic/)
     if (end === 'blocked') {
       const { leads } = await host.outreach({ ...approval('42', a), revision })
-      assert.equal(leads[0].state, 'queued')
+      assert.deepEqual([leads[0].state, leads[0].stopped], ['queued', undefined])
     }
     await host.crash()
   }

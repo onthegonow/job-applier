@@ -15,6 +15,7 @@ import {
   Capability,
   changesOutside,
   gaveUp,
+  maxUnused,
   noCall,
   oneLook,
 } from './contract.js'
@@ -61,8 +62,6 @@ type Stored = Pick<
 const maxClaims = 3
 /** How often one task may move to the other browser. */
 const maxMoves = 6
-/** How often a task is asked again after an assistant gave up without a call. */
-const maxUnused = 2
 // Under the 50,000 characters above which the desktop app moves a tool result to a file,
 // which a worker cannot open. Measured as JSON, because that is how a part travels.
 const maxPart = 40_000

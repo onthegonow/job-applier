@@ -53,6 +53,8 @@ export const unreachable =
 export const noCall = 'The assistant stopped without one call to the browser.'
 /** A send that ended after one look, while the page may still have been filling in. */
 export const oneLook = 'The assistant stopped after one look at the page.'
+/** How often a task is asked again after such a stop. */
+export const maxUnused = 2
 /** Stops that are no answer: nothing was clicked, so the task may be asked again. */
 export const gaveUp = (message?: string) => message === noCall || message === oneLook
 
@@ -225,4 +227,6 @@ export const awaitedWork: z.infer<typeof Capability> = 'browser.act'
  */
 export const Blocked = z.strictObject({
   blocked: z.enum(['browser', 'signIn', 'workspace', 'tab', 'review', 'fileAccess']),
+  /** What was wrong, in a few words for the person. */
+  why: z.string().optional(),
 })
