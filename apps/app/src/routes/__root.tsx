@@ -18,6 +18,7 @@ import type { AnalyticsEvent } from '@/pikku/types.gen'
 import type { FeatureFlagName } from '#pikku/scopes/pikku-flags.gen.js'
 import { PageViews } from '@/lib/page-views'
 import { refusedInPreview } from '@/lib/preview'
+import { followWindow } from '@/lib/fresh'
 import { showPreviewRefusal } from '@/components/PreviewBanner'
 import { DefaultErrorPage } from '@/components/DefaultErrorPage'
 import { DefaultNotFoundPage } from '@/components/DefaultNotFoundPage'
@@ -92,6 +93,7 @@ function RootDocument({ children }: { children: ReactNode }) {
     }
     const clear = () => root.removeAttribute('data-app-hydrated')
     publish()
+    followWindow()
     const offStart = router.subscribe('onBeforeNavigate', clear)
     const offResolved = router.subscribe('onResolved', publish)
     return () => {

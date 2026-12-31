@@ -6,6 +6,7 @@ import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { useOnboarding } from '@/lib/onboarding'
 import { assistantProblem, useAssistants, useAutomationRefusal } from '@/lib/provider'
+import { useChange } from './settings/AssistantRow'
 
 const OpenAssistant = () => (
   <Button asChild size="sm" variant="outline">
@@ -36,6 +37,7 @@ export const AssistantNotice: FC<{ feature?: string }> = () => {
 /** Says on every page what stops the assistant in use, since any work there depends on it. */
 export function AssistantBanner() {
   const { data } = useAssistants()
+  const change = useChange()
   const onboarding = useOnboarding().data
   const here = useRouterState({ select: (s) => s.location.pathname === '/app/settings' })
   const preview = useQuery({
@@ -57,6 +59,16 @@ export function AssistantBanner() {
       className="flex shrink-0 flex-wrap items-center justify-center gap-x-3 gap-y-2 border-b bg-secondary px-3 py-2 text-sm"
     >
       <p>{unchosen || !assistant ? m.provider__chooseFirst() : assistantProblem(assistant)}</p>
+      {/* What the person was told to do is tested here, where they read it. */}
+      {assistant?.state === 'problem' && !unchosen && (
+        <Button
+          size="sm"
+          aria-disabled={change.isPending}
+          onClick={() => !change.isPending && change.mutate({ check: [assistant.id] })}
+        >
+          {m.provider__checkAgain()}
+        </Button>
+      )}
       <OpenAssistant />
     </div>
   )
