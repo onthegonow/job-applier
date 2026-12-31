@@ -1,10 +1,11 @@
 import { join } from 'node:path'
 import type { Kysely } from 'kysely'
+import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { jobApplierPaths, openBrowser } from '../job-applier/storage.js'
 import { installedBrowser } from '../providers/detect.js'
 import { browserConnection, type BrowserConnection } from './browser-connection.js'
-import { pageScript } from './browser-page-script.js'
+import { pageScript, portraitAddress } from './browser-page-script.js'
 
 /** The site the person signs in to by hand, and how its pages show whether they are. */
 const site = {
@@ -55,7 +56,12 @@ export type Leave = {
   /** A form stays open for the person, whatever becomes of the run. */
   keep?: boolean
   goes: (url: string) => boolean
+  /** The app takes the portraits that these pages show. */
+  portraits?: boolean
 }
+
+/** A person's photo from an open page, with the address of the profile it belongs to. */
+export type Portrait = { profile: string; bytes: Buffer }
 
 /**
  * Ends the task in this browser. The message is a reason that every worker may give. Only
@@ -77,7 +83,14 @@ type Tab = {
   opens: string | null
   /** The text the app put in a field, which has to be there still when it is sent. */
   entered: { ref: number; value: string } | null
+  /** The LinkedIn portraits this page has loaded, by address. Null when nobody wants them. */
+  images: Map<string, string> | null
 }
+const Loaded = z.object({
+  type: z.literal('Image'),
+  requestId: z.string(),
+  response: z.object({ url: z.string().regex(portraitAddress) }),
+})
 const table = 'jobApplierBackgroundBrowser'
 /** Which addresses may be shown at all. The app's own pages never are. */
 const web = (url: string) => URL.canParse(url) && new URL(url).protocol === 'https:'
@@ -243,6 +256,10 @@ export class BackgroundBrowser {
     ])
     const connection = browserConnection(child, ({ method, params, sessionId }) => {
       const tab = [...this.tabs.values()].find(({ session }) => session && session === sessionId)
+      if (method === 'Network.responseReceived' && tab?.images) {
+        const { data } = Loaded.safeParse(params)
+        if (data) tab.images.set(data.response.url, data.requestId)
+      }
       if (method === 'Page.windowOpen' && tab) tab.opens = String(params.url)
       // A page's own message box would hold the page until somebody answers it.
       if (method === 'Page.javascriptDialogOpening' && tab)
@@ -310,6 +327,7 @@ export class BackgroundBrowser {
       done: new Set(),
       opens: null,
       entered: null,
+      images: null,
     }
     this.tabs.set(name, tab)
     return tab
@@ -337,6 +355,7 @@ export class BackgroundBrowser {
     // were in front, without bringing it there.
     await connection.send('Emulation.setFocusEmulationEnabled', { enabled: true }, sessionId)
     await connection.send('Page.enable', {}, sessionId)
+    if (tab.images) await connection.send('Network.enable', {}, sessionId)
     await connection.send('Browser.setDownloadBehavior', { behavior: 'deny' })
     return sessionId
   }
@@ -452,6 +471,7 @@ export class BackgroundBrowser {
     const tab = kept ?? this.tabs.get(leave.tab) ?? (await this.newTab(leave.tab, !!leave.keep))
     this.tabs.set(leave.tab, tab)
     if (leave.keep) tab.keep = true
+    if (leave.portraits) tab.images ??= new Map()
     const connection = await this.browser()
     const session = await this.hold(connection, tab)
     const page = (await this.pages(connection)).find(({ targetId }) => targetId === tab.target)
@@ -478,6 +498,35 @@ export class BackgroundBrowser {
   /** The part of the page under a heading. */
   section = (leave: Leave, heading: string) =>
     this.ask<Section | null>(leave, `jobApplier.section(${JSON.stringify(heading)})`)
+
+  /**
+   * The portraits that the open page shows, each with the person it certainly belongs to. They
+   * are read from what the browser has loaded, so the site is asked for nothing.
+   */
+  async portraits(leave: Leave): Promise<Portrait[]> {
+    const { images } = this.at(leave)
+    const shown = await this.ask<{ profile: string; src: string }[]>(
+      leave,
+      'jobApplier.portraits()',
+    )
+    const connection = await this.browser()
+    const session = await this.hold(connection, this.at(leave))
+    const found: Portrait[] = []
+    for (const { profile, src } of shown) {
+      const requestId = images?.get(src)
+      if (!requestId) continue
+      // The browser may have let go of one of them.
+      const body = await connection
+        .send<{ body: string; base64Encoded: boolean }>(
+          'Network.getResponseBody',
+          { requestId },
+          session,
+        )
+        .catch(() => null)
+      if (body?.base64Encoded) found.push({ profile, bytes: Buffer.from(body.body, 'base64') })
+    }
+    return found
+  }
 
   private async ask<T>(leave: Leave, expression: string): Promise<T> {
     const connection = await this.browser()

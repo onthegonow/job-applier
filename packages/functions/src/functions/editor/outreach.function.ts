@@ -32,6 +32,7 @@ import {
 } from '../../job-applier/outreach.schemas.js'
 import { outreach, saveCaps, type Start } from '../../job-applier/outreach.js'
 import { saveCheck, startCheck } from '../../job-applier/outreach-check.js'
+import { sweepPhotos, withPhotoLinks } from '../../job-applier/outreach-photos.js'
 import {
   approvalsSettled,
   checkRecipients,
@@ -62,7 +63,11 @@ export const manageOutreach = pikkuSessionlessFunc({
   auth: false,
   input: OutreachInput,
   output: OutreachView,
-  func: async ({ kysely, catalogSheets, workflowService, variables }, input, { rpc }) => {
+  func: async (
+    { kysely, catalogSheets, workflowService, variables, content, logger },
+    input,
+    { rpc },
+  ) => {
     const approvalSeconds = await outreachApprovalSeconds(variables)
     if (input.action === 'approve' || input.action === 'find') {
       refuseInPreview()
@@ -82,7 +87,9 @@ export const manageOutreach = pikkuSessionlessFunc({
       }
       return { runId: next.runId, started: !!next.start }
     }
-    return outreach({ kysely, catalogSheets }, input, start, approvalSeconds)
+    const view = await outreach({ kysely, catalogSheets }, input, start, approvalSeconds)
+    if (input.action === 'photo') await sweepPhotos({ content, kysely, logger })
+    return { ...view, leads: await withPhotoLinks(content, view.leads) }
   },
 })
 export const outreachLimits = pikkuSessionlessFunc({
@@ -145,14 +152,14 @@ export const searchOutreachLeads = pikkuSessionlessFunc({
   description: 'Read LinkedIn for people to write to on one application, without sending.',
   input: OutreachSearch,
   output: OutreachSearching,
-  func: async ({ kysely, catalogSheets, backgroundBrowser }, data, { workflowStep }) =>
-    startSearch({ kysely, catalogSheets, backgroundBrowser }, data, stepOf(workflowStep)),
+  func: async ({ kysely, catalogSheets, backgroundBrowser, content }, data, { workflowStep }) =>
+    startSearch({ kysely, catalogSheets, backgroundBrowser, content }, data, stepOf(workflowStep)),
 })
 export const saveOutreachSearch = pikkuSessionlessFunc({
   description: 'Keep the people that a search found.',
   input: OutreachSearchAnswer,
   output: OutreachSearched,
-  func: async ({ kysely }, data) => saveSearch(kysely, data),
+  func: async ({ kysely, content }, data) => saveSearch(kysely, data, content),
 })
 export const checkLinkedIn = pikkuSessionlessFunc({
   description:
@@ -172,9 +179,10 @@ export const finishOutreach = pikkuSessionlessFunc({
   description: 'Publish new replies and give the browser back.',
   input: OutreachRun,
   output: OutreachReady,
-  func: async ({ kysely }, { runId }) => {
+  func: async ({ kysely, content, logger }, { runId }) => {
     await publishReplies(kysely)
     await releaseBrowser(kysely, runId)
+    await sweepPhotos({ content, kysely, logger })
     return { ready: true }
   },
 })
@@ -182,8 +190,9 @@ export const settleInterruptedOutreach = pikkuSessionlessFunc({
   description: 'Mark messages that may have been sent as uncertain and give the browser back.',
   input: OutreachFailure,
   output: OutreachReady,
-  func: async ({ kysely }, data) => {
+  func: async ({ kysely, content, logger }, data) => {
     await settleRun(kysely, data)
+    await sweepPhotos({ content, kysely, logger })
     return { ready: true }
   },
 })

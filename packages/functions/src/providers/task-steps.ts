@@ -1,3 +1,4 @@
+import type { ContentService } from '@pikku/core/services'
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
@@ -12,6 +13,8 @@ export type StepServices = {
   catalogSheets: GoogleSheetsGateway
   /** Without it, browser work goes to the person's own browser. */
   backgroundBrowser?: BackgroundBrowser
+  /** Without it, a search for people keeps no photos. */
+  content?: ContentService
 }
 
 export type StepCall = { name: string; input: unknown }

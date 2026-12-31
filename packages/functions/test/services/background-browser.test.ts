@@ -12,6 +12,7 @@ import {
   browserChoice,
   type Leave,
 } from '../../src/services/background-browser.js'
+import { pictureHost } from '../../src/services/browser-page-script.js'
 import { browseForMain } from '../../src/job-applier/browser-steps.js'
 import { useBrowser } from '../../src/job-applier/use-browser.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
@@ -42,7 +43,48 @@ const html = (body: string, headers = {}) => ({
   body: '<!doctype html><title>Fixture</title>' + body,
 })
 const bar = '<nav><a href="/mynetwork/">My Network</a></nav>'
+/** A made-up picture. What follows its end tells one from another. */
+const picture = (name: string) =>
+  Buffer.concat([
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+    Buffer.from(name),
+  ])
+const portraits = '/dms/image/v2/'
+const asked: string[] = []
+const face = (
+  name: string,
+  alt: string,
+  size: number,
+  kind = 'profile-displayphoto-shrink_200_200',
+) =>
+  `<img src="https://${pictureHost}${portraits}${name}/${kind}/0/1?e=1&amp;t=x" alt="${alt}" width=${size} height=${size}>`
+const link = (slug: string, inside: string) =>
+  `<a href="https://www.linkedin.com/in/${slug}/?trk=x">${inside}</a>`
 const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
+  // Everybody here is made up. The account's own picture, a shared contact, a company, an empty
+  // portrait and a recommended person are all beside the one that counts.
+  '/in/alex-sample/': () =>
+    html(`<title>(3) Alex Sample | LinkedIn</title><script>document.title = '(3) Alex Sample | LinkedIn'</script>
+      <header>${bar}${face('me', 'Robin Owner', 120)}</header><main>
+      <section><button aria-label="View Alex Sample’s photo">${face('alex', '', 160)}</button>
+      <h1>Alex Sample</h1>${face('company', 'Fixture Works', 120, 'company-logo_100_100')}
+      <a href="/search/results/people/?x">${face('drew', 'Drew Example', 48)} Drew Example is a shared contact</a></section>
+      <section><h2>People also viewed</h2>${link('kim-other', face('kim', 'Kim Other', 120) + 'Kim Other')}</section></main>`),
+  '/in/no-photo/': () =>
+    html(`<script>document.title = 'Sam Blank | LinkedIn'</script>${bar}<main><section><h1>Sam Blank</h1>
+      <img alt="Sam Blank" width=160 height=160 src="https://${pictureHost}/aero/ghost">
+      ${face('me', 'Robin Owner', 160)}</section></main>`),
+  '/search/results/people/': () =>
+    html(`<header>${bar}${link('robin-owner', face('me', 'Robin Owner', 48))}</header><main><ul>
+      <li>${link('Drew-Example', face('drew', 'Drew Example', 56))} ${link('drew-example', 'Drew Example')}
+        ${face('kim', 'Kim Other', 40)} Kim Other is a shared contact</li>
+      <li>${link('li-unseen', '<span>LU</span>')} ${link('li-unseen', 'Li Unseen')}</li>
+      <li><div>${face('noor', 'Noor Invented', 56)}</div><div>${link('noor-invented', 'Noor Invented')}</div></li>
+      <li>${face('two', 'Pat Double', 56)} ${link('pat-double', 'Pat Double')} ${link('kim-other', 'Kim Other')}</li>
+      </ul></main>`),
   '/': () => html('<h1>Local fixture</h1>'),
   '/login': (cookie) =>
     cookie?.includes('session=1')
@@ -155,7 +197,13 @@ async function realBrowser() {
   const server = createServer(
     { key: readFileSync(key), cert: readFileSync(cert) },
     (request, response) => {
-      const page = pages[request.url!]?.(request.headers.cookie)
+      if (request.url!.startsWith(portraits)) {
+        const name = request.url!.split('/')[4]
+        asked.push(name)
+        response.writeHead(200, { 'content-type': 'image/png' }).end(picture(name))
+        return
+      }
+      const page = pages[request.url!.split('?')[0]]?.(request.headers.cookie)
       response.writeHead(page?.status ?? 404, page?.headers).end(page?.body)
     },
   )
@@ -349,6 +397,31 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
     assert.equal((await browser.describe(leave, refOf(page.text, 'Connect')))!.menu, false)
     await browser.close('menu')
   })
+  await t.test(
+    'only a portrait that certainly belongs to a person is taken, from what the page loaded',
+    { skip: !real },
+    async () => {
+      const leave = { ...anywhere('photos'), portraits: true }
+      const at = 'https://www.linkedin.com/'
+      const taken = async (path: string) => {
+        asked.length = 0
+        await browser.open(leave, at + path)
+        const before = [...asked].sort()
+        const found = await browser.portraits(leave)
+        assert.deepEqual([...asked].sort(), before, 'It asked the site for something')
+        return found.map(({ profile, bytes }) => [profile, bytes.subarray(70).toString()])
+      }
+      const of = (slug: string, name: string) => [`${at}in/${slug}/`, name]
+      assert.deepEqual(await taken('in/alex-sample/'), [of('alex-sample', 'alex')])
+      assert.deepEqual(await taken('in/no-photo/'), [])
+      assert.deepEqual(await taken('search/results/people/?network=x'), [
+        of('drew-example', 'drew'),
+        of('noor-invented', 'noor'),
+      ])
+      assert.deepEqual(await taken('feed/foryou/'), [])
+      await browser.close('photos')
+    },
+  )
 
   await t.test('a page cannot open a window of its own', async () => {
     const leave = anywhere('windows')

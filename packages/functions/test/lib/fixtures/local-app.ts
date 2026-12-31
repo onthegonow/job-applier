@@ -21,6 +21,7 @@ import { shareDatabase } from '../../../src/lib/durable-storage.js'
 import { lifecycle } from '../../../src/lifecycle.js'
 import { jobApplierPaths } from '../../../src/job-applier/storage.js'
 import { migratedFile, openDatabase, quietDatabase, syntheticFiles } from './synthetic.js'
+import { contentIn } from './assistant-server.js'
 import { skipRetryDelays } from './quick-retries.js'
 import { setEnv } from './set-env.js'
 import { until } from './until.js'
@@ -168,6 +169,7 @@ export async function localApp(
       {
         logger,
         kysely,
+        content: contentIn(root, logger),
         schedulerService,
         queueService,
         workflowService,

@@ -118,8 +118,8 @@ export const askInReadyBrowser = pikkuSessionlessFunc({
   auth: false,
   input: StartedTextTask,
   output: StartedTextTask,
-  func: async ({ kysely, catalogSheets, backgroundBrowser }, started) => {
-    await askAgain({ kysely, catalogSheets, backgroundBrowser }, started.taskId)
+  func: async ({ kysely, catalogSheets, backgroundBrowser, content }, started) => {
+    await askAgain({ kysely, catalogSheets, backgroundBrowser, content }, started.taskId)
     return started
   },
 })
