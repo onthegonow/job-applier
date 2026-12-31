@@ -24,7 +24,9 @@ import type { DB } from '#job-db/schema.gen.js'
 import type { z } from 'zod'
 import { ConflictError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
-import { planFields } from './fill-fields.js'
+import { documentStates } from './applications.js'
+import { planFields, withheldDocument } from './fill-fields.js'
+import { asksPrivacyTerms } from './privacy-terms.js'
 import {
   getSubmissionForm,
   formUrl,
@@ -361,14 +363,27 @@ export async function readTracker(
     })),
   }
 }
+const sameIds = (one: string[], two: string[]) =>
+  one.every((id) => two.includes(id)) && two.every((id) => one.includes(id))
+/** What the person's setting for privacy terms answered on this page. It needs no choice of its own. */
+const answeredBySetting = (fields: Questions, formId: string) =>
+  fields.flatMap(({ formId: page, answer }) =>
+    page === formId && answer?.origin === 'privacySetting' && answer.state === 'approved'
+      ? [answer.answerId]
+      : [],
+  )
+const declaration = /\b(consent|privacy policy|acknowledge|certify|agree to|terms of)\b/i
+/** The chosen answers of a page. Two fields can share one answer, so its ID counts once. */
 export function verifiedAnswers(fields: Questions, formId: string, ids: string[]) {
   const selected = fields.filter(
     (f) => f.formId === formId && f.answer && ids.includes(f.answer.answerId),
   )
   if (
     !ids.length ||
-    JSON.stringify(selected.map((f) => f.answer!.answerId).sort()) !==
-      JSON.stringify([...ids].sort())
+    !sameIds(
+      selected.map((f) => f.answer!.answerId),
+      ids,
+    )
   )
     throw new ConflictError('The selected answers have changed. Recheck the form.')
   return selected.map((f) => {
@@ -380,7 +395,9 @@ export function verifiedAnswers(fields: Questions, formId: string, ids: string[]
       a.sourceJobId !== f.jobId ||
       f.kind === 'file' ||
       ['blocked', 'sensitive'].includes(f.classification) ||
-      /\b(consent|privacy policy|acknowledge|certify|agree to|terms of)\b/i.test(f.observedQuestion)
+      // A yes to privacy terms may be entered. Any other declaration is the person's to make.
+      (declaration.test(f.observedQuestion) &&
+        !asksPrivacyTerms({ ...f, label: f.observedQuestion }))
     )
       throw new ConflictError('Only reviewed job answers may be filled automatically.')
     return {
@@ -391,6 +408,9 @@ export function verifiedAnswers(fields: Questions, formId: string, ids: string[]
       kind: f.kind,
       options: f.options,
       answer: a.answer,
+      /** Who said yes and when, for a field that asks for consent. */
+      origin: a.origin,
+      approvedAt: a.changedAt,
     }
   })
 }
@@ -426,6 +446,29 @@ async function setHidden(tx: DBConnection, { jobs, hidden }: z.infer<typeof Trac
     changed++
   }
   return { changed }
+}
+/**
+ * Keeps exactly which résumé and letter the person approved with a prepared application. It
+ * replaces what they approved before, and it can be repeated.
+ */
+export async function saveApprovedDocuments(
+  db: DBConnection,
+  jobId: string,
+  approved: NonNullable<RecordState['approved']>,
+) {
+  await db.transaction().execute(async (tx) => {
+    const { dataJson, version } = await tx
+      .selectFrom('jobApplierApplications')
+      .select(['dataJson', 'version'])
+      .where('jobId', '=', jobId)
+      .executeTakeFirstOrThrow(() => new ConflictError('Job not found. Refresh the tracker.'))
+    const state = { ...JobState.parse(JSON.parse(dataJson)), approved }
+    await tx
+      .updateTable('jobApplierApplications')
+      .set({ version: version + 1, dataJson: JSON.stringify(state) })
+      .where('jobId', '=', jobId)
+      .execute()
+  })
 }
 /**
  * Archives the jobs that a review just found out of scope, unless the person has acted on them.
@@ -474,6 +517,9 @@ async function commitTracker(
     throw new ConflictError('The tracker changed. Refresh and retry.')
   const next = JobState.parse({ ...current, ...change.patch })
   next.completed = [...new Set(next.completed)]
+  // Who unticks a step takes back its approval. A new tick then stands for the text of that moment.
+  if (!next.completed.includes('resume')) delete next.approved?.resumeSha256
+  if (!next.completed.includes('letter')) delete next.approved?.letterVersion
   if (isSubmitted(current)) {
     if (
       change.confirmSubmission ||
@@ -538,7 +584,7 @@ async function commitTracker(
   // A browser handoff and a background worker commit the same per-page receipt.
   // Never infer filled rows from a saved answer or a page-level status string.
   if (change.verification) {
-    const { formId, fieldIds, answerIds, url, nextAction } = change.verification
+    const { formId, fieldIds, answerIds, url, nextAction, humanCheck } = change.verification
     const pending = current.requests.find((r) => r.kind === 'fill' && r.formId === formId)
     if (
       change.patch ||
@@ -546,9 +592,7 @@ async function commitTracker(
       current.applied ||
       current.status === 'Applied' ||
       pending?.token !== change.finish?.token ||
-      (pending &&
-        (pending.answerIds.length !== answerIds.length ||
-          !pending.answerIds.every((id) => answerIds.includes(id))))
+      (pending && !sameIds(pending.answerIds, answerIds))
     )
       throw new ConflictError('The fill request changed.')
     const page = await getSubmissionForm(store, current.id, formId, paths)
@@ -557,6 +601,11 @@ async function commitTracker(
       formId,
       answerIds,
     )
+    const documents = documentStates(current.id, current, paths)
+    if (withheldDocument(page, documents))
+      throw new ConflictError(
+        'The résumé or cover letter of this form is not approved as it is now. Prepare and approve the application again.',
+      )
     const plan = planFields(
       page,
       {
@@ -566,7 +615,7 @@ async function commitTracker(
         title: current.title,
         application: page.formUrl,
       },
-      current,
+      documents,
       paths,
     )
     if (
@@ -590,19 +639,20 @@ async function commitTracker(
     ]
     next.lastAction =
       nextAction === 'next'
-        ? 'Page complete – ready for Next. After advancing, use Capture next page.'
-        : 'Ready to submit – form complete'
+        ? 'Page complete – ready for Next. ' +
+          (humanCheck ? 'Only the human check is left for you. ' : '') +
+          'After advancing, use Capture next page.'
+        : 'Ready to submit – form complete' +
+          (humanCheck ? '. Only the human check is left for you.' : '')
   }
   if (change.request) {
     const kind = change.request
-    const answerIds = change.answerIds ?? []
+    let answerIds = change.answerIds ?? []
     if (kind === 'fill') {
       if (!change.formId) throw new Error('Select a form page.')
-      verifiedAnswers(
-        await listSubmissionQuestionTable(store, current.id, paths),
-        change.formId,
-        answerIds,
-      )
+      const fields = await listSubmissionQuestionTable(store, current.id, paths)
+      answerIds = [...new Set([...answerIds, ...answeredBySetting(fields, change.formId)])]
+      verifiedAnswers(fields, change.formId, answerIds)
     }
     next.requests = next.requests.filter((r) => r.kind !== kind || r.formId !== change.formId)
     next.requests.push({

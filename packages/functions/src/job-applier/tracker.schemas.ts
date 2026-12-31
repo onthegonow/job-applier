@@ -20,6 +20,8 @@ export const FillVerification = z.object({
   fieldIds: z.array(FormId).min(1).max(250),
   answerIds: z.array(FormId).max(250),
   nextAction: z.enum(['next', 'submit']),
+  /** The page has a check for robots, which only the person passes. */
+  humanCheck: z.boolean().optional(),
 })
 export const JobState = z.object({
   completed: z.array(Step),
@@ -43,6 +45,10 @@ export const JobState = z.object({
   submittedAt: z.string().optional(),
   selected: z.boolean(),
   hiddenFromTracker: z.boolean().optional(),
+  /** The exact documents that the person approved with the prepared application. */
+  approved: z
+    .object({ resumeSha256: z.string().optional(), letterVersion: z.string().optional() })
+    .optional(),
   notes: z.string().max(8000),
   lead: z.string().max(200),
   profile: z.string().max(1000),
@@ -118,6 +124,7 @@ export const TrackerChange = z.object({
   confirmSubmission: z.literal(true).optional(),
   verification: FillVerification.optional(),
   patch: JobState.omit({
+    approved: true,
     hiddenFromTracker: true,
     statusSetAt: true,
     baseline: true,

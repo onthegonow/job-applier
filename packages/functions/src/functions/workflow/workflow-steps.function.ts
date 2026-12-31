@@ -1,5 +1,6 @@
 import { editApplication } from '../../job-applier/submission.js'
-import { permitsLetter } from '../../job-applier/tracker.js'
+import { submitted } from '../../job-applier/submission.js'
+import { permitsLetter, readTracker, saveApprovedDocuments } from '../../job-applier/tracker.js'
 import { z } from 'zod'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { readJobSearch } from '../../job-applier/onboarding.js'
@@ -74,5 +75,24 @@ export const verifyApplicationPacket = pikkuSessionlessFunc({
         return { matches: false }
       throw error
     }
+  },
+})
+
+export const checkOffApprovedDocuments = pikkuSessionlessFunc({
+  description:
+    'Keep which résumé and cover letter the person approved, and tick their steps, so that a form fill attaches exactly these.',
+  input: ResumeCheckpoint,
+  func: async ({ kysely, catalogSheets }, { jobId, resumeSha256, letterVersion }, { rpc }) => {
+    const read = async () =>
+      (await readTracker(kysely, catalogSheets)).jobs.find(({ id }) => id === jobId)
+    const job = await read()
+    if (!job || submitted(job)) return
+    await saveApprovedDocuments(kysely, jobId, { resumeSha256, letterVersion })
+    const letter = letterVersion && job.cover === 'allowed' ? (['letter'] as const) : []
+    const completed = [...new Set([...job.completed, 'resume' as const, ...letter])]
+    if (completed.length === job.completed.length) return
+    // The same change as the person's own tick, with all that follows from it, such as the PDF.
+    const { version } = (await read())!
+    await rpc.invoke('changeJobTracker', { jobId, version, patch: { completed } })
   },
 })

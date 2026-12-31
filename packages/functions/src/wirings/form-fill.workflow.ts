@@ -5,11 +5,16 @@ import { AnswerFillInput, SavedAnswerCount } from '../schemas/forms/forms.schema
 // that fails at the assistant takes nothing back. A usage limit is one more such failure: the
 // person can start this again.
 export const fillSavedAnswers = pikkuWorkflowFunc({
-  description: 'Fill a captured form with earlier answers. It approves none.',
+  description:
+    'Fill a captured form with earlier answers. It approves only a yes to privacy terms that the person gave in Settings.',
   auth: false,
   input: AnswerFillInput,
   output: SavedAnswerCount,
   func: async (_services, data, { workflow }) => {
+    await workflow.do('Answer privacy questions as set in Settings', 'answerPrivacyTerms', data, {
+      retries: 2,
+      retryDelay: '2s',
+    })
     const matched = await workflow.do('Match earlier answers', 'matchSavedAnswers', data, {
       retries: 2,
       retryDelay: '2s',

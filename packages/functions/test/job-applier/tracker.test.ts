@@ -35,11 +35,15 @@ import {
   loadCatalog,
 } from '../../src/job-applier/storage.js'
 import {
+  answerPrivacyFields,
   captureSubmissionForm,
   getSubmissionForm,
   listSubmissionForms,
+  listSubmissionQuestionTable,
   reviseSubmissionAnswer,
 } from '../../src/job-applier/forms.js'
+import { privacyAnswers } from '../lib/fixtures/areas/forms.js'
+import { readPrivacyTerms, savePrivacyTerms } from '../../src/job-applier/privacy-terms.js'
 import { CaptureInput } from '../../src/schemas/forms/forms.schemas.js'
 import { TrackerChange } from '../../src/job-applier/tracker.schemas.js'
 import {
@@ -48,6 +52,7 @@ import {
   readTracker,
   importJobs,
   updateTracker,
+  verifiedAnswers,
   browserWork,
   coverStatus,
 } from '../../src/job-applier/tracker.js'
@@ -674,6 +679,108 @@ void test('a fill verifies the URL and reports continuation without advancing or
     assert.equal((await row()).applied, '')
   }
 })
+void test('standing consent reaches the worker with each privacy field, and ends when it is withdrawn', async (t) => {
+  const { db, store, paths, close } = await setup()
+  t.after(close)
+  const jobId = '42'
+  const url = 'https://example.org/apply'
+  const labels = Object.keys(privacyAnswers)
+  const select = { kind: 'select', required: true }
+  const fields = [
+    { label: 'Years of experience', kind: 'number', required: true },
+    { ...select, label: labels[0], options: ['Yes'] },
+    { ...select, label: labels[1], options: ['No, I do not consent.', 'Yes, I consent.'] },
+    { ...select, label: 'I agree to the privacy policy and a background check', options: ['Yes'] },
+  ]
+  // The last one mixes in something else, so it stays with the person and is optional here.
+  fields[3].required = false
+  const { formId } = await captureSubmissionForm(
+    store,
+    CaptureInput.parse({ jobId, capture: { url, fields } }),
+    paths,
+  )
+  const page = await getSubmissionForm(store, jobId, formId, paths)
+  const meta = { jobId, formId, questionId: page.fields[0].questionId, scope: 'job' as const }
+  const draft = await reviseSubmissionAnswer(store, { ...meta, action: 'save', answer: '7' }, paths)
+  const { answerId } = await reviseSubmissionAnswer(
+    store,
+    { ...meta, action: 'approve', expectedAnswerId: draft.answerId },
+    paths,
+  )
+  const agree = async (yes: boolean) => {
+    await savePrivacyTerms(db, yes)
+    await answerPrivacyFields(store, jobId, yes, paths)
+  }
+  type Given = {
+    label: string
+    action: { answer: string; consent?: { how: string; givenAt: string } }
+  }
+  /** Fills the page as a worker does, and gives what it was handed. `after` runs after a field. */
+  const fill = async (after = async (_label: string) => {}) => {
+    const { version } = (await readTracker(db, store, paths)).jobs.find((j) => j.id === jobId)!
+    const change = { jobId, version, request: 'fill' as const, formId, answerIds: [answerId] }
+    const { action } = await updateTracker(db, store, change, paths)
+    const given: Given[] = []
+    const { state, reason } = await executeCodex(db, store, action!, paths, async (turn) => {
+      let next = (await field(turn, 'approved_form_answers', { url })) as unknown as Given & {
+        number?: number
+        stop?: boolean
+      }
+      while (next.number) {
+        given.push(next)
+        await after(next.label)
+        const report = { number: next.number, state: 'filled' }
+        next = (await field(turn, 'report_form_field', report)) as unknown as typeof next
+      }
+      if (next.stop) return { blocked: 'review' }
+      return { valid: true, review: true, nextAction: 'submit', humanCheck: true }
+    })
+    return { state, reason, given }
+  }
+  const off = await fill()
+  assert.deepEqual([off.state, off.reason], ['blocked', 'incomplete'])
+  assert.deepEqual(
+    off.given.map(({ label }) => label),
+    [fields[0].label],
+  )
+  await agree(true)
+  const { changedAt } = await readPrivacyTerms(db)
+  const on = await fill()
+  assert.equal(on.state, 'done')
+  const { lastAction } = (await readTracker(db, store, paths)).jobs.find((j) => j.id === jobId)!
+  assert.equal(lastAction, 'Ready to submit – form complete. Only the human check is left for you.')
+  assert.deepEqual(
+    on.given.map(({ label, action }) => [label, action.answer, action.consent?.givenAt]),
+    [
+      [fields[0].label, '7', undefined],
+      ...labels.map((label) => [label, privacyAnswers[label], new Date(changedAt!).toISOString()]),
+    ],
+  )
+  for (const { action } of on.given.slice(1))
+    assert.match(action.consent!.how, /^Standing consent in Job Applier’s Settings/)
+  // Withdrawn while the form is being filled in: the next field is not handed out any more.
+  const stopped = await fill(async (label) => {
+    if (label === labels[0]) await savePrivacyTerms(db, false)
+  })
+  assert.deepEqual([stopped.state, stopped.given.length], ['blocked', 2])
+  // What the person decided for one field stays, whatever the setting says.
+  await agree(false)
+  const about = { ...meta, questionId: page.fields[1].questionId }
+  const own = async () =>
+    (await listSubmissionQuestionTable(store, jobId, paths)).find(
+      ({ questionId }) => questionId === about.questionId,
+    )!.answer!
+  const expectedAnswerId = (await own()).answerId
+  await reviseSubmissionAnswer(
+    store,
+    { ...about, action: 'save', answer: 'Yes', expectedAnswerId },
+    paths,
+  )
+  await agree(true)
+  assert.deepEqual([(await own()).state, (await own()).origin], ['draft', undefined])
+  await agree(false)
+  assert.equal((await own()).state, 'draft')
+})
 void test('in the background browser a form takes only its approved answers and is never sent', async (t) => {
   const { db, store, paths, capture, close } = await setup()
   t.after(close)
@@ -688,7 +795,7 @@ void test('in the background browser a form takes only its approved answers and 
   }
   const draft = await reviseSubmissionAnswer(
     store,
-    { ...meta, action: 'save', answer: 'Mine' },
+    { ...meta, action: 'save', answer: 'Accept mine' },
     paths,
   )
   const approved = await reviseSubmissionAnswer(
@@ -718,22 +825,27 @@ void test('in the background browser a form takes only its approved answers and 
     await call('browser_open', { url })
     const set = (value: string) => call('browser_set', { ref: 1, value })
     // Nothing is assigned yet.
-    assert.ok((await set('Mine')).refused)
+    assert.ok((await set('Accept mine')).refused)
     await call('approved_form_answers', { url })
     assert.ok((await set('Something else')).refused)
     assert.ok((await call('browser_attach', { ref: 1 })).refused)
-    await set('Mine')
+    await set('Accept mine')
     for (const control of [
       { names: ['Submit application'] },
       { names: ['Senden'] },
       { names: ['Next'] },
       { names: ['', 'Save and continue'] },
+      { names: ['Accept mine'] },
+      { role: 'option', names: ['Accept all'] },
+      { role: 'option', names: ['Accept mine'], submits: true },
       { names: ['Go'], submits: true },
       { names: ['About us'], leaves: true },
     ])
       assert.ok((await call('browser_click', { ref: 1 }, control)).refused, control.names[0])
     await call('browser_click', { ref: 1 }, { names: ['Country'] })
-    assert.deepEqual(did, ['open ' + url, 'set Mine', 'click Country'])
+    // The assigned answer can be picked from a list, also when it is worded like a button.
+    await call('browser_click', { ref: 1 }, { role: 'option', names: ['Accept mine'] })
+    assert.deepEqual(did, ['open ' + url, 'set Accept mine', 'click Country', 'click Accept mine'])
     await call('report_form_field', { number: 1, state: 'filled' })
     return { valid: true, review: true, nextAction: 'submit' }
   })
@@ -835,6 +947,20 @@ void test('reusable notes deduplicate evidence across rankings and never recycle
   assert.deepEqual(await savedAnswers(db, '42'), { answers: [], declined: [] })
 })
 
+void test('two fields that share an answer need its ID once', () => {
+  const row = (fieldId: string, observedQuestion: string) => ({
+    ...{ formId: 'f', fieldId, jobId: '42', kind: 'text', classification: 'standard' },
+    ...{ observedQuestion, context: '', options: [] },
+    answer: { answerId: 'same', state: 'approved', scope: 'job', sourceJobId: '42', answer: 'Sam' },
+  })
+  const rows = [row('1', 'First Name'), row('2', 'Preferred First Name')]
+  const verify = (ids: string[]) => verifiedAnswers(rows as never, 'f', ids).map((a) => a.fieldId)
+  assert.deepEqual(verify(['same']), ['1', '2'])
+  assert.deepEqual(verify(['same', 'same']), ['1', '2'])
+  assert.throws(() => verify(['same', 'other']), /answers have changed/)
+  rows[1].observedQuestion = 'I agree to the terms of employment'
+  assert.throws(() => verify(['same']), /Only reviewed job answers/)
+})
 void test('browser verification survives a closed handoff and invalidates only a changed answer', async (t) => {
   const { db, store, paths, close } = await setup()
   t.after(close)
@@ -869,13 +995,28 @@ void test('browser verification survives a closed handoff and invalidates only a
     { ...meta, action: 'approve', expectedAnswerId: draft.answerId },
     paths,
   )
+  // The setting is off, so the person's own yes for this one application is what counts.
+  const about = { ...meta, questionId: fields[2].questionId }
+  const yes = await reviseSubmissionAnswer(
+    store,
+    { ...about, action: 'save', answer: 'Yes' },
+    paths,
+  )
+  await reviseSubmissionAnswer(
+    store,
+    { ...about, action: 'approve', expectedAnswerId: yes.answerId },
+    paths,
+  )
+  const own = (await listSubmissionQuestionTable(store, jobId, paths)).find(
+    ({ fieldId }) => fieldId === fields[2].fieldId,
+  )!.answer!
   const fieldIds = fields.slice(1).map((f) => f.fieldId)
   const verification = {
     formId,
     url,
     fieldIds,
     nextAction: 'submit' as const,
-    answerIds: [approved.answerId],
+    answerIds: [approved.answerId, own.answerId],
   }
   const save = (data: typeof verification) =>
     updateTracker(db, store, { jobId, version: 0, verification: data }, paths)

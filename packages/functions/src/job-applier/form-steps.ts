@@ -9,10 +9,12 @@ import {
   type Store,
 } from './codex-queue.js'
 import { FieldIssue, FieldReport, FillProgress, TurnTicket } from './codex.schemas.js'
+import { documentStates } from './applications.js'
 import { planFields } from './fill-fields.js'
 import { pendingField, recordField, startProgress, type Progress } from './fill-progress.js'
 import { formUrl, getSubmissionForm } from './forms.js'
 import { jobApplierPaths } from './storage.js'
+import { readPrivacyTerms } from './privacy-terms.js'
 import { JobState } from './tracker.schemas.js'
 import { browserWork } from './tracker.js'
 
@@ -33,13 +35,19 @@ export async function fillWork(
   const work = await browserWork(kysely, catalogSheets, { jobId, token: requestId }, paths)
   const { kind, formId, answerIds } = work.request
   if (kind !== 'fill' || !formId) throw new Error('Not a form request')
+  // Read for each field: once the person no longer agrees, nothing more is entered in their name.
+  const privacy = await readPrivacyTerms(kysely)
+  if (!privacy.agreeToPrivacyTerms && work.answers.some((a) => a.origin === 'privacySetting'))
+    throw new Error('Consent withdrawn')
   const page = await getSubmissionForm(catalogSheets, jobId, formId, paths)
   const { dataJson } = await kysely
     .selectFrom('jobApplierApplications')
     .select('dataJson')
     .where('jobId', '=', jobId)
     .executeTakeFirstOrThrow()
-  return { work, page, formId, answerIds, job: JobState.parse(JSON.parse(dataJson)) }
+  const job = JobState.parse(JSON.parse(dataJson))
+  const documents = documentStates(jobId, job, paths)
+  return { work, page, formId, answerIds, job, documents, agreedAt: privacy.changedAt }
 }
 
 /** A repeated report, such as one whose reply was lost, changes nothing. */
@@ -47,8 +55,8 @@ const alreadyRecorded = (progress: Progress, { number, state }: z.infer<typeof F
   progress.fields.some((f) => f.number === number && f.state === state)
 
 async function nextAssignment(services: StepServices, turn: OwnedTurn, input?: { url: string }) {
-  const { work, page, job } = await fillWork(services, turn)
-  const plans = planFields(page, work, job, jobApplierPaths())
+  const { work, page, documents, agreedAt } = await fillWork(services, turn)
+  const plans = planFields(page, work, documents, jobApplierPaths(), agreedAt)
   if (input && (formUrl(input.url) !== page.formUrl || page.formUrl.includes('[redacted]')))
     return refuse('tab')
   // Only the first call starts the sequence. A later one gets the field that is still open.
@@ -76,11 +84,11 @@ async function nextAssignment(services: StepServices, turn: OwnedTurn, input?: {
 /** The form's address, and what goes in the field that is open now. */
 export async function openField(services: StepServices, context: unknown) {
   const turn = TurnTicket.parse(context)
-  const { work, page, job } = await fillWork(services, turn)
+  const { work, page, documents } = await fillWork(services, turn)
   const row = await lookup(services.kysely, turn)
   const progress = FillProgress.safeParse(JSON.parse(row?.progressJson ?? 'null')).data
   const number = progress && pendingField(progress)?.number
-  const plan = number ? planFields(page, work, job, jobApplierPaths()).get(number) : undefined
+  const plan = number ? planFields(page, work, documents, jobApplierPaths()).get(number) : undefined
   if (!number || !plan) return { url: page.formUrl, field: null }
   // One file for each field of this request, however often the page is asked.
   const key = `file:${turn.requestId}:${number}`

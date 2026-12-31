@@ -28,7 +28,7 @@ const noStorage = () => new ServiceUnavailableError('Workflow storage unavailabl
 export const startAnswerFill = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Fill the captured application form of a job with answers the person gave before: approved ones first, then the top of their main résumé, then their own drafts for other jobs. It approves nothing, sends nothing and never replaces an answer they gave for this job. Use it for a form that was captured earlier, or after new answers were approved. A new capture does it by itself. Then read readAnswerFill until its state is no longer `running`, and tell the person how many fields wait for their yes and how many are still open.',
+    'Fill the captured application form of a job with answers the person gave before: approved ones first, then the top of their main résumé, then their own drafts for other jobs. It approves nothing but a yes to privacy and data storage terms while formPreferences has the person’s agreement, sends nothing and never replaces an answer they gave for this job. Use it for a form that was captured earlier, or after new answers were approved. A new capture does it by itself. Then read readAnswerFill until its state is no longer `running`, and tell the person how many fields wait for their yes and how many are still open.',
   auth: false,
   input: AnswerFillInput,
   output: AnswerFillStarted,

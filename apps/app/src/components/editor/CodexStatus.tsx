@@ -74,6 +74,10 @@ export function CodexNotice({ status }: { status: Pick<Status, 'data' | 'isError
       m.codex__browser()
     ) : run.reason === 'missing' ? (
       m.mac__needsAssistant()
+    ) : run.reason === 'documentChanged' ? (
+      m.action__documentChanged()
+    ) : run.reason === 'documentUnapproved' ? (
+      m.action__documentUnapproved()
     ) : run.reason === 'interrupted' ? (
       m.codex__interrupted()
     ) : run.reason === 'connection' ? (

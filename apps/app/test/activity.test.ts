@@ -36,6 +36,8 @@ test('show ready only for a complete form awaiting submission', () => {
   expect(readyToSubmit(ready)).toBe(true)
   expect(readyToSubmit({ ...ready, lastAction: 'Ready to submit - form complete' })).toBe(true)
   expect(readyToSubmit({ ...ready, lastAction: 'Page complete – ready for Next.' })).toBe(false)
+  const checked = ready.lastAction + '. Only the human check is left for you.'
+  expect(readyToSubmit({ ...ready, lastAction: checked })).toBe(true)
   expect(readyToSubmit({ ...ready, status: 'Applied' })).toBe(false)
   expect(readyToSubmit({ ...ready, applied: '2026-12-23' })).toBe(false)
   expect(
