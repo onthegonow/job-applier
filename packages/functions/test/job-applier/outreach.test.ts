@@ -483,7 +483,9 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
           text: 'By the app',
           thread,
         }),
-        saved('queued', at('queued')),
+        saved('queued', at('queued'), { connection: 'none', text: 'Approved' }),
+        saved('queued', at('keeps'), { connection: 'none', text: 'Approved' }),
+        saved('sending', at('leaving')),
       ],
     },
     [jobB]: { account, leads: [draft('answered'), draft('unseen')] },
@@ -505,7 +507,9 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
     seen('unsure', { connection: 'pending', sent: wrote('Went  out?', 'invitation', false) }),
     seen('older', { connection: 'connected', sent: wrote('A greeting last week') }),
     { id: at('waiting'), thread, connection: 'connected', reply: 'Thanks' },
-    seen('queued', { connection: 'connected', sent: wrote('By hand') }),
+    seen('queued', { connection: 'pending', sent: wrote('By hand', 'invitation') }),
+    seen('keeps', { connection: 'none' }),
+    seen('leaving', { connection: 'connected', sent: wrote('By hand') }),
   ]
   const queued = taskQueue(db)
   setProviderForTests({
@@ -522,11 +526,16 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
   })
   t.after(() => setProviderForTests(null))
   await reserveBrowser(db, 'one', runs('one'))
+  await db
+    .updateTable('jobApplierOutreachLeads')
+    .set({ state: 'sending' })
+    .where('profile', '=', at('leaving'))
+    .execute()
   const { task } = await startCheck(services, { runId: 'one' }, { invocationId: 'a', runId: 'one' })
   assert.equal(asked.length, 1, 'one task for both applications')
   assert.equal(asked[0].match(/in\/answered\//g)?.length, 1, 'and each person once')
   assert.match(asked[0], /read the page again, up to three times, before you/)
-  assert.doesNotMatch(asked[0], /in\/queued\/|My draft|By the app/)
+  assert.doesNotMatch(asked[0], /in\/leaving\/|My draft|Approved|By the app/)
   assert.equal((await loadBoard(db, jobB))?.search, 'monitor')
   assert.deepEqual(await saveCheck(services, { runId: 'one', task: task! }), { checked: true })
   const rows = async (jobId: string) =>
@@ -546,8 +555,24 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
     unsure: ['sent', 'pending', 'Went  out?'],
     older: ['uncertain', saved('draft').connection, 'Went out?'],
     waiting: ['replied', 'connected', 'By the app'],
-    queued: ['queued', saved('draft').connection, saved('draft').text],
+    queued: ['sent', 'pending', 'By hand'],
+    keeps: ['queued', 'none', 'Approved'],
+    leaving: ['sending', saved('draft').connection, saved('draft').text],
   })
+  // The approved message is given to no run any more, and the person is told why.
+  await db.updateTable('jobApplierOutreachLeads').set({ approvedAt: 1 }).execute()
+  const { messages } = await chooseMessages(db, 'one', runs('one'))
+  assert.deepEqual(
+    messages.map(({ id }) => id),
+    [at('keeps')],
+  )
+  const told = await db
+    .selectFrom('jobApplierEvents')
+    .select(['jobId', 'summary'])
+    .where('kind', '=', 'outreachStopped')
+    .execute()
+  assert.equal(told.length, 1)
+  assert.match(told[0].summary, /was not sent, because you had already written to them/)
   // On another application the same person stays a draft, which cannot go out.
   assert.deepEqual(await rows(jobB), {
     answered: ['draft', 'connected', 'My draft'],

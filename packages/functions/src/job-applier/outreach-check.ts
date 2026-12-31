@@ -137,6 +137,8 @@ export function settle(l: Lead, seen: Seen, now = Date.now()): Lead | null {
   const thread = seen.thread ?? l.thread
   const pending = seen.connection === 'pending'
   const { sent } = seen
+  // An approval stands, unless the person has written to them already.
+  if (l.state === 'queued' && !sent && !pending) return null
   const at = sent ? Math.min(Date.parse(sent.at), now) : now
   if (l.state === 'uncertain') {
     // Only this very message settles it, not an older one to the same person.
@@ -191,6 +193,7 @@ export async function saveCheck(s: Services, input: z.infer<typeof OutreachCheck
         (a, b) =>
           Number(b.l.state === 'sent') - Number(a.l.state === 'sent') ||
           Number(b.l.state === 'uncertain') - Number(a.l.state === 'uncertain') ||
+          Number(b.l.state === 'queued') - Number(a.l.state === 'queued') ||
           Number(submitted(job(b.jobId))) - Number(submitted(job(a.jobId))) ||
           applied(job(b.jobId)).localeCompare(applied(job(a.jobId))),
       )
@@ -203,7 +206,24 @@ export async function saveCheck(s: Services, input: z.infer<typeof OutreachCheck
       const next = settle(l, held && open ? { ...seen, sent: null, connection: known(seen) } : seen)
       if (!next) continue
       const holds = open && (next.state === 'sent' || next.state === 'replied')
-      await saveLead(tx, jobId, l, next, holds ? { reservedProfile: l.id } : {})
+      // Without its run and its approval, the message that was waiting cannot go out any more.
+      const stopped = l.state === 'queued'
+      await saveLead(tx, jobId, l, next, {
+        ...(holds && { reservedProfile: l.id }),
+        ...(stopped && { approvedAt: null, runId: null }),
+      })
+      if (stopped)
+        await tx
+          .insertInto('jobApplierEvents')
+          .values({
+            eventKey: 'outreach-stopped:' + l.revision,
+            jobId,
+            kind: 'outreachStopped',
+            occurredAt: Date.now(),
+            summary: `The message you approved for ${l.name} was not sent, because you had already written to them on LinkedIn.`,
+          })
+          .onConflict((c) => c.column('eventKey').doNothing())
+          .execute()
     }
     for (const [jobId] of mine.filter((each) => !wrong.includes(each))) {
       const b = (await loadBoard(tx, jobId))!
