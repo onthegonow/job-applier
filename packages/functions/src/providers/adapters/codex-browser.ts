@@ -2,7 +2,7 @@ import { z } from 'zod'
 import type { Issue } from '../../job-applier/fill-progress.js'
 import { jobApplierPaths, trackerWindow } from '../../job-applier/storage.js'
 import { backgroundRules, formRules } from '../../job-applier/browser-steps.js'
-import { Blocked, noCall, type TaskRequest } from '../contract.js'
+import { Blocked, noCall, oneLook, type TaskRequest } from '../contract.js'
 import { stepTools, type BoundSteps } from '../task-steps.js'
 import { ActionError, runTurn, type BrowserHalf, type ToolItem } from './codex-turn.js'
 
@@ -147,10 +147,16 @@ export async function browserTurn(request: TaskRequest<unknown>, asked: () => vo
   const own = steps?.handler === 'browser' ? steps : null
   let called = false
   let missing = false
+  let looks = 0
+  // Whatever is not a look has begun the work, and a stop by the app itself is a real one.
+  let certain = false
   const call = async (name: string, input: unknown) => {
     if (!steps?.tools.some((tool) => tool.name === name)) throw new ActionError('permission')
     called = true
     const answer = await steps.answer({ name, input })
+    if (/^browser_(?:open|read)$/.test(name)) looks++
+    else certain = true
+    certain ||= stopOf(answer) !== undefined
     missing ||= Blocked.safeParse({ blocked: stopOf(answer) }).data?.blocked === 'browser'
     if (own) await thread?.acted?.()
     return answer
@@ -184,5 +190,7 @@ export async function browserTurn(request: TaskRequest<unknown>, asked: () => vo
   })
   const blocked = own && Blocked.safeParse(answer).data?.blocked
   if (blocked && !called) throw new ActionError(noCall)
+  if (blocked && own?.context.kind === 'outreach' && looks < 2 && !certain)
+    throw new ActionError(oneLook)
   return blocked === 'browser' && !missing ? { blocked: 'review' } : answer
 }

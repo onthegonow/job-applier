@@ -41,6 +41,7 @@ const html = (body: string, headers = {}) => ({
   headers: { 'content-type': 'text/html; charset=utf-8', ...headers },
   body: '<!doctype html><title>Fixture</title>' + body,
 })
+const bar = '<nav><a href="/mynetwork/">My Network</a></nav>'
 const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
   '/': () => html('<h1>Local fixture</h1>'),
   '/login': (cookie) =>
@@ -48,16 +49,21 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
       ? { ...html('', { location: '/feed/' }), status: 302 }
       : html('<h1>Sign in</h1><input type=password aria-label=Password>'),
   '/test-sign-in': () =>
-    html('Welcome', {
+    html(bar + 'Welcome', {
       'set-cookie': 'session=1; Path=/; Max-Age=9999; Secure; HttpOnly',
     }),
-  '/test-sign-out': () => html('Bye', { 'set-cookie': 'session=; Path=/; Max-Age=0; Secure' }),
+  '/test-sign-out': () =>
+    html(bar + 'Bye', { 'set-cookie': 'session=; Path=/; Max-Age=0; Secure' }),
   '/feed/': (cookie) =>
     cookie?.includes('session=1')
       ? { ...html('', { location: '/feed/foryou/' }), status: 302 }
       : { ...html('', { location: '/login' }), status: 302 },
-  '/feed/foryou/': () => html('<h1>Feed</h1>'),
+  '/feed/foryou/': () => html(bar + '<h1>Feed</h1>'),
   '/checkpoint/challenge/': () => html('<h1>Quick check</h1>'),
+  '/in/synthetic-late/': () =>
+    html(`<h1>Pat Example</h1><script>setTimeout(() => {
+      document.body.insertAdjacentHTML('afterbegin', '<nav><a href="/mynetwork/">My Network</a></nav>')
+    }, 1500)</script>`),
   '/form': () =>
     html(`<form action=/sent method=post>
       <label>First name <input required></label>
@@ -300,6 +306,15 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       await browser.close('editors')
     },
   )
+
+  await t.test('a LinkedIn page is read once its bar is there', { skip: !real }, async () => {
+    const { text } = await browser.open(
+      anywhere('late'),
+      'https://www.linkedin.com/in/synthetic-late/',
+    )
+    assert.match(text, /My Network[^]*Pat Example/)
+    await browser.close('late')
+  })
 
   await t.test('a page cannot open a window of its own', async () => {
     const leave = anywhere('windows')
