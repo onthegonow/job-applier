@@ -95,7 +95,7 @@ export const reviewApplication = pikkuWorkflowFunc({
     )
     if (!verified.matches) return { ...packet, requirements, outcome: 'changed' }
     await workflow.do('Check off the approved documents', 'checkOffApprovedDocuments', packet, {
-      retries: 3,
+      retries: 2,
       retryDelay: '2s',
     })
     return { ...packet, requirements, outcome: 'reviewed' }
