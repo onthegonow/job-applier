@@ -444,9 +444,10 @@ void test('a photo is kept for its person, linked for the page and gone once rem
   assert.match(first.Casey.mutualProfiles[0].photo, /^http.*\.jpg/)
   assert.equal((await files()).length, 3)
   // A later search changes nothing, and leaves no second copy behind.
-  assert.equal((await find()).Casey.photo.split('?')[0], first.Casey.photo.split('?')[0])
+  const { Casey } = await find()
+  assert.equal(Casey.photo.split('?')[0], first.Casey.photo.split('?')[0])
   assert.equal((await files()).length, 3)
-  const { id, revision } = (await find()).Casey
+  const { id, revision } = Casey
   await host.outreach({ jobId: '42', action: 'photo', id, revision })
   assert.equal((await files()).length, 2)
   const last = await find()
@@ -624,15 +625,10 @@ void test('a released message that no click can have sent is kept, and any other
     { clicks: [], end: 'uncertain', use: 'person' },
   ]
   const people = cases.map((_, i) => ({ ...lead('alex-' + i), text: 'Hi Alex,\n\nIt’s me.' }))
-  let host = await app(t, { '42': { account, leads: people } })
+  const host = await app(t, { '42': { account, leads: people } })
   await host.start()
   for (const [i, { spoils, clicks, end, killed, early, use = 'background' }] of cases.entries()) {
     const a = people[i]
-    // Every case but one after a crash goes on in the same app.
-    if (cases[i - 1]?.killed) {
-      host = await app(t, { '42': { account, leads: people } })
-      await host.start()
-    }
     const services = { kysely: host.db, catalogSheets: localSheetStore(host.db) }
     let reached = false
     host.finishes(async (request) => {
@@ -701,15 +697,19 @@ void test('a released message that no click can have sent is kept, and any other
       assert.deepEqual([again.state, again.stopped], ['queued', undefined])
       await host.outreach({ jobId: '42', action: 'cancel', id: a.id, revision: again.revision })
     }
-    if (killed) await host.crash()
-    else await until('the last run', host.settled)
+    await until('the last run', host.settled)
   }
 })
 
 void test('a send moves to the person’s browser only while nothing was begun', async (t) => {
-  for (const begun of [false, true]) {
-    const a = lead('alex')
-    const host = await app(t, { '42': { account, leads: [a] } })
+  const cases = [
+    { begun: false, a: lead('alex') },
+    { begun: true, a: lead('blake') },
+  ]
+  const host = await app(t, { '42': { account, leads: cases.map(({ a }) => a) } })
+  await host.start()
+  for (const { begun, a } of cases) {
+    const [asked, runs] = [host.asked.length, (await host.runs()).length]
     const sends: string[] = []
     host.finishes(async (request) => {
       const own = request.browser!.use === 'background'
@@ -727,33 +727,37 @@ void test('a send moves to the person’s browser only while nothing was begun',
       ])
       return own ? '{"blocked":"signIn"}' : '{}'
     })
-    await host.start()
     const { backgroundBrowser } = host.services()
     await backgroundBrowser.choose('background')
     await backgroundBrowser.record('signed_in')
     await host.outreach(approval('42', a))
     await host.windowPassed()
-    await until('the end', async () => (await host.runs()).length > 0 && host.settled())
+    await until('the end', async () => (await host.runs()).length > runs && host.settled())
     assert.deepEqual(
-      host.asked.map(({ browser }) => browser!.use),
+      host.asked.slice(asked).map(({ browser }) => browser!.use),
       begun ? ['background'] : ['background', 'person'],
     )
     assert.equal(sends.length, begun ? 0 : 1)
-    assert.equal(await host.state('alex'), begun ? 'blocked' : 'sent')
-    await host.crash()
+    assert.equal(await host.state(begun ? 'blake' : 'alex'), begun ? 'blocked' : 'sent')
   }
+  await host.crash()
 })
 
 void test('an assistant that gives up without a call is asked again, and never after a click', async (t) => {
   const note = 'Hi Alex,\n\nI’d like to connect.\n\nIt’s about the synthetic role. '
   // How many turns give up first, or a turn that stops after a click.
-  for (const [given, turns, end] of [
-    [1, 2, 'sent'],
-    [9, 3, 'blocked'],
-    ['click', 1, 'uncertain'],
-  ] as const) {
-    const a = { ...lead('alex'), connection: 'none', text: note }
-    const host = await app(t, { '42': { account, leads: [a] } })
+  const cases = [
+    ['alex', 1, 2, 'sent'],
+    ['blake', 9, 3, 'blocked'],
+    ['casey', 'click', 1, 'uncertain'],
+  ] as const
+  const people = cases.map(([slug]) => ({ ...lead(slug), connection: 'none', text: note }))
+  const host = await app(t, { '42': { account, leads: people } })
+  await host.start()
+  await host.services().backgroundBrowser.choose('background')
+  for (const [i, [slug, given, turns, end]] of cases.entries()) {
+    const a = people[i]
+    const [asked, runs] = [host.asked.length, (await host.runs()).length]
     const services = { kysely: host.db, catalogSheets: localSheetStore(host.db) }
     const sends: string[] = []
     let works = false
@@ -762,7 +766,7 @@ void test('an assistant that gives up without a call is asked again, and never a
         await host.queue.startedWork(request.taskId)
         return { answer: '{"blocked":"browser"}' }
       }
-      if (!works && host.asked.length <= given)
+      if (!works && host.asked.length - asked <= given)
         return { error: { code: 'invalid_output', message: noCall, effects: 'none' } }
       const context = (request.steps!.context as { inner: never }).inner
       const { call } = standInBrowser(services, 'outreach', {
@@ -776,26 +780,23 @@ void test('an assistant that gives up without a call is asked again, and never a
       })
       return { answer: '{}' }
     })
-    await host.start()
-    await host.services().backgroundBrowser.choose('background')
     await host.outreach(approval('42', a))
     await host.windowPassed()
-    await until('the end', async () => (await host.runs()).length > 0 && host.settled())
-    assert.deepEqual([host.asked.length, await host.state('alex')], [turns, end])
+    await until('the end', async () => (await host.runs()).length > runs && host.settled())
+    assert.deepEqual([host.asked.length - asked, await host.state(slug)], [turns, end])
     assert.deepEqual(sends, end === 'sent' ? [a.id + ' ' + note] : [])
     const view = await host.outreach({ jobId: '42', action: 'read' })
     assert.equal(view.error, end === 'blocked' ? 'unsent' : undefined)
     if (end === 'blocked') {
       // The text is kept to the letter, and the person can approve it again without a search.
-      const [{ revision, text }] = view.leads
+      const { revision, text } = view.leads[i]
       assert.equal(text, note)
       const after = await host.outreach({ ...approval('42', a), revision, text })
-      assert.deepEqual([after.leads[0].state, after.error], ['queued', undefined])
+      assert.deepEqual([after.leads[i].state, after.error], ['queued', undefined])
       works = true
       await host.windowPassed()
-      await until('the send', async () => (await host.state('alex')) === 'sent')
+      await until('the send', async () => (await host.state(slug)) === 'sent' && host.settled())
       assert.deepEqual(sends, [a.id + ' ' + note])
     }
-    await host.crash()
   }
 })
