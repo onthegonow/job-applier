@@ -132,7 +132,9 @@ export const Check = z.object({
    * `idle` has nothing to look for. `due` starts within minutes. `waiting` is late, for `reason`.
    */
   state: z.enum(['off', 'idle', 'scheduled', 'due', 'running', 'waiting']),
-  reason: z.enum(['paused', 'assistant', 'mail', 'signIn', 'browser', 'linkedin']).nullable(),
+  reason: z
+    .enum(['paused', 'assistant', 'mail', 'mailForm', 'signIn', 'browser', 'linkedin'])
+    .nullable(),
   /** Epoch milliseconds, when the next check or the next try is due. */
   at: z.number().nullable(),
 })
