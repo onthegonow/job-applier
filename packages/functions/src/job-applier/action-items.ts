@@ -168,16 +168,19 @@ export function listItems(s: Sources): Draft[] {
       out.push(
         item('approvalOutdated', jobId, runId, step, {
           blocks: 'job',
-          route: '/app/workflows',
+          route: '/app/resume',
           reason: blocked.next,
         }),
       )
       continue
     }
+    // The person says yes or no to the main chat, which records it. The job's own steps show
+    // what there is to review, and the run is named for the chat.
+    const known = jobId && jobs.has(jobId) ? jobId : null
     out.push(
-      item('approval', jobId && jobs.has(jobId) ? jobId : null, runId, step, {
+      item('approval', known, runId, step, {
         blocks: 'job',
-        route: '/app/workflows',
+        route: known ? '/app/resume' : '/app',
         focus: 'run:' + runId,
       }),
     )

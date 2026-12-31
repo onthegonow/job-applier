@@ -489,7 +489,11 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   const [ready] = await reviews()
   assert.deepEqual(
     [ready.text, ready.title, ready.company],
-    ['A prepared application waits for your review.', told.title, told.company],
+    [
+      'A prepared application waits for your yes or no. Tell the main chat.',
+      told.title,
+      told.company,
+    ],
   )
   // Once another letter is accepted, the application must be prepared again.
   const fourth = await letter('Dear team,\n\nI run a bakery, and I would run your shop.')

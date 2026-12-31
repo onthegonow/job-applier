@@ -52,7 +52,6 @@ export const ActionRoute = z.enum([
   '/app/interviews',
   '/app/resume',
   '/app/letters',
-  '/app/workflows',
   '/app/peers',
   '/app/settings',
 ])

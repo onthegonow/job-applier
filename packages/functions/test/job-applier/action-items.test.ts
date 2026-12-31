@@ -188,8 +188,9 @@ void test('each source opens an item with a stable key and a link to the item it
   // What the person sets up opens at its own section of the Settings page.
   assert.deepEqual(link('assistantFix'), ['/app/settings', null, 'assistant', null])
   assert.deepEqual(link('browserSignIn'), ['/app/settings', null, 'browser', null])
-  // A prepared packet waits at Pikku's approval gate, and opens on its own run.
-  assert.deepEqual(link('approval'), ['/app/workflows', '2', 'run:run-1', null])
+  // A prepared packet waits at Pikku's approval gate. It opens the job, and names its run for
+  // the main chat, which records the person's yes or no.
+  assert.deepEqual(link('approval'), ['/app/resume', '2', 'run:run-1', null])
   assert.equal(items.get('approval')!.blocks, 'job')
   // A prepared interview reply has its own item, on the page that shows the draft, and only
   // while its run waits at the gate. A send nobody could confirm waits for the person's word.

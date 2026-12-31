@@ -65,11 +65,7 @@ export function AppShell() {
   const stats = useRouterState({ select: (s) => s.location.search.tab === 'stats' })
   const interviews = path === '/app/interviews'
   const peers = path === '/app/peers'
-  const workflow =
-    !home &&
-    !interviews &&
-    !peers &&
-    !['/app/workflows', '/app/rules', '/app/settings'].includes(path)
+  const workflow = !home && !interviews && !peers && !['/app/rules', '/app/settings'].includes(path)
   const current = job?.downloaded ? job : undefined
   // The form is all about the posting, so without it that page can show nothing. The documents stay.
   // One that was read stays open, with any edits in it.

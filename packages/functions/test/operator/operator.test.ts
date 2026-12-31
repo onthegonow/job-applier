@@ -121,7 +121,6 @@ const withoutTool: Record<string, string> = {
   'company.http.ts': 'Read on its own page. Nothing waits on it.',
   setRequirementPriority: 'Requirement order is set beside the document it ranks.',
   getJobRequirements: 'The requirements are read beside the document they rank.',
-  listSelectedApplications: 'The tracker says which jobs are selected.',
   requestResumeUpload: 'The main agent gives a path or text. Only the window uploads a file.',
   startInterviewReading: 'Transcripts are added and read on the Interviews page.',
   getInterviews: 'Transcripts are added and read on the Interviews page.',

@@ -347,8 +347,13 @@ export const reviewsTheApplication = pikkuScenarioStep<JobRef & { runId: string 
         return now.waitingForReview && now
       })
       assert.equal(review.jobId, jobId)
-      const waiting = (await actionsOf(app, jobId)).map(({ kind, focus }) => [kind, focus])
-      assert.deepEqual(waiting, [['approval', 'run:' + runId]])
+      // The item opens the job's first step and names the run for the main chat.
+      const waiting = (await actionsOf(app, jobId)).map(({ kind, route, focus }) => [
+        kind,
+        route,
+        focus,
+      ])
+      assert.deepEqual(waiting, [['approval', '/app/resume', 'run:' + runId]])
       const shown = await app.request('GET', `/job-applier/runs/${runId}/resume`)
       assert.ok(String(shown.body).includes(bakerLine.after), 'the tailored résumé is in it')
       const { resumeSha256 } = review
