@@ -19,6 +19,8 @@ import { Label } from '@project/blocks/ui/label'
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@project/blocks/ui/sheet'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { CopyButton } from '@/components/editor/BrowserRequest'
+import { CompanyFacts } from '@/components/CompanySheet'
+import { StatusPicker } from '@/components/OpportunityCells'
 import { SaveState } from '@/components/settings/SaveState'
 import { asI18n, m } from '@/i18n/messages'
 import { byField, unlike, useAutosave, useTyped } from '@/lib/autosave'
@@ -30,13 +32,11 @@ import {
   kindLabels,
   prospectsKey,
   readProspects,
-  stateLabels,
   useDecide,
   useDeleteProspect,
   withProspect,
   type Prospect,
   type Prospects,
-  type State,
 } from '@/lib/health'
 import { whatFailed } from '@/lib/preview'
 
@@ -86,7 +86,7 @@ function Fact({ label, children }: { label: I18nString; children: ReactNode }) {
 
 /** One clinic: what is known of it with its sources, and what the person decides and writes. */
 export function HealthProspect({ prospect, onGone }: { prospect: Prospect; onGone: () => void }) {
-  const { domain, name, website, linkedin, kind, state } = prospect
+  const { domain, name, website, linkedin, kind } = prospect
   return (
     <SheetContent
       closeLabel={m.health__close()}
@@ -100,22 +100,27 @@ export function HealthProspect({ prospect, onGone }: { prospect: Prospect; onGon
     >
       <SheetHeader>
         <SheetTitle className="me-8 wrap-anywhere">{asI18n(name)}</SheetTitle>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
-          <Source url={website} label={asI18n(domain)} of={name} />
-          <Source url={linkedin} label={m.health__linkedin()} of={name} />
-        </div>
+        <SheetDescription asChild>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Source url={website} label={asI18n(domain)} of={name} />
+            <Source url={linkedin} label={m.health__linkedin()} of={name} />
+          </div>
+        </SheetDescription>
         <div className="flex flex-wrap items-center gap-2">
           {kind && <Badge variant="outline">{kindLabels[kind]()}</Badge>}
           <Glp1Badge prospect={prospect} />
-          <SheetDescription asChild>
-            <span role="status">{stateLabels[state]()}</span>
-          </SheetDescription>
         </div>
         <Decision prospect={prospect} />
       </SheetHeader>
       <div className="-mt-4 min-h-0 flex-1 space-y-6 overflow-y-auto border-t p-4">
         <Warnings prospect={prospect} />
         <Facts prospect={prospect} />
+        {prospect.companyId && (
+          <section aria-label={m.forms__tableCompany()} className="space-y-2">
+            <h3 className="text-sm font-semibold">{m.forms__tableCompany()}</h3>
+            <CompanyFacts companyId={prospect.companyId} />
+          </section>
+        )}
         <Writing prospect={prospect} />
         <Delete domain={domain} onGone={onGone} />
       </div>
@@ -131,44 +136,27 @@ function Failed({ error }: { error: unknown }) {
   )
 }
 
-/** Keep or skip until a message went out, then close or open again. */
+export function ClinicStatus({ prospect }: { prospect: Prospect }) {
+  const act = useDecide(prospect.domain)
+  return (
+    <StatusPicker
+      name={prospect.name}
+      status={prospect.status}
+      pending={act.isPending}
+      error={act.isError && whatFailed(act.error, m.health__saveFailed())}
+      onPick={(status) => act.mutate({ status })}
+    />
+  )
+}
+
 function Decision({ prospect }: { prospect: Prospect }) {
-  const { domain, state, doNotContact, contactedAt, repliedAt } = prospect
+  const { domain, doNotContact } = prospect
   const id = useId()
   const act = useDecide(domain)
-  const move = (next: State) => !act.isPending && next !== state && act.mutate({ state: next })
-  const closed = state === 'closed'
-  const before: State = repliedAt ? 'talking' : 'contacted'
   return (
     <div className="space-y-2 pt-1">
       <div className="flex flex-wrap items-center gap-2">
-        {contactedAt ? (
-          <Button
-            size="sm"
-            variant="outline"
-            aria-pressed={closed}
-            onClick={() => move(closed ? before : 'closed')}
-          >
-            {closed ? m.health__reopen() : m.health__closeClinic()}
-          </Button>
-        ) : (
-          (
-            [
-              ['kept', m.health__keep()],
-              ['skipped', m.health__skip()],
-            ] as const
-          ).map(([next, label]) => (
-            <Button
-              key={next}
-              size="sm"
-              variant={state === next ? 'default' : 'outline'}
-              aria-pressed={state === next}
-              onClick={() => move(next)}
-            >
-              {label}
-            </Button>
-          ))
-        )}
+        <ClinicStatus prospect={prospect} />
         <Label htmlFor={id} className="ms-auto">
           <Checkbox
             id={id}
@@ -305,14 +293,12 @@ function Facts({ prospect }: { prospect: Prospect }) {
 type Texts = { draft: string; notes: string }
 const savedName = (domain: string) => 'health:' + domain
 const typedName = (domain: string) => 'health-text:' + domain
-const day = (ms: number | null) =>
-  ms === null ? null : new Date(ms).toLocaleDateString([], { dateStyle: 'medium' })
+const day = (ms: number) => new Date(ms).toLocaleDateString([], { dateStyle: 'medium' })
 
-/** The message and the notes, which save themselves, and what the person says became of it. */
+/** The message and the notes, which save themselves. The status says what became of it. */
 function Writing({ prospect }: { prospect: Prospect }) {
-  const { domain, state, doNotContact, contactedAt, repliedAt } = prospect
+  const { domain, doNotContact, contactedAt, repliedAt } = prospect
   const id = useId()
-  const act = useDecide(domain)
   const find = ({ prospects }: Prospects) => prospects.find((each) => each.domain === domain)
   const saved = (view: Prospects): Texts => {
     const { draft, notes } = find(view) ?? prospect
@@ -342,23 +328,10 @@ function Writing({ prospect }: { prospect: Prospect }) {
     onBlur: () => typed.leave(key),
   })
   const draft = field('draft')
-  const settled = state === 'closed' || state === 'skipped'
-  const steps = [
-    {
-      key: 'sent',
-      label: m.health__sent(),
-      on: day(contactedAt),
-      able: !settled && state !== 'talking' && (!!contactedAt || !doNotContact),
-      to: contactedAt ? 'kept' : 'contacted',
-    },
-    {
-      key: 'replied',
-      label: m.health__replied(),
-      on: day(repliedAt),
-      able: !settled && !!contactedAt,
-      to: repliedAt ? 'contacted' : 'talking',
-    },
-  ] as const
+  const dates = [
+    contactedAt && m.health__sentOn({ date: day(contactedAt) }),
+    repliedAt && m.health__repliedOn({ date: day(repliedAt) }),
+  ].filter((text) => text !== null && text !== 0)
   return (
     <section aria-label={m.health__writing()} className="space-y-4">
       <div className="space-y-2">
@@ -371,22 +344,12 @@ function Writing({ prospect }: { prospect: Prospect }) {
           {draft.value.trim() && !doNotContact && (
             <CopyButton key={draft.value} text={draft.value} label={m.flow__copyMessage()} />
           )}
-          {steps.map(({ key, label, on, able, to }) => (
-            <Label key={key} htmlFor={id + key}>
-              <Checkbox
-                id={id + key}
-                checked={on !== null}
-                disabled={!able}
-                onCheckedChange={() => !act.isPending && act.mutate({ state: to })}
-              />
-              {label}
-              {on !== null && (
-                <span className="font-normal text-muted-foreground">{asI18n(on)}</span>
-              )}
-            </Label>
+          {dates.map((text) => (
+            <span key={text} className="text-sm text-muted-foreground">
+              {text}
+            </span>
           ))}
         </div>
-        {act.isError && <Failed error={act.error} />}
       </div>
       <div className="space-y-2">
         <Label htmlFor={id + 'notes'}>{m.health__notes()}</Label>

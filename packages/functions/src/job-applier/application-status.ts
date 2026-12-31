@@ -12,6 +12,7 @@ export const Status = z.enum([
   'Rejected',
   'Closed',
 ])
+export type Status = z.infer<typeof Status>
 
 /** 'Interviewing' was stored before the interview stages were split. */
 export const interviewing: readonly string[] = [

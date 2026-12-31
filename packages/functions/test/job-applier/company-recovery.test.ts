@@ -3,9 +3,11 @@ import dns from 'node:dns'
 import { syncBuiltinESMExports } from 'node:module'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
+import { addProspects, readProspects } from '../../src/health-outreach/prospects.js'
 import { companyIdFor } from '../../src/job-applier/companies.js'
 import { writeJson } from '../../src/job-applier/storage.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
+import { likelyClinic } from '../lib/fixtures/areas/health.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 
 // No name can be looked up, so an employer with a website cannot be read.
@@ -176,4 +178,51 @@ void test('a lookup that kills the app each time ends as failed and is settled, 
   await until('the settled row', async () => (await f.due()).length === 0)
   assert.equal((await f.lookups()).length, 1)
   assert.deepEqual(lookedUp, [])
+})
+
+void test('a lookup that a person asks for fails at once, may be tried again, and makes no job of a clinic', async (t) => {
+  const f = await setup(t)
+  const domain = 'skin.example'
+  await addProspects(f.db, { clinics: [likelyClinic] })
+  await f.start('1h')
+  await f.launched()
+  const jobs = async () => {
+    const { jobs } = await f.post('/editor/tracker', {})
+    return jobs.map((job: { id: string; companyInfo: string }) => [job.id, job.companyInfo])
+  }
+  assert.deepEqual(await jobs(), [
+    ['1', 'none'],
+    ['2', 'none'],
+  ])
+  const press = (of: object) => f.post('/editor/company/look-up', of)
+  // Two presses at once are one lookup, and the hour of waiting is left out.
+  const [first, second] = await Promise.all([press({ domain }), press({ domain })])
+  assert.deepEqual([first.companyId, second.companyId], [second.companyId, first.companyId])
+  const { companyId } = first
+  const info = async () => (await readProspects(f.db, domain))[0].companyInfo
+  await until('the failed lookup', async () => (await info()) === 'failed')
+  assert.deepEqual(
+    (await f.lookups(companyId)).map((run) => run.status),
+    ['failed'],
+  )
+  await press({ domain })
+  await until('another lookup', async () => (await f.lookups(companyId)).length === 2)
+  await until('its end', async () => (await info()) === 'failed')
+
+  // The same for the employer of a job. One without a website says so and queues nothing.
+  await press({ companyId: failing })
+  await until('the failed employer', async () => (await jobs())[0][1] === 'failed')
+  await assert.rejects(press({ companyId: quiet }), /No website is known/)
+  assert.deepEqual(await jobs(), [
+    ['1', 'failed'],
+    ['2', 'none'],
+  ])
+  // What is there is not fetched again.
+  await f.db
+    .updateTable('jobApplierCompanies')
+    .set({ researchedAt: '2026-12-01T10:00:00Z' })
+    .where('companyId', '=', companyId)
+    .execute()
+  assert.equal((await press({ domain })).lookup, 'done')
+  assert.equal((await f.lookups(companyId)).length, 2)
 })

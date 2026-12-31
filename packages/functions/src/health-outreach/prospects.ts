@@ -1,18 +1,18 @@
 import type { Kysely, Selectable } from 'kysely'
 import type { z } from 'zod'
 import type { DB, JobApplierHealthProspects } from '#job-db/schema.gen.js'
-import { ConflictError, NotFoundError } from '#pikku/error'
-import { normalizedName } from '../job-applier/companies.js'
+import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
+import { interviewing, Status } from '../job-applier/application-status.js'
+import { lookupOf, normalizedName } from '../job-applier/companies.js'
+import { digest } from '../job-applier/storage.js'
 import {
   Glp1Status,
   HealthJob,
   HealthKind,
   HealthPerson,
   HomeopathyStatus,
-  ProspectState,
   healthKinds,
   maxPeople,
-  nextStates,
   type AddHealthProspectsInput,
   type AddHealthProspectsOutput,
   type ChangeHealthProspectInput,
@@ -152,8 +152,6 @@ export async function addProspects(
           ...update,
           draft,
           createdMs: now,
-          // One that offers homeopathy is kept with its mark, and never proposed.
-          ...(facts.homeopathyStatus === 'found' && { state: 'skipped' }),
         })
         .onConflict((c) =>
           c.column('domain').doUpdateSet((eb) => ({
@@ -177,7 +175,7 @@ export async function addProspects(
   })
 }
 
-/** The companies of the tracker, by domain and by name. Read only: a prospect never changes one. */
+/** The employers of the tracker, by domain and by name. Read only: a prospect never changes one. */
 async function trackedCompanies(db: Db) {
   const companies = await db
     .selectFrom('jobApplierCompanies as company')
@@ -194,6 +192,8 @@ async function trackedCompanies(db: Db) {
         )
         .as('outreach'),
     ])
+    // A company that only a clinic has is no employer.
+    .where('company.companyId', 'in', (eb) => eb.selectFrom('jobApplierJobs').select('companyId'))
     .execute()
   return ({ domain, name }: Pick<Row, 'domain' | 'name'>) => {
     const same = companies.filter(
@@ -209,9 +209,15 @@ export async function readProspects(db: Db, only?: string): Promise<HealthProspe
   const [rows, tracked] = await Promise.all([
     db
       .selectFrom('jobApplierHealthProspects')
-      .selectAll()
+      .leftJoin(
+        'jobApplierCompanies as company',
+        'company.companyId',
+        'jobApplierHealthProspects.companyId',
+      )
+      .selectAll('jobApplierHealthProspects')
+      .select(['company.researchedAt', 'company.researchKey', 'company.researchDue'])
       .$if(only !== undefined, (query) => query.where('domain', '=', only!))
-      .orderBy('name')
+      .orderBy('jobApplierHealthProspects.name')
       .execute(),
     trackedCompanies(db),
   ])
@@ -240,7 +246,7 @@ export async function readProspects(db: Db, only?: string): Promise<HealthProspe
     jobs: HealthJob.array().parse(JSON.parse(row.jobsJson)),
     why: row.why,
     concerns: row.concerns,
-    state: ProspectState.parse(row.state),
+    status: Status.parse(row.status),
     doNotContact: !!row.doNotContact,
     notes: row.notes,
     draft: row.draft,
@@ -249,38 +255,40 @@ export async function readProspects(db: Db, only?: string): Promise<HealthProspe
     checkedAt: row.checkedAt,
     createdAt: row.createdMs,
     updatedAt: row.updatedMs,
+    companyId: row.companyId,
+    companyInfo: lookupOf(row),
     known: tracked(row),
   }))
+}
+
+/** The dates follow the status: “Applied” records a message, and what comes after it an answer. */
+function datesOf(status: string, row: Pick<Row, 'contactedMs' | 'repliedMs'>, now: number) {
+  if (status === 'New' || status === 'In review') return { contactedMs: null, repliedMs: null }
+  if (status === 'Applied') return { contactedMs: row.contactedMs ?? now, repliedMs: null }
+  const answered = interviewing.includes(status) || status === 'Rejected'
+  return answered && row.contactedMs ? { repliedMs: row.repliedMs ?? now } : {}
 }
 
 /** Saves what the person decided or wrote. */
 export async function changeProspect(
   db: Db,
-  { domain, state, doNotContact, notes, draft }: z.infer<typeof ChangeHealthProspectInput>,
+  { domain, status, doNotContact, notes, draft }: z.infer<typeof ChangeHealthProspectInput>,
   now = Date.now(),
 ): Promise<HealthProspect> {
+  if (status !== undefined && !Status.safeParse(status).success)
+    throw new BadRequestError('Unknown status: ' + status)
   await db.transaction().execute(async (tx) => {
     const row = await tx
       .selectFrom('jobApplierHealthProspects')
-      .select(['state', 'doNotContact', 'contactedMs', 'repliedMs'])
+      .select(['status', 'doNotContact', 'contactedMs', 'repliedMs'])
       .where('domain', '=', domain)
       .executeTakeFirstOrThrow(() => new NotFoundError('This clinic is not in the list.'))
-    const from = ProspectState.parse(row.state)
-    const moves = state !== undefined && state !== from
-    if (moves) {
-      if (!nextStates[from].includes(state) || (state === 'talking' && !row.contactedMs))
-        throw new ConflictError('This clinic was changed meanwhile. Look at it again.')
-      // A reply taken back leaves it contacted, so only a new message is refused.
-      if (state === 'contacted' && !row.contactedMs && (doNotContact ?? row.doNotContact))
-        throw new ConflictError('This clinic is marked “Do not contact”.')
-    }
+    // An answer taken back leaves it written to, so only a new message is refused.
+    if (status === 'Applied' && !row.contactedMs && (doNotContact ?? row.doNotContact))
+      throw new ConflictError('This clinic is marked “Do not contact”.')
     const change = {
-      ...(moves && {
-        state,
-        ...(state === 'kept' && { contactedMs: null, repliedMs: null }),
-        ...(state === 'contacted' && { contactedMs: row.contactedMs ?? now, repliedMs: null }),
-        ...(state === 'talking' && { repliedMs: row.repliedMs ?? now }),
-      }),
+      ...(status !== undefined &&
+        status !== row.status && { status, ...datesOf(status, row, now) }),
       ...(doNotContact !== undefined && { doNotContact: Number(doNotContact) }),
       ...(notes !== undefined && { notes }),
       ...(draft !== undefined && { draft, draftEdited: 1 }),
@@ -301,7 +309,9 @@ export async function fillDraft(db: Db, domain: string, draft: string) {
     .updateTable('jobApplierHealthProspects')
     .set({ draft })
     .where('domain', '=', domain)
-    .where('state', 'in', ['found', 'kept'])
+    .where('status', 'in', ['New', 'In review'])
+    // One that offers homeopathy keeps its mark and is never proposed.
+    .where('homeopathyStatus', '!=', 'found')
     .where('doNotContact', '=', 0)
     .where('draftEdited', '=', 0)
     .where('draft', '=', '')
@@ -309,11 +319,56 @@ export async function fillDraft(db: Db, domain: string, draft: string) {
   return numUpdatedRows > 0n
 }
 
-/** Removes the clinic with its people, the draft and the notes. */
+/**
+ * The company that holds what a lookup finds of the clinic. It is the tracked one with the same
+ * website, or one of its own: two companies can share a name.
+ */
+export async function linkCompany(db: Db, domain: string) {
+  return db.transaction().execute(async (tx) => {
+    const clinic = await tx
+      .selectFrom('jobApplierHealthProspects')
+      .select(['name', 'website', 'companyId'])
+      .where('domain', '=', domain)
+      .executeTakeFirstOrThrow(() => new NotFoundError('This clinic is not in the list.'))
+    if (clinic.companyId) return clinic.companyId
+    const companies = await tx
+      .selectFrom('jobApplierCompanies')
+      .select(['companyId', 'website'])
+      .where('website', 'is not', null)
+      .execute()
+    const same = companies.find(({ website }) => siteOf(website)?.domain === domain)
+    const companyId = same?.companyId ?? digest('clinic:' + domain)
+    if (!same) {
+      // A lookup reads secure pages only.
+      const website = clinic.website.replace(/^http:/i, 'https:')
+      await tx
+        .insertInto('jobApplierCompanies')
+        .values({ companyId, name: clinic.name, website })
+        .execute()
+    }
+    await tx
+      .updateTable('jobApplierHealthProspects')
+      .set({ companyId })
+      .where('domain', '=', domain)
+      .execute()
+    return companyId
+  })
+}
+
+/** Removes the clinic with its people, the draft, the notes and a company that no job has. */
 export async function deleteProspect(db: Db, domain: string) {
-  const { numDeletedRows } = await db
-    .deleteFrom('jobApplierHealthProspects')
-    .where('domain', '=', domain)
-    .executeTakeFirst()
-  return numDeletedRows > 0n
+  return db.transaction().execute(async (tx) => {
+    const gone = await tx
+      .deleteFrom('jobApplierHealthProspects')
+      .where('domain', '=', domain)
+      .returning('companyId')
+      .executeTakeFirst()
+    if (gone?.companyId)
+      await tx
+        .deleteFrom('jobApplierCompanies')
+        .where('companyId', '=', gone.companyId)
+        .where('companyId', 'not in', (eb) => eb.selectFrom('jobApplierJobs').select('companyId'))
+        .execute()
+    return !!gone
+  })
 }

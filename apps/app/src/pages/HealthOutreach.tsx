@@ -9,7 +9,9 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { Sheet } from '@project/blocks/ui/sheet'
 import { DataTable } from '@/components/DataTable'
 import { FindClinics } from '@/components/FindClinics'
-import { Glp1Badge, HealthProspect } from '@/components/HealthProspect'
+import { CompanyFetch } from '@/components/CompanySheet'
+import { ClinicStatus, Glp1Badge, HealthProspect } from '@/components/HealthProspect'
+import { NotesField, opportunityColumns } from '@/components/OpportunityCells'
 import { asI18n, m } from '@/i18n/messages'
 import {
   glp1Labels,
@@ -17,34 +19,36 @@ import {
   glp1Order,
   kindLabels,
   kinds,
-  stateLabels,
+  useDecide,
   useProspects,
   type HealthFilter,
   type Prospect,
 } from '@/lib/health'
+import { statusLabel } from '@/lib/status'
+import { Status } from '../../../../packages/functions/src/job-applier/application-status'
 
-const matches = (prospect: Prospect, { kind, glp1, state }: HealthFilter) =>
+const matches = (prospect: Prospect, { kind, glp1, status }: HealthFilter) =>
   (!kind || prospect.kind === kind) &&
   (!glp1 || glp1Of(prospect) === glp1) &&
-  (!state || prospect.state === state)
+  (!status || prospect.status === status)
 
 /** Outreach to clinics. It is apart from the job search: no clinic is a job or counts as one. */
 export function HealthOutreach() {
-  const { kind, glp1, state, clinic } = useSearch({ from: '/app/' })
+  const { kind, glp1, status, clinic } = useSearch({ from: '/app/' })
   const navigate = useNavigate()
   const { data, isError, refetch } = useProspects()
   const go = (change: HealthFilter & { clinic?: string }) =>
     void navigate({
       to: '/app',
-      search: { tab: 'health', kind, glp1, state, clinic, ...change },
+      search: { tab: 'health', kind, glp1, status, clinic, ...change },
       replace: true,
       // Nothing is lost here: the details save what was typed when they close.
       ignoreBlocker: true,
     })
   const all = data?.prospects ?? []
   const rows = useMemo(
-    () => (data?.prospects ?? []).filter((each) => matches(each, { kind, glp1, state })),
-    [data, kind, glp1, state],
+    () => (data?.prospects ?? []).filter((each) => matches(each, { kind, glp1, status })),
+    [data, kind, glp1, status],
   )
   const open = all.find(({ domain }) => domain === clinic)
   if (!data)
@@ -89,20 +93,20 @@ export function HealthOutreach() {
               onPick={(next) => go({ glp1: next })}
             />
             <Choice
-              id="health-state"
-              label={m.health__state()}
-              value={state}
-              choices={Object.entries(stateLabels).map(([each, label]) => [
-                each as Prospect['state'],
-                label(),
-              ])}
-              onPick={(next) => go({ state: next })}
+              id="health-status"
+              label={m.flow__status()}
+              value={status}
+              choices={Status.options.map((each) => [each, statusLabel(each)])}
+              onPick={(next) => go({ status: next })}
             />
           </div>
           <div className="rounded-xl border bg-background p-3 shadow-sm">
             <DataTable
               label={m.health__title()}
-              remember="health"
+              adjustable
+              remember="clinics"
+              fillColumn="notes"
+              hidden={['sign']}
               unpaged
               rows={rows}
               columns={columns((domain) => go({ clinic: domain }))}
@@ -112,8 +116,8 @@ export function HealthOutreach() {
               onRowSelect={({ domain }) => go({ clinic: domain })}
               extraFilter={{
                 control: null,
-                active: !!(kind || glp1 || state),
-                reset: () => go({ kind: undefined, glp1: undefined, state: undefined }),
+                active: !!(kind || glp1 || status),
+                reset: () => go({ kind: undefined, glp1: undefined, status: undefined }),
               }}
             />
           </div>
@@ -172,61 +176,88 @@ function Choice<T extends string>({
   )
 }
 
-const columns = (open: (domain: string) => void): ColumnDef<Prospect>[] => [
-  {
-    id: 'name',
-    header: m.health__clinic(),
-    accessorFn: ({ name, domain }) => `${name} ${domain}`,
-    cell: ({ row: { original: prospect } }) => (
-      <div className="min-w-44 space-y-1">
-        <Button
-          size="cell"
-          variant="link"
-          aria-haspopup="dialog"
-          onClick={() => open(prospect.domain)}
+function Notes({ prospect }: { prospect: Prospect }) {
+  const edit = useDecide(prospect.domain)
+  return (
+    <NotesField
+      row={prospect}
+      name={prospect.name}
+      edit={edit}
+      save={(_, notes) => edit.mutateAsync({ notes })}
+    />
+  )
+}
+
+/** The date as a job’s applied date is stored, on this computer’s calendar. */
+const day = (ms: number | null) => (ms === null ? '' : new Date(ms).toLocaleDateString('sv'))
+
+function columns(open: (domain: string) => void): ColumnDef<Prospect>[] {
+  const shared = opportunityColumns<Prospect>({
+    company: ({ name }) => name,
+    companyCell: (prospect) => (
+      <div className="space-y-1">
+        <CompanyFetch
+          of={{ domain: prospect.domain }}
+          name={prospect.name}
+          info={prospect.companyInfo}
         >
-          {asI18n(prospect.name)}
-        </Button>
-        <p className="text-xs text-muted-foreground">{asI18n(prospect.domain)}</p>
+          <Button
+            size="cell"
+            variant="link"
+            aria-haspopup="dialog"
+            onClick={() => open(prospect.domain)}
+          >
+            {asI18n(prospect.name)}
+          </Button>
+        </CompanyFetch>
         <Flags prospect={prospect} />
       </div>
     ),
-  },
-  {
-    id: 'kind',
-    header: m.health__kind(),
-    accessorFn: ({ kind }) => (kind ? kindLabels[kind]() : ''),
-    cell: ({ row: { original } }) =>
-      original.kind && <Badge variant="outline">{kindLabels[original.kind]()}</Badge>,
-  },
-  {
-    id: 'glp1',
-    header: m.health__glp1(),
-    accessorFn: (prospect) => glp1Order.indexOf(glp1Of(prospect)),
-    enableColumnFilter: false,
-    enableGlobalFilter: false,
-    cell: ({ row: { original } }) => <Glp1Badge prospect={original} />,
-  },
-  {
-    id: 'city',
-    header: m.health__city(),
-    accessorFn: ({ city }) => city ?? '',
-  },
-  {
-    id: 'sign',
-    header: m.health__sign(),
-    accessorFn: ({ sign }) => sign.text ?? '',
-    cell: ({ row: { original } }) =>
-      original.sign.text && (
-        <p className="line-clamp-2 min-w-48 whitespace-normal">{asI18n(original.sign.text)}</p>
-      ),
-  },
-  {
-    id: 'state',
-    header: m.health__state(),
-    accessorFn: ({ state }) => stateLabels[state](),
-  },
-]
+    status: ({ status }) => status,
+    statusCell: (prospect) => <ClinicStatus prospect={prospect} />,
+    location: ({ city }) => city ?? '',
+    listing: ({ website, domain }) => ({ url: website, source: domain }),
+    applied: ({ contactedAt }) => day(contactedAt),
+    notes: ({ notes }) => notes,
+    notesCell: (prospect) => <Notes prospect={prospect} />,
+  })
+  return [
+    { ...shared.company, size: 230 },
+    {
+      id: 'kind',
+      size: 150,
+      header: m.health__kind(),
+      accessorFn: ({ kind }) => (kind ? kindLabels[kind]() : ''),
+      cell: ({ row: { original } }) =>
+        original.kind && <Badge variant="outline">{kindLabels[original.kind]()}</Badge>,
+    },
+    {
+      id: 'glp1',
+      size: 150,
+      header: m.health__glp1(),
+      accessorFn: (prospect) => glp1Order.indexOf(glp1Of(prospect)),
+      enableColumnFilter: false,
+      enableGlobalFilter: false,
+      cell: ({ row: { original } }) => <Glp1Badge prospect={original} />,
+    },
+    shared.status,
+    shared.location,
+    shared.source,
+    shared.applied,
+    shared.listing,
+    shared.notes,
+    {
+      id: 'sign',
+      size: 240,
+      header: m.health__sign(),
+      accessorFn: ({ sign }) => sign.text ?? '',
+      cell: ({ row: { original } }) =>
+        original.sign.text && (
+          <p className="line-clamp-2 whitespace-normal">{asI18n(original.sign.text)}</p>
+        ),
+    },
+  ]
+}
 
 /** What to know before opening it. The details say more. */
 function Flags({ prospect: { doNotContact, known, homeopathy } }: { prospect: Prospect }) {

@@ -7,7 +7,7 @@ import {
 } from '../job-applier/company.schemas.js'
 export const researchCompany = pikkuWorkflowFunc({
   description:
-    'Research one employer after a confirmed submission. Never perform application actions.',
+    'Research one company after a confirmed submission or when the person asks. Never perform application actions.',
   auth: false,
   input: ResearchTicket,
   output: CompanyResult,
@@ -19,7 +19,8 @@ export const researchCompany = pikkuWorkflowFunc({
           retries: 2,
           retryDelay: '10s',
         })
-      } catch {
+      } catch (error) {
+        if (data.asked) throw new Error((error as Error).message)
         await workflow.sleep('Give the website an hour to recover', '1h')
         reading = await workflow.do('Read the company website again', 'readCompanyWebsite', data, {
           retries: 2,

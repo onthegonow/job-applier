@@ -24,7 +24,17 @@ export const CompanyProfile = CompanyFacts.extend({
   researchedAt: z.string().optional(),
   pending: z.boolean(),
 })
-export const ResearchTicket = CompanyInput.extend({ idempotencyKey: CompanyId })
+/** Whether the facts were fetched. `failed` is a lookup that ended without any. */
+export const CompanyLookup = z.enum(['none', 'pending', 'failed', 'done'])
+export type CompanyLookup = z.infer<typeof CompanyLookup>
+export const ResearchTicket = CompanyInput.extend({
+  idempotencyKey: CompanyId,
+  /** The person waits for it, so a website that does not answer ends it at once. */
+  asked: z.boolean().optional(),
+})
+/** A company, or the clinic of the Health tab that this domain names. */
+export const LookUpCompanyInput = z.union([CompanyInput, z.object({ domain: z.string().max(300) })])
+export const LookUpCompanyOutput = CompanyInput.extend({ lookup: CompanyLookup })
 export const CompanyReading = ResearchTicket.extend({ facts: CompanyFacts, available: z.boolean() })
 export const CompanyResult = z.object({ saved: z.boolean() })
 export const ResearchStarted = z.object({ started: z.boolean() })
