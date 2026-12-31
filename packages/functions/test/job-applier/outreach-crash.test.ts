@@ -32,7 +32,10 @@ async function app(t: TestContext, boards: object) {
   // The stand-in program is never asked anything. It only makes an assistant look installed.
   const host = await localApp(t, { synthetic: true, assistant: 'process.exit(0)' })
   const { root, db } = host
-  writeFileSync(join(root, 'local/outreach/queue.json'), JSON.stringify({ boards, deadline: 1 }))
+  // LinkedIn was just looked at, so only messages are asked for.
+  const looked = Object.entries(boards).map(([id, b]) => [id, { checked: Date.now(), ...b }])
+  const queueFile = { boards: Object.fromEntries(looked), deadline: 1 }
+  writeFileSync(join(root, 'local/outreach/queue.json'), JSON.stringify(queueFile))
   // Outreach only goes to applications that were submitted.
   await sql`update job_applier_applications
     set data_json=json_set(data_json,'$.applied','2026-01-01','$.status','Applied')`.execute(db)
@@ -64,7 +67,6 @@ async function app(t: TestContext, boards: object) {
   return {
     ...host,
     asked,
-    sendsAsked: () => asked.filter(({ capability }) => capability === 'browser.act').length,
     queue,
     /** An assistant whose whole turn happens inside the step. */
     finishes: (work: (request: Request) => Promise<string>) =>
@@ -153,8 +155,6 @@ const approval = (jobId: string, l: ReturnType<typeof lead>) => ({
   revision: l.revision,
   text: l.text,
 })
-/** A look at LinkedIn that saw nobody. */
-const nobodySeen = JSON.stringify({ account, people: [] })
 const never = () => new Promise<never>(() => {})
 
 const endOf = (moment: Moment) => (moment === 'opened' ? 'blocked' : 'uncertain')
@@ -167,7 +167,6 @@ for (const moment of ['opened', 'claimed', 'sent'] as const)
     const sends: string[] = []
     let stopped = false
     host.finishes(async (request) => {
-      if (request.capability === 'browser.read') return nobodySeen
       await send(request.prompt, request.steps!.answer, sends, async (at) => {
         if (at !== moment) return
         stopped = true
@@ -192,7 +191,7 @@ for (const moment of ['opened', 'claimed', 'sent'] as const)
     await host.start()
     await host.check()
     await until('the second check', host.settled)
-    assert.equal(host.sendsAsked(), 1)
+    assert.equal(host.asked.length, 1)
     assert.equal(sends.length, moment === 'sent' ? 1 : 0)
     assert.equal(await host.state('alex'), endOf(moment))
     assert.equal(await host.browser(), null)
@@ -220,11 +219,9 @@ for (const moment of ['opened', 'verified'] as const)
     assert.equal(await host.state('alex'), endOf(moment))
     assert.equal(await host.failures(), 1)
     assert.equal(await host.browser(), null)
-    // LinkedIn is read to learn what became of the message. Nothing is sent again.
     await host.check()
-    await (await host.claim()).submit(JSON.parse(nobodySeen))
     await until('the check', host.settled)
-    assert.equal(host.sendsAsked(), 1)
+    assert.equal(host.asked.length, 1)
     assert.equal(await host.state('alex'), endOf(moment))
   })
 

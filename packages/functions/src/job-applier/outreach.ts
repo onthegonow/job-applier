@@ -47,9 +47,14 @@ export const unsent = 'unsent'
  * A board's error when the assistant stopped at one of its people and said why. It names the
  * person, because the others on the board were not looked at.
  */
-const Stop = z.object({ stopped: z.string(), why: z.string() })
-export const stopAt = (id: string, why: string) =>
-  JSON.stringify({ stopped: id, why: why.replace(/\s+/g, ' ').trim().slice(0, 200) })
+const Stop = z.object({
+  stopped: z.string(),
+  why: z.string(),
+  /** Why a later look at LinkedIn failed. It must not take the place of the reason. */
+  check: z.string().optional(),
+})
+export const stopAt = (id: string, why: string, check?: string) =>
+  JSON.stringify({ stopped: id, why: why.replace(/\s+/g, ' ').trim().slice(0, 200), check })
 export const stopOf = (error?: string | null) =>
   error?.startsWith('{') ? Stop.safeParse(JSON.parse(error)).data : undefined
 
