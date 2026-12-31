@@ -790,6 +790,17 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       return !!row
     },
 
+    /** Whether the app itself made every click of this run's work, in its own browser. */
+    async watched(runId: string) {
+      const rows = await db
+        .selectFrom(tasks)
+        .select('browser')
+        .where('runId', '=', runId)
+        .where('kind', '=', awaitedWork)
+        .execute()
+      return rows.length > 0 && rows.every(({ browser }) => browser === 'background')
+    },
+
     /** The task a run asked last. */
     async ofRun(runId: string) {
       return db

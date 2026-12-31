@@ -71,6 +71,8 @@ type Tab = {
   done: Set<string>
   /** Where the page last tried to open a window. */
   opens: string | null
+  /** The text the app put in a field, which has to be there still when it is sent. */
+  entered: { ref: number; value: string } | null
 }
 const table = 'jobApplierBackgroundBrowser'
 /** Which addresses may be shown at all. The app's own pages never are. */
@@ -241,7 +243,12 @@ export class BackgroundBrowser {
       // A page's own message box would hold the page until somebody answers it.
       if (method === 'Page.javascriptDialogOpening' && tab)
         connection
-          .send('Page.handleJavaScriptDialog', { accept: false }, sessionId)
+          .send(
+            'Page.handleJavaScriptDialog',
+            // Only a form that is kept holds on to its page. Any other is left as asked.
+            { accept: params.type === 'beforeunload' && !tab.keep },
+            sessionId,
+          )
           .catch(() => undefined)
       if (method === 'Target.targetDestroyed') this.forget(connection, String(params.targetId))
     })
@@ -298,6 +305,7 @@ export class BackgroundBrowser {
       keep,
       done: new Set(),
       opens: null,
+      entered: null,
     }
     this.tabs.set(name, tab)
     return tab
@@ -504,6 +512,27 @@ export class BackgroundBrowser {
       await connection.send('Input.insertText', { text: value }, session)
     } else if (how !== 'done') return { refused: how }
     return { field: await this.field(leave, ref) }
+  }
+
+  /**
+   * Puts a text in one empty field and says whether the field then holds exactly that. The app
+   * compares it, so nobody has to read it back.
+   */
+  async enter(leave: Leave, ref: number, value: string) {
+    this.at(leave).entered = null
+    const { refused } = await this.set(leave, ref, value)
+    if (refused) return { refused }
+    await this.ask(leave, 'jobApplier.settle()').catch(() => undefined)
+    this.at(leave).entered = { ref, value }
+    return { exact: await this.stillEntered(leave) }
+  }
+
+  /** Whether the text the app entered is in its field now, unchanged. */
+  async stillEntered(leave: Leave) {
+    const { entered } = this.at(leave)
+    if (!entered) return false
+    const { ref, value } = entered
+    return this.ask<boolean>(leave, `jobApplier.holds(${ref}, ${JSON.stringify(value)})`)
   }
 
   /** Gives a file field its file without a file window. Once for each `key`, whatever happened. */

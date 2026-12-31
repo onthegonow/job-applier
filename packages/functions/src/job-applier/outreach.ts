@@ -296,7 +296,7 @@ export function change(b: Board, input: LeadInput, applied: boolean, duplicate =
     if (
       !applied ||
       !b.account ||
-      // A blocked message was never typed, so the person may approve it again.
+      // A blocked message was certainly not sent, so the person may approve it again.
       !['draft', 'blocked'].includes(l.state) ||
       l.connection === 'pending' ||
       duplicate ||

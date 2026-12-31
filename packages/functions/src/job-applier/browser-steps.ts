@@ -17,7 +17,7 @@ import {
   type StepHandler,
   type StepServices,
 } from '../providers/task-steps.js'
-import { approvedText, SendContext } from './outreach-steps.js'
+import { approvedText, recordClick, SendContext } from './outreach-steps.js'
 import { openField } from './form-steps.js'
 import { formUrl } from './forms.js'
 import { newIntake, receiveIntake } from './scout.js'
@@ -114,6 +114,12 @@ export const onlyReads = (control: Control) =>
 
 export const linkedIn = (url: string) =>
   URL.canParse(url) && /^(?:[a-z]+\.)?linkedin\.com$/.test(new URL(url).hostname)
+const Verify = z.object({ action: z.literal('verify') })
+const Released = z.looseObject({ text: z.string(), next: z.string() })
+/** What follows a claim here, where the app sees the box itself. */
+const enterIt =
+  'Enter the text once with browser_set. Then call outreach_checkpoint verify without observedText: Job Applier compares the box with the approved text itself, so do not read it back or compare it. With sendAllowed:true press Send in that dialog or conversation once.'
+const verifyIt = 'Now call outreach_checkpoint verify without observedText.'
 const refuse = (refused: string) => ({ refused })
 /** Calls after which a task that acts has begun, and so stays in its browser. */
 const acts: Name[] = ['browser_click', 'browser_set', 'browser_attach']
@@ -124,6 +130,8 @@ type Limits = {
   leave: Leave
   click: (control: Control) => Promise<string | null>
   set?: (value: string, control: Control) => Promise<string | null>
+  /** The app itself compares what was typed, and only then may it be sent. */
+  compares?: boolean
   file?: () => Promise<{ path: string; key: string } | null>
 }
 
@@ -165,17 +173,23 @@ async function limits(
     leave,
     click: async (control) => {
       const send = control.submits || says(control, sends)
-      if (!send)
-        return says(control, starts('follow|unfollow|withdraw|remove|accept|ignore|delete'))
-          ? onlyPerson
-          : null
+      if (!send) {
+        if (says(control, starts('follow|unfollow|withdraw|remove|accept|ignore|delete')))
+          return onlyPerson
+        // A control may send without saying so. A click in a field never does.
+        if (!control.typed) await recordClick(services.kysely, context, false)
+        return null
+      }
       if (control.names.some((name) => /without/i.test(name))) return onlyPerson
-      const { verified } = await approvedText(services.kysely, context)
-      if (!verified) return 'Verify the text first. Only sendAllowed:true lets you send.'
-      return browser.once(leave, 'send:' + context.revision) ? null : 'This was already sent once.'
+      const text = await approvedText(services.kysely, context)
+      if (text === null || !(await browser.stillEntered(leave)))
+        return 'The box does not hold exactly the approved text now. Enter it with browser_set and verify it first.'
+      if (!browser.once(leave, 'send:' + context.revision)) return 'This was already sent once.'
+      return (await recordClick(services.kysely, context, true)) ? null : onlyPerson
     },
+    compares: true,
     set: async (value) =>
-      value === (await approvedText(services.kysely, context)).text
+      value === (await approvedText(services.kysely, context))
         ? null
         : 'Only the exact text that the claim returned may be entered.',
   }
@@ -215,7 +229,13 @@ async function act(
   if (name === 'browser_set') {
     const { value } = inputs[name].parse(given)
     const refused = await may.set?.(value, control)
-    return refused ? refuse(refused) : browser.set(leave, ref, value)
+    if (refused) return refuse(refused)
+    if (!may.compares) return browser.set(leave, ref, value)
+    const entered = await browser.enter(leave, ref, value)
+    if (entered.refused) return refuse(entered.refused)
+    return entered.exact
+      ? { exact: true, next: verifyIt }
+      : { exact: false, stop: true, blocked: 'review' }
   }
   const file = await may.file?.()
   return file
@@ -234,7 +254,16 @@ export const browserSteps: StepHandler = {
       if (kind === 'read' || call.name.startsWith('browser_'))
         return { stop: true, blocked: 'review' }
       if (task) await queue.startedWork(task)
-      return answerStep(services, { handler: kind, context: inner }, call)
+      // The app compares the text here, so what a worker says it read decides nothing.
+      if (kind === 'outreach' && Verify.safeParse(call.input).success)
+        return {
+          sendAllowed: await services.backgroundBrowser
+            ?.stillEntered({ tab: context.run, goes: linkedIn })
+            .catch(() => false),
+        }
+      const answer = await answerStep(services, { handler: kind, context: inner }, call)
+      const released = kind === 'outreach' && Released.safeParse(answer).data
+      return released ? { ...released, next: enterIt } : answer
     }
     const browser = services.backgroundBrowser
     const { success } = inputs[name].safeParse(call.input)

@@ -20,9 +20,11 @@ export function standInBrowser(
   services: StepServices,
   kind: 'form' | 'outreach',
   request: TaskRequest<unknown>,
+  page: { spoils?: boolean } = {},
 ) {
   const did: string[] = []
   const once = new Set<string>()
+  let box = ''
   let control = plain
   const browser = {
     inUse: async () => true,
@@ -33,6 +35,13 @@ export function standInBrowser(
     describe: async () => control,
     click: async () => void did.push('click ' + control.names[0]),
     set: async (_: Leave, _ref: number, value: string) => void did.push('set ' + value),
+    /** `spoils`: the page changes what was typed, as an editor may. */
+    enter: async (_: Leave, _ref: number, value: string) => {
+      did.push('set ' + value)
+      box = page.spoils ? value.replace('\n\n', '\n') : value
+      return { exact: box === value }
+    },
+    stillEntered: async () => !!box && !page.spoils,
     attach: async () => void did.push('attach'),
     once: (_: Leave, key: string) => !once.has(key) && !!once.add(key),
   } as unknown as BackgroundBrowser
@@ -53,6 +62,7 @@ export function standInBrowser(
         refused?: string
         stop?: boolean
         blocked?: string
+        exact?: boolean
       }
     },
   }
