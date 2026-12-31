@@ -1,3 +1,4 @@
+import { generatedLetter } from '../job-applier/generated-letter.js'
 import { join } from 'node:path'
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
@@ -25,20 +26,6 @@ export const markupFile = (
   run: string,
   paths = jobApplierPaths(),
 ) => join(paths.local, 'document-reviews', owner, region, document, digest(run) + '.json')
-
-/** The person's yes or no to a whole letter the assistant wrote. */
-export const recordLetterAnswer = (
-  db: Db,
-  { jobId, region, runId }: { jobId: string; region: 'EU' | 'US'; runId: string },
-  approve: boolean,
-  text: { before: string; after: string },
-) =>
-  recordComments(
-    db,
-    { jobId, document: 'letter', region: region === 'EU' ? 'eu' : 'us', run: 'letter' },
-    [{ id: 'letter-' + runId, kind: approve ? 'accept' : 'reject', thread: runId, ...text }],
-    'assistant',
-  )
 
 /** Adds what was said and decided. An entry that is there already stays as it is. */
 export async function recordComments(
@@ -183,11 +170,14 @@ export async function documentComments(
   const { jobId, document, region } = place
   const letter = document === 'letter'
   const key = { id: jobId, document, region: region === 'eu' ? ('EU' as const) : ('US' as const) }
+  const draft = letter ? readDraft(jobId, paths).current : undefined
+  const generated = letter ? await generatedLetter(db, jobId) : undefined
+  // Before a letter was generated, its markup has no run.
   const latest = letter
-    ? 'letter'
+    ? (generated?.run ?? 'letter')
     : (readJson<string | null>(runPath(key, paths), null) ?? 'manual')
   const text = letter
-    ? { fields: { letter: readDraft(jobId, paths).current?.text ?? '' }, resolved: {} }
+    ? { fields: { letter: draft?.text ?? '' }, resolved: {} }
     : hasEditor(region, paths.root)
       ? await resume(region, undefined, paths.root, jobId)
       : null
@@ -204,7 +194,7 @@ export async function documentComments(
     letter || !text ? [] : suggested(db, place, latest, text, paths),
   ])
   const all: Comment[] = []
-  const runs = [latest, ...(letter ? [] : ['manual']), ...[...found, ...recorded].map(runOf)]
+  const runs = [latest, letter ? 'letter' : 'manual', ...[...found, ...recorded].map(runOf)]
   for (const run of new Set(runs)) {
     const { discussions, changes, live } = readMarkup(place, run, text?.fields ?? {}, paths)
     const entries = recorded.filter((entry) => entry.runId === run)
@@ -220,11 +210,13 @@ export async function documentComments(
     for (const each of found) if (each.run === run) add(each.thread, each.comment)
     for (const entry of entries) {
       if (entry.kind === 'comment') continue
+      // The editor names the changes of a generated letter `letter:1` and so on.
+      const suggestion = entry.thread.startsWith('letter:')
       add(entry.thread, {
         ...blank,
         id: entry.entryId,
-        kind: entry.author === 'assistant' ? 'letter' : 'change',
-        author: entry.author,
+        kind: suggestion ? 'suggestion' : entry.author === 'assistant' ? 'letter' : 'change',
+        author: suggestion ? 'assistant' : entry.author,
         state: entry.kind === 'accept' ? 'accepted' : 'rejected',
         // It is open again, so the decision was taken back.
         undone: live && changes.has(entry.thread),

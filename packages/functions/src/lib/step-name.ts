@@ -13,6 +13,7 @@ export function generationSentence(name: string) {
   if (/coverage/i.test(title))
     return 'The assistant is checking how far the résumé covers the requirements.'
   if (/requirements/i.test(title)) return 'The assistant is reading the requirements of the job.'
+  if (/editor/i.test(title)) return 'The assistant is putting the letter in the editor.'
   if (/review/i.test(title)) return 'The assistant is reviewing the draft.'
   if (/draft|generat/i.test(title)) return 'The assistant is writing the draft.'
   return 'The assistant is getting ready.'

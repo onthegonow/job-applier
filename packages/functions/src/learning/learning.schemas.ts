@@ -183,6 +183,42 @@ export const ComparisonStarted = z.object({
   comparison: ComparisonView,
 })
 
+/** One job that a line was approved in. Its exports and the application are one use of the line. */
+export const LineUse = z.object({
+  job: z.object({ id: z.string(), name: z.string() }),
+  region: z.enum(['us', 'eu']),
+  /** The newest first. `earlier` is from before the app kept how, and says nothing about where. */
+  approvals: z.array(
+    z.object({
+      id: z.number(),
+      how: z.enum(['accepted', 'written', 'completed', 'exported', 'submitted', 'sent', 'earlier']),
+      atMs: z.number().nullable(),
+    }),
+  ),
+  /** What it says there, when that is another wording that one of the two was adapted from. */
+  adapted: z.string().nullable(),
+})
+export const ApprovedLineInput = z.object({
+  approvalId: z.number().int().describe('From `approvals` in readRequirementLines.'),
+  whole: z.boolean().optional().describe('Also the whole document as it was then.'),
+})
+export const ApprovedLineView = z.object({
+  text: z.string(),
+  place: z.string(),
+  field: z.string(),
+  document: z.enum(['resume', 'letter']),
+  region: z.enum(['us', 'eu']),
+  job: LineUse.shape.job,
+  how: LineUse.shape.approvals.element.shape.how,
+  atMs: z.number().nullable(),
+  /** The paragraph or résumé section it stood in. Null when the version is not known. */
+  around: z.string().nullable(),
+  requirements: z.array(z.object({ text: z.string(), status: z.enum(['covered', 'partial']) })),
+  posting: z.string().nullable(),
+  uses: z.array(LineUse),
+  content: z.string().nullable().optional(),
+})
+
 /** One requirement with one approved line that shows it. A requirement without any has a row too. */
 export const RequirementLines = z.object({
   /** Whether the assistant has compared this job’s requirements. Until then only exact matches show. */
@@ -197,8 +233,8 @@ export const RequirementLines = z.object({
       text: z.string(),
       /** The employer and role a bullet stands under. */
       place: z.string(),
-      /** The jobs whose résumé or letter has it, the newest first. */
-      jobs: z.array(z.object({ id: z.string(), name: z.string() })),
+      /** Where it was approved, the newest first, then where an adapted wording was. */
+      uses: z.array(LineUse),
       /** For a résumé: the fields it may replace in this job's résumé, on each side. */
       fields: z.object({ us: z.array(z.string()).optional(), eu: z.array(z.string()).optional() }),
       /** For a letter: the employer it is about, so that no other one gets it. */

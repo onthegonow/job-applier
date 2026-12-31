@@ -1,14 +1,13 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { LiveEditor } from '@/plate/LiveEditor'
 import type { PlateSnapshot } from '@/plate/PlateWorkspace'
 import { resumeSuggestions } from '@/plate/suggestion'
 import { SuggestionSummary } from '@/plate/SuggestionPanel'
 import { decisionsOf } from '@/plate/decisions'
 import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
-import { ChevronRight, FileText, GitBranch, PencilLine, Settings } from 'lucide-react'
-import { ResumeGeneration, useResumeGeneration } from '@/components/editor/Generation'
+import { ChevronRight, GitBranch, Settings } from 'lucide-react'
+import { DocumentEditor, useSavedDocument } from '@/components/editor/DocumentEditor'
+import { useResumeGeneration } from '@/components/editor/Generation'
 import { openingPair, opposite, postingSide, views, withPosting } from '@/lib/comparison'
-import { targetKey } from '@/lib/line-targets'
 import { usePaneChoice, usePaneScroll } from '@/lib/pane'
 import {
   AttributionProvider,
@@ -18,18 +17,10 @@ import {
 import { useDocumentBusy, useJob } from '@/lib/tracker'
 import { Hint } from '@/components/Hint'
 import { Paper } from '@/components/editor/Paper'
-import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
-import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
+import { Comparison, PostingPane, visibleSides } from '@/components/editor/Comparison'
+import { useRequirements, DocumentChecklist } from '@/components/editor/Requirements'
 import { useExtraction } from '@/components/editor/Extraction'
-import {
-  type ReactNode,
-  useCallback,
-  useContext,
-  useMemo,
-  useEffect,
-  useRef,
-  useState,
-} from 'react'
+import { type ReactNode, useContext, useMemo, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
@@ -216,7 +207,7 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
                 }
               >
                 {drafts.map((key) => (
-                  <ResumeChecklist
+                  <DocumentChecklist
                     key={key}
                     title={drafts.length === 2 ? options.get(key) : undefined}
                     region={key}
@@ -356,33 +347,33 @@ function Draft({
     () => ({ jobId, fork, region: kind === 'eu-enterprise' ? ('eu-enterprise' as const) : region }),
     [jobId, fork, kind, region],
   )
-  const [busy, setBusy] = useState(false)
-  const [epoch, reset] = useState(0)
-  // Kept here because a change on the server mounts the editor again.
-  const [print, setPrint] = useState(false)
   const [problem, setProblem] = useState<ReturnType<typeof misfit>>(null)
   const [pages, setPages] = useState<number | null>(null)
   const wanted = useOnboarding().data?.resume?.maxPages
-  const [conflict, setConflict] = useState(false)
-  const source = useQuery({
-    queryKey: ['plate-resume', request],
-    queryFn: () => desktop.post('/editor/getResume', request),
-    gcTime: 0,
-    staleTime: Infinity,
-    retry: false,
-  })
-  const cache = useQueryClient()
-  const data = source.data
-  const key = source.data?.version
-  const { active, preview, paneKey, select } = useAttribution()
+  const callbacks = useRef({ onBranch, report })
+  useEffect(() => {
+    callbacks.current = { onBranch, report }
+  }, [onBranch, report])
+  const saved = useSavedDocument(
+    ['plate-resume', request],
+    async () => {
+      const fresh = await desktop.post('/editor/getResume', request)
+      // An assistant can give the job its own copy while this page is open.
+      if (fresh.branched) callbacks.current.onBranch()
+      return fresh
+    },
+    // The template can change while the text, and so the version, stays the same.
+    ({ html }) => html,
+  )
+  const { data, busy } = saved
+  const { paneKey } = useAttribution()
   const linked = useContext(ReviewLinks)
-  const citing = active?.kind === kind || preview?.kind === kind
   const generation = useResumeGeneration(
     readOnly ? '' : (jobId ?? ''),
     region === 'eu' ? 'EU' : 'US',
-    key ?? '',
+    data?.version ?? '',
   )
-  const { locked, result, step } = generation.state
+  const { locked, result } = generation.state
   const run = generation.plan.data?.runId ?? 'manual'
   const shaped = useQuery({
     queryKey: ['run-rules', run],
@@ -390,37 +381,9 @@ function Draft({
     enabled: !!result && run !== 'manual',
   })
   const scroll = usePaneScroll(paneKey + ':' + kind)
-  const callbacks = useRef({ onBranch, report })
-  useEffect(() => {
-    callbacks.current = { onBranch, report }
-  }, [onBranch, report])
   useEffect(() => report(busy), [busy, report])
   // A résumé that is taken off the page has nothing left to wait for.
   useEffect(() => () => callbacks.current.report(false), [])
-  useEffect(() => {
-    if (!data || busy || locked || conflict) return
-    let cancelled = false
-    async function refresh() {
-      if (document.hidden) return
-      const fresh = await desktop.post('/editor/getResume', request).catch(() => undefined)
-      if (cancelled || !fresh) return
-      // An assistant can give the job its own copy while this page is open.
-      if (fresh.branched) callbacks.current.onBranch()
-      // The template can change while the text, and so the version, stays the same.
-      if (
-        (fresh.version !== data?.version || fresh.html !== data.html) &&
-        cache.getQueryData(['plate-resume', request]) === data
-      ) {
-        cache.setQueryData(['plate-resume', request], fresh)
-        reset((v) => v + 1)
-      }
-    }
-    const timer = setInterval(() => void refresh(), 4500)
-    return () => {
-      cancelled = true
-      clearInterval(timer)
-    }
-  }, [busy, locked, conflict, data, request, cache])
   const changes = result?.eligible && result.document === 'resume' ? result.changes : []
   const { suggestions, outdated } = resumeSuggestions(
     changes,
@@ -445,97 +408,84 @@ function Draft({
         .map((k) => [k, [before[k] ?? '', after[k] ?? '']]),
     )
     if (!Object.keys(patch).length) return
-    const saved = await desktop
-      .post('/editor/saveResume', {
-        ...request,
-        changes: patch,
-        decisions,
-        expectedVersion: data.version,
-      })
-      .catch(async (e) => {
-        const fresh = await desktop.post('/editor/getResume', request)
-        if (fresh.version !== data.version) {
-          if (
-            Object.keys(patch).every((k) => (fresh.fields[k] ?? '') === (after[k] ?? '')) &&
-            decisions.every((d) => (fresh.resolved?.[d.field] === run) !== d.reopen)
-          )
-            return fresh
-          setConflict(true)
-        }
-        throw e
-      })
-    if (saved.conflicts.length) {
-      setConflict(true)
-      throw Error()
-    }
-    cache.setQueryData(['plate-resume', request], saved)
-    if (saved.branched) callbacks.current.onBranch()
+    const next = await saved.save(
+      () =>
+        desktop
+          .post('/editor/saveResume', {
+            ...request,
+            changes: patch,
+            decisions,
+            expectedVersion: data.version,
+          })
+          .then((answer) => {
+            if (answer.conflicts.length) {
+              saved.setConflict(data)
+              throw Error()
+            }
+            return answer
+          }),
+      (fresh) =>
+        Object.keys(patch).every((k) => (fresh.fields[k] ?? '') === (after[k] ?? '')) &&
+        decisions.every((d) => (fresh.resolved?.[d.field] === run) !== d.reopen),
+    )
+    if (next.branched) callbacks.current.onBranch()
   }
-  const bringUp = useCallback(() => {
-    select()
-    setPrint(false)
-  }, [select])
-  const editable = data && !readOnly && !source.error
-  const printing = print && !citing
   return (
-    <DocumentPane
+    <DocumentEditor
       kind={kind}
       text={text}
-      toolbar={
-        <>
-          {picker}
-          {jobId && editable && (
-            <ResumeGeneration
-              {...generation}
-              open={!!suggestions.length}
-              disabled={busy || conflict}
-            />
-          )}
-          {editable && (
-            // Here and not in the editor, which a chosen requirement covers with its evidence.
-            <Button
-              size="sm"
-              variant="outline"
-              aria-pressed={printing}
-              disabled={locked && !result}
-              onClick={() => {
-                select()
-                setPrint(!printing)
-              }}
+      saved={saved}
+      picker={picker}
+      generation={jobId && !readOnly ? generation : undefined}
+      blocked={generation.plan.data?.version !== data?.version}
+      locked={locked}
+      editor={
+        readOnly || !data
+          ? undefined
+          : {
+              ...{ jobId, fork, region: request.region, run, requirements: items },
+              ...{ fields: data.fields, html: data.html, changes: suggestions, outdated, commit },
+              shaped: shaped.data,
+              pdf: {
+                version: data.html,
+                print: () =>
+                  desktop.post('/editor/previewResumePdf', { ...request, fields: data.fields }),
+              },
+              onSelect: (ids) => setReview({ kind, ids }),
+              summary: (show) =>
+                result?.document === 'resume' && (
+                  <SuggestionSummary
+                    generation={generation}
+                    proposal={result}
+                    requirements={items}
+                    fields={data.fields}
+                    open={!!suggestions.length}
+                    locked={locked || !!saved.conflict}
+                    show={show}
+                  />
+                ),
+            }
+      }
+      tools={
+        <Hint text={m.rules__title()}>
+          <Button asChild size="icon-sm" variant="ghost">
+            <Link
+              from="/app/resume"
+              to="/app/rules"
+              search={({ review }) => ({
+                jobId: jobId ?? 'main',
+                fork,
+                review: linked && review,
+              })}
+              aria-label={m.rules__title()}
             >
-              {printing ? <PencilLine /> : <FileText />}
-              {printing ? m.lab__back() : m.lab__print()}
-            </Button>
-          )}
-          {editable && (
-            <Hint text={m.rules__title()}>
-              <Button asChild size="icon-sm" variant="ghost">
-                <Link
-                  from="/app/resume"
-                  to="/app/rules"
-                  search={({ review }) => ({
-                    jobId: jobId ?? 'main',
-                    fork,
-                    review: linked && review,
-                  })}
-                  aria-label={m.rules__title()}
-                >
-                  <Settings />
-                </Link>
-              </Button>
-            </Hint>
-          )}
-          <span role="status" className="ms-auto text-xs text-muted-foreground">
-            {readOnly
-              ? m.job__reference()
-              : locked
-                ? m.gen__busy()
-                : busy
-                  ? m.job__saving()
-                  : data
-                    ? m.job__saved()
-                    : m.job__loading()}
-          </span>
+              <Settings />
+            </Link>
+          </Button>
+        </Hint>
+      }
+      notices={
+        <>
           {problem && (
             <span role="status" className="text-sm text-destructive">
               {problem.kind === 'missing'
@@ -548,58 +498,7 @@ function Draft({
               {m.resume__overPages({ pages, wanted })}
             </span>
           )}
-          {conflict && <Button onClick={() => window.location.reload()}>{m.job__theirs()}</Button>}
-          {source.error && <Button onClick={() => void source.refetch()}>{m.job__retry()}</Button>}
         </>
-      }
-      hideReview={citing}
-      review={
-        editable ? (
-          <div className="absolute inset-0 bg-background">
-            {locked && !result ? (
-              <p role="status">{step ? asI18n(step) : m.gen__busy()}</p>
-            ) : (
-              <LiveEditor
-                key={run + ':' + epoch}
-                kind="resume"
-                jobId={jobId}
-                fork={fork}
-                region={request.region}
-                run={run}
-                requirements={items}
-                fields={data.fields}
-                html={data.html}
-                changes={suggestions}
-                outdated={outdated}
-                onBusy={setBusy}
-                commit={commit}
-                locked={locked || conflict}
-                print={print}
-                reuseKey={jobId && targetKey(jobId, 'resume', region)}
-                onReuse={bringUp}
-                onPrint={setPrint}
-                shaped={shaped.data}
-                summary={(show) =>
-                  result?.document === 'resume' && (
-                    <SuggestionSummary
-                      generation={generation}
-                      proposal={result}
-                      requirements={items}
-                      fields={data.fields}
-                      open={!!suggestions.length}
-                      locked={locked || conflict}
-                      show={show}
-                    />
-                  )
-                }
-                onSelect={(ids) => {
-                  select()
-                  setReview({ kind, ids })
-                }}
-              />
-            )}
-          </div>
-        ) : undefined
       }
     >
       <Paper
@@ -613,6 +512,6 @@ function Draft({
           setProblem(misfit(doc, data.fields))
         }}
       />
-    </DocumentPane>
+    </DocumentEditor>
   )
 }

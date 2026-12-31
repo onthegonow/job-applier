@@ -1200,9 +1200,7 @@ export async function exportLetterPdf(
   if (!letter?.text.trim())
     throw new ConflictError(
       nextForProposal(mostUrgent(proposals)) ??
-        (proposals.length
-          ? 'The person said no to the last cover letter for this job, and no other one is saved. Ask what they want changed, read readLetterOutline, then call startDocumentGeneration for a new one.'
-          : 'This job has no cover letter yet. Read readLetterOutline, then call startDocumentGeneration.'),
+        'This job has no cover letter yet. Read readLetterOutline, then call startDocumentGeneration.',
     )
   const newer = proposals.filter(({ state }) => state === 'waiting' || state === 'generating')
   const row = usedFor(await current(db), jobId, letter.region)

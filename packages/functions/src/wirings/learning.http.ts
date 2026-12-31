@@ -7,7 +7,6 @@ import {
   confirmResumeRule,
   forgetResumeRule,
   setResumeLearning,
-  readRequirementLines,
   readRunRules,
   removeRequirementLine,
 } from '../functions/editor/learning.function.js'
@@ -76,13 +75,6 @@ wireHTTP({
   method: 'post',
   route: '/editor/rules/suggest/status',
   func: readRuleSuggestions,
-  auth: false,
-  middleware: [localOperator],
-})
-wireHTTP({
-  method: 'post',
-  route: '/editor/requirement-lines',
-  func: readRequirementLines,
   auth: false,
   middleware: [localOperator],
 })

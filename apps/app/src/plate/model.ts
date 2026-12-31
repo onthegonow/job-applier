@@ -7,10 +7,24 @@ import {
 import type { SlateEditor, Value, TText } from 'platejs'
 import { diffWordsWithSpace } from 'diff'
 import type { ReusedLine } from '../lib/line-targets'
-import type { Suggestion } from './suggestion'
+import { idOf, type Suggestion } from './suggestion'
 
 type Fields = Record<string, string>
 const userId = 'reviewer'
+
+/** The words that change. A paragraph with little in common is easier to read as a whole. */
+function wordChanges(before: string, after: string, prose: boolean) {
+  const parts = diffWordsWithSpace(before, after)
+  const kept = parts
+    .flatMap(({ added, removed, value }) => (added || removed ? [] : value))
+    .join('')
+  if (!prose || !before || !after || kept.length > Math.max(before.length, after.length) * 0.4)
+    return parts
+  return [
+    { value: before, added: false, removed: true },
+    { value: after, added: true, removed: false },
+  ]
+}
 
 export function makeDocument(
   fields: Fields,
@@ -19,27 +33,27 @@ export function makeDocument(
 ): Value {
   return order.map((field) => {
     const before = fields[field] ?? ''
-    const change = changes.find((c) => c.field === field)
     const children: TText[] = []
-    if (change) {
-      const key = getSuggestionKey(field)
-      for (const part of diffWordsWithSpace(before, change.text)) {
-        if (part.added || part.removed)
-          children.push({
-            text: part.value,
-            suggestion: true,
-            [key]: { id: field, type: part.removed ? 'remove' : 'insert', userId, createdAt: 1 },
-          })
-        else children.push({ text: part.value })
-      }
-      if (change.placeholder)
-        children.push({
-          text: ' [[' + change.placeholder.replace(/[[\]]/g, '').trim() + ']]',
-          suggestion: true,
-          [key]: { id: field, type: 'insert', userId, createdAt: 1 },
-        })
+    let done = 0
+    for (const change of changes.filter((c) => c.field === field)) {
+      const id = idOf(change)
+      const { at, original = '', text, placeholder } = change
+      const mark = (text: string, type: 'insert' | 'remove') => ({
+        ...{ text, suggestion: true },
+        [getSuggestionKey(id)]: { id, type, userId, createdAt: 1 },
+      })
+      if (at !== undefined && at > done) children.push({ text: before.slice(done, at) })
+      const old = at === undefined ? before : original
+      for (const { value, added, removed } of wordChanges(old, text, at !== undefined))
+        children.push(
+          added || removed ? mark(value, removed ? 'remove' : 'insert') : { text: value },
+        )
+      if (placeholder)
+        children.push(mark(' [[' + placeholder.replace(/[[\]]/g, '').trim() + ']]', 'insert'))
+      done = (at ?? 0) + old.length
     }
-    return { type: 'p', field, children: children.length ? children : [{ text: before }] }
+    if (done < before.length) children.push({ text: before.slice(done) })
+    return { type: 'p', field, children: children.length ? children : [{ text: '' }] }
   })
 }
 
@@ -116,16 +130,18 @@ export function project(value: Value) {
   return { fields, pending, blocked, authored }
 }
 
-/** Takes the reviewer's marks off the lines whose suggestion is no longer shown. */
+/** Takes the reviewer's marks off the text where their suggestion is no longer shown. */
 export function withoutMarks(value: Value, shown: ReadonlySet<string>): Value {
   return value.map((block) => {
-    if (typeof block.field !== 'string' || shown.has(block.field)) return block
-    const key = getSuggestionKey(block.field)
+    if (typeof block.field !== 'string') return block
     const children = (block.children as TText[]).flatMap((leaf) => {
-      const mark = leaf[key] as { type: string; userId: string } | undefined
-      if (mark?.userId !== userId) return [leaf]
-      if (mark.type === 'insert') return []
-      const { [key]: _mark, suggestion: _flag, ...kept } = leaf
+      const gone = Object.entries(leaf).find(([key, mark]) => {
+        const { id, userId: by } = (mark ?? {}) as { id?: string; userId?: string }
+        return key.startsWith(getSuggestionKey('')) && by === userId && !shown.has(id!)
+      })
+      if (!gone) return [leaf]
+      if ((gone[1] as { type: string }).type === 'insert') return []
+      const { [gone[0]]: _mark, suggestion: _flag, ...kept } = leaf
       const others = Object.keys(kept).some((name) => name.startsWith(getSuggestionKey('')))
       return [(others ? { ...kept, suggestion: true } : kept) as TText]
     })
@@ -133,10 +149,10 @@ export function withoutMarks(value: Value, shown: ReadonlySet<string>): Value {
   })
 }
 
-export function resolveSuggestions(editor: SlateEditor, fields: string[], accept: boolean) {
+export function resolveSuggestions(editor: SlateEditor, ids: string[], accept: boolean) {
   const transform = accept ? acceptSuggestion : rejectSuggestion
   editor.tf.withNewBatch(() => {
-    for (const id of fields)
+    for (const id of ids)
       transform(editor, {
         keyId: getSuggestionKey(id),
         suggestionId: id,

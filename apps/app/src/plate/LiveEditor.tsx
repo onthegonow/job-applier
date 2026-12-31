@@ -7,6 +7,7 @@ import { PdfPreview } from '@/components/editor/PdfPreview'
 import { m } from '@/i18n/messages'
 import { PlateWorkspace, type Entry, type PlateSnapshot } from './PlateWorkspace'
 import { project, withoutMarks } from './model'
+import { idOf } from './suggestion'
 
 type Props = Omit<
   ComponentProps<typeof PlateWorkspace>,
@@ -17,10 +18,12 @@ type Props = Omit<
   region: 'eu' | 'us' | 'eu-enterprise'
   run: string
   onBusy: (busy: boolean) => void
-  onEdit?: (snapshot: PlateSnapshot) => void
-  commit?: (snapshot: PlateSnapshot, prior: string[]) => Promise<void>
+  /** Saves the document itself. Its markup is saved after it. */
+  commit: (snapshot: PlateSnapshot, prior: string[]) => Promise<void>
+  /** What the PDF is made of, and how. There is none of an empty document. */
+  pdf?: { version: string; print: () => Promise<{ base64: string }> }
 }
-function restore(raw: string, fields: Record<string, string>, changes: { field: string }[]) {
+function restore(raw: string, fields: Props['fields'], given: Props['changes']) {
   if (!raw) return
   const state = JSON.parse(raw) as PlateSnapshot
   const accepted = project(state.value).fields
@@ -31,8 +34,9 @@ function restore(raw: string, fields: Record<string, string>, changes: { field: 
     )
   )
     return
-  const value = withoutMarks(state.value, new Set(changes.map(({ field }) => field)))
-  return { ...state, value, pending: [...project(value).pending] }
+  const { changes = given } = state
+  const value = withoutMarks(state.value, new Set(changes.map(idOf)))
+  return { ...state, changes, value, pending: [...project(value).pending] }
 }
 export function LiveEditor(props: Props) {
   const { jobId, fork, region, kind: document, run } = props
@@ -59,14 +63,14 @@ function Session({
   region,
   run,
   onBusy,
-  onEdit,
   commit,
+  pdf,
   ...editor
 }: Props & { source: { version: string; snapshot: string } }) {
   const [initial] = useState(() => restore(source.snapshot, editor.fields, editor.changes))
-  const [changes] = useState(editor.changes)
+  const [changes] = useState(initial?.changes ?? editor.changes)
   const [outdated] = useState(editor.outdated)
-  const previous = useRef(initial?.pending ?? changes.map((c) => c.field))
+  const previous = useRef(initial?.pending ?? changes.map(idOf))
   const version = useRef(source.version)
   const [next, setNext] = useState<PlateSnapshot>()
   const [conflict, setConflict] = useState(false)
@@ -74,13 +78,14 @@ function Session({
   const entries = useRef<Entry[]>([])
   const scroll = usePaneScroll(['plate', jobId ?? fork, region, editor.kind].join(':'))
   const root = useRef<HTMLDivElement>(null)
+  const { locked } = editor
   useEffect(
     () => scroll(root.current?.querySelector<HTMLElement>('[data-plate-scroll]') ?? null),
     [scroll],
   )
   const { mutate, isPending, isError, reset } = useMutation({
     mutationFn: async (snapshot: PlateSnapshot) => {
-      await commit?.(snapshot, previous.current)
+      await commit(snapshot, previous.current)
       previous.current = snapshot.pending
       const sent = entries.current
       const saved = await desktop.post('/editor/annotations', {
@@ -102,6 +107,10 @@ function Session({
     },
   })
   usePendingEdit(!!next)
+  // Unlocked again, such as after a conflict was settled, it saves what is still open by itself.
+  useEffect(() => {
+    if (!locked) reset()
+  }, [locked, reset])
   useEffect(() => {
     onBusy(!!next)
   }, [next, onBusy])
@@ -125,7 +134,7 @@ function Session({
   }, [next, isPending, conflict, isError, mutate])
   return (
     <div ref={root} className="flex h-full min-h-0 flex-col">
-      {isError && (
+      {isError && !locked && (
         <div role="alert">
           {m.job__failedSave()}
           <Button onClick={() => reset()}>{m.job__retry()}</Button>
@@ -144,28 +153,17 @@ function Session({
         outdated={outdated}
         initial={initial}
         pdf={
-          editor.kind === 'resume' &&
-          editor.html && (
+          pdf && (
             <PdfPreview
               title={m.lab__print()}
-              id={['resume', jobId ?? fork ?? 'main', region].join(':')}
-              version={next ? undefined : editor.html}
-              print={() =>
-                desktop.post('/editor/previewResumePdf', {
-                  jobId,
-                  fork,
-                  region,
-                  fields: editor.fields,
-                })
-              }
+              id={[editor.kind, jobId ?? fork ?? 'main', region].join(':')}
+              version={next ? undefined : pdf.version}
+              print={pdf.print}
             />
           )
         }
         onRecord={(added) => entries.current.push(...added)}
-        onSave={(snapshot) => {
-          onEdit?.(snapshot)
-          setNext(snapshot)
-        }}
+        onSave={setNext}
       />
     </div>
   )

@@ -17,6 +17,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@project/blocks/ui/tooltip'
+import { ApprovedIn, useText } from './ApprovedIn'
 import { DataTable } from '@/components/DataTable'
 import { Hint } from '@/components/Hint'
 import { asI18n, m } from '@/i18n/messages'
@@ -103,7 +104,7 @@ function UseLine({
   const { places, why } = placesFor(row, document, targets)
   const line = {
     text: row.text,
-    from: row.jobs[0]?.name ?? '',
+    from: row.uses[0]?.job.name ?? '',
     requirementIds: row.number ? [row.requirementId] : [],
   }
   const label = m.responses__useLine({ line: row.text })
@@ -278,11 +279,10 @@ export function RequirementResponses({
       },
       {
         id: 'job',
-        accessorFn: (row) => row.jobs.map(({ name }) => name).join('\n'),
+        accessorFn: (row) => row.uses.map(useText).join('\n'),
         header: m.responses__job(),
         size: 200,
-        cell: ({ row: { original: row } }) =>
-          row.jobs.map(({ id, name }) => <p key={id}>{asI18n(name)}</p>),
+        cell: ({ row: { original: row } }) => <ApprovedIn uses={row.uses} />,
       },
       {
         id: 'actions',

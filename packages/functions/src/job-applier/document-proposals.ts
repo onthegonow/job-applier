@@ -1,10 +1,11 @@
+import { generatedLetter } from './generated-letter.js'
 import type { z } from 'zod'
-import { ConflictError, NotFoundError } from '#pikku/error'
+import { ConflictError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
 import { hasEnded } from '../lib/start-once.js'
-import { currentAssessment, keepAssessment, unjudged } from './document-evidence.js'
+import { currentAssessment, indexPassages, keepAssessment, unjudged } from './document-evidence.js'
 import { editorSnapshot, resume } from './drafts.js'
-import { letterSource, readDraft } from './letters.js'
+import { keepLetterFindings, readDraft } from './letters.js'
 import { resumeLines, runPath } from './outline.js'
 import { DocumentContext, Proposal, type DocumentKey } from './outline.schemas.js'
 import { digest, jobApplierPaths, readJson } from './storage.js'
@@ -18,12 +19,12 @@ type Written = z.infer<typeof Proposal>
 
 /**
  * Where the last generation of a document stands. Pikku's run holds the proposal, and the saved
- * document says what became of it. Only a no to a letter leaves no other trace.
+ * document says what became of it.
  */
 export type ProposalState = Key & { runId: string } & (
     | { state: 'generating' | 'failed' }
-    /** `rejected`: its reviewer did not pass it. `outdated`: what it was written from changed. */
-    | { state: 'rejected' | 'outdated' | 'settled'; proposal: Written }
+    /** `rejected`: its reviewer did not pass it. */
+    | { state: 'rejected' | 'settled'; proposal: Written }
     | {
         state: 'waiting'
         proposal: Written
@@ -33,21 +34,6 @@ export type ProposalState = Key & { runId: string } & (
         open: Written['changes']
       }
   )
-
-function letterState(proposal: Written, paths = jobApplierPaths()) {
-  const { current, version } = readDraft(proposal.id, paths)
-  if (proposal.appliedVersion || current?.text === proposal.text) return 'settled'
-  // An empty letter that was only opened holds nothing to lose.
-  if (current?.text.trim() && version !== proposal.version) return 'outdated'
-  try {
-    return letterSource(proposal.id, proposal.region, paths) === proposal.source
-      ? 'waiting'
-      : 'outdated'
-  } catch {
-    // Without its posting or résumé it cannot be checked, and so not be saved either.
-    return 'outdated'
-  }
-}
 
 /**
  * Whether a change can still be offered for this text. One whose line says something else than when
@@ -83,25 +69,6 @@ const jobState = async (db: SingletonServices['kysely'], jobId: string) => {
   return row ? JobState.parse(JSON.parse(row.dataJson)) : undefined
 }
 
-/** Records the person's no to a letter that was not saved. A newer generation is a new question. */
-export const declineLetter = (db: SingletonServices['kysely'], jobId: string, runId: string) =>
-  db.transaction().execute(async (tx) => {
-    const { dataJson } = await tx
-      .selectFrom('jobApplierApplications')
-      .select('dataJson')
-      .where('jobId', '=', jobId)
-      .executeTakeFirstOrThrow(() => new NotFoundError('No such job is tracked.'))
-    const state = JobState.parse(JSON.parse(dataJson))
-    await tx
-      .updateTable('jobApplierApplications')
-      .set((eb) => ({
-        dataJson: JSON.stringify({ ...state, declinedLetter: runId }),
-        version: eb('version', '+', 1),
-      }))
-      .where('jobId', '=', jobId)
-      .execute()
-  })
-
 export async function documentProposal(
   { kysely, workflowService }: Services,
   key: Key,
@@ -123,11 +90,11 @@ export async function documentProposal(
       ? { ...at, state: 'waiting', proposal, data, open }
       : { ...at, state: 'settled', proposal }
   }
-  const declined = (await jobState(kysely, id))?.declinedLetter === run.id
-  const state = declined ? 'settled' : letterState(proposal, paths)
-  return state === 'waiting'
-    ? { ...at, state, proposal, data, open: [] }
-    : { ...at, state, proposal }
+  // The run put it in the editor. It waits only as changes to a text that was there.
+  const generated = await generatedLetter(kysely, id)
+  return generated?.run === run.id && generated.open
+    ? { ...at, state: 'waiting', proposal, data, open: [] }
+    : { ...at, state: 'settled', proposal }
 }
 
 /**
@@ -173,6 +140,25 @@ export async function keepReviewed(
   await keepAssessment(kysely, unjudged(now, paths), validation.findings, undefined, paths)
 }
 
+/** The same for a letter: once it says exactly what its reviewer read, the findings are about it. */
+export async function keepReviewedLetter(
+  {
+    kysely,
+    workflowService,
+    workflowRunService,
+  }: Pick<SingletonServices, 'kysely' | 'workflowService' | 'workflowRunService'>,
+  jobId: string,
+) {
+  const { current, version } = readDraft(jobId, jobApplierPaths())
+  const generated = await generatedLetter(kysely, jobId)
+  const run = generated && (await workflowService?.getRun(generated.run))
+  const result = run && Proposal.safeParse(run.output).data
+  if (!run || !result || result.text !== current?.text) return
+  const data = await writtenFrom(workflowRunService, run.id, DocumentContext.parse(run.input))
+  keepLetterFindings(result, data.requirements)
+  await indexPassages(kysely, data, result, version)
+}
+
 /** The generations of one of a job's documents, on either side of the editor. */
 export async function documentProposals(
   services: Services,
@@ -200,11 +186,11 @@ export function nextForProposal(each: ProposalState | undefined): string | null 
     case 'generating':
       return `The ${name} for this job is still being written. Look with getDocumentGeneration (${input(each)}) until it is ready, and show it to the person.`
     case 'waiting':
+      if (each.document === 'letter')
+        return `A new cover letter for this job is in the editor, as suggestions on the saved one. Show it to the person with getDocumentGeneration (${input(each)}). They accept or reject its changes on the Cover letter page.`
       return `A ${name} for this job is written and waits for the person’s yes. Show it to them with getDocumentGeneration (${input(each)}), then call decideDocumentProposal with their answer.`
     case 'rejected':
       return `The last ${name} for this job did not pass its own review, so it is not used. Tell the person why, and call startDocumentGeneration for a new one.${each.proposal.validation.concerns.map((concern) => ' ' + concern).join('')}`
-    case 'outdated':
-      return `The last ${name} for this job was written before its résumé, posting or text changed, so it is not used. Call startDocumentGeneration for a new one.`
     case 'failed':
       return `The last ${name} for this job could not be written. getDocumentGeneration (${input(each)}) says why.`
     case 'settled':
@@ -214,15 +200,14 @@ export function nextForProposal(each: ProposalState | undefined): string | null 
 
 /** The one that matters most when a job has generations for both sides. */
 export const mostUrgent = (all: ProposalState[]) =>
-  (['generating', 'waiting', 'rejected', 'outdated', 'failed'] as const)
+  (['generating', 'waiting', 'rejected', 'failed'] as const)
     .map((state) => all.find((each) => each.state === state))
     .find(Boolean)
 
 /**
  * What this job's documents need before its application can be prepared. `open`: one is being written
  * or waits for the person. Otherwise a letter that was asked for is missing. A step they marked as
- * complete waits for nobody, as in the list of what needs them, and their no to the last letter
- * counts as an answer.
+ * complete waits for nobody, as in the list of what needs them.
  */
 export async function unsettledDocuments(
   {
@@ -246,8 +231,7 @@ export async function unsettledDocuments(
       }
     if (document === 'resume' || completed.includes(document)) continue
     const written = readDraft(jobId, jobApplierPaths()).current?.text.trim()
-    // Settled without a saved text means that the person said no to it.
-    if (written || all.some(({ state }) => state === 'settled')) continue
+    if (written) continue
     if (await needsLetter(catalogSheets, jobId))
       return {
         open: false,

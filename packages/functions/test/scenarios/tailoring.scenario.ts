@@ -50,7 +50,7 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
       { jobId, document: 'resume', runId: resume.runId },
       { virtualUser: visitor },
     )
-    const letter = await scenario.when(
+    await scenario.when(
       'asks for the letter',
       'asksForADocument',
       { jobId, document: 'letter' },
@@ -61,18 +61,6 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
       'answersTasks',
       { tasks: ['write the letter', 'review the letter'] },
       { virtualUser: assistant },
-    )
-    await scenario.then(
-      'the letter waits',
-      'isAskedToApprove',
-      { jobId, document: 'letter', runId: letter.runId },
-      { virtualUser: visitor },
-    )
-    await scenario.when(
-      'approves the letter',
-      'approvesTheDocument',
-      { jobId, document: 'letter', runId: letter.runId },
-      { virtualUser: visitor },
     )
     await scenario.then(
       'both are saved',

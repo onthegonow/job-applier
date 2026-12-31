@@ -115,7 +115,7 @@ export const findApprovedLines = pikkuSessionlessFunc({
   auth: false,
   input: DocumentContext,
   output: ApprovedLines,
-  func: async ({ kysely }, data) => ({ lines: await approvedLinesFor(kysely, data) }),
+  func: async ({ kysely }, data) => approvedLinesFor(kysely, data),
 })
 export const startDocumentDraft = pikkuSessionlessFunc({
   description: 'Give the frozen prompt, résumé and ranked evidence to the writer.',
@@ -151,7 +151,7 @@ export const saveDocumentReview = pikkuSessionlessFunc({
   input: ReviewAnswer,
   output: Proposal,
   func: async ({ kysely, logger }, { data, task }, { workflowStep }) => {
-    // The run's output is the proposal. Only the person's yes puts it in use.
+    // The run's output is the proposal.
     const result = acceptReview(data, await collectTask(kysely, task, reviewTask(data).schema))
     await recordSuggestions({ kysely, logger }, data, result, workflowStep?.runId)
     return result

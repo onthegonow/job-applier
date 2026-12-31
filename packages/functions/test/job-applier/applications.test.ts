@@ -214,18 +214,13 @@ void test('draft edits survive reopen, stale revisions conflict, and a preview i
     () => letters('export', '42', { version: saved.version }, f.paths),
     /Sources changed/,
   )
-  const regenerated = await letters(
-    'generate',
-    '42',
-    { region: 'US', version: saved.version, text: 'Reviewed replacement.' },
-    f.paths,
-  )
-  assert.equal(regenerated.region, 'US')
-  assert.equal(regenerated.stale, false)
-  const cleared = await letters('save', '42', { version: regenerated.version, text: '' }, f.paths)
+  const cleared = await letters('save', '42', { version: saved.version, text: '' }, f.paths)
+  assert.equal(cleared.stale, false, 'an empty letter is made from nothing')
+  const typed = await letters('save', '42', { version: cleared.version, text: 'New.' }, f.paths)
+  assert.equal(typed.stale, false, 'a new one is made from what is there now')
+  await letters('save', '42', { version: typed.version, text: '' }, f.paths)
   const reopened = await letters('open', '42', {}, f.paths)
   assert.equal(reopened.edited, true)
-  assert.equal(reopened.version, cleared.version)
   assert.equal(reopened.text, '')
 })
 

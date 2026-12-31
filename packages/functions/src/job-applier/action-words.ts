@@ -22,7 +22,7 @@ export const words: Record<z.infer<typeof ActionKind>, string> = {
   interviewPrep: 'Interview scheduled. Read your prep.',
   resumeReview: 'Your main résumé has been read. Check it before Job Applier uses it.',
   resumeDraft: 'Résumé suggestions are ready for your review.',
-  letterDraft: 'A cover letter draft is ready for your review.',
+  letterDraft: 'Cover letter suggestions are ready for your review.',
   offer: 'An email brings an offer. Read it, then update the status.',
   mail: 'An email needs matching to an application.',
   letterPdf: 'The cover letter PDF failed. Save the letter to retry.',

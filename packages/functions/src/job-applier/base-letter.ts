@@ -2,8 +2,7 @@
 import type { Kysely } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
-import { savedLetter } from '../learning/letter-lines.js'
-import { readDraft } from './letters.js'
+import { exportedLetters } from '../learning/approvals.js'
 import type { BaseLetter, OutlineKey } from './outline.schemas.js'
 import { jobApplierPaths } from './storage.js'
 import { trackedJobs } from './tracked-jobs.js'
@@ -14,7 +13,7 @@ const finished = (text = '') => !!text.trim() && !/\[\[|\]\]/.test(text)
 
 /**
  * The newest letter for the same region that the person submitted with another job. Without one, the
- * newest that they accepted or edited, in the same region if there is one there.
+ * newest that they exported, in the same region if there is one there.
  */
 export async function baseLetter(
   db: Kysely<DB>,
@@ -33,10 +32,10 @@ export async function baseLetter(
       const sent = snapshotJson && SentLetter.parse(JSON.parse(snapshotJson))
       if (sent && sent.region === side && finished(sent.letter))
         return { text: sent.letter, from, order: 2, at: Date.parse(submittedAt!) }
-      const saved = await savedLetter(db, jobId, paths)
-      const text = readDraft(jobId, paths).current?.text
-      if (!saved?.approvedMs.length || !text || !finished(text)) return []
-      return { text, from, order: Number(saved.region === side), at: Math.max(...saved.approvedMs) }
+      const approved = await exportedLetters(db, jobId, paths)
+      return approved
+        .filter(({ text }) => finished(text))
+        .map(({ text, region, at }) => ({ text, from, order: Number(region === side), at }))
     }),
   )
   const [best] = letters.flat().sort((a, b) => b.order - a.order || b.at - a.at)
