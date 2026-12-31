@@ -60,13 +60,13 @@ const described: Record<Name, string> = {
   browser_read:
     'Read the page as text. Each control has a number in square brackets, its `ref`. When `next` is a number there is more: read again with `from` set to it.',
   browser_field:
-    'Read one element in full by its ref: the exact value of a field, or the whole text of anything else.',
+    'Read one element in full by its ref: the exact value of a field, or the whole text of anything else. For a combobox `shown` is the choice it shows, also when its value is empty.',
   browser_click:
     'Click one control, or open a link, and read the page that follows. A refused click is never to be tried in another way.',
   browser_save_listing:
     'Save a job listing from this page. `ref` is an element that holds the complete, expanded description, `url` the listing’s own address, and `header` has the company and the title on separate lines, then the location and details. Pass on the `intake` address if the task gives one.',
   browser_set:
-    'Put one value in one empty field and read it back. For a list give the option’s exact label, and for a checkbox or radio button `on` or `off`.',
+    'Put one value in one empty field and read it back. For a list give the option’s exact label, and for a checkbox or radio button `on` or `off`. In a combobox this only searches: then click the option and read the field again, where `shown` is the choice that the list now shows.',
   browser_attach:
     'Attach the approved file of the current form assignment to a file field. Job Applier supplies the file.',
 }

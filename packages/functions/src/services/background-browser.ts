@@ -32,6 +32,8 @@ export type Field = {
   name: string
   value: string
   files?: string[]
+  /** What a combobox shows as its choice. */
+  shown?: string
   checked?: boolean
 }
 export type PageView = {

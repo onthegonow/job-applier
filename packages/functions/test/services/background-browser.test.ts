@@ -63,6 +63,8 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
       <label>First name <input required></label>
       <label>Letter <textarea></textarea></label>
       <label>Country <select><option value="">Choose<option value=de>Germany</select></label>
+      <div><label for=city>City</label><span id=chosen></span><input id=city role=combobox>
+        <div role=listbox><div role=option onclick="chosen.textContent='Bern';city.value=''">Bern</div></div></div>
       <label><input type=checkbox> I agree</label>
       <label>Résumé <input type=file style="display:none"></label>
       <button>Submit application</button><button type=button>Next</button>
@@ -225,6 +227,13 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       const written = await browser.set(leave, refOf(text, 'Letter'), letter)
       assert.equal(written.field?.value, letter)
       assert.equal((await browser.set(leave, refOf(text, 'Country'), 'Germany')).field?.value, 'de')
+      // A list with a search field shows its choice beside the field, which is empty again.
+      const city = refOf(text, 'City')
+      assert.equal((await browser.set(leave, city, 'Bern')).field?.shown, '')
+      const bern = refOf(text, 'Bern')
+      await browser.click(leave, bern, (await browser.describe(leave, bern))!)
+      const { value, shown } = (await browser.field(leave, city))!
+      assert.deepEqual([value, shown], ['', 'Bern'])
       assert.equal((await browser.set(leave, refOf(text, 'I agree'), 'on')).field?.checked, true)
       const file = scratchFile('.pdf')
       writeFileSync(file, 'x')

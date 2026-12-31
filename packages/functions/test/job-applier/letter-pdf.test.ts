@@ -1,4 +1,5 @@
 import { documentStates } from '../../src/job-applier/applications.js'
+import { Assignment } from '../../src/job-applier/form-steps.js'
 import { planFields, withheldDocument } from '../../src/job-applier/fill-fields.js'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -562,7 +563,7 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   const asked = { jobId, title, company, application: 'https://example.org/apply', answers: [] }
   const plans = planFields(upload, asked, await documents(), paths)
   const attached = []
-  for (const plan of plans.values()) attached.push(((await plan()) as { file: string }).file)
+  for (const plan of plans.values()) attached.push(Assignment.parse(await plan()).file)
   assert.equal(attached.length, 2)
   assert.match(readFileSync(attached[1], 'utf8'), /I run a bakery/)
   // A letter that changed after the yes is not attached, and the person hears why.

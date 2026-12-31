@@ -42,6 +42,15 @@ const nameOf = (el) => {
   return tidy(tidy(el.getAttribute('aria-label')) || tidy(by) || tidy(labels) || tidy(own) || el.alt ||
     el.querySelector?.('img[alt]')?.alt || el.placeholder || el.title).slice(0, 300)
 }
+/** What a list with a search field shows beside that field: its choice, or its placeholder. */
+const shownBy = (el) => {
+  const part = (other) => other === el || other.closest('[role=listbox]') || (other.matches('button') && !tidy(other.innerText))
+  let box = el
+  for (let up = el.parentElement, n = 0; up && n < 8 && [...up.querySelectorAll(controls)].every(part); up = up.parentElement, n++) box = up
+  const copy = box.cloneNode(true)
+  for (const other of copy.querySelectorAll('label,legend,input,button,[role=listbox],[role=alert],[role=status],[aria-live],' + skipped)) other.replaceWith(' ')
+  return box === el ? '' : tidy(copy.textContent).slice(0, 300)
+}
 const blank = (el) =>
   el.type === 'file' ? !el.files.length : el.isContentEditable ? !el.innerText.trim() : !el.value
 const line = (el) => {
@@ -166,6 +175,7 @@ self.jobApplier = {
       value: 'value' in el && el.type !== 'file' && !el.matches('button,li') ? el.value : el.innerText,
       ...(el.type === 'file' ? { value: '', files: [...el.files].map((file) => file.name) } : {}),
       ...('checked' in el ? { checked: el.checked } : {}),
+      ...(el.matches('input[role=combobox]') ? { shown: shownBy(el) } : {}),
     }
   },
   markup(ref) {

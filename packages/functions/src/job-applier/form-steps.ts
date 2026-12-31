@@ -19,9 +19,10 @@ import { JobState } from './tracker.schemas.js'
 import { browserWork } from './tracker.js'
 
 const Start = z.object({ url: z.string().url() })
-const Assignment = z.object({
+/** What one field takes. A file has no answer beside it. */
+export const Assignment = z.object({
   file: z.string().optional(),
-  answer: z.unknown(),
+  answer: z.unknown().optional(),
 })
 /** Tells the worker to stop. It gives the reason back as its own answer. */
 const refuse = (blocked: 'review' | 'tab') => ({ stop: true, blocked })
