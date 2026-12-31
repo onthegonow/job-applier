@@ -22,8 +22,21 @@ export const LetterCommand = z.object({
   region: LetterRegion.optional(),
   version: z.string().optional(),
   text: z.string().max(12000).optional(),
+  /** The generation whose changes the page shows, and whether some still wait for the person. */
+  run: z.string().optional(),
+  open: z.boolean().optional(),
 })
+const FromJob = z
+  .array(z.object({ text: z.string(), from: z.string(), earlier: z.string().optional() }))
+  .optional()
 export const LetterDraft = z.object({
+  /** The letter that was last generated. While `open`, it stands as suggestions on the text. */
+  generated: z
+    .object({
+      ...{ run: z.string(), text: z.string(), open: z.boolean() },
+      ...{ reused: FromJob, adapted: FromJob },
+    })
+    .optional(),
   edited: z.boolean().optional(),
   region: LetterRegion,
   source: z.string(),

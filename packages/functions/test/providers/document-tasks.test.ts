@@ -11,7 +11,14 @@ import { lookForAssessment } from '../../src/job-applier/document-evidence.js'
 import { acceptReview } from '../../src/job-applier/document-model.js'
 import { resume } from '../../src/job-applier/drafts.js'
 import { runPath } from '../../src/job-applier/outline.js'
-import { readJson, writeJson, writePrivate } from '../../src/job-applier/storage.js'
+import {
+  applicationFolder,
+  jobApplierPaths,
+  readJson,
+  writeJson,
+  writePrivate,
+} from '../../src/job-applier/storage.js'
+import { currentDocument, recordExport } from '../../src/learning/approvals.js'
 import { RequirementLines } from '../../src/learning/learning.schemas.js'
 import { recordEdit } from '../../src/learning/learning-store.js'
 import { runRules } from '../../src/learning/rules.js'
@@ -225,6 +232,41 @@ void test('earlier lines are kept once at launch, and never while the person sti
   assert.equal((await workflows.listRuns({ workflowName: 'keepApprovedLines' })).length, 1)
 })
 
+void test('an export stays approved when saving its lines fails, for both documents', async (t) => {
+  const { root, db, run, over, workflows } = await writing(t, { chatGpt: true })
+  mainResumes(root)
+  await importJobs(db)
+  const { fields, version } = await resume('eu', undefined, root, '42')
+  await resume('eu', { sales: [fields.sales, 'Signed six customers.'] }, root, '42', version)
+  const letter = 'I signed six customers in my first year there.'
+  writeJson(join(applicationFolder('42'), 'cover-letter.json'), { region: 'EU', text: letter })
+  for (const document of ['resume', 'letter'] as const) {
+    const place = { jobId: '42', document, region: 'eu' as const }
+    await recordExport(db, place, currentDocument(place, jobApplierPaths())!.version)
+  }
+  const last = async () => {
+    const [{ id }] = await workflows.listRuns({ workflowName: 'keepApprovedLines' })
+    return (await over(id)).status
+  }
+  await db.schema.alterTable('jobApplierLineApprovals').renameTo('gone').execute()
+  await run('keepLinesSoon', { jobId: '42' })
+  assert.equal(await last(), 'failed')
+  await db.schema.alterTable('gone').renameTo('jobApplierLineApprovals').execute()
+  // The next launch.
+  await run('fillApprovedLines', undefined)
+  assert.equal(await last(), 'completed')
+  const kept = await db
+    .selectFrom('jobApplierApprovedLines as l')
+    .innerJoin('jobApplierLineApprovals as a', 'a.lineId', 'l.lineId')
+    .select(['l.text', 'a.how'])
+    .execute()
+  for (const text of ['Signed six customers.', letter])
+    assert.ok(
+      kept.some((line) => line.text === text && line.how === 'exported'),
+      text,
+    )
+})
+
 /** A line approved for job 43, with every requirement it was matched to there. */
 async function approvedElsewhere(
   { db, root }: Awaited<ReturnType<typeof writing>>,
@@ -237,10 +279,17 @@ async function approvedElsewhere(
   await importJobs(db)
   const key = { jobId: '43', region: 'eu' as const, field: 'summary' }
   const text = 'Closed deals with nine companies.'
-  const line = { ...key, section: 'summary' as const, place: '', text, approvedMs: 1 }
-  await db.insertInto('jobApplierApprovedLines').values(line).execute()
+  const { lineId } = await db
+    .insertInto('jobApplierApprovedLines')
+    .values({ ...key, section: 'summary', place: '', text })
+    .returning('lineId')
+    .executeTakeFirstOrThrow()
+  await db
+    .insertInto('jobApplierLineApprovals')
+    .values({ lineId, how: 'written', atMs: 1 })
+    .execute()
   const matches = shows.map((requirement) => ({
-    ...{ ...key, requirementId: requirementId(requirement), requirement },
+    ...{ lineId, requirementId: requirementId(requirement), requirement },
     ...{ importance: 'core' as const, status: 'covered' as const },
   }))
   await db.insertInto('jobApplierApprovedMatches').values(matches).execute()

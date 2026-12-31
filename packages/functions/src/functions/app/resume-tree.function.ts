@@ -31,8 +31,7 @@ import {
   SetMainResumeInput,
   UpdateResumeInput,
 } from '../../job-applier/resume-tree.schemas.js'
-import { approveExported, saveApprovedLines } from '../../learning/approved-lines.js'
-import { unlessItFails } from '../../learning/learning-store.js'
+import { resumeExported } from '../../learning/approved-lines.js'
 import { readRequirementsSoon } from '../../requirements/taken-up.js'
 
 export const listResumes = pikkuSessionlessFunc({
@@ -107,11 +106,13 @@ export const exportResumePdfs = pikkuSessionlessFunc({
   auth: false,
   input: ExportResumePdfsInput,
   output: ExportResumePdfsOutput,
-  func: async ({ kysely, content, catalogSheets, workflowService, logger }, { resume }) => {
+  func: async ({ kysely, content, workflowService }, { resume }, { rpc }) => {
     const made = await exportPdfs({ kysely, content, workflowService }, resume)
     // Asking for the PDF of this one says that its lines are good. An export of all does not.
-    if (resume && made.pdfs.some(({ state }) => state === 'written' || state === 'kept'))
-      await unlessItFails(logger, () => approveExported({ kysely, catalogSheets }, resume))
+    if (resume && made.pdfs.some(({ state }) => state === 'written' || state === 'kept')) {
+      const jobId = await resumeExported(kysely, resume)
+      if (jobId) await rpc.invoke('keepLinesSoon', { jobId })
+    }
     return made
   },
 })
@@ -119,18 +120,12 @@ export const exportResumePdfs = pikkuSessionlessFunc({
 export const exportLetterPdf = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Put the PDF of a job’s saved cover letter into the same folder as its résumé PDF, made from the text the app has now. It needs a fork for that job and a letter that is saved: one that waits for the person is saved by decideDocumentProposal after their yes. Afterwards comes startApplicationReview. `note` says why it was skipped or is not ready to send. Tell the person about that.',
+    'Put the PDF of a job’s saved cover letter into the same folder as its résumé PDF, made from the text the app has now. It needs a fork for that job and a saved letter, as a finished generation leaves one. It says nothing about whether the person approved the letter: show it to them. Afterwards comes startApplicationReview, which waits for their yes. `note` says why it was skipped or is not ready to send. Tell the person about that.',
   auth: false,
   input: ExportLetterPdfInput,
   output: ExportLetterPdfOutput,
-  func: async ({ kysely, catalogSheets, workflowService, logger }, { jobId }) => {
-    const made = await exportLetter({ kysely, workflowService }, jobId)
-    if (made.state !== 'skipped')
-      await unlessItFails(logger, () =>
-        saveApprovedLines({ kysely, catalogSheets }, jobId, 'letter'),
-      )
-    return made
-  },
+  func: async ({ kysely, workflowService }, { jobId }) =>
+    exportLetter({ kysely, workflowService }, jobId),
 })
 
 export const updateResume = pikkuSessionlessFunc({

@@ -1,7 +1,9 @@
+import type { SingletonServices } from '../application-types.js'
 import { jobRegion, soleRegion } from './drafts.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { load } from 'cheerio'
+import { generatedLetter, keepGeneratedLetter, type GeneratedLetter } from './generated-letter.js'
 import { resumeContact } from './resume-contact.js'
 import { assembleResume } from './resumes.js'
 import {
@@ -54,7 +56,11 @@ export type LetterDraft = {
   date: string
 }
 
-export type LetterState = LetterDraft & { version: string; stale: boolean }
+export type LetterState = LetterDraft & {
+  version: string
+  stale: boolean
+  generated?: Omit<GeneratedLetter, 'draft'> & { text: string }
+}
 
 export type LetterInfo = {
   id: string
@@ -65,7 +71,14 @@ export type LetterInfo = {
   drafted: boolean
 }
 
-export type LetterPayload = { region?: Region; version?: string; text?: string }
+export type LetterPayload = {
+  region?: Region
+  version?: string
+  text?: string
+  /** The generation whose changes the page shows, and whether some still wait. */
+  run?: string
+  open?: boolean
+}
 export type LetterExport = {
   pdf: string
   sha256: string
@@ -258,7 +271,7 @@ export async function verifiedLetterExport(
   })
 }
 
-type Edit = 'open' | 'generate' | 'save'
+type Edit = 'open' | 'save'
 type Render = 'preview' | 'export'
 
 /** Called under the application lock when the workflow prepares a packet. */
@@ -294,22 +307,18 @@ function editState(
   id: string,
   payload: LetterPayload,
   paths: JobApplierPaths,
+  generated?: GeneratedLetter,
 ): LetterState {
   const job = loadJob(id, paths)
   const previous = readDraft(id, paths)
   if (action !== 'open') verifyEditVersion(payload, previous)
-  const current = previous.current
+  const { current } = previous
+  let open = !!generated?.open
   const region = payload.region || current?.region || info(id, job, paths).region
   if (region !== 'US' && region !== 'EU')
     throw new Error('Choose the US or EU résumé for this location.')
-  const effective = action === 'generate' ? region : (current?.region ?? region)
-  const base = sources(id, job, effective, paths)
+  const base = sources(id, job, current?.region ?? region, paths)
   let next = current ?? base
-  if (action === 'generate') {
-    if (!payload.text?.trim() || payload.text.length > 12000)
-      throw Error('No reviewed letter was provided.')
-    next = { ...base, text: payload.text }
-  }
   if (action === 'save') {
     if (!current) throw new Error('Open the draft before editing.')
     if (payload.region && payload.region !== current.region)
@@ -321,15 +330,42 @@ function editState(
     ) {
       throw new Error('Invalid draft or over 12,000 characters.')
     }
-    if (payload.text !== current.text) next = { ...current, text: payload.text, edited: true }
+    // An older page does not know of the newest letter, so what it saves decides nothing about it.
+    const shown = !!generated && payload.run === generated.run
+    // Accepted changes were made from what the new letter was. What is typed on an empty page is
+    // made from what is there now, not when it was first opened.
+    const from = !current.text.trim() ? base : shown && generated!.open ? generated!.draft : current
+    if (payload.text !== current.text) next = { ...from, text: payload.text, edited: true }
+    // Taking a decision back opens it again.
+    if (shown) open = payload.open ?? open
   }
   // Existing draft encodings form part of prior export checksums. Opening a
   // draft preserves its exact bytes, including formatting written by Python.
-  const raw = next === current ? previous.raw : JSON.stringify(next, null, 2)
+  const version = next === current ? previous.version : keepDraft(id, previous, next, paths)
+  return {
+    ...next,
+    version,
+    stale: !!next.text.trim() && next.source !== base.source,
+    ...(generated && {
+      generated: {
+        ...{ run: generated.run, open, text: generated.draft.text },
+        ...{ reused: generated.reused, adapted: generated.adapted },
+      },
+    }),
+  }
+}
+
+/** Saves the next revision of a letter. The one before it stays in the history. */
+function keepDraft(id: string, previous: Snapshot, next: LetterDraft, paths: JobApplierPaths) {
+  const raw = JSON.stringify(next, null, 2)
   if (raw !== previous.raw) {
     if (previous.raw) {
       writePrivate(
-        join(previous.folder, 'letter-history', Date.now() + '-' + randomUUID() + '.json'),
+        join(
+          previous.folder,
+          'letter-history',
+          Date.now() + '-' + previous.version.slice(0, 12) + '.json',
+        ),
         previous.raw,
       )
     }
@@ -339,7 +375,7 @@ function editState(
     if (obsolete) archiveLetterPdf(previous.folder, obsolete.pdf, previous.version)
     writePrivate(previous.file, raw)
   }
-  return { ...next, version: digest(raw), stale: next.source !== base.source }
+  return digest(raw)
 }
 
 export async function letters(
@@ -359,6 +395,7 @@ export async function letters(
   id: string,
   payload?: LetterPayload,
   paths?: JobApplierPaths,
+  generated?: GeneratedLetter,
 ): Promise<LetterState>
 export async function letters(
   action: Render,
@@ -371,14 +408,15 @@ export async function letters(
   id = '',
   payload: LetterPayload = {},
   paths = jobApplierPaths(),
+  generated?: GeneratedLetter,
 ): Promise<LetterInfo[] | string | LetterState | Buffer> {
   if (action === 'list') return listLetters(paths)
   if (action === 'archive') return readArchive(id, paths)
   loadJob(id, paths)
   const folder = applicationFolder(id, paths)
   return lockedApplication(folder, async () => {
-    if (action === 'open' || action === 'generate' || action === 'save')
-      return editState(action, id, payload, paths)
+    if (action === 'open' || action === 'save')
+      return editState(action, id, payload, paths, generated)
     const previous = readDraft(id, paths)
     verifyEditVersion(payload, previous)
     const current = previous.current
@@ -499,35 +537,60 @@ export async function syncLetterPdf(
   })
 }
 
-export async function adoptLetter(
-  proposal: import('zod').infer<typeof import('./outline.schemas.js').Proposal>,
+type Proposal = import('zod').infer<typeof import('./outline.schemas.js').Proposal>
+/**
+ * Puts a reviewed letter in the editor. An empty page gets it as its text. A text that is there stays
+ * as it is, also when it was typed while this was written, with the new letter beside it.
+ */
+export async function placeLetter(
+  db: SingletonServices['kysely'],
+  { id, region, source, text, reused, adapted }: Proposal,
+  run: string,
+  paths = jobApplierPaths(),
+) {
+  return lockedApplication(applicationFolder(id, paths), async () => {
+    const previous = readDraft(id, paths)
+    const { current } = previous
+    const generated = await generatedLetter(db, id)
+    // The step ran before.
+    if (current && generated?.run === run) return { text: current.text, version: previous.version }
+    // Its own source, so that it shows when the résumé or posting changed meanwhile.
+    const draft = { ...sources(id, loadJob(id, paths), region, paths), source, text }
+    const own = current?.text.trim() && current.text !== text ? current.text : null
+    const placed =
+      own === null
+        ? { text, version: keepDraft(id, previous, draft, paths) }
+        : {
+            text: own,
+            // For the other résumé, so the letter goes on its paper from now on.
+            version:
+              current!.region === region
+                ? previous.version
+                : keepDraft(id, previous, { ...current!, ...draft, text: own }, paths),
+          }
+    await keepGeneratedLetter(db, id, { run, draft, reused, adapted, open: own !== null })
+    return placed
+  })
+}
+
+/** Keeps the reviewer's findings as the assessment of the letter that says exactly this. */
+export function keepLetterFindings(
+  { id, text, validation }: Proposal,
   requirements: import('zod').infer<typeof import('./requirement.schemas.js').RequirementQuote>[],
   paths = jobApplierPaths(),
 ) {
-  const { id, region, source, text, version, validation } = proposal
-  return lockedApplication(applicationFolder(id, paths), () => {
-    if (!proposal.eligible || source !== sources(id, loadJob(id, paths), region, paths).source)
-      throw Error('The evidence changed during review.')
-    const previous = readDraft(id, paths)
-    const saved =
-      previous.current?.text === text && previous.current.source === source
-        ? { ...previous.current, version: previous.version, stale: false }
-        : editState('generate', id, { region, text, version }, paths)
-    const criteria = requirements.map((r) => ({
+  if (!requirements.length) return
+  writeJson(join(applicationFolder(id, paths), 'assessment-letter.json'), {
+    jobId: id,
+    document: 'letter',
+    text,
+    criteria: requirements.map((r) => ({
       text: r.text,
       quote: r.quote,
       group: r.importance === 'preferred' ? 'preferred' : 'core',
-    }))
-    if (criteria.length)
-      writeJson(join(previous.folder, 'assessment-letter.json'), {
-        jobId: id,
-        document: 'letter',
-        text,
-        criteria,
-        findings: validation.findings,
-        pending: false,
-        revision: randomUUID(),
-      })
-    return saved
+    })),
+    findings: validation.findings,
+    pending: false,
+    revision: randomUUID(),
   })
 }

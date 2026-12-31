@@ -54,7 +54,7 @@ import { decided, type Decided } from './decisions'
 import { fixedFields, templateLines, type Place } from './fields'
 import type { TText, Value } from 'platejs'
 import type { AnnotationInput } from '../../../../packages/functions/src/job-applier/annotations.schemas'
-import type { Suggestion } from './suggestion'
+import { idOf, type Suggestion } from './suggestion'
 import { EditGroups, Impact } from './SuggestionPanel'
 import { insertSentence, makeDocument, project, resolveSuggestions, suggestLine } from './model'
 
@@ -157,6 +157,7 @@ function Edit(props: PlateLeafProps) {
     <PlateLeaf
       {...props}
       as={change?.type === 'remove' ? 'del' : 'ins'}
+      attributes={{ ...props.attributes, 'data-change': change?.id }}
       className={
         change?.type === 'remove' ? 'bg-score-low text-score-ink' : 'bg-score-high text-score-ink'
       }
@@ -170,6 +171,8 @@ export type PlateSnapshot = {
   pending: string[]
   discussions: Discussion[]
   decided: Decided
+  /** Those of a letter, whose places are only right for the text they were made for. */
+  changes?: Suggestion[]
 }
 export type Entry = NonNullable<
   NonNullable<(typeof AnnotationInput)['_output']['save']>['entries']
@@ -195,11 +198,11 @@ type Props = {
   onPrint?: (print: boolean) => void
   /** The rules behind each suggestion, by field. */
   shaped?: { baseline: boolean; fields: Record<string, string[]> }
-  /** Stands above the changes. `show` marks a line and its requirements. */
   /** The name under which the table of approved lines finds this editor. */
   reuseKey?: string
   /** Brings the editor in view, before a line of that table is put in. */
   onReuse?: () => void
+  /** Stands above the changes. `show` marks a line and its requirements. */
   summary?: (show: (field: string, requirementIds: string[]) => void) => ReactNode
 }
 export function PlateWorkspace({
@@ -253,8 +256,18 @@ export function PlateWorkspace({
     value,
   })
   const changes: (Suggestion & { id: string })[] = proposals
-    .filter((c) => pending.has(c.field))
-    .map((c) => ({ ...c, id: c.field }))
+    .filter((c) => pending.has(idOf(c)))
+    .map((c) => ({
+      ...c,
+      id: idOf(c),
+      // Nobody gives a reason for a paragraph of a letter. A new or a removed one says that it is.
+      reason:
+        c.at === undefined || (c.text && c.original)
+          ? c.reason
+          : c.text
+            ? m.changes__added()
+            : m.changes__removed(),
+    }))
   for (const [id, { field, added, removed, reused }] of authored) {
     if (reused) {
       const { text, from: approvedFor, requirementIds } = reused
@@ -290,6 +303,7 @@ export function PlateWorkspace({
       fields: projection.fields,
       pending: [...projection.pending],
       decided: clicks.current,
+      ...(kind === 'letter' && { changes: proposals }),
     })
   }
   function choose(id: string) {
@@ -316,24 +330,31 @@ export function PlateWorkspace({
     const field = root?.querySelector('[data-field="' + CSS.escape(activeField) + '"]')
     field?.setAttribute('data-active', '')
     field?.scrollIntoView({ block: 'center' })
+    // A letter is one long field, so what comes into view is the change itself.
+    root
+      ?.querySelector('[data-change="' + CSS.escape(selected) + '"]')
+      ?.scrollIntoView({ block: 'center' })
     root?.querySelector('[data-linked]')?.scrollIntoView({ block: 'nearest' })
-  }, [activeField, mode, print])
+  }, [activeField, selected, mode, print])
   function decide(ids: string[], accept: boolean) {
     const threads = editor.getOption(discussionPlugin, 'discussions')
     clicks.current = {
       ...clicks.current,
       ...decided(ids, accept, proposals, opened.current, threads),
     }
-    // Decisions on the assistant's suggestions are recorded with the résumé's own save.
+    // Decisions on the assistant's résumé suggestions are recorded with the résumé's own save.
     onRecord?.(
       ids.flatMap((id) => {
         const own = authored.get(id)
-        if (!own) return []
-        const kind = accept ? ('accept' as const) : ('reject' as const)
-        const text = own.reused
-          ? { before: fields[own.field], after: own.reused.text }
-          : { before: own.removed, after: own.added }
-        return [{ id: crypto.randomUUID(), kind, thread: id, ...text }]
+        const given = kind === 'letter' && proposals.find((c) => idOf(c) === id)
+        if (!own && !given) return []
+        const answer = accept ? ('accept' as const) : ('reject' as const)
+        const text = !own
+          ? { before: (given && given.original) || '', after: (given && given.text) || '' }
+          : own.reused
+            ? { before: fields[own.field], after: own.reused.text }
+            : { before: own.removed, after: own.added }
+        return [{ id: crypto.randomUUID(), kind: answer, thread: id, ...text }]
       }),
     )
     editor
@@ -539,6 +560,7 @@ export function PlateWorkspace({
                       {
                         id,
                         text,
+                        original,
                         reason,
                         requirementIds,
                         placeholder,
@@ -562,8 +584,10 @@ export function PlateWorkspace({
                               {m.changes__number({ number: i + 1 })}
                             </span>
                             <Impact impact={impact} requirements={requirements} />
-                            <span className="font-semibold">{asI18n(text)}</span>
-                            <span>{asI18n(reason)}</span>
+                            <span className="font-semibold">
+                              {text ? asI18n(text) : original && asI18n(original)}
+                            </span>
+                            {!!reason && <span>{asI18n(reason)}</span>}
                             {!authored.has(id) &&
                               shaped?.fields[id]?.map((rule) => (
                                 <span key={rule} className="text-xs text-muted-foreground">

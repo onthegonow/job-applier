@@ -153,6 +153,11 @@ export const ApprovedLine = z.object({
   notFor: z.array(z.number()).optional(),
   /** The job whose résumé or letter it stands in. */
   from: z.string(),
+  /** In how many jobs it was approved word for word, and how and when the last time. */
+  approvedIn: z.number().optional(),
+  approval: z.string().optional(),
+  /** The paragraph it stood in then, where that is short and says more. */
+  context: z.string().optional(),
 })
 /** A finished letter for another job, and that job. */
 export const BaseLetter = z.object({ text: z.string(), from: z.string() })
@@ -194,6 +199,8 @@ export const DocumentContext = GenerationKey.extend({
   settled: z.array(z.string()).optional(),
   /** What to use before anything new is written, the closest first. */
   approvedLines: z.array(ApprovedLine).optional(),
+  /** How many more there are that the prompt has no room for. */
+  approvedLinesLeft: z.number().optional(),
 })
 export const Written = DocumentContext.extend({
   text: z.string().min(1).max(50000),
@@ -234,7 +241,16 @@ export const Proposal = GenerationKey.extend({
   /** For a letter: its sentences that are approved ones, and the job each is from. */
   reused: z.array(z.object({ text: z.string(), from: z.string() })).optional(),
   /** For a letter: its sentences that adapt an approved one, and the job that one is from. */
-  adapted: z.array(z.object({ text: z.string(), from: z.string() })).optional(),
+  adapted: z
+    .array(
+      z.object({
+        text: z.string(),
+        from: z.string(),
+        /** The approved sentence itself. */
+        earlier: z.string().optional(),
+      }),
+    )
+    .optional(),
   /** The saved letter's version, when it has exactly this text. */
   appliedVersion: z.string().optional(),
 })
@@ -249,7 +265,7 @@ export const ResumeCoverage = z.object({
   /** Marks the saved assessment that `review` may replace. */
   seen: z.string().optional(),
 })
-export const ApprovedLines = z.object({ lines: z.array(ApprovedLine) })
+export const ApprovedLines = z.object({ lines: z.array(ApprovedLine), left: z.number() })
 export const AssessmentAnswered = z.object({ over: z.boolean() })
 export const CoverageRequest = Assistant.extend({ review: AssessmentView })
 export const CoverageAnswer = z.object({
@@ -265,13 +281,10 @@ export const DraftAnswer = z.object({
 })
 export const ReviewRequest = Assistant.extend({ data: Written })
 export const ReviewAnswer = z.object({ data: Written, task: AssistantTask })
-export const ReviewedDocument = z.object({
-  data: Written,
-  result: Proposal,
-})
+export const ReviewedDocument = z.object({ data: Written, result: Proposal })
+export const PlacedLetter = z.object({ state: z.enum(['saved', 'suggested', 'rejected']) })
 export const DecideProposal = z.object({
-  jobId: JobKey.shape.id.describe('The job the document is for.'),
-  document: DocumentKey.shape.document,
+  jobId: JobKey.shape.id.describe('The job the résumé is for.'),
   runId: z
     .string()
     .min(1)
@@ -338,7 +351,7 @@ export const GenerationStatus = z.object({
   answers: z.array(SavedAnswer).optional(),
   /** For a résumé: the fields of the changes whose line was rewritten since. Nobody is asked about them. */
   outdated: z.array(z.string()).optional(),
-  /** Whether a letter waits for the person's yes. */
+  /** For a letter: whether changes that it suggests to the saved one wait for the person. */
   waiting: z.boolean().optional(),
 })
 export const GenerationRun = DocumentKey.extend({

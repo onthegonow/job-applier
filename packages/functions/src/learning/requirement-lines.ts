@@ -5,7 +5,14 @@ import type { SingletonServices } from '../application-types.js'
 import { editorSnapshot, hasEditor } from '../job-applier/drafts.js'
 import { jobApplierPaths } from '../job-applier/storage.js'
 import { trackedJob } from '../job-applier/tracked-jobs.js'
-import { approvedMatches, linesOf, requirementsOf, samePlace, takenBack } from './approved-lines.js'
+import {
+  approvedMatches,
+  isTakenBack,
+  requirementsOf,
+  samePlace,
+  takenBack,
+} from './approved-lines.js'
+import { linesOf } from './approvals.js'
 import type { RequirementLines, RequirementLinesInput } from './learning.schemas.js'
 import { aboutEmployer } from './letter-lines.js'
 import { requirementLinks } from './requirement-relations.js'
@@ -20,7 +27,7 @@ export async function requirementLines(
   paths = jobApplierPaths(),
 ): Promise<z.infer<typeof RequirementLines>> {
   const { kysely, catalogSheets } = services
-  const [job, requirements, { rows, removed }, gone, { state }] = await Promise.all([
+  const [job, requirements, { rows, removed, usesOf }, gone, { state }] = await Promise.all([
     trackedJob(kysely, jobId),
     requirementsOf(catalogSheets, jobId, paths),
     approvedMatches(kysely, document),
@@ -36,16 +43,17 @@ export async function requirementLines(
     })
   const own = sides.map(({ text }) => text).join('\n')
 
-  // One line for each wording under one employer and role, with every job it stands in.
-  type Line = Pick<Row, 'text' | 'place' | 'jobs' | 'fields' | 'names'> & {
+  // One line for each wording under one employer and role, with every job it was approved in.
+  type Line = Pick<Row, 'text' | 'place' | 'uses' | 'fields' | 'names'> & {
     shows: Map<string, { requirement: string; status: 'covered' | 'partial' }>
   }
   const lines = new Map<string, Line>()
   for (const { section, place, text, approvedMs, ...row } of rows) {
-    if (row.jobId !== jobId && (gone.get(text) ?? -1) > approvedMs) continue
+    const uses = usesOf(text)
+    if (isTakenBack(gone, { text, approvedMs }, uses)) continue
     const key = JSON.stringify([section, place, text])
     const line: Line = lines.get(key) ?? {
-      ...{ text, place, jobs: [], shows: new Map() },
+      ...{ text, place, uses, shows: new Map() },
       names:
         document === 'letter' && row.company !== job?.company && aboutEmployer(text, row, own)
           ? row.company
@@ -62,8 +70,6 @@ export async function requirementLines(
         ]),
       ),
     }
-    const from = { id: row.jobId, name: `${row.title}, ${row.company}` }
-    if (!line.jobs.some(({ id }) => id === from.id)) line.jobs.push(from)
     // What one check says it shows in full counts for more than what another says of it.
     if (line.shows.get(row.requirementId)?.status !== 'covered')
       line.shows.set(row.requirementId, { requirement: row.requirement, status: row.status })
@@ -74,7 +80,7 @@ export async function requirementLines(
   const none = {
     text: '',
     place: '',
-    jobs: [],
+    uses: [],
     fields: {},
     names: null,
     similar: null,

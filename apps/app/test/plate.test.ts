@@ -11,7 +11,7 @@ import {
   withoutMarks,
 } from '../src/plate/model'
 import type { TText } from 'platejs'
-import { resumeSuggestions } from '../src/plate/suggestion'
+import { letterSuggestions, resumeSuggestions } from '../src/plate/suggestion'
 import { fixedFields } from '../src/plate/fields'
 
 const fields = { t1: 'Name', t2: 'First bullet', t3: 'Another bullet' }
@@ -205,4 +205,63 @@ void test('an approved sentence goes in at the cursor of a letter, or at its end
   editor.tf.select({ path: [0, 0], offset: 'Dear team,'.length })
   insertSentence(editor, 'I sell.')
   assert.equal(text(), 'Dear team, I sell. I bake.')
+})
+
+void test('a new letter is suggested paragraph by paragraph on the text that is there', () => {
+  const own = 'Dear team,\n\nI bake bread for hospitals.\n\nI like rain.\n\nKind regards'
+  const text =
+    'Dear team,\n\nI bake bread for two hospitals.\n\nOur ovens never stop.\n\nA walnut tree grows.\n\nKind regards'
+  const adapted = [{ text: 'Our ovens never stop.', earlier: 'Ovens never stop.', from: 'Baker' }]
+  const changes = letterSuggestions(own, { text, adapted })
+  assert.deepEqual(
+    changes.map(({ id, original, text, adaptedFrom }) => [id, original, text, adaptedFrom?.text]),
+    [
+      ['letter:1', 'I bake bread for hospitals.', 'I bake bread for two hospitals.', undefined],
+      ['letter:2', 'I like rain.', 'Our ovens never stop.', 'Ovens never stop.'],
+      ['letter:3', '', '\n\nA walnut tree grows.', undefined],
+    ],
+  )
+  const open = () => {
+    const editor = createPlateEditor({
+      plugins: [SuggestionPlugin, fixedFields(new Set(['letter']))],
+      value: makeDocument({ letter: own }, changes),
+    })
+    return { editor, saved: () => project(editor.children) }
+  }
+  const ids = changes.map(({ id }) => id!)
+  // Nothing they wrote is touched before they decide.
+  assert.deepEqual([open().saved().fields.letter, [...open().saved().pending]], [own, ids])
+  for (const [accept, end] of [
+    [true, text],
+    [false, own],
+  ] as const) {
+    const { editor, saved } = open()
+    resolveSuggestions(editor, ids, accept)
+    assert.deepEqual([saved().fields.letter, saved().pending.size], [end, 0])
+  }
+  const { editor, saved } = open()
+  resolveSuggestions(editor, ['letter:2'], true)
+  assert.equal(saved().fields.letter, own.replace('I like rain.', 'Our ovens never stop.'))
+  assert.deepEqual([...saved().pending], ['letter:1', 'letter:3'])
+  assert.deepEqual(letterSuggestions(text, { text }), [])
+  const [last, ...none] = letterSuggestions(own, { text: own.replace('\n\nKind regards', '') })
+  assert.deepEqual([last.original, last.text, none], ['\n\nKind regards', '', []])
+  // The first and the last paragraph can go, or come, as well.
+  for (const [before, after] of [
+    [own, 'I like rain.'],
+    ['I like rain.', own],
+    [own, 'Something else\n'],
+  ]) {
+    const all = letterSuggestions(before, { text: after })
+    const editor = createPlateEditor({
+      plugins: [SuggestionPlugin],
+      value: makeDocument({ letter: before }, all),
+    })
+    resolveSuggestions(
+      editor,
+      all.map(({ id }) => id!),
+      true,
+    )
+    assert.equal(project(editor.children).fields.letter, after)
+  }
 })

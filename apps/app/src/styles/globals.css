@@ -55,7 +55,7 @@ main:has([data-requirements-position]) {
     display: flex;
   }
 
-  [data-requirements-position='left']:has(.requirement-review, .requirement-detail) {
+  [data-requirements-position='left']:has(.requirement-review) {
     display: grid;
     grid-template-columns: clamp(21rem, 27%, 26rem) minmax(0, 1fr);
     /* The tools, the toolbars and the documents. The list shares the rows, so both start level. */
@@ -112,11 +112,7 @@ main:has([data-requirements-position]) {
         @apply max-h-none;
         container-type: normal;
       }
-      .requirement-detail {
-        @apply max-h-none;
-      }
-      .requirement-review,
-      .requirement-detail {
+      .requirement-review {
         grid-area: 2 / 1 / span 2;
       }
       .requirement-review,

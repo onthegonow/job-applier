@@ -35,7 +35,7 @@ export const startDiscovery = pikkuSessionlessFunc({
 export const startApplicationReview = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Call this last, after the job’s posting is saved (addJob, or the browser), its résumé is forked, and the person has answered every résumé and cover letter proposal (decideDocumentProposal): it prepares the application and waits for decideApplicationReview, which getJobApplierRun shows. It is refused while a document is being written, a proposal waits or a cover letter that was asked for is missing, and says what to do first. A job has one prepared application: a repeated call returns the one that is there (`existing`), and once a document changed it replaces it. Tell the person what `note` says. It takes no `version` or `contextHash`. Give `region` when the job’s location does not settle it.',
+    'Call this last, after the job’s posting is saved (addJob, or the browser), its résumé is forked, and the person has answered the résumé proposal (decideDocumentProposal) and seen the cover letter: it prepares the application and waits for decideApplicationReview, which getJobApplierRun shows. The application is only used after their yes there. It is refused while a document is being written, suggestions wait or a cover letter that was asked for is missing, and says what to do first. A job has one prepared application: a repeated call returns the one that is there (`existing`), and once a document changed it replaces it. Tell the person what `note` says. It takes no `version` or `contextHash`. Give `region` when the job’s location does not settle it.',
   input: StartApplicationInput,
   output: StartedReview,
   func: async (

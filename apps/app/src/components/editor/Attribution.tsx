@@ -170,15 +170,7 @@ export function evidenceFor(row: Finding, saved: Citation[], text: string) {
     .map((c) => ({ ...c, offset: locate(c.quote, c.start, text) }))
 }
 export type Evidence = ReturnType<typeof evidenceFor>
-export function HighlightButton({
-  kind,
-  row,
-  onBegin,
-}: {
-  kind: DocumentKind
-  row: Finding
-  onBegin?: () => void
-}) {
+export function HighlightButton({ kind, row }: { kind: DocumentKind; row: Finding }) {
   const { active, select, saved } = useAttribution()
   if (saved) return null
   const selected = active?.kind === kind && matches(active.criterion, row)
@@ -196,7 +188,6 @@ export function HighlightButton({
           select()
           return
         }
-        onBegin?.()
         const { number, text, quote, group } = row
         select({ kind, number, criterion: { text, quote, group } })
       }}

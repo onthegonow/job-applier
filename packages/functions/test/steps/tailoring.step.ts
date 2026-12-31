@@ -192,10 +192,10 @@ export const correctsTheResponses = pikkuScenarioStep<JobRef & { from: string },
     assert.deepEqual([line.number, line.text, line.status], [1, bakerLine.after, 'similar'])
     assert.equal(line.similar, bakerRequirements.requirements[0].text)
     assert.deepEqual(line.judged, { relation: 'same', part: '', reason: bakerReason })
-    assert.deepEqual(line.jobs.at(-1)?.id, from)
+    assert.deepEqual(line.uses.at(-1)?.job.id, from)
     assert.deepEqual([open.number, open.text], [2, ''], 'one that only shares words has no line')
     const [sentence] = await read('letter')
-    assert.deepEqual([sentence.text, sentence.jobs[0].id], [bakerSentence, from])
+    assert.deepEqual([sentence.text, sentence.uses[0].job.id], [bakerSentence, from])
 
     const { text, requirementId, requirement } = sentence
     const take = { text, requirementId, requirement }
@@ -263,7 +263,11 @@ export const findsTheDocumentsSaved = pikkuScenarioStep<JobRef, { letter: string
     const main = await post('/editor/getResume', { region: 'eu' })
     assert.ok(Object.values(main.fields).includes(bakerLine.before), 'the main one is as it was')
     const open = { id: jobId, action: 'open', region } as const
-    const { text, version } = await post('/editor/editCoverLetter', open)
+    // Nobody has to approve the letter: it is in the editor as soon as it is reviewed.
+    const { text, version } = await eventually('the letter', async () => {
+      const now = await post('/editor/editCoverLetter', open)
+      return now.text && now
+    })
     assert.equal(text, bakerLetter)
     const { fields } = saved
     const shown = [
@@ -391,8 +395,9 @@ export const seesTheApplicationReviewed = pikkuScenarioStep<
   },
 })
 
-const markup = (jobId: string) =>
-  ({ jobId, region: 'eu', document: 'letter', run: 'letter' }) as const
+/** The page keeps the comments with the generated letter that they are about. */
+const markup = (jobId: string, run: string) =>
+  ({ jobId, region: 'eu', document: 'letter', run }) as const
 const comment = 'Say which shop.'
 
 export const commentsOnTheLetter = pikkuScenarioStep<JobRef, { version: string }>({
@@ -401,6 +406,9 @@ export const commentsOnTheLetter = pikkuScenarioStep<JobRef, { version: string }
   virtualUser: true,
   default: async (_services, { jobId }, { scenarioStep }) => {
     const { post } = page(scenarioStep)
+    const open = { id: jobId, action: 'open', region } as const
+    const { generated } = await post('/editor/editCoverLetter', open)
+    const about = markup(jobId, generated!.run)
     const id = crypto.randomUUID()
     const snapshot = JSON.stringify({
       value: [{ type: 'p', field: 'letter', children: [{ text: bakerLetter }] }],
@@ -409,10 +417,10 @@ export const commentsOnTheLetter = pikkuScenarioStep<JobRef, { version: string }
       discussions: [{ id, quote: 'your shop', comments: [comment] }],
       decided: {},
     })
-    const { version } = await post('/editor/annotations', markup(jobId))
+    const { version } = await post('/editor/annotations', about)
     const entry = { id: crypto.randomUUID(), kind: 'comment', thread: id, body: comment } as const
     const save = { version, snapshot, entries: [entry] }
-    const saved = await post('/editor/annotations', { ...markup(jobId), save })
+    const saved = await post('/editor/annotations', { ...about, save })
     assert.equal(saved.conflict, false)
     return { version: saved.version }
   },
@@ -434,7 +442,8 @@ export const marksItSubmitted = pikkuScenarioStep<JobRef, { applied: string }>({
 
 export const readsWhatWasSubmitted = pikkuScenarioStep<JobRef, { refused: number }>({
   name: 'readsWhatWasSubmitted',
-  description: 'reads the letter, its requirements and comments as submitted, and cannot edit them',
+  description:
+    'reads the letter, its requirements and comments as submitted, sees where its sentence was approved, and cannot edit them',
   virtualUser: true,
   default: async (_services, { jobId }, { scenarioStep }) => {
     const { post, request } = page(scenarioStep)
@@ -447,14 +456,23 @@ export const readsWhatWasSubmitted = pikkuScenarioStep<JobRef, { refused: number
     const { history: lines } = review.comments.resume
     assert.deepEqual([lines[0].after, lines[0].state], [bakerLine.after, 'accepted'])
 
-    const { version } = await post('/editor/annotations', markup(jobId))
+    const uses = await eventually('the sentence they sent', async () => {
+      const ask = { jobId, document: 'letter' } as const
+      const { rows } = await post('/editor/requirement-lines', ask)
+      const sent = rows.find((row) => row.text === bakerSentence)?.uses
+      return sent?.[0].approvals.some(({ how }) => how === 'submitted') && sent
+    })
+    assert.deepEqual([uses.length, uses[0].job.id], [1, jobId], 'one application is one use')
+
+    const about = markup(jobId, 'letter')
+    const { version } = await post('/editor/annotations', about)
     const letter = { id: jobId, region, document: 'letter', version: 'x', contextHash: 'x' }
     const writes = {
-      '/editor/annotations': { ...markup(jobId), save: { version, snapshot: '{}' } },
+      '/editor/annotations': { ...about, save: { version, snapshot: '{}' } },
       '/editor/saveResume': { region: 'eu', jobId, changes: {} },
       '/editor/editCoverLetter': { id: jobId, region, action: 'save', version: 'x', text: 'x' },
       '/editor/generation/start': { ...letter, replace: true },
-      '/editor/generation/decide': { jobId, document: 'letter', runId: 'x', approve: false },
+      '/editor/generation/decide': { jobId, document: 'resume', runId: 'x', approve: false },
       '/editor/generation/answer': { jobId, runId: 'x', question: 'q1', kind: 'no' },
       '/job-applier/runs/application': { jobId, source: 'tracker' },
     }

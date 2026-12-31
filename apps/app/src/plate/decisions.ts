@@ -1,3 +1,4 @@
+import { idOf } from './suggestion'
 import type { Decision, Reason } from '../../../../packages/functions/src/learning/learning.schemas'
 
 export type { Reason }
@@ -7,11 +8,11 @@ export type Decided = Record<string, Decision>
 export function decided(
   ids: string[],
   accept: boolean,
-  proposals: { field: string }[],
+  proposals: { id?: string; field: string }[],
   opened: ReadonlySet<string>,
   threads: { id: string; reason?: Reason }[],
 ): Decided {
-  const fields = ids.filter((id) => proposals.some((p) => p.field === id))
+  const fields = ids.filter((id) => proposals.some((p) => idOf(p) === id))
   return Object.fromEntries(
     fields.map((field) => [
       field,

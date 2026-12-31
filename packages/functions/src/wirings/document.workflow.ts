@@ -170,7 +170,12 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
         retries: 2,
         retryDelay: '2s',
       })
-      if (approved.lines.length > 0) facts = { ...facts, approvedLines: approved.lines }
+      if (approved.lines.length > 0)
+        facts = {
+          ...facts,
+          approvedLines: approved.lines,
+          ...(approved.left > 0 && { approvedLinesLeft: approved.left }),
+        }
     } catch {
       // The failed step says why. The document is written without them.
     }
@@ -288,6 +293,14 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
           retries: 2,
           retryDelay: '5s',
         })
+        if (data.document === 'letter') {
+          await workflow.do(
+            'Put the letter in the editor',
+            'placeReviewedLetter',
+            { data: draft, result },
+            { retries: 2, retryDelay: '2s' },
+          )
+        }
         return result
       } catch (error) {
         await workflow.do('Settle the failed review', 'clearTextTask', reviewing, {

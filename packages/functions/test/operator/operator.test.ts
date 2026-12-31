@@ -53,6 +53,8 @@ const tools: Record<string, string | null> = {
   readRequirementExtraction: '/editor/requirements/extraction',
   startRequirementComparison: null,
   readRequirementComparison: null,
+  readRequirementLines: '/editor/requirement-lines',
+  readApprovedLine: '/editor/approved-line',
   readActionItems: '/editor/actions',
   readOpportunity: null,
   addJob: null,

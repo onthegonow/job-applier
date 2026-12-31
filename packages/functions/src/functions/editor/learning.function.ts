@@ -10,6 +10,7 @@ import {
   setLearning,
   switchRule,
 } from '../../learning/rules.js'
+import { approvedLineView } from '../../learning/approvals.js'
 import { removeMatch, restoreMatch } from '../../learning/removed-matches.js'
 import { requirementLines } from '../../learning/requirement-lines.js'
 import {
@@ -18,6 +19,8 @@ import {
   RecoverDecisionsInput,
   RecoveredDecisions,
   RemoveMatchInput,
+  ApprovedLineInput,
+  ApprovedLineView,
   RequirementLines,
   RequirementLinesInput,
   RuleKey,
@@ -112,9 +115,21 @@ export const readRunRules = pikkuSessionlessFunc({
   func: async ({ kysely }, { runId }) => runRules(kysely, runId),
 })
 
-export const readRequirementLines = pikkuSessionlessFunc({
+export const readApprovedLine = pikkuSessionlessFunc({
+  mcp: true,
   description:
-    'List the requirements with the approved résumé lines or letter sentences that show each one.',
+    'Read one approval of a résumé line or letter sentence in its context: the paragraph or résumé section around it in the version that the person approved, the requirements it answered and that job’s posting. `uses` lists every job it was approved in, with the dates it was exported or submitted. Those with `adapted` have a small change of the wording. Take the approvalId from readRequirementLines.',
+  auth: false,
+  readonly: true,
+  input: ApprovedLineInput,
+  output: ApprovedLineView,
+  func: async ({ kysely }, input) => approvedLineView(kysely, input),
+})
+
+export const readRequirementLines = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'List every requirement with the approved résumé lines or letter sentences that show it, without a limit, and each job they were approved in. The writers get the ones that fit a job by themselves. readApprovedLine shows one in its context.',
   auth: false,
   readonly: true,
   input: RequirementLinesInput,

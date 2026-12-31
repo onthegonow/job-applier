@@ -1,7 +1,6 @@
 import { problem } from '@/lib/preview'
 import { Disclosure } from '@/components/Disclosure'
-import { Reused } from '@/components/Reused'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -69,16 +68,6 @@ export function useGeneration(
       )
     },
   })
-  const decide = useMutation({
-    mutationFn: ({ approve, runId }: { approve: boolean; runId: string; version: string }) =>
-      desktop.post('/editor/generation/decide', { jobId: id, document, runId, approve }),
-    // The status says what became of it, also when the answer was refused.
-    onSettled: () =>
-      Promise.all([
-        client.invalidateQueries({ queryKey: ['generation', id, document] }),
-        client.invalidateQueries({ queryKey: ['tracker'] }),
-      ]),
-  })
   // A résumé run checks the coverage first, so the list has news when the run goes on to its next step.
   const step = status.data?.status === 'running' ? status.data.step : undefined
   useEffect(() => {
@@ -86,23 +75,8 @@ export function useGeneration(
       void client.invalidateQueries({ queryKey: ['assessment', id, region?.toLowerCase()] })
   }, [client, document, id, region, runId, step])
   const result = status.data?.proposal
-  const waiting = !!status.data?.waiting && !!result
-  const appliedVersion = document === 'letter' ? result?.appliedVersion : undefined
-  useEffect(() => {
-    if (!appliedVersion) return
-    void client.invalidateQueries({
-      queryKey: ['assessment', id, document === 'letter' ? 'letter' : region?.toLowerCase()],
-    })
-    void client.invalidateQueries({ queryKey: ['outline', id] })
-  }, [appliedVersion, client, id, document, region])
-  // An accepted letter reaches the client before the page has opened it. Here, or in the chat.
-  const accepted = decide.variables?.runId === runId && decide.data?.state === 'accepted'
-  const replaced = accepted ? decide.variables?.version : result?.version
-  const applying = !!appliedVersion && replaced === version && appliedVersion !== version
   const running =
     generate.isPending ||
-    decide.isPending ||
-    applying ||
     (!!runId && (status.isPending || status.isError || status.data?.status === 'running'))
   return {
     document,
@@ -110,10 +84,7 @@ export function useGeneration(
     generate,
     status,
     result,
-    waiting,
-    decide,
     runId,
-    applying,
     step,
     locked: running || (!!id && !!version && query.isPending),
     running,
@@ -128,7 +99,6 @@ export function GenerateButton({
   asks = existing,
   disabled,
   label,
-  onStart,
 }: {
   state: State
   existing: boolean
@@ -136,17 +106,14 @@ export function GenerateButton({
   asks?: boolean
   disabled: boolean
   /** Makes it the main button of its place, with these words. */
-  label?: string
-  onStart?: () => void
+  label?: ReturnType<typeof asI18n>
 }) {
   const [confirm, show] = useState(false)
   const { document, running, blocked, generate } = state
   const start = () => {
     show(false)
-    onStart?.()
-    generate.mutate(existing)
+    generate.mutate(asks)
   }
-  const letter = document === 'letter'
   const trigger = (
     <Button
       variant={label ? 'default' : 'outline'}
@@ -157,14 +124,10 @@ export function GenerateButton({
       <RefreshCw className={running ? 'animate-spin' : undefined} />
       {running
         ? m.gen__busy()
-        : letter
-          ? existing
-            ? m.job__regenerate()
-            : m.outline__generate()
-          : existing
-            ? label
-              ? asI18n(label)
-              : m.gen__redo()
+        : existing
+          ? (label ?? m.gen__redo())
+          : document === 'letter'
+            ? m.outline__generate()
             : m.gen__resume()}
     </Button>
   )
@@ -175,97 +138,42 @@ export function GenerateButton({
       <DialogContent closeLabel={m.job__close()}>
         <DialogHeader>
           <DialogTitle>
-            <span className="block pe-6">{letter ? m.gen__letterTitle() : m.gen__title()}</span>
+            <span className="block pe-6">{m.gen__title()}</span>
           </DialogTitle>
-          <DialogDescription>
-            {letter ? m.gen__letterMessage() : m.gen__message()}
-          </DialogDescription>
+          <DialogDescription>{m.gen__message()}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <DialogClose asChild>
-            <Button variant="outline">{letter ? m.gen__letterKeep() : m.gen__keep()}</Button>
+            <Button variant="outline">{m.gen__keep()}</Button>
           </DialogClose>
           <Button disabled={disabled || blocked} onClick={start}>
-            {letter ? m.gen__letterReplace() : m.gen__replace()}
+            {m.gen__replace()}
           </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
   )
 }
-type Tagged = { text: string; from: string; adapted?: boolean }
-/** The letter in parts. A part with `from` ends with a sentence that was approved for that job, or adapts one. */
-function withTags(text: string, tagged: Tagged[]) {
-  const parts: { part: string; from?: string; adapted?: boolean }[] = []
-  let rest = text
-  const inOrder = [...tagged].sort((a, b) => text.indexOf(a.text) - text.indexOf(b.text))
-  for (const { text: sentence, from, adapted } of inOrder) {
-    const end = rest.indexOf(sentence) + sentence.length
-    if (end < sentence.length) continue
-    parts.push({ part: rest.slice(0, end), from, adapted })
-    rest = rest.slice(end)
-  }
-  return [...parts, { part: rest }]
-}
-/** The written letter, with the person's yes or no. Nothing uses it before the yes. */
-function LetterProposal({
-  state: { decide, runId },
-  text,
-  tagged,
-  version,
-}: {
-  state: State
-  text: string
-  tagged: Tagged[]
-  version?: string
-}) {
-  const answer = (approve: boolean) =>
-    runId && version !== undefined && decide.mutate({ approve, runId, version })
-  return (
-    <div className="space-y-3 rounded-md border p-4">
-      <div className="whitespace-pre-wrap text-base leading-relaxed">
-        {withTags(text, tagged).map(({ part, from, adapted }, i) => (
-          <Fragment key={i}>
-            {asI18n(part)}
-            {from && (
-              <span className="ms-1">
-                <Reused job={from} adapted={adapted} />
-              </span>
-            )}
-          </Fragment>
-        ))}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        <Button size="sm" disabled={decide.isPending || !version} onClick={() => answer(true)}>
-          {m.outline__use()}
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={decide.isPending || !version}
-          onClick={() => answer(false)}
-        >
-          {m.outline__decline()}
-        </Button>
-      </div>
-      {decide.isError && decide.variables.runId === runId && (
-        <p role="alert">{problem(decide.error, m.outline__decideError())}</p>
-      )}
-    </div>
-  )
-}
-export function ReviewReport({ state, version }: { state: State; version?: string }) {
-  const { status, result, running, generate } = state
+/** Why the last run left nothing to use, or null. */
+export function useProblem(state?: State) {
   const assistants = useAssistants().data
+  if (!state) return null
+  const { generate, running, status } = state
   if (generate.isError)
-    return (
-      <p role="alert">
-        {problem(
-          generate.error,
-          assistants && !assistants.active ? m.provider__chooseFirst() : m.gen__error(),
-        )}
-      </p>
+    return problem(
+      generate.error,
+      assistants && !assistants.active ? m.provider__chooseFirst() : m.gen__error(),
     )
+  if (running) return null
+  if (status.data?.status === 'failed') {
+    const { step, problem: code, assistant, resumeAt } = status.data
+    return workProblem(code, assistant, resumeAt) ?? m.outline__failed({ step })
+  }
+  return status.data?.proposal?.eligible === false ? m.outline__rejected() : null
+}
+function ReviewReport({ state }: { state: State }) {
+  const { status, result, running } = state
+  const failed = useProblem(state)
   if (status.isError)
     return (
       <Button variant="outline" onClick={() => void status.refetch()}>
@@ -273,40 +181,13 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
       </Button>
     )
   if (running) return null
-  if (status.data?.status === 'failed') {
-    const { step, problem: code, assistant, resumeAt } = status.data
-    return (
-      <p role="alert">{workProblem(code, assistant, resumeAt) ?? m.outline__failed({ step })}</p>
-    )
-  }
-  if (!result) return null
+  if (!result) return failed && <p role="alert">{failed}</p>
   return (
     <div className="space-y-2 text-sm">
       <p role="status">
-        {!result.eligible
-          ? m.outline__rejected()
-          : state.document === 'resume'
-            ? m.gen__proposed()
-            : !result.appliedVersion
-              ? state.waiting
-                ? m.outline__waiting()
-                : m.outline__stale()
-              : result.appliedVersion === version
-                ? m.outline__applied()
-                : m.gen__changed()}
+        {failed ?? (state.document === 'letter' ? m.gen__letterPlaced() : m.gen__proposed())}
       </p>
-      {state.waiting && result.basedOn && <p>{m.gen__basedOn({ job: result.basedOn })}</p>}
-      {state.waiting && (
-        <LetterProposal
-          state={state}
-          text={result.text}
-          tagged={[
-            ...(result.reused ?? []),
-            ...(result.adapted ?? []).map((each) => ({ ...each, adapted: true })),
-          ]}
-          version={version}
-        />
-      )}
+      {result.basedOn && <p>{m.gen__basedOn({ job: result.basedOn })}</p>}
       <p>
         {m.outline__score({
           matched: result.validation.findings.filter((f) => f.status === 'covered').length,
@@ -380,13 +261,17 @@ export function useResumeGeneration(id: string, region: Region, version: string)
   return { plan, state, version, answer }
 }
 
-export function ResumeGeneration({
+export type Generation = {
+  plan: { isError: boolean; refetch: () => unknown }
+  state: State
+}
+/** Starts a document's next version and says how the last one was judged. */
+export function GenerationControls({
   plan,
   state,
-  version,
   open,
   disabled,
-}: Omit<ReturnType<typeof useResumeGeneration>, 'answer'> & {
+}: Generation & {
   /** Whether suggestions wait for a decision. */
   open: boolean
   disabled: boolean
@@ -394,12 +279,7 @@ export function ResumeGeneration({
   const [report, show] = useState(false)
   return (
     <>
-      <GenerateButton
-        state={state}
-        existing={!!plan.data?.runId}
-        asks={open}
-        disabled={disabled || plan.data?.version !== version}
-      />
+      <GenerateButton state={state} existing={!!state.runId} asks={open} disabled={disabled} />
       {plan.isError ? (
         <Button size="sm" variant="ghost" onClick={() => void plan.refetch()}>
           {m.job__retry()}
@@ -418,7 +298,7 @@ export function ResumeGeneration({
             <DialogDescription>{m.outline__critical()}</DialogDescription>
           </DialogHeader>
           <div className="max-h-96 overflow-auto">
-            <ReviewReport state={state} version={version} />
+            <ReviewReport state={state} />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => show(false)}>

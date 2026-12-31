@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
-import { utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { sql } from 'kysely'
 import { InMemorySchedulerService } from '@pikku/schedule'
 import { setSingletonServices } from '@pikku/core/state'
 import { saveResume } from '../../src/functions/editor/resume.function.js'
-import { resume } from '../../src/job-applier/drafts.js'
+import { renderDraft, resume } from '../../src/job-applier/drafts.js'
 import { suggestionsFor } from '../../src/learning/learning-store.js'
 import {
   approvedLinesFor,
@@ -17,7 +16,9 @@ import { completeAssessment, requestAssessment } from '../../src/job-applier/ass
 import { baseLetter } from '../../src/job-applier/base-letter.js'
 import { requirementId } from '../../src/job-applier/requirements.js'
 import { applicationFolder, writeJson } from '../../src/job-applier/storage.js'
-import { recordLetterEdit } from '../../src/learning/letter-lines.js'
+import { readDraft } from '../../src/job-applier/letters.js'
+import { approvedLineView, lineUses, recordExport } from '../../src/learning/approvals.js'
+import { recordLetterEdit, side } from '../../src/learning/letter-lines.js'
 import { removeMatch, restoreMatch } from '../../src/learning/removed-matches.js'
 import { requirementLines } from '../../src/learning/requirement-lines.js'
 import { saveComparison } from '../../src/learning/requirement-relations.js'
@@ -30,7 +31,7 @@ import {
   openDatabase,
   scratchFile,
 } from '../lib/fixtures/synthetic.js'
-import { fields, logger, setup, titles } from './fixture.test.js'
+import { fields, logger, setup, template, titles } from './fixture.test.js'
 
 void test('accept, reject, undo, bulk and hand edits each add a row, and an undo deletes nothing', async (t) => {
   const { change, suggest, save, events, db } = await setup(t)
@@ -221,8 +222,12 @@ async function approved(t: Parameters<typeof setup>[0]) {
     ],
   })
   const keep = (id = '1') => saveApprovedLines({ kysely: db, catalogSheets: {} as never }, id)
-  const offered = (requirement: string, region: 'US' | 'EU' = 'EU', letter?: { company: string }) =>
-    approvedLinesFor(db, {
+  const offered = async (
+    requirement: string,
+    region: 'US' | 'EU' = 'EU',
+    letter?: { company: string },
+  ) => {
+    const { lines } = await approvedLinesFor(db, {
       ...{ id: '2', region, company: letter?.company ?? 'Example 2' },
       document: letter ? 'letter' : 'resume',
       editable: ['t2', 't3', 't5', 't6'].map((field) => ({ field, text: 'x' })),
@@ -233,6 +238,9 @@ async function approved(t: Parameters<typeof setup>[0]) {
         },
       ],
     })
+    // The day of the test itself.
+    return lines.map(({ approval, ...line }) => ({ ...line, approval: approval?.split(' ')[0] }))
+  }
   await keep()
   return { ...kit, text, keep, offered }
 }
@@ -253,6 +261,7 @@ void test('a line the person approved is offered to another job, under the same 
     fields: ['t5', 't6'],
     requirements: [teaches],
     from: titles['1'] + ', Example 1',
+    ...{ approvedIn: 1, approval: 'accepted' },
   }
   assert.deepEqual(await offered(teaches), [{ id: 'A1', ...line, ranks: [1] }])
   // Another requirement only as the assistant judged it, whatever words they share.
@@ -358,11 +367,17 @@ void test('sentences of an approved letter are offered, except about its employe
   const text = ['Dear team,', `${mine} ${theirs}`, plain, 'Kind regards,\nSynthetic Person'].join(
     '\n\n',
   )
-  const write = (edited: boolean) =>
+  const write = (text: string) =>
     writeJson(join(applicationFolder('1', paths), 'cover-letter.json'), {
-      ...{ region: 'US', text, edited },
+      ...{ region: 'US', text, edited: true },
     })
-  write(false)
+  const exported = () =>
+    recordExport(
+      db,
+      { jobId: '1', document: 'letter', region: 'us' },
+      readDraft('1', paths).version,
+    )
+  write(text)
   const about = { jobId: '1', document: 'letter' as const }
   const { review } = await requestAssessment({
     ...{ ...about, text },
@@ -377,8 +392,8 @@ void test('sentences of an approved letter are offered, except about its employe
   const texts = async (company = 'Example 2') =>
     (await offered(teaches, 'US', { company })).map((line) => line.text)
   await keep()
-  assert.deepEqual(await texts(), [], 'nobody approved it yet')
-  write(true)
+  assert.deepEqual(await texts(), [], 'written and edited, but nobody approved it yet')
+  await exported()
   await keep()
   assert.deepEqual(await texts(), [mine])
   assert.deepEqual(new Set(await texts('Example 1')), new Set([mine, theirs]))
@@ -394,19 +409,28 @@ void test('sentences of an approved letter are offered, except about its employe
 
   // Reworded after the check, it is still about the same. Another sentence is not.
   const now = 'In one year I trained twelve new colleagues and a manager.'
-  writeJson(join(applicationFolder('1', paths), 'cover-letter.json'), {
-    ...{ region: 'US', edited: true, text: `${now} I also opened a second shop in the city.` },
-  })
+  await recordLetterEdit(db, text, now)
+  write(`${now} I also opened a second shop in the city.`)
+  await exported()
   await keep()
   assert.deepEqual(await texts(), [now])
 })
 
-void test('a new letter starts from the last one they submitted in the region, else approved', async (t) => {
+void test('a new letter starts from the last one they submitted in the region, else exported', async (t) => {
   const { db, paths } = await setup(t)
-  const write = (id: string, region: 'US' | 'EU', at: number, extra: object = {}) => {
-    const file = join(applicationFolder(id, paths), 'cover-letter.json')
-    writeJson(file, { region, text: `Letter ${id}.`, edited: true, ...extra })
-    utimesSync(file, at, at)
+  const write = async (
+    id: string,
+    region: 'US' | 'EU',
+    text = `Letter ${id}.`,
+    exported = true,
+  ) => {
+    writeJson(join(applicationFolder(id, paths), 'cover-letter.json'), {
+      region,
+      text,
+      edited: true,
+    })
+    const place = { jobId: id, document: 'letter' as const, region: side(region) }
+    if (exported) await recordExport(db, place, readDraft(id, paths).version)
   }
   const send = async (jobId: string, region: 'us' | 'eu', submittedAt: string) => {
     const snapshotJson = JSON.stringify({ region, letter: `Sent ${jobId}.` })
@@ -422,13 +446,13 @@ void test('a new letter starts from the last one they submitted in the region, e
       .execute()
   }
   const base = async () => (await baseLetter(db, { id: '1', region: 'EU' }, paths))?.text
-  write('1', 'EU', 900)
-  write('2', 'EU', 800, { edited: false })
-  write('3', 'EU', 800, { text: 'It has an [[open prompt]].' })
-  assert.equal(await base(), undefined, 'not its own, one nobody approved or an unfinished one')
-  write('4', 'US', 700)
+  await write('1', 'EU')
+  await write('2', 'EU', 'Written and edited.', false)
+  await write('3', 'EU', 'It has an [[open prompt]].')
+  assert.equal(await base(), undefined, 'not its own, one nobody exported or an unfinished one')
+  await write('4', 'US')
   assert.equal(await base(), 'Letter 4.')
-  write('5', 'EU', 600)
+  await write('5', 'EU')
   assert.equal(await base(), 'Letter 5.', 'the same region first')
   await send('6', 'eu', '2026-10-01T10:00:00.000Z')
   await send('7', 'us', '2026-12-01T10:00:00.000Z')
@@ -448,14 +472,84 @@ void test('approved lines from before letters had any are all still there', asyn
   const line = { ...key, section: 'bullet' as const, place: 'Zorblatt', text: 'A.', approvedMs: 5 }
   const match = { ...key, requirementId: 'one', requirement: teaches }
   const matches = [{ ...match, importance: 'core' as const, status: 'covered' as const }]
-  await db.insertInto('jobApplierApprovedLines').values(line).execute()
-  await db.insertInto('jobApplierApprovedMatches').values(matches).execute()
+  // The tables as they were then.
+  await db
+    .insertInto('jobApplierApprovedLines')
+    .values(line as never)
+    .execute()
+  await db
+    .insertInto('jobApplierApprovedMatches')
+    .values(matches as never)
+    .execute()
   await applyMigrations(file)
-  assert.deepEqual(await db.selectFrom('jobApplierApprovedLines').selectAll().execute(), [line])
-  assert.deepEqual(await db.selectFrom('jobApplierApprovedMatches').selectAll().execute(), matches)
+  const { approvedMs, ...kept } = line
+  const lines = await db.selectFrom('jobApplierApprovedLines').selectAll().execute()
+  assert.deepEqual(lines, [{ lineId: 1, ...kept, adaptedFrom: null }])
+  const { requirementId, requirement, importance, status } = matches[0]
+  assert.deepEqual(await db.selectFrom('jobApplierApprovedMatches').selectAll().execute(), [
+    { lineId: 1, requirementId, requirement, importance, status },
+  ])
+  // How it was approved is not known, and it says so.
+  assert.deepEqual(await db.selectFrom('jobApplierLineApprovals').selectAll().execute(), [
+    { approvalId: 1, lineId: 1, how: 'earlier', atMs: approvedMs, version: null },
+  ])
   const { rows } = await sql<{ table: string }>`
     pragma foreign_key_list(job_applier_approved_matches)`.execute(db)
   assert.deepEqual([...new Set(rows.map((r) => r.table))], ['job_applier_approved_lines'])
+})
+
+void test('a line shows every application it went out with, whatever happened to it since', async (t) => {
+  const { db, paths, text, save, keep } = await approved(t)
+  const day = (n: number) => Date.UTC(2026, 9, n)
+  const send = async (jobId: string, line: string, at: number) => {
+    await save(jobId, { t5: line })
+    const page = renderDraft(template, { ...fields, t5: line })
+    const snapshot = { region: 'us', resume: page, letter: '', letterVersion: '', pages: [] }
+    const submittedAt = new Date(at).toISOString()
+    await db
+      .insertInto('jobApplierSubmissions')
+      .values({ jobId, submittedAt, snapshotJson: JSON.stringify(snapshot) })
+      .execute()
+  }
+  const adapted = 'Trained twelve new colleagues in one year.'
+  for (const id of ['3', '4', '5']) await send(id, text, day(Number(id)))
+  await send('6', adapted, day(6))
+  // Exported before it was sent: one use, with both dates.
+  const { version } = await resume('us', undefined, paths.root, '3')
+  await recordExport(db, { jobId: '3', document: 'resume', region: 'us' }, version)
+  for (const id of ['3', '4', '5', '6']) await keep(id)
+  // Edited afterwards, saved again, and a step that runs twice.
+  await save('3', { t5: 'Something else altogether.' })
+  for (const id of ['3', '3', '6']) await keep(id)
+
+  const uses = (await lineUses(db, 'resume'))(text)
+  const same = uses.filter((use) => !use.adapted)
+  assert.deepEqual(same.map(({ job }) => job.id).sort(), ['1', '3', '4', '5'])
+  const how = (id: string) =>
+    same.find(({ job }) => job.id === id)!.approvals.map((each) => each.how)
+  assert.deepEqual(how('3').sort(), ['exported', 'submitted', 'written'])
+  const sent = same.flatMap((use) => use.approvals.filter((each) => each.how === 'submitted'))
+  assert.deepEqual(sent.map(({ atMs }) => atMs).sort(), [day(3), day(4), day(5)])
+  assert.deepEqual(
+    uses.filter((use) => use.adapted).map((use) => [use.job.id, use.adapted]),
+    [['6', adapted]],
+  )
+  for (const { id, how } of same.find(({ job }) => job.id === '3')!.approvals) {
+    const view = await approvedLineView(db, { approvalId: id, whole: true }, paths)
+    assert.match(view.content!, new RegExp(text), how + ' still opens as it was')
+    assert.equal(view.around, [fields.t4, text, fields.t6].join('\n'))
+  }
+  const { lines } = await approvedLinesFor(db, {
+    ...{ id: '2', region: 'US', company: 'Example 2', document: 'resume' },
+    editable: [{ field: 't5', text: 'x' }],
+    requirements: [
+      {
+        ...{ id: requirementId(teaches), text: teaches, quote: teaches, rank: 1 },
+        ...{ importance: 'required', kind: 'responsibility' },
+      },
+    ],
+  })
+  assert.deepEqual([lines[0].text, lines[0].approvedIn], [text, 4], 'the one used most goes first')
 })
 
 void test('a bullet stays under its employer and role, however the employer is described', () => {

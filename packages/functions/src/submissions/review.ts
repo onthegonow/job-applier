@@ -170,7 +170,7 @@ async function letterSources(
   }
 }
 
-/** Adds the last generated letter, when what the person answered to it is not on record. */
+/** Adds the last generated letter. What the person decided on its changes is on record. */
 async function letterComments(
   services: Services,
   jobId: string,
@@ -178,26 +178,19 @@ async function letterComments(
   paths: Paths,
 ) {
   const known = new Set(comments.history.map(({ id }) => id))
-  const used = [
-    readDraft(jobId, paths).current?.text,
-    ...earlierLetters(jobId, paths).map(({ text }) => text),
-  ]
+  const sent = readDraft(jobId, paths).current?.text
   for (const each of await documentProposals(services, jobId, 'letter', paths)) {
     if (!('proposal' in each) || each.state === 'rejected' || known.has('letter-' + each.runId))
       continue
     const { text } = each.proposal
-    const accepted = used.includes(text)
     const letter = {
       ...blank,
       ...{ id: 'letter-' + each.runId, kind: 'letter' as const, author: 'assistant' as const },
       after: text,
     }
     if (each.state === 'waiting') comments.open.unshift({ ...letter, state: 'open' })
-    else
-      comments.history.push({
-        ...letter,
-        state: accepted ? 'accepted' : each.state === 'settled' ? 'rejected' : 'replaced',
-      })
+    // Sending it as it was written approves it. One that was edited has its changes on record.
+    else comments.history.push({ ...letter, state: text === sent ? 'accepted' : 'replaced' })
   }
   return comments
 }

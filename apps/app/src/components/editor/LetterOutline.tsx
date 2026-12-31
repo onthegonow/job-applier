@@ -1,5 +1,5 @@
 import { Disclosure } from '@/components/Disclosure'
-import { useGeneration, ReviewReport } from './Generation'
+import { useGeneration } from './Generation'
 import { useId, useState } from 'react'
 import {
   useQuery,
@@ -103,10 +103,9 @@ export function useLetterOutline(
   id: string,
   region: Region | undefined,
   version: string | undefined,
-  existing: boolean,
 ) {
   const client = useQueryClient()
-  const key = ['outline', id, region, 'letter', existing]
+  const key = ['outline', id, region, 'letter']
   const [scope, choose] = useState<Scope>('job')
   const query = useQuery({
     queryKey: key,
@@ -156,15 +155,9 @@ export function useLetterOutline(
   }
 }
 
-export function LetterOutline({
-  state,
-  version,
-}: {
-  state: ReturnType<typeof useLetterOutline>
-  version: string
-}) {
+export function LetterOutline({ state }: { state: ReturnType<typeof useLetterOutline> }) {
   const field = useId()
-  const { scope, choose, plan, outline, inherit, busy, generation, query } = state
+  const { scope, choose, plan, outline, inherit, busy, query } = state
   const { sections, move, typed, saving } = outline
   if (!plan)
     return query.isError ? (
@@ -210,7 +203,6 @@ export function LetterOutline({
       )}
       {inherit.isError && <p role="alert">{whatFailed(inherit.error, m.outline__error())}</p>}
       <SaveState {...saving} saved={scope === 'default' || plan.custom} />
-      {scope === 'job' && <ReviewReport state={generation} version={version} />}
       {sections.map(({ key, instruction }, i) => {
         const link = scope === 'job' ? plan.sections.find((s) => s.key === key) : undefined
         const name = m[`outline__${key}`]()

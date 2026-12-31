@@ -338,7 +338,7 @@ void test('a letter says which of its sentences were approved before, by their e
     }))
   const sentence = 'I also sold to five shops.'
   const result = Proposal.parse(await review_([{ text: sentence, line: 'A1' }]))
-  assert.deepEqual(result.adapted, [{ text: sentence, from }])
+  assert.deepEqual(result.adapted, [{ text: sentence, from, earlier: line.text }])
   await assert.rejects(review_([{ text: 'Not there at all.', line: 'A1' }]), /as it stands/)
 })
 

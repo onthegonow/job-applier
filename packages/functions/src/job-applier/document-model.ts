@@ -41,6 +41,7 @@ const letterLines = [
   'Reuse as much of them as you can. For each requirement the letter speaks about, take the first of these that is true here and fits: 1. a sentence with its rank in ranks, word for word. 2. one with it in overlaps, word for word. 3. a small adaptation of one of those. 4. something new, only when no approved sentence covers the requirement.',
   'Adapt one only where it would be wrong, unclear or out of place here, and change as few words as you can. Never change its numbers, names or scope, add no fact that neither it nor the résumé states, and never reword one that already works. It counts as a factual source about the applicant, unless the résumé disagrees.',
   'Each was written to another employer. Never use one that speaks about that employer, its product, its people or that role, or that gives a reason to join it, even when it names nobody.',
+  'approvedIn says in how many applications the applicant used it. Of two that show the same equally well, take the one used more often. context is the paragraph it stood in there. It only explains the sentence: take nothing else from it.',
   'The letter is still one text. Write it as a whole, so that the approved sentences follow from what stands around them, and leave out any that would break the flow or say something twice.',
 ].join(' ')
 
@@ -266,7 +267,7 @@ function adaptedIn(text: string, answer: unknown, data: Context) {
     const line =
       named.find((each) => said.includes(each.said) || each.said.includes(said))?.from ??
       approved.find((each) => reworded(each.text, said))
-    return line ? [{ text: sentence, from: line.from }] : []
+    return line ? [{ text: sentence, from: line.from, earlier: line.text }] : []
   })
 }
 const worth = { missing: 0, partial: 1, covered: 2 }

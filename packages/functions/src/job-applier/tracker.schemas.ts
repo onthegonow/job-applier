@@ -43,8 +43,6 @@ export const JobState = z.object({
   submittedAt: z.string().optional(),
   selected: z.boolean(),
   hiddenFromTracker: z.boolean().optional(),
-  /** The generation whose cover letter the person said no to. */
-  declinedLetter: z.string().optional(),
   notes: z.string().max(8000),
   lead: z.string().max(200),
   profile: z.string().max(1000),
@@ -120,7 +118,6 @@ export const TrackerChange = z.object({
   confirmSubmission: z.literal(true).optional(),
   verification: FillVerification.optional(),
   patch: JobState.omit({
-    declinedLetter: true,
     hiddenFromTracker: true,
     statusSetAt: true,
     baseline: true,

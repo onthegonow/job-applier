@@ -86,7 +86,6 @@ export function useRequirements(jobId: string) {
 
 export function CoveragePanel({
   kind,
-  onBegin,
   rows,
   review,
   toggle,
@@ -96,11 +95,8 @@ export function CoveragePanel({
   controls,
   notes,
   title,
-  onSelect,
-  children,
 }: {
   kind: DocumentKind
-  onBegin?: () => void
   rows: Finding[]
   review: boolean
   extraction: ExtractionState
@@ -109,8 +105,6 @@ export function CoveragePanel({
   /** In the row of the list's own controls, or beside the counts while there is no list. */
   controls?: React.ReactNode
   notes?: React.ReactNode
-  onSelect?: (number: number) => void
-  children?: React.ReactNode
   title?: string
   toggle: () => void
   fromSheet: boolean
@@ -140,7 +134,6 @@ export function CoveragePanel({
       select()
       return
     }
-    onBegin?.()
     const { number, text, quote, group, refs } = row
     select({ kind, number, criterion: { text, quote, group }, refs })
   }
@@ -151,10 +144,7 @@ export function CoveragePanel({
   const checked = rows.some((r) => r.status !== 'unchecked')
   const count = (arr: Finding[], level: Level = 'covered') =>
     arr.filter((r) => r.status === level).length
-  const about = [
-    fromSheet ? m.job__sourced() : m.job__fallback(),
-    ...(onSelect && checked ? [m.job__how()] : []),
-  ].join(' ')
+  const about = fromSheet ? m.job__sourced() : m.job__fallback()
   const listed = review && !!rows.length
   return (
     <div
@@ -173,7 +163,7 @@ export function CoveragePanel({
                 : m.req__core({ total: core.length })}
           </h3>
           <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-            {!!rows.length && <span className="sr-only">{asI18n(about)}</span>}
+            {!!rows.length && <span className="sr-only">{about}</span>}
             {!!rows.length && !checked && <span>{m.job__unchecked()}</span>}
             {!!core.length && checked && (
               <>
@@ -233,7 +223,6 @@ export function CoveragePanel({
           {listed && (
             <Review
               kind={kind}
-              onBegin={onBegin}
               rows={rows}
               inspect={inspect}
               selected={selected}
@@ -260,16 +249,6 @@ export function CoveragePanel({
                       </Button>
                     </div>
                     <CitationList kind={kind} row={selected} entries={selected.citations ?? []} />
-                    {onSelect && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="mt-2"
-                        onClick={() => onSelect(selected.number)}
-                      >
-                        {m.job__reviewDetails({ number: selected.number })}
-                      </Button>
-                    )}
                   </section>
                 )
               }
@@ -277,7 +256,6 @@ export function CoveragePanel({
           )}
         </div>
       )}
-      {children}
     </div>
   )
 }
@@ -286,11 +264,9 @@ function Review({
   selected,
   rows,
   kind,
-  onBegin,
   ...table
 }: Pick<React.ComponentProps<typeof DataTable>, 'scroller' | 'controls' | 'detail'> & {
   kind: DocumentKind
-  onBegin?: () => void
   rows: Finding[]
   inspect: (row: Finding) => void
   selected?: Finding
@@ -408,7 +384,7 @@ function Review({
                     count={rows.length}
                   />
                 )}
-                <HighlightButton kind={kind} row={r} onBegin={onBegin} />
+                <HighlightButton kind={kind} row={r} />
                 {m.job__rownum({ number: r.number })}
               </div>
             ),
@@ -498,7 +474,7 @@ export function assessed(items: Requirement[], review: Assessed | null, text: st
   })
 }
 
-export function useAssessment(
+function useAssessment(
   jobId: string,
   document: DocumentKind,
   text: string,
@@ -621,7 +597,8 @@ export function useAssessment(
   return { rows: attributed, check, status }
 }
 
-export function ResumeChecklist({
+/** The requirements of a job, and how one of its documents covers them. */
+export function DocumentChecklist({
   title,
   items,
   text,
@@ -632,6 +609,7 @@ export function ResumeChecklist({
   region,
   busy,
   posting,
+  notes,
 }: {
   items: Requirement[]
   text: string
@@ -640,9 +618,10 @@ export function ResumeChecklist({
   extraction: ExtractionState
   jobId: string
   title?: string
-  region: Exclude<DocumentKind, 'letter'>
+  region: DocumentKind
   busy: boolean
   posting?: React.ReactNode
+  notes?: React.ReactNode
 }) {
   const { paneKey } = useAttribution()
   // Open at first. After that only the person opens or closes it, whatever is selected beside it.
@@ -660,6 +639,7 @@ export function ResumeChecklist({
         </>
       }
       rows={rows}
+      notes={notes}
       fromSheet={fromSheet}
       extraction={extraction}
       review={show}

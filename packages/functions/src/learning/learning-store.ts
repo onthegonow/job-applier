@@ -135,6 +135,7 @@ export function suggestionRows(
       requirementIdsJson: JSON.stringify(change.requirementIds ?? []),
       originalText: change.original ?? null,
       proposedText: change.text,
+      adaptedFrom: change.adaptedFrom?.text ?? null,
       placeholder: change.placeholder ?? null,
       example: change.example ?? null,
       reason: change.reason ?? '',

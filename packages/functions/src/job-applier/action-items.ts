@@ -660,7 +660,7 @@ export async function writtenDrafts(
   for (const { id, downloaded } of jobs) {
     if (!downloaded) continue
     try {
-      // A saved letter is theirs. Only a proposal waits, also beside a saved one that it would replace.
+      // A saved letter is theirs. Only the changes that a newer one suggests to it wait.
       for (const each of await documentProposals({ kysely, workflowService }, id, 'letter', paths))
         if (each.state === 'waiting')
           drafts.push({ jobId: id, document: 'letter', revision: each.runId })
