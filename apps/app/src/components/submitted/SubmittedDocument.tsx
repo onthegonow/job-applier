@@ -90,7 +90,7 @@ function Submitted({
           {job.applied ? m.flow__locked({ date: job.applied }) : m.flow__applied()}
         </p>
       }
-      coverage={
+      coverage={() => (
         <CoveragePanel
           kind={kind}
           rows={rows}
@@ -100,21 +100,16 @@ function Submitted({
           }
           review={open}
           toggle={() => toggle(!open)}
-          controls={
-            moved && (
-              <span role="status" className="text-xs text-muted-foreground">
-                {m.sent__moved()}
-              </span>
+          status={moved && m.sent__moved()}
+          notes={
+            !frozen && (
+              <p role="status" className="order-last basis-full text-xs text-muted-foreground">
+                {m.sent__notFrozen()}
+              </p>
             )
           }
-        >
-          {!frozen && (
-            <p role="status" className="order-last basis-full text-xs text-muted-foreground">
-              {m.sent__notFrozen()}
-            </p>
-          )}
-        </CoveragePanel>
-      }
+        />
+      )}
     >
       <PostingPane archive={archive} />
       <DocumentPane

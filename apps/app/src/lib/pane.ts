@@ -44,7 +44,9 @@ export function usePaneOpen(key: string, initial: boolean) {
 /** Scrolls just enough that the end of a row shows, and never so far that its start is hidden. */
 export function keepInView(list: Element, row: Element) {
   const [shown, at] = [list.getBoundingClientRect(), row.getBoundingClientRect()]
-  const by = Math.min(at.bottom - shown.bottom, at.top - shown.top)
+  // The headings of a table stay over its first rows.
+  const top = shown.top + (list.querySelector('thead')?.offsetHeight ?? 0)
+  const by = Math.min(at.bottom - shown.bottom, at.top - top)
   if (by > 0) list.scrollTop += by
 }
 

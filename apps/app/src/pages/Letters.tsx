@@ -13,6 +13,7 @@ import { PdfPreview } from '@/components/editor/PdfPreview'
 import { LiveEditor } from '@/plate/LiveEditor'
 import { useNavigate } from '@tanstack/react-router'
 import { opposite } from '@/lib/comparison'
+import { targetKey } from '@/lib/line-targets'
 import { usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { AttributionProvider, useAttribution } from '@/components/editor/Attribution'
 import { CompanyLink } from '@/components/CompanySheet'
@@ -24,7 +25,7 @@ import {
   visibleSides,
   type ComparisonMode,
 } from '@/components/editor/Comparison'
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, FileDown } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -244,6 +245,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
     override(next)
     view('citation')
   }
+  const { select } = attribution
+  const bringUp = useCallback(() => {
+    select()
+    view('edit')
+  }, [select])
   function showOutline() {
     attribution.select()
     if (layout === postingSide) setLayout('both')
@@ -369,96 +375,110 @@ function Letter({ id, initial }: { id: string; initial: string }) {
             )}
           </div>
         }
-        coverage={
-          <>
-            <CoveragePanel
-              kind="letter"
-              onBegin={() => {
-                if (layout === postingSide) setLayout('both')
-                focus(0)
-              }}
-              rows={rows}
-              fromSheet={fromSheet}
-              extraction={extraction}
-              review={review && !selected}
-              controls={assessment.controls}
-              onSelect={chooseRow}
-              toggle={() => {
-                toggle(!(review && !selected))
-                focus(0)
-              }}
-            >
-              {selected && (
-                <div className="requirement-detail order-last min-w-0 basis-full max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
-                  <strong>
-                    {selected.number} · {m[`job__${selected.status}`]()}
-                  </strong>
-                  <blockquote>{selected.quote}</blockquote>
-                  <p className="text-xs text-muted-foreground">{selected.reason}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {mode !== 'edit' ? (
-                      <Button size="sm" variant="outline" onClick={() => view('edit')}>
-                        {m.job__manual()}
-                      </Button>
-                    ) : (
-                      <>
-                        <Button size="sm" onClick={() => assess('covered')}>
-                          {m.job__mark()}
-                        </Button>
-                        <Button size="sm" variant="outline" onClick={() => assess('partial')}>
-                          {m.job__some()}
-                        </Button>
-                      </>
-                    )}
-                    <Button size="sm" variant="outline" onClick={() => assess('missing')}>
-                      {m.job__miss()}
-                    </Button>
-                    {manual[selected.text] && (
-                      <Button size="sm" variant="outline" onClick={() => assess()}>
-                        {m.job__clear()}
-                      </Button>
-                    )}
-                    <Button size="sm" variant="ghost" onClick={() => focus(0)}>
-                      {m.job__close()}
+        coverage={(posting) => (
+          <CoveragePanel
+            kind="letter"
+            onBegin={() => {
+              if (layout === postingSide) setLayout('both')
+              focus(0)
+            }}
+            rows={rows}
+            fromSheet={fromSheet}
+            extraction={extraction}
+            review={review && !selected}
+            status={assessment.status}
+            controls={
+              <>
+                {assessment.check}
+                {posting}
+              </>
+            }
+            notes={
+              <>
+                {waiting && mode !== 'outline' && (
+                  <div
+                    role="status"
+                    className="order-last flex basis-full items-center gap-2 text-sm"
+                  >
+                    {m.outline__waiting()}
+                    <Button size="sm" onClick={showOutline}>
+                      {m.action__letterDraft_open()}
                     </Button>
                   </div>
+                )}
+                {draft?.stale && (
+                  <p className="order-last basis-full text-xs text-muted-foreground" role="status">
+                    {m.job__stale()}
+                  </p>
+                )}
+                {conflict && (
+                  <div
+                    role="alert"
+                    className="order-last flex basis-full items-center gap-2 text-sm"
+                  >
+                    {m.job__conflict()}
+                    <Button size="sm" onClick={() => resolve(true)}>
+                      {m.job__mine()}
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => resolve(false)}>
+                      {m.job__theirs()}
+                    </Button>
+                  </div>
+                )}
+                {failure && (
+                  <p role="alert" className="order-last basis-full text-sm text-destructive">
+                    {failure} {dirty && m.job__unsavedLetter()}
+                    <Button size="sm" variant="outline" onClick={() => fail('')}>
+                      {m.job__retry()}
+                    </Button>
+                  </p>
+                )}
+              </>
+            }
+            onSelect={chooseRow}
+            toggle={() => {
+              toggle(!(review && !selected))
+              focus(0)
+            }}
+          >
+            {selected && (
+              <div className="requirement-detail order-last min-w-0 basis-full max-h-52 space-y-2 overflow-auto border-t pt-2 text-sm">
+                <strong>
+                  {selected.number} · {m[`job__${selected.status}`]()}
+                </strong>
+                <blockquote>{selected.quote}</blockquote>
+                <p className="text-xs text-muted-foreground">{selected.reason}</p>
+                <div className="flex flex-wrap gap-2">
+                  {mode !== 'edit' ? (
+                    <Button size="sm" variant="outline" onClick={() => view('edit')}>
+                      {m.job__manual()}
+                    </Button>
+                  ) : (
+                    <>
+                      <Button size="sm" onClick={() => assess('covered')}>
+                        {m.job__mark()}
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => assess('partial')}>
+                        {m.job__some()}
+                      </Button>
+                    </>
+                  )}
+                  <Button size="sm" variant="outline" onClick={() => assess('missing')}>
+                    {m.job__miss()}
+                  </Button>
+                  {manual[selected.text] && (
+                    <Button size="sm" variant="outline" onClick={() => assess()}>
+                      {m.job__clear()}
+                    </Button>
+                  )}
+                  <Button size="sm" variant="ghost" onClick={() => focus(0)}>
+                    {m.job__close()}
+                  </Button>
                 </div>
-              )}
-            </CoveragePanel>
-            {waiting && mode !== 'outline' && (
-              <div role="status" className="order-last flex basis-full items-center gap-2 text-sm">
-                {m.outline__waiting()}
-                <Button size="sm" onClick={showOutline}>
-                  {m.action__letterDraft_open()}
-                </Button>
               </div>
             )}
-            {draft?.stale && (
-              <p className="order-last basis-full" role="status">
-                {m.job__stale()}
-              </p>
-            )}
-            {conflict && (
-              <div role="alert" className="order-last flex basis-full items-center gap-2 text-sm">
-                {m.job__conflict()}
-                <Button size="sm" onClick={() => resolve(true)}>
-                  {m.job__mine()}
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => resolve(false)}>
-                  {m.job__theirs()}
-                </Button>
-              </div>
-            )}
-            {failure && (
-              <p role="alert" className="order-last basis-full text-sm text-destructive">
-                {failure} {dirty && m.job__unsavedLetter()}
-                <Button size="sm" variant="outline" onClick={() => fail('')}>
-                  {m.job__retry()}
-                </Button>
-              </p>
-            )}
-          </>
-        }
+          </CoveragePanel>
+        )}
       >
         {panes.map((side) =>
           side === postingSide ? (
@@ -538,6 +558,8 @@ function Letter({ id, initial }: { id: string; initial: string }) {
                         changes={[]}
                         run="letter"
                         locked={generating}
+                        reuseKey={targetKey(id, 'letter', draft.region === 'EU' ? 'eu' : 'us')}
+                        onReuse={bringUp}
                         onBusy={setReviewBusy}
                         onEdit={(s) => {
                           if (s.fields.letter !== text) changeText(s.fields.letter)

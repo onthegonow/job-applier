@@ -17,8 +17,9 @@ import {
 import { PriorityHandle } from './PriorityHandle'
 import { ExtractionNotice, extractionTitle, type ExtractionState } from './Extraction'
 import { DataTable } from '@/components/DataTable'
+import { Hint } from '@/components/Hint'
 import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef } from 'react'
-import { ChevronDown, X } from 'lucide-react'
+import { ChevronDown, RefreshCw, X } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
@@ -91,7 +92,9 @@ export function CoveragePanel({
   toggle,
   fromSheet,
   extraction,
+  status,
   controls,
+  notes,
   title,
   onSelect,
   children,
@@ -101,7 +104,11 @@ export function CoveragePanel({
   rows: Finding[]
   review: boolean
   extraction: ExtractionState
+  /** How current the assessment is. */
+  status?: React.ReactNode
+  /** In the row of the list's own controls, or beside the counts while there is no list. */
   controls?: React.ReactNode
+  notes?: React.ReactNode
   onSelect?: (number: number) => void
   children?: React.ReactNode
   title?: string
@@ -125,7 +132,7 @@ export function CoveragePanel({
   // The evidence opens below the list and shortens it.
   useLayoutEffect(() => {
     const row = pane.current?.querySelector('tr[aria-selected="true"]')
-    const list = row?.closest('.overflow-auto')
+    const list = row?.closest('[data-slot="table-container"]')
     if (row && list) keepInView(list, row)
   }, [selected?.id])
   function inspect(row: Finding) {
@@ -144,50 +151,59 @@ export function CoveragePanel({
   const checked = rows.some((r) => r.status !== 'unchecked')
   const count = (arr: Finding[], level: Level = 'covered') =>
     arr.filter((r) => r.status === level).length
+  const about = [
+    fromSheet ? m.job__sourced() : m.job__fallback(),
+    ...(onSelect && checked ? [m.job__how()] : []),
+  ].join(' ')
+  const listed = review && !!rows.length
   return (
     <div
       className={
         title ? 'relative flex min-w-0 flex-wrap items-center gap-2 self-start pe-10' : 'contents'
       }
     >
-      <div className="requirement-summary me-auto space-y-1">
-        <h3
-          className="text-sm font-semibold"
-          title={fromSheet ? m.job__sourced() : m.job__fallback()}
-        >
-          {title && <span className="me-2 text-muted-foreground">{asI18n(title)}</span>}
-          {!fromSheet || !core.length
-            ? extractionTitle(extraction)
-            : checked
-              ? m.job__coreCounts({ matched: count(core), total: core.length })
-              : m.req__core({ total: core.length })}
-        </h3>
-        <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
-          {!!rows.length && (
-            <span className="sr-only">{fromSheet ? m.job__sourced() : m.job__fallback()}</span>
-          )}
-          {!!rows.length && !checked && <span>{m.job__unchecked()}</span>}
-          {!!core.length && checked && (
-            <>
-              <span>
-                {m.job__partial()} · {count(core, 'partial')}
-              </span>
-              <span>
-                {m.job__missing()} · {count(core, 'missing')}
-              </span>
-              {!!count(core, 'unchecked') && (
+      <div className="contents">
+        <div className="requirement-summary me-auto space-y-1">
+          <h3 className="text-sm font-semibold" title={about}>
+            {title && <span className="me-2 text-muted-foreground">{asI18n(title)}</span>}
+            {!fromSheet || !core.length
+              ? extractionTitle(extraction)
+              : checked
+                ? m.job__coreCounts({ matched: count(core), total: core.length })
+                : m.req__core({ total: core.length })}
+          </h3>
+          <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+            {!!rows.length && <span className="sr-only">{asI18n(about)}</span>}
+            {!!rows.length && !checked && <span>{m.job__unchecked()}</span>}
+            {!!core.length && checked && (
+              <>
                 <span>
-                  {m.job__unchecked()} · {count(core, 'unchecked')}
+                  {m.job__partial()} · {count(core, 'partial')}
                 </span>
-              )}
-            </>
-          )}
-          {!!optional.length && checked && (
-            <span>{m.job__extra({ matched: count(optional), total: optional.length })}</span>
-          )}
+                <span>
+                  {m.job__missing()} · {count(core, 'missing')}
+                </span>
+                {!!count(core, 'unchecked') && (
+                  <span>
+                    {m.job__unchecked()} · {count(core, 'unchecked')}
+                  </span>
+                )}
+              </>
+            )}
+            {!!optional.length && checked && (
+              <span>{m.job__extra({ matched: count(optional), total: optional.length })}</span>
+            )}
+            <span role="status" className="empty:hidden">
+              {status}
+            </span>
+          </div>
         </div>
+        {!listed && !!controls && (
+          <div className="flex flex-wrap items-center gap-2">{controls}</div>
+        )}
+        {review && <ExtractionNotice state={extraction} estimated={estimated} />}
+        {notes}
       </div>
-      {controls}
       <div
         data-review-toggle={title ? 'draft' : 'shared'}
         className={title ? 'absolute end-0 top-1' : 'absolute end-2 top-3'}
@@ -212,57 +228,53 @@ export function CoveragePanel({
         <div
           id={reviewId}
           ref={pane}
-          className="requirement-review @container order-last flex min-h-0 min-w-0 basis-full max-h-60 text-sm"
+          className="requirement-review @container order-last flex max-h-72 min-h-0 min-w-0 basis-full text-sm"
         >
-          <div className="flex min-w-0 flex-1 flex-col gap-2 @3xl:flex-row">
-            <div ref={scroll} className="min-h-0 min-w-0 flex-1 overflow-auto pe-4">
-              <ExtractionNotice state={extraction} estimated={estimated} />
-              {onSelect && checked && (
-                <p className="mb-2 text-xs text-muted-foreground">{m.job__how()}</p>
-              )}
-              {!!rows.length && (
-                <Review
-                  kind={kind}
-                  onBegin={onBegin}
-                  rows={rows}
-                  inspect={inspect}
-                  selected={selected}
-                />
-              )}
-            </div>
-            {selected && (
-              <section
-                key={selected.number}
-                aria-label={m.cite__detail({ number: selected.number })}
-                className="max-h-36 min-w-0 overflow-auto border-t pe-4 @3xl:max-h-none @3xl:w-2/5 @3xl:border-s @3xl:border-t-0 @3xl:ps-3"
-              >
-                <div className="sticky top-0 flex items-center justify-between bg-background">
-                  <h4 className="text-sm font-semibold">
-                    {m.cite__detail({ number: selected.number })}
-                  </h4>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={m.job__close()}
-                    onClick={() => select()}
+          {listed && (
+            <Review
+              kind={kind}
+              onBegin={onBegin}
+              rows={rows}
+              inspect={inspect}
+              selected={selected}
+              scroller={scroll}
+              controls={controls}
+              detail={
+                selected && (
+                  <section
+                    key={selected.number}
+                    aria-label={m.cite__detail({ number: selected.number })}
+                    className="max-h-36 min-w-0 shrink-0 overflow-auto border-t pe-4 @3xl:max-h-none @3xl:w-2/5 @3xl:border-s @3xl:border-t-0 @3xl:ps-3"
                   >
-                    <X />
-                  </Button>
-                </div>
-                <CitationList kind={kind} row={selected} entries={selected.citations ?? []} />
-                {onSelect && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="mt-2"
-                    onClick={() => onSelect(selected.number)}
-                  >
-                    {m.job__reviewDetails({ number: selected.number })}
-                  </Button>
-                )}
-              </section>
-            )}
-          </div>
+                    <div className="sticky top-0 flex items-center justify-between bg-background">
+                      <h4 className="text-sm font-semibold">
+                        {m.cite__detail({ number: selected.number })}
+                      </h4>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={m.job__close()}
+                        onClick={() => select()}
+                      >
+                        <X />
+                      </Button>
+                    </div>
+                    <CitationList kind={kind} row={selected} entries={selected.citations ?? []} />
+                    {onSelect && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="mt-2"
+                        onClick={() => onSelect(selected.number)}
+                      >
+                        {m.job__reviewDetails({ number: selected.number })}
+                      </Button>
+                    )}
+                  </section>
+                )
+              }
+            />
+          )}
         </div>
       )}
       {children}
@@ -275,7 +287,8 @@ function Review({
   rows,
   kind,
   onBegin,
-}: {
+  ...table
+}: Pick<React.ComponentProps<typeof DataTable>, 'scroller' | 'controls' | 'detail'> & {
   kind: DocumentKind
   onBegin?: () => void
   rows: Finding[]
@@ -340,10 +353,9 @@ function Review({
   const regroup = ({ id }: Finding, priority: Priority, order?: string[]) =>
     reorder.mutate({ order, moved: { id, priority } })
   return (
-    <div ref={root}>
-      {reorder.isError && <p role="alert">{m.rank__error()}</p>}
-      {pending && <p role="status">{m.rank__saving()}</p>}
+    <div ref={root} className="flex min-h-0 min-w-0 flex-1 flex-col">
       <DataTable
+        {...table}
         unpaged
         getRowId={(row) => row.id}
         remember={paneKey + ':' + kind + ':requirements'}
@@ -461,6 +473,8 @@ function Review({
           },
         ]}
       />
+      {reorder.isError && <p role="alert">{m.rank__error()}</p>}
+      {pending && <p role="status">{m.rank__saving()}</p>}
     </div>
   )
 }
@@ -557,8 +571,13 @@ export function useAssessment(
       JSON.stringify(current) !== JSON.stringify(review.criteria[indexes[i]]?.priorityQuotes ?? [])
     )
   })
-  const controls = (
-    <div className="flex flex-wrap items-center gap-2 text-xs">
+  const label = review
+    ? m.job__recalculate()
+    : document === 'letter'
+      ? m.req__checkLetter()
+      : m.req__checkResume()
+  const check = (
+    <Hint text={label}>
       <Button
         size="sm"
         variant="outline"
@@ -576,37 +595,30 @@ export function useAssessment(
           request.mutate()
         }}
       >
-        {review
-          ? m.job__recalculate()
-          : document === 'letter'
-            ? m.req__checkLetter()
-            : m.req__checkResume()}
+        <RefreshCw />
+        <span>{label}</span>
       </Button>
-      <span role="status" className="text-muted-foreground empty:hidden">
-        {request.isError || query.isError
-          ? problem(request.error, m.job__recalcFailed())
-          : review?.pending || active?.kind === document
-            ? run?.state === 'blocked'
-              ? workProblem(run.reason, run.assistant, run.resumeAt)
-              : review?.pending
-                ? m.req__checking()
-                : null
-            : changed && document !== 'letter'
-              ? m.req__resumeChanged()
-              : evidenceChanged
-                ? m.cite__dirty()
-                : stale
-                  ? m.job__lastScore()
-                  : judged
-                    ? m.job__llm()
-                    : null}
-      </span>
-    </div>
+    </Hint>
   )
-  return {
-    rows: attributed,
-    controls,
-  }
+  const status =
+    request.isError || query.isError
+      ? problem(request.error, m.job__recalcFailed())
+      : review?.pending || active?.kind === document
+        ? run?.state === 'blocked'
+          ? workProblem(run.reason, run.assistant, run.resumeAt)
+          : review?.pending
+            ? m.req__checking()
+            : null
+        : changed && document !== 'letter'
+          ? m.req__resumeChanged()
+          : evidenceChanged
+            ? m.cite__dirty()
+            : stale
+              ? m.job__lastScore()
+              : judged
+                ? m.job__llm()
+                : null
+  return { rows: attributed, check, status }
 }
 
 export function ResumeChecklist({
@@ -619,6 +631,7 @@ export function ResumeChecklist({
   jobId,
   region,
   busy,
+  posting,
 }: {
   items: Requirement[]
   text: string
@@ -629,16 +642,23 @@ export function ResumeChecklist({
   title?: string
   region: Exclude<DocumentKind, 'letter'>
   busy: boolean
+  posting?: React.ReactNode
 }) {
   const { paneKey } = useAttribution()
   // Open at first. After that only the person opens or closes it, whatever is selected beside it.
   const [show, set] = usePaneOpen(paneKey + ':' + region + ':panel', true)
-  const { rows, controls } = useAssessment(jobId, region, text, items, busy, revision)
+  const { rows, check, status } = useAssessment(jobId, region, text, items, busy, revision)
   return (
     <CoveragePanel
       kind={region}
       title={title}
-      controls={controls}
+      status={status}
+      controls={
+        <>
+          {check}
+          {posting}
+        </>
+      }
       rows={rows}
       fromSheet={fromSheet}
       extraction={extraction}

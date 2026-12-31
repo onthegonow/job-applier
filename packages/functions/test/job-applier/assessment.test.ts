@@ -204,6 +204,18 @@ void test('a run saves its assessment only over the one it saw, and keeps what t
   await completeAssessment({ ...key, revision: pending.revision, findings: answer }, paths)
   await keepAssessment(db, second.review!, findings, second.seen, paths)
   assert.equal(assessment(key, paths)?.revision, pending.revision)
+
+  // Once they approve the text, what was said of it counts, and not a check of an older one.
+  const { review: late } = await requestAssessment(older, paths, 'background')
+  await keepAssessment(db, second.review!, findings, undefined, paths)
+  assert.deepEqual(assessment(key, paths)?.findings, findings)
+  const answered = { ...key, revision: late.revision, findings: answer }
+  await assert.rejects(completeAssessment(answered, paths), /replaced/)
+  // One of the same text that they asked for since is newer.
+  const same = { ...older, text: data.resume }
+  const { review: asked } = await requestAssessment(same, paths, 'background')
+  await keepAssessment(db, second.review!, findings, undefined, paths)
+  assert.equal(assessment(key, paths)?.revision, asked.revision)
 })
 
 void test('a multi-line letter selection can be priority evidence without forcing a covered score', async (t) => {

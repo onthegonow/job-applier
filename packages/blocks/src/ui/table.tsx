@@ -4,14 +4,28 @@ import { cn } from '../lib/utils'
 function Table({
   className,
   adjustable,
+  scroller,
   ...props
-}: React.ComponentProps<'table'> & { adjustable?: boolean }) {
+}: React.ComponentProps<'table'> & {
+  adjustable?: boolean
+  /** The rows scroll in this element, and the headings stay at its top. */
+  scroller?: React.Ref<HTMLDivElement>
+}) {
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <div
+      ref={scroller}
+      data-slot="table-container"
+      className={cn(
+        'relative w-full',
+        scroller ? 'min-h-0 scroll-pt-12 overflow-auto' : 'overflow-x-auto',
+      )}
+    >
       <table
         data-slot="table"
         className={cn(
           'w-full caption-bottom text-sm',
+          scroller &&
+            '[&_thead]:sticky [&_thead]:top-0 [&_thead]:z-20 [&_thead]:bg-background [&_thead]:shadow-xs',
           adjustable &&
             'w-(--grid-width) table-fixed border-separate border-spacing-0 [&_thead_th]:bg-secondary [&_thead_th]:text-secondary-foreground [&_thead_th]:border-primary/20 [&_thead_th]:relative [&_thead_th]:w-(--column-width) [&_thead_th]:select-none [&_thead_th]:pe-3 [&_td]:wrap-anywhere [&_td]:overflow-hidden [&_td]:border-b [&_th]:border-b [&_td_a]:max-w-full [&_td_a]:whitespace-normal',
           className,

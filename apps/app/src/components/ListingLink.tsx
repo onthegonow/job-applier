@@ -1,6 +1,7 @@
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, ExternalLink } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { asI18n } from '@/i18n/messages'
+import { Hint } from './Hint'
 import { type Job, useTracker } from '@/lib/tracker'
 
 export function ListingLink({ job, label = job.source }: { job: Job; label?: string }) {
@@ -13,6 +14,21 @@ export function ListingLink({ job, label = job.source }: { job: Job; label?: str
         <ArrowUpRight className="size-3" />
       </a>
     </Button>
+  )
+}
+
+/** The same link as a button, for a row of controls. */
+export function ListingButton({ job }: { job: Job }) {
+  if (!job.url) return <span className="text-xs text-muted-foreground">{asI18n(job.source)}</span>
+  return (
+    <Hint text={job.source}>
+      <Button asChild size="sm" variant="outline">
+        <a href={job.url} rel="noreferrer" target="_blank">
+          <ExternalLink />
+          <span>{asI18n(job.source)}</span>
+        </a>
+      </Button>
+    </Hint>
   )
 }
 

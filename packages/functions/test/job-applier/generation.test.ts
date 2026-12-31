@@ -259,6 +259,26 @@ void test('a résumé answer names only known lines, requirements and parts', as
   const reused = await writeDocument(given('summary'), async () => answered(edit))
   assert.equal(reused.changes[0].approvedFor, line.from)
   assert.ok(reviewTask(reused).prompt.includes(line.from), 'the reviewer sees the same lines')
+  const refused = { ...input, approvedLines: [{ ...line, fields: ['summary'], notFor: [1] }] }
+  await assert.rejects(
+    writeDocument(refused, async () => answered(edit)),
+    /does not show that/,
+  )
+})
+
+void test('a letter says which of its sentences were approved before, by their exact words', async () => {
+  const line = { text: first, requirements: ['Sells'], ranks: [1], fields: [], from: 'Seller, Ex' }
+  const given = { ...source('letter'), approvedLines: [line] }
+  const reused = async (text: string) => {
+    const written = await writeDocument(given, async () => ({ text }))
+    assert.ok(reviewTask(written).prompt.includes(line.from), 'the reviewer sees them too')
+    const accepted = await reviewAndAmend(written, async () => ({ text, ...review(first) }))
+    return Proposal.parse(accepted).reused
+  }
+  assert.deepEqual(await reused('Dear team,\n\n' + first + ' I sell.'), [
+    { text: first, from: line.from },
+  ])
+  assert.deepEqual(await reused('Dear team,\n\nToday: ' + first), [])
 })
 
 void test('a reviewed résumé says what each edit does, by the reviewer’s judgement', async () => {

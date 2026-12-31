@@ -289,6 +289,7 @@ export const decideDocumentProposal = pikkuSessionlessFunc({
       if (!appliedVersion)
         throw new ConflictError('The letter was changed meanwhile, so it was left as it is.')
       await recordLetterAnswer(kysely, about, true, texts)
+      await rpc.invoke('keepLinesSoon', { jobId })
       return {
         state: 'accepted' as const,
         changes: [],

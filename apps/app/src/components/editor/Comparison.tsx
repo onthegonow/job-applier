@@ -1,18 +1,20 @@
-import { readPane, usePaneChoice, usePaneScroll } from '@/lib/pane'
+import { readPane, usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { CitationSurface, type DocumentKind, useAttribution } from './Attribution'
-import { ListingLink } from '../ListingLink'
-import { useLayoutEffect, useState } from 'react'
+import { Hint } from '../Hint'
+import { ListingButton } from '../ListingLink'
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import { postingMissing } from '@/lib/preview'
 import { markPosting } from '@/lib/passages'
 import { createPortal } from 'react-dom'
 import { CompanyLink } from '../CompanySheet'
-import { useJob } from '@/lib/tracker'
+import { isSubmitted, useJob } from '@/lib/tracker'
 import type { ReactNode } from 'react'
-import { ArrowLeftRight, PanelLeft, PanelTop } from 'lucide-react'
+import { ArrowLeftRight, FileText, PanelLeft, PanelTop } from 'lucide-react'
+import { cn } from '@project/blocks/lib/utils'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { asI18n, m } from '@/i18n/messages'
-import { SheetReview } from './SheetReview'
+import { RequirementResponses } from './RequirementResponses'
 import type { useRequirements } from './Requirements'
 import type { ComparisonMode } from '@/lib/comparison'
 
@@ -40,109 +42,155 @@ export function Comparison({
   mode: ComparisonMode
   onMode: (mode: ComparisonMode) => void
   onSwap: () => void
-  coverage?: ReactNode
+  /** Gets the controls for the job posting, to place them among its own. */
+  coverage?: (posting: ReactNode) => ReactNode
   /** There is nothing to compare with, so the layout controls are left out. */
   single?: boolean
   children: ReactNode
 }) {
   const { job } = useJob()
-  const { select, paneKey, saved } = useAttribution()
+  const { select, paneKey, step } = useAttribution()
+  const [responses, showResponses] = usePaneOpen(paneKey + ':responses', false)
+  const responsesId = useId()
+  const responsesButton = useRef<HTMLButtonElement>(null)
+  const workspace = useRef<HTMLDivElement>(null)
+  const showWorkspace = useCallback(() => {
+    workspace.current?.scrollIntoView({ block: 'start' })
+    if (!workspace.current?.contains(document.activeElement))
+      responsesButton.current?.focus({ preventScroll: true })
+  }, [])
   const [position, setPosition] = usePaneChoice(
     paneKey + ':position',
     readPane('requirements-position') === 'top' ? 'top' : 'left',
     ['top', 'left'] as const,
   )
+  const postingLabel = showingPosting ? m.job__hideDescription() : m.job__showDescription()
+  const posting = job && togglePosting && (
+    <>
+      <Hint text={postingLabel}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={showingPosting}
+          disabled={busy}
+          onClick={togglePosting}
+        >
+          <FileText />
+          <span>{postingLabel}</span>
+        </Button>
+      </Hint>
+      <ListingButton job={job} />
+    </>
+  )
   return (
-    <div
-      data-requirements-position={position}
-      className="mx-auto flex max-w-screen-2xl flex-col gap-2 px-3 pt-2 md:h-full md:px-6"
-    >
-      <div className="comparison-bar relative flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2 has-[[data-review-toggle=shared]]:pe-12">
-        <div className="comparison-coverage contents">
-          {coverage}
-          {job && togglePosting && (
-            <div className="flex flex-wrap items-center gap-2">
+    <div className="mx-auto flex max-w-screen-2xl flex-col gap-2 px-3 pt-2 md:h-full md:px-6">
+      {job && responses && (
+        <RequirementResponses
+          key={job.id + step}
+          id={responsesId}
+          jobId={job.id}
+          document={step}
+          submitted={isSubmitted(job)}
+          onUsed={showWorkspace}
+          onClose={() => {
+            showResponses(false)
+            responsesButton.current?.focus()
+          }}
+        />
+      )}
+      <div
+        ref={workspace}
+        data-requirements-position={position}
+        className={cn(
+          'flex min-h-0 flex-col gap-2',
+          // The table and the documents each get the height of the page, which scrolls between them.
+          responses ? 'md:h-full md:shrink-0' : 'md:flex-1',
+        )}
+      >
+        <div className="comparison-bar relative flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2 has-[[data-review-toggle=shared]]:pe-12">
+          <div className="comparison-coverage contents">
+            {coverage ? coverage(posting) : posting}
+          </div>
+          <div className="comparison-tools contents">
+            <div
+              role="group"
+              aria-label={m.job__position()}
+              className="requirements-position hidden items-center gap-0.5 rounded-lg bg-muted p-0.5"
+            >
+              {(['top', 'left'] as const).map((value) => {
+                const Icon = value === 'top' ? PanelTop : PanelLeft
+                const label = value === 'top' ? m.job__positionTop() : m.job__positionLeft()
+                return (
+                  <Button
+                    key={value}
+                    size="icon-sm"
+                    variant={position === value ? 'outline' : 'ghost'}
+                    aria-pressed={position === value}
+                    title={label}
+                    aria-label={label}
+                    className="size-7"
+                    onClick={() => setPosition(value)}
+                  >
+                    <Icon />
+                  </Button>
+                )
+              })}
+            </div>
+            {job && (
               <Button
+                ref={responsesButton}
                 size="sm"
                 variant="outline"
-                aria-expanded={showingPosting}
-                disabled={busy}
-                onClick={togglePosting}
+                aria-expanded={responses}
+                aria-controls={responses ? responsesId : undefined}
+                onClick={() => showResponses(!responses)}
               >
-                {showingPosting ? m.job__hideDescription() : m.job__showDescription()}
+                {m.responses__title()}
               </Button>
-              <ListingLink job={job} />
+            )}
+            <div className={single ? 'hidden' : 'flex items-center gap-1'}>
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label={m.job__swap()}
+                title={m.job__swap()}
+                onClick={() => {
+                  if (mode !== 'both') select()
+                  onSwap()
+                }}
+                disabled={busy}
+              >
+                <ArrowLeftRight />
+              </Button>
+              <NativeSelect
+                size="sm"
+                aria-label={m.job__both()}
+                disabled={busy}
+                value={mode}
+                onChange={(event) => {
+                  select()
+                  onMode(event.currentTarget.value as ComparisonMode)
+                }}
+              >
+                {(['both', 'left', 'right'] as const).map((key) => (
+                  <NativeSelectOption key={key} value={key}>
+                    {m[`job__${key}`]()}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
             </div>
-          )}
-        </div>
-        <div className="comparison-tools contents">
-          <div
-            role="group"
-            aria-label={m.job__position()}
-            className="requirements-position hidden items-center gap-0.5 rounded-lg bg-muted p-0.5"
-          >
-            {(['top', 'left'] as const).map((value) => {
-              const Icon = value === 'top' ? PanelTop : PanelLeft
-              const label = value === 'top' ? m.job__positionTop() : m.job__positionLeft()
-              return (
-                <Button
-                  key={value}
-                  size="icon-sm"
-                  variant={position === value ? 'outline' : 'ghost'}
-                  aria-pressed={position === value}
-                  title={label}
-                  aria-label={label}
-                  className="size-7"
-                  onClick={() => setPosition(value)}
-                >
-                  <Icon />
-                </Button>
-              )
-            })}
+            {actions}
           </div>
-          {job && !saved && <SheetReview paneKey={paneKey} />}
-          <div className={single ? 'hidden' : 'flex items-center gap-1'}>
-            <Button
-              size="icon-sm"
-              variant="outline"
-              aria-label={m.job__swap()}
-              title={m.job__swap()}
-              onClick={() => {
-                if (mode !== 'both') select()
-                onSwap()
-              }}
-              disabled={busy}
-            >
-              <ArrowLeftRight />
-            </Button>
-            <NativeSelect
-              size="sm"
-              aria-label={m.job__both()}
-              disabled={busy}
-              value={mode}
-              onChange={(event) => {
-                select()
-                onMode(event.currentTarget.value as ComparisonMode)
-              }}
-            >
-              {(['both', 'left', 'right'] as const).map((key) => (
-                <NativeSelectOption key={key} value={key}>
-                  {m[`job__${key}`]()}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          </div>
-          {actions}
         </div>
-      </div>
-      <div
-        className={
-          mode === 'both'
-            ? 'comparison-grid grid gap-x-3 gap-y-2 md:grid-cols-2'
-            : 'comparison-grid comparison-single mx-auto grid w-full max-w-4xl gap-y-2'
-        }
-      >
-        {children}
+        <div
+          className={
+            mode === 'both'
+              ? 'comparison-grid grid gap-x-3 gap-y-2 md:grid-cols-2'
+              : 'comparison-grid comparison-single mx-auto grid w-full max-w-4xl gap-y-2'
+          }
+        >
+          {children}
+        </div>
       </div>
     </div>
   )

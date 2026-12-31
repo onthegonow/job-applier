@@ -5,9 +5,10 @@ import { resumeSuggestions } from '@/plate/suggestion'
 import { SuggestionSummary } from '@/plate/SuggestionPanel'
 import { decisionsOf } from '@/plate/decisions'
 import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
-import { ChevronRight, FileText, GitBranch, PencilLine } from 'lucide-react'
+import { ChevronRight, FileText, GitBranch, PencilLine, Settings } from 'lucide-react'
 import { ResumeGeneration, useResumeGeneration } from '@/components/editor/Generation'
 import { openingPair, opposite, postingSide, views, withPosting } from '@/lib/comparison'
+import { targetKey } from '@/lib/line-targets'
 import { usePaneChoice, usePaneScroll } from '@/lib/pane'
 import {
   AttributionProvider,
@@ -15,11 +16,20 @@ import {
   type DocumentKind,
 } from '@/components/editor/Attribution'
 import { useDocumentBusy, useJob } from '@/lib/tracker'
+import { Hint } from '@/components/Hint'
 import { Paper } from '@/components/editor/Paper'
 import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
 import { useExtraction } from '@/components/editor/Extraction'
-import { type ReactNode, useMemo, useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
@@ -168,7 +178,7 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
         actions={failed && <span role="alert">{m.job__failure()}</span>}
         onSwap={swap}
         onMode={(mode) => select({ ...pair, mode })}
-        coverage={
+        coverage={(posting) =>
           !id ? (
             <div className="me-auto flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               {data.forks.length > 0 && (
@@ -196,7 +206,8 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
               {branch ? m.branches__edit() : m.job__masterEdit()}
             </div>
           ) : (
-            drafts.length > 0 && (
+            <>
+              {drafts.length === 2 && posting}
               <div
                 className={
                   drafts.length === 2
@@ -216,10 +227,11 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
                     revision={texts[key]?.revision}
                     fromSheet={fromSheet}
                     extraction={extraction}
+                    posting={drafts.length === 2 ? undefined : posting}
                   />
                 ))}
               </div>
-            )
+            </>
           )
         }
       >
@@ -363,6 +375,7 @@ function Draft({
   const data = source.data
   const key = source.data?.version
   const { active, preview, paneKey, select } = useAttribution()
+  const linked = useContext(ReviewLinks)
   const citing = active?.kind === kind || preview?.kind === kind
   const generation = useResumeGeneration(
     readOnly ? '' : (jobId ?? ''),
@@ -458,6 +471,10 @@ function Draft({
     cache.setQueryData(['plate-resume', request], saved)
     if (saved.branched) callbacks.current.onBranch()
   }
+  const bringUp = useCallback(() => {
+    select()
+    setPrint(false)
+  }, [select])
   const editable = data && !readOnly && !source.error
   const printing = print && !citing
   return (
@@ -491,9 +508,22 @@ function Draft({
             </Button>
           )}
           {editable && (
-            <Button asChild size="sm" variant="link">
-              <Link to="/app/rules">{m.rules__title()}</Link>
-            </Button>
+            <Hint text={m.rules__title()}>
+              <Button asChild size="icon-sm" variant="ghost">
+                <Link
+                  from="/app/resume"
+                  to="/app/rules"
+                  search={({ review }) => ({
+                    jobId: jobId ?? 'main',
+                    fork,
+                    review: linked && review,
+                  })}
+                  aria-label={m.rules__title()}
+                >
+                  <Settings />
+                </Link>
+              </Button>
+            </Hint>
           )}
           <span role="status" className="ms-auto text-xs text-muted-foreground">
             {readOnly
@@ -545,6 +575,8 @@ function Draft({
                 commit={commit}
                 locked={locked || conflict}
                 print={print}
+                reuseKey={jobId && targetKey(jobId, 'resume', region)}
+                onReuse={bringUp}
                 onPrint={setPrint}
                 shaped={shaped.data}
                 summary={(show) =>

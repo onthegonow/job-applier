@@ -130,16 +130,18 @@ export const GenerationKey = DocumentKey.extend({
   contextHash: z.string(),
 })
 export const StartGeneration = GenerationKey.extend({ replace: z.boolean() })
-/** Wording the person accepted, wrote or kept in another résumé. */
+/** Wording the person accepted, wrote or kept in another résumé or letter. */
 export const ApprovedLine = z.object({
   text: z.string(),
-  /** The only fields it may go to: a bullet stays under its employer and role. */
+  /** The only fields it may go to: a bullet stays under its employer and role. Empty for a letter. */
   fields: z.array(z.string()),
   /** What it showed there, in the words of those postings. */
   requirements: z.array(z.string()),
   /** The ranks of the requirements here that are the same ones. */
   ranks: z.array(z.number()),
-  /** The job whose résumé it stands in. */
+  /** The ranks of the requirements here that the person said it does not show. */
+  notFor: z.array(z.number()).optional(),
+  /** The job whose résumé or letter it stands in. */
   from: z.string(),
 })
 export const DocumentContext = GenerationKey.extend({
@@ -170,7 +172,7 @@ export const DocumentContext = GenerationKey.extend({
   declined: z.array(z.string()).optional(),
   /** The editable fields whose wording the person accepted, wrote or kept for this job. */
   settled: z.array(z.string()).optional(),
-  /** For a résumé: what to use before anything new is written, the closest first. */
+  /** What to use before anything new is written, the closest first. */
   approvedLines: z.array(ApprovedLine).optional(),
 })
 export const Written = DocumentContext.extend({
@@ -205,6 +207,8 @@ export const Proposal = GenerationKey.extend({
   /** For a résumé, but not in older proposals. Some of those have it as one text. */
   overview: z.union([Overview, z.string()]).optional(),
   questions: z.array(ResumeQuestion).optional(),
+  /** For a letter: its sentences that are approved ones, and the job each is from. */
+  reused: z.array(z.object({ text: z.string(), from: z.string() })).optional(),
   /** The saved letter's version, when it has exactly this text. */
   appliedVersion: z.string().optional(),
 })
