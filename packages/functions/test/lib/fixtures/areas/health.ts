@@ -122,11 +122,11 @@ export const websiteOf = (name: string, website: string) => ({
 /** What is in the list after that search. */
 export const foundClinics = [
   {
-    ...{ domain: 'slim.example', glp1: 'yes', state: 'found', homeopathy: 'clear' },
+    ...{ domain: 'slim.example', glp1: 'yes', status: 'New', homeopathy: 'clear' },
     ...{ names: ['Sam Madeup'], draft: clinicMessage },
   },
   {
-    ...{ domain: 'balance.example', glp1: 'none', state: 'skipped', homeopathy: 'found' },
+    ...{ domain: 'balance.example', glp1: 'none', status: 'New', homeopathy: 'found' },
     ...{ names: [], draft: '' },
   },
 ]

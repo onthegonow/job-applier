@@ -4,7 +4,13 @@ import { asI18n } from '@/i18n/messages'
 import { Hint } from './Hint'
 import { type Job, useTracker } from '@/lib/tracker'
 
-export function ListingLink({ job, label = job.source }: { job: Job; label?: string }) {
+export function ListingLink({
+  job,
+  label = job.source,
+}: {
+  job: Pick<Job, 'url' | 'source'>
+  label?: string
+}) {
   // A job the person described may have no page.
   if (!job.url) return asI18n(label)
   return (

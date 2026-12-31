@@ -6,10 +6,19 @@ import {
   CompanyResult,
   IndexInput,
   IndexResult,
+  LookUpCompanyInput,
+  LookUpCompanyOutput,
   ResearchStarted,
   ResearchTicket,
 } from '../../job-applier/company.schemas.js'
-import { companySources, readProfile, saveResearch } from '../../job-applier/companies.js'
+import {
+  askForResearch,
+  lookupOf,
+  readProfile,
+  saveResearch,
+  siteOfCompany,
+} from '../../job-applier/companies.js'
+import { linkCompany } from '../../health-outreach/prospects.js'
 import { researchWebsite } from '../../job-applier/company-research.js'
 import { importJobs } from '../../job-applier/tracker.js'
 import { researchOnce, settleResearch } from '../../job-applier/company-start.js'
@@ -23,6 +32,26 @@ export const readCompanyProfile = pikkuSessionlessFunc({
   input: CompanyInput,
   output: OptionalProfile,
   func: async ({ kysely }, { companyId }) => readProfile(kysely, companyId),
+})
+export const lookUpCompany = pikkuSessionlessFunc({
+  description:
+    'Fetch what the website of a company or a clinic says of it, when the person asks. It only reads.',
+  tags: ['outbound'],
+  auth: false,
+  input: LookUpCompanyInput,
+  output: LookUpCompanyOutput,
+  func: async ({ kysely }, input, { rpc }) => {
+    const companyId =
+      'companyId' in input ? input.companyId : await linkCompany(kysely, input.domain)
+    const ticket = await askForResearch(kysely, companyId)
+    if (ticket) await rpc.invoke('startCompanyResearch', ticket)
+    const company = await kysely
+      .selectFrom('jobApplierCompanies')
+      .select(['researchedAt', 'researchKey', 'researchDue'])
+      .where('companyId', '=', companyId)
+      .executeTakeFirstOrThrow()
+    return { companyId, lookup: lookupOf(company) }
+  },
 })
 export const indexApplicationRecords = pikkuSessionlessFunc({
   description:
@@ -51,14 +80,12 @@ export const readCompanyWebsite = pikkuSessionlessFunc({
   func: async ({ kysely }, ticket) => {
     const company = await kysely
       .selectFrom('jobApplierCompanies')
-      .select(['name', 'website'])
+      .select(['companyId', 'name', 'website'])
       .where('companyId', '=', ticket.companyId)
       .where('researchKey', '=', ticket.idempotencyKey)
       .where('researchDue', 'is not', null)
       .executeTakeFirst()
-    const site =
-      company &&
-      (companySources(company.name) ?? (company.website ? { website: company.website } : undefined))
+    const site = company && siteOfCompany(company)
     if (!company || !site) return { ...ticket, facts: {}, available: false }
     return { ...ticket, ...(await researchWebsite(company.name, site)) }
   },

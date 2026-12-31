@@ -125,7 +125,7 @@ function summaryOf(city: string, progress: Progress, stop: ClinicStop | null) {
   return [
     `Clinics in ${city}: ${count(proposed.length, 'new clinic', 'new clinics')}, ${glp1} with GLP-1.`,
     ...(homeopathic
-      ? [`${count(homeopathic, 'clinic offers', 'clinics offer')} homeopathy and was skipped.`]
+      ? [`${count(homeopathic, 'clinic offers', 'clinics offer')} homeopathy and got no message.`]
       : []),
     ...(skipped.length ? [`${count(skipped.length, 'website', 'websites')} did not fit.`] : []),
     ...(unread ? [`${count(unread, 'kind', 'kinds')} could not be searched.`] : []),

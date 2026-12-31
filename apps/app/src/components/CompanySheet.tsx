@@ -1,7 +1,7 @@
 import { usePaneChoice } from '@/lib/pane'
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Building2, ExternalLink, GripHorizontal } from 'lucide-react'
+import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Building2, ExternalLink, GripHorizontal, LoaderCircle, Search } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import {
   Sheet,
@@ -10,9 +10,17 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@project/blocks/ui/sheet'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@project/blocks/ui/tooltip'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
-import { useTracker } from '@/lib/tracker'
+import { prospectsKey } from '@/lib/health'
+import { whatFailed } from '@/lib/preview'
+import { trackerKey, useTracker, type Job } from '@/lib/tracker'
 
 type Selection = { companyId: string; name: string }
 const CompanyContext = createContext<(selection: Selection) => void>(() => {})
@@ -36,6 +44,86 @@ export function CompanyLink({ jobId, name }: { jobId: string; name?: string }) {
         {asI18n(label)}
       </a>
     </Button>
+  )
+}
+
+/** A company's name, with a button beside it that fetches its info until that is there. */
+export function CompanyFetch({
+  of,
+  name,
+  info,
+  children,
+}: {
+  of: Parameters<typeof desktop.post<'/editor/company/look-up'>>[1]
+  name: string
+  info: Job['companyInfo']
+  children: ReactNode
+}) {
+  const client = useQueryClient()
+  const place = useRef<HTMLDivElement>(null)
+  const focused = useRef(false)
+  const fetch = useMutation({
+    mutationFn: () => desktop.post('/editor/company/look-up', of),
+    // The button stays busy until the lists say how it stands.
+    onSettled: () =>
+      Promise.all(
+        [trackerKey, prospectsKey, ['company-profile']].map((queryKey) =>
+          client.invalidateQueries({ queryKey }),
+        ),
+      ),
+  })
+  const done = info === 'done'
+  useLayoutEffect(() => {
+    // The button is gone, so whoever was on it goes on from the name.
+    if (done && focused.current)
+      place.current?.querySelector<HTMLElement>('a, button')?.focus({ preventScroll: true })
+  }, [done])
+  const busy = fetch.isPending || info === 'pending'
+  const failed = !busy && (fetch.isError || info === 'failed')
+  const label = busy
+    ? m.co__fetching({ name })
+    : failed
+      ? m.co__fetchAgain({ name })
+      : m.co__fetch({ name })
+  const problem = failed && whatFailed(fetch.error, m.co__fetchFailed())
+  return (
+    <div ref={place}>
+      <div className="flex min-w-0 items-center gap-1">
+        <div className="min-w-0">{children}</div>
+        {!done && (
+          <TooltipProvider>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className="-my-1.5 shrink-0"
+                  aria-label={label}
+                  aria-disabled={busy}
+                  onFocus={() => (focused.current = true)}
+                  onBlur={() => (focused.current = false)}
+                  onClick={() => !busy && fetch.mutate()}
+                >
+                  {busy ? (
+                    <LoaderCircle className="motion-safe:animate-spin" />
+                  ) : (
+                    <Search className={failed ? 'text-destructive' : 'text-muted-foreground'} />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="max-w-64">
+                {problem && <p>{problem}</p>}
+                {label}
+              </TooltipContent>
+            </Tooltip>
+          </TooltipProvider>
+        )}
+      </div>
+      {/* Only for a press here. Under each row that once failed it would be noise. */}
+      <p role="status" className={problem ? 'text-xs text-destructive' : 'sr-only'}>
+        {!done && !fetch.isIdle && (problem || (busy && label))}
+      </p>
+    </div>
   )
 }
 
@@ -92,12 +180,8 @@ function Source({ url, label }: { url?: string; label?: string }) {
   )
 }
 
-function Profile({ selection, restore }: { selection: Selection; restore: () => void }) {
-  const [side, snap] = usePaneChoice('company-side', 'right', ['left', 'right'] as const)
-  const panel = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ start: number; left: number; id: number } | undefined>(undefined)
-  const { companyId, name } = selection
-  const query = useQuery({
+const useCompany = (companyId: string) =>
+  useQuery({
     queryKey: ['company-profile', companyId],
     queryFn: () => desktop.post('/editor/company', { companyId }),
     refetchInterval: (state) =>
@@ -106,8 +190,11 @@ function Profile({ selection, restore }: { selection: Selection; restore: () => 
         ? 2500
         : false,
   })
+
+/** What is known of a company, with its sources. */
+export function CompanyFacts({ companyId }: { companyId: string }) {
+  const query = useCompany(companyId)
   const company = query.data
-  const title = company?.name ?? name
   const fields = [
     { label: m.co__summary(), value: company?.summary },
     { label: m.co__industry(), value: company?.industry },
@@ -115,6 +202,46 @@ function Profile({ selection, restore }: { selection: Selection; restore: () => 
     { label: m.co__financing(), value: company?.financing, source: company?.financingUrl },
     { label: m.co__employees(), value: company?.employees, source: company?.employeesUrl },
   ]
+  if (query.isError)
+    return (
+      <Button variant="outline" onClick={() => void query.refetch()}>
+        {m.job__retry()}
+      </Button>
+    )
+  if (query.isPending) return <p role="status">{m.job__loading()}</p>
+  return (
+    <>
+      <dl className="divide-y border-y">
+        {fields.map(({ label, value, source }) => (
+          <div key={label} className="space-y-1.5 py-4">
+            <dt className="text-xs font-semibold tracking-wide text-muted-foreground">{label}</dt>
+            <dd className="space-y-1 text-sm leading-6">
+              <p>{value ? asI18n(value) : m.co__unknown()}</p>
+              {value && source && <Source url={source} label={m.co__source()} />}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-4 text-xs leading-5 text-muted-foreground" role="status">
+        {company?.pending
+          ? m.co__pending()
+          : company?.researchedAt
+            ? m.co__checked({ date: new Date(company.researchedAt).toLocaleDateString() })
+            : company?.website
+              ? m.co__after()
+              : m.co__missing()}
+      </p>
+    </>
+  )
+}
+
+function Profile({ selection, restore }: { selection: Selection; restore: () => void }) {
+  const [side, snap] = usePaneChoice('company-side', 'right', ['left', 'right'] as const)
+  const panel = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ start: number; left: number; id: number } | undefined>(undefined)
+  const { companyId, name } = selection
+  const company = useCompany(companyId).data
+  const title = company?.name ?? name
   function reset() {
     panel.current?.style.removeProperty('translate')
     drag.current = undefined
@@ -190,38 +317,7 @@ function Profile({ selection, restore }: { selection: Selection; restore: () => 
         </div>
       </SheetHeader>
       <div className="min-h-0 overflow-y-auto px-5 pb-6">
-        {query.isError ? (
-          <Button variant="outline" onClick={() => void query.refetch()}>
-            {m.job__retry()}
-          </Button>
-        ) : query.isPending ? (
-          <p role="status">{m.job__loading()}</p>
-        ) : (
-          <>
-            <dl className="divide-y border-y">
-              {fields.map(({ label, value, source }) => (
-                <div key={label} className="space-y-1.5 py-4">
-                  <dt className="text-xs font-semibold tracking-wide text-muted-foreground">
-                    {label}
-                  </dt>
-                  <dd className="space-y-1 text-sm leading-6">
-                    <p>{value ? asI18n(value) : m.co__unknown()}</p>
-                    {value && source && <Source url={source} label={m.co__source()} />}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className="mt-4 text-xs leading-5 text-muted-foreground" role="status">
-              {company?.pending
-                ? m.co__pending()
-                : company?.researchedAt
-                  ? m.co__checked({ date: new Date(company.researchedAt).toLocaleDateString() })
-                  : company?.website
-                    ? m.co__after()
-                    : m.co__missing()}
-            </p>
-          </>
-        )}
+        <CompanyFacts companyId={companyId} />
       </div>
     </SheetContent>
   )

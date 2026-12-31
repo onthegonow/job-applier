@@ -33,10 +33,10 @@ export type Change = {
   answerIds?: string[]
   finish?: { token: string; result: string; checked?: true }
 }
-const key = ['tracker']
+export const trackerKey = ['tracker']
 export function useTracker() {
   return useQuery({
-    queryKey: key,
+    queryKey: trackerKey,
     queryFn: read,
     staleTime: 1500,
     retry: false,
@@ -59,7 +59,7 @@ export function useArchiveJobs() {
   return useMutation({
     mutationFn: (input: { jobs: { jobId: string; version: number }[]; hidden: boolean }) =>
       desktop.post('/editor/tracker/archive', input),
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () => client.invalidateQueries({ queryKey: trackerKey }),
   })
 }
 
@@ -69,11 +69,11 @@ export function useChange() {
     mutationFn: (change: Change) => desktop.post('/editor/tracker/change', change),
     onSuccess: (row) =>
       client.setQueryData<TrackerData>(
-        key,
+        trackerKey,
         (prev) =>
           prev && { ...prev, jobs: prev.jobs.map((job) => (job.id === row.id ? row : job)) },
       ),
-    onSettled: () => client.invalidateQueries({ queryKey: key }),
+    onSettled: () => client.invalidateQueries({ queryKey: trackerKey }),
   })
 }
 export function useJob() {

@@ -10,7 +10,13 @@ import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from '
 import { letterPdfStatus } from './letters.js'
 import { confirmRun, enqueue, stopRun } from './codex-queue.js'
 import { resumeEvidence, saveResumeEvidence } from './resume-evidence.js'
-import { companyIdFor, queueCompany, indexRecords, type ImportedJob } from './companies.js'
+import {
+  companyIdFor,
+  indexRecords,
+  lookupOf,
+  queueCompany,
+  type ImportedJob,
+} from './companies.js'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Kysely } from 'kysely'
@@ -209,7 +215,8 @@ export async function readTracker(
       .innerJoin('jobApplierCompanies as c', 'j.companyId', 'c.companyId')
       .innerJoin('jobApplierApplications as a', 'a.jobId', 'j.jobId')
       .selectAll('j')
-      .select(['c.name as company', 'a.version', 'a.dataJson'])
+      .select(['c.name as company', 'c.researchedAt', 'c.researchKey', 'c.researchDue'])
+      .select(['a.version', 'a.dataJson'])
       .execute(),
     db
       .selectFrom('jobApplierCodexRuns')
@@ -319,6 +326,7 @@ export async function readTracker(
       id,
       company,
       companyId,
+      companyInfo: lookupOf(record),
       title,
       score,
       preliminary: known === null && score !== null,

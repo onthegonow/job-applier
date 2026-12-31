@@ -31,18 +31,18 @@ export const bringsClinics = pikkuScenarioStep<void, Tracked>({
   },
 })
 
-export const writesToAClinic = pikkuScenarioStep<void, { state: string }>({
+export const writesToAClinic = pikkuScenarioStep<void, { status: string }>({
   name: 'writesToAClinic',
-  description: 'keeps a clinic, writes a message and notes, and says that it was sent',
+  description: 'picks a clinic, writes a message and notes, and says that it was sent',
   virtualUser: true,
   default: async (_services, _data, { scenarioStep }) => {
     const { post } = page(scenarioStep)
     const change = (values: object) => post('/health-outreach/change', { domain, ...values })
-    assert.equal((await change({ state: 'kept' })).state, 'kept')
+    assert.equal((await change({ status: 'In review' })).status, 'In review')
     await change(own)
-    const { state, contactedAt } = await change({ state: 'contacted' })
+    const { status, contactedAt } = await change({ status: 'Applied' })
     assert.ok(contactedAt)
-    return { state }
+    return { status }
   },
 })
 
@@ -65,8 +65,8 @@ export const findsTheirClinicAsLeft = pikkuScenarioStep<Tracked, { deleted: bool
     const { post } = page(scenarioStep)
     const read = async (): Promise<z.infer<typeof HealthProspects>['prospects']> =>
       (await post('/health-outreach/read', {})).prospects
-    const { state, notes, draft } = (await read()).find((each) => each.domain === domain)!
-    assert.deepEqual({ state, notes, draft }, { state: 'contacted', ...own })
+    const { status, notes, draft } = (await read()).find((each) => each.domain === domain)!
+    assert.deepEqual({ status, notes, draft }, { status: 'Applied', ...own })
     assert.equal(await trackedJobs(), jobs)
     const { deleted } = await post('/health-outreach/delete', { domain })
     assert.equal((await read()).length, 2)
@@ -94,7 +94,7 @@ export const asksForClinics = pikkuScenarioStep<void, { runId: string }>({
 
 export const seesTheClinicsFound = pikkuScenarioStep<void, { added: number }>({
   name: 'seesTheClinicsFound',
-  description: 'sees the new clinics, one with a contact and a draft and one left out',
+  description: 'sees the new clinics, one with a contact and a draft and one marked for homeopathy',
   virtualUser: true,
   default: async (_services, _data, { scenarioStep }) => {
     const { post } = page(scenarioStep)
@@ -105,11 +105,11 @@ export const seesTheClinicsFound = pikkuScenarioStep<void, { added: number }>({
     assert.deepEqual([run.state, run.found, run.alreadyListed, run.checked], ['done', 3, 1, 2])
     const { prospects } = await post('/health-outreach/read', {})
     const seen = foundClinics.map(({ domain }) => {
-      const { glp1, state, homeopathy, people, draft } = prospects.find(
+      const { glp1, status, homeopathy, people, draft } = prospects.find(
         (each) => each.domain === domain,
       )!
       const names = people.map(({ name }) => name)
-      return { domain, glp1: glp1.status, state, homeopathy: homeopathy.status, names, draft }
+      return { domain, glp1: glp1.status, status, homeopathy: homeopathy.status, names, draft }
     })
     assert.deepEqual(seen, foundClinics)
     return { added: run.added.length }
