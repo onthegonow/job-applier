@@ -53,6 +53,45 @@ const shownBy = (el) => {
 }
 const blank = (el) =>
   el.type === 'file' ? !el.files.length : el.isContentEditable ? !el.innerText.trim() : !el.value
+/**
+ * What a field holds, line by line. In an editable element each paragraph and each break is one
+ * line, however the page draws it: innerText adds line feeds for the space between paragraphs.
+ */
+const written = (el) => {
+  if (!el.isContentEditable) return el.value
+  const lines = []
+  let now = null
+  const end = () => { if (now !== null) lines.push(now); now = null }
+  const visit = (node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      if (!range.getClientRects().length) return
+      // Where the page folds spaces, the browser types some of them as fixed ones.
+      const folds = getComputedStyle(node.parentElement).whiteSpaceCollapse === 'collapse'
+      const text = node.data.replaceAll('\ufeff', '')
+      ;(folds ? text.replace(/[\n\u00a0]/g, ' ') : text).split('\n').forEach((part, i) => {
+        if (i) { now ??= ''; end() }
+        if (part) now = (now ?? '') + part
+      })
+      return
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    if (node.matches('br')) { now ??= ''; return end() }
+    const { display } = getComputedStyle(node)
+    if (display === 'none') return
+    if (/^(?:inline|contents)/.test(display)) return node.childNodes.forEach(visit)
+    end()
+    const before = lines.length
+    node.childNodes.forEach(visit)
+    end()
+    if (lines.length === before && !node.childElementCount && node.offsetHeight) lines.push('')
+  }
+  el.childNodes.forEach(visit)
+  end()
+  return lines.join('\n')
+}
+const same = (el, value) => [value, value.replaceAll('\u00a0', ' ')].includes(written(el))
 const line = (el) => {
   const notes = []
   if (el.matches('a[href]')) notes.push(el.href.split(/[?#]/)[0] + (el.search ? '?…' : ''))
@@ -172,11 +211,16 @@ self.jobApplier = {
     if (!el) return null
     return {
       name: nameOf(el),
-      value: 'value' in el && el.type !== 'file' && !el.matches('button,li') ? el.value : el.innerText,
+      value: typed(el) ? written(el) : 'value' in el && !el.matches('button,li') ? el.value : el.innerText,
       ...(el.type === 'file' ? { value: '', files: [...el.files].map((file) => file.name) } : {}),
       ...('checked' in el ? { checked: el.checked } : {}),
       ...(el.matches('input[role=combobox]') ? { shown: shownBy(el) } : {}),
     }
+  },
+  /** Whether a field holds exactly this text: no line, space or sign more or less. */
+  holds(ref, value) {
+    const el = find(ref)
+    return !!el && typed(el) && same(el, value)
   },
   markup(ref) {
     const el = find(ref)
@@ -206,7 +250,7 @@ self.jobApplier = {
       change(el)
       return 'done'
     }
-    if (!blank(el)) return (el.isContentEditable ? el.innerText : el.value) === value ? 'done' : 'filled'
+    if (!blank(el)) return same(el, value) ? 'done' : 'filled'
     el.focus()
     if (!el.isContentEditable && !el.matches('textarea,input[type=text],input[type=email],input[type=tel],input[type=url],input[type=search],input[type=number]')) {
       el.value = value
