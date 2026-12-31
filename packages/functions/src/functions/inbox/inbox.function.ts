@@ -5,6 +5,7 @@ import { automationRefusal, requireAutomation } from '../../providers/settings.j
 import { FeedInput, FeedView } from '../../job-applier/inbox.schemas.js'
 import { feed, collectOutcomes, publishReplies } from '../../job-applier/inbox.js'
 import { settings } from '../../refresh/settings.js'
+import { UnknownForm } from '../../mail/gmail-message.js'
 import {
   askAboutMail,
   checkpoint,
@@ -49,9 +50,14 @@ export const attributeMail = pikkuSessionlessFunc({
     'Give the oldest unread mail to the assistant, which decides what each message is about.',
   input: MailTurn,
   output: MailAsked,
-  func: async ({ kysely }, { mailbox, until }, { workflowStep }) => {
+  func: async ({ kysely, logger }, { mailbox, until }, { workflowStep }) => {
     requireAutomation()
-    return askAboutMail(kysely, sameMailboxAs(mailbox, settings().mailbox), until, workflowStep!)
+    const address = sameMailboxAs(mailbox, settings().mailbox)
+    return askAboutMail(kysely, address, until, workflowStep!).catch((error) => {
+      // Names and types only. Nothing from a message is in it.
+      if (error instanceof UnknownForm) logger.warn('Unknown Gmail answer: ' + error.structure)
+      throw error
+    })
   },
 })
 export const saveInboxEvents = pikkuSessionlessFunc({

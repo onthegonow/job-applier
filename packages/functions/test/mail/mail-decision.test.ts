@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { checkDecision, mailPrompt } from '../../src/mail/mail-decision.js'
+import { UnknownForm } from '../../src/mail/gmail-message.js'
 import { gmailSource, type ConnectorSession } from '../../src/mail/mail-source.js'
 import { checkDue, mailDueAt, nextWindow, windowsLeft } from '../../src/mail/windows.js'
 
@@ -94,7 +95,7 @@ void test('every page is read once from the configured account', async () => {
   assert.equal(pages, 2)
 })
 
-void test('a repeated page, another account and a message without its text all stop the check', async () => {
+void test('a repeated page and another account stop the check', async () => {
   const looping = await gmailSource(
     session(() => ({ emails: [], next_page_token: 'same' })),
     mailbox,
@@ -107,16 +108,109 @@ void test('a repeated page, another account and a message without its text all s
     ),
     /mailbox/,
   )
-  const partial = await gmailSource(
-    session(() => ({ emails: [{ ...mail, snippet: 'Only the start' }] })),
-    mailbox,
+})
+
+/** One part of a message as the connector gives it. */
+const part = (mime_type: string, content: string | null, more: object = {}) => ({
+  ...{ part_id: '0', mime_type, filename: '', headers: [], parts: null },
+  ...{
+    body: { size: content?.length ?? 9, content, base64_url_content: null, attachment_id: null },
+  },
+  ...more,
+})
+const many = (kind: string, ...parts: object[]) =>
+  part('multipart/' + kind, null, { body: { size: 0 }, parts })
+const file = part('application/pdf', null, {
+  filename: 'offer.pdf',
+  body: { size: 9000, content: null, attachment_id: 'x' },
+})
+const message = (id: string, payload: object) => ({
+  ...{ id, thread_id: 't', internal_date: '1500000000000', snippet: 'Only the start' },
+  payload: {
+    ...payload,
+    headers: [
+      { name: 'from', value: 'Ada <ada@example.org>' },
+      { name: 'TO', value: mailbox },
+      { name: 'Subject', value: 'Hello ' + id },
+    ],
+  },
+})
+const readAll = async (responses: unknown[], ids: string[]) =>
+  (
+    await gmailSource(
+      session(() => ({ responses })),
+      mailbox,
+    )
+  ).read(ids)
+
+void test('a message is read from its parts: plain text first, then HTML, never a snippet or a file', async () => {
+  const html = '<style>p{}</style><p>Dear&nbsp;Ada,</p><div>come<br>on Monday</div>'
+  const words = 'Dear Ada,\ncome\non Monday'
+  const encoded = Buffer.from('Grüße', 'latin1').toString('base64url')
+  const latin = { headers: [{ name: 'content-type', value: 'text/plain; charset="iso-8859-1"' }] }
+  const forms: Record<string, [object, string]> = {
+    plain: [part('text/plain', 'Whole text'), 'Whole text'],
+    html: [part('text/html', html), words],
+    nested: [
+      many(
+        'mixed',
+        many('alternative', part('text/plain', 'Plain'), many('related', part('text/html', html))),
+        file,
+      ),
+      'Plain',
+    ],
+    blankPlain: [many('alternative', part('text/plain', ' '), part('text/html', html)), words],
+    encoded: [
+      many(
+        'mixed',
+        part('text/plain', null, { ...latin, body: { size: 5, base64_url_content: encoded } }),
+      ),
+      'Grüße',
+    ],
+    file: [many('mixed', file), ''],
+    invitation: [part('text/calendar', 'BEGIN:VCALENDAR'), ''],
+  }
+  const ids = Object.keys(forms)
+  // The text of the last one was left out, and one is no longer there.
+  const lost = message('lost', many('mixed', part('text/plain', null), part('text/plain', 'Rest')))
+  const responses = [...ids.map((id) => message(id, forms[id][0])), lost, { id: 'odd' }]
+  const { mail, unread } = await readAll(responses, [...ids, 'lost', 'odd', 'gone'])
+  assert.deepEqual(
+    Object.fromEntries(mail.map(({ messageId, body }) => [messageId, body])),
+    Object.fromEntries(ids.map((id) => [id, forms[id][1]])),
   )
-  await assert.rejects(partial.read(['a']), /connector/)
-  const missing = await gmailSource(
-    session(() => ({ emails: [{ ...mail, body: 'Whole' }] })),
-    mailbox,
+  assert.deepEqual(unread, ['lost', 'odd', 'gone'])
+  assert.deepEqual(
+    { ...mail[0], body: '' },
+    {
+      ...{ messageId: 'plain', threadId: 't', sentAt: 1_500_000_000_000 },
+      ...{ sender: 'Ada <ada@example.org>', to: mailbox, subject: 'Hello plain', body: '' },
+    },
   )
-  await assert.rejects(missing.read(['a', 'b']), /incomplete/)
+})
+
+void test('a form nobody knows stops the check, and its log has names and types only', async () => {
+  const good = message('a', part('text/plain', 'Private words'))
+  for (const answer of [
+    { emails: [{ id: 'a', body: 'Private words' }] },
+    { responses: [{ ...good, internal_date: '2017-07-14T02:40:00Z' }] },
+    {
+      responses: [{ ...good, 'ada@example.org': 'Private words' }].map(
+        ({ id: _, ...rest }) => rest,
+      ),
+    },
+  ]) {
+    const source = await gmailSource(
+      session(() => answer),
+      mailbox,
+    )
+    const error = await source.read(['a']).catch((e: unknown) => e)
+    assert.ok(error instanceof UnknownForm)
+    assert.equal(error.message, 'format')
+    assert.match(error.structure, /^gmail\.batch_read_email \{.*"string"/)
+    assert.doesNotMatch(error.structure, /Private|example|2017|Hello/)
+  }
+  await assert.rejects(readAll([], ['a']), /incomplete/)
 })
 
 const hour = 3600000

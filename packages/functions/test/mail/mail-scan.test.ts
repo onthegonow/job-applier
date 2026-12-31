@@ -38,9 +38,29 @@ type Machine = {
   mailboxes?: (string | null)[]
   /** Fails this many times before the connector works. */
   broken?: number
+  /** Another form for some messages. */
+  odd?: (email: Email) => object | undefined
   /** Changes the answer before it is given. */
   alter?: (answer: Record<string, unknown>) => object
 }
+
+const text = (content: string | null, mime_type = 'text/plain') => ({
+  ...{ part_id: '0', mime_type, filename: '', headers: [], parts: null },
+  body: { size: 1, content, base64_url_content: null, attachment_id: null },
+})
+/** A message as the connector gives it. */
+const gmailMessage = (e: Email, body: string | null) => ({
+  ...{ id: e.id, thread_id: 'bbbbbbbbbbbb', snippet: 'Only the start' },
+  internal_date: String(e.at),
+  payload: {
+    ...{ mime_type: 'multipart/mixed', filename: '', body: { size: 0 } },
+    headers: [
+      { name: 'FROM', value: e.from },
+      { name: 'Subject', value: e.subject },
+    ],
+    parts: [text(body)],
+  },
+})
 
 function machine(t: TestContext, shape: Shape, m: Machine) {
   const asked: { capability: string; prompt: string; ids: string[]; taskId: string }[] = []
@@ -98,9 +118,9 @@ function machine(t: TestContext, shape: Shape, m: Machine) {
       const ids = args.message_ids as string[]
       fetched.push(...ids)
       return {
-        emails: m.mails
+        responses: m.mails
           .filter((e) => ids.includes(e.id))
-          .map((e) => ({ ...shown(e), from_: e.from, subject: e.subject, body: e.body })),
+          .map((e) => m.odd?.(e) ?? gmailMessage(e, e.body)),
       }
     },
   }
@@ -408,6 +428,45 @@ void test('mail that Gmail withholds is reported once and does not stop the chec
     .execute()
   assert.equal(told.length, 1)
   assert.match(told[0].summary, /some emails \(1\)/)
+})
+
+void test('one email that cannot be read is told once and holds up no other, and a new form stops', async (t) => {
+  const now = Date.now()
+  // More of them than fit in one request, before the one that can be read.
+  const mails = Array.from({ length: 12 }, (_, i) => email(now - 2 * hour + i * 1000))
+  const last = mails.at(-1)!
+  const machineState: Machine = {
+    mails,
+    odd: (e) => (e === mails[0] || e === last ? undefined : gmailMessage(e, null)),
+  }
+  const { asked } = machine(t, 'supplied', machineState)
+  const { feed, over, saved, state, db } = await tracker(t, now - 3 * hour)
+  const told = async (kind: string) =>
+    (
+      await db.selectFrom('jobApplierEvents').select('summary').where('kind', '=', kind).execute()
+    ).map(({ summary }) => summary)
+  await feed(true)
+  await over()
+  assert.deepEqual((await saved()).map((m) => m.messageId).sort(), [mails[0].id, last.id].sort())
+  assert.equal((await state()).lastError, null)
+  assert.equal((await told('inboxWithheld')).length, 10)
+  const before = asked.length
+  await feed(true)
+  await over()
+  assert.equal((await told('inboxWithheld')).length, 10, 'each is told once')
+  assert.equal(asked.length, before, 'and the assistant is asked nothing')
+
+  mails.push(email(now - 1000))
+  machineState.odd = (e) => ({ id: e.id, body: secret })
+  const { cursorMs } = await state()
+  const clock = Date.now
+  t.mock.method(Date, 'now', () => clock() + 2000)
+  await feed(true)
+  await over()
+  assert.deepEqual([(await state()).cursorMs, (await state()).lastError], [cursorMs, 'format'])
+  const [failure] = await told('inboxFailure')
+  assert.match(failure, /a form that Job Applier does not know/)
+  assert.doesNotMatch(failure, /reconnect|Check its connection/)
 })
 
 void test('what the first read of a mailbox finds is marked, and mail after it is not', async (t) => {

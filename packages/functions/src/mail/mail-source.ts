@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { GmailMessage, header, textOf, UnknownForm } from './gmail-message.js'
 
 /** The app's own calls to the person's connectors, for an assistant that allows them. */
 export type ConnectorSession = {
@@ -22,7 +23,8 @@ export type MailWindow = { mailbox: string; start: number; end: number }
 export interface MailSource {
   /** IDs of everything sent or received in the window, oldest first. */
   list(window: MailWindow): Promise<string[]>
-  read(messageIds: string[]): Promise<Mail[]>
+  /** The messages whose whole text could be read. `unread` has the IDs of the others. */
+  read(messageIds: string[]): Promise<{ mail: Mail[]; unread: string[] }>
 }
 
 const address = (s?: string | null) => s?.trim().toLowerCase()
@@ -34,21 +36,9 @@ const Page = z.object({
   emails: z.array(z.object({ id: z.string(), email_ts: z.iso.datetime({ offset: true }) })),
   next_page_token: z.string().nullish(),
 })
-const Email = z.object({
-  id: z.string(),
-  thread_id: z.string(),
-  email_ts: z.iso.datetime({ offset: true }),
-  from_: z.string().nullish(),
-  to: z.union([z.string(), z.array(z.string())]).nullish(),
-  subject: z.string().nullish(),
-  // Never the snippet: a message without its whole text was not read.
-  body: z.string(),
-})
-const Emails = z.union([
-  z.object({ emails: z.array(Email) }).transform((r) => r.emails),
-  z.object({ messages: z.array(Email) }).transform((r) => r.messages),
-  Email.transform((r) => [r]),
-])
+const Messages = z.object({ responses: z.array(z.unknown()) })
+/** The connector reads this many at once and passes over the rest without a word. */
+const batch = 100
 
 const takes = (tool: { inputSchema?: unknown } | undefined, name: string) =>
   Object.hasOwn((tool?.inputSchema as { properties?: object } | undefined)?.properties ?? {}, name)
@@ -87,14 +77,14 @@ export async function gmailSource(
       const seen = new Set<string>()
       let token: string | undefined
       do {
-        const page = Page.parse(
-          await call(search, {
-            ...account,
-            query: `after:${Math.floor(start / 1000) - 1} before:${Math.ceil(end / 1000)} -in:trash -in:spam -in:drafts`,
-            max_results: 50,
-            ...(token ? { next_page_token: token } : {}),
-          }),
-        )
+        const answer = await call(search, {
+          ...account,
+          query: `after:${Math.floor(start / 1000) - 1} before:${Math.ceil(end / 1000)} -in:trash -in:spam -in:drafts`,
+          max_results: 50,
+          ...(token ? { next_page_token: token } : {}),
+        })
+        const { data: page } = Page.safeParse(answer)
+        if (!page) throw new UnknownForm(search, answer)
         for (const { id, email_ts } of page.emails) {
           const at = Date.parse(email_ts)
           if (at >= start && at < end) found.set(id, at)
@@ -108,32 +98,35 @@ export async function gmailSource(
 
     async read(messageIds) {
       const many = 'gmail.batch_read_email'
-      const one = 'gmail.read_email'
-      const requests = takes(tools[many], 'message_ids')
-        ? [[many, { message_ids: messageIds }] as const]
-        : takes(tools[one], 'message_id')
-          ? messageIds.map((id) => [one, { message_id: id }] as const)
-          : []
-      if (!requests.length) throw Error('connector')
-      const emails: z.infer<typeof Email>[] = []
-      for (const [tool, args] of requests) {
-        const read = Emails.safeParse(await call(tool, { ...account, ...args }))
-        if (!read.success) throw Error('connector')
-        emails.push(...read.data)
-      }
-      return messageIds.map((id) => {
-        const mail = emails.find((each) => each.id === id)
-        if (!mail) throw Error('incomplete')
-        return {
-          messageId: id,
-          threadId: mail.thread_id,
-          sentAt: Date.parse(mail.email_ts),
-          sender: mail.from_ ?? '',
-          to: [mail.to ?? ''].flat().join(', '),
-          subject: mail.subject ?? '',
-          body: mail.body,
+      if (!takes(tools[many], 'message_ids')) throw Error('connector')
+      const mail: Mail[] = []
+      for (let at = 0; at < messageIds.length; at += batch) {
+        const ids = messageIds.slice(at, at + batch)
+        const answer = await call(many, { ...account, message_ids: ids })
+        const { data } = Messages.safeParse(answer)
+        const known = data?.responses.flatMap((each) => GmailMessage.safeParse(each).data ?? [])
+        // One odd message among others is only that. When all are odd, the form has changed.
+        if (!known || (data!.responses.length && !known.length)) throw new UnknownForm(many, answer)
+        if (!known.length) throw Error('incomplete')
+        for (const id of ids) {
+          const found = known.find((each) => each.id === id)
+          // Never the snippet: a message without its whole text was not read.
+          const body = found ? textOf(found.payload) : null
+          if (!found || body === null) continue
+          const { thread_id: threadId, internal_date, payload } = found
+          mail.push({
+            messageId: id,
+            threadId,
+            sentAt: Number(internal_date),
+            sender: header(payload, 'from')[0] ?? '',
+            to: header(payload, 'to').join(', '),
+            subject: header(payload, 'subject')[0] ?? '',
+            body,
+          })
         }
-      })
+      }
+      const read = new Set(mail.map(({ messageId }) => messageId))
+      return { mail, unread: messageIds.filter((id) => !read.has(id)) }
     },
   }
 }

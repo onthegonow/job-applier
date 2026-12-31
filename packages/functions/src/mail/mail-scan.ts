@@ -140,19 +140,63 @@ async function advance(db: Store, mailbox: string, cursorMs: number) {
     .execute()
 }
 
-/** Messages the app read itself: the oldest that fit in one request. */
-async function supply(connectors: Connectors, window: Window, known: string[]) {
+/** Which of these messages are saved already, whatever time they were saved with. */
+async function savedOf(db: Store, mailbox: string, ids: string[]) {
+  const found = new Set<string>()
+  for (let at = 0; at < ids.length; at += 500)
+    for (const table of [mails, events] as const)
+      for (const { messageId } of await db
+        .selectFrom(table)
+        .select('messageId')
+        .where('mailbox', '=', mailbox)
+        .where('messageId', 'in', ids.slice(at, at + 500))
+        .execute())
+        found.add(messageId!)
+  return found
+}
+
+/**
+ * Messages the app read itself: the oldest that fit in one request. One that cannot be read is
+ * passed over, so that it never holds up the mail after it.
+ */
+async function supply(db: Store, connectors: Connectors, window: Window) {
   return connectors(async (session) => {
     const source = await gmailSource(session, window.mailbox)
-    const fresh = (await source.list(window)).filter((id) => !known.includes(id))
-    const read = fresh.length ? await source.read(fresh.slice(0, supplyLimit)) : []
-    let characters = 0
-    const taken = read.filter(
-      ({ body }, i) => (characters += body.length) <= supplyCharacters || i === 0,
-    )
-    // Only the first ones in a row, so the rest are read next.
-    return { mail: taken, more: fresh.length > taken.length }
+    const listed = await source.list(window)
+    const saved = await savedOf(db, window.mailbox, listed)
+    const fresh = listed.filter((id) => !saved.has(id))
+    const unread: string[] = []
+    for (let at = 0; at < fresh.length; at += supplyLimit) {
+      const read = await source.read(fresh.slice(at, at + supplyLimit))
+      unread.push(...read.unread)
+      if (!read.mail.length) continue
+      let characters = 0
+      const taken = read.mail.filter(
+        ({ body }, i) => (characters += body.length) <= supplyCharacters || i === 0,
+      )
+      // Only the first ones in a row, so the rest are read next.
+      const more = taken.length < read.mail.length || at + supplyLimit < fresh.length
+      return { mail: taken, more, unread }
+    }
+    return { mail: [], more: false, unread }
   })
+}
+/** Tells the person once about each message whose text Gmail did not give. */
+async function tellUnread(db: Store, { mailbox, start, end }: Window, ids: string[]) {
+  const backfill = Number(end <= ((await checkpoint(db, mailbox))?.backfillUntil ?? 0))
+  for (const id of ids)
+    await db
+      .insertInto(events)
+      .values({
+        eventKey: 'mail-withheld:' + mailboxKey(mailbox) + ':' + id,
+        mailbox,
+        kind: 'inboxWithheld',
+        occurredAt: end,
+        backfill,
+        summary: `Gmail did not give the text of an email that arrived between ${when(start)} and ${when(end)}. Check it in Gmail yourself.`,
+      })
+      .onConflict((c) => c.column('eventKey').doNothing())
+      .execute()
 }
 type Window = { mailbox: string; start: number; end: number }
 
@@ -178,7 +222,8 @@ export async function askAboutMail(
     if (!next) return { asked: false }
     const window = { mailbox, ...next }
     const { ids: known, saved } = await knownIn(db, mailbox, window)
-    const supplied = connectors ? await supply(connectors, window, known) : null
+    const supplied = connectors ? await supply(db, connectors, window) : null
+    if (supplied) await tellUnread(db, window, supplied.unread)
     if (supplied && !supplied.mail.length) {
       await advance(db, mailbox, next.end)
       continue
@@ -252,22 +297,25 @@ export async function saveDecisions(
     if (!connectors) throw Error('connector')
     const ids = asked.supplied
     texts = new Map(
-      (await connectors(async (session) => (await gmailSource(session, mailbox)).read(ids))).map(
-        (mail) => [mail.messageId, mail],
-      ),
+      (
+        await connectors(async (session) => (await gmailSource(session, mailbox)).read(ids))
+      ).mail.map((mail) => [mail.messageId, mail]),
     )
   }
   const jobs = await applications(db)
   const jobIds = new Set(jobs.map((job) => job.jobId))
   const items = answer.decisions.map((decision): MailItem => {
     const mail = texts?.get(decision.messageId)
+    if (texts && !mail) throw Error('incomplete')
     const text = mail ? mail.subject + '\n' + mail.body : null
     const { threadId, sentAt, sender, subject } = mail ?? {
       ...decision,
       sentAt: Date.parse(decision.sentAt),
     }
     // Some seconds either side, because Gmail searches in whole seconds.
-    if (sentAt < asked.start - drift || sentAt > asked.end + drift) throw Error('incomplete')
+    // The app listed supplied mail itself, so only a time that an assistant gave is checked.
+    if (!mail && (sentAt < asked.start - drift || sentAt > asked.end + drift))
+      throw Error('incomplete')
     const result = checkDecision(decision, jobIds, text)
     const jobId = result.state === 'filed' ? result.jobId : null
     const own = jobs.find((job) => job.jobId === jobId)?.contacts
@@ -310,7 +358,9 @@ export async function saveDecisions(
         .onConflict((c) => c.column('eventKey').doNothing())
         .execute()
     if (!more) await advance(tx, mailbox, asked.end)
-    else if ((await knownIn(tx, mailbox, asked)).saved <= asked.saved) throw Error('incomplete')
+    // Supplied mail is all decided by now. An assistant that reads must have found something new.
+    else if (!asked.supplied && (await knownIn(tx, mailbox, asked)).saved <= asked.saved)
+      throw Error('incomplete')
     return { added }
   })
 }
@@ -321,6 +371,8 @@ const when = (ms: number) =>
 const failures: Record<string, string> = {
   mailbox: 'The connected Gmail account is not the one in the settings.',
   connector: 'Gmail could not be read. Check its connection in the assistant.',
+  format:
+    'Gmail answered in a form that Job Applier does not know yet. Its connection is fine, so there is nothing to connect again.',
   unavailable: 'The assistant could not read Gmail. Check its connection in the assistant.',
   needs_user: 'The assistant needs you before it can read Gmail.',
   signed_out: 'Sign in to the assistant.',

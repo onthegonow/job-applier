@@ -27,6 +27,7 @@ const reasons: Record<string, Reason> = {
   ...Object.fromEntries(assistantFailures.map((code) => [code, 'assistant'])),
   mailbox: 'mail',
   connector: 'mail',
+  format: 'mailForm',
   signIn: 'signIn',
   no_browser: 'signIn',
   browser: 'browser',
