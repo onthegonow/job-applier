@@ -41,7 +41,7 @@ export const looksForMailboxes = pikkuScenarioStep<void, { state: string }>({
 
 export const choosesAMailbox = pikkuScenarioStep<void, { chosen: string }>({
   name: 'choosesAMailbox',
-  description: 'finds the mailboxes in a list and chooses one, which starts no checks by itself',
+  description: 'finds the mailboxes in a list and chooses one, which leaves the interval as it was',
   virtualUser: true,
   default: async (_services, _data, { scenarioStep }) => {
     const { post } = page(scenarioStep)
@@ -100,6 +100,10 @@ export const mailCheckEnds = pikkuScenarioStep<{ since: number }, { checkedAt: n
       return mail.lastCheck > since && !working.some(({ kind }) => kind === 'mailCheck') && mail
     })
     assert.ok(lastCheck > Date.now() - 2 * hour)
+    // The header counts down to the next one, eight hours after this.
+    const { checks } = await post('/editor/actions', {})
+    const next = checks.find(({ kind }) => kind === 'mail')
+    assert.deepEqual([next?.state, next?.at], ['scheduled', lastCheck + 8 * hour])
     return { checkedAt: lastCheck }
   },
 })

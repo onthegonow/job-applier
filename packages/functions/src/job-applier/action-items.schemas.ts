@@ -124,6 +124,18 @@ export const WorkItem = z.object({
 })
 /** The parts of the feed that can fail alone. */
 export const FeedPart = z.enum(['requests', 'activity', 'mail', 'updates', 'pause'])
+/** The two automatic checks for replies. */
+export const CheckKind = z.enum(['mail', 'linkedin'])
+export const Check = z.object({
+  kind: CheckKind,
+  /**
+   * `idle` has nothing to look for. `due` starts within minutes. `waiting` is late, for `reason`.
+   */
+  state: z.enum(['off', 'idle', 'scheduled', 'due', 'running', 'waiting']),
+  reason: z.enum(['paused', 'assistant', 'mail', 'signIn', 'browser', 'linkedin']).nullable(),
+  /** Epoch milliseconds, when the next check or the next try is due. */
+  at: z.number().nullable(),
+})
 export const ActionsInput = z.object({})
 /** The tray's one feed: what waits for the person, what is working, and what finished. */
 export const ActionList = z.object({
@@ -132,14 +144,24 @@ export const ActionList = z.object({
   /** All news and finished work recorded in the last 24 hours that the tray has not dismissed. */
   done: FeedView.shape.events,
   mail: FeedView.pick({ configured: true, lastCheck: true }),
+  checks: z.array(Check),
   /** Null when it could not be read. */
   paused: PauseOutput.nullable(),
   /** Parts that could not be read this time. Their state is unknown, not idle. */
   unknown: z.array(FeedPart),
 })
-/** Nothing given reads the setting. An empty mailbox turns email checks off. */
+/** Nothing given reads the setting. Without a mailbox no email is checked. */
 export const MailSettingsInput = z.object({
   mailbox: z.union([z.string().trim().email().max(254), z.literal('')]).optional(),
-  enabled: z.boolean().optional(),
 })
 export const MailSettings = z.object({ mailbox: z.string().nullable(), enabled: z.boolean() })
+
+/** Hours between two checks. 0 is off. */
+const Interval = z.literal([0, 1, 3, 6, 12, 24])
+/** Nothing given reads the intervals. */
+export const RefreshIntervalsInput = z.object({
+  email: Interval.optional(),
+  linkedin: Interval.optional(),
+})
+/** An interval the person wrote into the settings file can be another number. */
+export const RefreshIntervals = z.object({ email: z.number(), linkedin: z.number() })

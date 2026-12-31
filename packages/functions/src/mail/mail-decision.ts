@@ -99,7 +99,7 @@ export function mailPrompt({ window, applications, filings, supplied, known }: T
   const work = supplied
     ? 'The messages are supplied below, whole. Decide about all of them and set more to false.'
     : `Read the messages yourself from the Gmail mailbox ${mailbox}, using only Gmail search and read tools. First check that the connected mailbox is that address. If it is another one, read nothing and answer with its address, complete false and empty lists.
-The window is from ${new Date(start).toISOString()} to ${new Date(end).toISOString()} (search: after:${seconds[0]} before:${seconds[1]} -in:trash -in:spam -in:drafts). Include sent mail. Add no other search term when you list these messages, and follow every result page. Leave out only the saved message IDs below. If more than ${readLimit} new messages remain, read the oldest ${readLimit} and set more to true.
+The window is from ${new Date(start).toISOString()} to ${new Date(end).toISOString()} (search: after:${seconds[0]} before:${seconds[1]} -in:trash -in:spam -in:drafts). Include sent mail. Add no other search term when you list these messages, and follow every result page. Leave out only the saved message IDs below: they were read before. The search names each message’s ID, so leave them out before you open anything. If none remain, open nothing and answer at once with complete true and empty lists. Open each new message by its own ID, never its whole thread, which would read saved messages again. If more than ${readLimit} new messages remain, read the oldest ${readLimit} and set more to true.
 Saved message IDs: ${JSON.stringify(known)}`
   return [
     instructions,

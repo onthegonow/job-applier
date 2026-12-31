@@ -19,7 +19,9 @@ import { checkedGates, type CheckedGate } from './application-review.js'
 import { Subject } from './assessment.schemas.js'
 import { assessment } from './assessment.js'
 import { listSubmissionQuestionTable } from './forms.js'
-import { feed, settings } from './inbox.js'
+import { feed } from './inbox.js'
+import { readChecks } from '../refresh/checks.js'
+import { settings } from '../refresh/settings.js'
 import { letterPdfStates } from './letter-pdf.js'
 import { documentProposals, fits } from './document-proposals.js'
 import { editorSnapshot } from './drafts.js'
@@ -801,6 +803,14 @@ export async function actionItems(
   const newest = runs && (await read('activity', () => newestRun(runs), null))
   const search = newest && (await read('activity', () => readRun(runs!, newest), null))
   saved.search = search?.state === 'needs_person' ? search : null
+  const paused = await read('pause', () => pauseState({ kysely: db }), null)
+  const mailCheck = await read('mail', async () => (runs ? mailCheckRun(runs) : null), null)
+  const known = {
+    jobs: saved.jobs,
+    setup: saved.setup,
+    paused: !!paused && (paused.person || paused.update),
+    mailRuns: !!mailCheck,
+  }
   return {
     items: (await stamp(db, listItems(saved), now)).map((each) => {
       const job = saved.jobs.find(({ id }) => id === each.jobId)
@@ -816,12 +826,13 @@ export async function actionItems(
       setup: saved.setup,
       requests,
       activity: await read('activity', () => trackerActivity(db, jobs, runs), []),
-      mailCheck: await read('mail', async () => (runs ? mailCheckRun(runs) : null), null),
+      mailCheck,
       search: search?.state === 'running' ? search : null,
     }),
     done: news?.events ?? [],
     mail: { configured: !!config.mailbox, lastCheck: news?.lastCheck ?? 0 },
-    paused: await read('pause', () => pauseState({ kysely: db }), null),
+    checks: await read('activity', () => readChecks(services, known, now), []),
+    paused,
     unknown: [...new Set(unknown)],
   }
 }

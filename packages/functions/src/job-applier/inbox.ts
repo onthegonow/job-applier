@@ -1,32 +1,12 @@
 import { searchWork } from '../job-search/job-search-run.js'
-import { join } from 'node:path'
-import { z } from 'zod'
+import type { z } from 'zod'
 import type { Store } from './codex-queue.js'
-import { jobApplierPaths, readJson, digest } from './storage.js'
+import { digest } from './storage.js'
 import { queue, type Queue } from './outreach.js'
 import { failureKey } from './outreach-run.js'
 import { failedCheckKey } from '../mail/mail-scan.js'
-import { saveLocal } from '../providers/task-access.js'
+import { settings } from '../refresh/settings.js'
 import type { FeedInput } from './inbox.schemas.js'
-const defaultHours = 8
-const settingsFile = () => join(jobApplierPaths().local, 'inbox-settings.json')
-export const settings = () =>
-  z
-    .object({
-      mailbox: z.string().email().optional(),
-      enabled: z.boolean().default(false),
-      scanIntervalHours: z.number().positive().finite().default(defaultHours),
-    })
-    .parse(readJson(settingsFile(), {}))
-/** Saves which mailbox email checks read. The file stays the person's own, with its other keys. */
-export function saveMailSettings(change: { mailbox?: string | null; enabled?: boolean }) {
-  const { mailbox, ...rest } = {
-    ...readJson<Record<string, unknown>>(settingsFile(), {}),
-    ...change,
-  }
-  saveLocal(settingsFile(), mailbox ? { ...rest, mailbox } : rest)
-  return settings()
-}
 const inbox = 'jobApplierInbox',
   events = 'jobApplierEvents',
   subs = 'jobApplierSubscribers'
@@ -99,7 +79,7 @@ export async function newUpdates(db: Store, session: string, sequence: number) {
 export async function feed(
   db: Store,
   input: z.infer<typeof FeedInput>,
-  config = settings(),
+  config: { mailbox?: string; enabled: boolean } = settings(),
   busy = false,
   newsSince?: number,
 ) {

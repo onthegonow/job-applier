@@ -1,11 +1,11 @@
 # Job Applier inbox and session updates
 
 Set the account in the private, ignored file `local/inbox-settings.json` using
-`{"mailbox":"you@example.org","enabled":true,"scanIntervalHours":8}`. Mail is read by the assistant chosen in Settings, through its own Gmail connection. Both assistants get the same task, and the app applies the same checks to both. No Gmail credentials belong in the repository. Set enabled to false to stop scheduled checks. Agent activity → Check email runs the same workflow manually.
+`{"mailbox":"you@example.org","enabled":true,"scanIntervalHours":6}`. Mail is read by the assistant chosen in Settings, through its own Gmail connection. Both assistants get the same task, and the app applies the same checks to both. No Gmail credentials belong in the repository. Settings → Checks for replies sets how often email and LinkedIn are checked, and so does the `refreshIntervals` tool, in hours, where 0 is off. It writes `enabled` and `scanIntervalHours` for email, `linkedinEnabled` and `linkedinIntervalHours` for LinkedIn. Agent activity → Check email runs the same workflow manually.
 
 ## Email first
 
-Every five minutes Pikku checks whether `scanIntervalHours` have passed since the last successful check. The default is eight hours, and a change needs no restart. After a failure it waits 30 minutes. A mailbox that was never checked starts 60 days back. Later checks start at the last checkpoint, with an hour's overlap.
+Every five minutes Pikku checks whether `scanIntervalHours` have passed since the last successful check. The default is six hours, and a change needs no restart: a check that it makes due starts at once. After a failure it waits 30 minutes. A mailbox that was never checked starts 60 days back. Later checks start at the last checkpoint, with an hour's overlap.
 
 1. `reviewApplicationInbox` takes the mail since the checkpoint in parts of at most a day, oldest first. One check runs for each mailbox, and a second click joins it. An assistant that can read Gmail itself is asked to read up to 40 messages in a part. For one whose connector the app can call, the app reads up to 10 whole messages and gives them to it. No message is skipped by sender, subject or keyword.
 2. The assistant decides which application each message is about, using every tracked application, its contacts and earlier filings. The app refuses an answer from another mailbox, an incomplete one, or one whose list of messages and decisions differ. A sure answer with a known application and a quote is filed. Anything else waits under Needs matching. The app looks for the quote in the message when it read the mail itself, and records whether it could (`quote_checked`).

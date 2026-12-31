@@ -5,9 +5,11 @@ import type { SingletonServices } from '../application-types.js'
 import { z } from 'zod'
 import { defaultApprovalSeconds } from '../lib/outreach-approval.js'
 import { hasEnded } from '../lib/start-once.js'
+import { retryAfter } from '../mail/windows.js'
 import { Blocked, noCall, type TaskRequest } from '../providers/contract.js'
 import { collectTask, ProviderError, type StartedTask } from '../providers/registry.js'
 import { taskQueue } from '../providers/task-queue.js'
+import { settings } from '../refresh/settings.js'
 import { useBrowser } from './use-browser.js'
 import { bindSteps, type StepServices } from '../providers/task-steps.js'
 import { readDraft } from './letters.js'
@@ -49,7 +51,6 @@ import { jobApplierPaths } from './storage.js'
 const boardTable = 'jobApplierOutreachBoards'
 const leadTable = 'jobApplierOutreachLeads'
 const stateTable = 'jobApplierOutreachState'
-const checkEvery = 6 * 3600000
 type Runs = Pick<NonNullable<SingletonServices['workflowRunService']>, 'getRun'>
 type Message = z.infer<typeof OutreachMessage>
 
@@ -322,13 +323,31 @@ const stopped = (state: Lead['state'], begun = false): Lead['state'] =>
       ? 'blocked'
       : state
 
-/** Sent messages are checked for replies every six hours. */
-export async function dueReplyChecks(db: Store) {
+// LinkedIn itself, or the browser, needs the person. Asking sooner would only press LinkedIn.
+const stops = ['signIn', 'review', 'browser', 'no_browser', 'account']
+/** Why the last search on a board failed. An empty result is an answer, and `unsent` no search. */
+const failureOf = (b: { error: string | null; attemptedAt: number | null }) =>
+  b.error && b.error !== 'empty' && b.error !== unsent
+    ? { reason: b.error, at: b.attemptedAt ?? 0 }
+    : null
+
+/**
+ * When sent messages are looked at for replies: only on active applications, and only while someone
+ * has not answered. `at` is the next time, or null when nobody is waited for. A failure holds back
+ * every application, because they share one LinkedIn account: for half an hour, or for a whole
+ * interval when the person is needed, unless LinkedIn worked again since.
+ */
+export async function replyChecks(
+  db: Store,
+  applications: () => Promise<Awaited<ReturnType<typeof jobs>>>,
+  now = Date.now(),
+) {
   await importQueue(db)
-  const before = Date.now() - checkEvery
+  const { linkedinEnabled, linkedinIntervalHours } = settings()
+  const every = linkedinIntervalHours * 3600000
   const rows = await db
     .selectFrom('jobApplierOutreachBoards as b')
-    .select(['b.jobId', 'b.search', 'b.searchRun', 'b.attemptedAt', 'b.checkedAt'])
+    .select(['b.jobId', 'b.search', 'b.searchRun', 'b.attemptedAt', 'b.checkedAt', 'b.error'])
     .select((eb) =>
       eb
         .exists(
@@ -341,19 +360,43 @@ export async function dueReplyChecks(db: Store) {
         .as('sent'),
     )
     .execute()
+  const list = linkedinEnabled && rows.some((b) => b.sent) ? await applications() : []
+  const sent = rows.filter((b) => b.sent && active(list.find((job) => job.id === b.jobId)))
+  const worked = Math.max(0, ...rows.map((b) => b.checkedAt ?? 0))
+  const [failure = null] = rows
+    .flatMap((b) => failureOf(b) ?? [])
+    .filter(({ at }) => at > worked)
+    .sort((a, b) => b.at - a.at)
+  const wait = failure && stops.includes(failure.reason) ? Math.max(every, retryAfter) : retryAfter
+  const held = failure ? failure.at + wait : 0
+  const triedAt = (b: (typeof rows)[number]) => Math.max(b.attemptedAt ?? 0, b.checkedAt ?? 0)
+  const nextAt = (b: (typeof rows)[number]) => {
+    const failed = failureOf(b)
+    return failed
+      ? Math.max(held, (b.checkedAt ?? 0) + every, failed.at + retryAfter)
+      : Math.max(held, triedAt(b) + every)
+  }
+  const due = sent
+    // One that just failed goes last, so it never keeps the others from their turn.
+    .sort((a, b) => triedAt(a) - triedAt(b))
+    .map((b) => ({ ...b, at: nextAt(b) }))
   return {
-    jobIds: rows
-      .filter((b) =>
-        b.search
-          ? !b.searchRun // Asked for before the update, so no run has it.
-          : b.sent && Math.max(b.attemptedAt ?? 0, b.checkedAt ?? 0) < before,
-      )
-      .map((b) => b.jobId),
+    at: due.length ? Math.min(...due.map((b) => b.at)) : null,
+    failure,
+    jobIds: [
+      // Asked for before the update, so no run has it.
+      ...rows.filter((b) => b.search && !b.searchRun),
+      ...due.filter((b) => !b.search && b.at <= now),
+    ].map((b) => b.jobId),
   }
 }
+export const dueReplyChecks = async (s: Services) => ({
+  jobIds: (await replyChecks(s.kysely, () => jobs(s))).jobIds,
+})
 /** Whether the scheduled check has anything to do, including work whose run has ended. */
-export async function monitoringDue(db: Store, runs?: Runs) {
-  if ((await dueReplyChecks(db)).jobIds.length) return true
+export async function monitoringDue(s: Services, runs?: Runs) {
+  const db = s.kysely
+  if ((await dueReplyChecks(s)).jobIds.length) return true
   const [waiting, searches, today] = await Promise.all([
     waitingRows(db),
     searchingRows(db),

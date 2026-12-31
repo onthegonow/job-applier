@@ -135,7 +135,7 @@ export const saveOutreachSend = pikkuSessionlessFunc({
 export const findOutreachReplyChecks = pikkuSessionlessFunc({
   description: 'List applications whose sent messages are due for a reply check.',
   output: OutreachDue,
-  func: async ({ kysely }) => dueReplyChecks(kysely),
+  func: async ({ kysely, catalogSheets }) => dueReplyChecks({ kysely, catalogSheets }),
 })
 export const searchOutreachLeads = pikkuSessionlessFunc({
   description: 'Read LinkedIn for people or replies on one application, without sending.',
@@ -170,16 +170,17 @@ export const settleInterruptedOutreach = pikkuSessionlessFunc({
   },
 })
 /**
- * It only starts the workflow, and only when something is due: replies every six hours, or
- * messages and searches whose run was killed. Runs that began before outreach had its own steps
+ * It only starts the workflow, and only when something is due: replies at the interval in Settings,
+ * or messages and searches whose run was killed. Runs that began before outreach had its own steps
  * still call this by name, so keep the name. Pikku drops a function nothing refers to.
  */
 export const runOutreachBatch = pikkuSessionlessFunc({
   description: 'Start a check when replies are due or an ended run left work open.',
   input: OutreachTicket,
   output: OutreachResult,
-  func: async ({ kysely, workflowService, workflowRunService }, _data, { rpc }) => {
-    if (automationRefusal() || !(await monitoringDue(kysely, workflowRunService)))
+  func: async ({ kysely, catalogSheets, workflowService, workflowRunService }, _data, { rpc }) => {
+    const services = { kysely, catalogSheets }
+    if (automationRefusal() || !(await monitoringDue(services, workflowRunService)))
       return { processed: false }
     const next = await nextRun({ kysely, workflowService }, replyCheck)
     if (next.start) {

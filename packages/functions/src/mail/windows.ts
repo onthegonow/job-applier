@@ -36,6 +36,16 @@ export function windowsLeft(
 
 type Checkpoint = { cursorMs: number; lastAttempt: number; lastError: string | null }
 
+/** The least time between a failed check and the next, of email and of LinkedIn. */
+export const retryAfter = hour / 2
+
+/** When the next automatic check is due. A failed one is tried again without a whole interval. */
+export function mailDueAt(row: Checkpoint | undefined, hours: number) {
+  if (!row) return 0
+  const due = row.cursorMs + hours * hour
+  return row.lastError ? Math.max(due, row.lastAttempt + retryAfter) : due
+}
+
 /** `continue` finishes a check that ran out of turns. `start` is the next automatic one. */
 export function checkDue(
   row: Checkpoint | undefined,
@@ -43,8 +53,5 @@ export function checkDue(
   now: number,
 ): 'continue' | 'start' | null {
   if (row && !row.lastError && row.lastAttempt && row.cursorMs < row.lastAttempt) return 'continue'
-  if (!enabled) return null
-  if (!row) return 'start'
-  if (row.lastError && row.lastAttempt > now - hour / 2) return null
-  return row.cursorMs <= now - hours * hour ? 'start' : null
+  return enabled && mailDueAt(row, hours) <= now ? 'start' : null
 }

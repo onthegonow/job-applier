@@ -65,11 +65,14 @@ export async function openCheck(db: Store, mailbox: string, now = Date.now()) {
   return { mailbox: mailboxKey(mailbox), until, turns }
 }
 
-const within = (start: number, end: number) => (e: { sentAt: number }) =>
-  e.sentAt >= start && e.sentAt < end
-
-/** Messages already saved, or reported by a version that kept only events. */
-async function knownIn(db: Store, mailbox: string, { start, end }: { start: number; end: number }) {
+/** How far the time an assistant gives for a message may be from Gmail's. */
+const drift = 60_000
+/**
+ * Messages already saved, or reported by a version that kept only events. A saved time can be off,
+ * so those just outside count too: else one at the edge would be read again.
+ */
+async function knownIn(db: Store, mailbox: string, window: { start: number; end: number }) {
+  const [start, end] = [window.start - drift, window.end + drift]
   const saved = await db
     .selectFrom(mails)
     .select(['messageId', 'sentAt'])
@@ -85,7 +88,7 @@ async function knownIn(db: Store, mailbox: string, { start, end }: { start: numb
     .where('occurredAt', '<', end)
     .where('messageId', 'is not', null)
     .execute()
-  const ids = [...saved, ...reported].filter(within(start, end)).map((row) => row.messageId!)
+  const ids = [...saved, ...reported].map((row) => row.messageId!)
   return { ids: [...new Set(ids)], saved: saved.length }
 }
 
@@ -264,7 +267,7 @@ export async function saveDecisions(
       sentAt: Date.parse(decision.sentAt),
     }
     // Some seconds either side, because Gmail searches in whole seconds.
-    if (sentAt < asked.start - 60_000 || sentAt > asked.end + 60_000) throw Error('incomplete')
+    if (sentAt < asked.start - drift || sentAt > asked.end + drift) throw Error('incomplete')
     const result = checkDecision(decision, jobIds, text)
     const jobId = result.state === 'filed' ? result.jobId : null
     const own = jobs.find((job) => job.jobId === jobId)?.contacts

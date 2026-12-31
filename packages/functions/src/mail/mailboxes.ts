@@ -1,7 +1,7 @@
 import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { SingletonServices } from '#pikku/function'
-import { settings } from '../job-applier/inbox.js'
+import { settings } from '../refresh/settings.js'
 import { hasEnded, nextRun } from '../lib/start-once.js'
 import { ErrorCode } from '../providers/contract.js'
 import { collectTask, providerFor, startTask, type StartedTask } from '../providers/registry.js'
