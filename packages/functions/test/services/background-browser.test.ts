@@ -79,6 +79,21 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
       <div><p>One &amp; <b>two</b></p><ul><li>Three</li></ul>
       <p id=rest hidden>Four</p><button onclick="rest.hidden=false;this.remove()">… more</button></div>
       <section><h2>About the company</h2><p>Not this either</p><button>… more</button></section>`),
+  '/editors': () =>
+    html(`<script>onbeforeunload = (e) => e.preventDefault()</script>
+      <textarea aria-label=plain></textarea>
+      <div role=textbox aria-label=paragraphs contenteditable><p><br></p></div>
+      <div role=textbox aria-label=blocks contenteditable><div><br></div></div>
+      <div role=textbox aria-label=bare contenteditable></div>
+      <div role=textbox aria-label=kept contenteditable style="white-space:pre-wrap"><p><br></p></div>
+      <div role=textbox aria-label=breaks contenteditable><p>A<br><br>b</p></div>
+      <div role=textbox aria-label=spaced contenteditable>
+        <p>A</p>
+        <p><br></p>
+        <p>b<br></p>
+      </div>
+      <div role=textbox aria-label=missing contenteditable><p>A</p><p>b</p></div>
+      <div role=textbox aria-label=doubled contenteditable><p>A</p><p><br></p><p><br></p><p>b</p></div>`),
   '/sent': () => (sent.push('form'), html('Sent')),
 }
 /** The same pages, as far as the stand-in needs them. */
@@ -249,6 +264,40 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       const again = await browser.open(anywhere('later', true), url)
       assert.match(again.text, /First name" \(filled/)
       assert.deepEqual(sent, [])
+    },
+  )
+
+  await t.test(
+    'a text counts as entered only when the box holds every line of it',
+    { skip: !real },
+    async () => {
+      const leave = anywhere('editors')
+      const url = 'https://jobs.example.org/editors'
+      const letter = 'It’s one,\n\nand I’d  like two.\nThree.\n\n\nFour. '
+      const { text } = await browser.open(leave, url)
+      for (const name of ['plain', 'paragraphs', 'blocks', 'bare', 'kept']) {
+        const ref = refOf(text, name)
+        assert.deepEqual(await browser.enter(leave, ref, letter), { exact: true }, name)
+        assert.equal((await browser.field(leave, ref))?.value, letter, name)
+        assert.equal(await browser.stillEntered(leave), true)
+        // Nothing is ever added to a text that is there.
+        assert.deepEqual(await browser.enter(leave, ref, 'Other'), { refused: 'filled' }, name)
+        assert.equal(await browser.stillEntered(leave), false)
+      }
+      for (const [name, value] of [
+        ['breaks', 'A\n\nb'],
+        ['spaced', 'A\n\nb'],
+        ['missing', 'A\nb'],
+        ['doubled', 'A\n\n\nb'],
+      ])
+        assert.equal((await browser.field(leave, refOf(text, name)))?.value, value, name)
+      assert.ok((await browser.enter(leave, refOf(text, 'missing'), 'A\n\nb')).refused)
+      assert.ok((await browser.enter(leave, refOf(text, 'doubled'), 'A\n\nb')).refused)
+      // The next attempt loads the page anew and finds its box empty.
+      const again = await browser.open(leave, url)
+      assert.match(again.text, /"paragraphs" \(blank/)
+      assert.equal(await browser.stillEntered(leave), false)
+      await browser.close('editors')
     },
   )
 

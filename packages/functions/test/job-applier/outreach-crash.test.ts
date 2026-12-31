@@ -488,9 +488,10 @@ void test('in the background browser only the verified text is sent, and once', 
       async (at) => {
         if (at === 'claimed') {
           assert.ok((await set(a.text + '!')).refused)
-          await set(a.text)
           assert.ok((await press('Send')).refused)
+          assert.equal((await set(a.text)).exact, true)
         }
+        // The app compares the box itself, so the worker's own readback counts for nothing.
         if (at !== 'verified') return
         assert.ok((await press('Send without a note')).refused)
         await press('Send')
@@ -504,6 +505,75 @@ void test('in the background browser only the verified text is sent, and once', 
   await host.windowPassed()
   await until('the send', async () => (await host.state('alex')) === 'sent')
   assert.deepEqual(clicks, ['set ' + a.text, 'click Send'])
+})
+
+void test('a released message that no click can have sent is kept, and any other is uncertain', async (t) => {
+  // What the worker clicks after the text is in the box, and whether the page spoiled the text.
+  const cases = [
+    { spoils: true, clicks: ['Send'], end: 'blocked' },
+    { clicks: [], end: 'blocked' },
+    { clicks: ['Unknown icon'], end: 'uncertain' },
+    { clicks: ['Send'], end: 'uncertain' },
+    { clicks: [], end: 'blocked', killed: true },
+    { clicks: ['Send'], end: 'uncertain', killed: true },
+    { clicks: [], end: 'uncertain', use: 'person' },
+  ]
+  for (const { spoils, clicks, end, killed, use = 'background' } of cases) {
+    const a = { ...lead('alex'), text: 'Hi Alex,\n\nIt’s me.' }
+    const host = await app(t, { '42': { account, leads: [a] } })
+    const services = { kysely: host.db, catalogSheets: localSheetStore(host.db) }
+    let reached = false
+    host.finishes(async (request) => {
+      await host.queue.begin({ ...request, kind: request.capability, provider: 'stand-in' })
+      assert.equal(request.browser!.use, use)
+      if (use === 'person') {
+        await send(request.prompt, request.steps!.answer, [], async (at) => {
+          if (at === 'claimed') throw new Error('stops')
+        }).catch(() => {})
+        return '{"blocked":"review"}'
+      }
+      // The real request is already bound to the app's browser. Its inner context is the message.
+      const inner = (request.steps!.context as { inner: never }).inner
+      const own = { ...request, steps: { ...request.steps!, context: inner } }
+      const { call, did } = standInBrowser(services, 'outreach', own, { spoils })
+      await send(
+        request.prompt,
+        (step) => call(step.name, step.input),
+        [],
+        async (at) => {
+          if (at !== 'claimed') return
+          const { exact, stop } = await call('browser_set', { ref: 1, value: a.text })
+          assert.deepEqual([exact, !!stop], [!spoils, !!spoils])
+          for (const name of clicks) await call('browser_click', { ref: 2 }, { names: [name] })
+          throw new Error('stops')
+        },
+      ).catch(() => {})
+      assert.deepEqual(did.slice(1), spoils ? [] : clicks.map((name) => 'click ' + name))
+      reached = true
+      return killed ? never() : '{"blocked":"review"}'
+    })
+    await host.start()
+    const { backgroundBrowser } = host.services()
+    await backgroundBrowser.choose(use as 'background')
+    await backgroundBrowser.record('signed_in')
+    await host.outreach(approval('42', a))
+    await host.windowPassed()
+    if (killed) {
+      await until('the wall', () => reached)
+      await host.crash()
+      await sql`update workflow_runs set status='failed'`.execute(host.db)
+      await host.start()
+      await host.check()
+    }
+    await until('the end', async () => (await host.state('alex')) === end)
+    const [{ revision, text }] = (await host.outreach({ jobId: '42', action: 'read' })).leads
+    assert.equal(text, a.text)
+    if (end === 'blocked') {
+      const { leads } = await host.outreach({ ...approval('42', a), revision })
+      assert.equal(leads[0].state, 'queued')
+    }
+    await host.crash()
+  }
 })
 
 void test('a send moves to the person’s browser only while nothing was begun', async (t) => {
@@ -539,7 +609,7 @@ void test('a send moves to the person’s browser only while nothing was begun',
       begun ? ['background'] : ['background', 'person'],
     )
     assert.equal(sends.length, begun ? 0 : 1)
-    assert.equal(await host.state('alex'), begun ? 'uncertain' : 'sent')
+    assert.equal(await host.state('alex'), begun ? 'blocked' : 'sent')
     await host.crash()
   }
 })
@@ -554,6 +624,7 @@ void test('an assistant that gives up without a call is asked again, and never a
   ] as const) {
     const a = { ...lead('alex'), connection: 'none', text: note }
     const host = await app(t, { '42': { account, leads: [a] } })
+    const services = { kysely: host.db, catalogSheets: localSheetStore(host.db) }
     const sends: string[] = []
     let works = false
     host.ends(async (request) => {
@@ -563,7 +634,16 @@ void test('an assistant that gives up without a call is asked again, and never a
       }
       if (!works && host.asked.length <= given)
         return { error: { code: 'invalid_output', message: noCall, effects: 'none' } }
-      await send(request.prompt, request.steps!.answer, sends)
+      const context = (request.steps!.context as { inner: never }).inner
+      const { call } = standInBrowser(services, 'outreach', {
+        ...request,
+        steps: { ...request.steps!, context },
+      })
+      const step = (each: StepCall) => call(each.name, each.input)
+      await send(request.prompt, step, sends, async (at) => {
+        if (at === 'claimed') await call('browser_set', { ref: 1, value: note })
+        if (at === 'verified') await call('browser_click', { ref: 2 }, { names: ['Send'] })
+      })
       return { answer: '{}' }
     })
     await host.start()
