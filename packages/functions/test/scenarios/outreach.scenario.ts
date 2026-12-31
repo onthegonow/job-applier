@@ -5,6 +5,16 @@ export const outreachScenario = pikkuScenario<void, void>({
   tags: ['filled'],
   func: async (_services, _data, { scenario, virtualUsers }) => {
     const { visitor, assistant } = virtualUsers
+    await scenario.when('schedule', 'runsSchedule', { name: 'monitorOutreach' })
+    await scenario.when(
+      'looks at LinkedIn',
+      'answersTasks',
+      { tasks: ['look at LinkedIn'] },
+      { virtualUser: assistant },
+    )
+    await scenario.then('sent by hand', 'seesWhatWasSentByHand', undefined, {
+      virtualUser: visitor,
+    })
     await scenario.when('asks for people', 'asksForPeople', undefined, { virtualUser: visitor })
     await scenario.when(
       'finds people',

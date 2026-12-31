@@ -76,7 +76,8 @@ void test(
     const put = (name: string, value: unknown) =>
       writeFileSync(join(root, name), JSON.stringify(value))
     put('local/outreach/queue.json', {
-      boards: { '43': { account, leads: [alex] } },
+      // LinkedIn was just looked at, so no look at it is due in between.
+      boards: { '43': { account, checked: Date.now(), leads: [alex] } },
       deadline: 1,
     })
     put('local/sheet.json', { spreadsheet: 'synthetic-sheet' })

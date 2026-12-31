@@ -117,22 +117,20 @@ export const linkedinOutreach = pikkuWorkflowFunc({
         }
       }
       if (data.mode === 'recover') {
-        const due = await workflow.do(
-          'Find conversations to check',
-          'findOutreachReplyChecks',
-          null,
-          { retries: 2, retryDelay: '2s' },
-        )
+        const due = await workflow.do('See what is due', 'findOutreachReplyChecks', null, {
+          retries: 2,
+          retryDelay: '2s',
+        })
         for (const jobId of due.jobIds) {
           const checking = await workflow.do(
-            `Check replies for ${jobId}`,
+            `Search again for ${jobId}`,
             'searchOutreachLeads',
-            { runId: workflow.runId, jobId: jobId, search: 'monitor', waits: true },
+            { runId: workflow.runId, jobId: jobId, search: 'find', waits: true },
             { retries: 0 },
           )
           if (checking.task) {
             await workflow.do(
-              `Wait for the replies for ${jobId}`,
+              `Wait for the search for ${jobId}`,
               'waitForTextTask',
               checking.task,
               {
@@ -142,12 +140,34 @@ export const linkedinOutreach = pikkuWorkflowFunc({
               },
             )
             await workflow.do(
-              `Save the replies for ${jobId}`,
+              `Save the search for ${jobId}`,
               'saveOutreachSearch',
               { runId: workflow.runId, jobId: jobId, task: checking.task },
               { retries: 2, retryDelay: '2s' },
             )
-            await workflow.do(`Clear the check for ${jobId}`, 'clearTextTask', checking.task, {
+            await workflow.do(`Clear the search for ${jobId}`, 'clearTextTask', checking.task, {
+              retries: 2,
+              retryDelay: '2s',
+            })
+          }
+          processed = true
+        }
+        // One look for all applications. It only reads, but it is not asked twice.
+        if (due.check) {
+          const checking = await workflow.do('Check LinkedIn', 'checkLinkedIn', run, { retries: 0 })
+          if (checking.task) {
+            await workflow.do('Wait for the LinkedIn check', 'waitForTextTask', checking.task, {
+              retries: 2,
+              retryDelay: '2s',
+              compensate: false,
+            })
+            await workflow.do(
+              'Save the LinkedIn check',
+              'saveLinkedInCheck',
+              { runId: workflow.runId, task: checking.task },
+              { retries: 2, retryDelay: '2s' },
+            )
+            await workflow.do('Clear the LinkedIn check', 'clearTextTask', checking.task, {
               retries: 2,
               retryDelay: '2s',
             })

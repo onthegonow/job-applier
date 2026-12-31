@@ -64,6 +64,7 @@ async function app(t: TestContext, boards: object) {
   return {
     ...host,
     asked,
+    sendsAsked: () => asked.filter(({ capability }) => capability === 'browser.act').length,
     queue,
     /** An assistant whose whole turn happens inside the step. */
     finishes: (work: (request: Request) => Promise<string>) =>
@@ -152,6 +153,8 @@ const approval = (jobId: string, l: ReturnType<typeof lead>) => ({
   revision: l.revision,
   text: l.text,
 })
+/** A look at LinkedIn that saw nobody. */
+const nobodySeen = JSON.stringify({ account, people: [] })
 const never = () => new Promise<never>(() => {})
 
 const endOf = (moment: Moment) => (moment === 'opened' ? 'blocked' : 'uncertain')
@@ -164,6 +167,7 @@ for (const moment of ['opened', 'claimed', 'sent'] as const)
     const sends: string[] = []
     let stopped = false
     host.finishes(async (request) => {
+      if (request.capability === 'browser.read') return nobodySeen
       await send(request.prompt, request.steps!.answer, sends, async (at) => {
         if (at !== moment) return
         stopped = true
@@ -188,7 +192,7 @@ for (const moment of ['opened', 'claimed', 'sent'] as const)
     await host.start()
     await host.check()
     await until('the second check', host.settled)
-    assert.equal(host.asked.length, 1)
+    assert.equal(host.sendsAsked(), 1)
     assert.equal(sends.length, moment === 'sent' ? 1 : 0)
     assert.equal(await host.state('alex'), endOf(moment))
     assert.equal(await host.browser(), null)
@@ -216,9 +220,11 @@ for (const moment of ['opened', 'verified'] as const)
     assert.equal(await host.state('alex'), endOf(moment))
     assert.equal(await host.failures(), 1)
     assert.equal(await host.browser(), null)
+    // LinkedIn is read to learn what became of the message. Nothing is sent again.
     await host.check()
+    await (await host.claim()).submit(JSON.parse(nobodySeen))
     await until('the check', host.settled)
-    assert.equal(host.asked.length, 1)
+    assert.equal(host.sendsAsked(), 1)
     assert.equal(await host.state('alex'), endOf(moment))
   })
 

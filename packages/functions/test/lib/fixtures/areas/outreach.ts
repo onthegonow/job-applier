@@ -54,6 +54,19 @@ export const newcomer = {
   text: 'Hello Noor, I applied for the synthetic role on your team and would like to connect.',
 }
 
+/** What LinkedIn shows later: the person wrote to somebody by hand, and got an answer. */
+export const byHand = { text: 'Hello Zoë, I wrote this myself.', reply: 'Good to hear from you.' }
+export const linkedInNow = () => ({
+  account,
+  people: [
+    {
+      ...{ id: people[2].id, address: people[2].id, connection: 'connected', reply: byHand.reply },
+      sent: { text: byHand.text, at: new Date().toISOString(), exact: true, by: 'message' },
+    },
+    { id: people[3].id, address: people[3].id, connection: 'connected' },
+  ],
+})
+
 export const moments = ['opened', 'claimed', 'verified', 'sent'] as const
 export type Moment = (typeof moments)[number]
 const Reply = z.object({ text: z.string().optional(), sendAllowed: z.boolean().optional() })

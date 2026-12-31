@@ -34,6 +34,10 @@ import {
   reserveBrowser,
   settleRun,
 } from '../../src/job-applier/outreach-run.js'
+import { saveCheck, startCheck } from '../../src/job-applier/outreach-check.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
+import { storedTask } from '../../src/providers/stored-task.js'
+import { taskQueue } from '../../src/providers/task-queue.js'
 import { readChecks } from '../../src/refresh/checks.js'
 import { saveSettings } from '../../src/refresh/settings.js'
 import { syntheticDatabase, syntheticFiles } from '../lib/fixtures/synthetic.js'
@@ -386,7 +390,7 @@ void test('Only one run has the browser, and only its own rows are settled', asy
     [jobA]: { account, leads: [saved('queued'), saved('sent', third, { sentAt: 1 })] },
     [jobB]: { account, leads: [saved('queued', other)] },
   })
-  assert.deepEqual((await dueReplyChecks(services)).jobIds, [jobA])
+  assert.deepEqual(await dueReplyChecks(services), { jobIds: [], check: true })
   assert.equal(await approvalsSettled(db), true)
   assert.equal(await reserveBrowser(db, 'one', runs('one')), true)
   assert.equal(await reserveBrowser(db, 'one', runs('one')), true)
@@ -426,7 +430,7 @@ void test('The daily limit holds approvals for another day, and unknown sends co
   const draft = saved('draft', third)
   const { db, services } = await store(t, {
     [jobA]: { account, checked: Date.now(), leads: [tried, saved('queued', other)] },
-    [jobB]: { account, leads: [draft] },
+    [jobB]: { account, checked: Date.now(), leads: [draft] },
   })
   const leads = () => db.updateTable('jobApplierOutreachLeads')
   assert.deepEqual((await saveCaps(db, { invitations: 1 })).invitations, { sent: 1, cap: 1 })
@@ -459,6 +463,115 @@ void test('The daily limit holds approvals for another day, and unknown sends co
   assert.equal(await monitoringDue(services, runs()), true)
   assert.equal((await chooseMessages(db, 'one', runs('one'))).messages.length, 1)
 })
+void test('One look at LinkedIn finds what was sent by hand, and never mistakes a name for a person', async (t) => {
+  const at = (id: string) => `https://www.linkedin.com/in/${id}/`
+  const draft = (id: string, more: object = {}) =>
+    saved('draft', at(id), { connection: 'none', text: 'My draft', ...more })
+  const claimedAt = Date.now() - 3_600_000
+  const thread = 'invented-conversation'
+  const { db, services } = await store(t, {
+    [jobA]: {
+      account,
+      leads: [
+        ...[draft('noted'), draft('answered'), draft('same-name'), draft('accepted'), draft('zoë')],
+        saved('blocked', at('blank'), { connection: 'none' }),
+        saved('uncertain', at('unsure'), { claimedAt, text: 'Went out?' }),
+        saved('uncertain', at('older'), { claimedAt, text: 'Went out?' }),
+        saved('sent', at('waiting'), {
+          sentAt: 5,
+          connection: 'pending',
+          text: 'By the app',
+          thread,
+        }),
+        saved('queued', at('queued')),
+      ],
+    },
+    [jobB]: { account, leads: [draft('answered'), draft('unseen')] },
+  })
+  const asked: string[] = []
+  const wrote = (text: string, by = 'message', exact = true) => ({
+    ...{ text, by, exact, at: new Date(claimedAt - 7 * 86_400_000).toISOString() },
+  })
+  const seen = (id: string, more: object) => ({ id: at(id), address: at(id), ...more })
+  const people = [
+    seen('noted', { connection: 'pending', sent: wrote('By hand', 'invitation', false) }),
+    seen('answered', { connection: 'connected', sent: wrote('Hello by hand'), reply: 'Gladly' }),
+    // The same name, but LinkedIn led to somebody else, or to nobody that was confirmed.
+    { ...seen('same-name', { sent: wrote('To another') }), address: at('same-name-2') },
+    { id: at('unseen'), connection: 'connected', sent: wrote('Only the name matched') },
+    seen('accepted', { connection: 'connected' }),
+    { ...seen('zoë', { connection: 'connected' }), address: at('zo%C3%AB') },
+    seen('blank', { connection: 'pending' }),
+    seen('unsure', { connection: 'pending', sent: wrote('Went  out?', 'invitation', false) }),
+    seen('older', { connection: 'connected', sent: wrote('A greeting last week') }),
+    { id: at('waiting'), thread, connection: 'connected', reply: 'Thanks' },
+    seen('queued', { connection: 'connected', sent: wrote('By hand') }),
+  ]
+  const queued = taskQueue(db)
+  setProviderForTests({
+    id: 'stand-in',
+    ...storedTask(queued, 'stand-in', {} as never),
+    status: () => Promise.reject(new Error('Not asked')),
+    start: async ({ taskId, runId, capability, deadlineMs, browser, prompt }) => {
+      asked.push(prompt)
+      const task = { taskId, runId, kind: capability, deadlineMs, browser, provider: 'stand-in' }
+      await queued.store({ ...task, once: false }, Date.now(), {
+        answer: JSON.stringify({ account, people }),
+      })
+    },
+  })
+  t.after(() => setProviderForTests(null))
+  await reserveBrowser(db, 'one', runs('one'))
+  const { task } = await startCheck(services, { runId: 'one' }, { invocationId: 'a', runId: 'one' })
+  assert.equal(asked.length, 1, 'one task for both applications')
+  assert.equal(asked[0].match(/in\/answered\//g)?.length, 1, 'and each person once')
+  assert.match(asked[0], /read the page again, up to three times, before you/)
+  assert.doesNotMatch(asked[0], /in\/queued\/|My draft|By the app/)
+  assert.equal((await loadBoard(db, jobB))?.search, 'monitor')
+  assert.deepEqual(await saveCheck(services, { runId: 'one', task: task! }), { checked: true })
+  const rows = async (jobId: string) =>
+    Object.fromEntries(
+      (await loadBoard(db, jobId))!.leads.map((l) => [
+        l.id.split('/')[4],
+        [l.state, l.connection, l.text],
+      ]),
+    )
+  assert.deepEqual(await rows(jobA), {
+    noted: ['sent', 'pending', 'By hand'],
+    answered: ['replied', 'connected', 'Hello by hand'],
+    'same-name': ['draft', 'none', 'My draft'],
+    accepted: ['draft', 'connected', 'My draft'],
+    zoë: ['draft', 'connected', 'My draft'],
+    blank: ['sent', 'pending', ''],
+    unsure: ['sent', 'pending', 'Went  out?'],
+    older: ['uncertain', saved('draft').connection, 'Went out?'],
+    waiting: ['replied', 'connected', 'By the app'],
+    queued: ['queued', saved('draft').connection, saved('draft').text],
+  })
+  // On another application the same person stays a draft, which cannot go out.
+  assert.deepEqual(await rows(jobB), {
+    answered: ['draft', 'connected', 'My draft'],
+    unseen: ['draft', 'none', 'My draft'],
+  })
+  const { leads, search, checked } = (await loadBoard(db, jobA))!
+  assert.deepEqual([search, !!checked], [undefined, true])
+  const [noted] = leads
+  assert.deepEqual(
+    [noted.sentAt, noted.sentAtApproximate, noted.invite],
+    [claimedAt - 7 * 86_400_000, true, true],
+  )
+  const start = async () => assert.fail('nothing may start')
+  const approve = (jobId: string, l: (typeof leads)[number]) =>
+    outreach(
+      services,
+      { jobId, action: 'approve', id: l.id, revision: l.revision, text: l.text },
+      start,
+    )
+  await assert.rejects(approve(jobA, noted), /Already processed/)
+  await assert.rejects(approve(jobB, (await loadBoard(db, jobB))!.leads[0]), /Review draft/)
+  // The same answer saved again changes nothing.
+  assert.deepEqual(await saveCheck(services, { runId: 'one', task: task! }), { checked: false })
+})
 void test('Replies are looked for at the interval, sooner after a failure, and never where nobody is waited for', async (t) => {
   const hour = 3_600_000
   const now = Date.now()
@@ -471,22 +584,22 @@ void test('Replies are looked for at the interval, sooner after a failure, and n
     [jobB]: open(now - 2 * hour, other),
   })
   const look = async (at = now) => {
-    const { at: next, jobIds } = await replyChecks(db, () => jobs(services), at)
-    return { next: next && (next - now) / hour, jobIds }
+    const { at: next, check } = await replyChecks(db, () => jobs(services), at)
+    return { next: next && (next - now) / hour, check }
   }
   const set = (jobId: string, values: { attemptedAt?: number; error?: string }) =>
     db.updateTable('jobApplierOutreachBoards').set(values).where('jobId', '=', jobId).execute()
-  assert.deepEqual(await look(), { next: 3, jobIds: [] })
+  assert.deepEqual(await look(), { next: 3, check: false })
   saveSettings({ linkedinIntervalHours: 1 })
-  assert.deepEqual(await look(), { next: -2, jobIds: [jobA, jobB] })
-  // One failure holds back all of them for half an hour. Then the one that failed goes last.
+  assert.deepEqual(await look(), { next: -2, check: true })
+  // A failure holds the next look back for half an hour.
   await set(jobA, { attemptedAt: now, error: 'timeout' })
-  assert.deepEqual(await look(), { next: 0.5, jobIds: [] })
-  assert.deepEqual((await look(now + hour / 2)).jobIds, [jobB, jobA])
+  assert.deepEqual(await look(), { next: 0.5, check: false })
+  assert.equal((await look(now + hour / 2)).check, true)
   // LinkedIn asks for the person, so it is left alone for a whole interval.
   saveSettings({ linkedinIntervalHours: 6 })
   await set(jobA, { error: 'review' })
-  assert.deepEqual(await look(now + 5 * hour), { next: 6, jobIds: [] })
+  assert.deepEqual(await look(now + 5 * hour), { next: 6, check: false })
 
   const seen = async (paused = false) => {
     const known = { jobs: await jobs(services), setup: null, paused, mailRuns: false }
@@ -504,7 +617,7 @@ void test('Replies are looked for at the interval, sooner after a failure, and n
     `update job_applier_applications set data_json=json_set(data_json,'$.status','Rejected') where job_id='${jobA}'`,
   )
   raw.exec(`update job_applier_outreach_leads set state='replied' where job_id='${jobB}'`)
-  assert.deepEqual(await look(now + 99 * hour), { next: null, jobIds: [] })
+  assert.deepEqual(await look(now + 99 * hour), { next: null, check: false })
   assert.deepEqual((await seen())[1], ['linkedin', 'idle', null])
   saveSettings({ linkedinEnabled: false, enabled: false })
   assert.deepEqual(await seen(), [
