@@ -26,7 +26,7 @@ import { jobApplierPaths } from '../../src/job-applier/storage.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
 import { setMachineForTests } from '../../src/providers/detect.js'
 import { bakerReading } from '../lib/fixtures/areas/documents.js'
-import { assistantServer } from '../providers/assistant-server.test.js'
+import { assistantServer } from '../lib/fixtures/assistant-server.js'
 
 type Node = z.infer<typeof ResumeNode>
 type Preview = z.infer<typeof MergePreview>

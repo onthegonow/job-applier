@@ -18,7 +18,7 @@ import {
   mcpClient,
   plugin,
   type McpClient,
-} from './assistant-server.test.js'
+} from '../lib/fixtures/assistant-server.js'
 import { outreachSteps } from '../../src/job-applier/outreach-steps.js'
 import { bindSteps, type StepHandler } from '../../src/providers/task-steps.js'
 import { complete, contractCases } from './contract-cases.js'
@@ -98,8 +98,11 @@ async function setup(t: TestContext, options = {}) {
 
 void test('an unclaimed task outlives its deadline, which counts from the claim', async (t) => {
   const { provider, client } = await setup(t)
-  const run = complete(provider, request({ deadlineMs: 250 }))
-  await sleep(300)
+  const run = complete(provider, request())
+  while ((await provider.check('synthetic-task')).state !== 'waiting') await sleep(5)
+  // Twice its deadline passes.
+  const clock = Date.now
+  t.mock.method(Date, 'now', () => clock() + 20_000)
   assert.deepEqual(await provider.check('synthetic-task'), { state: 'waiting' })
   const { taskId, claimToken } = await claimNext(client)
   await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })

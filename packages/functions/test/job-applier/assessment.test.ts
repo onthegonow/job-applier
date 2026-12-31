@@ -16,6 +16,7 @@ import { extractionContext, acceptExtraction } from '../../src/job-applier/requi
 import { keepAssessment, lookForAssessment } from '../../src/job-applier/document-evidence.js'
 import { DocumentContext } from '../../src/job-applier/outline.schemas.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
+import { skipRetryDelays } from '../lib/fixtures/quick-retries.js'
 import { freshDatabase } from '../lib/fixtures/synthetic.js'
 import type { GoogleSheetsGateway } from '../../src/job-applier/google-sheets.js'
 
@@ -121,6 +122,7 @@ void test('an extraction checks the archived hash before local deduplication', a
 })
 
 void test('citation edits persist independently, are replay safe, and attach only to the requested document and requirement', async (t) => {
+  skipRetryDelays(t)
   const paths = workspace()
   t.after(() => rmSync(paths.root, { recursive: true, force: true }))
   const criterion = { text: 'Leadership', quote: 'Lead two teams.', group: 'core' as const }

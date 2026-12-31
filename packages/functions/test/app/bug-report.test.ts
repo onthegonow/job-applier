@@ -6,7 +6,7 @@ import { BugReportInput, SendBugReportInput } from '../../src/functions/app/bug-
 import { bugReport, goals, logTail } from '../../src/job-applier/bug-report.js'
 import { installedVersion } from '../../src/job-applier/updates.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
-import { setup } from './harness.test.js'
+import { setup } from '../lib/fixtures/harness.js'
 
 // Everything a report must never hold. All of it is made up.
 const secrets = [

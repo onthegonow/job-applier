@@ -172,7 +172,7 @@ void test('a run that started before the crash is resumed, not started again', a
   )
 })
 
-void test('a render that keeps failing shows as failed, and saving again retries it', async (t) => {
+void test('a render that keeps failing shows as failed, and only saving again retries it', async (t) => {
   const f = await setup(t)
   // A file where the output folder belongs makes publishing impossible.
   writePrivate(join(f.paths.applier, '42/output'), 'in the way')
@@ -182,7 +182,10 @@ void test('a render that keeps failing shows as failed, and saving again retries
   assert.equal(await state(), 'pending')
   const [run] = await f.settled()
   assert.equal(run.status, 'failed')
+  // Nor does the next launch try the same again.
+  await f.start()
   assert.equal(await state(), 'failed')
+  assert.equal((await f.letterRuns()).length, 1)
   rmSync(join(f.paths.applier, '42/output'))
   await f.post('/editor/editCoverLetter', save(version, 'Text.'))
   assert.equal(await state(), 'pending')
@@ -194,17 +197,6 @@ void test('a render that keeps failing shows as failed, and saving again retries
   assert.equal(await state(), 'failed')
   await f.start()
   await f.ready()
-})
-
-void test('a permanent failure is not started again at the next launch', async (t) => {
-  const f = await setup(t)
-  writePrivate(join(f.paths.applier, '42/output'), 'in the way')
-  await letters('save', '42', { version: f.draft.version, text: 'Never fits.' }, f.paths)
-  await f.start()
-  await f.settled()
-  await f.start()
-  assert.equal((await f.post('/editor/tracker', {})).jobs[0].letterPdf, 'failed')
-  assert.equal((await f.letterRuns()).length, 1)
 })
 
 void test('unchecking stops the render and rechecking the same revision makes it', async (t) => {

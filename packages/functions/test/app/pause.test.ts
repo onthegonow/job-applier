@@ -21,8 +21,8 @@ import {
   waitForAssistantTasks,
 } from '../../src/functions/assistant/tasks.function.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
-import { bindTo } from '../providers/assistant-server.test.js'
-import { setup } from './harness.test.js'
+import { bindTo } from '../lib/fixtures/assistant-server.js'
+import { setup } from '../lib/fixtures/harness.js'
 
 const claim = 'claimAssistantTurn'
 const turn = 'startAssistantTurn'

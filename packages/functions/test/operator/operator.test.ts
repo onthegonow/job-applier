@@ -7,7 +7,7 @@ import { operate } from '../../../../scripts/lead.js'
 import { jobApplierPaths, writeJson } from '../../src/job-applier/storage.js'
 import { saveMail } from '../../src/mail/mail-store.js'
 import { MailItem } from '../../src/mail/mail.schemas.js'
-import { assistantServer, mcpClient } from '../providers/assistant-server.test.js'
+import { assistantServer, mcpClient } from '../lib/fixtures/assistant-server.js'
 
 const generated = (file: string) =>
   JSON.parse(readFileSync(fileURLToPath(new URL('../../.pikku/' + file, import.meta.url)), 'utf8'))

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, test } from 'node:test'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { skipRetryDelays } from './lib/fixtures/quick-retries.js'
 import { jobApplierPaths, writeJson } from '../src/job-applier/storage.js'
 import {
   archiveIntake,
@@ -173,7 +174,8 @@ void test('plans a separate sort and preserves the tracker fields a person edits
   assert.deepEqual(buildTrackerPlan(untracked, [], profile, 0), { writes: [], sort: [] })
 })
 
-void test('an intake uses an expiring token; concurrent submissions and archive retries are safe', async () => {
+void test('an intake uses an expiring token; concurrent submissions and archive retries are safe', async (t) => {
+  skipRetryDelays(t)
   const intake = newIntake('local-owner', paths, 0)
   const token = intake.path.split('/').at(-1)!
   assert.throws(() => getIntake(token, paths, 300_000), /expired/)

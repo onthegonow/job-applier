@@ -14,11 +14,11 @@ import {
   startTextCheck,
   watchTextTask,
 } from '../../src/functions/assistant/text-task.function.js'
-import { claudeHasPlugin } from './assistant-server.test.js'
+import { claudeHasPlugin } from '../lib/fixtures/assistant-server.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { openGates } from '../../src/job-applier/open-gates.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
-import { database } from './assistant-server.test.js'
+import { database } from '../lib/fixtures/assistant-server.js'
 import { fakeProvider, type FakeReply } from './fake-provider.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { setEnv } from '../lib/fixtures/set-env.js'

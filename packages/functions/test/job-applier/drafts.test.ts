@@ -5,8 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ensureResumeReady, comparison, resume } from '../../src/job-applier/drafts.js'
 import { fingerprint, writePrivate, writeJson } from '../../src/job-applier/storage.js'
+import { skipRetryDelays } from '../lib/fixtures/quick-retries.js'
 
 void test('compares drafts, escapes edited text, preserves regional separation and rejects conflicting changes atomically', async (t) => {
+  skipRetryDelays(t)
   const root = mkdtempSync(join(tmpdir(), 'editor-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const dir = join(root, 'local/cv-editor')
