@@ -101,8 +101,9 @@ export const changeJobTracker = pikkuSessionlessFunc({
       false,
       workflowService,
     )
-    // Ticking the résumé or applying with it approves every line in it.
-    if (data.patch?.completed?.includes('resume') || data.patch?.status === 'Applied')
+    // Ticking the résumé or the letter, or applying with them, approves every line in them.
+    const done = data.patch?.completed
+    if (done?.includes('resume') || done?.includes('letter') || data.patch?.status === 'Applied')
       await rpc.invoke('keepLinesSoon', { jobId: row.id })
     if (letterChecked) {
       for (const pdf of await savedLetterPdf({ kysely, catalogSheets, logger }, row.id)) {

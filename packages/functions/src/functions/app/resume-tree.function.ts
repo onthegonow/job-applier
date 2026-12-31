@@ -31,7 +31,7 @@ import {
   SetMainResumeInput,
   UpdateResumeInput,
 } from '../../job-applier/resume-tree.schemas.js'
-import { approveExported } from '../../learning/approved-lines.js'
+import { approveExported, saveApprovedLines } from '../../learning/approved-lines.js'
 import { unlessItFails } from '../../learning/learning-store.js'
 import { readRequirementsSoon } from '../../requirements/taken-up.js'
 
@@ -123,8 +123,14 @@ export const exportLetterPdf = pikkuSessionlessFunc({
   auth: false,
   input: ExportLetterPdfInput,
   output: ExportLetterPdfOutput,
-  func: async ({ kysely, workflowService }, { jobId }) =>
-    exportLetter({ kysely, workflowService }, jobId),
+  func: async ({ kysely, catalogSheets, workflowService, logger }, { jobId }) => {
+    const made = await exportLetter({ kysely, workflowService }, jobId)
+    if (made.state !== 'skipped')
+      await unlessItFails(logger, () =>
+        saveApprovedLines({ kysely, catalogSheets }, jobId, 'letter'),
+      )
+    return made
+  },
 })
 
 export const updateResume = pikkuSessionlessFunc({

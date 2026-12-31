@@ -110,7 +110,8 @@ export const saveResumeCoverage = pikkuSessionlessFunc({
   },
 })
 export const findApprovedLines = pikkuSessionlessFunc({
-  description: 'Find the wording the person approved in other résumés that this one could use.',
+  description:
+    'Find the wording the person approved in other résumés or letters that this one could use.',
   auth: false,
   input: DocumentContext,
   output: ApprovedLines,

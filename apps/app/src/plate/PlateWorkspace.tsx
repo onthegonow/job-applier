@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -28,6 +29,7 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
 } from '@project/blocks/ui/dropdown-menu'
+import { flushSync } from 'react-dom'
 import { cn } from '@project/blocks/lib/utils'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
@@ -35,7 +37,9 @@ import { HistoryButtons } from '@/components/editor/HistoryButtons'
 import { asI18n, m } from '@/i18n/messages'
 import { useSearch } from '@tanstack/react-router'
 import { focused, useLanding } from '@/lib/landing'
+import { setLineTarget } from '@/lib/line-targets'
 import { usePaneOpen } from '@/lib/pane'
+import { Reused } from '@/components/Reused'
 import { markPrompts } from '@/lib/passages'
 import {
   type Discussion,
@@ -48,11 +52,11 @@ import {
 } from './Discussion'
 import { decided, type Decided } from './decisions'
 import { fixedFields, templateLines, type Place } from './fields'
-import type { Value } from 'platejs'
+import type { TText, Value } from 'platejs'
 import type { AnnotationInput } from '../../../../packages/functions/src/job-applier/annotations.schemas'
 import type { Suggestion } from './suggestion'
 import { EditGroups, Impact } from './SuggestionPanel'
-import { makeDocument, project, resolveSuggestions } from './model'
+import { insertSentence, makeDocument, project, resolveSuggestions, suggestLine } from './model'
 
 type LineStyle = { className: string; lead?: string; end?: string; joined?: boolean }
 const Styles = createContext(new Map<string, LineStyle>())
@@ -192,6 +196,10 @@ type Props = {
   /** The rules behind each suggestion, by field. */
   shaped?: { baseline: boolean; fields: Record<string, string[]> }
   /** Stands above the changes. `show` marks a line and its requirements. */
+  /** The name under which the table of approved lines finds this editor. */
+  reuseKey?: string
+  /** Brings the editor in view, before a line of that table is put in. */
+  onReuse?: () => void
   summary?: (show: (field: string, requirementIds: string[]) => void) => ReactNode
 }
 export function PlateWorkspace({
@@ -211,6 +219,8 @@ export function PlateWorkspace({
   onPrint,
   shaped,
   summary,
+  reuseKey,
+  onReuse,
 }: Props) {
   const { order, styles, bullets, places } = useMemo(() => layout(html ?? ''), [html])
   const [value, setValue] = useState(
@@ -245,7 +255,13 @@ export function PlateWorkspace({
   const changes: (Suggestion & { id: string })[] = proposals
     .filter((c) => pending.has(c.field))
     .map((c) => ({ ...c, id: c.field }))
-  for (const [id, { field, added, removed }] of authored) {
+  for (const [id, { field, added, removed, reused }] of authored) {
+    if (reused) {
+      const { text, from: approvedFor, requirementIds } = reused
+      const reason = m.lab__replacement({ removed: fields[field] })
+      changes.push({ id, field, text, approvedFor, requirementIds, reason })
+      continue
+    }
     changes.push({
       id,
       field,
@@ -314,7 +330,9 @@ export function PlateWorkspace({
         const own = authored.get(id)
         if (!own) return []
         const kind = accept ? ('accept' as const) : ('reject' as const)
-        const text = { before: own.removed, after: own.added }
+        const text = own.reused
+          ? { before: fields[own.field], after: own.reused.text }
+          : { before: own.removed, after: own.added }
         return [{ id: crypto.randomUUID(), kind, thread: id, ...text }]
       }),
     )
@@ -323,6 +341,46 @@ export function PlateWorkspace({
       .suggestion.withoutSuggestions(() => resolveSuggestions(editor, ids, accept))
     choose('')
   }
+  const viewing = locked || mode === 'viewing'
+  useEffect(() => {
+    if (!reuseKey) return
+    const open = new Set(
+      value.flatMap(({ field, children }) =>
+        typeof field === 'string' && children.some((leaf) => getInlineSuggestionData(leaf))
+          ? [field]
+          : [],
+      ),
+    )
+    setLineTarget(reuseKey, {
+      texts: fields,
+      open,
+      locked: viewing,
+      use(line, field) {
+        flushSync(() => {
+          onReuse?.()
+          if (!field) return
+          const index = editor.children.findIndex((block) => block.field === field)
+          if (index < 0) return
+          const id = crypto.randomUUID()
+          const next = suggestLine(editor.children[index].children as TText[], line, id)
+          editor
+            .getApi(SuggestionPlugin)
+            .suggestion.withoutSuggestions(() =>
+              editor.tf.withNewBatch(() =>
+                editor.tf.replaceNodes(next, { at: [index], children: true }),
+              ),
+            )
+          toggleComments(true)
+          setPlace(undefined)
+          select(id)
+        })
+        if (field) return
+        insertSentence(editor, line.text)
+        editor.tf.focus()
+      },
+    })
+    return () => setLineTarget(reuseKey)
+  }, [reuseKey, onReuse, value, fields, viewing, editor, toggleComments])
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col gap-2">
       <Styles.Provider value={styles}>
@@ -491,50 +549,53 @@ export function PlateWorkspace({
                       i,
                     ) => (
                       <div className="relative" key={id}>
-                        <Button
-                          ref={id === wanted ? landing.ref : undefined}
-                          variant="outline"
-                          size="comment"
-                          aria-pressed={id === selected}
-                          onClick={() => choose(id === selected ? '' : id)}
-                        >
-                          <span className="min-h-5 pe-16 text-xs text-muted-foreground">
-                            {m.changes__number({ number: i + 1 })}
-                          </span>
-                          <Impact impact={impact} requirements={requirements} />
-                          <span className="font-semibold">{asI18n(text)}</span>
+                        <div className="relative">
+                          <Button
+                            ref={id === wanted ? landing.ref : undefined}
+                            variant="outline"
+                            size="comment"
+                            aria-pressed={id === selected}
+                            onClick={() => choose(id === selected ? '' : id)}
+                          >
+                            <span className="min-h-5 pe-16 text-xs text-muted-foreground">
+                              {m.changes__number({ number: i + 1 })}
+                            </span>
+                            <Impact impact={impact} requirements={requirements} />
+                            <span className="font-semibold">{asI18n(text)}</span>
+                            <span>{asI18n(reason)}</span>
+                            {!authored.has(id) &&
+                              shaped?.fields[id]?.map((rule) => (
+                                <span key={rule} className="text-xs text-muted-foreground">
+                                  {m.rules__shaped({ rule })}
+                                </span>
+                              ))}
+                            {!!placeholder && (
+                              <span className="rounded bg-score-fair p-1 text-score-ink">
+                                {m.changes__prompt({ prompt: placeholder })}
+                              </span>
+                            )}
+                            {!!example && (
+                              <span className="rounded bg-muted p-2 text-xs">
+                                <strong>{m.changes__example()}</strong> {asI18n(example)}
+                              </span>
+                            )}
+                            <span className="flex flex-wrap gap-1">
+                              {requirementIds.map((id) => (
+                                <span key={id} className="rounded bg-muted px-1.5 py-0.5 text-xs">
+                                  {m.changes__requirement({
+                                    number: requirements.findIndex((r) => r.id === id) + 1,
+                                  })}
+                                </span>
+                              ))}
+                            </span>
+                          </Button>
+                          {/* On the edge of the button, where it takes no room, and not in it: the keyboard reaches it. */}
                           {!!approvedFor && (
-                            <span className="text-xs text-muted-foreground">
-                              {m.changes__approved({ job: approvedFor })}
-                            </span>
+                            <div className="absolute end-2 -bottom-2 flex">
+                              <Reused job={approvedFor} />
+                            </div>
                           )}
-                          <span>{asI18n(reason)}</span>
-                          {!authored.has(id) &&
-                            shaped?.fields[id]?.map((rule) => (
-                              <span key={rule} className="text-xs text-muted-foreground">
-                                {m.rules__shaped({ rule })}
-                              </span>
-                            ))}
-                          {!!placeholder && (
-                            <span className="rounded bg-score-fair p-1 text-score-ink">
-                              {m.changes__prompt({ prompt: placeholder })}
-                            </span>
-                          )}
-                          {!!example && (
-                            <span className="rounded bg-muted p-2 text-xs">
-                              <strong>{m.changes__example()}</strong> {asI18n(example)}
-                            </span>
-                          )}
-                          <span className="flex flex-wrap gap-1">
-                            {requirementIds.map((id) => (
-                              <span key={id} className="rounded bg-muted px-1.5 py-0.5 text-xs">
-                                {m.changes__requirement({
-                                  number: requirements.findIndex((r) => r.id === id) + 1,
-                                })}
-                              </span>
-                            ))}
-                          </span>
-                        </Button>
+                        </div>
                         <Replies
                           id={id}
                           onReject={

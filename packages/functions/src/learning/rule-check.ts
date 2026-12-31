@@ -64,6 +64,9 @@ export function properNames(texts: string[]) {
 
 const withoutSuffix = (name: string) =>
   name.replace(/[\s,]+(?:gmbh|inc|ltd|llc|ag|se|sa|bv|plc|corp|co|limited)\.?$/i, '')
+/** Whether a text names this company, with or without its legal form. */
+export const namesCompany = (text: string, company: string) =>
+  names(text, company) || names(text, withoutSuffix(company))
 /** Names on a résumé heading, such as “Title, Employer · City”, and the name without its suffix. */
 export function namesIn(heading: string) {
   const parts = heading.split(/[,;|·•()@/–—]|\s-\s|\bat\b/).map((part) => part.trim())

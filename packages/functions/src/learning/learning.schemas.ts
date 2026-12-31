@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { Subject } from '../job-applier/assessment.schemas.js'
 
 /** The main résumé that a job's copy comes from. */
 export const Resume = z.enum(['us', 'eu', 'eu-enterprise'])
@@ -133,6 +134,42 @@ export const SuggestRulesStatus = z.object({
   ready: z.boolean(),
   suggested: z.number(),
   refused: z.number(),
+})
+
+export const RequirementLinesInput = z.object({
+  jobId: Subject.shape.jobId,
+  document: z.enum(['resume', 'letter']),
+})
+/** One requirement with one approved line that shows it. A requirement without any has a row too. */
+export const RequirementLines = z.object({
+  rows: z.array(
+    z.object({
+      requirementId: z.string(),
+      requirement: z.string(),
+      /** Its place among this job's requirements. Null for one that only other jobs have. */
+      number: z.number().nullable(),
+      /** Empty when no line shows it yet. */
+      text: z.string(),
+      /** The employer and role a bullet stands under. */
+      place: z.string(),
+      /** The jobs whose résumé or letter has it, the newest first. */
+      jobs: z.array(z.object({ id: z.string(), name: z.string() })),
+      /** For a résumé: the fields it may replace in this job's résumé, on each side. */
+      fields: z.object({ us: z.array(z.string()).optional(), eu: z.array(z.string()).optional() }),
+      /** For a letter: the employer it is about, so that no other one gets it. */
+      names: z.string().nullable(),
+      status: z.enum(['covered', 'partial', 'similar', 'none']),
+      /** What it was matched to, when that only resembles this requirement. */
+      similar: z.string().nullable(),
+    }),
+  ),
+})
+export const RemoveMatchInput = z.object({
+  text: z.string().trim().min(1).max(12_000),
+  requirementId: z.string().min(1).max(200),
+  requirement: z.string().min(1).max(4000),
+  /** False takes the removal back. */
+  removed: z.boolean(),
 })
 
 // For the editor, which has no schema library of its own.

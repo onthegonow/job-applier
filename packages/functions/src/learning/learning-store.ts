@@ -354,6 +354,6 @@ export async function unlessItFails(
   try {
     await record()
   } catch (error) {
-    logger.warn('A résumé edit was saved but not recorded: ' + (error as Error).name)
+    logger.warn('An edit was saved but not recorded: ' + (error as Error).name)
   }
 }

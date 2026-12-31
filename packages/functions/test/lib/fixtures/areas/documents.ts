@@ -90,7 +90,8 @@ export const bakerLine = {
   before: bakerReading.summary[0],
   after: 'Leads a team that bakes bread for hospitals.',
 }
-export const bakerLetter = 'Dear team,\n\nI lead a team that bakes bread for hospitals.'
+export const bakerSentence = 'I lead a team that bakes bread for hospitals.'
+export const bakerLetter = 'Dear team,\n\n' + bakerSentence
 
 /** What the task's prompt says about the document, which is its last line. */
 export const documentAsked = (prompt: string) =>
@@ -135,6 +136,13 @@ export function bakerReviewed(prompt: string) {
       : finding,
   )
   return { ...bakerTailored(prompt), critique, before, validation: { ...validation, findings } }
+}
+/** The letter and its reviewer's judgement: its one sentence shows the first requirement. */
+export function bakerLetterReviewed(prompt: string) {
+  const { critique, validation } = judgedMissing(prompt)
+  const [first, ...rest] = validation.findings
+  const shown = { ...first, status: 'covered', reason: 'Shown', quotes: [bakerSentence] }
+  return { text: bakerLetter, critique, validation: { ...validation, findings: [shown, ...rest] } }
 }
 /** The reviewer's judgement of a document that says nothing about any requirement. */
 export function judgedMissing(prompt: string) {
