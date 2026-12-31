@@ -21,7 +21,15 @@ import { Paper } from '@/components/editor/Paper'
 import { Comparison, DocumentPane, PostingPane, visibleSides } from '@/components/editor/Comparison'
 import { useRequirements, ResumeChecklist } from '@/components/editor/Requirements'
 import { useExtraction } from '@/components/editor/Extraction'
-import { type ReactNode, useCallback, useMemo, useEffect, useRef, useState } from 'react'
+import {
+  type ReactNode,
+  useCallback,
+  useContext,
+  useMemo,
+  useEffect,
+  useRef,
+  useState,
+} from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
@@ -367,6 +375,7 @@ function Draft({
   const data = source.data
   const key = source.data?.version
   const { active, preview, paneKey, select } = useAttribution()
+  const linked = useContext(ReviewLinks)
   const citing = active?.kind === kind || preview?.kind === kind
   const generation = useResumeGeneration(
     readOnly ? '' : (jobId ?? ''),
@@ -502,8 +511,13 @@ function Draft({
             <Hint text={m.rules__title()}>
               <Button asChild size="icon-sm" variant="ghost">
                 <Link
+                  from="/app/resume"
                   to="/app/rules"
-                  search={{ jobId: jobId ?? 'main' }}
+                  search={({ review }) => ({
+                    jobId: jobId ?? 'main',
+                    fork,
+                    review: linked && review,
+                  })}
                   aria-label={m.rules__title()}
                 >
                   <Settings />
