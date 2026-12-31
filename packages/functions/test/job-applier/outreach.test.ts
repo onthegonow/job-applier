@@ -1,4 +1,5 @@
 import test, { type TestContext } from 'node:test'
+import { z } from 'zod'
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -35,7 +36,15 @@ import {
   reserveBrowser,
   settleRun,
 } from '../../src/job-applier/outreach-run.js'
-import { saveCheck, startCheck } from '../../src/job-applier/outreach-check.js'
+import { saveCheck, startCheck, takeInByHand } from '../../src/job-applier/outreach-check.js'
+import { saveDraft, startDraft } from '../../src/job-applier/outreach-draft.js'
+import { writeTargets } from '../../src/job-applier/search-targets.js'
+import {
+  approvedTable,
+  saveSorted,
+  sortPrompt,
+  takeInSent,
+} from '../../src/learning/approved-messages.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
@@ -56,6 +65,8 @@ function setup() {
   const b: Board = { leads: [] }
   merge(b, result)
   const l = b.leads[0]
+  // A search brings no text. The draft comes afterwards, here as the person's own.
+  l.text = lead.text
   const approve = (duplicate = false) =>
     change(
       b,
@@ -757,4 +768,162 @@ void test('Saved boards round-trip new leads in order', async (t) => {
   const loaded = await loadBoard(db, jobA)
   assert.equal(loaded?.account, account)
   assert.equal(loaded?.leads[0].revision, b.leads[0].revision)
+})
+void test('A draft is an approved note to the same kind of person, and never what the person typed', async (t) => {
+  const at = (id: string) => `https://www.linkedin.com/in/${id}/`
+  const open = (id: string, name: string, role: string, more: object = {}) =>
+    saved('draft', at(id), { connection: 'none', text: '', name, role, ...more })
+  const recruiter = (id: string, name: string, state: string, text: string) => ({
+    ...open(id, name, 'Recruiter'),
+    state,
+    text,
+  })
+  const note =
+    'Hi Alex, I applied for the Head of Product role at Example. We met at the invented fair. Glad to connect.'
+  const { db, services } = await store(t, {
+    [jobA]: {
+      account,
+      leads: [
+        recruiter('sender', 'Alex Sample', 'queued', note),
+        recruiter('regret', 'Kim Regret', 'draft', 'Taken back'),
+        open('tight', 'Robin New', 'Talent Partner'),
+        open('loose', 'Sam Founder', 'Founder'),
+        open('typed', 'Li Typing', 'Recruiter'),
+        open('friend', 'Zoë Friend', 'Recruiter', { connection: 'connected' }),
+      ],
+    },
+  })
+  await importQueue(db)
+  await writeTargets(db, {
+    roles: [{ name: 'Product', titles: ['Head of Product'] }],
+    industries: [],
+  })
+  const leads = () => db.updateTable('jobApplierOutreachLeads')
+  const texts = async () =>
+    Object.fromEntries((await loadBoard(db, jobA))!.leads.map((l) => [l.id.split('/')[4], l.text]))
+  const approved = () =>
+    db.selectFrom('jobApplierApprovedMessages').select(['personName', 'outcome']).execute()
+
+  // The note counts as approved when the run takes it up, and one taken back never does.
+  await leads().set({ approvedAt: 0 }).where('state', '=', 'queued').execute()
+  await reserveBrowser(db, 'one', runs('one'))
+  assert.equal((await chooseMessages(db, 'one', runs('one'))).messages.length, 1)
+  assert.deepEqual(await approved(), [{ personName: 'Alex Sample', outcome: null }])
+  // Sent, it is the same message to the same person, and so is one entered twice.
+  await leads().set({ state: 'sent', invite: 1 }).where('profile', '=', at('sender')).execute()
+  assert.equal(await takeInSent(db), 0)
+  const byHand = {
+    ...{
+      name: 'Kim Regret',
+      profile: at('regret'),
+      title: 'Recruiter',
+      company: 'Example',
+    },
+    ...{ jobId: jobA, jobTitle: 'Head of Product', text: 'Hello Kim, by hand.' },
+    ...{ sentOn: '2026-01-05', approximate: true, outcome: 'accepted' as const },
+  }
+  assert.deepEqual(await takeInByHand(db, byHand), { added: true, marked: 1 })
+  // Entered again, also without the profile, it is still that one note. Only its outcome changes.
+  const again = { ...byHand, outcome: 'replied' as const }
+  assert.deepEqual(await takeInByHand(db, again), { added: false, marked: 0 })
+  assert.equal((await takeInByHand(db, { ...again, profile: undefined })).added, false)
+  // A note about no job in the app, to somebody without a profile.
+  const founder = { ...byHand, name: 'Dana Elsewhere', title: 'CEO', company: 'Invented GmbH' }
+  const { profile: _profile, jobId: _jobId, ...jobless } = founder
+  await takeInByHand(db, { ...jobless, text: 'Hello Dana, I admire Invented GmbH. Shall we talk?' })
+  assert.deepEqual(
+    (await approved()).map(({ outcome }) => outcome),
+    [null, 'replied', 'accepted'],
+  )
+  assert.deepEqual((await texts()).regret, byHand.text)
+
+  // The assistant sorts them, here with a group in another spelling and a sentence about one person.
+  assert.match((await sortPrompt(db)) ?? '', /We met at the invented fair/)
+  const sort = (id: number, group: string, specific: string[] = [], role = 'product') => ({
+    ...{ id, group, role, specific },
+  })
+  await saveSorted(db, {
+    messages: [
+      sort(1, 'Recruiter ', ['We met at the invented fair.', 'Not in the text.']),
+      sort(2, 'recruiter'),
+      // About a kind of role the person does not look for.
+      sort(3, 'founder or executive', [], 'Gardener'),
+    ],
+  })
+  assert.equal(await sortPrompt(db), null)
+  const [first] = (await approvedTable(db)).filter(({ lineId }) => lineId === 1)
+  assert.deepEqual(
+    [first.group, first.role, first.specific],
+    ['recruiter', 'Product', ['We met at the invented fair.']],
+  )
+
+  // The answer's shape allows only the order the person set: the same kind of role and person first.
+  const queued = taskQueue(db)
+  let shape: z.ZodType | undefined
+  let answer: object = {}
+  setProviderForTests({
+    id: 'stand-in',
+    ...storedTask(queued, 'stand-in', {} as never),
+    status: () => Promise.reject(new Error('Not asked')),
+    start: async ({ taskId, runId, capability, deadlineMs, schema }) => {
+      // As it reaches the assistant: only what JSON Schema can say.
+      shape = z.fromJSONSchema(z.toJSONSchema(schema) as never)
+      const task = { taskId, runId, kind: capability, deadlineMs, provider: 'stand-in' }
+      await queued.store({ ...task, once: false }, Date.now(), { answer: JSON.stringify(answer) })
+    },
+  })
+  t.after(() => setProviderForTests(null))
+  const lead = (id: string, more: object) => ({ lead: at(id), ...more })
+  const same = lead('tight', { group: 'recruiter', from: 'M1' })
+  const adapted = lead('loose', {
+    ...{ group: 'founder or executive', from: 'M3' },
+    text: 'Hello Sam, I admire what Example builds. Shall we talk?',
+  })
+  const typed = lead('typed', { group: 'recruiter', from: 'M2' })
+  const direct = lead('friend', { text: 'Hello Zoë, good to see your work.' })
+  answer = { notes: [same, adapted, typed, direct] }
+  const step = { invocationId: 'draft', runId: 'draft' }
+  const { task } = await startDraft(db, { runId: 'draft', jobId: jobA }, step)
+  const takes = (note: object) => shape!.safeParse({ notes: [note] }).success
+  assert.deepEqual(
+    [
+      takes(same),
+      // Words of its own where an approved note has to be reused.
+      takes({ ...same, text: 'Hello Robin, something new.' }),
+      // A note to another kind of person, and none where that kind of person has some.
+      takes({ ...same, from: 'M3' }),
+      takes({ ...same, from: null, text: 'Hello Robin, something new.' }),
+      takes(adapted),
+      // Somebody an earlier note went to.
+      takes({ ...adapted, text: 'Hello Sam, Dana Elsewhere said we should talk.' }),
+    ],
+    [true, false, false, false, true, false],
+  )
+  // Meanwhile the person writes to one of them.
+  await leads()
+    .set({ text: 'Mine', revision: crypto.randomUUID() })
+    .where('profile', '=', at('typed'))
+    .execute()
+  assert.deepEqual(await saveDraft(db, { jobId: jobA, task: task! }), { drafted: 3 })
+  const { tight, loose, typed: kept, friend } = await texts()
+  assert.deepEqual(
+    [tight, loose, kept, friend],
+    [
+      // The name is new, and the sentence about the earlier person is gone.
+      'Hi Robin, I applied for the Head of Product role at Example. Glad to connect.',
+      'Hello Sam, I admire what Example builds. Shall we talk?',
+      'Mine',
+      'Hello Zoë, good to see your work.',
+    ],
+  )
+  const start = async () => ({ runId: 'none', started: false })
+  const view = await outreach(services, { jobId: jobA, action: 'read' }, start)
+  assert.deepEqual(
+    view.leads.slice(2, 4).map(({ from }) => [from?.name, from?.same]),
+    [
+      ['Alex Sample', false],
+      ['Dana Elsewhere', false],
+    ],
+  )
+  assert.deepEqual((await startDraft(db, { runId: 'draft', jobId: jobA }, step)).task, null)
 })

@@ -29,9 +29,14 @@ import {
   OutreachCheckAnswer,
   OutreachDue,
   OutreachFailure,
+  OutreachDraft,
+  OutreachDraftAnswer,
+  OutreachDrafted,
+  OutreachDrafting,
 } from '../../job-applier/outreach.schemas.js'
 import { outreach, saveCaps, type Start } from '../../job-applier/outreach.js'
 import { saveCheck, startCheck } from '../../job-applier/outreach-check.js'
+import { draftsDue, saveDraft, startDraft } from '../../job-applier/outreach-draft.js'
 import { sweepPhotos, withPhotoLinks } from '../../job-applier/outreach-photos.js'
 import {
   approvalsSettled,
@@ -183,14 +188,56 @@ export const saveLinkedInCheck = pikkuSessionlessFunc({
   output: OutreachSearched,
   func: async ({ kysely, catalogSheets }, data) => saveCheck({ kysely, catalogSheets }, data),
 })
+export const draftOutreachNotes = pikkuSessionlessFunc({
+  description:
+    'Ask for a draft for each person found, from the messages the person approved before.',
+  input: OutreachDraft,
+  output: OutreachDrafting,
+  func: async ({ kysely }, data, { workflowStep }) =>
+    startDraft(kysely, data, stepOf(workflowStep)),
+})
+export const saveOutreachDrafts = pikkuSessionlessFunc({
+  description: 'Put each draft where the person has not written anything themselves.',
+  input: OutreachDraftAnswer,
+  output: OutreachDrafted,
+  func: async ({ kysely }, data) => saveDraft(kysely, data),
+})
+// Runs after each outreach run and at launch, so somebody a crash left without a draft gets one.
+export const draftOutreachSoon = pikkuVoidFunc({
+  description: 'Have a draft written for each person found who has none.',
+  func: async ({ kysely, workflowService, logger }, _data, { rpc }) => {
+    try {
+      if (!workflowService || automationRefusal()) return
+      for (const jobId of (await draftsDue(kysely)).jobIds) {
+        const work = {
+          workflow: 'writeOutreachDrafts',
+          key: jobId,
+          again: 'when-finished',
+        } as const
+        const next = await nextRun({ kysely, workflowService }, work)
+        if (next.start)
+          await rpc
+            .startWorkflow('writeOutreachDrafts', { jobId }, next.start)
+            .catch(async (error) => {
+              if (!(await workflowService.getRun(next.runId))) throw error
+            })
+      }
+    } catch (error) {
+      logger.warn('Drafts are written after the next look at LinkedIn.', error)
+    }
+  },
+})
 export const finishOutreach = pikkuSessionlessFunc({
   description: 'Publish new replies and give the browser back.',
   input: OutreachRun,
   output: OutreachReady,
-  func: async ({ kysely, content, logger }, { runId }) => {
+  func: async ({ kysely, content, logger }, { runId }, { rpc }) => {
     await publishReplies(kysely)
     await releaseBrowser(kysely, runId)
     await sweepPhotos({ content, kysely, logger })
+    // What was approved or found sent in this run is taken in, and whoever was found gets a draft.
+    await rpc.invoke('sortMessagesSoon')
+    await rpc.invoke('draftOutreachSoon')
     return { ready: true }
   },
 })
@@ -198,9 +245,11 @@ export const settleInterruptedOutreach = pikkuSessionlessFunc({
   description: 'Mark messages that may have been sent as uncertain and give the browser back.',
   input: OutreachFailure,
   output: OutreachReady,
-  func: async ({ kysely, content, logger }, data) => {
+  func: async ({ kysely, content, logger }, data, { rpc }) => {
     await settleRun(kysely, data)
     await sweepPhotos({ content, kysely, logger })
+    // A note that the run took up is approved, whatever became of it.
+    await rpc.invoke('sortMessagesSoon')
     return { ready: true }
   },
 })

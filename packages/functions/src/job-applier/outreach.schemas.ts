@@ -34,6 +34,13 @@ export const OutreachLead = z.object({
   duplicate: z.boolean().optional(),
   invite: z.boolean().optional(),
   verifiedRevision: z.string().optional(),
+  /** What LinkedIn shows about their work, for the one who writes the draft. */
+  about: z.string().optional(),
+  /** The assistant's draft as it was, and the approved message it was made from. */
+  draft: z.string().optional(),
+  draftFrom: z.number().optional(),
+  /** That message for the page: one approval of it, whom it went to, and whether it is unchanged. */
+  from: z.object({ approvalId: z.number(), name: z.string(), same: z.boolean() }).optional(),
   /** Why the assistant did not send it, in its own words. */
   stopped: z.string().optional(),
 })
@@ -86,6 +93,12 @@ export const OutreachSearchAnswer = OutreachRun.extend({ jobId: JobId, task: Sta
 export const OutreachSearched = z.object({ checked: z.boolean() })
 /** Applications whose search lost its run, and whether it is time to look at LinkedIn. */
 export const OutreachDue = z.object({ jobIds: z.array(JobId), check: z.boolean() })
+/** Applications with people who have no draft yet. */
+export const OutreachJob = z.object({ jobId: JobId })
+export const OutreachDraft = OutreachRun.extend({ jobId: JobId })
+export const OutreachDrafting = z.object({ task })
+export const OutreachDraftAnswer = OutreachJob.extend({ task: StartedTextTask })
+export const OutreachDrafted = z.object({ drafted: z.number() })
 export const OutreachCheck = OutreachRun
 export const OutreachChecking = z.object({ task })
 export const OutreachCheckAnswer = OutreachRun.extend({ task: StartedTextTask })

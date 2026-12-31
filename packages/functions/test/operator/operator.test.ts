@@ -55,6 +55,7 @@ const tools: Record<string, string | null> = {
   readRequirementComparison: null,
   readRequirementLines: '/editor/requirement-lines',
   readApprovedLine: '/editor/approved-line',
+  recordSentNote: '/editor/approved-messages/sent-by-hand',
   readActionItems: '/editor/actions',
   readOpportunity: null,
   addJob: null,

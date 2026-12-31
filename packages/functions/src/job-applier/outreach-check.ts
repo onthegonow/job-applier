@@ -2,6 +2,8 @@
 // hand, who accepted and who answered. It only reads.
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { recordMessage } from '../learning/approved-messages.js'
+import type { SentNote } from '../learning/learning.schemas.js'
 import { Blocked } from '../providers/contract.js'
 import type { StepServices } from '../providers/task-steps.js'
 import { collect, endSearch, linkedInTask, start, type TaskStep } from './outreach-run.js'
@@ -15,6 +17,7 @@ import {
   inTransaction,
   jobs,
   loadBoard,
+  loadLead,
   queue,
   saveBoard,
   saveLead,
@@ -264,3 +267,33 @@ export async function saveCheck(s: Services, input: z.infer<typeof OutreachCheck
 }
 const known = ({ connection }: Seen) => (connection === 'none' ? null : connection)
 const connected = ({ connection }: Seen) => (connection === 'connected' ? connection : null)
+
+/**
+ * Takes in one note that the person sent by hand, outside the app, as any other approved message.
+ * If the app has that person as a draft for the same job, the draft shows the note as sent, as
+ * after a look at LinkedIn. For any other job they count as written to already.
+ */
+export async function takeInByHand(db: Store, note: z.infer<typeof SentNote>) {
+  const { jobId = '', outcome, text } = note
+  // In the one spelling that the leads have.
+  const profile = note.profile ? linkedInProfile.parse(note.profile) : null
+  const at = Date.parse(note.sentOn)
+  return inTransaction(db, async (tx) => {
+    const kept = await recordMessage(tx, {
+      ...{ jobId, profile, text, at, outcome },
+      ...{ name: note.name, title: note.title, company: note.company, jobTitle: note.jobTitle },
+    })
+    const added = !!kept?.added
+    const found = jobId && profile ? await loadLead(tx, jobId, profile) : undefined
+    if (!found || !['draft', 'blocked'].includes(found.lead.state)) return { added, marked: 0 }
+    if ((await contactedElsewhere(tx, jobId, [found.lead.id])).size) return { added, marked: 0 }
+    const next = settle(found.lead, {
+      ...{ id: found.lead.id, address: found.lead.id },
+      connection: outcome === 'pending' ? 'pending' : 'connected',
+      sent: { text, at: new Date(at).toISOString(), exact: !note.approximate, by: 'invitation' },
+    })
+    if (!next) return { added, marked: 0 }
+    await saveLead(tx, jobId, found.lead, next, { reservedProfile: found.lead.id })
+    return { added, marked: 1 }
+  })
+}

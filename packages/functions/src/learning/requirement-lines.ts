@@ -13,6 +13,7 @@ import {
   takenBack,
 } from './approved-lines.js'
 import { linesOf } from './approvals.js'
+import { messageRows } from './approved-messages.js'
 import type { RequirementLines, RequirementLinesInput } from './learning.schemas.js'
 import { aboutEmployer } from './letter-lines.js'
 import { requirementLinks } from './requirement-relations.js'
@@ -27,6 +28,8 @@ export async function requirementLines(
   paths = jobApplierPaths(),
 ): Promise<z.infer<typeof RequirementLines>> {
   const { kysely, catalogSheets } = services
+  // Messages are matched by role and person, so nothing of theirs is compared.
+  if (document === 'message') return { comparison: 'done', rows: await messageRows(kysely, jobId) }
   const [job, requirements, { rows, removed, usesOf }, gone, { state }] = await Promise.all([
     trackedJob(kysely, jobId),
     requirementsOf(catalogSheets, jobId, paths),

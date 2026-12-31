@@ -49,6 +49,16 @@ async function app(t: TestContext, boards: object) {
       ...storedTask(queue, 'stand-in', messages),
       status: () => Promise.reject(new Error('Not asked')),
       start: async (request) => {
+        // Sorting approved notes and drafting are runs of their own, which no test here answers.
+        if (request.capability === 'text') {
+          const error = {
+            code: 'unavailable',
+            message: 'Nobody answers.',
+            effects: 'none',
+          } as const
+          await queue.store(stored(request), Date.now(), { error })
+          return
+        }
         asked.push(request)
         await start(request)
       },

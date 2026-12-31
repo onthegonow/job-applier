@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { Subject } from '../job-applier/assessment.schemas.js'
+
+import { JobId } from '../schemas/applications/application-cli.schemas.js'
 import { StartedTextTask } from '../schemas/assistant/text-task.schemas.js'
 
 /** The main résumé that a job's copy comes from. */
@@ -34,6 +36,40 @@ export const LinesOfJob = z.object({ jobId: z.string() })
 export const LineMark = z.object({ mark: z.string() })
 export const LineRounds = LineMark.extend({ rounds: z.array(z.number()) })
 export const SaveLinesInput = LinesOfJob.extend(LineMark.shape)
+/** The sorting of approved messages. Its task is null when all are sorted. */
+export const MessageSort = z.object({ task: StartedTextTask.nullable() })
+export const MessageSortAnswer = z.object({ task: StartedTextTask })
+export const MessagesSorted = z.object({ sorted: z.number() })
+/** A note that the person sent on LinkedIn by hand, outside the app. */
+export const SentNote = z.object({
+  name: z.string().trim().min(1).max(200).describe('The full name of the person it went to.'),
+  profile: z
+    .string()
+    .regex(/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/in\/[\w%.-]+\/?$/i)
+    .optional()
+    .describe(
+      'Their own LinkedIn address, https://www.linkedin.com/in/…/. Leave it out if unknown.',
+    ),
+  title: z.string().trim().max(200).describe('Their exact title when it was sent.'),
+  company: z.string().trim().min(1).max(200).describe('The employer the note was about.'),
+  jobId: JobId.optional().describe(
+    'The job in the app it was for. Leave it out when there is none.',
+  ),
+  jobTitle: z.string().trim().min(1).max(200).describe('The title of the job, as text.'),
+  text: z.string().trim().min(1).max(6000).describe('The note exactly as it was sent.'),
+  sentOn: z
+    .string()
+    .refine((value) => Number.isFinite(Date.parse(value)))
+    .describe('The day it was sent, as an ISO date.'),
+  approximate: z.boolean().optional().describe('True when that day is only about right.'),
+  outcome: z
+    .enum(['pending', 'accepted', 'replied'])
+    .describe('`pending` while the invitation is open, `accepted`, or `replied`.'),
+})
+export const SentNoteKept = z.object({
+  added: z.boolean().describe('False when this text to this person was there already.'),
+  marked: z.number().describe('How many leads of the app now show the note as sent.'),
+})
 /** Not `saved` when the person went on editing. `mark` is the newest one. */
 export const LinesSaved = LineMark.extend({ saved: z.boolean() })
 
@@ -139,7 +175,16 @@ export const SuggestRulesStatus = z.object({
 
 export const RequirementLinesInput = z.object({
   jobId: Subject.shape.jobId,
-  document: z.enum(['resume', 'letter']),
+  document: z.enum(['resume', 'letter', 'message']),
+})
+/** What only an approved message has. */
+export const MessageAbout = z.object({
+  /** `approved` when it did not go out, as far as the app knows. */
+  outcome: z.enum(['approved', 'sent', 'accepted', 'replied']),
+  /** What the assistant had drafted, when the person changed it. */
+  draft: z.string().nullable(),
+  /** The sentences that are true of the one it went to only. */
+  specific: z.array(z.string()),
 })
 const RequirementText = z.object({ id: z.string(), text: z.string() })
 /** What one call compares: each requirement of the job with each earlier one. Empty when nothing is left. */
@@ -206,9 +251,10 @@ export const ApprovedLineView = z.object({
   text: z.string(),
   place: z.string(),
   field: z.string(),
-  document: z.enum(['resume', 'letter']),
+  document: z.enum(['resume', 'letter', 'message']),
   region: z.enum(['us', 'eu']),
   job: LineUse.shape.job,
+  message: MessageAbout.optional(),
   how: LineUse.shape.approvals.element.shape.how,
   atMs: z.number().nullable(),
   /** The paragraph or résumé section it stood in. Null when the version is not known. */
@@ -244,6 +290,8 @@ export const RequirementLines = z.object({
       similar: z.string().nullable(),
       /** What the assistant said of the two then. */
       judged: z.object({ relation: Relation, part: z.string(), reason: z.string() }).nullable(),
+      /** For a message, where the requirement is its kind of role and kind of person. */
+      message: MessageAbout.optional(),
     }),
   ),
 })

@@ -15,6 +15,7 @@ import { useBrowser } from './use-browser.js'
 import { bindSteps, type StepServices } from '../providers/task-steps.js'
 import { readDraft } from './letters.js'
 import { SearchAnswer, searchPrompt, type SearchResult } from './outreach-search.js'
+import { recordApproved } from '../learning/approved-messages.js'
 import { addPhotos, photosFrom } from './outreach-photos.js'
 import { SendContext } from './outreach-steps.js'
 import type {
@@ -178,6 +179,9 @@ export async function chooseMessages(
         }
         left[kind]--
         await saveLead(tx, key.jobId, found.lead, found.lead, { runId })
+        // It can no longer be taken back, so it is approved, whatever LinkedIn does with it.
+        if (kind === 'invitations')
+          await recordApproved(tx, key.jobId, found.lead, row.approvedAt ?? Date.now())
         messages.push(key)
       }
     }

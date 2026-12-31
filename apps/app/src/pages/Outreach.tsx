@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { useJob, isSubmitted, type Job } from '@/lib/tracker'
 import { useSearch } from '@tanstack/react-router'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import {
   ImageOff,
   ArrowUpRight,
@@ -13,6 +13,7 @@ import {
   Inbox,
   Mail,
   MessageSquare,
+  MessagesSquare,
   Search,
   UserPlus,
   Users,
@@ -25,6 +26,10 @@ import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
+import { ApprovedLink } from '@/components/editor/ApprovedIn'
+import { RequirementResponses } from '@/components/editor/RequirementResponses'
+import { usePaneOpen } from '@/lib/pane'
+const nothing = () => {}
 export function Outreach() {
   const { job } = useJob()
   return job ? <Board job={job} key={job.id} /> : null
@@ -124,6 +129,9 @@ function Board({ job }: { job: Job }) {
       void client.invalidateQueries({ queryKey: ['tracker'] })
     },
   })
+  const [approved, showApproved] = usePaneOpen('outreach:approved', false)
+  const approvedId = useId()
+  const approvedButton = useRef<HTMLButtonElement>(null)
   const dirty = edit !== undefined
   usePendingEdit(dirty)
   const { mutate, isPending, isError } = mutation
@@ -217,10 +225,34 @@ function Board({ job }: { job: Job }) {
           </p>
         )}
       </Card>
+      {approved && (
+        <RequirementResponses
+          id={approvedId}
+          jobId={jobId}
+          document="message"
+          submitted={false}
+          onUsed={nothing}
+          onClose={() => {
+            showApproved(false)
+            approvedButton.current?.focus()
+          }}
+        />
+      )}
       <div className="grid items-start gap-5 md:grid-cols-5">
         <section className="space-y-2 md:col-span-2">
           <header className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold">{m.out__potential()}</h2>
+            <Button
+              ref={approvedButton}
+              size="sm"
+              variant="outline"
+              aria-expanded={approved}
+              aria-controls={approved ? approvedId : undefined}
+              onClick={() => showApproved(!approved)}
+            >
+              <MessagesSquare />
+              {m.messages__title()}
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -375,10 +407,20 @@ function Board({ job }: { job: Job }) {
                   maxLength={6000}
                   aria-invalid={overLimit}
                   aria-describedby="outreach-length"
+                  placeholder={lead.state === 'draft' ? m.messages__writing() : undefined}
                   value={text}
                   disabled={locked || queued || (isPending && !dirty)}
                   onChange={(e) => setEdit(e.target.value)}
                 />
+              )}
+              {!sent && !dirty && lead.from && (
+                <p className="text-xs text-muted-foreground">
+                  <ApprovedLink approvalId={lead.from.approvalId}>
+                    {(lead.from.same ? m.messages__same : m.messages__adapted)({
+                      name: lead.from.name,
+                    })}
+                  </ApprovedLink>
+                </p>
               )}
               {lead.reply && (
                 <div className="space-y-2 border-s-2 border-filled ps-4 text-sm">

@@ -1,5 +1,10 @@
 import { pikkuWorkflowFunc } from '#pikku/workflow'
-import { OutreachTicket, OutreachResult } from '../job-applier/outreach.schemas.js'
+import {
+  OutreachDrafted,
+  OutreachJob,
+  OutreachTicket,
+  OutreachResult,
+} from '../job-applier/outreach.schemas.js'
 // A send is never repeated. If one fails, the catch settles this run's leads. If the app dies
 // inside a step that asks for one, Pikku fails the run without reaching the catch, and the next
 // run that monitorOutreach starts settles them in "Choose approved messages". If it dies while a
@@ -189,5 +194,51 @@ export const linkedinOutreach = pikkuWorkflowFunc({
       throw new Error('LinkedIn outreach did not finish')
     }
     return { processed }
+  },
+})
+
+// It needs no browser, so it is a run of its own: a search or a send never waits for it. It is
+// started after each outreach run and at launch, for whoever has no draft by then.
+export const writeOutreachDrafts = pikkuWorkflowFunc({
+  description:
+    'Write a draft for each person found for one application, from the messages the person approved before.',
+  auth: false,
+  input: OutreachJob,
+  output: OutreachDrafted,
+  func: async (_services, data, { workflow }) => {
+    const drafting = await workflow.do(
+      'Ask for the drafts',
+      'draftOutreachNotes',
+      { runId: workflow.runId, jobId: data.jobId },
+      { retries: 2, retryDelay: '5s' },
+    )
+    let drafted = 0
+    if (drafting.task) {
+      try {
+        await workflow.do('Wait for the drafts', 'waitForTextTask', drafting.task, {
+          retries: 2,
+          retryDelay: '2s',
+          compensate: false,
+        })
+        const saved = await workflow.do(
+          'Save the drafts',
+          'saveOutreachDrafts',
+          { jobId: data.jobId, task: drafting.task },
+          { retries: 2, retryDelay: '5s' },
+        )
+        drafted = saved.drafted
+        await workflow.do('Clear the task text', 'clearTextTask', drafting.task, {
+          retries: 2,
+          retryDelay: '5s',
+        })
+      } catch (error) {
+        await workflow.do('Settle the failed task', 'clearTextTask', drafting.task, {
+          retries: 2,
+          retryDelay: '5s',
+        })
+        throw new Error((error as Error).message)
+      }
+    }
+    return { drafted }
   },
 })

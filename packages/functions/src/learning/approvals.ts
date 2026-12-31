@@ -20,14 +20,29 @@ import { SubmissionSnapshot } from '../job-applier/tracker.schemas.js'
 import type { ApprovedLineView, LineUse } from './learning.schemas.js'
 import { sectionsOf, type Db, type Section } from './learning-store.js'
 import { oneLine, sentenceKey, sentencesOf } from './letter-lines.js'
+import { messageAbout } from './approved-messages.js'
 import { removedMatches } from './removed-matches.js'
 
 export type DocumentName = 'resume' | 'letter'
+/** What a line stands in. A message is whole, and stands in nothing. */
+export type LineKind = DocumentName | 'message'
+const kindOf = (section: string): LineKind =>
+  section === 'sentence' ? 'letter' : section === 'message' ? 'message' : 'resume'
+/** The sections of one kind. A résumé has every section that is no sentence and no message. */
+export const sectionsOfKind = (kind: LineKind) =>
+  kind === 'resume'
+    ? ({ is: 'not in', sections: ['sentence', 'message'] } as const)
+    : ({ is: 'in', sections: [kind === 'letter' ? 'sentence' : 'message'] } as const)
 type Region = 'us' | 'eu'
 type Paths = ReturnType<typeof jobApplierPaths>
 type Place = { jobId: string; document: DocumentName; region: Region }
 export type How = z.infer<typeof LineUse>['approvals'][number]['how']
-export type Line = { field: string; section: Section | 'sentence'; place: string; text: string }
+export type Line = {
+  field: string
+  section: Section | 'sentence' | 'message'
+  place: string
+  text: string
+}
 
 export const recordExport = (db: Db, place: Place, version: string) =>
   db
@@ -155,18 +170,41 @@ const newest = (use: Use) => Math.max(...use.approvals.map(({ atMs }) => atMs ??
 
 /**
  * Where each wording was approved, one use for each job, the newest first. The uses of a wording
- * that was adapted from it, or that it was adapted from, follow with what they say.
+ * that was adapted from it, or that it was adapted from, follow with what they say. A message has
+ * one use for each person it went to, and may belong to no job of the tracker.
  */
-export async function lineUses(db: Db, document: DocumentName) {
-  const rows = await trackedJobs(db)
-    .innerJoin('jobApplierApprovedLines as l', 'l.jobId', 'j.jobId')
+export async function lineUses(db: Db, kind: LineKind) {
+  const { is, sections } = sectionsOfKind(kind)
+  const approvals = db
+    .selectFrom('jobApplierApprovedLines as l')
     .innerJoin('jobApplierLineApprovals as a', 'a.lineId', 'l.lineId')
-    .select(['l.lineId', 'l.region', 'l.text', 'l.adaptedFrom'])
-    .select(['a.approvalId', 'a.how', 'a.atMs', 'a.version'])
-    .where('l.section', document === 'letter' ? '=' : '!=', 'sentence')
+    .select(['l.lineId', 'l.jobId', 'l.region', 'l.text', 'l.adaptedFrom', 'l.field'])
+    .select(['a.approvalId', 'a.how', 'a.atMs'])
+    .where('l.section', is, sections)
     .orderBy('a.atMs', 'desc')
     .orderBy('a.approvalId', 'desc')
-    .execute()
+  const rows =
+    kind === 'message'
+      ? (
+          await approvals
+            .innerJoin('jobApplierApprovedMessages as m', 'm.lineId', 'l.lineId')
+            .select(['m.personName', 'm.jobTitle', 'm.company'])
+            .execute()
+        ).map(({ personName, jobTitle, company, ...row }) => ({
+          ...row,
+          use: row.jobId + ' ' + row.field,
+          name: [personName, [jobTitle, company].filter(Boolean).join(', ')].join(' · '),
+        }))
+      : (
+          await approvals
+            .innerJoin(trackedJobs(db).as('j'), 'j.jobId', 'l.jobId')
+            .select(['j.title', 'j.company'])
+            .execute()
+        ).map(({ title, company, ...row }) => ({
+          ...row,
+          use: row.jobId,
+          name: `${title}, ${company}`,
+        }))
   const known = new Set(rows.flatMap(({ lineId, how }) => (how === 'earlier' ? [] : [lineId])))
   const byText = new Map<string, Map<string, Use>>()
   const near = new Map<string, Set<string>>()
@@ -180,14 +218,14 @@ export async function lineUses(db: Db, document: DocumentName) {
     // How is known by now.
     if (row.how === 'earlier' && known.has(lineId)) continue
     const uses = byText.get(text) ?? new Map<string, Use>()
-    const use: Use = uses.get(row.jobId) ?? {
-      job: { id: row.jobId, name: `${row.title}, ${row.company}` },
+    const use: Use = uses.get(row.use) ?? {
+      job: { id: row.jobId, name: row.name },
       ...{ region: row.region, approvals: [], adapted: null },
     }
     // The same application by another field of the same text is the same approval.
     if (!use.approvals.some(({ how, atMs }) => how === row.how && atMs === (row.atMs || null)))
       use.approvals.push({ id: row.approvalId, how: row.how, atMs: row.atMs || null })
-    byText.set(text, uses.set(row.jobId, use))
+    byText.set(text, uses.set(row.use, use))
   }
   const own = (text: string) =>
     [...(byText.get(text)?.values() ?? [])].sort((a, b) => newest(b) - newest(a))
@@ -228,8 +266,14 @@ export async function approvedDocument(db: Db, approvalId: number, paths = jobAp
     .where('a.approvalId', '=', approvalId)
     .executeTakeFirst()
   if (!row) return null
-  const document: DocumentName = row.section === 'sentence' ? 'letter' : 'resume'
-  const { jobId, region, version } = row
+  const document = kindOf(row.section)
+  const { jobId, region, version, field, place, text } = row
+  // A message is all there is of it.
+  if (document === 'message')
+    return {
+      ...{ ...row, document },
+      saved: { content: text, lines: [{ field, section: 'message' as const, place, text }] },
+    }
   const sent = !version && row.how === 'submitted' ? await sentDocuments(db, jobId) : null
   const saved = version
     ? documentVersion({ jobId, document, region }, version, paths)
@@ -259,13 +303,16 @@ export async function approvedLineView(
   const job = all.find((use) => !use.adapted && use.job.id === row.jobId)?.job
   let posting: string | null = null
   try {
-    posting = postingSnapshot(row.jobId, paths).text
+    if (row.jobId) posting = postingSnapshot(row.jobId, paths).text
   } catch {
     // The posting was not saved, or its file is gone.
   }
+  // One message can have gone to two people for the same job.
+  const person = all.find(({ approvals }) => approvals.some(({ id }) => id === approvalId))?.job
   return {
     ...{ document, region, text, place, field, how, uses: all, posting },
-    job: job ?? { id: row.jobId, name: row.jobId },
+    job: person ?? job ?? { id: row.jobId, name: row.jobId },
+    ...(document === 'message' && { message: await messageAbout(db, row.lineId) }),
     atMs: row.atMs || null,
     around: saved && (surroundings(saved, text) || null),
     requirements: matches
