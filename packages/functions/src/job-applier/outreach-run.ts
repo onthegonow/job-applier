@@ -44,6 +44,7 @@ import {
   stopOf,
   submitted,
   unsent,
+  watchedStates,
   type Lead,
   type Services,
   type Store,
@@ -235,9 +236,10 @@ async function withReason<T>(work: Promise<T>) {
     throw new Error(error.code === 'invalid_output' ? reason : error.code, { cause: error })
   }
 }
-const start = <T>(s: StepServices, request: TaskRequest<T>) => withReason(useBrowser(s, request))
+export const start = <T>(s: StepServices, request: TaskRequest<T>) =>
+  withReason(useBrowser(s, request))
 /** A worker that had to stop ends the run, as any other failed task does. */
-async function collect<T extends object>(
+export async function collect<T extends object>(
   db: Store,
   task: StartedTask,
   schema: z.ZodType<T | z.infer<typeof Blocked>>,
@@ -350,10 +352,10 @@ const failureOf = (b: { error: string | null; attemptedAt: number | null }) =>
     : null
 
 /**
- * When sent messages are looked at for replies: only on active applications, and only while someone
- * has not answered. `at` is the next time, or null when nobody is waited for. A failure holds back
- * every application, because they share one LinkedIn account: for half an hour, or for a whole
- * interval when the person is needed, unless LinkedIn worked again since.
+ * When LinkedIn is looked at next. One look covers everybody on an active application who has a
+ * draft or has not answered, so it is due when the first of these applications is. `at` is null
+ * when nobody is looked for. A failure holds it back for half an hour, or for a whole interval
+ * when the person is needed, unless LinkedIn worked again since.
  */
 export async function replyChecks(
   db: Store,
@@ -373,48 +375,42 @@ export async function replyChecks(
             .selectFrom('jobApplierOutreachLeads as l')
             .select('l.profile')
             .whereRef('l.jobId', '=', 'b.jobId')
-            .where('l.state', '=', 'sent'),
+            .where('l.state', 'in', [...watchedStates]),
         )
-        .as('sent'),
+        .as('watched'),
     )
     .execute()
-  const list = linkedinEnabled && rows.some((b) => b.sent) ? await applications() : []
-  const sent = rows.filter((b) => b.sent && active(list.find((job) => job.id === b.jobId)))
+  const list = linkedinEnabled && rows.some((b) => b.watched) ? await applications() : []
+  const covered = rows.filter((b) => b.watched && active(list.find((job) => job.id === b.jobId)))
   const worked = Math.max(0, ...rows.map((b) => b.checkedAt ?? 0))
   const [failure = null] = rows
     .flatMap((b) => failureOf(b) ?? [])
     .filter(({ at }) => at > worked)
     .sort((a, b) => b.at - a.at)
   const wait = failure && stops.includes(failure.reason) ? Math.max(every, retryAfter) : retryAfter
-  const held = failure ? failure.at + wait : 0
-  const triedAt = (b: (typeof rows)[number]) => Math.max(b.attemptedAt ?? 0, b.checkedAt ?? 0)
-  const nextAt = (b: (typeof rows)[number]) => {
-    const failed = failureOf(b)
-    return failed
-      ? Math.max(held, (b.checkedAt ?? 0) + every, failed.at + retryAfter)
-      : Math.max(held, triedAt(b) + every)
-  }
-  const due = sent
-    // One that just failed goes last, so it never keeps the others from their turn.
-    .sort((a, b) => triedAt(a) - triedAt(b))
-    .map((b) => ({ ...b, at: nextAt(b) }))
+  const triedAt = (b: (typeof rows)[number]) =>
+    // After a failure it is due as if that had not been tried, once the wait is over.
+    failure ? (b.checkedAt ?? 0) : Math.max(b.attemptedAt ?? 0, b.checkedAt ?? 0)
+  const at = covered.length
+    ? Math.max(failure ? failure.at + wait : 0, Math.min(...covered.map(triedAt)) + every)
+    : null
   return {
-    at: due.length ? Math.min(...due.map((b) => b.at)) : null,
+    at,
     failure,
-    jobIds: [
-      // Asked for before the update, so no run has it.
-      ...rows.filter((b) => b.search && !b.searchRun),
-      ...due.filter((b) => !b.search && b.at <= now),
-    ].map((b) => b.jobId),
+    check: at !== null && at <= now,
+    // Asked for before the update, so no run has it.
+    jobIds: rows.filter((b) => b.search === 'find' && !b.searchRun).map((b) => b.jobId),
   }
 }
-export const dueReplyChecks = async (s: Services) => ({
-  jobIds: (await replyChecks(s.kysely, () => jobs(s))).jobIds,
-})
+export async function dueReplyChecks(s: Services) {
+  const { jobIds, check } = await replyChecks(s.kysely, () => jobs(s))
+  return { jobIds, check }
+}
 /** Whether the scheduled check has anything to do, including work whose run has ended. */
 export async function monitoringDue(s: Services, runs?: Runs) {
   const db = s.kysely
-  if ((await dueReplyChecks(s)).jobIds.length) return true
+  const due = await dueReplyChecks(s)
+  if (due.check || due.jobIds.length) return true
   const [waiting, searches, today] = await Promise.all([
     waitingRows(db),
     searchingRows(db),
@@ -431,7 +427,7 @@ export async function monitoringDue(s: Services, runs?: Runs) {
   return ids.some((id) => !id || !live.has(id))
 }
 
-async function endSearch(
+export async function endSearch(
   db: Store,
   jobId: string,
   runId: string,
@@ -469,14 +465,13 @@ export async function startSearch(
     if ((await browserRun(tx)) !== runId) throw Error('expired')
     const b = (await loadBoard(tx, jobId)) ?? { leads: [] }
     if (b.search && b.searchRun && b.searchRun !== runId) return
-    const search = b.search ?? input.search
+    const { search } = input
     await saveBoard(tx, jobId, { ...b, search, searchRun: runId })
     if (active(job)) return { ...b, search }
     await endSearch(tx, jobId, runId, b.error)
     return
   })
   if (!begun || !job) return none
-  const monitor = begun.search === 'monitor'
   const context = {
     company: job.company,
     title: job.title,
@@ -484,27 +479,25 @@ export async function startSearch(
     lead: job.lead,
     profile: job.profile,
     background: readDraft(jobId, jobApplierPaths()).current?.text,
-    existing: begun.leads
-      .filter((l) => !monitor || l.state === 'sent')
-      .map((l) => ({
-        id: l.id,
-        name: l.name,
-        role: l.role,
-        invitation: l.invite,
-        needsPhoto: l.photo === undefined,
-        mutualProfiles: l.mutualProfiles?.map(({ id, name, photo }) => ({
-          id,
-          name,
-          needsPhoto: !photo,
-        })),
-        sent: l.sentAt ? l.text : undefined,
-        thread: l.thread,
+    existing: begun.leads.map((l) => ({
+      id: l.id,
+      name: l.name,
+      role: l.role,
+      invitation: l.invite,
+      needsPhoto: l.photo === undefined,
+      mutualProfiles: l.mutualProfiles?.map(({ id, name, photo }) => ({
+        id,
+        name,
+        needsPhoto: !photo,
       })),
+      sent: l.sentAt ? l.text : undefined,
+      thread: l.thread,
+    })),
   }
   const task = await start(s, {
     ...linkedInTask(step),
     capability: 'browser.read',
-    prompt: searchPrompt(context, monitor),
+    prompt: searchPrompt(context),
     schema: SearchAnswer,
     thread: {
       title: 'Job Applier · LinkedIn outreach review',

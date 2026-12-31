@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import { jobIds } from '../lib/fixtures/areas/applications.js'
-import { newcomer, people } from '../lib/fixtures/areas/outreach.js'
+import { byHand, newcomer, people } from '../lib/fixtures/areas/outreach.js'
 import { eventually, page } from '../lib/fixtures/flows/calls.js'
 import { approvalSeconds } from '../lib/fixtures/flows/folders.js'
 
 const jobId = jobIds.outreach
-const [connected, regretted] = people
+const [connected, regretted, written, accepted] = people
 
 type Page = ReturnType<typeof page>
 const read = ({ post }: Page) => post('/editor/outreach', { jobId, action: 'read' })
@@ -36,7 +36,7 @@ export type SentToday = { messages: number; invitations: number }
 
 export const seesSomebodyNew = pikkuScenarioStep<void, SentToday>({
   name: 'seesSomebodyNew',
-  description: 'sees somebody new with a draft, and every message still a draft',
+  description: 'sees somebody new with a draft, and no other message changed',
   virtualUser: true,
   default: async (_services, _data, { scenarioStep }) => {
     const app = page(scenarioStep)
@@ -50,7 +50,7 @@ export const seesSomebodyNew = pikkuScenarioStep<void, SentToday>({
       found.map(({ id, text, state }) => [id, text, state]),
       [[newcomer.id, newcomer.text, 'draft']],
     )
-    assert.ok(now.leads.every(({ state }) => state === 'draft'))
+    assert.ok(now.leads.every(({ id, state }) => id === written.id || state === 'draft'))
     const { messages, invitations } = now.today
     return { messages: messages.sent, invitations: invitations.sent }
   },
@@ -115,7 +115,7 @@ export const seesTheMessagesSent = pikkuScenarioStep<Approval & SentToday, SentT
     )
     assert.deepEqual(
       after.leads.filter(({ state }) => state !== 'sent').map(({ id, state }) => [id, state]),
-      people.slice(1).map(({ id }) => [id, 'draft']),
+      people.slice(1).map(({ id }) => [id, id === written.id ? 'replied' : 'draft']),
       'the one taken back and the rest are still drafts',
     )
     const today = {
@@ -124,5 +124,27 @@ export const seesTheMessagesSent = pikkuScenarioStep<Approval & SentToday, SentT
     }
     assert.deepEqual(today, { messages: messages + 1, invitations: invitations + 1 })
     return today
+  },
+})
+
+export const seesWhatWasSentByHand = pikkuScenarioStep<void, { state: string }>({
+  name: 'seesWhatWasSentByHand',
+  description:
+    'sees what they wrote by hand in place of the draft, with the reply, and cannot send it again',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    const now = await eventually('the check to end', async () => {
+      const lead = await leadOf(app, written.id)
+      return lead.state !== 'draft' && lead
+    })
+    assert.deepEqual([now.state, now.text, now.reply], ['replied', byHand.text, byHand.reply])
+    const { status } = await app.request('POST', '/editor/outreach', {
+      data: { jobId, action: 'approve', id: now.id, revision: now.revision, text: now.text },
+    })
+    assert.ok(status >= 400)
+    const { state, connection, text } = await leadOf(app, accepted.id)
+    assert.deepEqual([state, connection, text], ['draft', 'connected', accepted.text])
+    return { state: now.state }
   },
 })

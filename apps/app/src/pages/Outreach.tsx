@@ -262,7 +262,8 @@ function Board({ job }: { job: Job }) {
                 <p className="text-xs text-muted-foreground">{asI18n(l.role)}</p>
                 <Context person={l} />
                 <span className="flex w-full flex-wrap items-center gap-2 text-xs">
-                  {l.connection !== 'none' && (
+                  {(l.connection === 'connected' ||
+                    (l.connection === 'pending' && l.state !== 'sent')) && (
                     <span
                       className={
                         l.connection === 'connected' ? 'text-filled' : 'text-muted-foreground'
@@ -276,15 +277,20 @@ function Board({ job }: { job: Job }) {
                   </span>
                   <span
                     className={
-                      'ms-auto rounded px-2 py-1 ' +
+                      'ms-auto flex items-center gap-1 rounded px-2 py-1 ' +
                       (l.state === 'replied'
                         ? 'bg-score-high text-score-ink'
                         : l.state === 'queued'
                           ? 'bg-score-fair text-score-ink'
-                          : 'bg-muted text-muted-foreground')
+                          : l.state === 'draft'
+                            ? 'border border-dashed text-muted-foreground'
+                            : 'bg-muted text-foreground')
                     }
                   >
-                    {m[`out__${l.state}`]()}
+                    {l.state === 'sent' && <Check aria-hidden className="size-3" />}
+                    {l.state === 'sent' && l.connection === 'pending'
+                      ? m.out__pending()
+                      : m[`out__${l.state}`]()}
                   </span>
                 </span>
               </div>
@@ -357,7 +363,7 @@ function Board({ job }: { job: Job }) {
               )}
               {sent ? (
                 <p className="whitespace-pre-wrap rounded-lg bg-muted p-4 text-sm leading-6">
-                  {asI18n(lead.text)}
+                  {lead.text ? asI18n(lead.text) : m.out__noText()}
                 </p>
               ) : (
                 <Textarea

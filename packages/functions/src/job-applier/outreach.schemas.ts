@@ -78,13 +78,17 @@ export const OutreachSendAnswer = OutreachRun.extend(OutreachMessage.shape).exte
 export const OutreachSent = z.object({ state: OutreachLead.shape.state })
 export const OutreachSearch = OutreachRun.extend({
   jobId: JobId,
-  search: z.enum(['find', 'monitor']),
+  search: z.literal('find'),
   waits,
 })
 export const OutreachSearching = z.object({ checked: z.boolean(), task })
 export const OutreachSearchAnswer = OutreachRun.extend({ jobId: JobId, task: StartedTextTask })
 export const OutreachSearched = z.object({ checked: z.boolean() })
-export const OutreachDue = z.object({ jobIds: z.array(JobId) })
+/** Applications whose search lost its run, and whether it is time to look at LinkedIn. */
+export const OutreachDue = z.object({ jobIds: z.array(JobId), check: z.boolean() })
+export const OutreachCheck = OutreachRun
+export const OutreachChecking = z.object({ task })
+export const OutreachCheckAnswer = OutreachRun.extend({ task: StartedTextTask })
 export const OutreachFailure = OutreachRun.extend({ reason: z.string() })
 /** What the worker reports before it types, before it sends and once the message is out. */
 export const OutreachCheckpoint = z.object({

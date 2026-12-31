@@ -16,7 +16,7 @@ import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
 import { mailbox, newMail, readMailbox } from '../areas/mail.js'
 import { clinicMessage, clinicsListed, contactFound, websiteOf } from '../areas/health.js'
-import { account, newcomer, send } from '../areas/outreach.js'
+import { account, linkedInNow, newcomer, send } from '../areas/outreach.js'
 import { requestMailbox } from './seeds.js'
 import {
   ownFound,
@@ -117,6 +117,11 @@ export const answers: Record<string, Answer> = {
     kind: 'browser.read',
     when: /Find 2–5 relevant current employees/,
     answer: { account, leads: [newcomer] },
+  },
+  'look at LinkedIn': {
+    kind: 'browser.read',
+    when: /Find out what the member has already sent/,
+    answer: linkedInNow,
   },
   'send a message': {
     kind: 'browser.act',

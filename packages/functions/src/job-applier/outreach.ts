@@ -58,6 +58,8 @@ export const active = (job?: Job) =>
 export const submitted = (job?: Job) => !!job?.applied || job?.status === 'Applied'
 export const jobs = async (s: Services) => (await readTracker(s.kysely, s.catalogSheets)).jobs
 const reserved = ['sent', 'sending', 'uncertain', 'queued', 'replied'] as const
+/** Nobody is looked for who has answered, or whose message is on its way. */
+export const watchedStates = ['draft', 'blocked', 'sent', 'uncertain'] as const
 const isReserved = (l: Lead) => reserved.some((state) => state === l.state)
 
 /** Use the caller's transaction when there is one. SQLite would wait on itself otherwise. */
@@ -232,7 +234,7 @@ export async function loadLead(db: Store, jobId: string, id: string, revision?: 
     .executeTakeFirst()
   return row && { lead: lead(row), runId: row.runId ?? undefined }
 }
-type Approval = { approvedAt?: number; runId?: string | null }
+type Approval = { approvedAt?: number; runId?: string | null; reservedProfile?: string }
 /** Save over exactly the version that was read. Anything newer wins. */
 export async function saveLead(
   db: Store,

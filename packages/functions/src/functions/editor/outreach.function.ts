@@ -24,10 +24,14 @@ import {
   OutreachSearchAnswer,
   OutreachSearching,
   OutreachSearched,
+  OutreachCheck,
+  OutreachChecking,
+  OutreachCheckAnswer,
   OutreachDue,
   OutreachFailure,
 } from '../../job-applier/outreach.schemas.js'
 import { outreach, saveCaps, type Start } from '../../job-applier/outreach.js'
+import { saveCheck, startCheck } from '../../job-applier/outreach-check.js'
 import {
   approvalsSettled,
   checkRecipients,
@@ -133,22 +137,36 @@ export const saveOutreachSend = pikkuSessionlessFunc({
   func: async ({ kysely }, data) => saveSend(kysely, data),
 })
 export const findOutreachReplyChecks = pikkuSessionlessFunc({
-  description: 'List applications whose sent messages are due for a reply check.',
+  description: 'Say whether it is time to look at LinkedIn, and which searches lost their run.',
   output: OutreachDue,
   func: async ({ kysely, catalogSheets }) => dueReplyChecks({ kysely, catalogSheets }),
 })
 export const searchOutreachLeads = pikkuSessionlessFunc({
-  description: 'Read LinkedIn for people or replies on one application, without sending.',
+  description: 'Read LinkedIn for people to write to on one application, without sending.',
   input: OutreachSearch,
   output: OutreachSearching,
   func: async ({ kysely, catalogSheets, backgroundBrowser }, data, { workflowStep }) =>
     startSearch({ kysely, catalogSheets, backgroundBrowser }, data, stepOf(workflowStep)),
 })
 export const saveOutreachSearch = pikkuSessionlessFunc({
-  description: 'Keep the people and replies that a search found.',
+  description: 'Keep the people that a search found.',
   input: OutreachSearchAnswer,
   output: OutreachSearched,
   func: async ({ kysely }, data) => saveSearch(kysely, data),
+})
+export const checkLinkedIn = pikkuSessionlessFunc({
+  description:
+    'Read LinkedIn once for all active applications: what was sent by hand, who accepted, who answered.',
+  input: OutreachCheck,
+  output: OutreachChecking,
+  func: async ({ kysely, catalogSheets, backgroundBrowser }, data, { workflowStep }) =>
+    startCheck({ kysely, catalogSheets, backgroundBrowser }, data, stepOf(workflowStep)),
+})
+export const saveLinkedInCheck = pikkuSessionlessFunc({
+  description: 'Mark messages that were sent by hand, accepted requests and replies.',
+  input: OutreachCheckAnswer,
+  output: OutreachSearched,
+  func: async ({ kysely, catalogSheets }, data) => saveCheck({ kysely, catalogSheets }, data),
 })
 export const finishOutreach = pikkuSessionlessFunc({
   description: 'Publish new replies and give the browser back.',
