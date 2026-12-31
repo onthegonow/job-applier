@@ -310,10 +310,10 @@ void test('a saved job copy reaches the reviewed packet under the exact regional
 void test('the private voice sample changes the letter snapshot without becoming evidence', async (t) => {
   const f = fixture()
   t.after(f.cleanup)
-  const plan = () =>
+  const plan = (base?: { text: string; from: string }) =>
     planLetter(
       { id: '42', region: 'EU' },
-      { companyInfo: '', requirements: [], sourceHash: 'archive', notes: [], answers: [] },
+      { companyInfo: '', requirements: [], sourceHash: 'archive', notes: [], answers: [], base },
       f.paths,
     )
   const original = await plan()
@@ -325,6 +325,18 @@ void test('the private voice sample changes the letter snapshot without becoming
   assert.notEqual(next.view.contextHash, original.view.contextHash)
   assert.deepEqual({ ...next.facts, voiceReference: undefined }, original.facts)
   assert.ok(!JSON.stringify(next.view).includes(text))
+
+  // An earlier letter has its own voice and order. Only an outline for this job goes with it.
+  const base = { text: 'Dear Zorblatt team, I test ovens.', from: 'Tester, Zorblatt' }
+  const adapting = await plan(base)
+  const { baseLetter, voiceReference, sections } = adapting.facts
+  assert.deepEqual([baseLetter, voiceReference, sections], [base, undefined, []])
+  assert.equal(adapting.view.basedOn, base.from)
+  assert.notEqual(adapting.view.contextHash, next.view.contextHash)
+  const { revision, defaults } = adapting.view
+  const own = { id: '42', region: 'EU', scope: 'job', revision, sections: defaults } as const
+  await saveOutline(own, f.paths)
+  assert.equal((await plan(base)).facts.sections.length, 5)
 })
 
 void test('the outline proves each certificate, and prefers work to the summary', async (t) => {

@@ -25,6 +25,7 @@ import { letterInputs, readDraft } from './letters.js'
 import { readReview, matches } from './assessment.js'
 import type { Evidence } from './document-context.js'
 import {
+  type BaseLetter,
   type DocumentKey,
   Outline,
   OutlineView,
@@ -112,7 +113,14 @@ const wordIn = (word: string, text: string) =>
 
 export async function planLetter(
   input: z.infer<typeof OutlineKey>,
-  { companyInfo, requirements, sourceHash, notes, answers }: Evidence,
+  {
+    companyInfo,
+    requirements,
+    sourceHash,
+    notes,
+    answers,
+    base,
+  }: Evidence & { base?: z.infer<typeof BaseLetter> },
   paths = jobApplierPaths(),
 ) {
   const { id, region } = input
@@ -201,11 +209,16 @@ export async function planLetter(
     name: draft.contact.name,
     resume,
     profileFacts: [...profileFacts, ...answers],
-    voiceReference: readJson<{ text?: string }>(join(paths.local, 'letter-voice.json'), {}).text,
+    // A letter that adapts an earlier one has its voice already, and its order. Only an outline for
+    // this very job still counts.
+    voiceReference: base
+      ? undefined
+      : readJson<{ text?: string }>(join(paths.local, 'letter-voice.json'), {}).text,
     description,
     requirements,
     companyInfo,
-    sections,
+    sections: base && !config.custom ? [] : sections,
+    ...(base && { baseLetter: base }),
     years,
     sourceHash,
     notes: JSON.stringify({ brief, notes }),
@@ -218,6 +231,7 @@ export async function planLetter(
     sections,
     version,
     contextHash,
+    basedOn: base?.from,
     runId: readJson(runPath({ id, region, document: 'letter' }, paths), null),
   })
   return { view, facts }

@@ -295,6 +295,7 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
                 ? m.outline__applied()
                 : m.gen__changed()}
       </p>
+      {state.waiting && result.basedOn && <p>{m.gen__basedOn({ job: result.basedOn })}</p>}
       {state.waiting && (
         <LetterProposal
           state={state}
