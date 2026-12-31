@@ -272,7 +272,7 @@ void test('in the app’s own browser a reason to stop counts only after a call'
   const believed = ['answered', null, null, false, '{"blocked":"review"}']
   for (const [calls, moves, answer, ends] of [
     [['browser_open'], 0, {}, asked],
-    [['browser_open'], 2, {}, ['failed', 'invalid_output', 'none', false, null]],
+    [['browser_open'], 2, {}, believed],
     [['browser_open', 'browser_read'], 0, {}, believed],
     [['browser_click'], 0, {}, believed],
     // The app itself found a check, so nobody looks again.

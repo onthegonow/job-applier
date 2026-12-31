@@ -16,11 +16,9 @@ import {
   type Store,
 } from './outreach.js'
 import { OutreachCheckpoint, OutreachMessage, OutreachRun } from './outreach.schemas.js'
-import { digest } from './storage.js'
 
-/** Stored with the task: IDs, and a digest of the employer the message was checked against. */
-export const SendContext = OutreachRun.extend(OutreachMessage.shape).extend({ company: z.string() })
-export const companyDigest = (company: string) => digest(company)
+/** Stored with the task: which approved message it may send. */
+export const SendContext = OutreachRun.extend(OutreachMessage.shape)
 
 /** For the person's browser, where only the assistant can see the box. */
 const readBack =
@@ -79,7 +77,7 @@ const otherClick = 'other-click'
 export const outreachSteps: StepHandler = {
   tools: [tool],
   answer: async (s, context, { name, input }) => {
-    const { runId, jobId, id, revision, company } = SendContext.parse(context)
+    const { runId, jobId, id, revision } = SendContext.parse(context)
     const { data: args } = OutreachCheckpoint.safeParse(input)
     if (name !== tool.name || args?.revision !== revision || args.profile !== id)
       return { stop: true }
@@ -93,7 +91,6 @@ export const outreachSteps: StepHandler = {
         (!job ||
           !active(job) ||
           !submitted(job) ||
-          companyDigest(job.company) !== company ||
           !(await underWay(tx, runId)) ||
           (await contactedElsewhere(tx, jobId, [id])).size)
       )

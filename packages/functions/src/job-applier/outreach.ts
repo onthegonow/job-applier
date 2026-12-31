@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import type { Insertable, Kysely, Selectable } from 'kysely'
-import type { z } from 'zod'
+import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, readJson } from './storage.js'
@@ -43,6 +43,15 @@ const savedWindow = 15_000
 
 /** A board's error when its approved message could not be sent and nothing had begun. */
 export const unsent = 'unsent'
+/**
+ * A board's error when the assistant stopped at one of its people and said why. It names the
+ * person, because the others on the board were not looked at.
+ */
+const Stop = z.object({ stopped: z.string(), why: z.string() })
+export const stopAt = (id: string, why: string) =>
+  JSON.stringify({ stopped: id, why: why.replace(/\s+/g, ' ').trim().slice(0, 200) })
+export const stopOf = (error?: string | null) =>
+  error?.startsWith('{') ? Stop.safeParse(JSON.parse(error)).data : undefined
 
 export const active = (job?: Job) =>
   job && !job.hiddenFromTracker && !/withdrawn|rejected|closed|archived/i.test(job.status)
@@ -399,7 +408,7 @@ async function changeLead(db: Store, input: LeadInput, applied: boolean, approva
       .updateTable(boardTable)
       .set({ error: null })
       .where('jobId', '=', jobId)
-      .where('error', '=', unsent)
+      .where((e) => e.or([e('error', '=', unsent), e('error', 'like', '{%')]))
       .execute()
   return next
 }
@@ -503,6 +512,7 @@ export async function outreach(
     lastApproval(db),
     sendsToday(db),
   ])
+  const stop = stopOf(b?.error)
   return {
     today,
     leads: leads.map((l) => {
@@ -510,6 +520,7 @@ export async function outreach(
       return {
         ...l,
         duplicate: elsewhere.has(l.id),
+        stopped: stop?.stopped === l.id ? stop.why : undefined,
         mailUpdate: mail[0]?.summary,
         connection:
           l.state === 'sent' && mail.some((e) => e.kind === 'accepted')
@@ -521,7 +532,7 @@ export async function outreach(
     busy: !!b?.search,
     deadline: waiting ? waiting + approvalSeconds * 1000 : 0,
     checked: b?.checked,
-    error: b?.error,
+    error: stop ? undefined : b?.error,
   }
 }
 /** The run that has the one LinkedIn browser session. */

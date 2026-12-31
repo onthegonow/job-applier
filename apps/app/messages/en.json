@@ -857,6 +857,7 @@
   "out__sending": "Sending",
   "out__blocked": "Not sent",
   "out__blockedHelp": "This was not sent, and your text is kept. Check the person's profile on LinkedIn, then send it again.",
+  "out__stopped": "This was not sent, and your text is kept. The assistant stopped: {reason}",
   "out__unsent": "This was not sent: the assistant gave up before it began. Nothing was clicked and your text is kept, so you can send it again.",
   "out__uncertain": "Check delivery on LinkedIn",
   "out__uncertainHelp": "This may have gone out. Check LinkedIn, then say what you found. Nothing is sent again until you answer.",

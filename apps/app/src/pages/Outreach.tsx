@@ -455,15 +455,17 @@ function Board({ job }: { job: Job }) {
                           : lead.connection === 'pending'
                             ? m.out__wait()
                             : unknown
-                              ? m.out__uncertainHelp()
+                              ? [lead.stopped, m.out__uncertainHelp()].filter(Boolean).join(' ')
                               : atLimit(lead) && !locked
                                 ? m.out__capped()
                                 : queued
                                   ? m.out__queued()
                                   : lead.state === 'blocked'
-                                    ? query.data?.error === 'unsent'
-                                      ? m.out__unsent()
-                                      : m.out__blockedHelp()
+                                    ? lead.stopped
+                                      ? m.out__stopped({ reason: lead.stopped })
+                                      : query.data?.error === 'unsent'
+                                        ? m.out__unsent()
+                                        : m.out__blockedHelp()
                                     : locked
                                       ? m.out__sending()
                                       : m.out__batch()}
