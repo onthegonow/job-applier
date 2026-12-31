@@ -23,7 +23,8 @@ type Mac = { servers?: Record<string, Server>; merges?: boolean }
  */
 function browserStandIn(
   t: TestContext,
-  asks: Ask[],
+  /** What it asks for, or the same for each word that a prompt can hold. */
+  asks: Ask[] | Record<string, Ask[]>,
   answer = '{"ok":true}',
   { servers = {}, merges = true }: Mac = {},
 ) {
@@ -34,7 +35,7 @@ function browserStandIn(
     `#!${process.execPath} --no-env-file
 const fs=require('node:fs')
 if(process.argv[2]==='archive')process.exit(0)
-const asks=${JSON.stringify(asks)}
+let asks=${JSON.stringify(asks)}
 let servers=${JSON.stringify(servers)}
 const thread={id:'${threadId}'},turn={id:'turn',status:'completed'}
 const emit=m=>console.log(JSON.stringify(m))
@@ -59,7 +60,10 @@ require('node:readline').createInterface({input:process.stdin}).on('line',line=>
   return emit({id,result:{data}})
  }
  emit({id,result:{thread,turn}})
- if(method==='turn/start')next()
+ if(method==='turn/start'){
+  if(!Array.isArray(asks))asks=asks[Object.keys(asks).find(word=>JSON.stringify(params.input).includes(word))]
+  next()
+ }
 })
 `,
     { mode: 0o700 },
@@ -262,26 +266,29 @@ void test('in the app’s own browser a reason to stop counts only after a call'
   const gone = own(0, { stop: true, blocked: 'browser' })
   assert.deepEqual(await end(gone), ['failed', 'no_browser', 'none', true, null])
   // One look at a page that may still fill in is not enough to give up a send.
-  const sends = (moves: number, answer = {}) => {
-    const task = own(moves, answer)
+  const sends = (prompt: string, moves: number, answer = {}) => {
+    const task = { ...own(moves, answer), prompt }
     const tool = (name: string) => ({ ...task.steps!.tools[0], name })
     const tools = ['browser_open', 'browser_read', 'browser_click'].map(tool)
     return { ...task, steps: { ...task.steps!, tools, context: { kind: 'outreach' } } }
   }
   const asked = ['failed', 'no_browser', 'none', true, null]
   const believed = ['answered', null, null, false, '{"blocked":"review"}']
-  for (const [calls, moves, answer, ends] of [
+  const cases = [
     [['browser_open'], 0, {}, asked],
     [['browser_open'], 2, {}, believed],
     [['browser_open', 'browser_read'], 0, {}, believed],
     [['browser_click'], 0, {}, believed],
     // The app itself found a check, so nobody looks again.
     [['browser_open'], 0, { stop: true, blocked: 'review' }, believed],
-  ] as const) {
-    const made = calls.map((name) => call(name, {}))
-    browserStandIn(t, made, '{"blocked":"review"}')
-    assert.deepEqual(await end(sends(moves, answer)), ends, calls.join() + moves)
-  }
+  ] as const
+  const made = cases.map(([calls], i) => ['case-' + i, calls.map((name) => call(name, {}))])
+  browserStandIn(t, Object.fromEntries(made), '{"blocked":"review"}')
+  await Promise.all(
+    cases.map(async ([calls, moves, answer, ends], i) =>
+      assert.deepEqual(await end(sends('case-' + i, moves, answer)), ends, calls.join() + moves),
+    ),
+  )
 })
 
 void test('a call no step knows ends the turn, which may have had effects and is not repeated', async (t) => {

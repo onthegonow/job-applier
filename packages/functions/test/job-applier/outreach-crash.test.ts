@@ -521,9 +521,16 @@ void test('a released message that no click can have sent is kept, and any other
     { clicks: ['Send'], end: 'uncertain', killed: true },
     { clicks: [], end: 'uncertain', use: 'person' },
   ]
-  for (const { spoils, clicks, end, killed, early, use = 'background' } of cases) {
-    const a = { ...lead('alex'), text: 'Hi Alex,\n\nIt’s me.' }
-    const host = await app(t, { '42': { account, leads: [a] } })
+  const people = cases.map((_, i) => ({ ...lead('alex-' + i), text: 'Hi Alex,\n\nIt’s me.' }))
+  let host = await app(t, { '42': { account, leads: people } })
+  await host.start()
+  for (const [i, { spoils, clicks, end, killed, early, use = 'background' }] of cases.entries()) {
+    const a = people[i]
+    // Every case but one after a crash goes on in the same app.
+    if (cases[i - 1]?.killed) {
+      host = await app(t, { '42': { account, leads: people } })
+      await host.start()
+    }
     const services = { kysely: host.db, catalogSheets: localSheetStore(host.db) }
     let reached = false
     host.finishes(async (request) => {
@@ -564,7 +571,6 @@ void test('a released message that no click can have sent is kept, and any other
         ? never()
         : JSON.stringify({ blocked: 'review', why: ' The page\nshowed a limit. ' })
     })
-    await host.start()
     const { backgroundBrowser } = host.services()
     await backgroundBrowser.choose(use as 'background')
     await backgroundBrowser.record('signed_in')
@@ -577,21 +583,24 @@ void test('a released message that no click can have sent is kept, and any other
       await host.start()
       await host.check()
     }
-    await until('the end', async () => (await host.state('alex')) === end)
+    await until('the end', async () => (await host.state('alex-' + i)) === end)
     const { leads: now, error } = await host.outreach({ jobId: '42', action: 'read' })
-    const [{ revision, text, stopped }] = now
+    const { revision, text, stopped } = now.find(({ id }: { id: string }) => id === a.id)
     assert.equal(text, a.text)
     // The page says why, beside this person and not as a failed search.
     const told = killed || use === 'person' ? undefined : 'The page showed a limit.'
     assert.deepEqual([stopped, error], [told, undefined])
     // Only what identifies the person and the message is in the task.
-    const sent = host.asked[0].prompt
+    const sent = host.asked.at(-1)!.prompt
     assert.doesNotMatch(sent.slice(sent.lastIndexOf('Targets ')), /company|role|Synthetic/)
     if (end === 'blocked') {
       const { leads } = await host.outreach({ ...approval('42', a), revision })
-      assert.deepEqual([leads[0].state, leads[0].stopped], ['queued', undefined])
+      const again = leads.find(({ id }: { id: string }) => id === a.id)
+      assert.deepEqual([again.state, again.stopped], ['queued', undefined])
+      await host.outreach({ jobId: '42', action: 'cancel', id: a.id, revision: again.revision })
     }
-    await host.crash()
+    if (killed) await host.crash()
+    else await until('the last run', host.settled)
   }
 })
 
