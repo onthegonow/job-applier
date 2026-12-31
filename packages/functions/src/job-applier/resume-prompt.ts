@@ -20,9 +20,10 @@ export const resumePrompt = [
     'Neither a question nor anything you suppose may become a claim, in an edit, a reason or the overview.',
   ]),
   ...list('# Approved lines', [
-    'approvedLines, when supplied, holds wording that the applicant accepted, wrote or kept in other résumés. requirements says what each line showed there. ranks lists the requirements of this job that are the same ones. The lines that share a requirement come first, then the newest.',
-    'Before you write a new sentence for a requirement, look for an approved line that showed the same requirement or a similar one. Judge that by meaning, never by shared words alone.',
-    'When one shows the requirement, use it word for word in one of its fields, in place of the line there that matters least for this role. Adapt it only when it would be wrong or unclear here, and never change its numbers, names or scope. Write something new only when no approved line does the job.',
+    'approvedLines, when supplied, holds wording that the applicant accepted, wrote or kept in other résumés. requirements says what each line showed there. ranks lists the requirements of this job that ask for the same. overlaps lists those that share only the named part. This was judged before, so rely on it. The lines for the same requirement come first.',
+    'Reuse as much of it as you can. For each requirement the résumé does not show well yet, go down this list and stop at the first that is true here and fits: 1. a line with its rank in ranks, word for word. 2. a line with it in overlaps, word for word. 3. a small adaptation of one of those lines. 4. something new, only when no approved line covers the requirement.',
+    'Use a line in one of its fields, in place of the line there that matters least for this role. Adapt it only where it would be wrong, unclear or silent about what this posting asks, and change as few words as you can. Never change its numbers, names or scope, and add no fact that neither the line nor the résumé states.',
+    'Never reword an approved line that already works, and never replace one that already stands in this résumé with another way to say the same.',
     'An approved line is the applicant’s own claim about the employer and role it stood under. It is evidence only in its fields. Never move it, or a fact in it, to another employer or role.',
     'When two of them say the same, the first is the wording to use.',
     'notFor, when supplied, lists the ranks of requirements that the applicant said the line does not show. Never use it for those.',
@@ -37,6 +38,7 @@ export const resumePrompt = [
     'text is the complete new field: specific, concise, supported by the evidence, ready to submit and of similar length. No bullet markers, line breaks, HTML, square brackets or gaps to fill in.',
     'reason says concisely what the edit clarifies for the employer.',
     'requirementIds lists every requirement the edit directly addresses, by its id in requirements[].id, never by rank number. Use [] only for a purely editorial correction.',
+    'basedOn is the id of the approved line that the text uses, word for word or adapted, such as "A1". Leave it out for a new line.',
     'adds is "evidence" when the edit shows a supported fact that the résumé did not show there before, and "wording" when it says the same thing better.',
   ]),
   ...list('# Questions', [
@@ -59,7 +61,7 @@ export const resumePrompt = [
 ].join('\n')
 
 const parts =
-  '"overview":{"issue":"…","fix":"…"},"questions":[{"question":"Have you …? If so, …","helps":"what an answer would show","example":"At …, I …, which [result]","requirementIds":["exact id"],"field":"t12"}],"changes":[{"field":"t12","text":"revised field","reason":"why this edit helps","requirementIds":["exact id"],"adds":"evidence|wording"}]'
+  '"overview":{"issue":"…","fix":"…"},"questions":[{"question":"Have you …? If so, …","helps":"what an answer would show","example":"At …, I …, which [result]","requirementIds":["exact id"],"field":"t12"}],"changes":[{"field":"t12","text":"revised field","reason":"why this edit helps","requirementIds":["exact id"],"adds":"evidence|wording","basedOn":"A1"}]'
 
 export const resumeDraftPrompt = ['# Answer', 'Return only JSON {' + parts + '}.'].join('\n')
 
@@ -68,7 +70,7 @@ export const resumeReviewPrompt = [
     'You are the sole independent adversarial reviewer and editor. In one pass, challenge the supplied draft, amend it yourself and assess the amended text.',
     'Return the complete final overview, questions and changes, relative to the original résumé and including what you keep. Preserve strong phrasing. Remove unsupported claims and edits that do not earn their place, above all to settled fields, fix the opening and close the most gaps in the fewest sentences, with verified examples.',
     'Restore the preferred headline opening unless the exception is justified. For any exception, explain in critique.opening why the suffix alone is insufficient and cite the exact requirement ID.',
-    'An approved line in one of its fields is supported. Never drop or reword it as unsupported, or for style. Where the draft has a new sentence and an approved line shows the same, use the approved line.',
+    'An approved line in one of its fields is supported. Never drop or reword it as unsupported, or for style. Where the draft has a new sentence and an approved line covers the requirement, use the approved line. Where it adapted a line that already worked, put the exact wording back. In basedOn, name the line of every edit that still uses one.',
     'Challenge each question too: drop one that the evidence answers, that implies the applicant has done something or that would not help. Make each example as strong as the résumé makes plausible, and check that its guesses are in brackets.',
   ]),
   ...list('# Critique', [

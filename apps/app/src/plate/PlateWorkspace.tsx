@@ -545,6 +545,7 @@ export function PlateWorkspace({
                         example,
                         impact,
                         approvedFor,
+                        adaptedFrom,
                       },
                       i,
                     ) => (
@@ -590,9 +591,12 @@ export function PlateWorkspace({
                             </span>
                           </Button>
                           {/* On the edge of the button, where it takes no room, and not in it: the keyboard reaches it. */}
-                          {!!approvedFor && (
+                          {(!!approvedFor || !!adaptedFrom) && (
                             <div className="absolute end-2 -bottom-2 flex">
-                              <Reused job={approvedFor} />
+                              <Reused
+                                job={approvedFor ?? adaptedFrom?.from ?? ''}
+                                adapted={!approvedFor}
+                              />
                             </div>
                           )}
                         </div>

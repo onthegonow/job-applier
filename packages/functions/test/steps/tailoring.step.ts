@@ -12,6 +12,8 @@ import {
   bakerOverview,
   bakerQuestion,
   bakerReading,
+  bakerReason,
+  bakerRequirements,
   bakerSentence,
   documentAsked,
 } from '../lib/fixtures/areas/documents.js'
@@ -149,7 +151,7 @@ export const seesTheirWording = pikkuScenarioStep<
     const from = `${bakerJob.title}, ${bakerJob.company}`
     assert.deepEqual([text, approvedFor], [bakerLine.after, from])
     const given = prompts.map((prompt) => documentAsked(prompt).approvedLines)
-    assert.deepEqual(given[0]?.[0].ranks, [1], 'it was for the same requirement')
+    assert.deepEqual(given[0]?.[0].ranks, [1], 'it was for a requirement that asks for the same')
     assert.deepEqual(given[1], given[0], 'the reviewer sees what the writer saw')
     return { from }
   },
@@ -179,12 +181,17 @@ export const correctsTheResponses = pikkuScenarioStep<JobRef & { from: string },
   virtualUser: true,
   default: async (_services, { jobId, from }, { scenarioStep }) => {
     const { post } = page(scenarioStep)
-    const read = async (document: DocumentKind) =>
-      (await post('/editor/requirement-lines', { jobId, document })).rows
+    const read = async (document: DocumentKind) => {
+      const { comparison, rows } = await post('/editor/requirement-lines', { jobId, document })
+      assert.equal(comparison, 'done')
+      return rows
+    }
     const [line, open] = await read('resume')
-    assert.deepEqual([line.number, line.text, line.status], [1, bakerLine.after, 'covered'])
+    assert.deepEqual([line.number, line.text, line.status], [1, bakerLine.after, 'similar'])
+    assert.equal(line.similar, bakerRequirements.requirements[0].text)
+    assert.deepEqual(line.judged, { relation: 'same', part: '', reason: bakerReason })
     assert.deepEqual(line.jobs.at(-1)?.id, from)
-    assert.deepEqual([open.number, open.text], [2, ''], 'a requirement without a line shows too')
+    assert.deepEqual([open.number, open.text], [2, ''], 'one that only shares words has no line')
     const [sentence] = await read('letter')
     assert.deepEqual([sentence.text, sentence.jobs[0].id], [bakerSentence, from])
 
@@ -192,7 +199,9 @@ export const correctsTheResponses = pikkuScenarioStep<JobRef & { from: string },
     const take = { text, requirementId, requirement }
     await post('/editor/requirement-lines/remove', { ...take, removed: true })
     const left = await read('letter')
-    assert.ok(left.every((row) => row.text !== text))
+    // It still shows the requirement of the other job, which it was approved for.
+    assert.ok(left.every((row) => row.number === null || row.text !== text))
+    assert.ok(left.some((row) => row.text === text))
     await post('/editor/requirement-lines/remove', { ...take, removed: false })
     assert.deepEqual((await read('letter'))[0], sentence)
     return { rows: left.length }

@@ -80,6 +80,36 @@ export const bakerRequirements = {
     },
   ].map((each) => ({ ...each, importance: 'required', existingId: null })),
 }
+/**
+ * How another shop words them. The first asks for the same as the one above with hardly a word in
+ * common. The second shares its words with that one, and asks for something else.
+ */
+export const alikeRequirements = {
+  requirements: bakerRequirements.requirements.map((each, i) => ({
+    ...each,
+    text: ['Runs the daily bakery crew', 'Gets a team of five through the HACCP exam'][i],
+  })),
+}
+/** What the assistant says when it compares them with the approved ones. */
+export const bakerReason = 'Both ask for someone who is in charge of the bakers.'
+export function bakersCompared(prompt: string) {
+  const asked = JSON.parse(prompt.split('\n').at(-1)!) as Record<
+    'requirements' | 'earlier',
+    { id: string; text: string }[]
+  >
+  const { requirements, earlier } = asked
+  const idOf = (list: typeof earlier, wanted: string) =>
+    list.find(({ text }) => text === wanted)!.id
+  return {
+    matches: [
+      {
+        requirement: idOf(requirements, alikeRequirements.requirements[0].text),
+        earlier: idOf(earlier, bakerRequirements.requirements[0].text),
+        ...{ relation: 'same', part: '', reason: bakerReason },
+      },
+    ],
+  }
+}
 /** The kind of role and the industry that job belongs to. */
 export const bakerBranch = {
   role: { name: 'Bakery', titles: ['Head Baker'] },

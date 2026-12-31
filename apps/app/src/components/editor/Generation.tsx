@@ -193,14 +193,16 @@ export function GenerateButton({
     </Dialog>
   )
 }
-/** The letter in parts. A part with `from` ends with a sentence that was approved for that job. */
-function withTags(text: string, reused: { text: string; from: string }[]) {
-  const parts: { part: string; from?: string }[] = []
+type Tagged = { text: string; from: string; adapted?: boolean }
+/** The letter in parts. A part with `from` ends with a sentence that was approved for that job, or adapts one. */
+function withTags(text: string, tagged: Tagged[]) {
+  const parts: { part: string; from?: string; adapted?: boolean }[] = []
   let rest = text
-  for (const { text: sentence, from } of reused) {
+  const inOrder = [...tagged].sort((a, b) => text.indexOf(a.text) - text.indexOf(b.text))
+  for (const { text: sentence, from, adapted } of inOrder) {
     const end = rest.indexOf(sentence) + sentence.length
     if (end < sentence.length) continue
-    parts.push({ part: rest.slice(0, end), from })
+    parts.push({ part: rest.slice(0, end), from, adapted })
     rest = rest.slice(end)
   }
   return [...parts, { part: rest }]
@@ -209,12 +211,12 @@ function withTags(text: string, reused: { text: string; from: string }[]) {
 function LetterProposal({
   state: { decide, runId },
   text,
-  reused = [],
+  tagged,
   version,
 }: {
   state: State
   text: string
-  reused?: { text: string; from: string }[]
+  tagged: Tagged[]
   version?: string
 }) {
   const answer = (approve: boolean) =>
@@ -222,12 +224,12 @@ function LetterProposal({
   return (
     <div className="space-y-3 rounded-md border p-4">
       <div className="whitespace-pre-wrap text-base leading-relaxed">
-        {withTags(text, reused).map(({ part, from }, i) => (
+        {withTags(text, tagged).map(({ part, from, adapted }, i) => (
           <Fragment key={i}>
             {asI18n(part)}
             {from && (
               <span className="ms-1">
-                <Reused job={from} />
+                <Reused job={from} adapted={adapted} />
               </span>
             )}
           </Fragment>
@@ -294,7 +296,15 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
                 : m.gen__changed()}
       </p>
       {state.waiting && (
-        <LetterProposal state={state} text={result.text} reused={result.reused} version={version} />
+        <LetterProposal
+          state={state}
+          text={result.text}
+          tagged={[
+            ...(result.reused ?? []),
+            ...(result.adapted ?? []).map((each) => ({ ...each, adapted: true })),
+          ]}
+          version={version}
+        />
       )}
       <p>
         {m.outline__score({
