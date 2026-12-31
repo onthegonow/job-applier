@@ -185,6 +185,76 @@ const ready = () => {
   if (/^\/(?:login|uas|authwall|signup|checkpoint)/.test(location.pathname)) return true
   return !!document.querySelector('a[href*="/mynetwork"],input[type=password]')
 }
+/** Whose profile an address leads to. */
+const slug = (url) => {
+  if (!URL.canParse(url, location.href)) return undefined
+  const { hostname, pathname } = new URL(url, location.href)
+  return /^(?:[a-z]+\.)?linkedin\.com$/.test(hostname) ? /^\/in\/([^/]+)/.exec(pathname)?.[1].toLowerCase() : undefined
+}
+const wide = (el) => Math.min(el.getBoundingClientRect().width, el.getBoundingClientRect().height)
+const plainLabel = /^(?:profile (?:photo|picture|image)|profil(?:foto|bild)|foto (?:de|del) perfil|photo de profil|foto del profilo)$/i
+/** What the page calls a picture. */
+const labels = (el) => {
+  const holders = [el, el.closest('figure'), el.closest('a,button')].filter(Boolean)
+  return [el.getAttribute('alt'), ...holders.flatMap((one) => [one.getAttribute('aria-label'), one.title])].map(tidy).filter(Boolean)
+}
+/** The places that show the name of the person whose profile this is. The page's title has it. */
+const ownNames = () => {
+  const title = tidy(document.title.replace(/^\(\d+\+?\)\s*/, '').replace(/\s*\|\s*LinkedIn.*$/, ''))
+  if (!title || title === 'LinkedIn') return []
+  const isName = (text) => text === title || (text.includes(' ') && title.startsWith(text) && !/^[\p{L}\p{N}]/u.test(title.slice(text.length)))
+  return everywhere('h1,h2,h3,a,button,p,span,div').filter((el) => el.textContent.length < 200 && isName(tidy(el.textContent)) && el.checkVisibility())
+}
+function ofProfile(el, own, names) {
+  // Small pictures in a header are shared contacts.
+  if (wide(el) < 96) return { why: 'small' }
+  const link = el.closest('a[href]')
+  const leads = link && slug(link.href)
+  if (leads) return leads === own ? { who: own } : { why: 'link to another person' }
+  const said = labels(el)
+  if (!said.length) return { why: 'no label' }
+  if (!names.length) return { why: 'no name on the page' }
+  if (!said.some((text) => plainLabel.test(text) || names.some((name) => text.includes(tidy(name.textContent))))) return { why: 'another label' }
+  let card = el.parentElement
+  while (card && card !== document.body && !names.some((name) => card.contains(name))) card = card.parentElement
+  return card && card !== document.body ? { who: own } : { why: 'name too far away' }
+}
+function ofList(el, main) {
+  if (main && !main.contains(el)) return { why: 'outside the list' }
+  const people = 'a[href*="/in/"]'
+  const link = el.closest('a[href]')
+  const direct = !!link && !!slug(link.href)
+  let row = direct ? link : el.parentElement
+  while (row && row !== main && row !== document.body && !row.matches(people) && !row.querySelector(people)) row = row.parentElement
+  if (!row || row === main || row === document.body) return { why: 'no person nearby' }
+  const links = row.matches(people) ? [row] : [...row.querySelectorAll(people)]
+  const who = slug(links[0].href)
+  if (!who || links.some((each) => slug(each.href) !== who)) return { why: 'several people nearby' }
+  // A row can show the portrait of a shared contact too, so a name has to be the row's own.
+  const text = links.map((each) => tidy(each.innerText)).find(Boolean) ?? ''
+  const name = tidy(links.map((each) => each.innerText.trim()).find(Boolean)?.split(/\n|[•·,]/)[0])
+  const said = labels(el).filter((each) => !plainLabel.test(each))
+  if (said.length) return !text || said.some((each) => text.startsWith(each.split(',')[0]) || (name && each.includes(name))) ? { who } : { why: 'another label' }
+  if (direct) return wide(el) >= 48 ? { who } : { why: 'small' }
+  return labels(el).length ? { who } : { why: 'no label' }
+}
+/** How a picture is built into the page: element and attribute names, never what they hold. */
+const shapeOf = ({ el, src }) => {
+  const path = []
+  for (let up = el; up && up !== document.body && path.length < 8; up = up.parentElement) {
+    path.push(up.localName + '[' + up.getAttributeNames().filter((name) => /^(?:alt|title|href|src|srcset|loading|role|tabindex|style|aria-[a-z]+)$/.test(name)).join(' ') + ']')
+    if (up.localName === 'section') break
+  }
+  const link = el.closest('a[href]')
+  const leads = !link ? 'no link' : slug(link.href) ? 'link to a person' : 'link elsewhere'
+  const { protocol, hostname, pathname } = new URL(src, location.href)
+  const known = /^(?:dms|image|v\d|aero-v1|sc|h|(?:profile|company|group|article)-[a-z]+(?:-[a-z]+)?(?:_\d+)*)$/
+  const place = /^https?:$/.test(protocol)
+    ? (/(?:^|\.)(?:licdn|linkedin)\.com$/.test(hostname) ? hostname : 'another host') + pathname.split('/').map((part) => (!part || known.test(part) ? part : '*')).join('/')
+    : protocol
+  const box = el.getBoundingClientRect()
+  return path.join('<') + ' ' + leads + ' ' + place + ' ' + Math.round(box.width) + 'x' + Math.round(box.height)
+}
 self.jobApplier = {
   find,
   /** Waits until the page has loaded and stopped changing, for eight seconds at most. */
@@ -246,56 +316,45 @@ self.jobApplier = {
   /**
    * The LinkedIn portraits on the page, each with the address of the person it belongs to: the one
    * in a profile's own header, or those in a list of people. In doubt a portrait is left out.
+   * Beside them it says how each picture was judged, without a name, a text or a full address.
    */
   async portraits() {
     const main = document.querySelector('main,[role=main]')
-    if (!main) return []
-    const slug = (url) => {
-      const { hostname, pathname } = new URL(url, location.href)
-      return /^(?:[a-z]+\.)?linkedin\.com$/.test(hostname) ? /^\/in\/([^/]+)/.exec(pathname)?.[1].toLowerCase() : undefined
-    }
-    const wide = (img) => Math.min(img.getBoundingClientRect().width, img.getBoundingClientRect().height)
-    const images = [...main.querySelectorAll('img')].filter((img) =>
-      /${portraitAddress.source}/.test(img.currentSrc || img.src) &&
-      img.checkVisibility() && wide(img) >= 40)
+    const own = /^\/in\/[^/]+\/?$/.test(location.pathname) ? slug(location.href) : undefined
+    const list = /^\/search\/results\/people\/?$/.test(location.pathname)
+    const page = own ? 'profile' : list ? 'list' : 'other'
+    if (page === 'other') return { page, found: [], judged: [] }
+    const bar = document.querySelector('a[href*="/mynetwork"]')?.closest('header,nav')
+    const isPortrait = ({ src }) => /${portraitAddress.source}/.test(src)
+    const seen = (el) => el.checkVisibility() && wide(el) >= 40
+    const pictures = [
+      ...everywhere('img').map((el) => ({ el, src: el.currentSrc || el.src })),
+      ...everywhere('[style*="background"],a,button,figure').map((el) => ({ el, src: /url\("([^"]+)"\)/.exec(getComputedStyle(el).backgroundImage)?.[1] ?? '' })).filter(({ src }) => src),
+    ].filter(({ el, src }) => src && !bar?.contains(el) && (seen(el) || isPortrait({ src })))
     // Only what the page loads by itself, and only for a moment.
-    const late = images.filter((img) => !img.complete)
+    const late = pictures.filter((one) => isPortrait(one) && one.el.matches('img') && !one.el.complete).map(({ el }) => el)
     const ends = late.map((img) => new Promise((done) => ['load', 'error'].forEach((end) => img.addEventListener(end, done, { once: true }))))
     if (late.length) await Promise.race([Promise.all(ends), new Promise((done) => setTimeout(done, 1500))])
+    const names = own ? ownNames() : []
+    const judge = (one) => {
+      if (!isPortrait(one)) return { why: 'another kind of address' }
+      if (!seen(one.el)) return { why: 'tiny or hidden' }
+      if (one.el.matches('img') && (!one.el.complete || !one.el.naturalWidth)) return { why: 'not loaded' }
+      return own ? ofProfile(one.el, own, names) : ofList(one.el, main)
+    }
+    const judged = pictures.map((one) => ({ ...one, ...judge(one) }))
+    // One picture has an address for each size, which share its ID.
+    const id = (src) => new URL(src).pathname.split('/profile-')[0]
+    for (const one of judged)
+      if (one.who && judged.some((other) => other.who === one.who && id(other.src) !== id(one.src))) one.why = 'several for one person'
     const found = new Map()
-    const add = (who, img) => {
-      if (!img.complete || !img.naturalWidth) return
-      found.set(who, (found.get(who) ?? new Set()).add(img.currentSrc || img.src))
+    for (const one of judged)
+      if (one.who && !one.why && wide(one.el) > (found.has(one.who) ? wide(found.get(one.who).el) : 0)) found.set(one.who, one)
+    return {
+      page,
+      found: [...found].map(([who, { src }]) => ({ profile: 'https://www.linkedin.com/in/' + who + '/', src })),
+      judged: judged.map((one) => ({ why: one.why ?? 'fits', shape: shapeOf(one) })),
     }
-    const linkOf = (img) => img.closest('a[href]')
-    const own = /^\/in\/[^/]+\/?$/.test(location.pathname) && slug(location.href)
-    if (own) {
-      const name = tidy(document.title.replace(/^\(\d+\+?\)\s*/, '').replace(/\s*\|\s*LinkedIn.*$/, ''))
-      const heading = name && [...main.querySelectorAll('h1,h2')].find((el) => el.checkVisibility() && tidy(el.innerText) === name)
-      const card = heading && heading.closest('section')
-      // Small pictures in a header are shared contacts.
-      for (const img of card ? images : []) {
-        if (!card.contains(img) || wide(img) < 96) continue
-        const link = linkOf(img)
-        const said = [img.alt, img.title, img.closest('button,a,figure')?.getAttribute('aria-label')].join(' ')
-        if (link ? slug(link.href) === own : tidy(said).includes(name)) add(own, img)
-      }
-    }
-    if (/^\/search\/results\/people\/?$/.test(location.pathname))
-      for (const img of images) {
-        let row = linkOf(img) ?? img.parentElement
-        while (row !== main && !row.matches('a[href]') && !row.querySelector('a[href*="/in/"]')) row = row.parentElement
-        if (row === main) continue
-        const links = row.matches('a[href]') ? [row] : [...row.querySelectorAll('a[href*="/in/"]')]
-        const who = slug(links[0].href)
-        if (!who || links.some((link) => slug(link.href) !== who)) continue
-        // A row can show the portrait of a shared contact too, so the name has to be the row's own.
-        const said = tidy(img.alt).split(',')[0]
-        const text = links.map((link) => tidy(link.innerText)).find(Boolean) ?? ''
-        if (text ? said && text.startsWith(said) : row.matches('a')) add(who, img)
-      }
-    return [...found].filter(([, all]) => all.size === 1)
-      .map(([who, [src]]) => ({ profile: 'https://www.linkedin.com/in/' + who + '/', src }))
   },
   read(from) {
     const out = []

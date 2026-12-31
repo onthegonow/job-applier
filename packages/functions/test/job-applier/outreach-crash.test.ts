@@ -16,8 +16,7 @@ import {
   type TaskError,
   type TaskRequest,
 } from '../../src/providers/contract.js'
-import { searchesPeople, sweepPhotos, takePhotos } from '../../src/job-applier/outreach-photos.js'
-import type { BackgroundBrowser } from '../../src/services/background-browser.js'
+import { searchesPeople, sweepPhotos } from '../../src/job-applier/outreach-photos.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
@@ -393,12 +392,17 @@ void test('a photo is kept for its person, linked for the page and gone once rem
     { profile: person('alex'), bytes: Buffer.from('<svg>') },
   ]
   host.finishes(async (request) => {
-    const { content } = host.services()
-    const browser = { portraits: async () => shown } as unknown as BackgroundBrowser
-    await takePhotos(content, browser, { tab: 'x', goes: () => true }, request.runId!)
+    // The call of an assistant, through everything between it and the store.
+    await request.steps!.answer({ name: 'browser_open', input: { url: person('casey') } })
     return JSON.stringify(search)
   })
   await host.start()
+  const { backgroundBrowser } = host.services()
+  await backgroundBrowser.choose('background')
+  await backgroundBrowser.record('signed_in')
+  t.mock.method(backgroundBrowser, 'open', async () => ({ url: person('casey'), text: '' }))
+  t.mock.method(backgroundBrowser, 'portraits', async () => ({ found: shown, note: 'a note' }))
+  t.mock.method(backgroundBrowser, 'notes', () => true)
   const find = async () => {
     const before = host.asked.length
     await host.outreach({ jobId: '42', action: 'find' })

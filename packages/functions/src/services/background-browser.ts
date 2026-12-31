@@ -85,6 +85,8 @@ type Tab = {
   entered: { ref: number; value: string } | null
   /** The LinkedIn portraits this page has loaded, by address. Null when nobody wants them. */
   images: Map<string, string> | null
+  /** The last note about its portraits, so that the log says it once. */
+  noted?: string
 }
 const Loaded = z.object({
   type: z.literal('Image'),
@@ -501,31 +503,82 @@ export class BackgroundBrowser {
 
   /**
    * The portraits that the open page shows, each with the person it certainly belongs to. They
-   * are read from what the browser has loaded, so the site is asked for nothing.
+   * are read from what the browser has loaded, so the site is asked for nothing. `note` says how
+   * every picture was judged, with no name and no address of a person.
    */
-  async portraits(leave: Leave): Promise<Portrait[]> {
-    const { images } = this.at(leave)
-    const shown = await this.ask<{ profile: string; src: string }[]>(
-      leave,
-      'jobApplier.portraits()',
-    )
+  async portraits(leave: Leave): Promise<{ found: Portrait[]; note: string }> {
+    const tab = this.at(leave)
+    const { page, found, judged } = await this.ask<{
+      page: 'profile' | 'list' | 'other'
+      found: { profile: string; src: string }[]
+      judged: { why: string; shape: string }[]
+    }>(leave, 'jobApplier.portraits()')
+    if (page === 'other') return { found: [], note: '' }
     const connection = await this.browser()
-    const session = await this.hold(connection, this.at(leave))
-    const found: Portrait[] = []
-    for (const { profile, src } of shown) {
-      const requestId = images?.get(src)
-      if (!requestId) continue
-      // The browser may have let go of one of them.
-      const body = await connection
-        .send<{ body: string; base64Encoded: boolean }>(
-          'Network.getResponseBody',
-          { requestId },
-          session,
-        )
-        .catch(() => null)
-      if (body?.base64Encoded) found.push({ profile, bytes: Buffer.from(body.body, 'base64') })
+    const session = await this.hold(connection, tab)
+    const taken: Portrait[] = []
+    let missing = 0
+    for (const { profile, src } of found) {
+      const bytes = await this.loaded(connection, session, tab.images?.get(src), src)
+      if (bytes) taken.push({ profile, bytes })
+      else missing += 1
     }
-    return found
+    const counts = new Map<string, number>()
+    for (const { why } of judged) counts.set(why, (counts.get(why) ?? 0) + 1)
+    const reasons = [...counts].map(([why, count]) => `${count} ${why}`)
+    if (missing) reasons.push(`${missing} without bytes`)
+    const refused = judged
+      .filter(({ why }) => !['fits', 'tiny or hidden'].includes(why))
+      .slice(0, 4)
+    const shapes = taken.length ? [] : refused.map(({ why, shape }) => `(${why}) ${shape}`)
+    const note = [
+      `${page}: ${judged.length} pictures, ${taken.length} taken`,
+      reasons.join(', ') || 'none in sight',
+      ...shapes,
+    ].join('; ')
+    return { found: taken, note }
+  }
+
+  /** Whether this note about a tab's portraits is a new one. */
+  notes(leave: Leave, note: string) {
+    const tab = this.at(leave)
+    const isNew = !!note && tab.noted !== note
+    tab.noted = note
+    return isNew
+  }
+
+  /** A picture the page has loaded, or null when the browser has let go of it. */
+  private async loaded(
+    connection: BrowserConnection,
+    session: string,
+    requestId: string | undefined,
+    url: string,
+  ) {
+    const seen =
+      requestId &&
+      (await connection
+        .send<{
+          body: string
+          base64Encoded: boolean
+        }>('Network.getResponseBody', { requestId }, session)
+        .catch(() => null))
+    if (seen && seen.base64Encoded && seen.body) return Buffer.from(seen.body, 'base64')
+    // One from the cache was maybe never reported. This reads the page's own copy.
+    try {
+      const { frameTree } = await connection.send<{ frameTree: { frame: { id: string } } }>(
+        'Page.getFrameTree',
+        {},
+        session,
+      )
+      const copy = await connection.send<{ content: string; base64Encoded: boolean }>(
+        'Page.getResourceContent',
+        { frameId: frameTree.frame.id, url },
+        session,
+      )
+      return copy.base64Encoded && copy.content ? Buffer.from(copy.content, 'base64') : null
+    } catch {
+      return null
+    }
   }
 
   private async ask<T>(leave: Leave, expression: string): Promise<T> {

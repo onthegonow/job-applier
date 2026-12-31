@@ -152,8 +152,16 @@ export const searchOutreachLeads = pikkuSessionlessFunc({
   description: 'Read LinkedIn for people to write to on one application, without sending.',
   input: OutreachSearch,
   output: OutreachSearching,
-  func: async ({ kysely, catalogSheets, backgroundBrowser, content }, data, { workflowStep }) =>
-    startSearch({ kysely, catalogSheets, backgroundBrowser, content }, data, stepOf(workflowStep)),
+  func: async (
+    { kysely, catalogSheets, backgroundBrowser, content, logger },
+    data,
+    { workflowStep },
+  ) =>
+    startSearch(
+      { kysely, catalogSheets, backgroundBrowser, content, logger },
+      data,
+      stepOf(workflowStep),
+    ),
 })
 export const saveOutreachSearch = pikkuSessionlessFunc({
   description: 'Keep the people that a search found.',

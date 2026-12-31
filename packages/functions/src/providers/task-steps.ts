@@ -15,6 +15,8 @@ export type StepServices = {
   backgroundBrowser?: BackgroundBrowser
   /** Without it, a search for people keeps no photos. */
   content?: ContentService
+  /** Where a search says how it judged the photos on a page. */
+  logger?: { info: (message: string) => void; warn: (message: string) => void }
 }
 
 export type StepCall = { name: string; input: unknown }

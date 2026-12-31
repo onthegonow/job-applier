@@ -50,17 +50,29 @@ async function keep(content: ContentService, runId: string, found: Portrait[]) {
   }
 }
 
-/** Takes the portraits that the open page shows. A photo is never worth a failed search. */
+type Log = { info: (message: string) => void; warn: (message: string) => void }
+
+/**
+ * Takes the portraits that the open page shows. A photo is never worth a failed search. The log
+ * says how each page was judged, because LinkedIn changes its pages without notice.
+ */
 export async function takePhotos(
   content: ContentService,
   browser: BackgroundBrowser,
   leave: Leave,
   runId: string,
+  logger?: Log,
 ) {
   try {
-    await keep(content, runId, await browser.portraits(leave))
-  } catch {
+    const { found, note } = await browser.portraits(leave)
+    if (browser.notes(leave, note)) logger?.info('Outreach photos, ' + note)
+    await keep(content, runId, found)
+  } catch (error) {
     // The page moved on, or the browser let go of the picture. The initials stay.
+    const reason = error instanceof Error ? error.message : ''
+    // Only a short plain reason: a longer one could name a person or a page.
+    const plain = /^[\w .,'-]{1,80}$/.test(reason) ? reason : 'an error'
+    logger?.warn('Outreach photos could not be read: ' + plain)
   }
 }
 
@@ -105,7 +117,7 @@ export async function sweepPhotos({
 }: {
   content: ContentService
   kysely: Store
-  logger: { warn: (message: string) => void }
+  logger: Pick<Log, 'warn'>
 }) {
   try {
     // In this order, so that a photo taken or saved meanwhile is never one of those deleted.
