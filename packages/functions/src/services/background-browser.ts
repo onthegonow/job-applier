@@ -470,8 +470,8 @@ export class BackgroundBrowser {
   read = async (leave: Leave, from = 0) => this.view(leave, this.at(leave), from)
 
   /** Reads the page again after a moment, for one that fills in late. */
-  async wait(leave: Leave): Promise<PageView> {
-    await this.ask(leave, 'jobApplier.wait()').catch(() => undefined)
+  async wait(leave: Leave, seconds = 1): Promise<PageView> {
+    await this.ask(leave, `jobApplier.wait(${seconds})`).catch(() => undefined)
     return this.read(leave)
   }
 

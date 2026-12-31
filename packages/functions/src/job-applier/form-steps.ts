@@ -3,6 +3,7 @@ import type { StepHandler, StepServices } from '../providers/task-steps.js'
 import {
   changeProgress,
   edit,
+  goOn,
   isActive,
   lookup,
   type OwnedTurn,
@@ -17,6 +18,14 @@ import { jobApplierPaths } from './storage.js'
 import { readPrivacyTerms } from './privacy-terms.js'
 import { JobState } from './tracker.schemas.js'
 import { browserWork } from './tracker.js'
+
+/** Which browser has this request now. Saved before the work begins, for a restart. */
+export const placed = (db: Store, turn: OwnedTurn, browser: 'background' | 'person') =>
+  edit(db, turn).set({ browser }).execute()
+
+/** A click left the form's page, so nobody can tell any more that nothing was sent. */
+export const mayBeSent = (db: Store, context: unknown) =>
+  edit(db, TurnTicket.parse(context)).set({ mayBeSent: 1 }).execute()
 
 const Start = z.object({ url: z.string().url() })
 /** What one field takes. A file has no answer beside it. */
@@ -184,6 +193,6 @@ async function fieldActivity(db: Store, turn: OwnedTurn, issue?: string) {
   })
 }
 
-export { TurnTicket as Turn }
+export { TurnTicket as Turn, goOn }
 /** Whether a saved turn still wants its answer. */
 export const turnWanted = isActive

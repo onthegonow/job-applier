@@ -39,7 +39,14 @@ import { useBrowser } from './use-browser.js'
 import { bindSteps, type StepServices } from '../providers/task-steps.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { ActionError } from './codex-client.js'
-import { FieldIssue, FillProgress, type AssignedTurn, type StartedTurn } from './codex.schemas.js'
+import {
+  FieldIssue,
+  FillProgress,
+  type AfterCheck,
+  type AssignedTurn,
+  type StartedTurn,
+  type WaitsFor,
+} from './codex.schemas.js'
 import {
   beginFill,
   changeProgress,
@@ -67,7 +74,7 @@ const instructions = {
     'Verify the exact application URL, company, job and page fields. Reuse the matching tab or open the exact provided URL there if missing. Never refresh a partially filled form. Stop on mismatch.',
     'Call approved_form_answers once with the visible URL. It returns ONE field. For each assignment verify the original label, type, choices and blank state. Enter only the supplied answer or file. The user authorizes the listed PDF uploads and every supplied answer. An assignment with `consent` agrees to this employer’s privacy or data storage terms: it is the user’s own consent, given in Job Applier in the way and at the time it states, so enter it and do not ask again. For a single checkbox a supplied Yes means tick it. Give no other consent and accept no other terms: leave every box without a supplied answer as it is. Never use resume autofill. Verify each filename and wait until the employer finishes processing (no pending spinner, enabled Replace or Delete). A delayed upload must never be attached a second time. Recheck at intervals under 30 seconds. On the specific browser error "Allow access to file URLs" report issue fileAccess, never a generic permission failure. Keep going with the other fields. Do not change settings.',
     'Use ONE field per browser tool call. Never loop over fields in a browser tool. Limit each tool call to at most 3 interactions. For native upload verify the exact file path selection, then separately confirm the picker selection and Open button. Cancel a failed picker before continuing. On an error, report it promptly, wait for the retry assignment and any waitSeconds it gives, and inspect the field again. Retry only if it is still blank. If already correct, report existing. Do not overwrite or duplicate. Verify before declaring filled. For a multiselect check every requested choice.',
-    'After each field call report_form_field with number and state filled, existing, or error plus an issue code. It returns the next assignment, including retries. Continue until done. If either call returns stop, touch nothing more and return {"blocked":reason} with its blocked reason. No values in reports. A check for robots on the form, such as a CAPTCHA or Turnstile, is the user’s alone: never click, solve or wait for it. It is no reason to stop and does not make the form incomplete. When done, inspect all required fields, uploads, validation errors and the last action. Never advance or submit. Keep this tab open. Return {"review":true,"valid":boolean,"nextAction":"submit"|"next"|"unknown","humanCheck":boolean} with valid true only for a complete form, and humanCheck true when such a check is still open.',
+    'After each field call report_form_field with number and state filled, existing, or error plus an issue code. It returns the next assignment, including retries. Continue until done. If either call returns stop, touch nothing more and return {"blocked":reason} with its blocked reason. No values in reports. For a human check, such as a CAPTCHA or Turnstile, follow the rules for it that you were given above. Where they tell you to stop, stop and do not fill in the rest. Where they tell you to leave the check alone and go on, it does not make the form incomplete. When done, inspect all required fields, uploads, validation errors and the last action. Never advance or submit. Keep this tab open. Return {"review":true,"valid":boolean,"nextAction":"submit"|"next"|"unknown","humanCheck":boolean} with valid true only for a complete form, and humanCheck true when a human check is still open.',
   ].join(' '),
   lead: 'Use a signed-in LinkedIn tab to verify a relevant hiring contact at this employer. Draft a brief factual message, no claim of submission unless the supplied applied date confirms it. Never send or connect. Return {"lead":"name","profile":"https://www.linkedin.com/in/...","message":"draft"}.',
   review: assessmentInstruction,
@@ -332,6 +339,8 @@ export function startTurn(
     const opened = await openTurn(db, turn)
     if (!opened) return block('cancelled')
     if (opened.begun) return block('interrupted')
+    const { movedFor, waitsFor } = (await lookup(db, turn))!
+    if (waitsFor) return block(waitsFor)
     const { kind } = opened.run
     const open = { services, turn, paths }
     if (kind !== 'lead') await assertOpen(db, turn.jobId)
@@ -350,7 +359,8 @@ export function startTurn(
       linkedin: kind === 'lead' || linkedIn(address.application || (address.url ?? '')),
       thread: {
         ...turnThread(db, turn, asked.title ?? 'Job Applier · ' + jobId, fill, active),
-        id: opened.threadId,
+        // A thread keeps the instructions of the browser it was started for.
+        id: movedFor ? undefined : opened.threadId,
       },
     }
     const text = { capability: 'text' as const, deadlineMs: 5 * 60_000 }
@@ -366,7 +376,7 @@ export function startTurn(
         signal,
       }
       if (kind === 'review') return startTask(db, { ...request, ...text }, turn.provider)
-      return useBrowser(services, { ...request, ...browser }, turn.provider)
+      return useBrowser(services, { ...request, ...browser }, turn.provider, !!movedFor)
     })
     return { ...turn, version: asked.version }
   })
@@ -388,11 +398,62 @@ export async function turnMoves(db: Store, turn: Assigned) {
 const turnTask = (db: Store, { requestId: taskId, provider }: Assigned) =>
   checkTask(db, { taskId, provider })
 
+const Checked = z.object({ humanCheck: z.literal(true) })
+const checkRounds = ['1', '2', '3', '4', '5']
+
+/**
+ * Decides what a human check on an application page leads to. In Job Applier's own browser the same
+ * request goes to the person's, without asking them. There it waits until they did the check. It
+ * is asked again only while the saved records show that nothing was sent. Pikku may repeat this.
+ */
+export function afterCheck(
+  services: StepServices,
+  turn: Assigned,
+): Promise<z.infer<typeof AfterCheck>> {
+  const { kysely: db } = services
+  const { requestId: taskId, provider } = turn
+  return withReason(async () => {
+    const none = { next: 'none' as const, rounds: [] }
+    const row = await lookup(db, turn)
+    if (!row || (row.kind !== 'fill' && row.kind !== 'capture')) return none
+    if (!(await isActive(db, turn))) return none
+    const again = async (next: 'again' | 'wait') => {
+      await clearTask(db, { taskId, provider })
+      await taskQueue(db).reopen(taskId)
+      return { next, rounds: checkRounds }
+    }
+    // Decided before, by an attempt of this step that died.
+    if (row.waitsFor) return again('wait')
+    if (row.movedFor && row.browser === 'background') return again('again')
+    if (row.mayBeSent || (await turnTask(db, turn)).state !== 'ready') return none
+    const value = await collectTask(
+      db,
+      { taskId, provider },
+      orBlocked(row.kind === 'fill' ? Filled : Capture),
+    )
+    const stop = Blocked.safeParse(value).data?.blocked
+    const background = row.browser === 'background'
+    // In the person's browser an open check inside a filled form is simply what is left to do.
+    if (background && (stop === 'humanCheck' || Checked.safeParse(value).success)) {
+      await edit(db, turn).set({ movedFor: 'humanCheck', progressJson: null }).execute()
+      return again('again')
+    }
+    const entered = FillProgress.safeParse(JSON.parse(row.progressJson ?? 'null')).data?.fields
+    const unopened = stop === 'browser' && row.movedFor && !entered?.length
+    if (background || (stop !== 'humanCheck' && !unopened)) return none
+    const waitsFor: z.infer<typeof WaitsFor> = unopened ? 'browser' : 'humanCheck'
+    await edit(db, turn).set({ waitsFor, progressJson: null }).execute()
+    return again('wait')
+  })
+}
+
 /** Local records only, so Pikku may repeat it: the answer stays until it is saved. */
 export function saveTurn(services: StepServices, turn: Started, paths = jobApplierPaths()) {
   const { kysely: db } = services
   return withReason(async () => {
     const row = await lookup(db, turn)
+    // Every round is used up, and the person's part is still open.
+    if (row?.waitsFor && (await isActive(db, turn))) return block(row.waitsFor)
     if (row && (await isActive(db, turn)) && !(await resultSaved(db, turn, paths))) {
       const kind = kinds[row.kind as Run['kind']]
       const open = { services, turn, paths }
@@ -400,7 +461,10 @@ export function saveTurn(services: StepServices, turn: Started, paths = jobAppli
         const task = { taskId: turn.requestId, provider: turn.provider }
         const value = await collectTask(db, task, await kind.schema(open))
         const stopped = Blocked.safeParse(value).data
-        return stopped ? block(stopped.blocked) : value
+        if (!stopped) return value
+        // The same rule as for a turn that was cut off: only the person can tell what went in.
+        const sent = row.mayBeSent || stopped.blocked === 'mayBeSent'
+        return block(sent ? 'interrupted' : stopped.blocked)
       }
       await kind.save(open, answer, turn)
     }

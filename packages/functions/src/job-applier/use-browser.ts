@@ -1,7 +1,9 @@
 // The one way a workflow step gets work done in a browser. It follows the person's choice, and says
 // what happens when Job Applier's own browser cannot do it: a sign-in that is over, or a browser
-// that does not start, moves the work to the person's browser. A check, a limit or a restriction
-// never does. `waitForTextTask` waits for the answer and carries out the move.
+// that does not start, moves the work to the person's browser. A limit or a restriction never does, and
+// neither does a check on LinkedIn. `waitForTextTask` waits for the answer and carries out the move.
+// A human check on an employer's application page is the one other reason, and the
+// workflow's step `lookForHumanCheck` decides on it.
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
@@ -12,7 +14,7 @@ import { taskQueue } from '../providers/task-queue.js'
 import { bindSteps, StepHandlerName, type StepServices } from '../providers/task-steps.js'
 import { browserChoice } from '../services/background-browser.js'
 import { inBackground } from './browser-steps.js'
-import { Turn, turnThread, turnWanted } from './form-steps.js'
+import { placed, Turn, turnThread, turnWanted } from './form-steps.js'
 import { browserRun } from './outreach.js'
 
 type Db = Kysely<DB>
@@ -137,20 +139,27 @@ async function ask<T>(
             },
           },
         }
+  // Saved before the work begins, so that a restart knows which browser had it.
+  const turn = request.thread?.turn
+  if (turn) await placed(db, turn, use)
   return { ...(await startTask(db, asked, provider)), browser: use }
 }
 
 /**
  * Asks for one piece of work in the browser the person chose, and says which one got it. The run
  * must hold the browser already and then wait with `waitForTextTask`, whose result names the
- * browser that did it in the end.
+ * browser that did it in the end. `person` asks in the person's own browser, whatever they chose.
  */
 export async function useBrowser<T>(
   services: StepServices,
   request: TaskRequest<T>,
   provider = chosenProvider(),
+  person = false,
 ): Promise<StartedTask & { browser: 'background' | 'person' }> {
-  return ask(services, request, provider, await place(services, !!request.linkedin), 0)
+  const where: Place = person
+    ? { use: 'person', ready: true, moves: false }
+    : await place(services, !!request.linkedin)
+  return ask(services, request, provider, where, 0)
 }
 
 /**

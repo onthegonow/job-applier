@@ -205,3 +205,7 @@ export const QuestionEditOutput = z.object({
   question: z.string(),
   invalidatedAnswers: z.number(),
 })
+
+/** A form request that waits for the person. */
+export const GoOnInput = z.object({ jobId: JobId, requestId: z.string().uuid() })
+export const GoOnOutput = z.object({ goesOn: z.boolean() })

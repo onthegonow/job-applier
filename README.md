@@ -29,17 +29,17 @@ bun run dev:deploy   # loads the branch of this worktree into the running dev:li
 - `dev:live` looks at `main` every 30 seconds and brings new commits in by itself, through the same `dev:deploy`. It waits while a page has unsaved changes, and before an API restart until no step runs. It never applies a migration or installs dependencies by itself: it prints one line, and that commit and all after it wait for `bun run dev:deploy`. A commit that does not start is taken back and not tried again. `dev:copy` does none of this.
 - In the worktree of a branch, `dev:deploy` also loads what is committed on that branch. Several branches can be loaded at once, on top of the newest `main`, and each leaves by itself once `main` has its content, also after a rebase. When two conflict, nothing changes and it names them. `--unload <branch>` takes one out. Before the app moves, the type check runs on the combined code, in 4 to 7 seconds. Doubled names, broken imports and syntax errors are refused with the file and the reason, and a branch that still has older copies of commits on `main` is told to rebase. This holds for new commits of `main` too. Afterwards the API itself says which commit it started on. An applied migration can be neither changed nor taken out.
 
-| You change | What happens |
-| --- | --- |
-| Pages, components, styles, translations | The browser updates at once (Vite) |
-| The inside of a function, or a helper | The API server restarts by itself, in about 4 seconds |
-| A new function, route, schema, workflow or email | Pikku generates, then the server restarts, in about 20 seconds |
-| A migration in `db/sqlite` | `dev:copy` applies it and restarts the API server. `dev:live` waits for `dev:deploy` or its next start |
-| `apps/app/vite.config.ts` | Vite restarts itself, in about 2 seconds |
-| `pikku.config.json` | `dev:deploy` restarts the API server. After an edit by hand, save a function too |
-| Dependencies, in `package.json` or `bun.lock` | `dev:deploy` restarts everything. After an edit by hand, stop the command and run it again |
-| `scripts` or the description in a `package.json`, `scripts/preview-data.ts` | Nothing |
-| `scripts/dev-data.ts` | The running command keeps its old code until its next start |
+| You change                                                                  | What happens                                                                                           |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Pages, components, styles, translations                                     | The browser updates at once (Vite)                                                                     |
+| The inside of a function, or a helper                                       | The API server restarts by itself, in about 4 seconds                                                  |
+| A new function, route, schema, workflow or email                            | Pikku generates, then the server restarts, in about 20 seconds                                         |
+| A migration in `db/sqlite`                                                  | `dev:copy` applies it and restarts the API server. `dev:live` waits for `dev:deploy` or its next start |
+| `apps/app/vite.config.ts`                                                   | Vite restarts itself, in about 2 seconds                                                               |
+| `pikku.config.json`                                                         | `dev:deploy` restarts the API server. After an edit by hand, save a function too                       |
+| Dependencies, in `package.json` or `bun.lock`                               | `dev:deploy` restarts everything. After an edit by hand, stop the command and run it again             |
+| `scripts` or the description in a `package.json`, `scripts/preview-data.ts` | Nothing                                                                                                |
+| `scripts/dev-data.ts`                                                       | The running command keeps its old code until its next start                                            |
 
 A restart ends background work that is running, as quitting the app does.
 
@@ -90,6 +90,7 @@ Open [the editor](http://127.0.0.1:7104/app). Keep the UI and backend on loopbac
 - **Job boards** displays a directory of job sites that ships with the app. **Columns** controls which fields are visible. Opportunities and job boards each remember their own choices. The source of a job is derived from the download source or listing domain.
 - Job Applier archives its background Codex threads when a turn ends, including errors and cancellations. A later action reopens the saved job thread and archives it again afterward.
 - **Save and fill out** approves the displayed answers for the current page and queues a local request. Copy that request to Codex to use the signed-in Brave tab. Final submission and sending remain manual. Document autosaves preserve edits. **Check résumé against requirements**, later **Reanalyze**, requests assessment of a specific revision.
+- **Human checks.** The form filler starts in Job Applier's own background browser. A check that clears by itself while it waits is fine. The agent never solves a check, clicks in it, ticks an "I am human" box or gets around it, and the browser is not disguised. Only if the check stays, or the site refuses the background browser because of it, the workflow moves the same application to your own browser, such as Brave, and fills it in again from the start with the same approved answers and files. Nothing else moves a form that was begun. If the check stops the form there too, the tab stays open and the app asks you to do the check in it, then to choose **Go on**. It also waits if that browser is not open or not connected. If the form may already have been sent, there is no second try: you check the application first.
 - **Role stats** groups saved opportunities by the role types in the saved job search and by market, including the SF Bay Area and London area. Role and location filters apply to the entire dashboard. Pay ranges use the median of each endpoint within the same currency, market, role, pay type and level. The sample size counts postings. An ad with multiple levels only counts once in the pay disclosure rate. Weekly posting dates are estimated from entry date and age at capture, using 30 days per month. Missing ages are excluded. Interviews, offers and rejections count as responses alongside recorded replies.
 - In Résumé and Cover letter, a job opens with its saved posting on the left and the document on the right. **Hide job description** closes the posting, and the page remembers the layout you choose for that job. The source link opens the original.
 - Drag the grip on a requirement or focus it and use arrow keys, Home or End. Both editors share the saved order for that job. **Outline** in the cover letter editor uses the first two priorities. Save changes for the current job or edit the reusable default.

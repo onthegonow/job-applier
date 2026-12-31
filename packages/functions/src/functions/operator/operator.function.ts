@@ -278,6 +278,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
       decideApplicationReview: () => rpc.invoke('decideApplicationReview', data),
       listLocalSubmissionForms: () => rpc.invoke('listLocalSubmissionForms', data),
       formPreferences: () => rpc.invoke('formPreferences', data),
+      goOnInBrowser: () => rpc.invoke('goOnInBrowser', data),
       startAnswerFill: () => rpc.invoke('startAnswerFill', data),
       readAnswerFill: () => rpc.invoke('readAnswerFill', data),
       getLocalSubmissionForm: () => rpc.invoke('getLocalSubmissionForm', data),

@@ -1,7 +1,9 @@
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import {
+  AfterCheck,
   AssignedTurn,
   CodexStatus,
+  PersonReady,
   StartedTurn,
   TurnClaim,
   TurnFailure,
@@ -11,8 +13,10 @@ import {
   TurnTicket,
 } from '../../job-applier/codex.schemas.js'
 import { fillWork } from '../../job-applier/answer-fill.js'
+import { sentence } from '../../job-applier/action-words.js'
 import { nextRun } from '../../lib/start-once.js'
 import {
+  afterCheck,
   dropTask,
   requestProvider,
   resultSaved,
@@ -24,12 +28,14 @@ import {
 import {
   claim,
   lookup,
+  personReady,
   recoverAssessments,
   requestRun,
   settle,
   status,
   unfinished,
   type Store,
+  type Ticket,
 } from '../../job-applier/codex-queue.js'
 
 type Outcome = {
@@ -92,6 +98,41 @@ export const checkAssistantTurn = pikkuSessionlessFunc({
   func: async ({ kysely }, turn) => ({
     done: await turnDone(kysely, turn),
     moves: await turnMoves(kysely, turn),
+  }),
+})
+export const lookForHumanCheck = pikkuSessionlessFunc({
+  description:
+    'Say whether a human check stopped this request, and whether it now goes on in the person’s own browser or waits for them there.',
+  input: StartedTurn,
+  output: AfterCheck,
+  func: async ({ kysely, catalogSheets }, turn, { workflowStep }) => {
+    const after = await afterCheck({ kysely, catalogSheets }, turn)
+    if (after.next === 'wait') await tellWaiting(kysely, turn, workflowStep!.runId)
+    return after
+  },
+})
+/** Tells the main thread once for each reason. The page and the tray read the request itself. */
+async function tellWaiting(db: Store, turn: Ticket, runId: string) {
+  const { waitsFor } = (await lookup(db, turn))!
+  if (!waitsFor) return
+  await db
+    .insertInto('jobApplierEvents')
+    .values({
+      eventKey: ['human-check', turn.requestId, waitsFor, runId].join(':'),
+      jobId: turn.jobId,
+      kind: 'browserFallback',
+      occurredAt: Date.now(),
+      summary: sentence({ kind: waitsFor === 'browser' ? 'openBrowser' : 'checkInBrowser' }),
+    })
+    .onConflict((c) => c.column('eventKey').doNothing())
+    .execute()
+}
+export const checkPersonReady = pikkuSessionlessFunc({
+  description: 'Say whether the person did their part in their own browser and it is free.',
+  input: StartedTurn,
+  output: PersonReady,
+  func: async ({ kysely }, turn, { workflowStep }) => ({
+    ready: await personReady(kysely, turn, workflowStep!.runId),
   }),
 })
 export const saveAssistantTurn = pikkuSessionlessFunc({

@@ -79,6 +79,7 @@ const tools: Record<string, string | null> = {
   decideApplicationReview: '/job-applier/runs/:runId/review',
   listLocalSubmissionForms: '/forms/jobs/:jobId',
   formPreferences: '/forms/preferences',
+  goOnInBrowser: '/forms/go-on',
   startAnswerFill: '/forms/fill/start',
   readAnswerFill: '/forms/fill/read',
   getLocalSubmissionForm: '/forms/jobs/:jobId/:formId',

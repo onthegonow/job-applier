@@ -65,6 +65,8 @@ void test('each pause and wait lasts as long as it should', () => {
     'dispatchCodex: Wait for this job': '15s for 1h',
     'dispatchCodex: Wait for the answer': '15s for 12h',
     'dispatchCodex: tpl,Wait for the answer again ,item,again,': '15s for 12h',
+    'dispatchCodex: tpl,Wait for the person ,item,round,': '15s for 24h',
+    'dispatchCodex: tpl,Wait for the person’s browser ,item,round,': '15s for 12h',
     'dispatchCodex: tpl,Wait out the usage limit ,item,again,': 'wait',
     'extractRequirements: tpl,Wait out the usage limit ,item,turn,': 'wait',
     'findClinics: Wait for the browser': '30s for 24h',

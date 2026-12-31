@@ -894,6 +894,19 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       await db.updateTable(tasks).set(noText).where('taskId', '=', taskId).execute()
     },
 
+    /**
+     * Lets work that ended be asked again under its ID, also work that is otherwise asked once. Only
+     * for a caller that knows from the saved records that nothing was sent.
+     */
+    async reopen(taskId: string) {
+      await db
+        .updateTable(tasks)
+        .set({ ...noText, state: 'cancelled', claims: 0, begun: 0, updatedMs: now() })
+        .where('taskId', '=', taskId)
+        .where('state', 'in', ['answered', 'cancelled'])
+        .execute()
+    },
+
     /** The main thread asked for work just now, so it listens. */
     listening: () => saw('thread'),
     threadSeen: () => lastSeen('thread'),

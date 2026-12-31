@@ -68,7 +68,7 @@ export async function status(db: Store, ticket: Ticket) {
   return Status.parse({
     ...view,
     progress,
-    idleSeconds: waiting ? undefined : idleSeconds(progress),
+    idleSeconds: waiting || row.waitsFor ? undefined : idleSeconds(progress),
   })
 }
 
@@ -311,6 +311,30 @@ export async function beginFill(db: Store, turn: OwnedTurn) {
     .returning('requestId')
     .executeTakeFirst()
   return Boolean(row)
+}
+
+/** The person did the check, or opened their browser. False when nothing waits for that. */
+export async function goOn(db: Store, { jobId, requestId }: Ticket) {
+  const row = await db
+    .updateTable(table)
+    .set({ waitsFor: null, updatedAt: Date.now() })
+    .where('jobId', '=', jobId)
+    .where('requestId', '=', requestId)
+    .where('state', '=', 'running')
+    .where('reason', 'is', null)
+    .where('waitsFor', 'is not', null)
+    .returning('requestId')
+    .executeTakeFirst()
+  return Boolean(row)
+}
+
+/** Whether a request that waits for the person can go on. It gives its browser seat back meanwhile. */
+export async function personReady(db: Store, turn: OwnedTurn, runId: string) {
+  if (!(await isActive(db, turn))) return true
+  const queue = taskQueue(db)
+  if (!(await lookup(db, turn))?.waitsFor) return queue.seat(runId)
+  await queue.leaveSeat(runId)
+  return false
 }
 
 export async function openTurn(db: Store, turn: OwnedTurn) {

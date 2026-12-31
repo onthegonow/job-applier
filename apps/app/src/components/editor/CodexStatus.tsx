@@ -78,6 +78,8 @@ export function CodexNotice({ status }: { status: Pick<Status, 'data' | 'isError
       m.action__documentChanged()
     ) : run.reason === 'documentUnapproved' ? (
       m.action__documentUnapproved()
+    ) : run.reason === 'humanCheck' ? (
+      m.check__late()
     ) : run.reason === 'interrupted' ? (
       m.codex__interrupted()
     ) : run.reason === 'connection' ? (
@@ -87,6 +89,8 @@ export function CodexNotice({ status }: { status: Pick<Status, 'data' | 'isError
     ) : (
       (workProblem(run.reason, run.assistant, run.resumeAt) ?? m.codex__review())
     )
+  ) : run?.state === 'running' && run.waitsFor ? (
+    m[`check__waits_${run.waitsFor}`]()
   ) : run?.state === 'running' ? (
     progress ? (
       current ? (
@@ -109,6 +113,7 @@ export function CodexNotice({ status }: { status: Pick<Status, 'data' | 'isError
       role="status"
       className="inline-flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
     >
+      {run?.state === 'running' && run.movedFor && !run.waitsFor && <span>{m.check__moved()}</span>}
       {hint}
       {run?.state === 'running' && run.idleSeconds !== undefined && run.idleSeconds >= 30 && (
         <span role="alert" className="font-medium text-destructive">
