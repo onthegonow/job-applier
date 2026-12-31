@@ -49,7 +49,7 @@ const deleted = () => new ConflictError('This study was deleted.')
 export const listPeerStudies = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'List the studies of Analyze LI Profile, newest first. A study finds and reads LinkedIn profiles of people who hold a role, so that the person can vote on which are good examples. Each has its role, state, counts and whether something can be learned from the votes.',
+    'List the studies of LinkedIn Profile Optimizer, newest first. A study finds and reads LinkedIn profiles of people who hold a role, so that the person can vote on which are good examples. Each has its role, state, counts and whether something can be learned from the votes.',
   auth: false,
   readonly: true,
   input: ListPeerStudiesInput,

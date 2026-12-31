@@ -40,6 +40,7 @@ import type { Job, TrackerData } from '@/lib/tracker'
 import { CompanyLink } from './CompanySheet'
 import { StateMark } from './Logo'
 import { useAutomationRefusal } from '@/lib/provider'
+import { useFollowWork } from '@/lib/fresh'
 import { AssistantNotice } from './AssistantNotice'
 import { RequestNotice } from './editor/BrowserRequest'
 import { ThreadLink } from './editor/CodexStatus'
@@ -325,6 +326,15 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
   }, [data, refetch])
 
   const feed = actions.data
+  // Work that ended, an update that arrived and a new item each change what the pages show.
+  useFollowWork(
+    feed &&
+      [
+        feed.done.reduce((last, { sequence }) => Math.max(last, sequence), 0),
+        ...feed.working.map(({ key }) => key).sort(),
+        ...feed.items.map(({ key }) => key).sort(),
+      ].join(' '),
+  )
   const jobs = data?.jobs ?? []
   const entries = entriesOf(feed?.working ?? [], jobs, current)
   const request = (action: Action) =>
@@ -418,18 +428,19 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
         <Button
           size="sm"
           variant={variants[state]}
-          className="w-48 sm:w-52"
+          className="sm:w-44 xl:w-52"
           title={m.activity__title()}
         >
           {state === 'unknown' ? <CircleHelp aria-hidden /> : <StateMark state={state} />}
           <span
             role={state === 'needs' ? 'alert' : 'status'}
-            className="min-w-0 flex-1 truncate text-start"
+            title={summary}
+            className="min-w-0 flex-1 truncate text-start max-sm:sr-only"
           >
             {asI18n(summary)}
           </span>
           {needs.length > 0 && <Badge variant="secondary">{needs.length}</Badge>}
-          <ChevronDown />
+          <ChevronDown className="max-sm:hidden" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" collisionPadding={12} aria-label={m.activity__title()}>

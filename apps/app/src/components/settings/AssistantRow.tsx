@@ -151,6 +151,20 @@ function Assistants({ setup, change }: { setup: Setup; change: Change }) {
               {installed && missing.browser && <p>{m.provider__missingBrowser({ name })}</p>}
               {installed && missing.mail && <p>{m.provider__missingMail({ name })}</p>}
             </div>
+            {installed && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-disabled={change.isPending || assistant.state === 'checking'}
+                onClick={() =>
+                  !change.isPending &&
+                  assistant.state !== 'checking' &&
+                  change.mutate({ check: [id] })
+                }
+              >
+                {m.provider__checkAgain()}
+              </Button>
+            )}
             {installed && setup.chosen !== id && (
               <Button
                 size="sm"
