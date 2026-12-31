@@ -510,7 +510,8 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
     seen('blank', { connection: 'pending' }),
     seen('unsure', { connection: 'pending', sent: wrote('Went  out?', 'invitation', false) }),
     seen('older', { connection: 'connected', sent: wrote('A greeting last week') }),
-    { id: at('waiting'), thread, connection: 'connected', reply: 'Thanks' },
+    // An assistant gave the reply in the shape of `sent`.
+    { id: at('waiting'), thread, connection: 'connected', reply: { text: 'Thanks', exact: true } },
     seen('queued', { connection: 'pending', sent: wrote('By hand', 'invitation') }),
     seen('keeps', { connection: 'none' }),
     seen('friend', { connection: 'none' }),
