@@ -402,10 +402,16 @@ async function outcomes(db: Db) {
     .execute()
   type Shown = z.infer<typeof MessageAbout>['outcome']
   return (field: string, text: string, entered: string | null): Shown => {
-    const lead = leads.find((l) => l.profile === field && oneLine(l.text) === oneLine(text))
-    if (!lead) return entered === 'pending' ? 'sent' : ((entered as Shown | null) ?? 'approved')
-    if (lead.state === 'replied') return 'replied'
-    return lead.invite !== 0 && lead.connection === 'connected' ? 'accepted' : 'sent'
+    // The same note can stand at the person's lead for two jobs, and only one may be up to date.
+    const found = leads.filter((l) => l.profile === field && oneLine(l.text) === oneLine(text))
+    if (!found.length)
+      return entered === 'pending' ? 'sent' : ((entered as Shown | null) ?? 'approved')
+    if (entered === 'replied' || found.some((l) => l.state === 'replied')) return 'replied'
+    // Only an invitation is accepted. Where the app did not keep which it was, it counts as one:
+    // a first message can only go to somebody who was connected before.
+    const accepted = (l: (typeof found)[number]) =>
+      l.connection === 'connected' && (l.invite === null || Boolean(l.invite))
+    return entered === 'accepted' || found.some(accepted) ? 'accepted' : 'sent'
   }
 }
 

@@ -165,6 +165,17 @@ const withoutTool: Record<string, string> = {
 void test('every function a page calls has a tool or a written reason', () => {
   const offered = (generated('mcp/mcp.gen.json').tools as { name: string }[]).map((t) => t.name)
   assert.deepEqual(offered.sort(), Object.keys(tools).sort())
+  // Pikku wants each call written out, so the list of what can be called is kept by hand. A tool
+  // that is offered and missing there answers "No such tool."
+  const source = new URL('../../src/functions/operator/operator.function.ts', import.meta.url)
+  const callable = readFileSync(fileURLToPath(source), 'utf8').matchAll(
+    /^ {6}(\w+): \(\) => rpc\.invoke\('(\w+)', data\),$/gm,
+  )
+  assert.deepEqual(
+    [...callable].map(([, name, called]) => name === called && name).sort(),
+    offered,
+    'callOperatorTool calls every tool that is offered, and no other',
+  )
   type Route = { pikkuFuncId: string; route: string; sourceFile: string }
   const routes = Object.values(
     generated('http/pikku-http-wirings-meta.gen.json') as Record<string, Record<string, Route>>,
