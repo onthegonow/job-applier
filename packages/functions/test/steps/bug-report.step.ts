@@ -51,7 +51,9 @@ export const readsTheBugDetails = pikkuScenarioStep<void, BugDetails>({
     const { jobs } = await post('/editor/tracker', {})
     assert.ok(jobs.length, 'there is something private')
     const secrets = jobs.flatMap(({ id, company, title }) => [id, company, title])
-    for (const secret of [...secrets, runFolder()]) assert.ok(!details.includes(secret), secret)
+    // A time or a place in the code can hold the digits of a short made-up job ID.
+    const said = details.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z|:\d+:\d+$/gm, '')
+    for (const secret of [...secrets, runFolder()]) assert.ok(!said.includes(secret), secret)
     return { details }
   },
 })
