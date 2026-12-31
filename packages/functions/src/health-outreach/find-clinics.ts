@@ -65,12 +65,12 @@ const untrusted =
 const web = [
   `Read-only browser task on public websites. ${untrusted}`,
   'Only open pages and read them. Never contact anyone: use no contact form, chat, booking, newsletter, email or phone link. Never sign in, enter nothing, download nothing, and decline cookies that are not needed. Work in one tab, and close only a tab you opened.',
-  'Never go around a check for robots, a sign-in or a limit. When one keeps you from the work, return only {"blocked":"review"}. Return only {"blocked":"browser"} when you have no browser access.',
+  'Never go around a check for robots, a sign-in or a limit. When one keeps you from the work, return only {"blocked":"review"}.',
 ]
 const linkedin = [
   `Read-only browser task on signed-in LinkedIn. ${untrusted}`,
   'Only open pages, search and scroll. Never contact anyone and change nothing: no Connect, Follow, Message, InMail, Like or Save. Never open contact info, Sales Navigator or Recruiter. Work at a calm pace in one tab, and close only a tab you opened.',
-  'Stop at once, without another try or a way around it, when LinkedIn shows a sign-in page, a CAPTCHA, a limit or an unusual-activity notice. Then return only {"blocked":"browser"} for missing browser access, {"blocked":"signIn"} for a plain sign-in page, or {"blocked":"review"} for anything else that needs the person.',
+  'Stop at once, without another try or a way around it, when LinkedIn shows a sign-in page, a CAPTCHA, a limit or an unusual-activity notice. Then return only {"blocked":"signIn"} for a plain sign-in page, or {"blocked":"review"} for anything else that needs the person.',
 ]
 const kindNames = Object.entries(healthKinds)
   .map(([kind, name]) => `${kind} (${name})`)

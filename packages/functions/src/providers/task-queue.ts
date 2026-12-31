@@ -14,6 +14,7 @@ import {
   type TaskError,
   Capability,
   changesOutside,
+  noCall,
 } from './contract.js'
 import { parseAnswer } from './parse-answer.js'
 
@@ -58,6 +59,8 @@ type Stored = Pick<
 const maxClaims = 3
 /** How often one task may move to the other browser. */
 const maxMoves = 6
+/** How often a task is asked again after an assistant gave up without a call. */
+const maxUnused = 2
 // Under the 50,000 characters above which the desktop app moves a tool result to a file,
 // which a worker cannot open. Measured as JSON, because that is how a part travels.
 const maxPart = 40_000
@@ -92,6 +95,9 @@ const browserOf = (browser?: BrowserUse) => ({
 const BrowserStop = z.enum(['signIn', 'browser'])
 const stoppedBy = (value: unknown) =>
   BrowserStop.safeParse(Blocked.safeParse(value).data?.blocked).data
+/** Which claim made a call. It is kept beside the context of the calls. */
+const Called = z.looseObject({ calledBy: z.string().optional() })
+const callsOf = (stored: string | null) => Called.parse(JSON.parse(stored ?? '{}'))
 const newTask = {
   answer: null,
   claims: 0,
@@ -434,8 +440,10 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .executeTakeFirst()
       if (!row?.prompt || !row.stepHandler) return null
       if (row.partsRead < promptParts(row.prompt).length) return null
-      if (!(await update(taskId, claimHash, { claimMs: now() }))) return null
-      return { handler: row.stepHandler, context: JSON.parse(row.stepContext ?? '{}') as unknown }
+      const { calledBy: _, ...context } = callsOf(row.stepContext)
+      const stepContext = JSON.stringify({ ...context, calledBy: claimHash })
+      if (!(await update(taskId, claimHash, { claimMs: now(), stepContext }))) return null
+      return { handler: row.stepHandler, context: context as unknown }
     },
 
     /** The hook of an installed plugin asked about a call, so it can spare questions. */
@@ -467,7 +475,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       const row = await db
         .selectFrom(tasks)
         .select(['prompt', 'answerSchema', 'rejected', 'partsRead', 'singleClaim'])
-        .select(['request', 'begun', 'moves'])
+        .select(['request', 'begun', 'moves', 'browser', 'stepContext'])
         .where('taskId', '=', taskId)
         .where('state', '=', 'claimed')
         .where('claimHash', '=', claimHash)
@@ -480,11 +488,27 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
           message: `Only ${row.partsRead} of ${length} parts were read. Read the rest first.`,
         }
       const parsed = parseAnswer(answer, answerSchema(row.answerSchema))
+      const own = row.browser === 'background'
+      if (
+        parsed.ok &&
+        own &&
+        !row.begun &&
+        Blocked.safeParse(parsed.value).success &&
+        callsOf(row.stepContext).calledBy !== claimHash
+      ) {
+        const again = !row.rejected
+        const message = noCall + (again ? ' Call `browser_open` first, then do the task.' : '')
+        const kept = again
+          ? await update(taskId, claimHash, { rejected: 1 })
+          : await fail(taskId, claimHash, 'invalid_output', message)
+        return kept ? { result: again ? 'repair' : 'failed', message } : refused
+      }
       if (parsed.ok) {
         const stop = stoppedBy(parsed.value)
         const toolMissing = stop === 'browser' ? 1 : 0
         const done =
-          stop && row.request && !row.begun && row.moves < maxMoves
+          // When the app's own browser is gone, the app has moved the task already.
+          stop && !(own && toolMissing) && row.request && !row.begun && row.moves < maxMoves
             ? { ...parked, errorMessage: stop, toolMissing }
             : { ...noText, state: 'answered' as const, answer, toolMissing }
         const accepted = await update(taskId, claimHash, done)
@@ -616,11 +640,13 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       const begun = before?.begun ?? 0
       const stop =
         browser && 'answer' in outcome ? stoppedBy(JSON.parse(outcome.answer)) : undefined
+      const error = 'error' in outcome ? outcome.error : undefined
+      const unused = error?.message === noCall
       const waits =
         !!browser?.again &&
         !begun &&
-        browser.moves < maxMoves &&
-        (!!stop || ('error' in outcome && outcome.error.code === 'no_browser'))
+        browser.moves < (unused ? maxUnused : maxMoves) &&
+        (!!stop || unused || error?.code === 'no_browser')
       const result = waits
         ? { ...parked, request: browser.again, errorMessage: stop ?? null }
         : 'answer' in outcome
@@ -749,6 +775,19 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .where('taskId', '=', taskId)
         .executeTakeFirstOrThrow()
       return row.provider
+    },
+
+    /** Whether a run was cut off after it clicked or typed. What was finished has lost its answer. */
+    async cutOff(runId: string) {
+      const row = await db
+        .selectFrom(tasks)
+        .select('taskId')
+        .where('runId', '=', runId)
+        .where('kind', '=', awaitedWork)
+        .where('begun', '=', 1)
+        .where((e) => e.or([e('state', '!=', 'answered'), e('answer', 'is not', null)]))
+        .executeTakeFirst()
+      return !!row
     },
 
     /** The task a run asked last. */

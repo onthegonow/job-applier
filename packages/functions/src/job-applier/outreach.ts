@@ -41,6 +41,9 @@ const stateTable = 'jobApplierOutreachState'
 /** The file from before the database gives the end of this window instead of the approval. */
 const savedWindow = 15_000
 
+/** A board's error when its approved message could not be sent and nothing had begun. */
+export const unsent = 'unsent'
+
 export const active = (job?: Job) =>
   job && !job.hiddenFromTracker && !/withdrawn|rejected|closed|archived/i.test(job.status)
 export const submitted = (job?: Job) => !!job?.applied || job?.status === 'Applied'
@@ -293,7 +296,8 @@ export function change(b: Board, input: LeadInput, applied: boolean, duplicate =
     if (
       !applied ||
       !b.account ||
-      l.state !== 'draft' ||
+      // A blocked message was never typed, so the person may approve it again.
+      !['draft', 'blocked'].includes(l.state) ||
       l.connection === 'pending' ||
       duplicate ||
       l.text !== text ||
@@ -390,6 +394,13 @@ async function changeLead(db: Store, input: LeadInput, applied: boolean, approva
   // An approval is first checked without a run, so a refused one starts nothing.
   if (input.action === 'approve' && !approval) return next
   await saveLead(db, jobId, before!, next, approval)
+  if (input.action === 'approve')
+    await db
+      .updateTable(boardTable)
+      .set({ error: null })
+      .where('jobId', '=', jobId)
+      .where('error', '=', unsent)
+      .execute()
   return next
 }
 

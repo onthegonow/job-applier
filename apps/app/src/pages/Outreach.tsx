@@ -234,7 +234,7 @@ function Board({ job }: { job: Job }) {
               {m.out__checked({ date: new Date(query.data.checked).toLocaleString() })}
             </p>
           )}
-          {query.data?.error && (
+          {query.data?.error && query.data.error !== 'unsent' && (
             <p role="alert">{query.data.error === 'empty' ? m.out__none() : m.out__failed()}</p>
           )}
           {!lead && (
@@ -433,7 +433,7 @@ function Board({ job }: { job: Job }) {
                           !!refusal ||
                           lead.duplicate ||
                           lead.connection === 'pending' ||
-                          lead.state !== 'draft' ||
+                          (lead.state !== 'draft' && lead.state !== 'blocked') ||
                           !text.trim() ||
                           /\[\[|\]\]/.test(text) ||
                           overLimit
@@ -456,13 +456,17 @@ function Board({ job }: { job: Job }) {
                             ? m.out__wait()
                             : unknown
                               ? m.out__uncertainHelp()
-                              : atLimit(lead) && (queued || lead.state === 'draft')
+                              : atLimit(lead) && !locked
                                 ? m.out__capped()
                                 : queued
                                   ? m.out__queued()
-                                  : locked || lead.state === 'blocked'
-                                    ? m[`out__${lead.state}`]()
-                                    : m.out__batch()}
+                                  : lead.state === 'blocked'
+                                    ? query.data?.error === 'unsent'
+                                      ? m.out__unsent()
+                                      : m.out__blockedHelp()
+                                    : locked
+                                      ? m.out__sending()
+                                      : m.out__batch()}
                   </p>
                 </>
               )}
