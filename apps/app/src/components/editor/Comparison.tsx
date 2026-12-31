@@ -1,14 +1,15 @@
 import { readPane, usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
 import { CitationSurface, type DocumentKind, useAttribution } from './Attribution'
-import { ListingLink } from '../ListingLink'
-import { useId, useLayoutEffect, useState } from 'react'
+import { Hint } from '../Hint'
+import { ListingButton } from '../ListingLink'
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react'
 import { postingMissing } from '@/lib/preview'
 import { markPosting } from '@/lib/passages'
 import { createPortal } from 'react-dom'
 import { CompanyLink } from '../CompanySheet'
 import { isSubmitted, useJob } from '@/lib/tracker'
 import type { ReactNode } from 'react'
-import { ArrowLeftRight, PanelLeft, PanelTop } from 'lucide-react'
+import { ArrowLeftRight, FileText, PanelLeft, PanelTop } from 'lucide-react'
 import { cn } from '@project/blocks/lib/utils'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
@@ -41,7 +42,8 @@ export function Comparison({
   mode: ComparisonMode
   onMode: (mode: ComparisonMode) => void
   onSwap: () => void
-  coverage?: ReactNode
+  /** Gets the controls for the job posting, to place them among its own. */
+  coverage?: (posting: ReactNode) => ReactNode
   /** There is nothing to compare with, so the layout controls are left out. */
   single?: boolean
   children: ReactNode
@@ -50,10 +52,35 @@ export function Comparison({
   const { select, paneKey, step } = useAttribution()
   const [responses, showResponses] = usePaneOpen(paneKey + ':responses', false)
   const responsesId = useId()
+  const responsesButton = useRef<HTMLButtonElement>(null)
+  const workspace = useRef<HTMLDivElement>(null)
+  const showWorkspace = useCallback(() => {
+    workspace.current?.scrollIntoView({ block: 'start' })
+    if (!workspace.current?.contains(document.activeElement))
+      responsesButton.current?.focus({ preventScroll: true })
+  }, [])
   const [position, setPosition] = usePaneChoice(
     paneKey + ':position',
     readPane('requirements-position') === 'top' ? 'top' : 'left',
     ['top', 'left'] as const,
+  )
+  const postingLabel = showingPosting ? m.job__hideDescription() : m.job__showDescription()
+  const posting = job && togglePosting && (
+    <>
+      <Hint text={postingLabel}>
+        <Button
+          size="sm"
+          variant="outline"
+          aria-expanded={showingPosting}
+          disabled={busy}
+          onClick={togglePosting}
+        >
+          <FileText />
+          <span>{postingLabel}</span>
+        </Button>
+      </Hint>
+      <ListingButton job={job} />
+    </>
   )
   return (
     <div className="mx-auto flex max-w-screen-2xl flex-col gap-2 px-3 pt-2 md:h-full md:px-6">
@@ -64,33 +91,25 @@ export function Comparison({
           jobId={job.id}
           document={step}
           submitted={isSubmitted(job)}
+          onUsed={showWorkspace}
+          onClose={() => {
+            showResponses(false)
+            responsesButton.current?.focus()
+          }}
         />
       )}
       <div
+        ref={workspace}
         data-requirements-position={position}
         className={cn(
-          'flex min-h-0 flex-col gap-2 md:flex-1',
-          // Below the table the page scrolls, so that the documents stay usable.
-          responses && 'md:min-h-128',
+          'flex min-h-0 flex-col gap-2',
+          // The table and the documents each get the height of the page, which scrolls between them.
+          responses ? 'md:h-full md:shrink-0' : 'md:flex-1',
         )}
       >
         <div className="comparison-bar relative flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-2 rounded-lg border bg-background px-3 py-2 has-[[data-review-toggle=shared]]:pe-12">
           <div className="comparison-coverage contents">
-            {coverage}
-            {job && togglePosting && (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  aria-expanded={showingPosting}
-                  disabled={busy}
-                  onClick={togglePosting}
-                >
-                  {showingPosting ? m.job__hideDescription() : m.job__showDescription()}
-                </Button>
-                <ListingLink job={job} />
-              </div>
-            )}
+            {coverage ? coverage(posting) : posting}
           </div>
           <div className="comparison-tools contents">
             <div
@@ -119,6 +138,7 @@ export function Comparison({
             </div>
             {job && (
               <Button
+                ref={responsesButton}
                 size="sm"
                 variant="outline"
                 aria-expanded={responses}

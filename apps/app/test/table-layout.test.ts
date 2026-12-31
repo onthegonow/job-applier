@@ -284,7 +284,7 @@ void test('choosing a requirement and refreshing the list keep every cell of its
   class Frame {}
   const listeners = { addEventListener() {}, removeEventListener() {} }
   const location = { search: '' }
-  const window = { document: page, HTMLIFrameElement: Frame, location, ...listeners }
+  const window = { document: page, HTMLIFrameElement: Frame, location, clearTimeout, ...listeners }
   page.defaultView = window
   const globals = {
     ...{ document: page, window, HTMLIFrameElement: Frame, IS_REACT_ACT_ENVIRONMENT: true },
@@ -369,11 +369,14 @@ void test('choosing a requirement and refreshing the list keep every cell of its
 
 void test('a chosen row shows whole above the evidence, without hiding its start', () => {
   const box = (top: number, bottom: number) => ({ getBoundingClientRect: () => ({ top, bottom }) })
-  const moved = (top: number, bottom: number) => {
-    const list = { ...box(100, 500), scrollTop: 1000 }
+  const moved = (top: number, bottom: number, headings = 0) => {
+    const querySelector = () => ({ offsetHeight: headings })
+    const list = { ...box(100, 500), scrollTop: 1000, querySelector }
     keepInView(list as unknown as globalThis.Element, box(top, bottom) as globalThis.Element)
     return list.scrollTop - 1000
   }
   assert.deepEqual([moved(200, 400), moved(50, 300), moved(300, 540)], [0, 0, 40])
   assert.deepEqual([moved(150, 900), moved(80, 900)], [50, 0])
+  // The headings stay over the top of the list.
+  assert.deepEqual([moved(150, 900, 40), moved(130, 900, 40)], [10, 0])
 })
