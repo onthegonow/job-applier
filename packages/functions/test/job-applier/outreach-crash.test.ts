@@ -511,14 +511,17 @@ void test('a released message that no click can have sent is kept, and any other
   // What the worker clicks after the text is in the box, and whether the page spoiled the text.
   const cases = [
     { spoils: true, clicks: ['Send'], end: 'blocked' },
-    { clicks: [], end: 'blocked' },
+    { clicks: ['More'], end: 'blocked' },
+    // Before the text is released, only a click that opens a menu is sure to have sent nothing.
+    { clicks: ['More'], end: 'blocked', early: true },
+    { clicks: ['Connect'], end: 'uncertain', early: true },
     { clicks: ['Unknown icon'], end: 'uncertain' },
     { clicks: ['Send'], end: 'uncertain' },
     { clicks: [], end: 'blocked', killed: true },
     { clicks: ['Send'], end: 'uncertain', killed: true },
     { clicks: [], end: 'uncertain', use: 'person' },
   ]
-  for (const { spoils, clicks, end, killed, use = 'background' } of cases) {
+  for (const { spoils, clicks, end, killed, early, use = 'background' } of cases) {
     const a = { ...lead('alex'), text: 'Hi Alex,\n\nIt’s me.' }
     const host = await app(t, { '42': { account, leads: [a] } })
     const services = { kysely: host.db, catalogSheets: localSheetStore(host.db) }
@@ -536,19 +539,26 @@ void test('a released message that no click can have sent is kept, and any other
       const inner = (request.steps!.context as { inner: never }).inner
       const own = { ...request, steps: { ...request.steps!, context: inner } }
       const { call, did } = standInBrowser(services, 'outreach', own, { spoils })
+      const press = async () => {
+        for (const name of clicks)
+          await call('browser_click', { ref: 2 }, { names: [name], menu: name === 'More' })
+        throw new Error('stops')
+      }
       await send(
         request.prompt,
-        (step) => call(step.name, step.input),
+        (step) => (early ? press() : call(step.name, step.input)),
         [],
         async (at) => {
           if (at !== 'claimed') return
           const { exact, stop } = await call('browser_set', { ref: 1, value: a.text })
           assert.deepEqual([exact, !!stop], [!spoils, !!spoils])
-          for (const name of clicks) await call('browser_click', { ref: 2 }, { names: [name] })
-          throw new Error('stops')
+          await press()
         },
       ).catch(() => {})
-      assert.deepEqual(did.slice(1), spoils ? [] : clicks.map((name) => 'click ' + name))
+      assert.deepEqual(
+        did.slice(early ? 0 : 1),
+        spoils ? [] : clicks.map((name) => 'click ' + name),
+      )
       reached = true
       return killed
         ? never()

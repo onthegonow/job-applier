@@ -27,6 +27,8 @@ export type Control = {
   submits: boolean
   posts: boolean
   typed: boolean
+  /** Its only effect is to open a menu or a list. */
+  menu: boolean
 }
 export type Field = {
   name: string
@@ -497,7 +499,7 @@ export class BackgroundBrowser {
     tab.opens = newTab ? href : null
     if (!newTab) {
       await this.run(connection, session, `jobApplier.press(${ref})`)
-      await this.run(connection, session, 'jobApplier.settle()').catch(() => undefined)
+      await this.run(connection, session, 'jobApplier.opened()').catch(() => undefined)
     }
     const wanted = tab.opens
     if (wanted && !tab.keep && web(wanted) && leave.goes(wanted))

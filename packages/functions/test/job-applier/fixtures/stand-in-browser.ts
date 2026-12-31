@@ -13,6 +13,7 @@ const plain: Control = {
   submits: false,
   posts: false,
   typed: false,
+  menu: false,
 }
 
 /** Real rules and records with a made-up page: `did` lists what would have reached the page. */
@@ -45,7 +46,7 @@ export function standInBrowser(
     attach: async () => void did.push('attach'),
     once: (_: Leave, key: string) => !once.has(key) && !!once.add(key),
   } as unknown as BackgroundBrowser
-  const context = { run: 'run', kind, inner: request.steps!.context }
+  const context = { run: 'run', kind, inner: request.steps!.context, task: request.taskId }
   return {
     did,
     async call(name: string, input: unknown, on: Partial<Control> = {}) {

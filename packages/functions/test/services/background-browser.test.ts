@@ -64,6 +64,20 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
     html(`<h1>Pat Example</h1><script>setTimeout(() => {
       document.body.insertAdjacentHTML('afterbegin', '<nav><a href="/mynetwork/">My Network</a></nav>')
     }, 1500)</script>`),
+  // The menu is drawn late, at the very end of a long page, and once in a shadow root.
+  '/in/synthetic-menu/': () =>
+    html(`${bar}<h1>Pat Example</h1><button aria-label="More actions" onclick="opens(document.body)">…</button>
+      <div tabindex=0></div><div tabindex=0></div>
+      <button aria-haspopup=menu aria-label=Shadow onclick="opens(host.shadowRoot)">…</button><div id=host></div>
+      <button aria-expanded=false>Connect</button><main>${'<p>About this made-up person</p>'.repeat(1500)}</main>
+      <script>host.attachShadow({ mode: 'open' })
+      const opens = (root) => setTimeout(() => {
+        for (const old of document.querySelectorAll('.menu')) old.remove()
+        const box = document.createElement('div')
+        box.className = 'menu'
+        box.innerHTML = '<div tabindex=0></div><div role=menuitem tabindex=-1 aria-label="Invite Pat Example to connect">Connect</div><div role=menuitem>Follow</div><div tabindex=0></div>'
+        root.append(box)
+      }, 900)</script>`),
   '/form': () =>
     html(`<form action=/sent method=post>
       <label>First name <input required></label>
@@ -314,6 +328,26 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
     )
     assert.match(text, /My Network[^]*Pat Example/)
     await browser.close('late')
+  })
+
+  await t.test('an open menu comes first, wherever it is drawn', { skip: !real }, async () => {
+    const leave = anywhere('menu')
+    const page = await browser.open(leave, 'https://www.linkedin.com/in/synthetic-menu/')
+    assert.doesNotMatch(page.text, /item ""|on top of the page/)
+    for (const name of ['More actions', 'Shadow']) {
+      const ref = refOf(page.text, name)
+      const control = (await browser.describe(leave, ref))!
+      assert.equal(control.menu, true)
+      const { text, next } = await browser.click(leave, ref, control)
+      assert.match(
+        text,
+        /^\(open on top of the page\)\n\[\d+\] menuitem "Invite Pat Example to connect"\n\[\d+\] menuitem "Follow"\n\(the page behind it\)\n/,
+      )
+      assert.equal(text.match(/Invite Pat/g)?.length, 1)
+      assert.ok(next)
+    }
+    assert.equal((await browser.describe(leave, refOf(page.text, 'Connect')))!.menu, false)
+    await browser.close('menu')
   })
 
   await t.test('a page cannot open a window of its own', async () => {
