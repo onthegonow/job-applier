@@ -338,7 +338,7 @@ export const browserSteps: StepHandler = {
       const may = await limits(services, browser, context)
       const answer = await act(browser, may, name, call.input, begins)
       if (may.leave.portraits && services.content && reading.includes(name))
-        await takePhotos(services.content, browser, may.leave, context.run)
+        await takePhotos(services.content, browser, may.leave, context.run, services.logger)
       return answer
     } catch (error) {
       const blocked = error instanceof NeedsPerson ? error.reason : 'review'

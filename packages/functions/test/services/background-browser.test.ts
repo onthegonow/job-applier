@@ -73,6 +73,15 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
       <h1>Alex Sample</h1>${face('company', 'Fixture Works', 120, 'company-logo_100_100')}
       <a href="/search/results/people/?x">${face('drew', 'Drew Example', 48)} Drew Example is a shared contact</a></section>
       <section><h2>People also viewed</h2>${link('kim-other', face('kim', 'Kim Other', 120) + 'Kim Other')}</section></main>`),
+  // As LinkedIn builds it today: no heading, no section, and links that lead nowhere.
+  '/in/synthetic-ann/': () =>
+    html(`<script>document.title = 'Ann Example | LinkedIn'</script>${bar}
+      <div><a href="/" aria-label="Ann Example"><p>Ann Example</p></a><button>More</button></div>
+      <main><div><div><div><button aria-label="Cover photo"></button><a href="/" aria-label="Profile photo"><figure>${face('ann', '', 152)}</figure></a></div>
+      <div><a href="/" aria-label="Manage notifications about Ann Example"></a>
+      <a href="/" aria-haspopup=dialog aria-expanded=false><p>Ann Example</p></a><p>· 2nd</p>
+      <a href="/search/results/people/?x">${face('drew', '', 24)} Drew Example is a shared contact</a></div></div>
+      <div><p>People you may know</p>${link('kim-other', face('kim', '', 120) + '<p>Kim Other</p>')}</div></div></main>`),
   '/in/no-photo/': () =>
     html(`<script>document.title = 'Sam Blank | LinkedIn'</script>${bar}<main><section><h1>Sam Blank</h1>
       <img alt="Sam Blank" width=160 height=160 src="https://${pictureHost}/aero/ghost">
@@ -83,6 +92,9 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
         ${face('kim', 'Kim Other', 40)} Kim Other is a shared contact</li>
       <li>${link('li-unseen', '<span>LU</span>')} ${link('li-unseen', 'Li Unseen')}</li>
       <li><div>${face('noor', 'Noor Invented', 56)}</div><div>${link('noor-invented', 'Noor Invented')}</div></li>
+      <li><div><a href="https://www.linkedin.com/in/synthetic-wide/">${face('wide', '', 56)}<p>Wide Example • 1st</p>
+        ${face('kim', '', 24)}<p>Kim Other is a shared contact</p></a></div></li>
+      <li><a href="/">${face('una', 'View Una Example’s profile', 56)}</a> ${link('synthetic-una', '<p>Una Example</p>• 1st')}</li>
       <li>${face('two', 'Pat Double', 56)} ${link('pat-double', 'Pat Double')} ${link('kim-other', 'Kim Other')}</li>
       </ul></main>`),
   '/': () => html('<h1>Local fixture</h1>'),
@@ -403,22 +415,35 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
     async () => {
       const leave = { ...anywhere('photos'), portraits: true }
       const at = 'https://www.linkedin.com/'
+      const notes: string[] = []
       const taken = async (path: string) => {
         asked.length = 0
         await browser.open(leave, at + path)
         const before = [...asked].sort()
-        const found = await browser.portraits(leave)
+        const { found, note } = await browser.portraits(leave)
+        notes.push(note)
         assert.deepEqual([...asked].sort(), before, 'It asked the site for something')
         return found.map(({ profile, bytes }) => [profile, bytes.subarray(70).toString()])
       }
       const of = (slug: string, name: string) => [`${at}in/${slug}/`, name]
       assert.deepEqual(await taken('in/alex-sample/'), [of('alex-sample', 'alex')])
+      // The second time the browser has the picture already.
+      for (let visit = 0; visit < 2; visit++)
+        assert.deepEqual(await taken('in/synthetic-ann/'), [of('synthetic-ann', 'ann')])
       assert.deepEqual(await taken('in/no-photo/'), [])
+      // The log says why, and names nobody.
+      assert.match(
+        notes.at(-1)!,
+        /^profile: 1 pictures, 0 taken; 1 another label; \(another label\) img\[src alt\]<section\[\] no link /,
+      )
       assert.deepEqual(await taken('search/results/people/?network=x'), [
         of('drew-example', 'drew'),
         of('noor-invented', 'noor'),
+        of('synthetic-wide', 'wide'),
+        of('synthetic-una', 'una'),
       ])
       assert.deepEqual(await taken('feed/foryou/'), [])
+      assert.doesNotMatch(notes.join(), /Ann|Alex|Kim|Drew|Robin|Sam|Una|sample|synthetic|ghost|\?/)
       await browser.close('photos')
     },
   )
