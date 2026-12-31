@@ -9,7 +9,7 @@ export const outreachScenario = pikkuScenario<void, void>({
     await scenario.when(
       'looks at LinkedIn',
       'answersTasks',
-      { tasks: ['look at LinkedIn'] },
+      { tasks: ['look at LinkedIn', 'sort the messages'] },
       { virtualUser: assistant },
     )
     await scenario.then('sent by hand', 'seesWhatWasSentByHand', undefined, {
@@ -19,7 +19,7 @@ export const outreachScenario = pikkuScenario<void, void>({
     await scenario.when(
       'finds people',
       'answersTasks',
-      { tasks: ['find people to write to'] },
+      { tasks: ['find people to write to', 'write the notes'] },
       { virtualUser: assistant },
     )
     const { messages, invitations } = await scenario.then(
@@ -37,7 +37,7 @@ export const outreachScenario = pikkuScenario<void, void>({
     const { notes } = await scenario.when(
       'sends two',
       'answersTasks',
-      { tasks: ['send a message', 'send a message'] },
+      { tasks: ['send a message', 'send a message', 'sort the messages'] },
       { virtualUser: assistant },
     )
     await scenario.then('what went out', 'approvedMessagesWentOut', { notes })

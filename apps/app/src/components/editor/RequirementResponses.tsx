@@ -26,13 +26,19 @@ import { useLineTargets, type LineTarget } from '@/lib/line-targets'
 import { usePaneChoice, usePaneScroll } from '@/lib/pane'
 import { problem } from '@/lib/preview'
 
-type Document = 'resume' | 'letter'
+type Document = 'resume' | 'letter' | 'message'
 const read = (jobId: string, document: Document) =>
   desktop.post('/editor/requirement-lines', { jobId, document })
 type Row = Awaited<ReturnType<typeof read>>['rows'][number]
 type Removal = Pick<Row, 'text' | 'requirementId' | 'requirement'>
 type Target = LineTarget & { region: 'us' | 'eu' }
 
+const outcomes = {
+  approved: { label: m.messages__approved, badge: 'secondary' },
+  sent: { label: m.messages__sent, badge: 'outline' },
+  accepted: { label: m.messages__accepted, badge: 'score-fair' },
+  replied: { label: m.messages__replied, badge: 'score-high' },
+} as const
 const statuses = {
   covered: { label: m.job__covered, badge: 'score-high' },
   partial: { label: m.job__partial, badge: 'score-fair' },
@@ -202,9 +208,15 @@ export function RequirementResponses({
     // It only looks whether the comparison has ended. Nothing starts from here.
     refetchInterval: ({ state }) => state.data?.comparison === 'pending' && 30_000,
   })
-  const targets = useLineTargets(jobId, document)
+  // A message goes into no document, so it has nowhere to be used from here.
+  const message = document === 'message'
+  const targets = useLineTargets(jobId, message ? 'letter' : document)
   const scroll = usePaneScroll('requirement-lines:' + document + ':' + jobId)
-  const [scope, choose] = usePaneChoice('requirement-lines:' + document, 'job', ['job', 'all'])
+  const [scope, choose] = usePaneChoice('requirement-lines:' + document, message ? 'all' : 'job', [
+    'job',
+    'all',
+  ])
+  const title = message ? m.messages__title() : m.responses__title()
   // The newest removal is the first to come back.
   const [removals, setRemovals] = useState<Removal[]>([])
   const undo = useRef<HTMLButtonElement>(null)
@@ -228,33 +240,42 @@ export function RequirementResponses({
     [all, scope],
   )
   const usable = useMemo(() => targets.filter((target) => !target.locked), [targets])
-  const blocked = submitted
-    ? m.responses__submitted()
-    : usable.length
-      ? null
-      : document === 'letter'
-        ? m.responses__noLetter()
-        : m.responses__noResume()
+  const blocked = message
+    ? null
+    : submitted
+      ? m.responses__submitted()
+      : usable.length
+        ? null
+        : document === 'letter'
+          ? m.responses__noLetter()
+          : m.responses__noResume()
   const { mutate, isPending } = change
-  const columns = useMemo<ColumnDef<Row>[]>(
-    () => [
+  const columns = useMemo<ColumnDef<Row>[]>(() => {
+    const all: ColumnDef<Row>[] = [
       {
         id: 'requirement',
-        accessorFn: (row) => (row.number ? row.number + '. ' : '') + row.requirement,
-        header: m.responses__requirement(),
-        size: 300,
+        accessorFn: (row) =>
+          message
+            ? row.requirement || m.messages__unsorted()
+            : (row.number ? row.number + '. ' : '') + row.requirement,
+        header: message ? m.messages__for() : m.responses__requirement(),
+        size: message ? 200 : 300,
       },
       {
         id: 'line',
         accessorFn: (row) => row.text,
-        header: document === 'letter' ? m.responses__sentence() : m.responses__line(),
+        header: message
+          ? m.messages__message()
+          : document === 'letter'
+            ? m.responses__sentence()
+            : m.responses__line(),
         size: 420,
         cell: ({ row: { original: row } }) => {
           const place = placeName(row.place)
           if (!row.text) return <p className="text-muted-foreground">{m.responses__none()}</p>
           return (
             <>
-              <p>{asI18n(row.text)}</p>
+              <p className={message ? 'whitespace-pre-wrap' : undefined}>{asI18n(row.text)}</p>
               {place && <p className="text-xs text-muted-foreground">{asI18n(place)}</p>}
               {row.similar && (
                 <p className="text-xs text-muted-foreground">
@@ -267,11 +288,16 @@ export function RequirementResponses({
       },
       {
         id: 'status',
-        accessorFn: (row) => statuses[row.status].label(),
-        header: m.responses__shows(),
+        accessorFn: (row) =>
+          (row.message ? outcomes[row.message.outcome] : statuses[row.status]).label(),
+        header: message ? m.messages__outcome() : m.responses__shows(),
         size: 120,
         cell: ({ row: { original: row } }) =>
-          row.judged ? (
+          row.message ? (
+            <Badge variant={outcomes[row.message.outcome].badge}>
+              {outcomes[row.message.outcome].label()}
+            </Badge>
+          ) : row.judged ? (
             <Similar judged={row.judged} />
           ) : (
             <Badge variant={statuses[row.status].badge}>{statuses[row.status].label()}</Badge>
@@ -317,9 +343,10 @@ export function RequirementResponses({
             </div>
           ),
       },
-    ],
-    [document, usable, blocked, isPending, mutate, onUsed],
-  )
+    ]
+    // A message is only read here: the next draft takes it by itself.
+    return message ? all.filter(({ id }) => id !== 'actions') : all
+  }, [document, message, usable, blocked, isPending, mutate, onUsed])
   const last = removals.at(-1)
   const controls = (
     <>
@@ -370,8 +397,8 @@ export function RequirementResponses({
         size="icon-sm"
         variant="ghost"
         className="order-last"
-        title={m.responses__close()}
-        aria-label={m.responses__close()}
+        title={message ? m.messages__close() : m.responses__close()}
+        aria-label={message ? m.messages__close() : m.responses__close()}
         onClick={onClose}
       >
         <X />
@@ -393,11 +420,19 @@ export function RequirementResponses({
         adjustable
         scroller={scroll}
         controls={controls}
-        empty={scope === 'job' ? m.responses__noRequirements() : m.responses__empty()}
+        empty={
+          message
+            ? scope === 'job'
+              ? m.messages__none()
+              : m.messages__empty()
+            : scope === 'job'
+              ? m.responses__noRequirements()
+              : m.responses__empty()
+        }
         fillColumn="line"
         mergeColumn="requirement"
         remember={'requirement-lines:' + document}
-        label={m.responses__title()}
+        label={title}
         rows={rows}
         columns={columns}
         getRowId={(row) => JSON.stringify([row.requirementId, row.place, row.text])}
@@ -406,7 +441,7 @@ export function RequirementResponses({
   return (
     <section
       id={id}
-      aria-label={m.responses__title()}
+      aria-label={title}
       className="flex max-h-svh min-w-0 shrink-0 flex-col gap-2 rounded-lg border bg-background p-2 text-sm md:max-h-full"
     >
       {!all && <div className="flex flex-wrap items-center gap-2">{controls}</div>}

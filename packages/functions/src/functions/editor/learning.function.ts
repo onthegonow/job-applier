@@ -11,6 +11,7 @@ import {
   switchRule,
 } from '../../learning/rules.js'
 import { approvedLineView } from '../../learning/approvals.js'
+import { takeInByHand } from '../../job-applier/outreach-check.js'
 import { removeMatch, restoreMatch } from '../../learning/removed-matches.js'
 import { requirementLines } from '../../learning/requirement-lines.js'
 import {
@@ -23,6 +24,8 @@ import {
   ApprovedLineView,
   RequirementLines,
   RequirementLinesInput,
+  SentNote,
+  SentNoteKept,
   RuleKey,
   RulesView,
   RuleSaved,
@@ -124,6 +127,20 @@ export const readApprovedLine = pikkuSessionlessFunc({
   input: ApprovedLineInput,
   output: ApprovedLineView,
   func: async ({ kysely }, input) => approvedLineView(kysely, input),
+})
+
+export const recordSentNote = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Keep one first message or invitation note that the person sent on LinkedIn by hand, outside the app, among their approved messages, so that later drafts can start from it. Give the text exactly as it was sent, never a reply or a later message of the conversation. The same text to the same person is kept once, so calling this again changes only the outcome. The assistant then sorts it by the kind of person and the kind of role. With `jobId` and `profile`, a draft that the app has for that person on that job shows the note as sent. Nobody is written to.',
+  auth: false,
+  input: SentNote,
+  output: SentNoteKept,
+  func: async ({ kysely }, note, { rpc }) => {
+    const kept = await takeInByHand(kysely, note)
+    await rpc.invoke('sortMessagesSoon')
+    return kept
+  },
 })
 
 export const readRequirementLines = pikkuSessionlessFunc({

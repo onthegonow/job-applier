@@ -122,6 +122,23 @@ export function ApprovedIn({ uses }: { uses: Use[] }) {
   )
 }
 
+/** One approval behind a link, for a place that names a single one. */
+export function ApprovedLink({ approvalId, children }: { approvalId: number; children: string }) {
+  const [open, show] = useState(false)
+  return (
+    <>
+      <Button size="inline" variant="link" onClick={() => show(true)}>
+        {asI18n(children)}
+      </Button>
+      <Dialog open={open} onOpenChange={show}>
+        <DialogContent className="max-w-3xl" closeLabel={m.job__close()}>
+          {open && <Approved approvalId={approvalId} />}
+        </DialogContent>
+      </Dialog>
+    </>
+  )
+}
+
 function Approved({ approvalId }: { approvalId: number }) {
   const { data, isError, refetch } = useQuery({
     queryKey: ['approved-line', approvalId],
@@ -134,7 +151,14 @@ function Approved({ approvalId }: { approvalId: number }) {
         <DialogTitle>{data ? asI18n(data.job.name) : m.responses__job()}</DialogTitle>
         <DialogDescription>
           {data &&
-            [data.document === 'letter' ? m.job__letter() : m.nav__home(), how(data)].join(' · ')}
+            [
+              {
+                letter: m.job__letter(),
+                resume: m.nav__home(),
+                message: m.flow__message(),
+              }[data.document],
+              how(data),
+            ].join(' · ')}
         </DialogDescription>
       </DialogHeader>
       {isError ? (
@@ -150,7 +174,36 @@ function Approved({ approvalId }: { approvalId: number }) {
   )
 }
 
-function Then({ document, content, text, field }: View) {
+function Then({ document, content, text, field, message }: View) {
+  if (document === 'message')
+    return (
+      <div className="space-y-4 text-sm">
+        <p
+          ref={(root) =>
+            root
+              ? paint(
+                  root,
+                  text,
+                  (message?.specific ?? []).map((quote) => ({
+                    quote,
+                    start: text.indexOf(quote),
+                  })),
+                  true,
+                )
+              : undefined
+          }
+          className="whitespace-pre-wrap rounded-md border p-4 leading-relaxed"
+        >
+          {text}
+        </p>
+        {message?.draft && (
+          <section className="space-y-1">
+            <h3 className="font-medium">{m.messages__draft()}</h3>
+            <p className="whitespace-pre-wrap text-muted-foreground">{asI18n(message.draft)}</p>
+          </section>
+        )}
+      </div>
+    )
   if (!content)
     return (
       <div className="space-y-3 text-sm">

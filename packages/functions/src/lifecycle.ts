@@ -55,6 +55,12 @@ export const lifecycle = pikkuServerLifecycle({
       .scheduleRPC(1, 'fillApprovedLines', null)
       .catch((error) => logger.warn('Approved résumé lines are kept at the next launch.', error))
     await schedulerService
+      .scheduleRPC(1, 'sortMessagesSoon', null)
+      .catch((error) => logger.warn('Approved messages are sorted at the next launch.', error))
+    await schedulerService
+      .scheduleRPC(1, 'draftOutreachSoon', null)
+      .catch((error) => logger.warn('Drafts are written after the next look at LinkedIn.', error))
+    await schedulerService
       .scheduleRPC(1, 'recoverPeerStudies', null)
       .catch((error) => logger.warn('Unfinished studies go on with the next schedule.', error))
     const gate = resolveVirtualUserSignIn(await variables.get(VIRTUAL_USER_SIGN_IN_OPT_IN_ENV))

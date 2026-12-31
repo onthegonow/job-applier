@@ -10,6 +10,13 @@ import {
   linesWork,
   saveApprovedLines as saveLines,
 } from '../../learning/approved-lines.js'
+import {
+  hasUnsorted,
+  saveSorted,
+  SortAnswer,
+  sortPrompt,
+  takeInSent,
+} from '../../learning/approved-messages.js'
 import type { ResumeId } from '../../learning/learning-store.js'
 import {
   Comparison,
@@ -20,6 +27,9 @@ import {
   LineRounds,
   LinesOfJob,
   LinesSaved,
+  MessageSort,
+  MessageSortAnswer,
+  MessagesSorted,
   RuleEvidence,
   SaveComparisonInput,
   SaveLinesInput,
@@ -218,6 +228,61 @@ export const fillApprovedLines = pikkuVoidFunc({
       } catch (error) {
         logger.warn('Approved lines of a job are kept at the next launch.', error)
       }
+  },
+})
+
+// The steps of `sortApprovedMessages`.
+export const startMessageSort = pikkuSessionlessFunc({
+  description: 'Ask the assistant to sort the approved messages that are not sorted yet.',
+  auth: false,
+  output: MessageSort,
+  func: async ({ kysely }, _data, { workflowStep }) => {
+    if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
+    const prompt = await sortPrompt(kysely)
+    if (!prompt) return { task: null }
+    const task = await startTask(kysely, {
+      // The same on every attempt of this step, so a restart finds the task it started.
+      taskId: workflowStep.invocationId,
+      runId: workflowStep.runId,
+      capability: 'text',
+      prompt,
+      schema: SortAnswer,
+      effort: 'medium',
+      tools: [],
+      deadlineMs: 10 * 60_000,
+      signal: new AbortController().signal,
+    })
+    return { task }
+  },
+})
+
+export const saveMessageSort = pikkuSessionlessFunc({
+  description: 'Keep the kind of person and of role that the assistant gave each message.',
+  auth: false,
+  input: MessageSortAnswer,
+  output: MessagesSorted,
+  func: async ({ kysely }, { task }) =>
+    saveSorted(kysely, await collectTask(kysely, task, SortAnswer)),
+})
+
+// Runs at launch, after each look at LinkedIn and after each note that is taken in. What a crash
+// left unsorted is found again by the next of these.
+export const sortMessagesSoon = pikkuVoidFunc({
+  description:
+    'Take in the messages that went out, and have those sorted that the assistant has not sorted yet.',
+  func: async ({ kysely, workflowService, logger }, _data, { rpc }) => {
+    try {
+      await takeInSent(kysely)
+      if (!workflowService || automationRefusal() || !(await hasUnsorted(kysely))) return
+      const work = { workflow: 'sortApprovedMessages', key: 'all', again: 'when-finished' } as const
+      const next = await nextRun({ kysely, workflowService }, work)
+      if (next.start)
+        await rpc.startWorkflow('sortApprovedMessages', {}, next.start).catch(async (error) => {
+          if (!(await workflowService.getRun(next.runId))) throw error
+        })
+    } catch (error) {
+      logger.warn('Approved messages are sorted after the next look at LinkedIn.', error)
+    }
   },
 })
 

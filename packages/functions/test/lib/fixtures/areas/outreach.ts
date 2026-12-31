@@ -44,18 +44,50 @@ export async function seedOutreach(db: Kysely<DB>) {
     await addLead(db, jobIds.outreach, i, each as Parameters<typeof addLead>[3])
 }
 
-/** What a search brings back: somebody who is not connected yet. */
-export const newcomer = {
+/** What LinkedIn shows later: the person wrote to somebody by hand, and got an answer. */
+export const byHand = { text: 'Hello Zoë, I wrote this myself.', reply: 'Good to hear from you.' }
+
+/**
+ * What a search brings back: somebody who is not connected yet, without a text. The draft is then
+ * the note that the person wrote by hand, with only the name changed.
+ */
+export const found = {
   id: person('noor-invented'),
   name: 'Noor Invented',
   role: 'Product Director',
   mutuals: 1,
   connection: 'none',
-  text: 'Hello Noor, I applied for the synthetic role on your team and would like to connect.',
+  about: 'Leads the synthetic product team.',
 }
+export const newcomer = { ...found, text: 'Hello Noor, I wrote this myself.' }
 
-/** What LinkedIn shows later: the person wrote to somebody by hand, and got an answer. */
-export const byHand = { text: 'Hello Zoë, I wrote this myself.', reply: 'Good to hear from you.' }
+type Asked = { prompt: string }
+const dataOf = ({ prompt }: Asked) => JSON.parse(prompt.slice(prompt.lastIndexOf('Data: ') + 6))
+/** The assistant sorts every message as one to a hiring manager, about the first kind of role. */
+export const sorted = (task: Asked) => {
+  const { messages, roles } = dataOf(task) as {
+    messages: { id: number }[]
+    roles: { name: string }[]
+  }
+  return {
+    messages: messages.map(({ id }) => ({
+      ...{ id, group: 'hiring manager', role: roles[0].name, specific: [] },
+    })),
+  }
+}
+/** The assistant takes the first approved note that the app allows, and writes anew without one. */
+export const drafted = (task: Asked) => {
+  type Choice = { from: string[] }
+  const { people } = dataOf(task) as { people: { lead: string; choices: Record<string, Choice> }[] }
+  return {
+    notes: people.map(({ lead, choices }) => {
+      const [choice] = Object.entries(choices)
+      return choice
+        ? { lead, group: choice[0], from: choice[1].from[0] }
+        : { lead, group: 'new', from: null, text: 'Hello, I applied and would like to connect.' }
+    }),
+  }
+}
 export const linkedInNow = () => ({
   account,
   people: [

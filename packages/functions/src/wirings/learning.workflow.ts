@@ -2,6 +2,8 @@ import { pikkuWorkflowFunc } from '#pikku/workflow'
 import {
   LinesOfJob,
   LinesSaved,
+  MessagesSorted,
+  NoInput,
   SuggestedRules,
   SuggestRulesInput,
 } from '../learning/learning.schemas.js'
@@ -97,5 +99,49 @@ export const keepApprovedLines = pikkuWorkflowFunc({
       mark = later.mark
     }
     return { mark, saved }
+  },
+})
+
+// The shape in `text-task.workflow.ts` again. It sorts whatever is unsorted when it starts, so a
+// message that is taken in meanwhile waits for the next run, which every take-in asks for.
+export const sortApprovedMessages = pikkuWorkflowFunc({
+  description:
+    'Sort the messages the person approved by the kind of person and the kind of role, and mark what is true of one person only.',
+  auth: false,
+  input: NoInput,
+  output: MessagesSorted,
+  func: async (_services, _data, { workflow }) => {
+    const asked = await workflow.do('Ask how to sort them', 'startMessageSort', null, {
+      retries: 2,
+      retryDelay: '5s',
+    })
+    let sorted = 0
+    if (asked.task) {
+      try {
+        await workflow.do('Wait for the sorting', 'waitForTextTask', asked.task, {
+          retries: 2,
+          retryDelay: '2s',
+          compensate: false,
+        })
+        const saved = await workflow.do(
+          'Save the sorting',
+          'saveMessageSort',
+          { task: asked.task },
+          { retries: 2, retryDelay: '5s' },
+        )
+        sorted = saved.sorted
+        await workflow.do('Clear the task text', 'clearTextTask', asked.task, {
+          retries: 2,
+          retryDelay: '5s',
+        })
+      } catch (error) {
+        await workflow.do('Settle the failed task', 'clearTextTask', asked.task, {
+          retries: 2,
+          retryDelay: '5s',
+        })
+        throw new Error((error as Error).message)
+      }
+    }
+    return { sorted }
   },
 })

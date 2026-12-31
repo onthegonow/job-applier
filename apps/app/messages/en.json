@@ -1909,5 +1909,21 @@
   "responses__employer": "It is about {company}.",
   "responses__submitted": "The application is submitted, so its documents cannot be changed.",
   "responses__noResume": "Open this job’s own résumé beside the table to use a line.",
-  "responses__noLetter": "Open the letter beside the table to use a sentence."
+  "responses__noLetter": "Open the letter beside the table to use a sentence.",
+  "messages__title": "Approved messages",
+  "messages__close": "Close approved messages",
+  "messages__for": "Role and person",
+  "messages__message": "Approved message",
+  "messages__outcome": "Outcome",
+  "messages__approved": "Not sent",
+  "messages__sent": "Sent",
+  "messages__accepted": "Accepted",
+  "messages__replied": "Replied",
+  "messages__unsorted": "Not sorted yet",
+  "messages__empty": "No message is approved yet. Notes you send appear here.",
+  "messages__none": "No message for this job’s kind of role yet. Choose All Jobs to see the others.",
+  "messages__same": "Same as your note to {name}",
+  "messages__adapted": "Adapted from your note to {name}",
+  "messages__draft": "The assistant’s draft",
+  "messages__writing": "A draft is on its way. You can also write your own."
 }

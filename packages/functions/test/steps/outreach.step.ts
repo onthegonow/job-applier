@@ -40,10 +40,13 @@ export const seesSomebodyNew = pikkuScenarioStep<void, SentToday>({
   virtualUser: true,
   default: async (_services, _data, { scenarioStep }) => {
     const app = page(scenarioStep)
-    const now = await eventually('the people found', async () => {
+    const now = await eventually('the people found, and a draft for the new one', async () => {
       const now = await read(app)
-      return !now.busy && now
+      return !now.busy && now.leads.some(({ id, text }) => id === newcomer.id && text) && now
     })
+    // The draft is the note written by hand, and says so.
+    const { from } = now.leads.find(({ id }) => id === newcomer.id)!
+    assert.deepEqual([from?.name, from?.same], [written.name, true])
     assert.equal(now.error, undefined)
     const found = now.leads.filter(({ id }) => !people.some((each) => each.id === id))
     assert.deepEqual(
@@ -123,6 +126,12 @@ export const seesTheMessagesSent = pikkuScenarioStep<Approval & SentToday, SentT
       invitations: after.today.invitations.sent,
     }
     assert.deepEqual(today, { messages: messages + 1, invitations: invitations + 1 })
+    // The two notes are approved messages now. The one taken back and the direct message are not.
+    const { rows } = await app.post('/editor/requirement-lines', { jobId, document: 'message' })
+    assert.deepEqual(rows.map(({ text, message }) => [text, message?.outcome]).sort(), [
+      [newcomer.text, 'sent'],
+      [byHand.text, 'replied'],
+    ])
     return today
   },
 })

@@ -7,7 +7,9 @@ import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, readJson } from './storage.js'
 import { defaultApprovalSeconds } from '../lib/outreach-approval.js'
 import { readTracker } from './tracker.js'
+import { trackedJob } from './tracked-jobs.js'
 import type { SearchResult } from './outreach-search.js'
+import { draftSources, writtenByHand } from '../learning/approved-messages.js'
 import { invitationLimit } from './outreach.schemas.js'
 import type {
   OutreachCaps,
@@ -91,6 +93,9 @@ const lead = (r: LeadRow): Lead => ({
   thread: r.thread ?? undefined,
   invite: r.invite === null ? undefined : !!r.invite,
   verifiedRevision: r.verifiedRevision ?? undefined,
+  about: r.about ?? undefined,
+  draft: r.draft ?? undefined,
+  draftFrom: r.draftFrom ?? undefined,
 })
 const flag = (value?: boolean) => (value === undefined ? null : Number(value))
 const columns = (l: Lead) => ({
@@ -112,6 +117,9 @@ const columns = (l: Lead) => ({
   thread: l.thread ?? null,
   invite: flag(l.invite),
   verifiedRevision: l.verifiedRevision ?? null,
+  about: l.about ?? null,
+  draft: l.draft ?? null,
+  draftFrom: l.draftFrom ?? null,
 })
 const board = (r: BoardRow, leads: Lead[]): Board => ({
   leads,
@@ -280,7 +288,9 @@ export async function contactedElsewhere(db: Store, jobId: string, ids: string[]
     .where('profile', 'in', ids)
     .where('state', 'in', [...reserved])
     .execute()
-  return new Set(rows.map((r) => r.profile))
+  // And those the person wrote to outside the app, of whom no lead may say so.
+  const byHand = await writtenByHand(db, jobId, ids)
+  return new Set([...rows.map((r) => r.profile), ...byHand])
 }
 
 type LeadInput = z.infer<typeof OutreachInput>
@@ -357,6 +367,8 @@ export function merge(b: Board, result: SearchResult) {
         ...connections,
         reply: undefined,
         photo: undefined,
+        // The draft is written afterwards, without the browser (`outreach-draft.ts`).
+        text: '',
         state: 'draft',
         revision: randomUUID(),
       })
@@ -375,6 +387,7 @@ export function merge(b: Board, result: SearchResult) {
       role: x.role,
       name: x.name,
       connection: x.connection,
+      about: x.about ?? prior.about,
       ...connections,
     })
     if (x.reply && prior.state === 'sent') {
@@ -518,6 +531,11 @@ export async function outreach(
     lastApproval(db),
     sendsToday(db),
   ])
+  const sources = await draftSources(
+    db,
+    await trackedJob(db, jobId),
+    leads.filter((l) => l.state === 'draft' || l.state === 'blocked'),
+  )
   const stop = stopOf(b?.error)
   return {
     today,
@@ -526,6 +544,7 @@ export async function outreach(
       return {
         ...l,
         duplicate: elsewhere.has(l.id),
+        from: sources.get(l.id),
         stopped: stop?.stopped === l.id ? stop.why : undefined,
         mailUpdate: mail[0]?.summary,
         connection:

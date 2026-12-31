@@ -27,6 +27,7 @@ import {
   linesOf,
   lineUses,
   recordExport,
+  sectionsOfKind,
   sentDocuments,
   surroundings,
   type DocumentName,
@@ -483,7 +484,7 @@ export async function approvedMatches(db: Db, document: 'resume' | 'letter') {
           .whereRef('a.lineId', '=', 'l.lineId')
           .as('approvedMs'),
       )
-      .where('l.section', document === 'letter' ? '=' : '!=', 'sentence')
+      .where('l.section', sectionsOfKind(document).is, sectionsOfKind(document).sections)
       .orderBy('approvedMs', 'desc')
       .orderBy('l.jobId')
       .orderBy('l.field')

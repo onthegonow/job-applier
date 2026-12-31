@@ -16,7 +16,7 @@ import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
 import { mailbox, newMail, readMailbox } from '../areas/mail.js'
 import { clinicMessage, clinicsListed, contactFound, websiteOf } from '../areas/health.js'
-import { account, linkedInNow, newcomer, send } from '../areas/outreach.js'
+import { account, drafted, found, linkedInNow, send, sorted } from '../areas/outreach.js'
 import { requestMailbox } from './seeds.js'
 import {
   ownFound,
@@ -116,7 +116,17 @@ export const answers: Record<string, Answer> = {
   'find people to write to': {
     kind: 'browser.read',
     when: /Find 2–5 relevant current employees/,
-    answer: { account, leads: [newcomer] },
+    answer: { account, leads: [found] },
+  },
+  'sort the messages': {
+    kind: 'text',
+    when: /Sort first messages that a job seeker sent/,
+    answer: sorted,
+  },
+  'write the notes': {
+    kind: 'text',
+    when: /Write the first LinkedIn message from a job seeker/,
+    answer: drafted,
   },
   'look at LinkedIn': {
     kind: 'browser.read',
