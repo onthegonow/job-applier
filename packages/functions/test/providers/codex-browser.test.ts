@@ -254,17 +254,29 @@ void test('in the app’s own browser a reason to stop counts only after a call'
     const row = (await queue.read(task.taskId))!
     return [row.state, row.errorCode, row.errorEffects, !!row.request, row.answer]
   }
-  const sent = browserStandIn(t, [], '{"blocked":"browser"}')
-  // It is asked again twice at most, and then ends as an unusable answer without effects.
-  assert.deepEqual(await end(own(0)), ['failed', 'no_browser', 'none', true, null])
-  assert.deepEqual(await end(own(2)), ['failed', 'invalid_output', 'none', false, null])
+  const sent = browserStandIn(
+    t,
+    { quiet: [], asks: [call('synthetic_check', {})] },
+    '{"blocked":"browser"}',
+  )
+  const outcomes = [
+    // It is asked again twice at most, and then ends as an unusable answer without effects.
+    [own(0), 'quiet', ['failed', 'no_browser', 'none', true, null]],
+    [own(2), 'quiet', ['failed', 'invalid_output', 'none', false, null]],
+    [own(0), 'asks', ['answered', null, null, false, '{"blocked":"review"}']],
+    [
+      own(0, { stop: true, blocked: 'browser' }),
+      'asks',
+      ['failed', 'no_browser', 'none', true, null],
+    ],
+  ] as const
+  await Promise.all(
+    outcomes.map(async ([task, prompt, expected]) =>
+      assert.deepEqual(await end({ ...task, prompt }), expected, prompt),
+    ),
+  )
   const { params } = sent().find(({ method }) => method === 'thread/start')
   assert.match(params.developerInstructions, /`exec`.*JSON\.parse\(await tools\.browser_open/)
-  browserStandIn(t, [call('synthetic_check', {})], '{"blocked":"browser"}')
-  assert.deepEqual(await end(own(0)), ['answered', null, null, false, '{"blocked":"review"}'])
-  browserStandIn(t, [call('synthetic_check', {})], '{"blocked":"browser"}')
-  const gone = own(0, { stop: true, blocked: 'browser' })
-  assert.deepEqual(await end(gone), ['failed', 'no_browser', 'none', true, null])
   // One look at a page that may still fill in is not enough to give up a send.
   const sends = (prompt: string, moves: number, answer = {}) => {
     const task = { ...own(moves, answer), prompt }
