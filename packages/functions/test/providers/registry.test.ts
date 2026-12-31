@@ -122,6 +122,21 @@ for (const [label, schema] of unreliable) {
   })
 }
 
+void test('of a choice between shapes, the message says what is wrong in the nearest one', () => {
+  const person = z.object({ id: z.string(), reply: z.string().nullish() })
+  const schema = z.union([
+    z.object({ blocked: z.enum(['review']) }),
+    z.object({ account: z.string(), people: z.array(person) }),
+  ])
+  const message = (answer: object) => {
+    const parsed = parseAnswer(JSON.stringify(answer), schema)
+    return parsed.ok ? '' : parsed.message
+  }
+  const wrong = message({ account: 'a', people: [{ id: 'b', reply: { text: 'private' } }] })
+  assert.match(wrong, /shape\. people\.0\.reply: invalid_type, expected string$/)
+  // Nothing fits, so both are named.
+  assert.match(message({}), /blocked: .*account: .*people: /)
+})
 void test('a validation message names the field and never the keys an answer chose', () => {
   const schema = z.object({ scores: z.record(z.string(), z.number()) }).strict()
   const parsed = parseAnswer('{"scores":{"private-key":"private-value"},"private-extra":1}', schema)
