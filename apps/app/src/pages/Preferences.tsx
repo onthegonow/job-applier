@@ -1,6 +1,14 @@
-import { useId, useRef, useState } from 'react'
+import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
+import {
+  Link,
+  linkOptions,
+  useCanGoBack,
+  useNavigate,
+  useRouter,
+  useSearch,
+} from '@tanstack/react-router'
+import { ArrowLeft, X } from 'lucide-react'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -12,6 +20,14 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@project/blocks/ui/alert-dialog'
+import {
+  Breadcrumb,
+  BreadcrumbItem,
+  BreadcrumbLink,
+  BreadcrumbList,
+  BreadcrumbPage,
+  BreadcrumbSeparator,
+} from '@project/blocks/ui/breadcrumb'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { Checkbox } from '@project/blocks/ui/checkbox'
@@ -31,7 +47,7 @@ import { asI18n, m } from '@/i18n/messages'
 import { SaveState } from '@/components/settings/SaveState'
 import { alike, byField, refusal, useAutosave, useTyped } from '@/lib/autosave'
 import { desktop } from '@/lib/desktop'
-import { useDraft } from '@/lib/draft'
+import { readDraft, useDraft } from '@/lib/draft'
 import { useOnboarding } from '@/lib/onboarding'
 import { otherRole } from '@/lib/role-stats'
 import { jobName, useTracker } from '@/lib/tracker'
@@ -95,7 +111,107 @@ function Refusal({ change }: { change: { data?: { problem?: Problem }; isError: 
   )
 }
 
+/** The page this one was opened from, as its address says. The Tracker, when it says nothing. */
+function useOrigin() {
+  const { jobId, fork, review, study } = useSearch({ from: '/app/rules' })
+  const { data } = useTracker()
+  const tracker = { name: m.nav__tracker(), link: linkOptions({ to: '/app' }) }
+  if (jobId === 'main')
+    return [
+      {
+        name: fork ? m.nav__home() : m.branches__mains(),
+        link: linkOptions({ to: '/app/resume', search: { jobId, fork } }),
+      },
+    ]
+  const job = data?.jobs.find(({ id }) => id === jobId)
+  // A job that is gone would open the résumé of another one.
+  if (jobId && (job || !data))
+    return [
+      tracker,
+      {
+        name: job ? m.rules__fromJob({ job: jobName(job) }) : m.nav__home(),
+        link: linkOptions({ to: '/app/resume', search: { jobId, review } }),
+      },
+    ]
+  if (study)
+    return [{ name: m.nav__peers(), link: linkOptions({ to: '/app/peers', search: { study } }) }]
+  return [tracker]
+}
+
+const typing = 'input, textarea, select, [contenteditable]'
+const layers = '[role=dialog], [role=alertdialog], [role=menu], [role=listbox]'
+
+function PageHeader() {
+  const origin = useOrigin()
+  const parent = origin[origin.length - 1].link
+  const router = useRouter()
+  const navigate = useNavigate()
+  const canGoBack = useCanGoBack()
+  const close = useRef<HTMLAnchorElement>(null)
+  useEffect(() => {
+    // Escape belongs to a field, dialog or menu first. One that it just closed has handled it.
+    const leave = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.repeat || event.isComposing)
+        return
+      if (event.target instanceof Element && event.target.closest(typing)) return
+      if (!document.querySelector(layers)) close.current?.click()
+    }
+    window.addEventListener('keydown', leave)
+    return () => window.removeEventListener('keydown', leave)
+  }, [])
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => (canGoBack ? router.history.back() : void navigate(parent))}
+        >
+          <ArrowLeft aria-hidden />
+          {m.rules__back()}
+        </Button>
+        <Breadcrumb aria-label={m.rules__path()} className="min-w-0 flex-1">
+          <BreadcrumbList className="sm:flex-nowrap">
+            {origin.map(({ name, link }) => (
+              <Fragment key={link.to}>
+                <BreadcrumbItem className="max-w-full min-w-0 first:shrink-0">
+                  <BreadcrumbLink asChild>
+                    <Button asChild size="inline" variant="link" className="min-w-0 shrink">
+                      <Link {...link} title={name}>
+                        <span className="truncate">{name}</span>
+                      </Link>
+                    </Button>
+                  </BreadcrumbLink>
+                </BreadcrumbItem>
+                <BreadcrumbSeparator />
+              </Fragment>
+            ))}
+            <BreadcrumbItem className="shrink-0">
+              <BreadcrumbPage>{m.rules__title()}</BreadcrumbPage>
+            </BreadcrumbItem>
+          </BreadcrumbList>
+        </Breadcrumb>
+        <Button asChild size="icon-sm" variant="ghost">
+          <Link ref={close} {...parent} aria-label={m.job__close()} title={m.job__close()}>
+            <X aria-hidden />
+          </Link>
+        </Button>
+      </div>
+      <h1 className="text-2xl font-semibold tracking-tight">{m.rules__title()}</h1>
+    </div>
+  )
+}
+
 export function Preferences() {
+  return (
+    <div className="mx-auto max-w-4xl space-y-2 py-6">
+      <PageHeader />
+      <Settings />
+    </div>
+  )
+}
+
+function Settings() {
   const { data, isError, refetch } = useQuery({ queryKey, queryFn: load })
   const [chosen, choose] = useState<Resume>()
   const setting = useRuleChange(async (enabled: boolean) => {
@@ -106,9 +222,8 @@ export function Preferences() {
   if (!data) return m.job__loading()
   const resume = chosen ?? data.resumes[0]
   return (
-    <div className="mx-auto max-w-4xl space-y-6 pb-6">
-      <div className="space-y-2 pt-4">
-        <h1 className="text-xl font-semibold">{m.rules__title()}</h1>
+    <div className="space-y-6">
+      <div className="space-y-2">
         <p className="text-sm text-muted-foreground">{m.rules__intro()}</p>
         <Label>
           <Checkbox
@@ -226,7 +341,10 @@ function RuleList({
   picker?: React.ReactNode
 }) {
   const heading = useId()
-  const [adding, setAdding] = useState(false)
+  // A new rule that was left half written shows again.
+  const [adding, setAdding] = useState(
+    () => !!(readDraft(newRuleKey(resume)) as Partial<Draft> | undefined)?.text?.trim(),
+  )
   const add = useRef<HTMLButtonElement>(null)
   const close = () => {
     setAdding(false)
@@ -273,6 +391,8 @@ function RuleList({
     </section>
   )
 }
+
+const newRuleKey = (resume: Resume | null) => 'new-rule:' + (resume ?? 'all')
 
 const outcomes = ['kept', 'reworded', 'reverted', 'pending'] as const
 function Counts({ counts }: { counts: Rules['counts'] }) {
@@ -434,7 +554,7 @@ function RuleFields({
 const emptyRule: Draft = { text: '', kind: 'style', section: 'any', titleGroup: null }
 /** A rule that does not exist yet, so it is added by a button. It outlasts a reload until then. */
 function NewRule({ resume, onClose }: { resume: Resume | null; onClose: () => void }) {
-  const kept = useDraft<Draft>('new-rule:' + (resume ?? 'all'))
+  const kept = useDraft<Draft>(newRuleKey(resume))
   const draft = { ...emptyRule, ...kept.draft }
   const change = useRuleChange(
     (rule: Draft) => save({ ...rule, resume }),

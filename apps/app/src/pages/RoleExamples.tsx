@@ -677,7 +677,9 @@ function Learning({
           )}
           {forResume.length > 0 && (
             <Button asChild size="sm" variant="outline">
-              <Link to="/app/rules">{m.peers__rulesOpen()}</Link>
+              <Link to="/app/rules" search={{ study: study.id }}>
+                {m.peers__rulesOpen()}
+              </Link>
             </Button>
           )}
         </section>
