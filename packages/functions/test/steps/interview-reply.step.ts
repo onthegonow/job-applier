@@ -27,6 +27,8 @@ export const gotAnInterviewRequest = pikkuScenarioStep<void, { mailbox: string }
   default: async (_services, _data, { scenarioStep }) => {
     const app = page(scenarioStep)
     assert.deepEqual(await replies(app), [])
+    // Only replies here. The mail check has a scenario of its own.
+    await app.post('/editor/refresh/intervals', { email: 0 })
     await app.post('/editor/mail/settings', { mailbox })
     return { mailbox }
   },
