@@ -218,6 +218,7 @@ function QuestionCatalog() {
               jobId={selected.jobId}
               field={{
                 acceptsLetter: false,
+                privacy: false,
                 fieldId: selected.fieldId,
                 questionId: selected.questionId,
                 questionVersion: selected.questionVersion,
@@ -464,7 +465,8 @@ function manual(field: Field) {
   return (
     ['blocked', 'sensitive'].includes(field.classification) ||
     field.kind === 'file' ||
-    /\b(consent|privacy policy|acknowledge|certify|agree to|terms of)\b/i.test(field.label)
+    (!field.privacy &&
+      /\b(consent|privacy policy|acknowledge|certify|agree to|terms of)\b/i.test(field.label))
   )
 }
 type Values = Record<string, Answer>
@@ -515,9 +517,10 @@ function ApplicationPage({
   const manualField = (f: Field) =>
     manual(f) ||
     fields.filter((x) => x.questionId === f.questionId).length > 1 ||
-    /\b(privacy policy|consent|certify|acknowledge|agree to|terms of)\b/i.test(
-      entries.find((r) => r.fieldId === f.fieldId)?.observedQuestion ?? '',
-    )
+    (!f.privacy &&
+      /\b(privacy policy|consent|certify|acknowledge|agree to|terms of)\b/i.test(
+        entries.find((r) => r.fieldId === f.fieldId)?.observedQuestion ?? '',
+      ))
   const usable = fields.filter((f) => !manualField(f))
   /** What each field shows without the person's edits: its saved answer, or else the suggestion. */
   const savedIn = (view: Questions): Values =>
@@ -682,6 +685,13 @@ function ApplicationPage({
           const step = documentStep(field, prompt, job.cover === 'allowed')
           const target = step && steps.find((item) => item.step === step)
           const complete = step && job.completed.includes(step)
+          const bySetting =
+            !manualField(field) && !edited(field) && latest(field)?.origin === 'privacySetting'
+          // One checkbox by itself has no options. Ticking it is the yes.
+          const options =
+            field.privacy && field.kind === 'checkbox' && !field.options.length
+              ? ['Yes']
+              : field.options
           const multi = field.kind === 'multiselect' || field.kind === 'checkbox'
           const selected = listed(answer)
           const text = Array.isArray(answer) ? answer.join('\n') : answer
@@ -710,6 +720,15 @@ function ApplicationPage({
                 {mapped && (
                   <div className="text-right text-xs font-medium text-primary">
                     {m.flow__fromResume()}
+                  </div>
+                )}
+                {bySetting && latest(field)?.state === 'approved' && (
+                  <div className="text-right">
+                    <Button asChild size="sm" variant="link" className="h-auto p-0 text-xs">
+                      <Link to="/app/settings" search={{ focus: 'privacy' }}>
+                        {m.flow__bySetting()}
+                      </Link>
+                    </Button>
                   </div>
                 )}
                 {suggested && (
@@ -744,13 +763,11 @@ function ApplicationPage({
                       ? m.flow__file()
                       : /auto[ -]?fill/i.test(prompt)
                         ? m.flow__skipAutofill()
-                        : /^privacy (policy|notice)/i.test(prompt)
-                          ? m.flow__automatic()
-                          : m.flow__manual()}
+                        : m.flow__manual()}
                   </div>
-                ) : field.options.length && multi ? (
+                ) : options.length && multi ? (
                   <div className="space-y-2" role="group" aria-label={field.label}>
-                    {field.options.map((option, n) => (
+                    {options.map((option, n) => (
                       <Label key={option} className="items-start">
                         <Checkbox
                           disabled={working}

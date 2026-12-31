@@ -83,6 +83,8 @@ export const AnswerRevision = z.object({
   sourceJobId: z.string().nullable(),
   changedAt: z.string(),
   revision: z.number(),
+  /** Given by the person's setting for privacy and data storage terms, not for this one field. */
+  origin: z.literal('privacySetting').optional(),
 })
 export const AnswerSuggestion = z.object({
   /** An approved answer, the top of the résumé, or the person's own draft for another job. */
@@ -100,6 +102,20 @@ export const AnswerSuggestion = z.object({
 })
 
 export const AnswerFillInput = z.object({ jobId: JobId })
+export const PrivacyAnswers = z.object({
+  changed: z.number().describe('Questions that this answered, or whose answer it took back.'),
+})
+export const FormPreferencesInput = z.object({
+  agreeToPrivacyTerms: z
+    .boolean()
+    .optional()
+    .describe('Whether the person agrees to employers’ privacy and data storage terms.'),
+})
+export const FormPreferences = z.object({
+  agreeToPrivacyTerms: z.boolean(),
+  /** Epoch milliseconds. Null when the person never decided. */
+  changedAt: z.number().nullable(),
+})
 export const SavedAnswerCount = z.object({
   filled: z.number().describe('Fields that show an earlier answer and wait for a yes.'),
   open: z.number().describe('Fields that no earlier answer fits.'),
@@ -131,6 +147,8 @@ export const FormField = z.object({
   required: z.boolean(),
   context: z.string(),
   options: z.array(z.string()),
+  /** It asks only for a yes to privacy or data storage terms. */
+  privacy: z.boolean(),
   suggestion: AnswerSuggestion.optional(),
 })
 export const FormDetail = FormSummary.extend({ html: z.string(), fields: z.array(FormField) })

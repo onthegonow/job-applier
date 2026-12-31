@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSearch } from '@tanstack/react-router'
-import { Download, Mail, Timer } from 'lucide-react'
+import { Download, Mail, ShieldCheck, Timer } from 'lucide-react'
 import { useState } from 'react'
 import { MailSetting, useMailSettings } from '@/components/MailSetting'
 import { AppUpdates } from '@/components/AppUpdates'
+import { PrivacySetting, useFormPreferences } from '@/components/PrivacySetting'
 import { CheckIntervals, everyText, useIntervals } from '@/components/settings/CheckIntervals'
 import { Section } from '@/components/settings/Section'
 import { SetupFlow } from '@/components/settings/SetupFlow'
@@ -20,6 +21,7 @@ export function Settings() {
   const setup = useAssistants().data
   const mail = useMailSettings().data
   const intervals = useIntervals().data
+  const forms = useFormPreferences().data
   const { installed, latest, available } = useUpdates()
   const preview = useQuery({
     queryKey: ['preview'],
@@ -27,11 +29,14 @@ export function Settings() {
     staleTime: Infinity,
   })
   const [open, setOpen] = useState<Partial<Record<string, boolean>>>({})
-  const target = focus === 'email' || focus === 'updates' || focus === 'checks' ? focus : undefined
+  const target =
+    focus === 'email' || focus === 'privacy' || focus === 'updates' || focus === 'checks'
+      ? focus
+      : undefined
   const { ref } = useLanding(target, target === 'email' ? !!setup || undefined : true, () => {
     if (target) setOpen((all) => ({ ...all, [target]: true }))
   })
-  const place = (id: 'email' | 'updates' | 'checks') => ({
+  const place = (id: 'email' | 'privacy' | 'updates' | 'checks') => ({
     open: !!open[id],
     onOpenChange: (to: boolean) => setOpen((all) => ({ ...all, [id]: to })),
     ref: target === id ? ref : undefined,
@@ -59,6 +64,17 @@ export function Settings() {
             <MailSetting setup={setup} />
           </Section>
         )}
+        <Section
+          title={m.settings__privacy()}
+          icon={ShieldCheck}
+          result={
+            forms &&
+            (forms.agreeToPrivacyTerms ? m.settings__privacyOn() : m.settings__privacyOff())
+          }
+          {...place('privacy')}
+        >
+          <PrivacySetting />
+        </Section>
         <Section
           title={m.settings__updates()}
           icon={Download}

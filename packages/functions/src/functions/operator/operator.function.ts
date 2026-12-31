@@ -123,6 +123,8 @@ const harmless = [
 const harmlessWhen: Record<string, (input: Record<string, unknown>) => boolean> = {
   decideInterviewReply: ({ approve }) => approve === false,
   decideApplicationReview: ({ approve }) => approve === false,
+  // Agreeing for the person is their own to do. Reading it, or taking it back, is not.
+  formPreferences: ({ agreeToPrivacyTerms }) => agreeToPrivacyTerms !== true,
   manageOutreach: ({ action }) =>
     ['read', 'find', 'edit', 'cancel', 'photo', 'wentOut', 'didNot'].some((a) => a === action),
   changeJobTracker: ({ request, confirmSubmission }) =>
@@ -275,6 +277,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
       getJobApplierRun: () => rpc.invoke('getJobApplierRun', data),
       decideApplicationReview: () => rpc.invoke('decideApplicationReview', data),
       listLocalSubmissionForms: () => rpc.invoke('listLocalSubmissionForms', data),
+      formPreferences: () => rpc.invoke('formPreferences', data),
       startAnswerFill: () => rpc.invoke('startAnswerFill', data),
       readAnswerFill: () => rpc.invoke('readAnswerFill', data),
       getLocalSubmissionForm: () => rpc.invoke('getLocalSubmissionForm', data),

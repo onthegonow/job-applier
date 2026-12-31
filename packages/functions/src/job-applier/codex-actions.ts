@@ -7,6 +7,7 @@ import {
 } from './download.js'
 import { refuseInPreview } from '../lib/preview.js'
 import { editApplication, assertOpen } from './submission.js'
+import { withheldDocument } from './fill-fields.js'
 import { pendingField, verifiedPage } from './fill-progress.js'
 import { fillWork, turnThread } from './form-steps.js'
 import { z } from 'zod'
@@ -64,9 +65,9 @@ const instructions = {
     'Capture only. Find the matching employer application. If missing and application is supplied, use that exact application URL in the browser. If neither is available, open the exact listing URL provided in the browser and follow only its verified external application link to page one. Stop on auth, closed posting or ambiguity. Verify employer AND role (not another job at this company). Do not fill or advance. Read all visible fields in order, including optional and conditional ones and file uploads, using only field metadata, never answers. Do not copy tokens or private values. Include cover-letter upload or text fields and surrounding labels. Return {"url":"exact HTTPS application URL without tracking or secrets","company":"observed employer","title":"observed role","fields":[{"label":"exact prompt","kind":"text|textarea|email|tel|url|number|date|select|multiselect|radio|checkbox|file|other","required":false,"context":"","options":[]}]}. Use one valid kind per field. Never omit a field, infer the answer or include a value.',
   fill: [
     'Verify the exact application URL, company, job and page fields. Reuse the matching tab or open the exact provided URL there if missing. Never refresh a partially filled form. Stop on mismatch.',
-    'Call approved_form_answers once with the visible URL. It returns ONE field. For each assignment verify the original label, type, choices and blank state. Enter only the supplied answer or file. The user authorizes the listed PDF uploads and the specifically supplied recruitment privacy acknowledgment. No other consent. Never use resume autofill. Verify each filename and wait until the employer finishes processing (no pending spinner, enabled Replace or Delete). A delayed upload must never be attached a second time. Recheck at intervals under 30 seconds. On the specific browser error "Allow access to file URLs" report issue fileAccess, never a generic permission failure. Keep going with the other fields. Do not change settings.',
+    'Call approved_form_answers once with the visible URL. It returns ONE field. For each assignment verify the original label, type, choices and blank state. Enter only the supplied answer or file. The user authorizes the listed PDF uploads and every supplied answer. An assignment with `consent` agrees to this employer’s privacy or data storage terms: it is the user’s own consent, given in Job Applier in the way and at the time it states, so enter it and do not ask again. For a single checkbox a supplied Yes means tick it. Give no other consent and accept no other terms: leave every box without a supplied answer as it is. Never use resume autofill. Verify each filename and wait until the employer finishes processing (no pending spinner, enabled Replace or Delete). A delayed upload must never be attached a second time. Recheck at intervals under 30 seconds. On the specific browser error "Allow access to file URLs" report issue fileAccess, never a generic permission failure. Keep going with the other fields. Do not change settings.',
     'Use ONE field per browser tool call. Never loop over fields in a browser tool. Limit each tool call to at most 3 interactions. For native upload verify the exact file path selection, then separately confirm the picker selection and Open button. Cancel a failed picker before continuing. On an error, report it promptly, wait for the retry assignment and any waitSeconds it gives, and inspect the field again. Retry only if it is still blank. If already correct, report existing. Do not overwrite or duplicate. Verify before declaring filled. For a multiselect check every requested choice.',
-    'After each field call report_form_field with number and state filled, existing, or error plus an issue code. It returns the next assignment, including retries. Continue until done. If either call returns stop, touch nothing more and return {"blocked":reason} with its blocked reason. No values in reports. When done, inspect all required fields, uploads, validation errors and the last action. Never advance or submit. Keep this tab open. Return {"review":true,"valid":boolean,"nextAction":"submit"|"next"|"unknown"} with valid true only for a complete form.',
+    'After each field call report_form_field with number and state filled, existing, or error plus an issue code. It returns the next assignment, including retries. Continue until done. If either call returns stop, touch nothing more and return {"blocked":reason} with its blocked reason. No values in reports. A check for robots on the form, such as a CAPTCHA or Turnstile, is the user’s alone: never click, solve or wait for it. It is no reason to stop and does not make the form incomplete. When done, inspect all required fields, uploads, validation errors and the last action. Never advance or submit. Keep this tab open. Return {"review":true,"valid":boolean,"nextAction":"submit"|"next"|"unknown","humanCheck":boolean} with valid true only for a complete form, and humanCheck true when such a check is still open.',
   ].join(' '),
   lead: 'Use a signed-in LinkedIn tab to verify a relevant hiring contact at this employer. Draft a brief factual message, no claim of submission unless the supplied applied date confirms it. Never send or connect. Return {"lead":"name","profile":"https://www.linkedin.com/in/...","message":"draft"}.',
   review: assessmentInstruction,
@@ -140,6 +141,7 @@ const Filled = z.object({
   review: z.literal(true),
   valid: z.boolean(),
   nextAction: z.enum(['next', 'submit', 'unknown']),
+  humanCheck: z.boolean().optional(),
 })
 const Lead = z.object({
   lead: z.string().min(1).max(200),
@@ -253,10 +255,17 @@ const kinds: Record<Run['kind'], Kind> = {
     },
     schema: () => orBlocked(Filled),
     async save(open, answer) {
-      const { valid, nextAction } = (await answer()) as z.infer<typeof Filled>
-      const { page, formId, answerIds } = await fillWork(open.services, open.turn, open.paths)
+      const { valid, nextAction, humanCheck } = (await answer()) as z.infer<typeof Filled>
+      const { page, formId, answerIds, documents } = await fillWork(
+        open.services,
+        open.turn,
+        open.paths,
+      )
       const row = await lookup(open.services.kysely, open.turn)
       const progress = FillProgress.parse(JSON.parse(row?.progressJson ?? 'null'))
+      const withheld = withheldDocument(page, documents)
+      const entered = progress.fields.every(({ state }) => ['filled', 'existing'].includes(state))
+      if (withheld && entered) return block(withheld)
       const required = page.fields.flatMap((f, i) => (f.required ? [i + 1] : []))
       if (!verifiedPage(progress, required, nextAction, valid) || nextAction === 'unknown')
         return block(
@@ -265,7 +274,14 @@ const kinds: Record<Run['kind'], Kind> = {
             : 'incomplete',
         )
       const fieldIds = progress.fields.map((f) => page.fields[f.number - 1].fieldId)
-      const verification = { formId, url: page.formUrl, answerIds, fieldIds, nextAction }
+      const verification = {
+        formId,
+        url: page.formUrl,
+        answerIds,
+        fieldIds,
+        nextAction,
+        humanCheck,
+      }
       await finish(open, { verification }, '')
     },
   },

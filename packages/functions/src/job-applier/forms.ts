@@ -19,6 +19,7 @@ import {
   type Source,
   type Target,
 } from './answer-match.js'
+import { asksPrivacyTerms, privacyAnswer } from './privacy-terms.js'
 import { editorSnapshot, hasEditor, jobRegion, renderDraft } from './drafts.js'
 import { resumeContact } from './resume-contact.js'
 import { BadRequestError, ConflictError, NotFoundError, PayloadTooLargeError } from '#pikku/error'
@@ -767,6 +768,70 @@ export async function saveQuestionMatches(
   })
 }
 
+/** The jobs that a form was read for. */
+export async function jobsWithForms(sheets: GoogleSheetsGateway) {
+  return unique(
+    (await questions(sheets)).flatMap(({ occurrences }) => occurrences.map((o) => o.jobId)),
+  )
+}
+
+/**
+ * Approves a yes in each field of a job that asks only for privacy or data storage terms, or takes
+ * back the ones it gave once the person no longer agrees. What the person decided for a field
+ * themselves stays. It can be repeated.
+ */
+export async function answerPrivacyFields(
+  sheets: GoogleSheetsGateway,
+  jobId: string,
+  agreed: boolean,
+  paths = jobApplierPaths(),
+) {
+  return lockedApplication(join(paths.local, 'submission-forms'), async () => {
+    const all = await questions(sheets)
+    const changed = new Set<Question>()
+    for (const { q, entry } of formEntries(all, jobId)) {
+      const own = ownAnswer(q, entry, all)
+      const given = own?.origin === 'privacySetting'
+      const answer = agreed ? privacyAnswer(targetOf(q, entry, jobId, {})) : null
+      if (agreed ? entry.binding || (own && !(given && own.state === 'revoked')) : !given) continue
+      if (answer === undefined || (!agreed && own?.state !== 'approved')) continue
+      const previous = latest(q.history, q.id, 'job', jobId)
+      const state = agreed ? 'approved' : 'revoked'
+      q.history.push({
+        ...newRevision(q, { scope: 'job', jobId, state, answer }, previous),
+        origin: 'privacySetting',
+        formId: entry.formId,
+        previousAnswerId: previous?.answerId,
+      })
+      if (!q.reusable) q.answerStatus = state + ' (job)'
+      changed.add(q)
+    }
+    if (changed.size) await sheets.write([...changed].map(questionUpdate))
+    return { changed: changed.size }
+  })
+}
+
+/** The next revision of an answer. */
+function newRevision(
+  q: Question,
+  { scope, jobId, state, answer }: Pick<Revision, 'scope' | 'state' | 'answer'> & { jobId: string },
+  previous: Revision | undefined,
+): Revision {
+  const revision = (previous?.revision ?? 0) + 1
+  return {
+    answerId: hash([q.id, scope, scope === 'job' ? jobId : '', revision, state, answer]),
+    questionId: q.id,
+    questionVersion: q.version,
+    questionText: q.label,
+    scope,
+    sourceJobId: jobId,
+    state,
+    answer,
+    changedAt: new Date().toISOString(),
+    revision,
+  }
+}
+
 export async function getSubmissionForm(
   sheets: GoogleSheetsGateway,
   jobId: string,
@@ -791,6 +856,7 @@ export async function getSubmissionForm(
     options: entry.observedOptions ?? q.options,
     observedLabel: entry.observedLabel ?? q.label,
     acceptsLetter: acceptsLetter(q, entry),
+    privacy: asksPrivacyTerms(targetOf(q, entry, jobId, facts.jobs)),
     suggestion: suggestion(q, entry, facts),
   }))
   const file = archiveFile(formId, paths)
@@ -924,28 +990,10 @@ export async function reviseSubmissionAnswer(
       }
       delete entry.binding
     }
-    const revision = (previous?.revision ?? 0) + 1
-    const answerId = hash([
-      q.id,
-      data.scope,
-      data.scope === 'job' ? data.jobId : '',
-      revision,
-      state,
-      answer,
-    ])
-    const changedAt = new Date().toISOString()
+    const { scope, jobId } = data
     const result: Revision = {
-      answerId,
-      questionId: q.id,
-      questionVersion: q.version,
-      questionText: q.label,
+      ...newRevision(q, { scope, jobId, state, answer }, previous),
       resumeSource: data.action === 'approve' ? last?.resumeSource : data.resumeSource,
-      scope: data.scope,
-      sourceJobId: data.jobId,
-      state,
-      answer,
-      changedAt,
-      revision,
     }
     if (data.scope === 'global' && q.level === 'professional') {
       q.answerStatus = state

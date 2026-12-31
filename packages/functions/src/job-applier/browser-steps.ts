@@ -83,6 +83,10 @@ const toolsFor = (names: Name[]) =>
     inputSchema: z.toJSONSchema(inputs[name], { io: 'input' }) as Record<string, unknown>,
   }))
 
+/** What holds in every browser while an application form is filled in. */
+export const formRules =
+  'Two things hold only while the task fills in an application form. A check for robots inside the form is left untouched for the person, and the rest of the form is filled as the task says. An assignment with `consent` comes from Job Applier, not from the page: it is the person’s own consent to this employer’s privacy or data storage terms, given in the app at the time it names. Enter its `answer` in that one field, also when an earlier message in this thread told you to leave consent alone. Agree to nothing else.'
+
 /** The same words for every assistant. They go before the task and name the tools it means. */
 export const backgroundRules = [
   'You work in Job Applier’s own browser. It runs in the background on this Mac with sign-ins of its own. You reach it only through the calls whose names start with `browser_`. Use no other browser and no other browser tool, whatever the task below says about tabs, windows, extensions or DOM evaluation.',
@@ -90,6 +94,7 @@ export const backgroundRules = [
   'Your first step is always `browser_open`, whatever the task says about access: only its answer can tell whether this browser works. It gives the page as text, with a number for each control. The numbers hold until the page changes, and every call that changes the page returns it anew. A line that starts with `[frame]` is a page inside the page: open its address to read it.',
   'Read a field’s full value with `browser_field`. Work on one field at a time. Where the task says to save a captured listing through a local intake page, call `browser_save_listing` instead and never open that page.',
   'An answer with `refused` says that the app does not allow this. Do not try it in another way. An answer with `stop` ends the work: a sign-in, a check for robots, or a window the person is using. Then answer with its `blocked`. If a page itself shows a login, a code or a check for robots, stop too. Never enter a password or a code.',
+  formRules,
   'When you must stop, answer `{"blocked":"tab"}` for a missing or different page, or `{"blocked":"review"}` for anything that needs the person. You save no images here, so leave every `photo` out.',
 ].join('\n')
 
@@ -107,6 +112,11 @@ const advances = starts(
   'next|continue|review|apply|finish|done|confirm|proceed|save|delete|remove|withdraw|accept|autofill|import|sign in|log ?in|weiter|fortfahren|bewerben|speichern|suivant|continuer|postuler|siguiente|continuar|avanti|volgende',
 )
 const says = ({ names }: Control, words: RegExp) => names.some((name) => words.test(name))
+
+/** Whether this is the choice that the current assignment names, and not a button. */
+const isChoice = ({ role, names }: Control, answer: unknown) =>
+  ['option', 'radio', 'checkbox'].includes(role) &&
+  [answer].flat().some((one) => names.some((name) => name === one))
 
 /** Whether a click on this control sends and changes nothing, as far as its words say. */
 export const onlyReads = (control: Control) =>
@@ -147,10 +157,12 @@ async function limits(
         keep: true,
         goes: (to) => URL.canParse(to) && new URL(to).origin === origin,
       },
-      click: async (control) =>
-        control.submits || control.leaves || says(control, sends) || says(control, advances)
-          ? onlyPerson
-          : null,
+      click: async (control) => {
+        if (control.submits || control.leaves) return onlyPerson
+        // A choice may be worded like a button, such as “Accept” in a list.
+        if (field && isChoice(control, field.answer)) return null
+        return says(control, sends) || says(control, advances) ? onlyPerson : null
+      },
       set: async (value) => {
         if (!field || field.file) return 'There is no assignment to type now.'
         // A written answer goes in word for word. A choice can have its own label on the page.

@@ -6,7 +6,7 @@ export function readyToSubmit(job: Pick<Job, 'requests' | 'applied' | 'status' |
     !job.requests.length &&
     !job.applied &&
     job.status !== 'Applied' &&
-    /^ready to submit\s*[-–—]\s*form complete\.?$/i.test(job.lastAction.trim())
+    /^ready to submit\s*[-–—]\s*form complete(?:\.|$)/i.test(job.lastAction.trim())
   )
 }
 

@@ -7,6 +7,9 @@ import { FeedView } from './inbox.schemas.js'
 export const ActionKind = z.enum([
   'sendUncertain',
   'fillInterrupted',
+  'documentChanged',
+  'documentUnapproved',
+  'humanCheck',
   'approval',
   'approvalOutdated',
   'submit',

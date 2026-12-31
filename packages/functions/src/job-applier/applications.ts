@@ -1,5 +1,7 @@
 import { canWriteLetters, ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { basename, join } from 'node:path'
+import type { z } from 'zod'
+import type { JobState } from './tracker.schemas.js'
 import { letterSource, openLetterLocked, readDraft } from './letters.js'
 import { assembleResume, buildResume, resumeFileStem, tailoringOf } from './resumes.js'
 import {
@@ -246,6 +248,51 @@ export async function packetIsCurrent(
     return (!region || region === checked.region) && letter === packet.letterVersion
   } catch {
     return false
+  }
+}
+
+/**
+ * Whether a document may be attached: `changed` when it is not what the person approved any more,
+ * `unapproved` when they neither approved nor ticked it, `none` when there is no letter.
+ */
+export type DocumentState = 'ready' | 'changed' | 'unapproved' | 'none'
+export type Documents = {
+  resume: DocumentState
+  letter: DocumentState
+  approved?: z.infer<typeof JobState>['approved']
+}
+export function documentStates(
+  id: string,
+  { completed, approved }: Pick<z.infer<typeof JobState>, 'completed' | 'approved'>,
+  paths = jobApplierPaths(),
+): Documents {
+  const { resumeSha256, letterVersion } = approved ?? {}
+  const folder = applicationFolder(id, paths)
+  const resumeIsCurrent = () => {
+    try {
+      checkPacket(id, readJson<Target>(join(folder, 'target.json'), {}), resumeSha256, paths, true)
+      return true
+    } catch {
+      return false
+    }
+  }
+  const letterIsCurrent = () => {
+    try {
+      const { region } = readJson<StoredReview>(join(folder, 'review.json'))
+      return letterFor(id, region, paths) === letterVersion
+    } catch {
+      return false
+    }
+  }
+  const stateOf = (ticked: boolean, isCurrent: () => boolean) =>
+    !ticked ? 'unapproved' : isCurrent() ? 'ready' : 'changed'
+  const written = readDraft(id, paths).current?.text.trim()
+  return {
+    resume: stateOf(completed.includes('resume'), () => !resumeSha256 || resumeIsCurrent()),
+    letter: written
+      ? stateOf(completed.includes('letter'), () => !letterVersion || letterIsCurrent())
+      : 'none',
+    approved,
   }
 }
 

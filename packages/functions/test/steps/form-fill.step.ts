@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import { jobs } from '../lib/fixtures/areas/applications.js'
-import { plannerForm, proposedAnswers, typedAnswers } from '../lib/fixtures/areas/forms.js'
+import {
+  plannerForm,
+  privacyAnswers,
+  proposedAnswers,
+  typedAnswers,
+} from '../lib/fixtures/areas/forms.js'
 import { eventually, file, page, put } from '../lib/fixtures/flows/calls.js'
 
 const { id: jobId, company, title } = jobs.find((job) => job.company === 'Birchline')!
-const expected = { ...proposedAnswers, ...typedAnswers }
+const expected = { ...proposedAnswers, ...typedAnswers, ...privacyAnswers }
 
 type Page = ReturnType<typeof page>
 const readJob = async ({ post }: Page) =>
@@ -96,6 +101,43 @@ export const seesTheQuestions = pikkuScenarioStep<FormRequest, FormRef>({
   },
 })
 
+/** The answers of the page that are approved for this job, by the question each belongs to. */
+async function approvedAnswers({ request }: Page, formId: string) {
+  const { body } = await request('GET', `/forms/questions?jobId=${jobId}`)
+  type Row = { formId: string; question: string; answer?: Saved }
+  type Saved = { answerId: string; scope: string; state: string; answer: unknown; origin?: string }
+  return new Map(
+    (body as { records: Row[] }).records.flatMap(({ formId: on, question, answer }) =>
+      on === formId && answer?.scope === 'job' && answer.state === 'approved'
+        ? [[question, answer] as const]
+        : [],
+    ),
+  )
+}
+
+export const agreesToPrivacyTerms = pikkuScenarioStep<FormRef, FormRef>({
+  name: 'agreesToPrivacyTerms',
+  description: 'agrees to privacy terms in Settings, and only then has those questions answered',
+  virtualUser: true,
+  default: async (_services, { formId }, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    const set = (agreeToPrivacyTerms?: boolean) =>
+      app.post('/forms/preferences', { agreeToPrivacyTerms })
+    assert.deepEqual(await set(), { agreeToPrivacyTerms: false, changedAt: null })
+    const none = await approvedAnswers(app, formId)
+    assert.equal(none.size, 0, 'nothing is answered before the person agrees')
+    for (const agrees of [true, false, true]) {
+      assert.equal((await set(agrees)).agreeToPrivacyTerms, agrees)
+      const given = [...(await approvedAnswers(app, formId))]
+      assert.deepEqual(
+        given.map(([question, { answer, origin }]) => [question, answer, origin]),
+        agrees ? Object.entries(privacyAnswers).map((each) => [...each, 'privacySetting']) : [],
+      )
+    }
+    return { formId }
+  },
+})
+
 export type ApprovedForm = FormRef & { answerIds: string[] }
 
 export const approvesTheAnswers = pikkuScenarioStep<FormRef, ApprovedForm>({
@@ -172,10 +214,13 @@ export const findsItReadyToSubmit = pikkuScenarioStep<
     assert.equal(job.lastAction, 'Ready to submit – form complete')
     const [receipt] = job.verifiedPages!
     assert.equal(receipt.formId, formId)
+    const approved = await approvedAnswers(app, formId)
     assert.deepEqual(
       receipt.fields.map(({ fieldId, answerId }) => [fieldId, answerId]),
-      filled.map(({ fieldId }, i) => [fieldId, answerIds[i]]),
+      filled.map(({ fieldId, label }) => [fieldId, approved.get(label)!.answerId]),
     )
+    // The ones the person chose, and those that their setting gave.
+    assert.equal(receipt.fields.length, answerIds.length + Object.keys(privacyAnswers).length)
     assert.deepEqual([job.applied, job.status], ['', 'In review'], 'nothing was submitted')
     const { items } = await app.post('/editor/actions', {})
     const own = items.filter((item) => item.jobId === jobId).map(({ kind }) => kind)

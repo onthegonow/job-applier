@@ -5,6 +5,11 @@ import type { ActionKind } from './action-items.schemas.js'
 export const words: Record<z.infer<typeof ActionKind>, string> = {
   sendUncertain: 'A LinkedIn message may or may not have gone out. Check delivery on LinkedIn.',
   fillInterrupted: 'A form fill stopped part-way. Check the application before retrying.',
+  documentChanged:
+    'The résumé or cover letter changed after you approved it, so it was not attached. Approve the application again, then fill the form again.',
+  documentUnapproved:
+    'The résumé or cover letter is not approved, so it was not attached. Approve the application, then fill the form again.',
+  humanCheck: 'The form is filled in. Only its human check is left for you, then go on.',
   approval: 'A prepared application waits for your yes or no. Tell the main chat.',
   approvalOutdated: 'A prepared application is out of date. Ask the main chat to prepare it again.',
   submit: 'Form complete. Review and submit.',

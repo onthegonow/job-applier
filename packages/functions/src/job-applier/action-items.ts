@@ -15,6 +15,7 @@ import { readSetup } from '../providers/setup.js'
 import { sentence } from './action-words.js'
 import type { ActionItem, ActionList, FeedPart, WorkItem } from './action-items.schemas.js'
 import { requestStatus, stoppedRequests, trackerActivity } from './activity.js'
+import { withheldReasons } from './fill-fields.js'
 import { checkedGates, type CheckedGate } from './application-review.js'
 import { Subject } from './assessment.schemas.js'
 import { assessment } from './assessment.js'
@@ -118,7 +119,8 @@ const table = 'jobApplierActionTimes'
 const day = 24 * 3600_000
 /** The tray's own place in the news. It moves when the person dismisses updates. */
 const tray = 'activity-tray'
-const readyToSubmit = /^ready to submit\s*[-–—]\s*form complete\.?$/i
+const readyToSubmit = /^ready to submit\s*[-–—]\s*form complete(?:\.|$)/i
+const checkLeft = /human check is left/i
 const readyForNext = /ready for Next/i
 
 /** The same kind, job, subject and revision always give the same key. The subject stays hashed. */
@@ -217,14 +219,21 @@ export function listItems(s: Sources): Draft[] {
     if (!request) continue
     // A fill that stopped half-way may have typed into the employer's form.
     const interrupted = request.kind === 'fill' && run.reason === 'interrupted'
+    const withheld = withheldReasons.find((reason) => reason === run.reason)
     out.push(
-      item(interrupted ? 'fillInterrupted' : 'browserBlocked', job.id, run.requestId, '', {
-        urgency: 'high',
-        blocks: 'job',
-        unknown: interrupted,
-        route: request.kind === 'lead' ? '/app/outreach' : '/app/forms',
-        focus: 'request:' + run.requestId,
-      }),
+      item(
+        interrupted ? 'fillInterrupted' : (withheld ?? 'browserBlocked'),
+        job.id,
+        run.requestId,
+        '',
+        {
+          urgency: 'high',
+          blocks: 'job',
+          unknown: interrupted,
+          route: request.kind === 'lead' ? '/app/outreach' : '/app/forms',
+          focus: 'request:' + run.requestId,
+        },
+      ),
     )
   }
 
@@ -264,6 +273,10 @@ export function listItems(s: Sources): Draft[] {
     if (submitted(job) || job.requests.length) continue
     const form = { blocks: 'job', route: '/app/forms' } as const
     const last = job.lastAction.trim()
+    if (checkLeft.test(last)) {
+      out.push(item('humanCheck', job.id, '', '', { ...form, urgency: 'high' }))
+      continue
+    }
     if (readyToSubmit.test(last)) {
       out.push(item('submit', job.id, '', '', { ...form, urgency: 'high' }))
       continue

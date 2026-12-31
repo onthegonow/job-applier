@@ -10,8 +10,16 @@ import {
   listLocalSubmissionForms,
 } from '../functions/forms/forms.function.js'
 import { readAnswerFill, startAnswerFill } from '../functions/forms/answer-fill.function.js'
+import { formPreferences } from '../functions/forms/form-preferences.function.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 
+wireHTTP({
+  method: 'post',
+  route: '/forms/preferences',
+  func: formPreferences,
+  auth: false,
+  middleware: [localOperator],
+})
 wireHTTP({
   method: 'post',
   route: '/forms/capture',

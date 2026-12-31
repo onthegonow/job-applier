@@ -1,3 +1,5 @@
+import { documentStates } from '../../src/job-applier/applications.js'
+import { planFields, withheldDocument } from '../../src/job-applier/fill-fields.js'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -541,6 +543,35 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
     const { output } = await tool('getJobApplierRun', { runId: renewed.runId })
     return output?.outcome === 'reviewed'
   })
+  // The yes ticks both steps, and a form gets exactly the two documents that were approved.
+  assert.deepEqual((await row()).completed, ['resume', 'letter'])
+  const upload = {
+    fields: ['Résumé/CV', 'Cover letter'].map((label, i) => ({
+      ...{ label, kind: 'file', fieldId: String(i), acceptsLetter: i === 1 },
+    })),
+  } as Parameters<typeof planFields>[0]
+  const documents = async () => {
+    const { dataJson } = await db
+      .selectFrom('jobApplierApplications')
+      .select('dataJson')
+      .where('jobId', '=', jobId)
+      .executeTakeFirstOrThrow()
+    return documentStates(jobId, JSON.parse(dataJson), paths)
+  }
+  const { title, company } = told
+  const asked = { jobId, title, company, application: 'https://example.org/apply', answers: [] }
+  const plans = planFields(upload, asked, await documents(), paths)
+  const attached = []
+  for (const plan of plans.values()) attached.push(((await plan()) as { file: string }).file)
+  assert.equal(attached.length, 2)
+  assert.match(readFileSync(attached[1], 'utf8'), /I run a bakery/)
+  // A letter that changed after the yes is not attached, and the person hears why.
+  const fifth = await letter('Dear team,\n\nI run two bakeries, and I would run your shop.')
+  await decide('letter', fifth)
+  const since = await documents()
+  assert.deepEqual([since.resume, since.letter], ['ready', 'changed'])
+  assert.equal(withheldDocument(upload, since), 'documentChanged')
+  assert.deepEqual([...planFields(upload, asked, since, paths).keys()], [1])
 
   // What was said and what each text was made from can still be read, also of the texts replaced.
   const day = 86_400_000
@@ -569,9 +600,9 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   assert.deepEqual(
     answers.map(([state]: string[]) => state),
     // What they decided on the changes, newest first, and the last letter as a whole.
-    ['accepted', 'rejected', 'accepted', 'accepted'],
+    ['accepted', 'accepted', 'rejected', 'accepted', 'accepted'],
   )
-  assert.equal(answers[2][1], text)
+  assert.equal(answers[3][1], text)
   const [line] = about.comments.resume.history
   assert.deepEqual(
     [line.state, line.before, line.after, line.reason, line.author],

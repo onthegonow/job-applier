@@ -18,6 +18,12 @@ export const formFillScenario = pikkuScenario<void, void>({
     const { formId } = await scenario.then('the questions', 'seesTheQuestions', reading, {
       virtualUser: visitor,
     })
+    await scenario.when(
+      'agrees to privacy terms once',
+      'agreesToPrivacyTerms',
+      { formId },
+      { virtualUser: visitor },
+    )
     const { answerIds } = await scenario.when(
       'approves the answers',
       'approvesTheAnswers',

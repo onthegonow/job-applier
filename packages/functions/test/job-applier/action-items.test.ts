@@ -219,6 +219,20 @@ void test('each source opens an item with a stable key and a link to the item it
   assert.match(reason!, /ChatGPT thread runs an older .* Update the plugin .* start a new chat/)
   assert.ok(!JSON.stringify([...items.values()]).includes('PRIVATE'))
 
+  // What the filling left for the person has its own words: a document that is not attached as it
+  // was approved, or the form's own check for robots.
+  const left = everything()
+  left.jobs[1] = job('2', {
+    lastAction: 'Ready to submit – form complete. Only the human check is left for you.',
+  })
+  left.blocked[0].reason = 'documentChanged'
+  const waits = byKind(left)
+  assert.deepEqual(
+    ['humanCheck', 'documentChanged', 'submit', 'fillInterrupted'].map(
+      (kind) => waits.get(kind as never)?.jobId,
+    ),
+    ['2', '1', undefined, undefined],
+  )
   // The same saved state gives the same keys. A new revision is a new item.
   const again = byKind(everything())
   for (const [kind, each] of items) assert.equal(again.get(kind)!.key, each.key)
