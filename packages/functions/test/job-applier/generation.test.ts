@@ -15,10 +15,14 @@ type Turn = Pick<ReturnType<typeof draftTask>, 'prompt' | 'effort'>
 type Answer = (turn: Turn) => Promise<unknown>
 type Draft = ReturnType<typeof acceptDraft>
 const writeDocument = async (data: Parameters<typeof draftTask>[0], call: Answer, rules?: string) =>
-  acceptDraft(data, await call(draftTask(data, rules)))
+  acceptDraft(data, {
+    ...(data.document === 'letter' && { focus }),
+    ...((await call(draftTask(data, rules))) as object),
+  })
 const reviewAndAmend = async (data: Draft, call: Answer, rules?: string) =>
   acceptReview(data, await call(reviewTask(data, rules)))
 
+const focus = { ranks: [1], angle: 'How I sold.', why: 'Sales come first in the posting.' }
 const evidence = 'Signed five customers.'
 const résumé = '12 years in product.\n' + evidence
 const first = 'In 12 years in product, I built a team and signed five customers.'
@@ -131,10 +135,10 @@ for (const type of ['resume', 'letter'] as const) {
     },
   )
 }
-// Digests of the letter's prompts before rules existed.
+// Digests of the letter's prompts without rules and without an earlier letter.
 const letterBefore = [
-  '9f7e30d1cc56e9cc8379d0639e04d607940af02153d12ed7eeb1875c7fed2b24',
-  'e9597d999cee1f446d77a89027d61b790fcab16154295f81b7dfa5d926d50d1a',
+  '68d0cc7440a2fab732c7e4c1fb5b00c42c78a8d57ccc4efacb0e62580414f6a3',
+  'a6199f3a48b8060d2f5c6050c86fcbd893d446ccc61cd495c5acf6222f30e130',
 ]
 void test('the letter keeps its prompts, and rules add one block to a résumé', async () => {
   async function prompts(type: 'resume' | 'letter', preferences?: string) {
@@ -180,6 +184,39 @@ void test('a letter needs no years of experience when the résumé states none',
     return { text, ...review('signed five customers') }
   })
   assert.ok(eligible)
+})
+void test('a letter adapts the earlier one with the fewest changes, around the story chosen first', async () => {
+  const from = 'Sales lead, Quux Works'
+  const text = 'Dear Quux team,\n\nI built a team and signed five customers.'
+  const given = { ...source('letter'), baseLetter: { text, from } }
+  const adapted = text.replace('Quux', 'Example')
+  const accept = (data: typeof given) => async (turn: Turn) => {
+    const { baseLetter } = JSON.parse(turn.prompt.split('\n').at(-1)!)
+    assert.deepEqual(baseLetter, data.baseLetter)
+    assert.match(turn.prompt, /This is an adaptation, not a new letter/)
+    assert.match(turn.prompt, /No word about the other employer may remain/)
+    assert.doesNotMatch(turn.prompt, /150–225|numeric years|Rewrite weak passages/)
+    return { text: adapted, ...review('signed five customers') }
+  }
+  const written = await writeDocument(given, accept(given))
+  const result = Proposal.parse(
+    await reviewAndAmend(written, async (turn) => {
+      assert.match(turn.prompt, /put the wording of baseLetter back/)
+      assert.deepEqual(JSON.parse(turn.prompt.split('\n').at(-1)!).focus, focus)
+      return accept(given)(turn)
+    }),
+  )
+  assert.deepEqual([result.eligible, result.focus, result.basedOn], [true, focus, from])
+  // The same text without an earlier letter still has to give the years.
+  const fresh = await writeDocument(source('letter'), async () => ({ text: adapted }))
+  const answer = { text: adapted, ...review('signed five customers') }
+  assert.equal((await reviewAndAmend(fresh, async () => answer)).eligible, false)
+
+  const { prompt, schema } = draftTask(source('letter'))
+  assert.match(prompt, /First decide which story/)
+  assert.ok(schema.safeParse({ text: adapted, focus }).success)
+  assert.ok(!schema.safeParse({ text: adapted }).success)
+  assert.ok(!schema.safeParse({ text: adapted, focus: { ...focus, ranks: [2] } }).success)
 })
 void test('review cannot fill a letter with unverified years, a late opening, or unsupported facts', async () => {
   const data = await writeDocument(source('letter'), async () => ({ text: first }))

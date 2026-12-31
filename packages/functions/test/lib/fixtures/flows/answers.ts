@@ -6,6 +6,7 @@ import {
   bakersCompared,
   bakerLetter,
   bakerRequirements,
+  bakerFocus,
   bakerReviewed,
   bakerTailored,
   bakerLetterReviewed,
@@ -27,7 +28,7 @@ import {
 } from '../areas/peers.js'
 
 const numbers = (count: number) => Array.from({ length: count }, (_, i) => i + 1)
-const letter = () => ({ text: bakerLetter })
+const letter = () => ({ focus: bakerFocus, text: bakerLetter })
 // The reviewer is told that it is one. Each document has a prompt of its own.
 const reviewer = 'You are the sole independent adversarial reviewer'
 const resumeTask = 'Tailor the supplied résumé'
