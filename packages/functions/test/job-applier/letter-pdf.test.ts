@@ -563,7 +563,7 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   const asked = { jobId, title, company, application: 'https://example.org/apply', answers: [] }
   const plans = planFields(upload, asked, await documents(), paths)
   const attached = []
-  for (const plan of plans.values()) attached.push(Assignment.parse(await plan()).file)
+  for (const plan of plans.values()) attached.push(Assignment.parse(await plan()).file!)
   assert.equal(attached.length, 2)
   assert.match(readFileSync(attached[1], 'utf8'), /I run a bakery/)
   // A letter that changed after the yes is not attached, and the person hears why.

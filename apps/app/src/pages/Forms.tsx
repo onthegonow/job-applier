@@ -724,7 +724,7 @@ function ApplicationPage({
                 )}
                 {bySetting && latest(field)?.state === 'approved' && (
                   <div className="text-right">
-                    <Button asChild size="sm" variant="link" className="h-auto p-0 text-xs">
+                    <Button asChild size="inline" variant="link">
                       <Link to="/app/settings" search={{ focus: 'privacy' }}>
                         {m.flow__bySetting()}
                       </Link>
