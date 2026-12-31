@@ -1,6 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { asI18n } from '@pikku/react'
-import { Bug } from 'lucide-react'
 import { useId, useState } from 'react'
 import { Button } from '@project/blocks/ui/button'
 import { Checkbox } from '@project/blocks/ui/checkbox'
@@ -12,7 +11,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from '@project/blocks/ui/dialog'
 import { Label } from '@project/blocks/ui/label'
 import { Textarea } from '@project/blocks/ui/textarea'
@@ -24,9 +22,17 @@ function newReport() {
   return { reportId: crypto.randomUUID(), text: '', include: false }
 }
 
-export function BugReport() {
+/** The dialog alone. The header's menu opens it and gets the focus back, since its own item is gone by then. */
+export function BugReport({
+  open,
+  onOpenChange,
+  onClosed,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  onClosed: () => void
+}) {
   const field = useId()
-  const [open, setOpen] = useState(false)
   const [report, setReport] = useState(newReport)
   // Read once for each report. What is shown here is what is sent.
   const draft = useQuery({
@@ -53,18 +59,18 @@ export function BugReport() {
       setReport(newReport())
       send.reset()
     }
-    setOpen(next)
+    onOpenChange(next)
   }
 
   return (
     <Dialog open={open} onOpenChange={show}>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="sm" title={m.bug__open()} aria-label={m.bug__open()}>
-          <Bug aria-hidden className="size-4" />
-          <span className="hidden 2xl:inline">{m.bug__open()}</span>
-        </Button>
-      </DialogTrigger>
-      <DialogContent closeLabel={m.bug__close()}>
+      <DialogContent
+        closeLabel={m.bug__close()}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault()
+          onClosed()
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{m.bug__open()}</DialogTitle>
           <DialogDescription>{m.bug__intro()}</DialogDescription>
