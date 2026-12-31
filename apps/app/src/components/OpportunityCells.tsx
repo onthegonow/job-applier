@@ -169,7 +169,10 @@ export function opportunityColumns<T>(of: {
       minSize: 85,
       header: m.flow__date(),
       accessorFn: of.applied,
-      cell: ({ row }) => asI18n(of.applied(row.original)),
+      cell: ({ row }) => {
+        const date = of.applied(row.original)
+        return asI18n(date)
+      },
     },
     listing: {
       id: 'listing',
