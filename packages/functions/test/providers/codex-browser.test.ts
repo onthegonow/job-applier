@@ -239,6 +239,30 @@ void test('a worker’s own reason, and one that a step gives, are answers', asy
   assert.deepEqual(given.ok && given.value, { blocked: 'review' })
 })
 
+void test('in the app’s own browser a reason to stop counts only after a call', async (t) => {
+  const { provider, queue } = await setup(t)
+  const own = (moves: number, answer: object = {}) => ({
+    ...request({ steps: steps(async () => answer, 'browser') }),
+    browser: { use: 'background' as const, again: '{}', moves },
+  })
+  const end = async (task: TaskRequest<unknown>) => {
+    await provider.start(task)
+    const row = (await queue.read(task.taskId))!
+    return [row.state, row.errorCode, row.errorEffects, !!row.request, row.answer]
+  }
+  const sent = browserStandIn(t, [], '{"blocked":"browser"}')
+  // It is asked again twice at most, and then ends as an unusable answer without effects.
+  assert.deepEqual(await end(own(0)), ['failed', 'no_browser', 'none', true, null])
+  assert.deepEqual(await end(own(2)), ['failed', 'invalid_output', 'none', false, null])
+  const { params } = sent().find(({ method }) => method === 'thread/start')
+  assert.match(params.developerInstructions, /`exec`.*JSON\.parse\(await tools\.browser_open/)
+  browserStandIn(t, [call('synthetic_check', {})], '{"blocked":"browser"}')
+  assert.deepEqual(await end(own(0)), ['answered', null, null, false, '{"blocked":"review"}'])
+  browserStandIn(t, [call('synthetic_check', {})], '{"blocked":"browser"}')
+  const gone = own(0, { stop: true, blocked: 'browser' })
+  assert.deepEqual(await end(gone), ['failed', 'no_browser', 'none', true, null])
+})
+
 void test('a call no step knows ends the turn, which may have had effects and is not repeated', async (t) => {
   const { provider } = await setup(t)
   const sent = browserStandIn(t, [call('another_tool', {})])

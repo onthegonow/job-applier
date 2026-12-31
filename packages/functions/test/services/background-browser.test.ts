@@ -221,7 +221,7 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       const name = refOf(text, 'First name')
       assert.equal((await browser.set(leave, name, 'Zoé')).field?.value, 'Zoé')
       assert.equal((await browser.set(leave, name, 'Other')).refused, 'filled')
-      const letter = 'One\n\nTwo'
+      const letter = 'It’s one,\n\nand I’d like two.\n\nThree. '
       const written = await browser.set(leave, refOf(text, 'Letter'), letter)
       assert.equal(written.field?.value, letter)
       assert.equal((await browser.set(leave, refOf(text, 'Country'), 'Germany')).field?.value, 'de')

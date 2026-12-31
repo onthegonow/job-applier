@@ -12,6 +12,7 @@ import {
   type Provider,
   type ProviderStatus,
   type TaskError,
+  noCall,
   type TaskRequest,
   unreachable,
 } from '../contract.js'
@@ -80,6 +81,7 @@ function errorFrom(error: unknown, signal: AbortSignal): TaskError {
   }
   if (failure?.unreachable) return { ...taskError('interrupted'), message: unreachable }
   const reason = failure?.message ?? ''
+  if (reason === noCall) return { ...taskError('invalid_output'), message: noCall }
   if (reason === 'timeout') return taskError('timeout')
   // `codexTurn` reports a cancelled turn as interrupted, so the signal decides.
   if (signal.aborted) return taskError('cancelled')
@@ -129,7 +131,9 @@ async function outcome<T>(
     const { data: blocked } = Blocked.shape.blocked.safeParse((error as Error).message)
     const answer = JSON.stringify({ blocked })
     if (blocked && asked && parseAnswer(answer, request.schema).ok) return { answer }
-    return failed(errorFrom(error, request.signal))
+    const reported = errorFrom(error, request.signal)
+    // Without a call nothing can have happened, so it may be asked again.
+    return reported.message === noCall ? { error: reported } : failed(reported)
   }
 }
 

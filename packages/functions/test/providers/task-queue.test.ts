@@ -233,6 +233,7 @@ void test('work moves to another browser only before it began, and never past a 
   }
   const says = (blocked: string) => async (s: Awaited<ReturnType<typeof setup>>) => {
     const { claimToken } = await claimed(s.queue)
+    await s.queue.step(id, claimToken)
     await s.queue.submit(id, claimToken, JSON.stringify({ blocked }))
   }
   const waits = await ended(says('signIn'))
@@ -245,6 +246,8 @@ void test('work moves to another browser only before it began, and never past a 
   await claimed(waits.queue)
   assert.equal(await waits.queue.claim(id, 'other'), null)
   assert.deepEqual((await ended(says('review'))).end, ['answered', null, false])
+  // The app itself moves a task whose browser is gone, so a worker's word for that moves nothing.
+  assert.deepEqual((await ended(says('browser'))).end, ['answered', null, false])
   const begun = async (s: Awaited<ReturnType<typeof setup>>) => {
     const { claimToken } = await claimed(s.queue)
     await s.queue.startedWork(id)
@@ -252,6 +255,27 @@ void test('work moves to another browser only before it began, and never past a 
     await s.queue.submit(id, claimToken, '{"blocked":"signIn"}')
   }
   assert.deepEqual((await ended(begun)).end, ['answered', null, false])
+})
+
+void test('an answer that the browser is missing is corrected once when no call was made', async (t) => {
+  const browser = { use: 'background' as const, again: '{"prompt":"synthetic"}', moves: 0 }
+  for (const learns of [true, false]) {
+    const { queue, row } = await setup(t)
+    await queue.offer({ ...act, schema: {}, browser })
+    const { claimToken } = await claimed(queue)
+    const gaveUp = () => queue.submit(id, claimToken, '{"blocked":"browser"}')
+    const { result, message } = await gaveUp()
+    assert.equal(result, 'repair')
+    assert.match(message, /browser_open/)
+    if (learns) {
+      await queue.step(id, claimToken)
+      assert.equal((await queue.submit(id, claimToken, '{}')).result, 'accepted')
+      continue
+    }
+    assert.equal((await gaveUp()).result, 'failed')
+    const { state, errorCode, errorEffects, begun } = await row()
+    assert.deepEqual([state, errorCode, errorEffects, begun], ['failed', 'invalid_output', null, 0])
+  }
 })
 
 void test('each step renews the claim, and nothing is answered once it is over', async (t) => {

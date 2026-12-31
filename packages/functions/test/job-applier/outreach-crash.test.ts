@@ -9,7 +9,12 @@ import { join } from 'node:path'
 import { sql } from 'kysely'
 import { z } from 'zod'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
-import type { Provider, TaskError, TaskRequest } from '../../src/providers/contract.js'
+import {
+  noCall,
+  type Provider,
+  type TaskError,
+  type TaskRequest,
+} from '../../src/providers/contract.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
@@ -65,6 +70,12 @@ async function app(t: TestContext, boards: object) {
       use(async (request) =>
         queue.store(stored(request), Date.now(), { answer: await work(request) }),
       ),
+    /** The same, for a turn that may also fail. A send is recorded before it begins. */
+    ends: (work: (request: Request) => Promise<{ answer: string } | { error: TaskError }>) =>
+      use(async (request) => {
+        await queue.begin(stored(request))
+        await queue.store(stored(request), Date.now(), await work(request))
+      }),
     /** An assistant that collects its tasks later. */
     collects: () =>
       use((request) =>
@@ -529,6 +540,52 @@ void test('a send moves to the person’s browser only while nothing was begun',
     )
     assert.equal(sends.length, begun ? 0 : 1)
     assert.equal(await host.state('alex'), begun ? 'uncertain' : 'sent')
+    await host.crash()
+  }
+})
+
+void test('an assistant that gives up without a call is asked again, and never after a click', async (t) => {
+  const note = 'Hi Alex,\n\nI’d like to connect.\n\nIt’s about the synthetic role. '
+  // How many turns give up first, or a turn that stops after a click.
+  for (const [given, turns, end] of [
+    [1, 2, 'sent'],
+    [9, 3, 'blocked'],
+    ['click', 1, 'uncertain'],
+  ] as const) {
+    const a = { ...lead('alex'), connection: 'none', text: note }
+    const host = await app(t, { '42': { account, leads: [a] } })
+    const sends: string[] = []
+    let works = false
+    host.ends(async (request) => {
+      if (given === 'click') {
+        await host.queue.startedWork(request.taskId)
+        return { answer: '{"blocked":"browser"}' }
+      }
+      if (!works && host.asked.length <= given)
+        return { error: { code: 'invalid_output', message: noCall, effects: 'none' } }
+      await send(request.prompt, request.steps!.answer, sends)
+      return { answer: '{}' }
+    })
+    await host.start()
+    await host.services().backgroundBrowser.choose('background')
+    await host.outreach(approval('42', a))
+    await host.windowPassed()
+    await until('the end', async () => (await host.runs()).length > 0 && host.settled())
+    assert.deepEqual([host.asked.length, await host.state('alex')], [turns, end])
+    assert.deepEqual(sends, end === 'sent' ? [a.id + ' ' + note] : [])
+    const view = await host.outreach({ jobId: '42', action: 'read' })
+    assert.equal(view.error, end === 'blocked' ? 'unsent' : undefined)
+    if (end === 'blocked') {
+      // The text is kept to the letter, and the person can approve it again without a search.
+      const [{ revision, text }] = view.leads
+      assert.equal(text, note)
+      const after = await host.outreach({ ...approval('42', a), revision, text })
+      assert.deepEqual([after.leads[0].state, after.error], ['queued', undefined])
+      works = true
+      await host.windowPassed()
+      await until('the send', async () => (await host.state('alex')) === 'sent')
+      assert.deepEqual(sends, [a.id + ' ' + note])
+    }
     await host.crash()
   }
 })

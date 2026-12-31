@@ -46,6 +46,12 @@ export const Blocker = z.enum([
 export const unreachable =
   'The assistant could not be reached, because the Mac was asleep or offline.'
 
+/**
+ * What a task says when its assistant gave up in Job Applier's own browser without one call. Only
+ * the app knows whether that browser is there, so such an answer says nothing about it.
+ */
+export const noCall = 'The assistant stopped without one call to the browser.'
+
 export type TaskRequest<T> = {
   taskId: string
   capability: z.infer<typeof Capability>
