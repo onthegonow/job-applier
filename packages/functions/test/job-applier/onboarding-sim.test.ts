@@ -25,7 +25,7 @@ import {
   setUpPerson,
   type Post,
 } from '../lib/onboarding-driver.js'
-import { claudeHasPlugin, contentIn } from '../providers/assistant-server.test.js'
+import { claudeHasPlugin, contentIn } from '../lib/fixtures/assistant-server.js'
 import { fakeProvider, type FakeReply } from '../providers/fake-provider.js'
 
 /** The app on the Mac of this person, who has both assistants and a browser. */

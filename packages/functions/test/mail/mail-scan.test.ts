@@ -232,34 +232,38 @@ for (const shape of shapes) {
     assert.equal(cursorMs, lastAttempt)
   })
 
-  const refusals: [string, Omit<Machine, 'mails'>, string][] = [
-    ['another mailbox', { account: 'other@example.org' }, 'mailbox'],
-    ['an incomplete reading', { alter: (a) => ({ ...a, complete: false }) }, 'incomplete'],
-  ]
-  // One function judges every answer. Only the mailbox is learned in two ways.
-  for (const [name, change, reason] of shape === 'reads' ? refusals.slice(0, 1) : refusals)
-    void test(`${shape}: ${name} saves nothing, keeps the checkpoint and shows once`, async (t) => {
-      const now = Date.now()
-      const cursor = now - 3 * hour
-      machine(t, shape, { mails: [email(now - hour)], ...change })
-      const { feed, over, saved, state, db, app } = await tracker(t, cursor)
-      for (let i = 0; i < 2; i++) {
-        await feed(true)
-        await over()
-        await app.schedule('pollOutcomes')
-      }
-      assert.deepEqual(await saved(), [])
-      const row = await state()
-      assert.deepEqual([row.cursorMs, row.lastError], [cursor, reason])
-      const events = await db.selectFrom('jobApplierEvents').select('kind').execute()
-      assert.deepEqual(events, [{ kind: 'inboxFailure' }])
-      const runs = await db
-        .selectFrom('workflowRuns')
-        .select('status')
-        .where('workflow', '=', 'reviewApplicationInbox')
-        .execute()
-      assert.deepEqual(runs, [{ status: 'failed' }, { status: 'failed' }])
-    })
+  // One function judges every answer, and a test below gives it each wrong one. The mailbox is
+  // learned in two ways.
+  const [name, change, reason] =
+    shape === 'reads'
+      ? [
+          'an incomplete reading',
+          { alter: (a: object) => ({ ...a, complete: false }) },
+          'incomplete',
+        ]
+      : ['another mailbox', { account: 'other@example.org' }, 'mailbox']
+  void test(`${shape}: ${name} saves nothing, keeps the checkpoint and shows once`, async (t) => {
+    const now = Date.now()
+    const cursor = now - 3 * hour
+    machine(t, shape, { mails: [email(now - hour)], ...change })
+    const { feed, over, saved, state, db, app } = await tracker(t, cursor)
+    for (let i = 0; i < 2; i++) {
+      await feed(true)
+      await over()
+      await app.schedule('pollOutcomes')
+    }
+    assert.deepEqual(await saved(), [])
+    const row = await state()
+    assert.deepEqual([row.cursorMs, row.lastError], [cursor, reason])
+    const events = await db.selectFrom('jobApplierEvents').select('kind').execute()
+    assert.deepEqual(events, [{ kind: 'inboxFailure' }])
+    const runs = await db
+      .selectFrom('workflowRuns')
+      .select('status')
+      .where('workflow', '=', 'reviewApplicationInbox')
+      .execute()
+    assert.deepEqual(runs, [{ status: 'failed' }, { status: 'failed' }])
+  })
 
   // Both save through the same step, so each moment is tried with one of them.
   for (const moment of [shape === 'reads' ? 'before' : 'after'] as const)

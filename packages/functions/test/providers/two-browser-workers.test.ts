@@ -13,7 +13,7 @@ import { chooseAssistant } from '../../src/providers/settings.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { approvedFill } from '../job-applier/fixtures/approved-fill.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
-import { claudeHasPlugin } from './assistant-server.test.js'
+import { claudeHasPlugin } from '../lib/fixtures/assistant-server.js'
 
 const forms = [
   { jobId: '42', url: 'https://example.org/apply', answer: '7' },

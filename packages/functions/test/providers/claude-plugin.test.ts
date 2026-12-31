@@ -47,7 +47,7 @@ import {
   mcpClient,
   plugin,
   pluginFiles,
-} from './assistant-server.test.js'
+} from '../lib/fixtures/assistant-server.js'
 
 const { appOf, apps, chooseApp } = shipped
 const thread = '11111111-2222-4333-8444-555555555555'
@@ -431,7 +431,7 @@ async function publishingApp(t: TestContext) {
 }
 
 void test('an open chat of either assistant goes on across updates of the app', async (t) => {
-  for (const chatGpt of [false, true]) {
+  const goesOn = async (chatGpt: boolean) => {
     const { root, app, live, publish } = await publishingApp(t)
     const [a, b, c, d, e] = ['8.0.0', '8.0.1', '8.0.2', '8.0.3', '8.0.4']
     app.wants = a
@@ -494,6 +494,7 @@ void test('an open chat of either assistant goes on across updates of the app', 
     assert.equal((await client.tool('call_app_tool', { name: 'x' })).isError, false)
     assert.equal(client.notices.length, 1)
   }
+  await Promise.all([goesOn(false), goesOn(true)])
 })
 
 void test('the app publishes the code of its own version, once, and repairs it', async (t) => {
@@ -716,8 +717,11 @@ void test('both hooks run the waiter in the background with one timeout', () => 
 void test('the hook ignores other sessions and subagents at once', async (t) => {
   const { root, hook, queue, waits } = await setup(t)
   await queue.offer(task('one'))
-  for (const input of [{ session_id: 'another' }, { agent_id: 'worker' }])
-    assert.deepEqual(await hook('Stop', input).done, { code: 0, output: '' })
+  const ignored = [{ session_id: 'another' }, { agent_id: 'worker' }]
+  assert.deepEqual(
+    await Promise.all(ignored.map((input) => hook('Stop', input).done)),
+    Array(2).fill({ code: 0, output: '' }),
+  )
   assert.equal(waits(), 1, 'only the app knows which thread is the main one')
   assert.ok(!existsSync(join(root, 'local/assistant')), 'and nothing is left behind')
 })
@@ -1109,8 +1113,10 @@ void test('while the app’s own browser is in use, a worker cannot touch the pe
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ownBrowser }))
   }
   choose(true)
-  assert.equal(await use(chrome + 'computer'), 'deny')
-  assert.equal(await use(ours + 'task_step'), 'open')
+  assert.deepEqual(await Promise.all([use(chrome + 'computer'), use(ours + 'task_step')]), [
+    'deny',
+    'open',
+  ])
   choose(false)
   assert.equal(await use(chrome + 'computer'), 'open')
 
@@ -1142,19 +1148,23 @@ void test('the guard blocks our agents when it cannot decide, and nobody else ev
     { tool_name: 'Write', tool_input: { content: JSON.stringify(ourCall) } },
     { agent_type: 'other', tool_name: 'X', tool_input: { agent_type: 'job-applier:worker' } },
   ]
-  for (const other of others) assert.equal(await guard(other, root), 'open', JSON.stringify(other))
-  assert.equal(await guard({ agent_type: 'job-applier:mail-reader' }, root), 'blocked')
-  assert.equal(await guard(JSON.stringify(ourCall).slice(0, -1), root), 'blocked')
-  assert.equal(await guard(JSON.stringify(ourCall, null, 2), root), 'open')
+  // Each of these is a process of its own, so they run side by side.
+  const all = (inputs: unknown[], folder = plugin) =>
+    Promise.all(inputs.map((input) => guard(input, root, folder)))
+  assert.deepEqual(await all(others), Array(others.length).fill('open'))
+  const text = JSON.stringify(ourCall)
+  const cut = [{ agent_type: 'job-applier:mail-reader' }, text.slice(0, -1)]
+  assert.deepEqual(await all([...cut, JSON.stringify(ourCall, null, 2)]), [
+    ...['blocked', 'blocked'],
+    'open',
+  ])
   const broken = join(root, 'broken')
   cpSync(plugin, broken, { recursive: true })
   writeFileSync(join(broken, 'scripts/guard.mjs'), 'this is not a program')
-  assert.equal(await guard(ourCall, root, broken), 'blocked')
-  assert.equal(await guard(others[0], root, broken), 'open')
+  assert.deepEqual(await all([ourCall, others[0]], broken), ['blocked', 'open'])
   // No Bun and no Node.js on this Mac.
   writeFileSync(join(broken, 'scripts/run.sh'), 'exit 1')
-  assert.equal(await guard(ourCall, root, broken), 'blocked')
-  assert.equal(await guard(others[0], root, broken), 'open')
+  assert.deepEqual(await all([ourCall, others[0]], broken), ['blocked', 'open'])
 })
 
 void test('browser and mail tasks reach only the agent that the guard has just seen', async (t) => {

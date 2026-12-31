@@ -4,7 +4,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { adoptBindingFile, readBinding } from '../packages/functions/src/job-applier/lead-feed.js'
-import { assistantServer } from '../packages/functions/test/providers/assistant-server.test.js'
+import { assistantServer } from '../packages/functions/test/lib/fixtures/assistant-server.js'
 import { lead } from './lead.js'
 
 void test('the lead command binds, polls and acknowledges through the app, and only for that thread', async (t) => {

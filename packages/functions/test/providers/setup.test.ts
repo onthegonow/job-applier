@@ -4,7 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { claudeHasPlugin } from './assistant-server.test.js'
+import { claudeHasPlugin } from '../lib/fixtures/assistant-server.js'
 import { runsUnasked } from '../../src/providers/settings.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { answerAsWorker, app, mac } from './setup-machine.test.js'
@@ -132,17 +132,14 @@ void test('each problem of a check is named, picks nothing and can be checked ag
   await settled()
   const view = await setup()
   assert.deepEqual([view.next, view.chosen], ['thread', 'codex'])
-})
 
-void test('out of quota shows when it resets, and stops counting after that', async (t) => {
-  const { plan } = mac(t, { chatGpt: true })
+  // Out of quota also says when it resets.
   const resetsAt = Math.floor(Date.now() / 1000) + 3600
-  plan({ error: { message: 'x', codexErrorInfo: 'usageLimitExceeded' }, resetsAt })
-  const { setup, settled } = await app(t, { plugin: false })
+  computer.plan({ error: { message: 'x', codexErrorInfo: 'usageLimitExceeded' }, resetsAt })
   await setup({ check: 'codex' })
   await settled()
-  const view = of((await setup()).assistants, 'codex')
-  assert.deepEqual([view.state, view.problem, view.resumeAt], ['problem', 'quota', resetsAt * 1000])
+  const { state, problem, resumeAt } = of((await setup()).assistants, 'codex')
+  assert.deepEqual([state, problem, resumeAt], ['problem', 'quota', resetsAt * 1000])
 })
 
 void test('work that finds the assistant signed out shows in setup', async (t) => {

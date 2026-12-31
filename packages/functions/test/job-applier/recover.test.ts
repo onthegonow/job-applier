@@ -160,9 +160,8 @@ async function app(t: TestContext) {
 }
 
 // The answer is stored before the step ends, so a second attempt finds it and asks nobody. The fill
-// below dies before `saveAssistantTurn`.
+// below dies before `saveAssistantTurn`, and a claim that is repeated is tried without the app.
 for (const { at, moment, attempts = 1, answer = captured, state = 'done' } of [
-  { at: 'claimAssistantTurn', moment: 'after' },
   { at: 'startAssistantTurn', moment: 'after', attempts: 2 },
   { at: 'saveAssistantTurn', moment: 'after' },
   {

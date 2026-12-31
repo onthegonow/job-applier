@@ -1,5 +1,4 @@
-// Shared by the assistant tests; it has none of its own. Lint lets only `*.test.ts` files use
-// processes, files and the environment.
+// The app's routes over HTTP and the shipped MCP server, for the assistant tests.
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -14,16 +13,16 @@ import type { Insertable } from 'kysely'
 import { fetch as route } from '#pikku/http'
 import { LocalContent } from '@pikku/core/services/local-content'
 import { setSingletonServices } from '@pikku/core/state'
-import '../../.pikku/pikku-bootstrap.gen.js'
+import '../../../.pikku/pikku-bootstrap.gen.js'
 import type { DB } from '#job-db/schema.gen.js'
-import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
-import { assistantAccess } from '../../src/providers/task-access.js'
-import { taskQueue } from '../../src/providers/task-queue.js'
-import { BackgroundBrowser } from '../../src/services/background-browser.js'
-import { freshDatabase } from '../lib/fixtures/synthetic.js'
+import { localSheetStore } from '../../../src/job-applier/local-sheet-store.js'
+import { assistantAccess } from '../../../src/providers/task-access.js'
+import { taskQueue } from '../../../src/providers/task-queue.js'
+import { BackgroundBrowser } from '../../../src/services/background-browser.js'
+import { freshDatabase } from './synthetic.js'
 
 const integration = (path: string) =>
-  fileURLToPath(new URL('../../../../integrations/' + path, import.meta.url))
+  fileURLToPath(new URL('../../../../../integrations/' + path, import.meta.url))
 export const plugin = integration('claude-desktop/')
 export const chatGptPlugin = integration('chatgpt-desktop/plugins/job-applier/')
 

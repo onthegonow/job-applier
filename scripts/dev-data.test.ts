@@ -33,6 +33,21 @@ import {
 const script = join(import.meta.dirname, 'dev-data.ts')
 const lock = join(import.meta.dirname, '../packages/functions/src/lib/data-lock.ts')
 
+/** Runs the command several times side by side, each for this home folder, and says how each ended. */
+const refusals = (home: string, calls: string[][]) =>
+  Promise.all(
+    calls.map(async (args) => {
+      const child = spawn(process.execPath, ['--no-env-file', script, ...args], {
+        env: { ...process.env, HOME: home },
+        stdio: ['ignore', 'ignore', 'pipe'],
+      })
+      let stderr = ''
+      child.stderr.on('data', (text) => (stderr += text))
+      const [status] = await once(child, 'close')
+      return { status, stderr }
+    }),
+  )
+
 void test('ports are free ones, and never those of the older tracker', async (t) => {
   const other = createServer().listen(0, '127.0.0.1')
   t.after(() => other.close())
@@ -222,12 +237,11 @@ void test('a copy is refused before anything is copied while the checkout runs a
   const server = spawn(process.execPath, ['-e', hold], { stdio: ['ignore', 'pipe', 'inherit'] })
   t.after(() => server.kill())
   await once(server.stdout, 'data')
-  for (const more of [['--from', home], ['--onboarding']]) {
-    const { status, stderr } = spawnSync(
-      process.execPath,
-      ['--no-env-file', script, 'copy', ...more],
-      { encoding: 'utf8', env: { ...process.env, HOME: home } },
-    )
+  const copies = [
+    ['copy', '--from', home],
+    ['copy', '--onboarding'],
+  ]
+  for (const { status, stderr } of await refusals(home, copies)) {
     assert.equal(status, 1)
     assert.match(stderr, /already runs a dev server/)
   }
@@ -282,16 +296,13 @@ void test('an onboarding test is a new person, never on other data, and leaves n
     else process.env.JOB_APPLIER_ROOT = root
     rmSync(home, { recursive: true, force: true })
   })
-  for (const args of [
+  const mixed = [
     ['live', '--onboarding'],
     ['live', '--onboarding', '--done'],
     ['copy', '--done'],
     ['copy', '--onboarding', '--from', home],
-  ]) {
-    const { status, stderr } = spawnSync(process.execPath, ['--no-env-file', script, ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, HOME: home },
-    })
+  ]
+  for (const { status, stderr } of await refusals(home, mixed)) {
     assert.equal(status, 1)
     assert.match(stderr, /never from live or copied data/)
   }

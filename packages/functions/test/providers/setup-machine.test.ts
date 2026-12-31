@@ -26,7 +26,7 @@ import { skipRetryDelays } from '../lib/fixtures/quick-retries.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
 import { taskQueue, type TaskQueue } from '../../src/providers/task-queue.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
-import { bindTo, claudeHasPlugin, contentIn, database } from './assistant-server.test.js'
+import { bindTo, claudeHasPlugin, contentIn, database } from '../lib/fixtures/assistant-server.js'
 
 const shebang = `#!${process.execPath} --no-env-file\n`
 const quiet = () => {}
@@ -50,7 +50,7 @@ export type Installed = { chatGpt?: boolean; claude?: boolean }
 /** Answers the next waiting task as a worker of the Claude app would. */
 export async function answerAsWorker(queue: TaskQueue, answer: unknown) {
   let task
-  while (!(task = (await queue.waiting())[0])) await new Promise((r) => setTimeout(r, 20))
+  while (!(task = (await queue.waiting())[0])) await new Promise((r) => setTimeout(r, 2))
   const claim = await queue.claim(task.taskId, 'worker')
   const { result } = await queue.submit(task.taskId, claim!.claimToken, JSON.stringify(answer))
   return { result, prompt: claim!.prompt }
@@ -151,7 +151,7 @@ export async function app(t: TestContext, { plugin = true } = {}) {
     },
   }
   real.scheduleSleep = async (runId, stepId) => {
-    const go = () => scheduleSleep(runId, stepId, 50)
+    const go = () => scheduleSleep(runId, stepId, 1)
     if (!pauses.held) return go()
     pauses.waiting.push(go)
     return true
@@ -237,7 +237,7 @@ export async function app(t: TestContext, { plugin = true } = {}) {
         !(run = await workflows.getRun(runId)) ||
         !['completed', 'failed'].includes(run.status)
       )
-        await new Promise((r) => setTimeout(r, 50))
+        await new Promise((r) => setTimeout(r, 2))
       return run
     },
     setup: (input: z.infer<typeof SetupInput> = {}) =>

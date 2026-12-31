@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setUpFromTerminal, postSetup } from '../../src/providers/terminal-setup.js'
-import { claudeHasPlugin } from './assistant-server.test.js'
+import { claudeHasPlugin } from '../lib/fixtures/assistant-server.js'
 import { app, mac } from './setup-machine.test.js'
 
 const thread = '00000000-0000-4000-8000-0000000000bb'

@@ -15,7 +15,7 @@ import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { answerStep, type StepCall } from '../../src/providers/task-steps.js'
 import { standInBrowser } from './fixtures/stand-in-browser.js'
-import { account, lead, moments, person, send } from '../lib/fixtures/areas/outreach.js'
+import { account, lead, person, send, type Moment } from '../lib/fixtures/areas/outreach.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 
 type Request = TaskRequest<unknown>
@@ -143,9 +143,10 @@ const approval = (jobId: string, l: ReturnType<typeof lead>) => ({
 })
 const never = () => new Promise<never>(() => {})
 
-for (const moment of moments) {
-  const ends = moment === 'opened' ? 'blocked' : 'uncertain'
-
+const endOf = (moment: Moment) => (moment === 'opened' ? 'blocked' : 'uncertain')
+// Either way, only what the row says decides the end: queued, or claimed for sending. So each
+// moment after the claim is tried in one of the two ways.
+for (const moment of ['opened', 'claimed', 'sent'] as const)
   void test(`killed inside the step once the message is ${moment}: never sent again`, async (t) => {
     const a = lead('alex')
     const host = await app(t, { '42': { account, leads: [a] } })
@@ -170,7 +171,7 @@ for (const moment of moments) {
     await until('the lost run', async () => (await host.runs())[0].status === 'failed')
     await host.check()
     await until('the check', async () => (await host.runs()).length === 2 && host.settled())
-    assert.equal(await host.state('alex'), ends)
+    assert.equal(await host.state('alex'), endOf(moment))
     // A second restart and check still find nothing to repeat.
     await host.kill()
     await host.start()
@@ -178,10 +179,11 @@ for (const moment of moments) {
     await until('the second check', host.settled)
     assert.equal(host.asked.length, 1)
     assert.equal(sends.length, moment === 'sent' ? 1 : 0)
-    assert.equal(await host.state('alex'), ends)
+    assert.equal(await host.state('alex'), endOf(moment))
     assert.equal(await host.browser(), null)
   })
 
+for (const moment of ['opened', 'verified'] as const)
   void test(`a worker that is lost once the message is ${moment}: never sent again`, async (t) => {
     const a = lead('alex')
     const host = await app(t, { '42': { account, leads: [a] } })
@@ -200,15 +202,14 @@ for (const moment of moments) {
     })
     await worker.lose()
     await until('the end', async () => (await host.runs())[0].status === 'failed')
-    assert.equal(await host.state('alex'), ends)
+    assert.equal(await host.state('alex'), endOf(moment))
     assert.equal(await host.failures(), 1)
     assert.equal(await host.browser(), null)
     await host.check()
     await until('the check', host.settled)
     assert.equal(host.asked.length, 1)
-    assert.equal(await host.state('alex'), ends)
+    assert.equal(await host.state('alex'), endOf(moment))
   })
-}
 
 void test('a worker goes on through a restart between every two calls, and sends once', async (t) => {
   const a = lead('alex')
@@ -339,27 +340,23 @@ const found = {
     },
   ],
 }
-for (const shape of ['finishes', 'collects'] as const)
-  void test(`people are found by an assistant that ${shape} its task, without photos`, async (t) => {
-    const host = await app(t, { '42': { account, leads: [] } })
-    if (shape === 'finishes') host.finishes(async () => JSON.stringify(found))
-    else host.collects()
-    await host.start()
-    await host.outreach({ jobId: '42', action: 'find' })
-    if (shape === 'collects') {
-      const worker = await host.claim()
-      const view = await host.outreach({ jobId: '42', action: 'read' })
-      assert.equal(view.busy, true)
-      assert.equal((await worker.submit(found)).result, 'accepted')
-    }
-    await until('the end', host.settled)
-    const view = await host.outreach({ jobId: '42', action: 'read' })
-    assert.deepEqual([view.busy, view.leads.length, view.leads[0].name], [false, 1, 'Casey'])
-    assert.equal(host.asked[0].capability, 'browser.read')
-    assert.doesNotMatch(host.asked[0].prompt, /cua|pageAssets|Brave|codex|claude|chatgpt/i)
-    const { answer } = (await host.queue.read(host.asked[0].taskId))!
-    assert.equal(answer, null)
-  })
+// An assistant that answers inside the step finds them in the last search below.
+void test('people are found by an assistant that collects its task, without photos', async (t) => {
+  const host = await app(t, { '42': { account, leads: [] } })
+  host.collects()
+  await host.start()
+  await host.outreach({ jobId: '42', action: 'find' })
+  const worker = await host.claim()
+  assert.equal((await host.outreach({ jobId: '42', action: 'read' })).busy, true)
+  assert.equal((await worker.submit(found)).result, 'accepted')
+  await until('the end', host.settled)
+  const view = await host.outreach({ jobId: '42', action: 'read' })
+  assert.deepEqual([view.busy, view.leads.length, view.leads[0].name], [false, 1, 'Casey'])
+  assert.equal(host.asked[0].capability, 'browser.read')
+  assert.doesNotMatch(host.asked[0].prompt, /cua|pageAssets|Brave|codex|claude|chatgpt/i)
+  const { answer } = (await host.queue.read(host.asked[0].taskId))!
+  assert.equal(answer, null)
+})
 
 void test('a failed search shows as failed and leaves no text behind', async (t) => {
   const host = await app(t, { '42': { account, leads: [lead('alex')] } })

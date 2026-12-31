@@ -41,6 +41,7 @@ import {
   writePrivate,
 } from '../../src/job-applier/storage.js'
 import { PostingArchiveError } from '../../src/job-applier/missing-posting.js'
+import { skipRetryDelays } from '../lib/fixtures/quick-retries.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
 
 function fixture() {
@@ -111,6 +112,7 @@ function standInPrinter(t: TestContext, root: string) {
 }
 
 void test('reuses verified master bytes, blocks stale approval and serializes submission attempts', async (t) => {
+  skipRetryDelays(t)
   const f = fixture()
   t.after(f.cleanup)
   const [master] = await buildRegionalResumes('EU', f.paths)
