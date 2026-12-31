@@ -13,6 +13,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tab
 import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
 import { Emails } from './Emails'
+import { HealthOutreach } from './HealthOutreach'
 import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
@@ -40,6 +41,7 @@ import {
   jobName,
   type Job,
 } from '@/lib/tracker'
+import { useProspects } from '@/lib/health'
 import { asI18n, m } from '@/i18n/messages'
 import { cn } from '@project/blocks/lib/utils'
 const started = (job: Job) =>
@@ -216,6 +218,7 @@ function Updated({ previous }: { previous: number }) {
 export function Tracker() {
   const { data, isError, refetch, isFetching } = useTracker()
   const { tab = 'jobs' } = useSearch({ from: '/app/' })
+  const clinics = useProspects().data?.prospects.length
   const navigate = useNavigate()
   const archive = useArchiveJobs()
   const [groupBy, setGroupBy] = usePaneChoice('tracker-group-by', 'progress', groupingOptions)
@@ -446,7 +449,8 @@ export function Tracker() {
         onValueChange={(v) => {
           void navigate({
             to: '/app',
-            search: v === 'boards' || v === 'stats' || v === 'emails' ? { tab: v } : {},
+            search:
+              v === 'boards' || v === 'stats' || v === 'emails' || v === 'health' ? { tab: v } : {},
           })
         }}
       >
@@ -455,7 +459,13 @@ export function Tracker() {
           <TabsTrigger value="boards">{m.flow__boards()}</TabsTrigger>
           <TabsTrigger value="stats">{m.stats__tab()}</TabsTrigger>
           <TabsTrigger value="emails">{m.mail__tab()}</TabsTrigger>
+          <TabsTrigger value="health">
+            {clinics ? m.health__tabCount({ count: clinics }) : m.health__tab()}
+          </TabsTrigger>
         </TabsList>
+        <TabsContent value="health" className="min-w-0">
+          <HealthOutreach />
+        </TabsContent>
         <TabsContent value="emails" className="min-w-0">
           <Emails jobs={data.jobs} />
         </TabsContent>
