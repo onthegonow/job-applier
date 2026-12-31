@@ -41,6 +41,7 @@ import { saveDraft, startDraft } from '../../src/job-applier/outreach-draft.js'
 import { writeTargets } from '../../src/job-applier/search-targets.js'
 import {
   approvedTable,
+  messageRows,
   saveSorted,
   sortPrompt,
   takeInSent,
@@ -812,6 +813,17 @@ void test('A draft is an approved note to the same kind of person, and never wha
   // Sent, it is the same message to the same person, and so is one entered twice.
   await leads().set({ state: 'sent', invite: 1 }).where('profile', '=', at('sender')).execute()
   assert.equal(await takeInSent(db), 0)
+  // Accepted since, which only the lead for one of two jobs knows, and the check kept no kind.
+  const shown = async () => (await messageRows(db, jobA))[0].message?.outcome
+  await addLead(db, jobB, 0, { ...recruiter('sender', 'Alex Sample', 'sent', note) } as never)
+  assert.equal(await shown(), 'sent')
+  const there = () => leads().where('profile', '=', at('sender')).where('jobId', '=', jobB)
+  await there().set({ connection: 'connected', invite: null }).execute()
+  assert.equal(await shown(), 'accepted')
+  // A first message to somebody who was connected already is not an invitation.
+  await there().set({ invite: 0 }).execute()
+  assert.equal(await shown(), 'sent')
+  await there().set({ invite: 1 }).execute()
   const byHand = {
     ...{
       name: 'Kim Regret',
