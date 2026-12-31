@@ -51,6 +51,8 @@ const tools: Record<string, string | null> = {
   readJobSearchRun: '/search/run/read',
   startRequirementExtraction: '/editor/requirements/extract',
   readRequirementExtraction: '/editor/requirements/extraction',
+  startRequirementComparison: null,
+  readRequirementComparison: null,
   readActionItems: '/editor/actions',
   readOpportunity: null,
   addJob: null,

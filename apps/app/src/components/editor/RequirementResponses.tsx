@@ -11,6 +11,12 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from '@project/blocks/ui/dropdown-menu'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@project/blocks/ui/tooltip'
 import { DataTable } from '@/components/DataTable'
 import { Hint } from '@/components/Hint'
 import { asI18n, m } from '@/i18n/messages'
@@ -32,6 +38,24 @@ const statuses = {
   similar: { label: m.responses__similar, badge: 'outline' },
   none: { label: m.responses__noLine, badge: 'secondary' },
 } as const
+
+/** Says on hover and on focus why the assistant thinks that the two requirements are alike. */
+function Similar({ judged: { relation, part, reason } }: { judged: NonNullable<Row['judged']> }) {
+  return (
+    <TooltipProvider>
+      <Tooltip>
+        <Badge asChild variant="outline">
+          <TooltipTrigger>{m.responses__similar()}</TooltipTrigger>
+        </Badge>
+        <TooltipContent className="max-w-64">
+          {relation === 'same'
+            ? m.responses__same({ reason })
+            : m.responses__overlaps({ part, reason })}
+        </TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
 
 /** The template prints its own separators between the parts of a place, so some stand side by side. */
 const placeName = (place: string) =>
@@ -172,7 +196,11 @@ export function RequirementResponses({
 }) {
   const client = useQueryClient()
   const queryKey = ['requirement-lines', jobId, document]
-  const lines = useQuery({ queryKey, queryFn: () => read(jobId, document), retry: false })
+  const lines = useQuery({
+    ...{ queryKey, queryFn: () => read(jobId, document), retry: false },
+    // It only looks whether the comparison has ended. Nothing starts from here.
+    refetchInterval: ({ state }) => state.data?.comparison === 'pending' && 30_000,
+  })
   const targets = useLineTargets(jobId, document)
   const scroll = usePaneScroll('requirement-lines:' + document + ':' + jobId)
   const [scope, choose] = usePaneChoice('requirement-lines:' + document, 'job', ['job', 'all'])
@@ -241,9 +269,12 @@ export function RequirementResponses({
         accessorFn: (row) => statuses[row.status].label(),
         header: m.responses__shows(),
         size: 120,
-        cell: ({ row: { original: row } }) => (
-          <Badge variant={statuses[row.status].badge}>{statuses[row.status].label()}</Badge>
-        ),
+        cell: ({ row: { original: row } }) =>
+          row.judged ? (
+            <Similar judged={row.judged} />
+          ) : (
+            <Badge variant={statuses[row.status].badge}>{statuses[row.status].label()}</Badge>
+          ),
       },
       {
         id: 'job',
@@ -311,6 +342,11 @@ export function RequirementResponses({
         ))}
       </div>
       {blocked && <p className="text-xs text-muted-foreground">{blocked}</p>}
+      {!submitted && lines.data && lines.data.comparison !== 'done' && (
+        <p className="text-xs text-muted-foreground">
+          {lines.data.comparison === 'failed' ? m.responses__notCompared() : m.responses__pending()}
+        </p>
+      )}
       {last && (
         <div role="status" className="flex min-w-0 items-center gap-2 text-xs">
           <span className="max-w-xs truncate">{m.responses__removed({ line: last.text })}</span>

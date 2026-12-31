@@ -32,6 +32,7 @@ import { nextRun } from '../../lib/start-once.js'
 import { collectTask, startTask } from '../../providers/registry.js'
 import { requireText } from '../../providers/settings.js'
 import { extractionWork, readExtraction } from '../../requirements/extraction-run.js'
+import { comparisonDue, readComparison } from '../../learning/similar-requirements.js'
 import { readingDue, takenUpJobs } from '../../requirements/taken-up.js'
 import { criterionOf, readReview } from '../../job-applier/assessment.js'
 import { editorSnapshot, hasEditor, jobRegion } from '../../job-applier/drafts.js'
@@ -95,7 +96,7 @@ export const askForRequirements = pikkuSessionlessFunc({
 
 export const recoverRequirements = pikkuVoidFunc({
   description:
-    'Have the requirements read for jobs the person took up, where that was cut off, never started or is about an older posting, and ask again for a résumé check that got no answer.',
+    'Have the requirements read for jobs the person took up, where that was cut off, never started or is about an older posting, ask again for a résumé check that got no answer, and have requirements compared that were not yet.',
   func: async (
     { kysely, catalogSheets, workflowService, workflowRunService, logger },
     _data,
@@ -116,6 +117,13 @@ export const recoverRequirements = pikkuVoidFunc({
         }
         // One that cannot start takes no place, so it never holds up the others.
         if (now.state === 'working') room--
+        else {
+          const compared = await readComparison(used, jobId)
+          if (await comparisonDue(used, compared)) {
+            const { state } = await rpc.invoke('askForComparison', { jobId })
+            if (state === 'working') room--
+          }
+        }
       } catch (error) {
         logger.warn('The requirements of a job are looked at again later.', error as Error)
       }

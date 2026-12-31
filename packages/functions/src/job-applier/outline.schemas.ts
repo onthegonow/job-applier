@@ -56,6 +56,7 @@ const EditText = z.string().trim().min(1).max(4000)
 const Reason = z.string().trim().min(1).max(600)
 // Labels of the preferences that shaped a change. A bad list never fails the draft.
 const Rules = z.array(z.string()).optional().catch(undefined)
+const AdaptedFrom = z.object({ text: z.string(), from: z.string() })
 /** `placeholder` and `example` are only in proposals from before the app asked questions. */
 export const Changes = z
   .array(
@@ -72,6 +73,8 @@ export const Changes = z
       impact: EditImpact.nullable().optional(),
       /** The job whose résumé has exactly this line, approved by the person. */
       approvedFor: z.string().optional(),
+      /** The approved line that this one is an adaptation of, and the job it is from. */
+      adaptedFrom: AdaptedFrom.optional(),
     }),
   )
   .max(100)
@@ -111,6 +114,8 @@ export const ResumeAnswer = z.strictObject({
         reason: Reason,
         requirementIds: z.array(z.string().min(1)).max(100),
         adds: z.enum(['evidence', 'wording']),
+        /** The ID of the approved line that it uses, word for word or adapted. */
+        basedOn: z.string().optional(),
         rules: Rules,
       }),
     )
@@ -132,13 +137,16 @@ export const GenerationKey = DocumentKey.extend({
 export const StartGeneration = GenerationKey.extend({ replace: z.boolean() })
 /** Wording the person accepted, wrote or kept in another résumé or letter. */
 export const ApprovedLine = z.object({
+  id: z.string(),
   text: z.string(),
   /** The only fields it may go to: a bullet stays under its employer and role. Empty for a letter. */
   fields: z.array(z.string()),
   /** What it showed there, in the words of those postings. */
   requirements: z.array(z.string()),
-  /** The ranks of the requirements here that are the same ones. */
+  /** The ranks of the requirements here that are the same ones, as the assistant judged before. */
   ranks: z.array(z.number()),
+  /** The ranks of those that only share a part with what it showed, and that part. */
+  overlaps: z.array(z.object({ rank: z.number(), part: z.string() })).optional(),
   /** The ranks of the requirements here that the person said it does not show. */
   notFor: z.array(z.number()).optional(),
   /** The job whose résumé or letter it stands in. */
@@ -209,6 +217,8 @@ export const Proposal = GenerationKey.extend({
   questions: z.array(ResumeQuestion).optional(),
   /** For a letter: its sentences that are approved ones, and the job each is from. */
   reused: z.array(z.object({ text: z.string(), from: z.string() })).optional(),
+  /** For a letter: its sentences that adapt an approved one, and the job that one is from. */
+  adapted: z.array(z.object({ text: z.string(), from: z.string() })).optional(),
   /** The saved letter's version, when it has exactly this text. */
   appliedVersion: z.string().optional(),
 })

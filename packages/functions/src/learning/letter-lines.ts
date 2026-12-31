@@ -29,8 +29,8 @@ const common = new Set(
     ' ',
   ),
 )
-/** The words that say what a requirement or a sentence is about, without their endings. */
-export const topics = (text: string) =>
+/** The words that say what a sentence is about, without their endings. */
+const topics = (text: string) =>
   new Set(
     text
       .normalize('NFKC')

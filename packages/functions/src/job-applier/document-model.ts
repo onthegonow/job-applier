@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { checkedFindings } from './assessment.js'
 import { rankEdits, rankQuestions } from './edit-impact.js'
-import { oneLine, sentencesOf } from '../learning/letter-lines.js'
+import { oneLine, reworded, sentencesOf } from '../learning/letter-lines.js'
 import { resumeDraftPrompt, resumePrompt, resumeReviewPrompt } from './resume-prompt.js'
 import {
   Critique,
@@ -27,9 +27,9 @@ const letterPrompt = [
 
 /** For the writer and the reviewer, when the person approved sentences in other letters. */
 const letterLines = [
-  'approvedLines holds sentences that the applicant accepted, wrote or kept in other cover letters. requirements says what each one showed there, and ranks lists the requirements of this job that are the same ones. The lines that share a requirement come first, then the newest.',
-  'Before you write a new sentence for a requirement, look for an approved one that showed the same requirement or a similar one. Judge that by meaning, never by shared words alone. notFor lists the ranks of requirements that the applicant said it does not show: never use it for those.',
-  'When one fits, use it word for word. Adapt it only when it would be wrong, unclear or out of place here, and never change its numbers, names or scope. It counts as a factual source about the applicant, unless the résumé disagrees.',
+  'approvedLines holds sentences that the applicant accepted, wrote or kept in other cover letters. requirements says what each one showed there. ranks lists the requirements of this job that ask for the same. overlaps lists those that share only the named part. This was judged before, so rely on it. notFor lists the ranks of requirements that the applicant said it does not show: never use it for those.',
+  'Reuse as much of them as you can. For each requirement the letter speaks about, take the first of these that is true here and fits: 1. a sentence with its rank in ranks, word for word. 2. one with it in overlaps, word for word. 3. a small adaptation of one of those. 4. something new, only when no approved sentence covers the requirement.',
+  'Adapt one only where it would be wrong, unclear or out of place here, and change as few words as you can. Never change its numbers, names or scope, add no fact that neither it nor the résumé states, and never reword one that already works. It counts as a factual source about the applicant, unless the résumé disagrees.',
   'Each was written to another employer. Never use one that speaks about that employer, its product, its people or that role, or that gives a reason to join it, even when it names nobody.',
   'The letter is still one text. Write it as a whole, so that the approved sentences follow from what stands around them, and leave out any that would break the flow or say something twice.',
 ].join(' ')
@@ -67,6 +67,23 @@ class WrongAnswer extends Error {
     super(message)
   }
 }
+const approvedLine = (data: Context, id: string) => {
+  const line = data.approvedLines?.find((each) => each.id === id)
+  if (!line)
+    throw new WrongAnswer(
+      'Name only an approved line that was supplied.',
+      data.document === 'letter' ? 'adapted' : 'changes',
+    )
+  return line
+}
+/** The approved line that an edit most likely adapts without saying so, unless it only edits its own line. */
+const adaptedHere = (
+  data: Context,
+  { field, text, now }: { field: string; text: string; now: string },
+) =>
+  reworded(text, now)
+    ? undefined
+    : data.approvedLines?.find((each) => each.fields.includes(field) && reworded(each.text, now))
 function parseResume(data: Context, answer: z.infer<typeof ResumeAnswer>) {
   const { overview, questions, changes } = answer
   const known = (ids: string[]) =>
@@ -75,7 +92,8 @@ function parseResume(data: Context, answer: z.infer<typeof ResumeAnswer>) {
   const lines = data.resume.split('\n')
   const seen = new Set<string>()
   const edited = changes.map((change) => {
-    const { field, text, requirementIds } = change
+    const { basedOn, ...kept } = change
+    const { field, text, requirementIds } = kept
     const item = data.editable.find((f) => f.field === field)
     const i = data.lines.indexOf(field)
     if (!item || i < 0 || seen.has(field) || /[\n\r]/.test(text) || text.includes('\0'))
@@ -87,8 +105,11 @@ function parseResume(data: Context, answer: z.infer<typeof ResumeAnswer>) {
       throw new WrongAnswer('Each résumé edit needs valid requirement references.', 'changes')
     const approved =
       data.approvedLines?.filter((line) => oneLine(line.text) === oneLine(text)) ?? []
-    const line = approved.find(({ fields }) => fields.includes(field))
-    if (approved.length && !line)
+    const named = basedOn === undefined ? undefined : approvedLine(data, basedOn)
+    const line = approved.length
+      ? approved.find(({ fields }) => fields.includes(field))
+      : (named ?? adaptedHere(data, { ...item, now: text }))
+    if ((approved.length && !line) || (line && !line.fields.includes(field)))
       throw new WrongAnswer(
         'An approved line stays under the employer and role it was written for.',
         'changes',
@@ -97,7 +118,11 @@ function parseResume(data: Context, answer: z.infer<typeof ResumeAnswer>) {
     if (requirementIds.some((id) => refused.includes(id)))
       throw new WrongAnswer('The applicant said this line does not show that.', 'changes')
     lines[i] = text
-    return { ...change, original: item.text, ...(line && { approvedFor: line.from }) }
+    return {
+      ...{ ...kept, original: item.text },
+      ...(line && approved.length && { approvedFor: line.from }),
+      ...(line && !approved.length && { adaptedFrom: { text: line.text, from: line.from } }),
+    }
   })
   for (const { field, requirementIds } of questions)
     if (!known(requirementIds) || !data.editable.some((f) => f.field === field))
@@ -154,17 +179,26 @@ const letterReviewPrompt = [
   'factsSupported requires every factual claim to be grounded. List unresolved issues in concerns. Return one finding for every requirement in rank order, starting at number 1. Cite exact contiguous substrings of the final amended document, never the source or original draft. Use [] for missing. A partial match is not covered.',
   'Return exactly one JSON object with this structure: {"text":"complete letter","critique" :{"opening":"...","proof":"...","stiffness":"...","flow":"...","specificity":"...","coverage":"...","accuracy":"...","economy":"..."},"validation":{"openingSupported":true,"factsSupported":true,"concerns":[],"findings":[{"number":1,"status":"covered|partial|missing","reason":"...","quotes":["..."]}]}}.',
 ].join(' ')
+/** For the reviewer, when there are approved sentences. */
+const letterAdapted =
+  'Where the draft adapted an approved sentence that already worked, put the exact wording back. Add "adapted" to your JSON object: every sentence of the final letter that adapts an approved one, as [{"text":"exact sentence","line":"A1"}] with the id of that line. Use [] when none does, and never list one that is used word for word.'
 /** The reviewer's own task. It sees the draft, never the writer's thread. */
 export const reviewTask = (data: Draft, preferences = '') => ({
   ...stageRequest(
     'Review and amend',
     data,
-    data.document === 'letter' ? letterReviewPrompt : resumeReviewPrompt,
+    data.document !== 'letter'
+      ? resumeReviewPrompt
+      : data.approvedLines?.length
+        ? letterReviewPrompt + '\n' + letterAdapted
+        : letterReviewPrompt,
     preferences,
   ),
   schema: answerSchema(
     data,
-    data.document === 'letter' ? amended.shape : { ...amended.shape, before: StatusBefore },
+    data.document === 'letter'
+      ? { ...amended.shape, adapted: Adapted.optional() }
+      : { ...amended.shape, before: StatusBefore },
     (answer) => acceptReview(data, answer),
   ),
   deadlineMs: timeLimit,
@@ -176,6 +210,26 @@ function reusedIn(text: string, approved: NonNullable<Context['approvedLines']>)
   return sentencesOf(text).flatMap((sentence) => {
     const from = known.get(oneLine(sentence))
     return from ? { text: sentence, from } : []
+  })
+}
+const Adapted = z.array(z.object({ text: z.string(), line: z.string() }))
+/** The other sentences that adapt an approved one: those the reviewer names, and any that it did not. */
+function adaptedIn(text: string, answer: unknown, data: Context) {
+  const approved = data.approvedLines ?? []
+  const all = sentencesOf(text)
+  const named = Adapted.parse((answer as { adapted?: unknown }).adapted ?? []).map((each) => {
+    const from = approvedLine(data, each.line)
+    if (!oneLine(text).includes(oneLine(each.text)))
+      throw new WrongAnswer('Quote each adapted sentence as it stands in the letter.', 'adapted')
+    return { said: oneLine(each.text), from }
+  })
+  return all.flatMap((sentence) => {
+    const said = oneLine(sentence)
+    if (approved.some((line) => oneLine(line.text) === said)) return []
+    const line =
+      named.find((each) => said.includes(each.said) || each.said.includes(said))?.from ??
+      approved.find((each) => reworded(each.text, said))
+    return line ? [{ text: sentence, from: line.from }] : []
   })
 }
 const worth = { missing: 0, partial: 1, covered: 2 }
@@ -300,7 +354,10 @@ export function acceptReview(data: Draft, answer: unknown) {
     contextHash,
     source,
     text,
-    ...(data.document === 'letter' && { reused: reusedIn(text, data.approvedLines ?? []) }),
+    ...(data.document === 'letter' && {
+      reused: reusedIn(text, data.approvedLines ?? []),
+      adapted: adaptedIn(text, answer, data),
+    }),
     critique,
     validation,
     eligible: validation.openingSupported && validation.factsSupported,

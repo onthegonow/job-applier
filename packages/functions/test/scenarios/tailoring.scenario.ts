@@ -127,7 +127,7 @@ export const tailoringScenario = pikkuScenario<void, { jobId: string }>({
     await scenario.when(
       'reads its requirements',
       'answersTasks',
-      { tasks: ['read the requirements', 'check the résumé'] },
+      { tasks: ['read the similar requirements', 'check the résumé', 'compare the requirements'] },
       { virtualUser: assistant },
     )
     const again = await scenario.when(

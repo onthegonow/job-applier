@@ -1,5 +1,7 @@
 import { ConflictError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc, pikkuVoidFunc, type SingletonServices } from '#pikku/function'
+import { assertOpen } from '../../job-applier/submission.js'
+import { previewMode } from '../../lib/preview.js'
 import { hasEnded, nextRun } from '../../lib/start-once.js'
 import {
   editingRounds,
@@ -10,17 +12,32 @@ import {
 } from '../../learning/approved-lines.js'
 import type { ResumeId } from '../../learning/learning-store.js'
 import {
+  Comparison,
+  ComparisonJob,
+  ComparisonSaved,
+  ComparisonStarted,
+  ComparisonView,
   LineRounds,
   LinesOfJob,
   LinesSaved,
   RuleEvidence,
+  SaveComparisonInput,
   SaveLinesInput,
   SaveRulesInput,
+  StartComparisonInput,
   StartRulesInput,
   SuggestedRules,
   SuggestRulesInput,
   SuggestRulesStatus,
 } from '../../learning/learning.schemas.js'
+import { saveComparison } from '../../learning/requirement-relations.js'
+import {
+  comparisonAnswer,
+  comparisonPrompt,
+  comparisonWork,
+  openComparison,
+  readComparison,
+} from '../../learning/similar-requirements.js'
 import {
   chooseEvidence,
   jobsNeeded,
@@ -29,6 +46,7 @@ import {
   saveSuggestions,
 } from '../../learning/suggest-rules.js'
 import { collectTask, startTask } from '../../providers/registry.js'
+import { automationRefusal, requireText } from '../../providers/settings.js'
 import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 export const chooseRuleEvidence = pikkuSessionlessFunc({
@@ -200,5 +218,113 @@ export const fillApprovedLines = pikkuVoidFunc({
       } catch (error) {
         logger.warn('Approved lines of a job are kept at the next launch.', error)
       }
+  },
+})
+
+export const startRequirementComparison = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Have the assistant decide which requirements of one job are the same as, or overlap with, requirements that approved résumé lines and letter sentences were matched to before. That is what the table “Requirement responses” and the next résumé and letter use. It compares only what was not compared yet, so `started` is false when nothing is left or it is at work. It also starts by itself: before a document is written, after the requirements were read, and for a few jobs at a time every ten minutes. Then call readRequirementComparison until its state is `done` or `failed`.',
+  tags: ['outbound'],
+  auth: false,
+  input: ComparisonJob,
+  output: ComparisonStarted,
+  func: async ({ kysely, catalogSheets, workflowService }, { jobId }, { rpc }) => {
+    if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
+    const services = { kysely, catalogSheets, workflowService }
+    const now = await readComparison(services, jobId)
+    if (now.state === 'done' || now.state === 'working') return { started: false, comparison: now }
+    await assertOpen(kysely, jobId)
+    requireText()
+    const next = await nextRun(services, { ...comparisonWork(jobId), again: 'when-finished' })
+    let started = !!next.start
+    if (next.start)
+      try {
+        await rpc.startWorkflow('compareRequirements', { jobId }, next.start)
+      } catch (error) {
+        if (!(await workflowService.getRun(next.runId))) throw error
+        started = false
+      }
+    return { started, comparison: await readComparison(services, jobId) }
+  },
+})
+
+export const readRequirementComparison = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Say where the comparison of a job’s requirements with earlier ones is: `none` has something to compare that nobody asked about yet, `working` waits for the assistant, `done` has nothing left, and `failed` says why in `problem`. `open` counts the requirements that still have to be compared. startRequirementComparison starts it, also again after it failed.',
+  auth: false,
+  readonly: true,
+  input: ComparisonJob,
+  output: ComparisonView,
+  func: async ({ kysely, catalogSheets, workflowService }, { jobId }) =>
+    readComparison({ kysely, catalogSheets, workflowService }, jobId),
+})
+
+export const askForComparison = pikkuSessionlessFunc({
+  description:
+    'Have a job’s requirements compared with earlier ones when something is left to compare, and say where it is.',
+  auth: false,
+  input: ComparisonJob,
+  output: ComparisonView,
+  func: async ({ kysely, catalogSheets, workflowService, logger }, { jobId }, { rpc }) => {
+    const now = await readComparison({ kysely, catalogSheets, workflowService }, jobId)
+    if (now.state === 'done' || now.state === 'working') return now
+    if (previewMode() || automationRefusal()) return now
+    try {
+      return (await rpc.invoke('startRequirementComparison', { jobId })).comparison
+    } catch (error) {
+      logger.warn('The requirements of a job were not compared.', error as Error)
+      return now
+    }
+  },
+})
+
+// The steps of `compareRequirements`. The first fixes what one call is about, so that the answer is
+// checked against exactly what was asked, whatever is approved meanwhile.
+
+export const chooseComparison = pikkuSessionlessFunc({
+  description: 'Find the requirements of a job that were not compared with every earlier one yet.',
+  auth: false,
+  input: ComparisonJob,
+  output: Comparison,
+  func: async ({ kysely, catalogSheets }, { jobId }) =>
+    openComparison({ kysely, catalogSheets }, jobId),
+})
+
+export const startComparisonTask = pikkuSessionlessFunc({
+  description: 'Ask the assistant which of these requirements are the same or overlap.',
+  auth: false,
+  input: StartComparisonInput,
+  output: StartedTextTask,
+  func: async ({ kysely }, { question, provider }, { workflowStep }) => {
+    if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
+    return startTask(
+      kysely,
+      {
+        // The same on every attempt of this step, so a restart finds the task it started.
+        taskId: workflowStep.invocationId,
+        runId: workflowStep.runId,
+        capability: 'text',
+        prompt: comparisonPrompt(question),
+        schema: comparisonAnswer(question),
+        effort: 'medium',
+        tools: [],
+        deadlineMs: 15 * 60_000,
+        signal: new AbortController().signal,
+      },
+      provider,
+    )
+  },
+})
+
+export const saveRequirementComparison = pikkuSessionlessFunc({
+  description: 'Check the answer against what was asked, then save which requirements match.',
+  auth: false,
+  input: SaveComparisonInput,
+  output: ComparisonSaved,
+  func: async ({ kysely }, { question, task }) => {
+    const answer = await collectTask(kysely, task, comparisonAnswer(question))
+    return { found: await saveComparison(kysely, task.taskId, question, answer) }
   },
 })

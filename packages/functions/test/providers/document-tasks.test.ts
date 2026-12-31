@@ -11,13 +11,18 @@ import { lookForAssessment } from '../../src/job-applier/document-evidence.js'
 import { acceptReview } from '../../src/job-applier/document-model.js'
 import { resume } from '../../src/job-applier/drafts.js'
 import { runPath } from '../../src/job-applier/outline.js'
-import { writeJson, writePrivate } from '../../src/job-applier/storage.js'
+import { readJson, writeJson, writePrivate } from '../../src/job-applier/storage.js'
+import { RequirementLines } from '../../src/learning/learning.schemas.js'
 import { recordEdit } from '../../src/learning/learning-store.js'
 import { runRules } from '../../src/learning/rules.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { Extraction } from '../../src/job-applier/requirement.schemas.js'
-import { acceptExtraction, postingSnapshot } from '../../src/job-applier/requirements.js'
+import {
+  acceptExtraction,
+  postingSnapshot,
+  requirementId,
+} from '../../src/job-applier/requirements.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { syntheticFiles } from '../lib/fixtures/synthetic.js'
 import { limitWait, usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
@@ -218,6 +223,91 @@ void test('earlier lines are kept once at launch, and never while the person sti
   assert.deepEqual(await kept(), [{ field: 'sales', text: 'Signed seven customers.' }])
   await run('fillApprovedLines', undefined)
   assert.equal((await workflows.listRuns({ workflowName: 'keepApprovedLines' })).length, 1)
+})
+
+/** A line approved for job 43, with every requirement it was matched to there. */
+async function approvedElsewhere(
+  { db, root }: Awaited<ReturnType<typeof writing>>,
+  shows: string[],
+) {
+  mainResumes(root)
+  const file = join(root, 'outputs/opportunity-scout/jobs.json')
+  const jobs = readJson<Record<string, object>>(file, {})
+  writeJson(file, { ...jobs, 43: { ...jobs[42], id: '43', company: 'Zorblatt', versions: [] } })
+  await importJobs(db)
+  const key = { jobId: '43', region: 'eu' as const, field: 'summary' }
+  const text = 'Closed deals with nine companies.'
+  const line = { ...key, section: 'summary' as const, place: '', text, approvedMs: 1 }
+  await db.insertInto('jobApplierApprovedLines').values(line).execute()
+  const matches = shows.map((requirement) => ({
+    ...{ ...key, requirementId: requirementId(requirement), requirement },
+    ...{ importance: 'core' as const, status: 'covered' as const },
+  }))
+  await db.insertInto('jobApplierApprovedMatches').values(matches).execute()
+  return text
+}
+const alike = (earlier: string) => ({
+  matches: [{ requirement: 'R1', earlier, relation: 'same', part: '', reason: 'Both sell.' }],
+})
+
+void test('a run has the requirements compared first, once, and refuses one that was not asked', async (t) => {
+  const kit = await writing(t, { chatGpt: true })
+  const text = await approvedElsewhere(kit, ['Win company customers'])
+  kit.plan({ answer: [alike('E2'), alike('E1'), draft, review] })
+  assert.equal((await kit.finished(await kit.generate())).status, 'completed')
+  const offers = () =>
+    kit.prompts().map((prompt) => {
+      const { approvedLines } = givenIn(prompt) as { approvedLines?: object[] }
+      return approvedLines?.map((each) => [
+        (each as { text: string }).text,
+        (each as { ranks: number[] }).ranks,
+      ])
+    })
+  assert.match(kit.prompts()[1], /previous answer was rejected/)
+  assert.deepEqual(offers().slice(2), [[[text, [1]]], [[text, [1]]]])
+  // The plan counts from the first prompt on.
+  kit.plan({ answer: [{}, {}, {}, {}, draft, review] })
+  assert.equal((await kit.finished(await kit.generate())).status, 'completed')
+  assert.equal(kit.prompts().length, 6, 'nothing is compared twice')
+})
+
+void test('a long list is compared in parts, and one that fails shows as failed', async (t) => {
+  const kit = await writing(t, { chatGpt: true })
+  await approvedElsewhere(
+    kit,
+    Array.from({ length: 101 }, (_, i) => 'Made-up requirement number ' + i),
+  )
+  const compare = async () => {
+    const { runId } = await kit.start('compareRequirements', { jobId: '42' })
+    return (await kit.over(runId)).status
+  }
+  const table = async () => {
+    const asked = { jobId: '42', document: 'resume' }
+    const { comparison, rows } = RequirementLines.parse(
+      await kit.run('readRequirementLines', asked),
+    )
+    return [comparison, rows.filter(({ number }) => number).map(({ status }) => status)]
+  }
+  assert.deepEqual(await table(), ['pending', ['none']], 'nothing is guessed meanwhile')
+  kit.plan({ answer: [{ matches: [] }, { matches: 'none' }, { matches: 'none' }] })
+  const { runId } = await kit.start('compareRequirements', { jobId: '42' })
+  assert.equal((await kit.over(runId)).status, 'failed')
+  // As the app does it: the run is found by its job.
+  const runKey = JSON.stringify(['compareRequirements', '42'])
+  await kit.db.insertInto('jobApplierRunKeys').values({ runKey, runId }).execute()
+  assert.deepEqual(await table(), ['failed', ['none']])
+  // The part that was saved is not asked again.
+  kit.plan({ answer: [alike('E1')] })
+  assert.equal(await compare(), 'completed')
+  assert.equal(kit.prompts().length, 4)
+  const asked = kit.prompts().map((prompt) => {
+    const { earlier } = givenIn(prompt) as { earlier?: object[] }
+    return earlier?.length
+  })
+  assert.deepEqual(asked, [100, 1, 1, 1])
+  assert.deepEqual(await table(), ['done', ['similar']])
+  const view = await kit.run('readRequirementComparison', { jobId: '42' })
+  assert.deepEqual(view, { jobId: '42', state: 'done', open: 0, problem: null })
 })
 
 void test('without an assessment the run goes on, and its history shows the failure', async (t) => {
