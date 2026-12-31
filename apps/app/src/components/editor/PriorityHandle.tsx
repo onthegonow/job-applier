@@ -108,11 +108,12 @@ export function PriorityHandle({
       current.target = over
       over.dataset.drop = 'after'
     }
-    const scroller = button.closest('.requirement-review')?.querySelector('.overflow-auto')
+    const scroller = button.closest('[data-slot="table-container"]')
     if (scroller) {
       const bounds = scroller.getBoundingClientRect()
       if (event.clientY > bounds.bottom - 36) scroller.scrollBy(0, 20)
-      if (event.clientY < bounds.top + 36) scroller.scrollBy(0, -20)
+      const top = bounds.top + (scroller.querySelector('thead')?.offsetHeight ?? 0)
+      if (event.clientY < top + 36) scroller.scrollBy(0, -20)
     }
   }
   return (

@@ -12,10 +12,11 @@ import {
   DropdownMenuTrigger,
 } from '@project/blocks/ui/dropdown-menu'
 import { DataTable } from '@/components/DataTable'
+import { Hint } from '@/components/Hint'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { useLineTargets, type LineTarget } from '@/lib/line-targets'
-import { usePaneChoice } from '@/lib/pane'
+import { usePaneChoice, usePaneScroll } from '@/lib/pane'
 import { problem } from '@/lib/preview'
 
 type Document = 'resume' | 'letter'
@@ -66,12 +67,15 @@ function UseLine({
   document,
   targets,
   disabled,
+  onUsed,
 }: {
   row: Row
   document: Document
   targets: Target[]
   disabled: boolean
+  onUsed: () => void
 }) {
+  const used = useRef(false)
   const { places, why } = placesFor(row, document, targets)
   const line = {
     text: row.text,
@@ -79,14 +83,19 @@ function UseLine({
     requirementIds: row.number ? [row.requirementId] : [],
   }
   const label = m.responses__useLine({ line: row.text })
+  const explained = label + '. ' + why
   if (disabled || !places)
-    return (
-      <div className="min-w-0 flex-1 space-y-1">
-        <Button size="sm" variant="outline" disabled aria-label={label}>
+    return disabled || !why ? (
+      <Button size="sm" variant="outline" disabled aria-label={label}>
+        {m.responses__use()}
+      </Button>
+    ) : (
+      <Hint text={why}>
+        {/* It still takes the focus, so the keyboard finds out why as well. */}
+        <Button size="sm" variant="outline" aria-disabled aria-label={asI18n(explained)}>
           {m.responses__use()}
         </Button>
-        {!disabled && <p className="text-xs text-muted-foreground">{why}</p>}
-      </div>
+      </Hint>
     )
   if (places.length < 2) {
     const [one] = places
@@ -95,7 +104,11 @@ function UseLine({
         size="sm"
         variant="outline"
         aria-label={label}
-        onClick={() => (one?.target ?? targets[0]).use(line, one?.field)}
+        onClick={() => {
+          const target = one?.target ?? targets[0]
+          target.use(line, one?.field)
+          onUsed()
+        }}
       >
         {m.responses__use()}
       </Button>
@@ -109,10 +122,26 @@ function UseLine({
           <ChevronDown />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="max-w-md">
+      <DropdownMenuContent
+        align="end"
+        className="max-w-md"
+        onCloseAutoFocus={(event) => {
+          if (!used.current) return
+          // The way back to this button would hide the line that was just put in.
+          used.current = false
+          event.preventDefault()
+          onUsed()
+        }}
+      >
         <DropdownMenuLabel>{m.responses__replace()}</DropdownMenuLabel>
         {places.map(({ target, field, text }) => (
-          <DropdownMenuItem key={target.region + field} onSelect={() => target.use(line, field)}>
+          <DropdownMenuItem
+            key={target.region + field}
+            onSelect={() => {
+              used.current = true
+              target.use(line, field)
+            }}
+          >
             <span className="line-clamp-2">
               {targets.length > 1 && <strong>{target.region.toUpperCase()} </strong>}
               {asI18n(text)}
@@ -130,16 +159,22 @@ export function RequirementResponses({
   jobId,
   document,
   submitted,
+  onClose,
+  onUsed,
 }: {
   id: string
   jobId: string
   document: Document
   submitted: boolean
+  onClose: () => void
+  /** Has to stay the same between renders. */
+  onUsed: () => void
 }) {
   const client = useQueryClient()
   const queryKey = ['requirement-lines', jobId, document]
   const lines = useQuery({ queryKey, queryFn: () => read(jobId, document), retry: false })
   const targets = useLineTargets(jobId, document)
+  const scroll = usePaneScroll('requirement-lines:' + document + ':' + jobId)
   const [scope, choose] = usePaneChoice('requirement-lines:' + document, 'job', ['job', 'all'])
   // The newest removal is the first to come back.
   const [removals, setRemovals] = useState<Removal[]>([])
@@ -192,6 +227,11 @@ export function RequirementResponses({
             <>
               <p>{asI18n(row.text)}</p>
               {place && <p className="text-xs text-muted-foreground">{asI18n(place)}</p>}
+              {row.similar && (
+                <p className="text-xs text-muted-foreground">
+                  {m.responses__similarTo({ requirement: row.similar })}
+                </p>
+              )}
             </>
           )
         },
@@ -200,32 +240,33 @@ export function RequirementResponses({
         id: 'status',
         accessorFn: (row) => statuses[row.status].label(),
         header: m.responses__shows(),
-        size: 150,
+        size: 120,
         cell: ({ row: { original: row } }) => (
-          <>
-            <Badge variant={statuses[row.status].badge}>{statuses[row.status].label()}</Badge>
-            {row.similar && (
-              <p className="mt-1 text-xs text-muted-foreground">{asI18n(row.similar)}</p>
-            )}
-          </>
+          <Badge variant={statuses[row.status].badge}>{statuses[row.status].label()}</Badge>
         ),
       },
       {
         id: 'job',
         accessorFn: (row) => row.jobs.map(({ name }) => name).join('\n'),
         header: m.responses__job(),
-        size: 170,
+        size: 200,
         cell: ({ row: { original: row } }) =>
           row.jobs.map(({ id, name }) => <p key={id}>{asI18n(name)}</p>),
       },
       {
         id: 'actions',
         header: m.responses__actions(),
-        size: 160,
+        size: 120,
         cell: ({ row: { original: row } }) =>
           !!row.text && (
             <div className="flex items-start justify-between gap-1">
-              <UseLine row={row} document={document} targets={usable} disabled={!!blocked} />
+              <UseLine
+                row={row}
+                document={document}
+                targets={usable}
+                disabled={!!blocked}
+                onUsed={onUsed}
+              />
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -246,9 +287,61 @@ export function RequirementResponses({
           ),
       },
     ],
-    [document, usable, blocked, isPending, mutate],
+    [document, usable, blocked, isPending, mutate, onUsed],
   )
   const last = removals.at(-1)
+  const controls = (
+    <>
+      <div
+        role="group"
+        aria-label={m.responses__scope()}
+        className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
+      >
+        {(['job', 'all'] as const).map((value) => (
+          <Button
+            key={value}
+            ref={scope === value ? shown : undefined}
+            size="sm"
+            variant={scope === value ? 'outline' : 'ghost'}
+            aria-pressed={scope === value}
+            onClick={() => choose(value)}
+          >
+            {value === 'job' ? m.responses__thisJob() : m.responses__all()}
+          </Button>
+        ))}
+      </div>
+      {blocked && <p className="text-xs text-muted-foreground">{blocked}</p>}
+      {last && (
+        <div role="status" className="flex min-w-0 items-center gap-2 text-xs">
+          <span className="max-w-xs truncate">{m.responses__removed({ line: last.text })}</span>
+          <Button
+            ref={undo}
+            size="sm"
+            variant="outline"
+            disabled={isPending}
+            onClick={() => mutate({ line: last, removed: false })}
+          >
+            {m.responses__undo()}
+          </Button>
+        </div>
+      )}
+      {change.isError && (
+        <p role="alert" className="text-destructive">
+          {problem(change.error, m.responses__failed())}
+        </p>
+      )}
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className="order-last"
+        title={m.responses__close()}
+        aria-label={m.responses__close()}
+        onClick={onClose}
+      >
+        <X />
+      </Button>
+    </>
+  )
   let body: ReactNode
   if (lines.isError)
     body = (
@@ -257,17 +350,14 @@ export function RequirementResponses({
       </Button>
     )
   else if (!all) body = m.job__loading()
-  else if (!rows.length)
-    body = (
-      <p className="text-muted-foreground">
-        {scope === 'job' ? m.responses__noRequirements() : m.responses__empty()}
-      </p>
-    )
   else
     body = (
       <DataTable
-        key={scope}
+        unpaged
         adjustable
+        scroller={scroll}
+        controls={controls}
+        empty={scope === 'job' ? m.responses__noRequirements() : m.responses__empty()}
         fillColumn="line"
         mergeColumn="requirement"
         remember={'requirement-lines:' + document}
@@ -281,48 +371,9 @@ export function RequirementResponses({
     <section
       id={id}
       aria-label={m.responses__title()}
-      className="max-h-96 min-w-0 shrink-0 space-y-2 overflow-auto rounded-lg border bg-background p-3 text-sm md:max-h-1/2"
+      className="flex max-h-svh min-w-0 shrink-0 flex-col gap-2 rounded-lg border bg-background p-2 text-sm md:max-h-full"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <div
-          role="group"
-          aria-label={m.responses__scope()}
-          className="flex items-center gap-0.5 rounded-lg bg-muted p-0.5"
-        >
-          {(['job', 'all'] as const).map((value) => (
-            <Button
-              key={value}
-              ref={scope === value ? shown : undefined}
-              size="sm"
-              variant={scope === value ? 'outline' : 'ghost'}
-              aria-pressed={scope === value}
-              onClick={() => choose(value)}
-            >
-              {value === 'job' ? m.responses__thisJob() : m.responses__all()}
-            </Button>
-          ))}
-        </div>
-        {blocked && <p className="text-xs text-muted-foreground">{blocked}</p>}
-        {last && (
-          <div role="status" className="ms-auto flex min-w-0 items-center gap-2 text-xs">
-            <span className="max-w-md truncate">{m.responses__removed({ line: last.text })}</span>
-            <Button
-              ref={undo}
-              size="sm"
-              variant="outline"
-              disabled={isPending}
-              onClick={() => mutate({ line: last, removed: false })}
-            >
-              {m.responses__undo()}
-            </Button>
-          </div>
-        )}
-        {change.isError && (
-          <p role="alert" className="text-destructive">
-            {problem(change.error, m.responses__failed())}
-          </p>
-        )}
-      </div>
+      {!all && <div className="flex flex-wrap items-center gap-2">{controls}</div>}
       {body}
     </section>
   )
