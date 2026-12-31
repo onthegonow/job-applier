@@ -49,7 +49,7 @@ const noStorage = () => new ServiceUnavailableError('Workflow storage unavailabl
 export const startClinicSearch = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Find clinics in one city for the Health track in Outreach. The app searches the web, reads each clinic’s own website for GLP-1, homeopathy and a named contact, looks the contact up on LinkedIn, and saves what it finds. It only reads, and sends nothing to a clinic. It goes on after a restart. While a search runs, this returns that one with `started` false. Then read readClinicSearch until its state is no longer `running`, and tell the person the result.',
+    'Find clinics in one city for the Health tab of the tracker. The app searches the web, reads each clinic’s own website for GLP-1, homeopathy and a named contact, looks the contact up on LinkedIn, and saves what it finds. It only reads, and sends nothing to a clinic. It goes on after a restart. While a search runs, this returns that one with `started` false. Then read readClinicSearch until its state is no longer `running`, and tell the person the result.',
   tags: ['outbound'],
   auth: false,
   input: StartClinicSearchInput,

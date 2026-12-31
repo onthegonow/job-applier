@@ -19,7 +19,7 @@ import {
 export const readHealthProspects = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read the clinics of the Health track in Outreach, or the one with this `domain`: what is known of each with its links, the state the person gave it, their notes and the message draft. They are no jobs and are not in the tracker. `known` names a tracked company that seems to be the same one, and says whether LinkedIn outreach has people there. Never write to a clinic: the person sends each message themselves.',
+    'Read the clinics of the Health tab of the tracker, or the one with this `domain`: what is known of each with its links, the state the person gave it, their notes and the message draft. They are no jobs, so they are not among those of readJobTracker. `known` names a tracked company that seems to be the same one, and says whether LinkedIn outreach has people there. Never write to a clinic: the person sends each message themselves.',
   auth: false,
   readonly: true,
   input: ReadHealthProspectsInput,
@@ -30,7 +30,7 @@ export const readHealthProspects = pikkuSessionlessFunc({
 export const addHealthProspects = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Add clinics to the Health track in Outreach, or refresh what is known of those that are there, up to 500 at once. The website’s domain says which clinic it is. Use null or [] for what is not known: that leaves a known fact as it is. At most two people for each clinic. `draft` is optional and only fills a draft that is empty and that the person never wrote in. A new clinic with homeopathy `found` starts as skipped. The person’s state, “Do not contact”, notes and own draft always stay. `refused` lists the clinics that were not saved, each with the reason: correct and send only those again. Nothing is sent to a clinic.',
+    'Add clinics to the Health tab of the tracker, or refresh what is known of those that are there, up to 500 at once. The website’s domain says which clinic it is. Use null or [] for what is not known: that leaves a known fact as it is. At most two people for each clinic. `draft` is optional and only fills a draft that is empty and that the person never wrote in. A new clinic with homeopathy `found` starts as skipped. The person’s state, “Do not contact”, notes and own draft always stay. `refused` lists the clinics that were not saved, each with the reason: correct and send only those again. Nothing is sent to a clinic.',
   auth: false,
   input: AddHealthProspectsInput,
   output: AddHealthProspectsOutput,

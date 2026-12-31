@@ -30,12 +30,13 @@ const matches = (prospect: Prospect, { kind, glp1, state }: HealthFilter) =>
 
 /** Outreach to clinics. It is apart from the job search: no clinic is a job or counts as one. */
 export function HealthOutreach() {
-  const { kind, glp1, state, clinic } = useSearch({ from: '/app/outreach' })
-  const navigate = useNavigate({ from: '/app/outreach' })
+  const { kind, glp1, state, clinic } = useSearch({ from: '/app/' })
+  const navigate = useNavigate()
   const { data, isError, refetch } = useProspects()
   const go = (change: HealthFilter & { clinic?: string }) =>
     void navigate({
-      search: (before) => ({ ...before, ...change }),
+      to: '/app',
+      search: { tab: 'health', kind, glp1, state, clinic, ...change },
       replace: true,
       // Nothing is lost here: the details save what was typed when they close.
       ignoreBlocker: true,
@@ -58,14 +59,8 @@ export function HealthOutreach() {
       <p role="status">{m.job__loading()}</p>
     )
   return (
-    <section aria-labelledby="health-title" className="space-y-4">
-      <header className="space-y-1">
-        <h1 id="health-title" className="text-xl font-semibold">
-          {m.health__title()}
-        </h1>
-        <p className="max-w-prose text-sm text-muted-foreground">{m.health__intro()}</p>
-      </header>
-      <FindClinics />
+    <section aria-label={m.health__title()} className="space-y-4 pt-2">
+      <FindClinics open={!all.length} />
       {all.length ? (
         <>
           <div role="group" aria-label={m.health__kinds()} className="flex flex-wrap gap-2">
