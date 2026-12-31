@@ -21,6 +21,7 @@ import {
   saveBoard,
   saveCaps,
   sendsToday,
+  stopAt,
   addLead,
   type Board,
 } from '../../src/job-applier/outreach.js'
@@ -486,6 +487,7 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
         saved('queued', at('queued'), { connection: 'none', text: 'Approved' }),
         saved('queued', at('keeps'), { connection: 'none', text: 'Approved' }),
         saved('sending', at('leaving')),
+        draft('friend', { connection: 'connected' }),
       ],
     },
     [jobB]: { account, leads: [draft('answered'), draft('unseen')] },
@@ -509,6 +511,7 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
     { id: at('waiting'), thread, connection: 'connected', reply: 'Thanks' },
     seen('queued', { connection: 'pending', sent: wrote('By hand', 'invitation') }),
     seen('keeps', { connection: 'none' }),
+    seen('friend', { connection: 'none' }),
     seen('leaving', { connection: 'connected', sent: wrote('By hand') }),
   ]
   const queued = taskQueue(db)
@@ -531,10 +534,19 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
     .set({ state: 'sending' })
     .where('profile', '=', at('leaving'))
     .execute()
+  // Two messages had stopped before: one person was written to since, and the other was not.
+  const stopBoard = (jobId: string, id: string) =>
+    db
+      .updateTable('jobApplierOutreachBoards')
+      .set({ error: stopAt(at(id), 'A limit.', 'response') })
+      .where('jobId', '=', jobId)
+      .execute()
+  await stopBoard(jobA, 'blank')
+  await stopBoard(jobB, 'unseen')
   const { task } = await startCheck(services, { runId: 'one' }, { invocationId: 'a', runId: 'one' })
   assert.equal(asked.length, 1, 'one task for both applications')
   assert.equal(asked[0].match(/in\/answered\//g)?.length, 1, 'and each person once')
-  assert.match(asked[0], /read the page again, up to three times, before you/)
+  assert.match(asked[0], /read the page again, up to three times[^]*read every part of each list/)
   assert.doesNotMatch(asked[0], /in\/leaving\/|My draft|Approved|By the app/)
   assert.equal((await loadBoard(db, jobB))?.search, 'monitor')
   assert.deepEqual(await saveCheck(services, { runId: 'one', task: task! }), { checked: true })
@@ -557,6 +569,7 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
     waiting: ['replied', 'connected', 'By the app'],
     queued: ['sent', 'pending', 'By hand'],
     keeps: ['queued', 'none', 'Approved'],
+    friend: ['draft', 'connected', 'My draft'],
     leaving: ['sending', saved('draft').connection, saved('draft').text],
   })
   // The approved message is given to no run any more, and the person is told why.
@@ -573,6 +586,9 @@ void test('One look at LinkedIn finds what was sent by hand, and never mistakes 
     .execute()
   assert.equal(told.length, 1)
   assert.match(told[0].summary, /was not sent, because you had already written to them/)
+  // Its own reason stays with the message that still waits. An old failed look is forgotten.
+  assert.equal((await loadBoard(db, jobA))!.error, undefined)
+  assert.equal((await loadBoard(db, jobB))!.error, stopAt(at('unseen'), 'A limit.'))
   // On another application the same person stays a draft, which cannot go out.
   assert.deepEqual(await rows(jobB), {
     answered: ['draft', 'connected', 'My draft'],
@@ -623,7 +639,16 @@ void test('Replies are looked for at the interval, sooner after a failure, and n
   assert.equal((await look(now + hour / 2)).check, true)
   // LinkedIn asks for the person, so it is left alone for a whole interval.
   saveSettings({ linkedinIntervalHours: 6 })
-  await set(jobA, { error: 'review' })
+  // The failed look does not take the place of the reason a message was stopped for.
+  const looking = {
+    search: 'monitor' as const,
+    searchRun: 'gone',
+    error: stopAt(profile, 'A limit.'),
+  }
+  await db.updateTable('jobApplierOutreachBoards').set(looking).where('jobId', '=', jobA).execute()
+  await settleRun(db, { runId: 'gone', reason: 'review' })
+  assert.equal((await loadBoard(db, jobA))!.error, stopAt(profile, 'A limit.', 'review'))
+  await set(jobA, { attemptedAt: now })
   assert.deepEqual(await look(now + 5 * hour), { next: 6, check: false })
 
   const seen = async (paused = false) => {

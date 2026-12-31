@@ -346,10 +346,13 @@ function stopped(
 // LinkedIn itself, or the browser, needs the person. Asking sooner would only press LinkedIn.
 const stops = ['signIn', 'review', 'browser', 'no_browser', 'account']
 /** Why the last search on a board failed. An empty result is an answer, and `unsent` no search. */
-const failureOf = (b: { error: string | null; attemptedAt: number | null }) =>
-  b.error && b.error !== 'empty' && b.error !== unsent && !stopOf(b.error)
-    ? { reason: b.error, at: b.attemptedAt ?? 0 }
+const failureOf = (b: { error: string | null; attemptedAt: number | null }) => {
+  const stop = stopOf(b.error)
+  const reason = stop ? stop.check : b.error
+  return reason && reason !== 'empty' && reason !== unsent
+    ? { reason, at: b.attemptedAt ?? 0 }
     : null
+}
 
 /**
  * When LinkedIn is looked at next. One look covers everybody on an active application who has a
@@ -437,6 +440,9 @@ export async function endSearch(
   const b = await loadBoard(db, jobId)
   if (b?.searchRun !== runId) return
   const next = { ...b, search: undefined, searchRun: undefined }
+  const stop = b.search === 'monitor' && stopOf(b.error)
+  // The look at LinkedIn runs by itself, so it never takes away why a message was stopped.
+  if (stop && error) error = stopAt(stop.stopped, stop.why, error)
   // A reply check that was cut off did not happen, so it stays due.
   if (interrupted && b.search === 'monitor') await saveBoard(db, jobId, next)
   else await saveBoard(db, jobId, { ...next, error, attempt: Date.now() })
