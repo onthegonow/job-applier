@@ -11,7 +11,7 @@ import {
   TriangleAlert,
   X,
 } from 'lucide-react'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@project/blocks/ui/collapsible'
@@ -51,7 +51,7 @@ import { WorkRow, type WorkState } from './WorkRow'
 const readActions = () => desktop.post('/editor/actions', {})
 type Feed = Awaited<ReturnType<typeof readActions>>
 /** Every reader shares one request. It comes round faster while work is under way. */
-export const useActions = () =>
+const useActions = () =>
   useQuery({
     queryKey: ['actions'],
     queryFn: readActions,
@@ -98,13 +98,12 @@ const pageNames = {
   '/app/interviews': m.nav__interviews,
   '/app/resume': m.nav__home,
   '/app/letters': m.nav__letters,
-  '/app/workflows': m.nav__runs,
   '/app/settings': m.provider__settings,
 }
 const time = (when: number) =>
   new Date(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
-export function stateText({ state, until }: Pick<Work, 'state' | 'until'>) {
+function stateText({ state, until }: Pick<Work, 'state' | 'until'>) {
   if (state === 'unknown') return m.activity__unknown()
   if (state === 'blocked') return m.activity__attention()
   if (state === 'queued') return m.run__queued()
@@ -112,7 +111,7 @@ export function stateText({ state, until }: Pick<Work, 'state' | 'until'>) {
   return until === null ? m.activity__waiting() : m.activity__until({ when: time(until) })
 }
 
-export function workLabel({ kind, document }: Pick<Work, 'kind' | 'document'>) {
+function workLabel({ kind, document }: Pick<Work, 'kind' | 'document'>) {
   if (kind === 'review' || kind === 'generation' || kind === 'outreach')
     return m[`activity__${kind}`]({
       document: document === 'letter' ? m.nav__letters() : m.nav__home(),
@@ -325,6 +324,8 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
     void refetch()
   }, [data, refetch])
 
+  // A long list of work is one line for each job, until the person asks for each piece.
+  const [each, showEach] = useState(false)
   const feed = actions.data
   // Work that ended, an update that arrived and a new item each change what the pages show.
   useFollowWork(
@@ -490,7 +491,7 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
             </section>
             {working.length > 0 && (
               <Section open title={m.action__working({ count: working.length })}>
-                {working.length > 5 ? (
+                {working.length > 5 && !each ? (
                   <ul>
                     {byOpportunity(
                       working.map((entry) => ({ jobId: entry.job?.id ?? null, entry })),
@@ -502,6 +503,11 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
                         </li>
                       )
                     })}
+                    <li>
+                      <Button size="sm" variant="ghost" onClick={() => showEach(true)}>
+                        {m.activity__each()}
+                      </Button>
+                    </li>
                   </ul>
                 ) : (
                   <ul className="divide-y">

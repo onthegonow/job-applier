@@ -91,9 +91,8 @@ const pages = {
     'linkedinOutreach',
   ],
   '/app/forms': ['capture', 'fill'],
-  '/app/resume': ['generateReviewedDocument', 'review', 'extractRequirements'],
+  '/app/resume': ['generateReviewedDocument', 'review', 'extractRequirements', 'reviewApplication'],
   '/app/letters': ['refreshLetterPdf'],
-  '/app/workflows': ['reviewApplication', 'discoverOpportunities'],
 } as const
 export type UpdatePage = keyof typeof pages | '/app'
 

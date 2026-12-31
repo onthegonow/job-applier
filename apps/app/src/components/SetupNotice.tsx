@@ -60,7 +60,7 @@ export function GetStarted() {
       </h2>
       <p>{m.mac__setupFirstJob()}</p>
       <Button asChild size="sm">
-        <Link to="/app/workflows">{m.mac__setupTools()}</Link>
+        <Link to="/app/settings">{m.settings__openSettings()}</Link>
       </Button>
       {data && needs.length > 0 && (
         <>

@@ -2,7 +2,6 @@ import { wireHTTP } from '#pikku/http'
 import {
   setRequirementPriority,
   getJobRequirements,
-  listSelectedApplications,
   readRequirementExtraction,
   startRequirementExtraction,
 } from '../functions/workflow/requirements.function.js'
@@ -12,14 +11,6 @@ wireHTTP({
   method: 'get',
   route: '/job-applier/requirements/:jobId',
   func: getJobRequirements,
-  auth: false,
-  middleware: [localOperator],
-})
-
-wireHTTP({
-  method: 'get',
-  route: '/job-applier/selected',
-  func: listSelectedApplications,
   auth: false,
   middleware: [localOperator],
 })

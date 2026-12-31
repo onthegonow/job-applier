@@ -40,11 +40,6 @@ export const RequirementCheckpoint = z.object({
   count: z.number().int().nonnegative(),
 })
 
-export const SelectedJobsInput = z.object({})
-export const SelectedJobsOutput = z.object({
-  jobs: z.array(z.object({ id: z.string(), title: z.string(), company: z.string() })),
-})
-
 export const Extraction = z.object({
   requirements: z
     .array(

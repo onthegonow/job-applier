@@ -23,8 +23,6 @@ import {
   RequirementCheckpoint,
   ResumeCheckStarted,
   SaveExtractionInput,
-  SelectedJobsInput,
-  SelectedJobsOutput,
   StartExtractionInput,
   StartExtractionTaskInput,
 } from '../../job-applier/requirement.schemas.js'
@@ -264,17 +262,6 @@ export const getJobRequirements = pikkuSessionlessFunc({
   output: JobRequirements,
   func: async ({ catalogSheets, kysely }, { jobId }) =>
     editorRequirements(catalogSheets, jobId, undefined, await readJobSearch(kysely)),
-})
-
-export const listSelectedApplications = pikkuSessionlessFunc({
-  description: 'List jobs explicitly selected in the local tracker.',
-  input: SelectedJobsInput,
-  output: SelectedJobsOutput,
-  func: async ({ kysely, catalogSheets }) => ({
-    jobs: (await readTracker(kysely, catalogSheets)).jobs
-      .filter((j) => !j.hiddenFromTracker && !j.applied && j.selected && j.downloaded)
-      .map(({ id, company, title }) => ({ id, company, title })),
-  }),
 })
 
 export const setRequirementPriority = pikkuSessionlessFunc({
