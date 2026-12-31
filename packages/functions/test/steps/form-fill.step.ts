@@ -128,11 +128,10 @@ export const agreesToPrivacyTerms = pikkuScenarioStep<FormRef, FormRef>({
     assert.equal(none.size, 0, 'nothing is answered before the person agrees')
     for (const agrees of [true, false, true]) {
       assert.equal((await set(agrees)).agreeToPrivacyTerms, agrees)
-      const given = [...(await approvedAnswers(app, formId))]
-      assert.deepEqual(
-        given.map(([question, { answer, origin }]) => [question, answer, origin]),
-        agrees ? Object.entries(privacyAnswers).map((each) => [...each, 'privacySetting']) : [],
-      )
+      const given = await approvedAnswers(app, formId)
+      const answers = [...given].map(([question, { answer }]) => [question, answer])
+      assert.deepEqual(Object.fromEntries(answers), agrees ? privacyAnswers : {})
+      for (const { origin } of given.values()) assert.equal(origin, 'privacySetting')
     }
     return { formId }
   },
@@ -150,8 +149,8 @@ export const approvesTheAnswers = pikkuScenarioStep<FormRef, ApprovedForm>({
     for (const field of await readForm(app, formId)) {
       const { label, questionId, questionVersion, suggestion } = field
       const answer = suggestion?.answer ?? typedAnswers[label]
-      // A private question is left to the person.
-      if (!answer) continue
+      // A private question is left to the person, and the setting answered the ones about privacy.
+      if (!answer || label in privacyAnswers) continue
       const about = {
         ...{ jobId, formId, questionId, scope: 'job' as const },
         expectedQuestionVersion: questionVersion,
