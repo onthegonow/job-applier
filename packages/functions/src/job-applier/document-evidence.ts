@@ -207,7 +207,8 @@ export const unjudged = (
   )
 /**
  * Saves findings as the job's assessment. One that an assistant still answers stays, and so does one
- * that was saved or asked for after `seen`. A repeated call changes nothing.
+ * that was saved or asked for after `seen`. Without `seen`, the person approved this text, so one that
+ * is still being answered about an older text gives way. A repeated call changes nothing.
  */
 export const keepAssessment = (
   db: Kysely<DB>,
@@ -219,7 +220,8 @@ export const keepAssessment = (
   lockedApplication(applicationFolder(review.jobId, paths), async () => {
     const there = assessment(review, paths)
     if (there?.revision === review.revision) return
-    if ((seen && seen !== stampOf(there)) || (await beingAnswered(db, there))) return
+    if (seen && seen !== stampOf(there)) return
+    if ((seen || there?.text === review.text) && (await beingAnswered(db, there))) return
     writeAssessment({ ...review, findings, pending: false }, paths)
   })
 /** What a run has to do before it knows how far the résumé covers the requirements. */
