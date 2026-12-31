@@ -1,4 +1,6 @@
+import { loadSqliteRuntime } from '@pikku/migrator-sql/sqlite'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { sql } from 'kysely'
@@ -27,6 +29,7 @@ import '../../.pikku/pikku-bootstrap.gen.js'
 import {
   applyMigrations,
   migratedFile,
+  migrations,
   migrationsBefore,
   openDatabase,
   scratchFile,
@@ -481,7 +484,12 @@ void test('approved lines from before letters had any are all still there', asyn
     .insertInto('jobApplierApprovedMatches')
     .values(matches as never)
     .execute()
-  await applyMigrations(file)
+  await applyMigrations(file, migrationsBefore('0071'))
+  // The settings that leave a reference on the first name of a table that is renamed.
+  const raw = (await loadSqliteRuntime()).open(file)
+  raw.exec('pragma foreign_keys = off; pragma legacy_alter_table = on')
+  raw.exec(readFileSync(join(migrations, '0071-line-approvals.sql'), 'utf8'))
+  raw.close()
   const { approvedMs, ...kept } = line
   const lines = await db.selectFrom('jobApplierApprovedLines').selectAll().execute()
   assert.deepEqual(lines, [{ lineId: 1, ...kept, adaptedFrom: null }])
@@ -493,9 +501,11 @@ void test('approved lines from before letters had any are all still there', asyn
   assert.deepEqual(await db.selectFrom('jobApplierLineApprovals').selectAll().execute(), [
     { approvalId: 1, lineId: 1, how: 'earlier', atMs: approvedMs, version: null },
   ])
-  const { rows } = await sql<{ table: string }>`
-    pragma foreign_key_list(job_applier_approved_matches)`.execute(db)
-  assert.deepEqual([...new Set(rows.map((r) => r.table))], ['job_applier_approved_lines'])
+  assert.deepEqual((await sql`pragma foreign_key_check`.execute(db)).rows, [])
+  const { rows } = await sql<{ name: string }>`
+    select name from sqlite_master where sql like '%approved_lines_next%'
+      or sql like '%approved_matches_next%'`.execute(db)
+  assert.deepEqual(rows, [])
 })
 
 void test('a line shows every application it went out with, whatever happened to it since', async (t) => {
