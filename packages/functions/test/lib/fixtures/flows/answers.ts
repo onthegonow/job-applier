@@ -6,7 +6,7 @@ import {
   bakerRequirements,
   bakerReviewed,
   bakerTailored,
-  judgedMissing,
+  bakerLetterReviewed,
 } from '../areas/documents.js'
 import { listingOf, scores } from '../areas/discovery.js'
 import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/forms.js'
@@ -232,6 +232,6 @@ export const answers: Record<string, Answer> = {
   'review the letter': {
     kind: 'text',
     when: new RegExp(`${letterTask}[^]*${reviewer}`),
-    answer: (task) => ({ ...letter(), ...judgedMissing(task.prompt) }),
+    answer: (task) => bakerLetterReviewed(task.prompt),
   },
 }

@@ -23,6 +23,7 @@ import { desktop } from '@/lib/desktop'
 import { isSubmitted, useJob, useChange, type Job } from '@/lib/tracker'
 import { AssistantNotice } from '@/components/AssistantNotice'
 import { useAutomationRefusal } from '@/lib/provider'
+import { SheetReview } from '@/components/editor/SheetReview'
 import { FieldStatus, useCodexStatus } from '@/components/editor/CodexStatus'
 import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Input } from '@project/blocks/ui/input'
@@ -651,6 +652,9 @@ function ApplicationPage({
   return (
     // A link's question wins over the place this page was last scrolled to.
     <div ref={land ? undefined : attachScroll} className="space-y-4">
+      <div className="flex flex-wrap justify-end">
+        <SheetReview paneKey={'pane:' + job.id + ':form'} />
+      </div>
       <SavedAnswers
         jobId={job.id}
         waiting={sure.length}

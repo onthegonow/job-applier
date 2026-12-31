@@ -99,12 +99,15 @@ export function DataTable<T>({
   hidden = [],
   adjustable = false,
   fillColumn,
+  mergeColumn,
   extraFilter,
   striped,
   unpaged = false,
 }: {
   adjustable?: boolean
   fillColumn?: string
+  /** Rows that follow each other with the same text in this column share one cell for it. */
+  mergeColumn?: string
   extraFilter?: { control: ReactNode; active: boolean; reset: () => void }
   striped?: boolean
   unpaged?: boolean
@@ -312,6 +315,16 @@ export function DataTable<T>({
   const span = table.getVisibleLeafColumns().length
   const groupOf = (row?: (typeof model.rows)[number]) =>
     groupBy && row ? String(row.getValue(groupBy)) : undefined
+  /** How many rows the shared cell of a row spans. 0 when the cell of an earlier row covers it. */
+  const spanOf = (index: number) => {
+    if (!mergeColumn) return 1
+    const same = (a?: (typeof model.rows)[number], b?: (typeof model.rows)[number]) =>
+      !!a && !!b && a.parentId === b.parentId && a.getValue(mergeColumn) === b.getValue(mergeColumn)
+    if (same(model.rows[index - 1], model.rows[index])) return 0
+    let count = 1
+    while (same(model.rows[index], model.rows[index + count])) count++
+    return count
+  }
   const selected = selection ? table.getFilteredSelectedRowModel().rows : []
   const page = current.pagination.pageIndex + 1
   const pages = unpaged ? 1 : Math.max(1, table.getPageCount())
@@ -572,6 +585,7 @@ export function DataTable<T>({
                 ? selectedRow === row.original
                 : undefined
             const selectable = selection ? !selection.disabled : !!onRowSelect
+            const shared = spanOf(index)
             return (
               <Fragment key={row.id}>
                 {heading && emptyGroups(groupOf(model.rows[index - 1]), groupLabel)}
@@ -600,29 +614,33 @@ export function DataTable<T>({
                       : undefined
                   }
                 >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell
-                      key={cell.id}
-                      data-column={cell.column.id}
-                      data-pinned={cell.column.getIsPinned() || undefined}
-                      style={
-                        cell.column.getIsPinned()
-                          ? ({ '--pin-offset': pinOffset(cell.column) } as CSSProperties)
-                          : undefined
-                      }
-                    >
-                      {selection && cell.column.id === 'rowPicker' ? (
-                        <Checkbox
-                          aria-label={selection.label(row.original)}
-                          disabled={selection.disabled}
-                          checked={row.getIsSelected()}
-                          onCheckedChange={(value) => row.toggleSelected(value === true)}
-                        />
-                      ) : (
-                        <Shown content={cell.column.columnDef.cell} context={cell.getContext()} />
-                      )}
-                    </TableCell>
-                  ))}
+                  {row.getVisibleCells().map((cell) => {
+                    const merged = cell.column.id === mergeColumn
+                    return merged && !shared ? null : (
+                      <TableCell
+                        key={cell.id}
+                        rowSpan={merged && shared > 1 ? shared : undefined}
+                        data-column={cell.column.id}
+                        data-pinned={cell.column.getIsPinned() || undefined}
+                        style={
+                          cell.column.getIsPinned()
+                            ? ({ '--pin-offset': pinOffset(cell.column) } as CSSProperties)
+                            : undefined
+                        }
+                      >
+                        {selection && cell.column.id === 'rowPicker' ? (
+                          <Checkbox
+                            aria-label={selection.label(row.original)}
+                            disabled={selection.disabled}
+                            checked={row.getIsSelected()}
+                            onCheckedChange={(value) => row.toggleSelected(value === true)}
+                          />
+                        ) : (
+                          <Shown content={cell.column.columnDef.cell} context={cell.getContext()} />
+                        )}
+                      </TableCell>
+                    )
+                  })}
                 </TableRow>
               </Fragment>
             )

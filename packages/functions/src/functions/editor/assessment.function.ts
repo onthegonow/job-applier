@@ -33,7 +33,11 @@ export const editDocumentCitation = pikkuSessionlessFunc({
   auth: false,
   input: CitationChange,
   output: AssessmentResponse,
-  func: async ({ kysely }, data) => editApplication(kysely, data.jobId, () => changeCitation(data)),
+  func: async ({ kysely }, data, { rpc }) => {
+    const saved = await editApplication(kysely, data.jobId, () => changeCitation(data))
+    await rpc.invoke('keepLinesSoon', { jobId: data.jobId })
+    return saved
+  },
 })
 export const requestDocumentAssessment = pikkuSessionlessFunc({
   description: 'Queue one explicitly requested assessment of a saved draft.',

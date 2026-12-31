@@ -1,6 +1,7 @@
 import { problem } from '@/lib/preview'
 import { Disclosure } from '@/components/Disclosure'
-import { useEffect, useRef, useState } from 'react'
+import { Reused } from '@/components/Reused'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -192,21 +193,46 @@ export function GenerateButton({
     </Dialog>
   )
 }
+/** The letter in parts. A part with `from` ends with a sentence that was approved for that job. */
+function withTags(text: string, reused: { text: string; from: string }[]) {
+  const parts: { part: string; from?: string }[] = []
+  let rest = text
+  for (const { text: sentence, from } of reused) {
+    const end = rest.indexOf(sentence) + sentence.length
+    if (end < sentence.length) continue
+    parts.push({ part: rest.slice(0, end), from })
+    rest = rest.slice(end)
+  }
+  return [...parts, { part: rest }]
+}
 /** The written letter, with the person's yes or no. Nothing uses it before the yes. */
 function LetterProposal({
   state: { decide, runId },
   text,
+  reused = [],
   version,
 }: {
   state: State
   text: string
+  reused?: { text: string; from: string }[]
   version?: string
 }) {
   const answer = (approve: boolean) =>
     runId && version !== undefined && decide.mutate({ approve, runId, version })
   return (
     <div className="space-y-3 rounded-md border p-4">
-      <div className="whitespace-pre-wrap text-base leading-relaxed">{asI18n(text)}</div>
+      <div className="whitespace-pre-wrap text-base leading-relaxed">
+        {withTags(text, reused).map(({ part, from }, i) => (
+          <Fragment key={i}>
+            {asI18n(part)}
+            {from && (
+              <span className="ms-1">
+                <Reused job={from} />
+              </span>
+            )}
+          </Fragment>
+        ))}
+      </div>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={decide.isPending || !version} onClick={() => answer(true)}>
           {m.outline__use()}
@@ -267,7 +293,9 @@ export function ReviewReport({ state, version }: { state: State; version?: strin
                 ? m.outline__applied()
                 : m.gen__changed()}
       </p>
-      {state.waiting && <LetterProposal state={state} text={result.text} version={version} />}
+      {state.waiting && (
+        <LetterProposal state={state} text={result.text} reused={result.reused} version={version} />
+      )}
       <p>
         {m.outline__score({
           matched: result.validation.findings.filter((f) => f.status === 'covered').length,

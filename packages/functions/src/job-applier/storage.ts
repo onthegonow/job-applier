@@ -25,6 +25,7 @@ import {
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -71,6 +72,9 @@ export function jobApplierPaths(root?: string): JobApplierPaths {
     applier: join(root, 'outputs/job-applier'),
   }
 }
+
+/** When a file was last written, in milliseconds. */
+export const savedAt = (path: string) => Math.round(statSync(path).mtimeMs)
 
 export function digest(data: string | Buffer): string {
   return createHash('sha256').update(data).digest('hex')

@@ -2,7 +2,15 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createPlateEditor } from 'platejs/react'
 import { SuggestionPlugin } from '@platejs/suggestion/react'
-import { makeDocument, project, resolveSuggestions, withoutMarks } from '../src/plate/model'
+import {
+  insertSentence,
+  makeDocument,
+  project,
+  resolveSuggestions,
+  suggestLine,
+  withoutMarks,
+} from '../src/plate/model'
+import type { TText } from 'platejs'
 import { resumeSuggestions } from '../src/plate/suggestion'
 import { fixedFields } from '../src/plate/fields'
 
@@ -155,4 +163,46 @@ void test('the fields of one printed line edit as one text and each keeps its ow
   editor.tf.deleteFragment()
   assert.deepEqual(saved(), before)
   assert.ok(project(editor.children).pending.size)
+})
+
+void test('an approved line goes in as a suggestion of its own, and leaves the others alone', () => {
+  const editor = setup()
+  const saved = () => project(editor.children)
+  const line = { text: 'First better bullet', from: 'Baker, Zorblatt', requirementIds: ['one'] }
+  const use = () => {
+    const next = suggestLine(editor.children[1].children as TText[], line, 'mine')
+    editor
+      .getApi(SuggestionPlugin)
+      .suggestion.withoutSuggestions(() =>
+        editor.tf.withNewBatch(() => editor.tf.replaceNodes(next, { at: [1], children: true })),
+      )
+  }
+  use()
+  assert.deepEqual(saved().fields, fields, 'nothing is saved before they accept it')
+  assert.deepEqual([...saved().pending].sort(), ['mine', 't3'])
+  assert.deepEqual(saved().authored.get('mine')?.reused, line)
+  resolveSuggestions(editor, ['mine'], false)
+  assert.deepEqual([saved().fields, [...saved().pending]], [fields, ['t3']])
+  use()
+  resolveSuggestions(editor, ['mine'], true)
+  assert.deepEqual([saved().fields.t2, [...saved().pending]], [line.text, ['t3']])
+  editor.tf.undo()
+  editor.tf.undo()
+  assert.deepEqual([saved().fields, [...saved().pending]], [fields, ['t3']])
+})
+
+void test('an approved sentence goes in at the cursor of a letter, or at its end', () => {
+  const letter = { letter: 'Dear team, I bake.' }
+  const editor = createPlateEditor({
+    plugins: [SuggestionPlugin, fixedFields(new Set(['letter']))],
+    value: makeDocument(letter, []),
+  })
+  const text = () => project(editor.children).fields.letter
+  insertSentence(editor, 'I sell.')
+  assert.equal(text(), 'Dear team, I bake. I sell.')
+  editor.tf.undo()
+  assert.equal(text(), letter.letter)
+  editor.tf.select({ path: [0, 0], offset: 'Dear team,'.length })
+  insertSentence(editor, 'I sell.')
+  assert.equal(text(), 'Dear team, I sell. I bake.')
 })

@@ -10,11 +10,16 @@ import {
   setLearning,
   switchRule,
 } from '../../learning/rules.js'
+import { removeMatch, restoreMatch } from '../../learning/removed-matches.js'
+import { requirementLines } from '../../learning/requirement-lines.js'
 import {
   NoInput,
   RecordedEdit,
   RecoverDecisionsInput,
   RecoveredDecisions,
+  RemoveMatchInput,
+  RequirementLines,
+  RequirementLinesInput,
   RuleKey,
   RulesView,
   RuleSaved,
@@ -105,4 +110,29 @@ export const readRunRules = pikkuSessionlessFunc({
   input: RunRulesInput,
   output: RunRules,
   func: async ({ kysely }, { runId }) => runRules(kysely, runId),
+})
+
+export const readRequirementLines = pikkuSessionlessFunc({
+  description:
+    'List the requirements with the approved résumé lines or letter sentences that show each one.',
+  auth: false,
+  readonly: true,
+  input: RequirementLinesInput,
+  output: RequirementLines,
+  func: async ({ kysely, catalogSheets }, input) =>
+    requirementLines({ kysely, catalogSheets }, input),
+})
+
+export const removeRequirementLine = pikkuSessionlessFunc({
+  description:
+    'Record that a wording does not show a requirement, wherever it stands, or take that back. No résumé or letter changes.',
+  auth: false,
+  input: RemoveMatchInput,
+  output: RemoveMatchInput,
+  func: async ({ kysely }, input) => {
+    const { text, requirementId: id, requirement } = input
+    const change = input.removed ? removeMatch : restoreMatch
+    await change(kysely, text, { id, text: requirement })
+    return input
+  },
 })
