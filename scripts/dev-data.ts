@@ -457,7 +457,13 @@ function onMain(cwd: string, main: string, commit: string) {
  * The commit that dev:live shows: main, and on top of it the branches that are not merged yet. The
  * commits that join them are only ever in that checkout. Which branches they are is in the message.
  */
-export function combine(cwd: string, main: string, before: string, mine?: Loaded, unload?: string) {
+export function combine(
+  cwd: string,
+  main: string,
+  before: string,
+  mine?: Loaded,
+  unload: string[] = [],
+) {
   const git = (...args: string[]) => command(cwd, 'git', ...args)
   const landed = ({ branch, commit }: Loaded) => {
     if (onMain(cwd, main, commit)) return true
@@ -467,7 +473,7 @@ export function combine(cwd: string, main: string, before: string, mine?: Loaded
   }
   const said = (commit: string) => git('log', '-1', '--format=%B', commit)
   const others = loadedIn(said(before)).filter(
-    ({ branch }) => branch !== mine?.branch && branch !== unload,
+    ({ branch }) => branch !== mine?.branch && !unload.includes(branch),
   )
   const all = mine ? [...others, mine] : others
   const gone = new Set(all.filter(landed))
@@ -482,7 +488,7 @@ export function combine(cwd: string, main: string, before: string, mine?: Loaded
       const what = 'conflicts' in merged(cwd, main, commit) || !other ? 'main' : other.branch
       throw new Error(
         [
-          `Not deployed: ${branch} conflicts with ${what} in ${both.conflicts.join(', ')}. The app stays as it is. Rebase one of them and deploy it again, or take one out with --unload <branch>.`,
+          `Not deployed: ${branch} conflicts with ${what} in ${both.conflicts.join(', ')}. The app stays as it is. Rebase one of them and deploy it again, or take out each one that is in the way with --unload <branch>.`,
           ...stacked(cwd, main, branches),
         ].join('\n'),
       )
@@ -617,7 +623,10 @@ async function quiet(there: string) {
 /** How a pull ends when nothing is wrong and the same commit has to be tried again. */
 const later = 75
 
-async function deploy(target: string, { unload, pull }: { unload?: string; pull?: boolean }) {
+async function deploy(
+  target: string,
+  { unload = [], pull }: { unload?: string[]; pull?: boolean },
+) {
   if (!existsSync(join(target, '.git'))) throw new Error('No checkout at ' + target)
   const git = (...args: string[]) => command(target, 'git', ...args)
   const there = join(target, '.pikku-runtime')
@@ -634,7 +643,7 @@ async function deploy(target: string, { unload, pull }: { unload?: string; pull?
   let mine: Loaded | undefined
   const here = (...args: string[]) => command(checkout, 'git', ...args)
   const branch = resolve(checkout) === resolve(target) ? '' : here('branch', '--show-current')
-  if (branch && branch !== 'main' && !unload) {
+  if (branch && branch !== 'main' && !unload.length) {
     if (here('status', '--porcelain'))
       throw new Error(`Not deployed: ${branch} has changes that are not committed.`)
     mine = { branch, commit: here('rev-parse', 'HEAD') }
@@ -1201,7 +1210,7 @@ async function main() {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
     options: {
-      unload: { type: 'string' },
+      unload: { type: 'string', multiple: true },
       pull: { type: 'boolean', default: false },
       data: { type: 'string' },
       from: { type: 'string' },
@@ -1244,7 +1253,7 @@ async function main() {
     return serve(await copySettings(values.from, values.fresh))
   }
   throw new Error(
-    'Use: bun run dev:live [--data <folder>] or bun run dev:copy [--fresh] [--from <folder>] or bun run dev:copy --onboarding [--fresh | --done] or bun run dev:deploy [--checkout <path>] [--unload <branch>]',
+    'Use: bun run dev:live [--data <folder>] or bun run dev:copy [--fresh] [--from <folder>] or bun run dev:copy --onboarding [--fresh | --done] or bun run dev:deploy [--checkout <path>] [--unload <branch>]…',
   )
 }
 if (import.meta.main)
