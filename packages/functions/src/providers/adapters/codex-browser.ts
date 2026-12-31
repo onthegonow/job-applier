@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { Issue } from '../../job-applier/fill-progress.js'
 import { jobApplierPaths, trackerWindow } from '../../job-applier/storage.js'
-import { backgroundRules, formRules } from '../../job-applier/browser-steps.js'
+import { backgroundRules, checkRules, formRules } from '../../job-applier/browser-steps.js'
 import { Blocked, maxUnused, noCall, oneLook, type TaskRequest } from '../contract.js'
 import { stepTools, type BoundSteps } from '../task-steps.js'
 import { ActionError, runTurn, type BrowserHalf, type ToolItem } from './codex-turn.js'
@@ -23,6 +23,7 @@ const toolRules = () =>
     `That window is the one with the pinned Job Applier tracker at ${trackerWindow()}. Never read or edit the tracker through the browser. If absent, the user authorizes creating one new normal browser window for applications with that tracker tab pinned. Reuse an existing exact application tab there. Open new application tabs in that window only. Do not disturb other windows or duplicate an application with answers. If the window cannot be identified safely, return {"blocked":"workspace"}. Keep application tabs open for user review.`,
     'Only when the task fills in fields, use ONE field per cua_repl call. Never loop over fields in a browser tool. Limit native tool calls to at most 3 interactions each. Read file-uploads guidance before uploads. For native upload verify the exact file path selection, then separately confirm the picker selection and Open button. Cancel a failed picker before continuing.',
     'Only when the task asks for a portrait, for each missing portrait including mutuals, match the visible profile img src in the rendered HTML against the current tab pageAssets.list inventory. Use pageAssets.bundle with just that matched asset ID and return its local asset path as photo. Never invoke downloadMedia. Skip if unavailable.',
+    checkRules.person,
   ].join('\n')
 
 // Only an empty Computer Use browser access request belongs to a browser task.

@@ -9,7 +9,12 @@ export const words: Record<z.infer<typeof ActionKind>, string> = {
     'The résumé or cover letter changed after you approved it, so it was not attached. Approve the application again, then fill the form again.',
   documentUnapproved:
     'The résumé or cover letter is not approved, so it was not attached. Approve the application, then fill the form again.',
-  humanCheck: 'The form is filled in. Only its human check is left for you, then go on.',
+  humanCheck:
+    'The form is filled in. Only its human check is left: do it in the form’s browser tab, then go on.',
+  checkInBrowser:
+    'A human check stops a form in your own browser. Do it in that open tab, then choose Go on.',
+  openBrowser:
+    'A form waits for your own browser, such as Brave. Open it, check that your assistant’s extension is connected, then choose Go on.',
   approval: 'A prepared application waits for your yes or no. Tell the main chat.',
   approvalOutdated: 'A prepared application is out of date. Ask the main chat to prepare it again.',
   submit: 'Form complete. Review and submit.',

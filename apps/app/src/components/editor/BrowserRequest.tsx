@@ -1,6 +1,8 @@
 import { problem } from '@/lib/preview'
 import { type Status, CodexNotice } from './CodexStatus'
 import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { desktop } from '@/lib/desktop'
 import { Copy } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
 import { asI18n, m } from '@/i18n/messages'
@@ -39,11 +41,21 @@ export function RequestNotice({
   const change = useChange()
   const refusal = useAutomationRefusal()
   const [checking, check] = useState(false)
+  const client = useQueryClient()
+  const goOn = useMutation({
+    mutationFn: () => desktop.post('/forms/go-on', { jobId: job.id, requestId: item.token }),
+    onSettled: () => client.invalidateQueries({ queryKey: ['actions'] }),
+  })
   // A fill that stopped part-way may have entered something. Only the person can say.
   const unknown = item.kind === 'fill' && status.data?.reason === 'interrupted'
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <CodexNotice status={status} />
+      {status.data?.state === 'running' && status.data.waitsFor && (
+        <Button size="sm" disabled={goOn.isPending} onClick={() => goOn.mutate()}>
+          {m.check__goOn()}
+        </Button>
+      )}
       {status.data?.state === 'blocked' && unknown && !checking && (
         <Button size="sm" variant="outline" onClick={() => check(true)}>
           {m.forms__checkedPage()}
@@ -97,6 +109,7 @@ export function RequestNotice({
       >
         {m.flow__cancel()}
       </Button>
+      {goOn.isError && <span role="alert">{problem(goOn.error, m.flow__error())}</span>}
       {change.isError && <span role="alert">{problem(change.error, m.flow__error())}</span>}
     </div>
   )

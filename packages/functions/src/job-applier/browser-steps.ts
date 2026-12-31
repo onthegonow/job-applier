@@ -7,6 +7,7 @@ import {
   type BackgroundBrowser,
   type Control,
   type Leave,
+  type PageView,
 } from '../services/background-browser.js'
 import type { TaskRequest } from '../providers/contract.js'
 import { taskQueue } from '../providers/task-queue.js'
@@ -18,7 +19,7 @@ import {
   type StepServices,
 } from '../providers/task-steps.js'
 import { approvedText, recordClick, SendContext } from './outreach-steps.js'
-import { openField } from './form-steps.js'
+import { mayBeSent, openField } from './form-steps.js'
 import { formUrl } from './forms.js'
 import { newIntake, receiveIntake } from './scout.js'
 
@@ -39,6 +40,7 @@ const inputs = {
   browser_open: z.strictObject({ url: z.string().max(4000) }),
   browser_read: z.strictObject({
     from: z.number().int().nonnegative().optional(),
+    wait: z.number().int().min(1).max(10).optional(),
   }),
   browser_field: z.strictObject({ ref: Ref }),
   browser_click: z.strictObject({ ref: Ref }),
@@ -58,7 +60,7 @@ const described: Record<Name, string> = {
   browser_open:
     'Open an https address in this task’s own tab and read it. A form that is already open there is shown as it is and never loaded again.',
   browser_read:
-    'Read the page as text. Each control has a number in square brackets, its `ref`. When `next` is a number there is more: read again with `from` set to it. An open menu, list or dialog comes first.',
+    'Read the page as text. Each control has a number in square brackets, its `ref`. When `next` is a number there is more: read again with `from` set to it. An open menu, list or dialog comes first. With `wait` it first waits that many seconds, for a page that is not ready yet.',
   browser_field:
     'Read one element in full by its ref: the exact value of a field, or the whole text of anything else. For a combobox `shown` is the choice it shows, also when its value is empty.',
   browser_click:
@@ -85,7 +87,25 @@ const toolsFor = (names: Name[]) =>
 
 /** What holds in every browser while an application form is filled in. */
 export const formRules =
-  'Two things hold only while the task fills in an application form. A check for robots inside the form is left untouched for the person, and the rest of the form is filled as the task says. An assignment with `consent` comes from Job Applier, not from the page: it is the person’s own consent to this employer’s privacy or data storage terms, given in the app at the time it names. Enter its `answer` in that one field, also when an earlier message in this thread told you to leave consent alone. Agree to nothing else.'
+  'This holds only while the task fills in an application form. An assignment with `consent` comes from Job Applier, not from the page: it is the person’s own consent to this employer’s privacy or data storage terms, given in the app at the time it names. Enter its `answer` in that one field, also when an earlier message in this thread told you to leave consent alone. Agree to nothing else.'
+
+const anyCheck =
+  'These rules are for a human check, such as a CAPTCHA or Turnstile, on an employer’s application page that the task reads or fills in. Only the person does such a check. Never solve it, click in it or tick its box, never use a service that solves it, and never get around it or disguise the browser. One that clears by itself while you wait is fine: go on. A badge that asks for nothing is no check. LinkedIn’s own checks are always `{"blocked":"review"}`.'
+const maySend =
+  'If something you did may have sent the application, touch nothing more and answer `{"blocked":"mayBeSent"}`, whatever the page shows then, also a human check.'
+/** What a human check on an application page means, for the browser that the worker is in. */
+export const checkRules = {
+  background: [
+    anyCheck,
+    'Look for such a check when the page opens and again before you finish. If there is one, call `browser_read` with `wait` set to 10, at most twice. If it stays, or the site refuses this browser as automated instead of showing the form, stop at once, also with the form half filled, and answer `{"blocked":"humanCheck"}`. Job Applier then moves the same application to the person’s own browser. Nothing else gets that answer: not a sign-in, not a missing answer, not a slow page.',
+    maySend,
+  ].join(' '),
+  person: [
+    anyCheck,
+    'Give such a check up to 20 seconds. If it stays and keeps you from the form, stop, leave the tab open and answer `{"blocked":"humanCheck"}`: Job Applier asks the person to do it in that tab. If the fields can still be used, leave the check alone, do the rest of the task and report it with `humanCheck`.',
+    maySend,
+  ].join(' '),
+}
 
 /** The same words for every assistant. They go before the task and name the tools it means. */
 export const backgroundRules = [
@@ -95,6 +115,7 @@ export const backgroundRules = [
   'A page can fill in late. When something the task needs is not visible yet, such as the signed-in account or a control, call `browser_read` again before you stop. A long page comes in parts: while `next` is a number, read on with `from` set to it, and say that something is not there only once you have read every part. A menu, list or dialog that is open comes first, under “(open on top of the page)”. `{"blocked":"review"}` is only for a problem that the page really shows.',
   'Read a field’s full value with `browser_field`. Work on one field at a time. Where the task says to save a captured listing through a local intake page, call `browser_save_listing` instead and never open that page.',
   'An answer with `refused` says that the app does not allow this. Do not try it in another way. An answer with `stop` ends the work: a sign-in, a check for robots, or a window the person is using. Then answer with its `blocked`. If a page itself shows a login, a code or a check for robots, stop too. Never enter a password or a code.',
+  checkRules.background,
   formRules,
   'When you must stop, answer `{"blocked":"tab"}` for a missing or different page, or `{"blocked":"review"}` for anything that needs the person. You save no images here, so leave every `photo` out.',
 ].join('\n')
@@ -145,6 +166,8 @@ type Limits = {
   /** The app itself compares what was typed, and only then may it be sent. */
   compares?: boolean
   file?: () => Promise<{ path: string; key: string } | null>
+  /** Told once a click was made: the page that followed, or null when it cannot be shown. */
+  clicked?: (page: PageView | null) => Promise<unknown>
 }
 
 async function limits(
@@ -177,6 +200,11 @@ async function limits(
         if (!field || field.file) return 'There is no assignment to type now.'
         // A written answer goes in word for word. A choice can have its own label on the page.
         return field.written && value !== field.answer ? 'This is not the approved answer.' : null
+      },
+      // Nothing here presses Submit. A page that leaves the form after a click may still have sent it.
+      clicked: async (page) => {
+        if (page && formUrl(page.url) === url) return
+        await mayBeSent(services.kysely, inner)
       },
       file: async () => (field?.file ? { path: field.file, key: field.key } : null),
     }
@@ -220,7 +248,10 @@ async function act(
 ): Promise<unknown> {
   const { leave } = may
   if (name === 'browser_open') return browser.open(leave, inputs[name].parse(given).url)
-  if (name === 'browser_read') return browser.read(leave, inputs[name].parse(given).from)
+  if (name === 'browser_read') {
+    const { from, wait } = inputs[name].parse(given)
+    return wait ? browser.wait(leave, wait) : browser.read(leave, from)
+  }
   const { ref } = z.object({ ref: Ref }).parse(given)
   const gone = refuse('This control is not on the page any more. Read the page again.')
   if (name === 'browser_field') return (await browser.field(leave, ref)) ?? gone
@@ -242,7 +273,15 @@ async function act(
   if (!(name === 'browser_click' && may.compares && onlyOpens(control))) await begins()
   if (name === 'browser_click') {
     const refused = await may.click(control)
-    return refused ? refuse(refused) : browser.click(leave, ref, control)
+    if (refused) return refuse(refused)
+    try {
+      const page = await browser.click(leave, ref, control)
+      await may.clicked?.(page)
+      return page
+    } catch (error) {
+      await may.clicked?.(null)
+      throw error
+    }
   }
   if (name === 'browser_set') {
     const { value } = inputs[name].parse(given)

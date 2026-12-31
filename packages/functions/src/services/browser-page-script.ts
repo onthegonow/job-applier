@@ -213,7 +213,7 @@ self.jobApplier = {
     await self.jobApplier.settle()
   },
   /** A page that fills in later is still for a moment first. */
-  wait: () => new Promise((resolve) => setTimeout(resolve, 1000)).then(() => self.jobApplier.settle()),
+  wait: (seconds = 1) => new Promise((resolve) => setTimeout(resolve, seconds * 1000)).then(() => self.jobApplier.settle()),
   /**
    * The text under a heading, up to the next heading of its rank, without the page's own buttons.
    * Its more is the button that shows the rest.

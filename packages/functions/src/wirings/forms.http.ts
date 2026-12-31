@@ -5,6 +5,7 @@ import {
   editLocalSubmissionQuestion,
   listLocalSubmissionQuestions,
   getLocalSubmissionForm,
+  goOnInBrowser,
   listLocalApprovedAnswerEvidence,
   listLocalSubmissionAnswerHistory,
   listLocalSubmissionForms,
@@ -88,6 +89,13 @@ wireHTTP({
   method: 'post',
   route: '/forms/fill/read',
   func: readAnswerFill,
+  auth: false,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/forms/go-on',
+  func: goOnInBrowser,
   auth: false,
   middleware: [localOperator],
 })

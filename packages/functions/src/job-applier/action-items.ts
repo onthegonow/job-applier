@@ -65,6 +65,9 @@ export type Sources = {
     kind: string
     reason: string | null
     document: string | null
+    /** Only for one that goes on by itself once the person did this in their own browser. */
+    state?: string
+    waitsFor?: string | null
   }[]
   mail: { messageId: string; movesForward: string; kind: string }[]
   /** Emails with an offer that are filed to a job. */
@@ -219,10 +222,17 @@ export function listItems(s: Sources): Draft[] {
     if (!request) continue
     // A fill that stopped half-way may have typed into the employer's form.
     const interrupted = request.kind === 'fill' && run.reason === 'interrupted'
+    const waits = run.state === 'running' && run.waitsFor
     const withheld = withheldReasons.find((reason) => reason === run.reason)
     out.push(
       item(
-        interrupted ? 'fillInterrupted' : (withheld ?? 'browserBlocked'),
+        waits
+          ? waits === 'browser'
+            ? 'openBrowser'
+            : 'checkInBrowser'
+          : interrupted
+            ? 'fillInterrupted'
+            : (withheld ?? 'browserBlocked'),
         job.id,
         run.requestId,
         '',
@@ -536,7 +546,7 @@ export function workItems(w: Workload): Work[] {
       const fields = request?.progress?.fields ?? []
       const started = request?.state === 'running' || request?.state === 'blocked'
       out.push(
-        work(kind, job.id, token, request?.state ?? 'unknown', {
+        work(kind, job.id, token, request?.waitsFor ? 'waiting' : (request?.state ?? 'unknown'), {
           route: kind === 'lead' ? '/app/outreach' : '/app/forms',
           progress:
             started && fields.length

@@ -21,6 +21,15 @@ export const TurnProgress = z.object({
   /** Its browser could not do it and nothing was begun, so it goes on in another one. */
   moves: z.boolean(),
 })
+/** What only the person can do before a request goes on. */
+export const WaitsFor = z.enum(['humanCheck', 'browser'])
+/** What follows an answer: nothing, the person's own browser now, or that browser once they say so. */
+export const AfterCheck = z.object({
+  next: z.enum(['none', 'again', 'wait']),
+  /** The rounds left, as the names of their steps. */
+  rounds: z.array(z.string()),
+})
+export const PersonReady = z.object({ ready: z.boolean() })
 export const TurnFailure = TurnTicket.extend({ message: z.string() })
 export const FieldIssue = z.enum([
   'browser',
@@ -58,6 +67,10 @@ export const CodexStatus = TurnState.extend({
   assistant: z.string().optional(),
   /** Epoch milliseconds, when a usage limit's reset time is known. */
   resumeAt: z.number().optional(),
+  /** Why it left Job Applier's own browser for the person's. */
+  movedFor: z.enum(['humanCheck']).nullish(),
+  /** What the person does in their own browser before it goes on. */
+  waitsFor: WaitsFor.nullish(),
 })
 export const CodexKind = z.enum(['capture', 'fill', 'lead', 'review', 'download'])
 export const CodexRun = TurnRequest.extend({

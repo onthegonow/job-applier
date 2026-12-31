@@ -19,12 +19,17 @@ import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
 
 export { RequestStatus, requestStatus }
 const requests = 'jobApplierCodexRuns'
-/** Browser requests that stopped. Only IDs and the reason's code, never what was asked. */
+/** Browser requests that stopped, or wait for the person. Only IDs and the reason's code, never what was asked. */
 export const stoppedRequests = (db: Store) =>
   db
     .selectFrom(requests)
-    .select(['requestId', 'jobId', 'kind', 'reason', 'document'])
-    .where('state', '=', 'blocked')
+    .select(['requestId', 'jobId', 'kind', 'reason', 'document', 'state', 'waitsFor'])
+    .where((e) =>
+      e.or([
+        e('state', '=', 'blocked'),
+        e.and([e('state', '=', 'running'), e('waitsFor', 'is not', null)]),
+      ]),
+    )
     .execute()
 
 /** Whether an assistant has this assessment, or gets it soon. One whose request stopped has nobody. */

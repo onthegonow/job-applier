@@ -1,4 +1,5 @@
-import { BadRequestError } from '#pikku/error'
+import { BadRequestError, ConflictError } from '#pikku/error'
+import { goOn } from '../../job-applier/form-steps.js'
 import { editApplication } from '../../job-applier/submission.js'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import {
@@ -21,6 +22,8 @@ import {
   FormListInput,
   FormListOutput,
   FormRef,
+  GoOnInput,
+  GoOnOutput,
   HistoryInput,
   HistoryOutput,
   QuestionEditInput,
@@ -115,4 +118,18 @@ export const editLocalSubmissionQuestion = pikkuSessionlessFunc({
   input: QuestionEditInput,
   output: QuestionEditOutput,
   func: async ({ catalogSheets }, data) => editSubmissionQuestion(catalogSheets, data),
+})
+
+export const goOnInBrowser = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Go on with a form that waits for the person: they did the human check in the tab of their own browser, or opened and connected that browser. Call it only once the person says so, and never do the check for them. `requestId` follows `request:` in the action item’s `focus`.',
+  auth: false,
+  input: GoOnInput,
+  output: GoOnOutput,
+  func: async ({ kysely }, request) => {
+    if (!(await goOn(kysely, request)))
+      throw new ConflictError('This form does not wait for you any more.')
+    return { goesOn: true }
+  },
 })

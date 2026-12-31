@@ -10,6 +10,8 @@ export const ActionKind = z.enum([
   'documentChanged',
   'documentUnapproved',
   'humanCheck',
+  'checkInBrowser',
+  'openBrowser',
   'approval',
   'approvalOutdated',
   'submit',

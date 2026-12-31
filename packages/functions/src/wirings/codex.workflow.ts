@@ -92,6 +92,45 @@ export const dispatchCodex = pikkuWorkflowFunc({
             }
           }
         }
+        // A human check on the application page. The same request then goes to the person's own
+        // browser and begins again from the start. If the check is there too, only they do it.
+        const check = await workflow.do('Look for a human check', 'lookForHumanCheck', started, {
+          retries: 2,
+          retryDelay: '2s',
+        })
+        let next = check.next
+        for (const round of check.rounds) {
+          if (next !== 'none') {
+            if (next === 'wait')
+              await workflow.waitFor(`Wait for the person ${round}`, {
+                check: 'checkPersonReady',
+                input: started,
+                until: (r) => r.ready,
+                every: '15s',
+                timeout: '24h',
+              })
+            started = await workflow.do(
+              `Begin again in the person’s browser ${round}`,
+              'startAssistantTurn',
+              assigned,
+              { retries: 0 },
+            )
+            await workflow.waitFor(`Wait for the person’s browser ${round}`, {
+              check: 'checkAssistantTurn',
+              input: started,
+              until: (r) => r.done,
+              every: '15s',
+              timeout: '12h',
+            })
+            const after = await workflow.do(
+              `Look for a human check again ${round}`,
+              'lookForHumanCheck',
+              started,
+              { retries: 2, retryDelay: '2s' },
+            )
+            next = after.next
+          }
+        }
         await workflow.do('Save the checked result', 'saveAssistantTurn', started, {
           retries: 2,
           retryDelay: '2s',

@@ -12,9 +12,12 @@ import { setBrowserSeatsForTests } from '../../src/providers/contract.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { approvedFill } from '../job-applier/fixtures/approved-fill.js'
+import { standInChrome } from '../lib/fixtures/stand-in-chrome.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
+import { freshDatabase } from '../lib/fixtures/synthetic.js'
 import { claudeHasPlugin } from '../lib/fixtures/assistant-server.js'
 
+const act = 'browser.act' as const
 const forms = [
   { jobId: '42', url: 'https://example.org/apply', answer: '7' },
   { jobId: '43', url: 'https://example.org/other', answer: '9' },
@@ -105,4 +108,64 @@ void test('two browser workers keep to their own tabs, and a lost one frees its 
   )
   assert.deepEqual([(await state(0)).state, (await state(0)).reason], ['blocked', 'interrupted'])
   assert.equal((await state(1)).state, 'done')
+})
+
+void test('Claude goes from a human check in the app’s browser to the person’s own', async (t) => {
+  const { url } = forms[0]
+  const env = {
+    JOB_APPLIER_CLAUDE_APP: tmpdir(),
+    JOB_APPLIER_BROWSER_BIN: standInChrome({ '/apply': { text: 'Invented human check' } }),
+  }
+  const app = await localApp(t, { synthetic: true, env })
+  const { db, paths } = app
+  await db.deleteFrom('jobApplierCatalogRows').execute()
+  await db.insertInto('jobApplierBackgroundBrowser').values({ id: 1, inUse: 1 }).execute()
+  claudeHasPlugin()
+  chooseAssistant('claude')
+  const ticket = await approvedFill(db, localSheetStore(db, undefined, paths), paths)
+  const { requestId: taskId } = ticket
+  await db
+    .updateTable('jobApplierCodexRuns')
+    .set({ updatedAt: Date.now() - 60_000 })
+    .execute()
+  await app.start()
+  await app.schedule('startSavedRequests')
+  const queue = taskQueue(db)
+  const claim = async () => {
+    await until('the task', async () => (await queue.waiting()).length === 1)
+    const worker = 'job-applier:browser-worker'
+    return (await app.rpc().invoke('claimAssistantTask', { taskId, sessionId: 'one', worker }))
+      .claim!
+  }
+  const first = await claim()
+  assert.match(first.prompt, /Job Applier’s own browser/)
+  const { claimToken } = first
+  const step = { taskId, claimToken, name: 'browser_open', input: { url } }
+  assert.equal((await app.rpc().invoke('answerAssistantTaskStep', step)).live, true)
+  // A field was begun, and still the form may be entered again: nothing was sent.
+  await queue.startedWork(taskId)
+  const blocked = '{"blocked":"humanCheck"}'
+  assert.equal((await queue.submit(taskId, claimToken, blocked)).result, 'accepted')
+  const second = await claim()
+  assert.match(second.prompt, /Claude in Chrome/)
+  assert.match(second.prompt, /leave the tab open and answer `{"blocked":"humanCheck"}`/)
+  assert.equal(await queue.browserOut(), 'person')
+  await queue.submit(taskId, second.claimToken, blocked)
+  await until('the wait', async () => (await lookup(db, ticket))!.waitsFor === 'humanCheck')
+})
+
+void test('work that is done once can be asked again only after it was reopened', async () => {
+  const queue = taskQueue(await freshDatabase())
+  const task = { taskId: 'once', provider: 'chatgpt', kind: act, deadlineMs: 60_000, once: true }
+  assert.equal(await queue.begin(task), true)
+  await queue.store(task, Date.now(), { answer: '{"blocked":"humanCheck"}' })
+  assert.equal(await queue.begin(task), false)
+  await queue.reopen(task.taskId)
+  assert.equal(await queue.begin(task), true)
+  // One that is still at work, or whose outcome is unknown, is never reopened.
+  await queue.reopen(task.taskId)
+  assert.equal(await queue.begin(task), false)
+  await queue.giveUp(task.taskId)
+  await queue.reopen(task.taskId)
+  assert.equal(await queue.begin(task), false)
 })

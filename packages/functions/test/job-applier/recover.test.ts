@@ -8,6 +8,8 @@ import { readTracker, updateTracker } from '../../src/job-applier/tracker.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
 import { answerStep } from '../../src/providers/task-steps.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
+import { setEnv } from '../lib/fixtures/set-env.js'
+import { standInChrome } from '../lib/fixtures/stand-in-chrome.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { approvedFill, page } from './fixtures/approved-fill.js'
 import { browserAssistant, field } from './fixtures/browser-assistant.js'
@@ -564,13 +566,129 @@ void test('a fill cancelled half-way gives out no more fields and is withdrawn',
 
 void test('a worker that stops for a reason blocks the request with that reason', async (t) => {
   const host = await waitingFill(t)
+  // Only a human check moves a form that was begun out of the app's own browser.
+  await host.db.updateTable('jobApplierCodexRuns').set({ browser: 'background' }).execute()
   assert.deepEqual(await host.call('approved_form_answers', { url: page + '/other' }), {
     stop: true,
     blocked: 'tab',
   })
   await host.browser().collect(host.ticket.requestId, async () => ({ blocked: 'tab' }))
   const row = await host.ends(host.ticket)
-  assert.deepEqual([row.state, row.reason], ['blocked', 'tab'])
+  assert.deepEqual([row.state, row.reason, row.movedFor], ['blocked', 'tab', null])
+  assert.equal(host.turns().length, 1)
+})
+
+/**
+ * An invented form with an invented human check, in the app's own browser. `check` says whether the
+ * check clears while the worker waits, stays, or shows only on the page after a click.
+ */
+async function checkedForm(t: TestContext, check: 'clears' | 'stays' | 'after a click') {
+  const { pathname } = new URL(page)
+  const open = 'Invented human check open'
+  const box = { name: 'Years of experience', role: 'textbox' }
+  setEnv(t, {
+    JOB_APPLIER_BROWSER_BIN: standInChrome({
+      [pathname]: {
+        ...(check === 'clears' ? { rebuilds: true } : {}),
+        text: check === 'stays' ? open : '',
+        controls: [
+          { ...box, ...(check === 'clears' ? { notes: ' check', later: ' passed' } : {}) },
+          { name: 'Look closer', to: '/invented-check' },
+        ],
+      },
+      '/invented-check': { text: open },
+    }),
+  })
+  const host = await app(t)
+  host.later()
+  const inUse = { id: 1, inUse: 1 }
+  await host.db.insertInto('jobApplierBackgroundBrowser').values(inUse).execute()
+  const ticket = await host.fill()
+  await host.start()
+  await host.check()
+  const row = async () => (await lookup(host.db, ticket))!
+  const answer = { review: true, valid: true, nextAction: 'submit' }
+  type Page = { text?: string; stop?: boolean; refused?: string }
+  return {
+    ...host,
+    ticket,
+    row,
+    items: async () =>
+      ((await host.post('/editor/actions', {})).items as { kind: string }[]).map(
+        ({ kind }) => kind,
+      ),
+    goOn: () => host.post('/forms/go-on', ticket),
+    /** The turn that is asked now, done as the instructions say. */
+    async turn(nth: number, there?: object) {
+      await until('turn ' + nth, () => host.turns().length >= nth)
+      const { steps } = host.turns()[nth - 1]
+      const call = (name: string, input: unknown) =>
+        answerStep(host.services() as never, steps!, { name, input }) as Promise<Page>
+      const enter = async () => {
+        await call('approved_form_answers', { url: page })
+        await call('report_form_field', { number: 1, state: 'filled' })
+        return answer
+      }
+      await host.browser().collect(ticket.requestId, async () => {
+        // The person's browser is not driven here: `there` is what its worker found.
+        if (steps!.handler !== 'browser') return there ?? enter()
+        let seen = await call('browser_open', { url: page })
+        if (check === 'after a click') {
+          await enter()
+          seen = await call('browser_click', { ref: 2 })
+        } else seen = await call('browser_read', { wait: 1 })
+        return seen.text!.includes(open) ? { blocked: 'humanCheck' } : enter()
+      })
+      return steps!.handler
+    },
+  }
+}
+
+void test('a human check that clears by itself is no reason to leave the background browser', async (t) => {
+  const host = await checkedForm(t, 'clears')
+  assert.equal(await host.turn(1), 'browser')
+  const { state, browser, movedFor } = await host.ends(host.ticket)
+  assert.deepEqual([state, browser, movedFor], ['done', 'background', null])
+  assert.equal(host.turns().length, 1)
+})
+
+void test('a human check that stays moves the form to the person’s browser, where only they do it', async (t) => {
+  const host = await checkedForm(t, 'stays')
+  assert.equal(await host.turn(1), 'browser')
+  // Asked again from the start, with the same approved answers, and without a question.
+  await until('the move', () => host.turns().length === 2)
+  const moved = await host.row()
+  assert.deepEqual([moved.browser, moved.movedFor], ['person', 'humanCheck'])
+  assert.equal(host.turns()[0].prompt, host.turns()[1].prompt)
+  await host.turn(2, { blocked: 'browser' })
+  await until('the wait', async () => (await host.row()).waitsFor === 'browser')
+  assert.ok((await host.items()).includes('openBrowser'))
+  await host.goOn()
+  await host.turn(3, { blocked: 'humanCheck' })
+  await until('the check', async () => (await host.row()).waitsFor === 'humanCheck')
+  // A restart changes nothing, and nothing is asked before the person says that it is done.
+  await host.kill()
+  await host.start()
+  await host.check()
+  assert.ok((await host.items()).includes('checkInBrowser'))
+  assert.equal((await status(host.db, host.ticket)).waitsFor, 'humanCheck')
+  assert.equal(host.turns().length, 3)
+  await host.goOn()
+  assert.equal(await host.turn(4), 'form')
+  const row = await host.ends(host.ticket)
+  assert.deepEqual([row.state, row.browser, row.waitsFor], ['done', 'person', null])
+  assert.equal((await host.job()).applied, '')
+  assert.equal(host.turns().length, 4)
+})
+
+void test('a human check after a click that may have sent the form is uncertain, with no second try', async (t) => {
+  const host = await checkedForm(t, 'after a click')
+  await host.turn(1)
+  const row = await host.ends(host.ticket)
+  assert.deepEqual([row.state, row.reason, row.movedFor], ['blocked', 'interrupted', null])
+  assert.ok((await host.items()).includes('fillInterrupted'))
+  await host.check()
+  assert.equal(host.turns().length, 1)
 })
 
 void test('a capture waits for a desktop worker through a restart, and is saved once', async (t) => {
