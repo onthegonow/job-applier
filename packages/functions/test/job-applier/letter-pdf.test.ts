@@ -567,8 +567,9 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   assert.equal(attached.length, 2)
   assert.match(readFileSync(attached[1], 'utf8'), /I run a bakery/)
   // A letter that changed after the yes is not attached, and the person hears why.
-  const fifth = await letter('Dear team,\n\nI run two bakeries, and I would run your shop.')
-  await decide('letter', fifth)
+  const later = 'Dear team,\n\nI run two bakeries, and I would run your shop.'
+  await letter(later)
+  await settle(later)
   const since = await documents()
   assert.deepEqual([since.resume, since.letter], ['ready', 'changed'])
   assert.equal(withheldDocument(upload, since), 'documentChanged')
