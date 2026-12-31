@@ -154,7 +154,8 @@ void test('unmerged branches stay loaded together, and go once main has them', p
   assert.equal(combine(repo, main, both.to).to, both.to)
   const c = commit(main, 'feat/c', 'a.txt', 'three')
   assert.throws(() => combine(repo, main, both.to, c), /feat\/c conflicts with feat\/a in a\.txt/)
-  assert.deepEqual(combine(repo, main, both.to, c, 'feat/a').branches, ['feat/b', 'feat/c'])
+  assert.deepEqual(combine(repo, main, both.to, c, ['feat/a']).branches, ['feat/b', 'feat/c'])
+  assert.equal(combine(repo, main, both.to, undefined, ['feat/a', 'feat/b']).to, main)
   // A newer commit of the same branch takes the place of the older one.
   const newer = commit(main, 'feat/a', 'a.txt', 'four')
   assert.equal(git('show', combine(repo, main, both.to, newer).to + ':a.txt'), 'four')
