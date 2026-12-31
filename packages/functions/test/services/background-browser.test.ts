@@ -212,7 +212,9 @@ async function realBrowser() {
       if (request.url!.startsWith(portraits)) {
         const name = request.url!.split('/')[4]
         asked.push(name)
-        response.writeHead(200, { 'content-type': 'image/png' }).end(picture(name))
+        response.writeHead(200, { 'content-type': 'image/png' })
+        // One is as large as a photo of 800 pixels can be.
+        response.end(Buffer.concat([picture(name), Buffer.alloc(name === 'ann' ? 1_500_000 : 0)]))
         return
       }
       const page = pages[request.url!.split('?')[0]]?.(request.headers.cookie)
@@ -423,7 +425,12 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
         const { found, note } = await browser.portraits(leave)
         notes.push(note)
         assert.deepEqual([...asked].sort(), before, 'It asked the site for something')
-        return found.map(({ profile, bytes }) => [profile, bytes.subarray(70).toString()])
+        const large = found.some(({ bytes }) => bytes!.length > 1_500_000)
+        assert.equal(large, path === 'in/synthetic-ann/')
+        return found.map(({ profile, bytes }) => [
+          profile,
+          bytes!.subarray(70).toString().replaceAll('\0', ''),
+        ])
       }
       const of = (slug: string, name: string) => [`${at}in/${slug}/`, name]
       assert.deepEqual(await taken('in/alex-sample/'), [of('alex-sample', 'alex')])
@@ -434,7 +441,7 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       // The log says why, and names nobody.
       assert.match(
         notes.at(-1)!,
-        /^profile: 1 pictures, 0 taken; 1 another label; \(another label\) img\[src alt\]<section\[\] no link /,
+        /^profile: 1 pictures; 1 another label; \(another label\) img\[src alt\]<section\[\] no link /,
       )
       assert.deepEqual(await taken('search/results/people/?network=x'), [
         of('drew-example', 'drew'),

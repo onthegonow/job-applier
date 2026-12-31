@@ -10,7 +10,8 @@ import { digest, localIntakeUrl } from './storage.js'
 
 const bucket = 'files'
 const folder = 'outreach-photos/'
-const mostBytes = 256_000
+/** Well above a portrait of 800 pixels, the largest that LinkedIn shows. */
+const mostBytes = 2_000_000
 const linkLastsSeconds = 60 * 60
 
 /** Photos are taken only for a search for people, never for a send or the regular check. */
@@ -30,25 +31,44 @@ function kindOf(bytes: Buffer) {
   if (bytes.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) return 'png'
   if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP')
     return 'webp'
+  // Its first box lists the formats a reader may use.
+  if (bytes.toString('latin1', 4, 8) === 'ftyp') {
+    const brands = bytes.toString('latin1', 8, Math.min(bytes.readUInt32BE(0), 64))
+    if (/^(?:.{4})*avi[fs]/s.test(brands)) return 'avif'
+  }
   return null
 }
 /** The name holds no person's name, because storage logs its keys. */
 const keyOf = (runId: string, id: string) => `${folder}${runId}/${digest(id)}.`
 
-/** Keeps the first photo of each person until the search is saved. */
+/** Keeps the first photo of each person until the search is saved, and says what became of each. */
 async function keep(content: ContentService, runId: string, found: Portrait[]) {
-  if (!found.length) return
+  const ends: string[] = []
+  if (!found.length) return ends
   const had = await content.listFilesByPrefix(bucket, `${folder}${runId}/`)
   for (const { profile, bytes } of found) {
     const id = linkedInProfile.safeParse(profile).data
-    const kind = kindOf(bytes)
-    if (!id || !kind || bytes.length > mostBytes) continue
-    const key = keyOf(runId, id)
-    if (had.some((each) => each.startsWith(key))) continue
-    await content.writeFile({ bucket, key: key + kind, stream: Readable.from([bytes]) })
-    had.push(key + kind)
+    const kind = bytes && kindOf(bytes)
+    const key = id && keyOf(runId, id)
+    if (!key) ends.push('without a usable profile address')
+    else if (!bytes) ends.push('without bytes')
+    else if (!kind) ends.push(`of an unknown kind (${bytes.toString('hex', 0, 12)})`)
+    else if (bytes.length > mostBytes)
+      ends.push(`too large (${Math.round(bytes.length / 1000)} kB)`)
+    else if (had.some((each) => each.startsWith(key))) ends.push('there already')
+    else {
+      await content.writeFile({ bucket, key: key + kind, stream: Readable.from([bytes]) })
+      had.push(key + kind)
+      ends.push('saved')
+    }
   }
+  return ends
 }
+/** The same words once, with how often: "2 saved, 1 without bytes". */
+const counted = (words: string[]) =>
+  [...new Set(words)]
+    .map((word) => `${words.filter((each) => each === word).length} ${word}`)
+    .join(', ')
 
 type Log = { info: (message: string) => void; warn: (message: string) => void }
 
@@ -65,8 +85,8 @@ export async function takePhotos(
 ) {
   try {
     const { found, note } = await browser.portraits(leave)
-    if (browser.notes(leave, note)) logger?.info('Outreach photos, ' + note)
-    await keep(content, runId, found)
+    const line = [note, counted(await keep(content, runId, found))].filter(Boolean).join('; ')
+    if (browser.notes(leave, line)) logger?.info('Outreach photos, ' + line)
   } catch (error) {
     // The page moved on, or the browser let go of the picture. The initials stay.
     const reason = error instanceof Error ? error.message : ''
@@ -85,7 +105,20 @@ export async function photosFrom(content: ContentService, runId: string, { leads
     )
   await keep(content, runId, exported)
   const keys = await content.listFilesByPrefix(bucket, `${folder}${runId}/`)
-  return (id: string) => keys.find((key) => key.startsWith(keyOf(runId, id)))
+  return {
+    photoOf: (id: string) => keys.find((key) => key.startsWith(keyOf(runId, id))),
+    /** What became of the photos, for the log. One can be of a page that no lead came from. */
+    outcome({ leads }: Board) {
+      const contacts = leads.flatMap((lead) => lead.mutualProfiles ?? [])
+      const used = new Set([...leads, ...contacts].map(({ photo }) => photo))
+      const without = (people: { photo?: string }[]) =>
+        `${people.filter(({ photo }) => photo === undefined).length} of ${people.length}`
+      return (
+        `search saved: ${keys.length} photos, ${keys.filter((key) => !used.has(key)).length} not used; ` +
+        `without a photo: ${without(leads)} leads, ${without(contacts)} shared contacts`
+      )
+    },
+  }
 }
 
 /** Gives a photo to everybody on a board who has none, except where the person removed it. */

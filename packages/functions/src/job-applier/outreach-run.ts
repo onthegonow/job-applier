@@ -526,16 +526,19 @@ export async function saveSearch(
   db: Store,
   input: z.infer<typeof OutreachSearchAnswer>,
   content: ContentService,
+  logger: { info: (message: string) => void },
 ) {
   const { runId, jobId, task } = input
   const result = await collect<SearchResult>(db, task, SearchAnswer)
-  const photoOf = await photosFrom(content, runId, result)
-  return inTransaction(db, async (tx) => {
+  const photos = await photosFrom(content, runId, result)
+  let outcome = ''
+  const saved = await inTransaction(db, async (tx) => {
     const b = await loadBoard(tx, jobId)
     if (b?.searchRun !== runId) return { checked: false }
     const prior = new Map(b.leads.map((l) => [l.id, { ...l }]))
     merge(b, result)
-    await addPhotos(tx, b, photoOf)
+    await addPhotos(tx, b, photos.photoOf)
+    outcome = photos.outcome(b)
     await saveBoard(tx, jobId, b)
     for (const [position, l] of b.leads.entries()) {
       const before = prior.get(l.id)
@@ -545,6 +548,8 @@ export async function saveSearch(
     await endSearch(tx, jobId, runId, result.leads.length ? undefined : 'empty')
     return { checked: true }
   })
+  if (saved.checked) logger.info('Outreach photos, ' + outcome)
+  return saved
 }
 
 const failures: Record<string, string> = {
