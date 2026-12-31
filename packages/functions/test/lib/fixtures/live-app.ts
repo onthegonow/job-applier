@@ -42,6 +42,7 @@ export function liveServer(root: string) {
             PIKKU_DATA_DIR: join(root, 'data'),
             PIKKU_DATABASE_FILE: join(root, 'data/pikku.db'),
             BETTER_AUTH_SECRET: 'synthetic-secret-for-tests-only-00000000',
+            PIKKU_CONTENT_SIGNING_KEY: 'synthetic-signing-key',
             ...env,
           },
         },

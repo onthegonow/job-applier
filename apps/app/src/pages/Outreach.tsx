@@ -39,7 +39,10 @@ function Profile({
   compact?: boolean
   inline?: boolean
 }) {
-  const { name, photo, id } = person
+  const { name, id } = person
+  // Each read signs a new link to the same file. The one in use stays, so the picture never blinks.
+  const [photo, showPhoto] = useState(person.photo)
+  if (photo?.split('?')[0] !== person.photo?.split('?')[0]) showPhoto(person.photo)
   const initials = name
     .split(' ')
     .slice(0, 2)

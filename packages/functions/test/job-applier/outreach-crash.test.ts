@@ -2,6 +2,7 @@
 // that collects its task and calls the app while it works. The app and the worker are stopped at
 // every moment of a send. Whatever happens, a message is sent at most once.
 // `kill-restart.test.ts` kills the real server once.
+import { Readable } from 'node:stream'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
@@ -15,6 +16,8 @@ import {
   type TaskError,
   type TaskRequest,
 } from '../../src/providers/contract.js'
+import { searchesPeople, sweepPhotos, takePhotos } from '../../src/job-applier/outreach-photos.js'
+import type { BackgroundBrowser } from '../../src/services/background-browser.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
@@ -370,6 +373,82 @@ void test('people are found by an assistant that collects its task, without phot
   assert.doesNotMatch(host.asked[0].prompt, /cua|pageAssets|Brave|codex|claude|chatgpt/i)
   const { answer } = (await host.queue.read(host.asked[0].taskId))!
   assert.equal(answer, null)
+})
+
+void test('a photo is kept for its person, linked for the page and gone once removed', async (t) => {
+  const search = {
+    ...found,
+    leads: [{ ...found.leads[0], mutuals: 1, mutualProfiles: [] as object[] }],
+  }
+  search.leads[0].mutualProfiles = [{ id: person('drew'), name: 'Drew' }]
+  const host = await app(t, { '42': { account, leads: [lead('alex')] } })
+  const jpeg = (mark: string, size = 9) =>
+    Buffer.concat([Buffer.from([255, 216, 255]), Buffer.alloc(size, mark)])
+  const shown = [
+    { profile: person('Casey'), bytes: jpeg('c') },
+    { profile: person('casey'), bytes: jpeg('later') },
+    { profile: person('drew'), bytes: jpeg('d') },
+    { profile: account, bytes: jpeg('me') },
+    { profile: person('alex'), bytes: jpeg('big', 256_000) },
+    { profile: person('alex'), bytes: Buffer.from('<svg>') },
+  ]
+  host.finishes(async (request) => {
+    const { content } = host.services()
+    const browser = { portraits: async () => shown } as unknown as BackgroundBrowser
+    await takePhotos(content, browser, { tab: 'x', goes: () => true }, request.runId!)
+    return JSON.stringify(search)
+  })
+  await host.start()
+  const find = async () => {
+    const before = host.asked.length
+    await host.outreach({ jobId: '42', action: 'find' })
+    await until('the search', async () => host.asked.length > before && host.settled())
+    const { leads } = await host.outreach({ jobId: '42', action: 'read' })
+    return Object.fromEntries(leads.map((l: { name: string }) => [l.name, l]))
+  }
+  const files = () => host.services().content.listFilesByPrefix('files', 'outreach-photos/')
+  const first = await find()
+  assert.equal(first.alex.photo, undefined)
+  const { photo } = await host.db
+    .selectFrom('jobApplierOutreachLeads')
+    .select('photo')
+    .where('profile', '=', person('casey'))
+    .executeTakeFirstOrThrow()
+  // The row holds the key of a file. No address of LinkedIn is saved, and no name.
+  assert.match(photo!, /^outreach-photos\/[\w-]+\/[0-9a-f]{64}\.jpg$/)
+  assert.deepEqual(
+    await host.services().content.readFileAsBuffer({ bucket: 'files', key: photo! }),
+    jpeg('c'),
+  )
+  assert.match(first.Casey.photo, new RegExp('^http.*' + photo))
+  assert.match(first.Casey.mutualProfiles[0].photo, /^http.*\.jpg/)
+  assert.equal((await files()).length, 2)
+  // A later search changes nothing, and leaves no second copy behind.
+  assert.equal((await find()).Casey.photo.split('?')[0], first.Casey.photo.split('?')[0])
+  assert.equal((await files()).length, 2)
+  const { id, revision } = (await find()).Casey
+  await host.outreach({ jobId: '42', action: 'photo', id, revision })
+  assert.equal((await files()).length, 1)
+  const last = await find()
+  assert.equal(last.Casey.photo, '')
+  assert.ok(last.Casey.mutualProfiles[0].photo)
+  assert.equal((await files()).length, 1)
+  // Only a search for people takes photos, and nobody deletes them while its run goes on.
+  const { content } = host.services()
+  const works = (search: 'find' | 'monitor') =>
+    host.db.updateTable('jobApplierOutreachBoards').set({ search, searchRun: 'live' }).execute()
+  const key = 'outreach-photos/live/new.jpg'
+  await content.writeFile({ bucket: 'files', key, stream: Readable.from([jpeg('n')]) })
+  const sweep = () => sweepPhotos({ content, kysely: host.db, logger: { warn: assert.fail } })
+  for (const search of ['find', 'monitor'] as const) {
+    await works(search)
+    assert.equal(await searchesPeople(host.db, 'live'), search === 'find')
+    await sweep()
+    assert.ok((await files()).includes(key))
+  }
+  await host.db.updateTable('jobApplierOutreachBoards').set({ searchRun: null }).execute()
+  await sweep()
+  assert.equal((await files()).length, 1)
 })
 
 void test('a failed search shows as failed and leaves no text behind', async (t) => {

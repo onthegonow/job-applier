@@ -141,6 +141,8 @@ void test('mutuals stay linked by profile through partial checks and explicit re
   const person = { id: 'https://www.linkedin.com/in/mutual/', name: 'Morgan', photo: 'cached' }
   const update = (mutuals: number | null, mutualProfiles?: (typeof person)[]) =>
     merge(b, { ...result, leads: [{ ...lead, mutuals, mutualProfiles }] })
+  // A photo stays with its person. What an assistant sends is stored elsewhere first.
+  l.mutualProfiles = [person]
   update(1, [person, person, { ...person, id: lead.id }])
   update(null)
   assert.deepEqual(l.mutualProfiles, [person])

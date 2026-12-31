@@ -34,6 +34,7 @@ export function cachedPortrait(path?: string | null) {
     return
   }
 }
+/** A person's own address on LinkedIn, always written in the same way. */
 export const linkedInProfile = z
   .string()
   .regex(/^https:\/\/(?:[a-z]+\.)?linkedin\.com\/in\/[\w%.-]+\/?(?:[?#].*)?$/i)

@@ -1,3 +1,9 @@
+/** Where LinkedIn keeps its pictures, and the address of a person's portrait there. */
+export const pictureHost = 'media.licdn.com'
+export const portraitAddress = new RegExp(
+  `^https:\\/\\/${pictureHost.replaceAll('.', '\\.')}\\/dms\\/image\\/[^?]+\\/profile-(?:displayphoto|framedphoto)`,
+)
+
 /**
  * Runs in a page of the background browser, in a world of its own that the page cannot reach. It
  * reads the page as text with a number for each control, and does one thing to one control.
@@ -236,6 +242,60 @@ self.jobApplier = {
       : node.nodeName === 'BR' ? '\n'
       : [...node.childNodes].map(text).join('') + (/^(?:P|DIV|LI|UL|OL|SECTION|H[1-6])$/.test(node.nodeName) ? '\n' : '')
     return { html: holder.innerHTML, body: text(holder).replace(/\n{3,}/g, '\n\n').trim(), more: more ? refOf(more) : null }
+  },
+  /**
+   * The LinkedIn portraits on the page, each with the address of the person it belongs to: the one
+   * in a profile's own header, or those in a list of people. In doubt a portrait is left out.
+   */
+  async portraits() {
+    const main = document.querySelector('main,[role=main]')
+    if (!main) return []
+    const slug = (url) => {
+      const { hostname, pathname } = new URL(url, location.href)
+      return /^(?:[a-z]+\.)?linkedin\.com$/.test(hostname) ? /^\/in\/([^/]+)/.exec(pathname)?.[1].toLowerCase() : undefined
+    }
+    const wide = (img) => Math.min(img.getBoundingClientRect().width, img.getBoundingClientRect().height)
+    const images = [...main.querySelectorAll('img')].filter((img) =>
+      /${portraitAddress.source}/.test(img.currentSrc || img.src) &&
+      img.checkVisibility() && wide(img) >= 40)
+    // Only what the page loads by itself, and only for a moment.
+    const late = images.filter((img) => !img.complete)
+    const ends = late.map((img) => new Promise((done) => ['load', 'error'].forEach((end) => img.addEventListener(end, done, { once: true }))))
+    if (late.length) await Promise.race([Promise.all(ends), new Promise((done) => setTimeout(done, 1500))])
+    const found = new Map()
+    const add = (who, img) => {
+      if (!img.complete || !img.naturalWidth) return
+      found.set(who, (found.get(who) ?? new Set()).add(img.currentSrc || img.src))
+    }
+    const linkOf = (img) => img.closest('a[href]')
+    const own = /^\/in\/[^/]+\/?$/.test(location.pathname) && slug(location.href)
+    if (own) {
+      const name = tidy(document.title.replace(/^\(\d+\+?\)\s*/, '').replace(/\s*\|\s*LinkedIn.*$/, ''))
+      const heading = name && [...main.querySelectorAll('h1,h2')].find((el) => el.checkVisibility() && tidy(el.innerText) === name)
+      const card = heading && heading.closest('section')
+      // Small pictures in a header are shared contacts.
+      for (const img of card ? images : []) {
+        if (!card.contains(img) || wide(img) < 96) continue
+        const link = linkOf(img)
+        const said = [img.alt, img.title, img.closest('button,a,figure')?.getAttribute('aria-label')].join(' ')
+        if (link ? slug(link.href) === own : tidy(said).includes(name)) add(own, img)
+      }
+    }
+    if (/^\/search\/results\/people\/?$/.test(location.pathname))
+      for (const img of images) {
+        let row = linkOf(img) ?? img.parentElement
+        while (row !== main && !row.matches('a[href]') && !row.querySelector('a[href*="/in/"]')) row = row.parentElement
+        if (row === main) continue
+        const links = row.matches('a[href]') ? [row] : [...row.querySelectorAll('a[href*="/in/"]')]
+        const who = slug(links[0].href)
+        if (!who || links.some((link) => slug(link.href) !== who)) continue
+        // A row can show the portrait of a shared contact too, so the name has to be the row's own.
+        const said = tidy(img.alt).split(',')[0]
+        const text = links.map((link) => tidy(link.innerText)).find(Boolean) ?? ''
+        if (text ? said && text.startsWith(said) : row.matches('a')) add(who, img)
+      }
+    return [...found].filter(([, all]) => all.size === 1)
+      .map(([who, [src]]) => ({ profile: 'https://www.linkedin.com/in/' + who + '/', src }))
   },
   read(from) {
     const out = []

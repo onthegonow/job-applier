@@ -59,7 +59,7 @@ export const answerAssistantTaskStep = pikkuSessionlessFunc({
   input: TaskStepInput,
   output: TaskStepOutput,
   func: async (
-    { kysely, catalogSheets, backgroundBrowser, workflowService, logger },
+    { kysely, catalogSheets, backgroundBrowser, content, workflowService, logger },
     { taskId, claimToken, name, input },
   ) => {
     const step = await taskQueue(kysely).step(taskId, claimToken)
@@ -68,7 +68,7 @@ export const answerAssistantTaskStep = pikkuSessionlessFunc({
     // In the person's browser these calls release what is entered. The app's own marks each act.
     if (handler !== 'browser') await taskQueue(kysely).startedWork(taskId)
     try {
-      const services = { kysely, catalogSheets, backgroundBrowser }
+      const services = { kysely, catalogSheets, backgroundBrowser, content }
       const answer = await answerStep(services, { ...step, handler }, { name, input })
       // The task may have ended here, to go on in the other browser.
       if (z.looseObject({ stop: z.literal(true) }).safeParse(answer).success)

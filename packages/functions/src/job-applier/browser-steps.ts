@@ -19,6 +19,7 @@ import {
   type StepServices,
 } from '../providers/task-steps.js'
 import { approvedText, recordClick, SendContext } from './outreach-steps.js'
+import { searchesPeople, takePhotos } from './outreach-photos.js'
 import { mayBeSent, openField } from './form-steps.js'
 import { formUrl } from './forms.js'
 import { newIntake, receiveIntake } from './scout.js'
@@ -117,7 +118,7 @@ export const backgroundRules = [
   'An answer with `refused` says that the app does not allow this. Do not try it in another way. An answer with `stop` ends the work: a sign-in, a check for robots, or a window the person is using. Then answer with its `blocked`. If a page itself shows a login, a code or a check for robots, stop too. Never enter a password or a code.',
   checkRules.background,
   formRules,
-  'When you must stop, answer `{"blocked":"tab"}` for a missing or different page, or `{"blocked":"review"}` for anything that needs the person. You save no images here, so leave every `photo` out.',
+  'When you must stop, answer `{"blocked":"tab"}` for a missing or different page, or `{"blocked":"review"}` for anything that needs the person. Job Applier takes the portraits from the pages itself, so leave every `photo` out and look for no images.',
 ].join('\n')
 
 const starts = (words: string) => new RegExp(`^(?:${words})(?![\\p{L}-])`, 'iu')
@@ -178,7 +179,11 @@ async function limits(
   if (kind === 'read')
     return {
       // The owner's decision: a task that only reads may go to any site.
-      leave: { tab: run, goes: () => true },
+      leave: {
+        tab: run,
+        goes: () => true,
+        portraits: run !== mainTab && (await searchesPeople(services.kysely, run)),
+      },
       click: async (control) => (onlyReads(control) ? null : onlyPerson),
     }
   if (kind === 'form') {
@@ -331,7 +336,10 @@ export const browserSteps: StepHandler = {
         if (task && kind !== 'read') await queue.startedWork(task)
       }
       const may = await limits(services, browser, context)
-      return await act(browser, may, name, call.input, begins)
+      const answer = await act(browser, may, name, call.input, begins)
+      if (may.leave.portraits && services.content && reading.includes(name))
+        await takePhotos(services.content, browser, may.leave, context.run)
+      return answer
     } catch (error) {
       const blocked = error instanceof NeedsPerson ? error.reason : 'review'
       // The task leaves this worker now, so that it goes on elsewhere without its last answer.

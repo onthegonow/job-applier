@@ -343,7 +343,7 @@ export function merge(b: Board, result: SearchResult) {
     for (const person of x.mutualProfiles ?? []) {
       if (person.id === x.id || person.id === result.account) continue
       observed.add(person.id)
-      people.set(person.id, { ...person, photo: person.photo ?? people.get(person.id)?.photo })
+      people.set(person.id, { ...person, photo: people.get(person.id)?.photo })
     }
     const total = x.mutuals ?? prior?.mutuals ?? null
     // A partial refresh may omit verified profiles. Drop stale entries if the total shrank.
@@ -356,7 +356,7 @@ export function merge(b: Board, result: SearchResult) {
         ...x,
         ...connections,
         reply: undefined,
-        photo: x.photo ?? undefined,
+        photo: undefined,
         state: 'draft',
         revision: randomUUID(),
       })
@@ -376,7 +376,6 @@ export function merge(b: Board, result: SearchResult) {
       name: x.name,
       connection: x.connection,
       ...connections,
-      photo: prior.photo ?? x.photo ?? undefined,
     })
     if (x.reply && prior.state === 'sent') {
       prior.reply = x.reply

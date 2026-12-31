@@ -2,6 +2,7 @@
 // step names its run, so work that a dead run left behind is never mistaken for its own.
 import { MissingServiceError } from '#pikku/error'
 import type { SingletonServices } from '../application-types.js'
+import type { ContentService } from '@pikku/core/services'
 import { z } from 'zod'
 import { defaultApprovalSeconds } from '../lib/outreach-approval.js'
 import { hasEnded } from '../lib/start-once.js'
@@ -14,6 +15,7 @@ import { useBrowser } from './use-browser.js'
 import { bindSteps, type StepServices } from '../providers/task-steps.js'
 import { readDraft } from './letters.js'
 import { SearchAnswer, searchPrompt, type SearchResult } from './outreach-search.js'
+import { addPhotos, photosFrom } from './outreach-photos.js'
 import { SendContext } from './outreach-steps.js'
 import type {
   OutreachFailure,
@@ -516,14 +518,20 @@ export async function startSearch(
   return { checked: false, task }
 }
 /** Keep what a search found, and end it. */
-export async function saveSearch(db: Store, input: z.infer<typeof OutreachSearchAnswer>) {
+export async function saveSearch(
+  db: Store,
+  input: z.infer<typeof OutreachSearchAnswer>,
+  content: ContentService,
+) {
   const { runId, jobId, task } = input
   const result = await collect<SearchResult>(db, task, SearchAnswer)
+  const photoOf = await photosFrom(content, runId, result)
   return inTransaction(db, async (tx) => {
     const b = await loadBoard(tx, jobId)
     if (b?.searchRun !== runId) return { checked: false }
     const prior = new Map(b.leads.map((l) => [l.id, { ...l }]))
     merge(b, result)
+    await addPhotos(tx, b, photoOf)
     await saveBoard(tx, jobId, b)
     for (const [position, l] of b.leads.entries()) {
       const before = prior.get(l.id)
