@@ -87,6 +87,7 @@ const pages = {
     'accepted',
     'linkedinReply',
     'outreachFailure',
+    'outreachStopped',
     'lead',
     'linkedinOutreach',
   ],
