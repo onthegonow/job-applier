@@ -3,6 +3,7 @@ import type { SingletonServices } from '../application-types.js'
 import type { z } from 'zod'
 import { DocumentContext, type OutlineKey } from './outline.schemas.js'
 import { editorSnapshot, hasEditor, hasPrompts, jobRegion, parentSnapshot } from './drafts.js'
+import { baseLetter } from './base-letter.js'
 import { planLetter, planResume, tailored } from './outline.js'
 import { currentAssessment, savedAnswers, savedNotes } from './document-evidence.js'
 import { listApprovedFormEvidence } from './forms.js'
@@ -74,7 +75,11 @@ export async function context(services: Services, input: Key) {
   assertPosting(input.id)
   if (!(await permitsLetter(services.catalogSheets, input.id)))
     throw new ConflictError('Capture the cover letter field first.')
-  return planLetter(input, await evidence(services, input))
+  const [found, base] = await Promise.all([
+    evidence(services, input),
+    baseLetter(services.kysely, input),
+  ])
+  return planLetter(input, { ...found, base })
 }
 export async function resumeContext(services: Services, input: Key) {
   const [found, { maxPages }, { declined }] = await Promise.all([

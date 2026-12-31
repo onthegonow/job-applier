@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { sql } from 'kysely'
@@ -13,6 +14,7 @@ import {
   saveApprovedLines,
 } from '../../src/learning/approved-lines.js'
 import { completeAssessment, requestAssessment } from '../../src/job-applier/assessment.js'
+import { baseLetter } from '../../src/job-applier/base-letter.js'
 import { requirementId } from '../../src/job-applier/requirements.js'
 import { applicationFolder, writeJson } from '../../src/job-applier/storage.js'
 import { recordLetterEdit } from '../../src/learning/letter-lines.js'
@@ -356,6 +358,44 @@ void test('sentences of an approved letter are offered, except about its employe
   })
   await keep()
   assert.deepEqual(await texts(), [now])
+})
+
+void test('a new letter starts from the last one they submitted in the region, else approved', async (t) => {
+  const { db, paths } = await setup(t)
+  const write = (id: string, region: 'US' | 'EU', at: number, extra: object = {}) => {
+    const file = join(applicationFolder(id, paths), 'cover-letter.json')
+    writeJson(file, { region, text: `Letter ${id}.`, edited: true, ...extra })
+    utimesSync(file, at, at)
+  }
+  const send = async (jobId: string, region: 'us' | 'eu', submittedAt: string) => {
+    const snapshotJson = JSON.stringify({ region, letter: `Sent ${jobId}.` })
+    const row = { jobId, dataJson: '{}', version: 1 }
+    await db
+      .insertInto('jobApplierApplications')
+      .values(row)
+      .onConflict((c) => c.doNothing())
+      .execute()
+    await db
+      .insertInto('jobApplierSubmissions')
+      .values({ jobId, submittedAt, snapshotJson })
+      .execute()
+  }
+  const base = async () => (await baseLetter(db, { id: '1', region: 'EU' }, paths))?.text
+  write('1', 'EU', 900)
+  write('2', 'EU', 800, { edited: false })
+  write('3', 'EU', 800, { text: 'It has an [[open prompt]].' })
+  assert.equal(await base(), undefined, 'not its own, one nobody approved or an unfinished one')
+  write('4', 'US', 700)
+  assert.equal(await base(), 'Letter 4.')
+  write('5', 'EU', 600)
+  assert.equal(await base(), 'Letter 5.', 'the same region first')
+  await send('6', 'eu', '2026-10-01T10:00:00.000Z')
+  await send('7', 'us', '2026-12-01T10:00:00.000Z')
+  assert.equal(await base(), 'Sent 6.')
+  await send('5', 'eu', '2026-11-01T10:00:00.000Z')
+  assert.deepEqual(await baseLetter(db, { id: '1', region: 'EU' }, paths), {
+    ...{ text: 'Sent 5.', from: `${titles['5']}, Example 5` },
+  })
 })
 
 void test('approved lines from before letters had any are all still there', async (t) => {

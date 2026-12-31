@@ -91,6 +91,10 @@ export const bakerLine = {
   after: 'Leads a team that bakes bread for hospitals.',
 }
 export const bakerSentence = 'I lead a team that bakes bread for hospitals.'
+/** The story the writer chose for that letter. */
+export const bakerFocus = {
+  ...{ ranks: [1], angle: 'How I lead a team.', why: 'The posting asks for a lead first.' },
+}
 export const bakerLetter = 'Dear team,\n\n' + bakerSentence
 
 /** What the task's prompt says about the document, which is its last line. */

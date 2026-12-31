@@ -29,6 +29,8 @@ export const OutlineView = OutlineKey.extend({
   version: z.string(),
   contextHash: z.string(),
   runId: z.string().nullable(),
+  /** The job whose finished letter a new one would adapt. */
+  basedOn: z.string().optional(),
 })
 export const DocumentKey = OutlineKey.extend({
   document: z.enum(['letter', 'resume']),
@@ -144,6 +146,14 @@ export const ApprovedLine = z.object({
   /** The job whose résumé or letter it stands in. */
   from: z.string(),
 })
+/** A finished letter for another job, and that job. */
+export const BaseLetter = z.object({ text: z.string(), from: z.string() })
+/** What the writer decided before writing a letter: the requirements it is built around, and how. */
+export const LetterFocus = z.object({
+  ranks: z.array(z.number().int().positive()).min(1).max(2),
+  angle: z.string().trim().min(1).max(600),
+  why: z.string().trim().min(1).max(600),
+})
 export const DocumentContext = GenerationKey.extend({
   sourceHash: z.string(),
   company: z.string(),
@@ -154,6 +164,8 @@ export const DocumentContext = GenerationKey.extend({
   profileFacts: z.array(z.string()),
   voiceReference: z.string().trim().min(1).max(12000).optional(),
   companyInfo: z.string(),
+  /** For a letter: the earlier one that it adapts. */
+  baseLetter: BaseLetter.optional(),
   requirements: z.array(RequirementQuote),
   /** They come from the headings of the posting, because the assistant has not read it. */
   estimated: z.boolean().optional(),
@@ -178,6 +190,7 @@ export const DocumentContext = GenerationKey.extend({
 export const Written = DocumentContext.extend({
   text: z.string().min(1).max(50000),
   changes: Changes,
+  focus: LetterFocus.optional(),
   overview: Overview.optional(),
   questions: z.array(ResumeQuestion.omit({ id: true })).optional(),
 })
@@ -198,6 +211,9 @@ export const Verification = z.object({
   findings: z.array(AssessmentFinding),
 })
 export const Proposal = GenerationKey.extend({
+  /** For a letter: the story it tells, and the job whose letter it adapts. */
+  focus: LetterFocus.optional(),
+  basedOn: z.string().optional(),
   source: z.string(),
   text: z.string(),
   changes: Changes,

@@ -905,6 +905,7 @@
   "ask__use": "Suggest edits with my answers",
   "ask__earlier": "Earlier answers ({count})",
   "ask__failed": "Your answer was not saved. It is still here. Try again.",
+  "gen__basedOn": "Based on your letter for {job}",
   "gen__ready": "Review complete",
   "gen__result": "Review details",
   "gen__busy": "Working…",

@@ -6,6 +6,7 @@ import type { JobRequirements } from '../../src/job-applier/requirement.schemas.
 import { flowingPage, replaceMain } from '../../src/job-applier/drafts.js'
 import { resumeBase } from '../../src/job-applier/resume-base.js'
 import {
+  bakerFocus,
   bakerJob,
   bakerLetter,
   bakerLine,
@@ -160,7 +161,7 @@ export const seesTheirSentence = pikkuScenarioStep<DocumentRun, { text: string }
   description: 'sees which sentence of the letter they approved before, and for which job',
   virtualUser: true,
   default: async (_services, { jobId, document, runId }, { scenarioStep }) => {
-    const { reused } = await eventually('the letter', async () => {
+    const { reused, focus, basedOn } = await eventually('the letter', async () => {
       const ask = { id: jobId, region, document, runId } as const
       const now = await page(scenarioStep).post('/editor/generation/status', ask)
       assert.notEqual(now.status, 'failed', now.step)
@@ -168,6 +169,7 @@ export const seesTheirSentence = pikkuScenarioStep<DocumentRun, { text: string }
     })
     const from = `${bakerJob.title}, ${bakerJob.company}`
     assert.deepEqual(reused, [{ text: bakerSentence, from }])
+    assert.deepEqual([focus, basedOn], [bakerFocus, from], 'it adapts the letter they sent')
     return { text: bakerSentence }
   },
 })

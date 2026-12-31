@@ -24,6 +24,7 @@ import { setMachineForTests } from '../../src/providers/detect.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import {
   bakerJob,
+  bakerFocus,
   bakerLetter,
   bakerLine,
   bakerReading,
@@ -430,7 +431,7 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
     await refused('startApplicationReview', review, /letter .* still being written/)
     // The writer gets what is read from this posting, not the estimate.
     if (unread) await read()
-    await write({ text })
+    await write({ focus: bakerFocus, text })
     // Nothing uses it before the person's yes.
     assert.equal((await reach('letter', runId)).appliedVersion, undefined)
     assert.equal((await progress('letter', runId)).waiting, true)
