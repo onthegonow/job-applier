@@ -22,6 +22,9 @@ const find = (ref) => {
   const el = refs.get(ref)?.deref()
   return el?.isConnected ? el : null
 }
+const hasMenu = (el) =>
+  /^(?:|true|menu|listbox)$/.test(el.getAttribute('aria-haspopup') ?? 'none') ||
+  (!el.matches('a[href]') && [tidy(el.getAttribute('aria-label')), tidy(el.innerText)].some((name) => /^(?:more|mehr)(?: (?:actions?|options?|aktionen|optionen))?$/i.test(name)))
 const typed = (el) => el.matches('input,select,textarea') || el.isContentEditable
 const pressed = (el) => el.matches('input[type=submit],input[type=button],input[type=reset],input[type=image]')
 const roleOf = (el) =>
@@ -106,7 +109,29 @@ const line = (el) => {
   if (el.matches('select')) notes.push('options: ' + [...el.options].slice(0, 80).map((o) => JSON.stringify(tidy(o.label))).join(', '))
   return '[' + refOf(el) + '] ' + roleOf(el) + ' ' + JSON.stringify(nameOf(el)) + (notes.length ? ' (' + notes.join('; ') + ')' : '')
 }
-function walk(node, out) {
+const everywhere = (query, root = document) => [
+  ...root.querySelectorAll(query),
+  ...[...root.querySelectorAll('*')].flatMap((el) => (el.shadowRoot ? everywhere(query, el.shadowRoot) : [])),
+]
+/**
+ * What is open on top of the page: menus and lists, then dialogs. A site may draw them at the very
+ * end of its document, far from the button that opened them.
+ */
+const layers = () => {
+  const shown = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && (tidy(el.innerText) || el.querySelector(controls))
+  const items = everywhere('[role=menuitem]').filter((el) => !el.closest('[role=menu],[role=menubar]')).map((el) => {
+    let box = el
+    while (box.parentElement && box.parentElement !== document.body &&
+      [...box.parentElement.querySelectorAll(controls)].every((other) => other.closest('[role=menuitem]') || (roleOf(other) === 'item' && !nameOf(other)))) box = box.parentElement
+    return box
+  })
+  const menus = [...everywhere('[role=menu],[role=listbox]'), ...items]
+  return [...new Set([...menus, ...everywhere('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]')])].filter(shown)
+}
+/** The layers that are read first, so that the page around them leaves them out. */
+let first = new Set()
+function walk(node, out, start) {
+  if (node !== start && first.has(node)) return
   if (node.nodeType === Node.TEXT_NODE) {
     const text = tidy(node.data)
     if (text) out.push(text, ' ')
@@ -124,16 +149,17 @@ function walk(node, out) {
     return
   }
   if (node.matches(controls)) {
-    out.push('\n', line(node), '\n')
-    // A large clickable area holds text and controls of its own.
-    if (roleOf(node) !== 'item') return
+    // A large clickable area holds text and controls of its own. One without a name only keeps the focus.
+    const area = roleOf(node) === 'item'
+    if (!area || nameOf(node)) out.push('\n', line(node), '\n')
+    if (!area) return
   }
   const block = !getComputedStyle(node).display.startsWith('inline')
   if (block) out.push('\n')
   if (/^H[1-6]$/.test(node.nodeName)) out.push('# ')
   const inside = node.shadowRoot ? node.shadowRoot.childNodes
     : node.matches('slot') && node.assignedNodes().length ? node.assignedNodes() : node.childNodes
-  for (const child of inside) walk(child, out)
+  for (const child of inside) walk(child, out, start)
   if (block) out.push('\n')
 }
 const change = (el) => {
@@ -141,6 +167,8 @@ const change = (el) => {
   el.dispatchEvent(new Event('change', { bubbles: true }))
 }
 let barless = false
+/** What was open before a button that opens a menu was pressed. */
+let awaited = null
 /**
  * LinkedIn draws its page before the bar with the signed-in account, so a page without the bar is
  * not ready. One that never gets it, as for a visitor, is waited for once.
@@ -166,6 +194,24 @@ self.jobApplier = {
     watch.observe(document, { subtree: true, childList: true, characterData: true })
     arm()
   }),
+  /**
+   * After a press: a menu can be drawn a moment after the page was still, so the button of one is
+   * given three seconds to show it.
+   */
+  opened: async () => {
+    await self.jobApplier.settle()
+    const before = awaited
+    awaited = null
+    const there = () => layers().some((el) => !before.has(el))
+    if (!before || there()) return
+    await new Promise((resolve) => {
+      const done = () => { watch.disconnect(); clearTimeout(end); resolve() }
+      const watch = new MutationObserver(() => there() && done())
+      const end = setTimeout(done, 3000)
+      watch.observe(document, { subtree: true, childList: true, attributes: true })
+    })
+    await self.jobApplier.settle()
+  },
   /** A page that fills in later is still for a moment first. */
   wait: () => new Promise((resolve) => setTimeout(resolve, 1000)).then(() => self.jobApplier.settle()),
   /**
@@ -193,6 +239,13 @@ self.jobApplier = {
   },
   read(from) {
     const out = []
+    const open = document.body ? layers() : []
+    first = new Set(open)
+    for (const layer of open) {
+      out.push('\n(open on top of the page)\n')
+      walk(layer, out, layer)
+    }
+    if (open.length) out.push('\n(the page behind it)\n')
     if (document.body) walk(document.body, out)
     const text = out.join('').replace(/[ \t]*\n\s*/g, '\n').trim()
     const next = from + size
@@ -215,6 +268,7 @@ self.jobApplier = {
         !button.matches('[aria-haspopup],[aria-expanded],[role=combobox],[role=option]'),
       posts: (button.form?.method ?? '') === 'post',
       typed: typed(el) && !pressed(el),
+      menu: hasMenu(el),
     }
   },
   field(ref) {
@@ -239,6 +293,7 @@ self.jobApplier = {
   },
   press(ref) {
     const el = find(ref)
+    awaited = hasMenu(el) && el.getAttribute('aria-expanded') !== 'true' ? new Set(layers()) : null
     el.scrollIntoView({ block: 'center' })
     const init = { bubbles: true, cancelable: true, composed: true, view: window }
     for (const kind of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
