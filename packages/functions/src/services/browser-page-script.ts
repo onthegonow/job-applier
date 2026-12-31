@@ -140,6 +140,17 @@ const change = (el) => {
   el.dispatchEvent(new Event('input', { bubbles: true }))
   el.dispatchEvent(new Event('change', { bubbles: true }))
 }
+let barless = false
+/**
+ * LinkedIn draws its page before the bar with the signed-in account, so a page without the bar is
+ * not ready. One that never gets it, as for a visitor, is waited for once.
+ */
+const ready = () => {
+  if (document.readyState !== 'complete') return false
+  if (barless || !/(?:^|\.)linkedin\.com$/.test(location.hostname)) return true
+  if (/^\/(?:login|uas|authwall|signup|checkpoint)/.test(location.pathname)) return true
+  return !!document.querySelector('a[href*="/mynetwork"],input[type=password]')
+}
 self.jobApplier = {
   find,
   /** Waits until the page has loaded and stopped changing, for eight seconds at most. */
@@ -148,10 +159,10 @@ self.jobApplier = {
     const done = () => { watch.disconnect(); clearTimeout(quiet); clearTimeout(end); resolve() }
     const arm = () => {
       clearTimeout(quiet)
-      quiet = setTimeout(() => (document.readyState === 'complete' ? done() : arm()), 300)
+      quiet = setTimeout(() => (ready() ? done() : arm()), 300)
     }
     const watch = new MutationObserver(arm)
-    const end = setTimeout(done, 8000)
+    const end = setTimeout(() => { barless = !ready(); done() }, 8000)
     watch.observe(document, { subtree: true, childList: true, characterData: true })
     arm()
   }),

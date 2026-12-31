@@ -278,6 +278,24 @@ void test('an answer that the browser is missing is corrected once when no call 
   }
 })
 
+void test('a send given up after one look is looked at again once', async (t) => {
+  const browser = { use: 'background' as const, again: '{"prompt":"synthetic"}', moves: 0 }
+  for (const [kind, looks, result] of [
+    ['outreach', 1, 'repair'],
+    ['outreach', 2, 'accepted'],
+    ['read', 1, 'accepted'],
+  ] as const) {
+    const { queue } = await setup(t)
+    const steps = { handler: 'browser', context: { kind } }
+    await queue.offer({ ...act, steps, schema: {}, browser })
+    const { claimToken } = await claimed(queue)
+    const stop = () => queue.submit(id, claimToken, '{"blocked":"review"}')
+    for (let i = 0; i < looks; i++) await queue.step(id, claimToken)
+    assert.equal((await stop()).result, result)
+    if (result === 'repair') assert.equal((await stop()).result, 'accepted')
+  }
+})
+
 void test('each step renews the claim, and nothing is answered once it is over', async (t) => {
   const { queue, clock } = await setup(t)
   await queue.offer(act)

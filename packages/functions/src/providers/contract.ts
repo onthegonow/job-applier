@@ -51,6 +51,10 @@ export const unreachable =
  * the app knows whether that browser is there, so such an answer says nothing about it.
  */
 export const noCall = 'The assistant stopped without one call to the browser.'
+/** A send that ended after one look, while the page may still have been filling in. */
+export const oneLook = 'The assistant stopped after one look at the page.'
+/** Stops that are no answer: nothing was clicked, so the task may be asked again. */
+export const gaveUp = (message?: string) => message === noCall || message === oneLook
 
 export type TaskRequest<T> = {
   taskId: string

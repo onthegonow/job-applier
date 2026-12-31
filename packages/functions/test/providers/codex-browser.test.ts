@@ -261,6 +261,27 @@ void test('in the app’s own browser a reason to stop counts only after a call'
   browserStandIn(t, [call('synthetic_check', {})], '{"blocked":"browser"}')
   const gone = own(0, { stop: true, blocked: 'browser' })
   assert.deepEqual(await end(gone), ['failed', 'no_browser', 'none', true, null])
+  // One look at a page that may still fill in is not enough to give up a send.
+  const sends = (moves: number, answer = {}) => {
+    const task = own(moves, answer)
+    const tool = (name: string) => ({ ...task.steps!.tools[0], name })
+    const tools = ['browser_open', 'browser_read', 'browser_click'].map(tool)
+    return { ...task, steps: { ...task.steps!, tools, context: { kind: 'outreach' } } }
+  }
+  const asked = ['failed', 'no_browser', 'none', true, null]
+  const believed = ['answered', null, null, false, '{"blocked":"review"}']
+  for (const [calls, moves, answer, ends] of [
+    [['browser_open'], 0, {}, asked],
+    [['browser_open'], 2, {}, ['failed', 'invalid_output', 'none', false, null]],
+    [['browser_open', 'browser_read'], 0, {}, believed],
+    [['browser_click'], 0, {}, believed],
+    // The app itself found a check, so nobody looks again.
+    [['browser_open'], 0, { stop: true, blocked: 'review' }, believed],
+  ] as const) {
+    const made = calls.map((name) => call(name, {}))
+    browserStandIn(t, made, '{"blocked":"review"}')
+    assert.deepEqual(await end(sends(moves, answer)), ends, calls.join() + moves)
+  }
 })
 
 void test('a call no step knows ends the turn, which may have had effects and is not repeated', async (t) => {

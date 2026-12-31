@@ -14,7 +14,9 @@ import {
   type TaskError,
   Capability,
   changesOutside,
+  gaveUp,
   noCall,
+  oneLook,
 } from './contract.js'
 import { parseAnswer } from './parse-answer.js'
 
@@ -96,7 +98,11 @@ const BrowserStop = z.enum(['signIn', 'browser'])
 const stoppedBy = (value: unknown) =>
   BrowserStop.safeParse(Blocked.safeParse(value).data?.blocked).data
 /** Which claim made a call. It is kept beside the context of the calls. */
-const Called = z.looseObject({ calledBy: z.string().optional() })
+const Called = z.looseObject({
+  calledBy: z.string().optional(),
+  calls: z.number().default(0),
+  kind: z.string().optional(),
+})
 const callsOf = (stored: string | null) => Called.parse(JSON.parse(stored ?? '{}'))
 const newTask = {
   answer: null,
@@ -440,8 +446,9 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .executeTakeFirst()
       if (!row?.prompt || !row.stepHandler) return null
       if (row.partsRead < promptParts(row.prompt).length) return null
-      const { calledBy: _, ...context } = callsOf(row.stepContext)
-      const stepContext = JSON.stringify({ ...context, calledBy: claimHash })
+      const { calledBy, calls: before, ...context } = callsOf(row.stepContext)
+      const calls = calledBy === claimHash ? before + 1 : 1
+      const stepContext = JSON.stringify({ ...context, calledBy: claimHash, calls })
       if (!(await update(taskId, claimHash, { claimMs: now(), stepContext }))) return null
       return { handler: row.stepHandler, context: context as unknown }
     },
@@ -489,19 +496,23 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         }
       const parsed = parseAnswer(answer, answerSchema(row.answerSchema))
       const own = row.browser === 'background'
-      if (
-        parsed.ok &&
-        own &&
-        !row.begun &&
-        Blocked.safeParse(parsed.value).success &&
-        callsOf(row.stepContext).calledBy !== claimHash
-      ) {
-        const again = !row.rejected
-        const message = noCall + (again ? ' Call `browser_open` first, then do the task.' : '')
-        const kept = again
-          ? await update(taskId, claimHash, { rejected: 1 })
-          : await fail(taskId, claimHash, 'invalid_output', message)
-        return kept ? { result: again ? 'repair' : 'failed', message } : refused
+      if (parsed.ok && own && !row.begun && Blocked.safeParse(parsed.value).success) {
+        const { calledBy, calls, kind } = callsOf(row.stepContext)
+        const called = calledBy === claimHash
+        // Asked once to look again, a worker that still stops is believed.
+        if (called && calls < 2 && kind === 'outreach' && !row.rejected) {
+          const kept = await update(taskId, claimHash, { rejected: 1 })
+          const message = oneLook + ' Read the page again with `browser_read`, then go on.'
+          return kept ? { result: 'repair', message } : refused
+        }
+        if (!called) {
+          const again = !row.rejected
+          const message = noCall + (again ? ' Call `browser_open` first, then do the task.' : '')
+          const kept = again
+            ? await update(taskId, claimHash, { rejected: 1 })
+            : await fail(taskId, claimHash, 'invalid_output', message)
+          return kept ? { result: again ? 'repair' : 'failed', message } : refused
+        }
       }
       if (parsed.ok) {
         const stop = stoppedBy(parsed.value)
@@ -641,7 +652,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       const stop =
         browser && 'answer' in outcome ? stoppedBy(JSON.parse(outcome.answer)) : undefined
       const error = 'error' in outcome ? outcome.error : undefined
-      const unused = error?.message === noCall
+      const unused = gaveUp(error?.message)
       const waits =
         !!browser?.again &&
         !begun &&
