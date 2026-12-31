@@ -12,6 +12,7 @@ import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import {
   change,
   importQueue,
+  jobs,
   loadBoard,
   merge,
   outreach,
@@ -29,9 +30,12 @@ import {
   checkRecipients,
   dueReplyChecks,
   monitoringDue,
+  replyChecks,
   reserveBrowser,
   settleRun,
 } from '../../src/job-applier/outreach-run.js'
+import { readChecks } from '../../src/refresh/checks.js'
+import { saveSettings } from '../../src/refresh/settings.js'
 import { syntheticDatabase, syntheticFiles } from '../lib/fixtures/synthetic.js'
 const profile = 'https://www.linkedin.com/in/example/'
 const lead = {
@@ -382,7 +386,7 @@ void test('Only one run has the browser, and only its own rows are settled', asy
     [jobA]: { account, leads: [saved('queued'), saved('sent', third, { sentAt: 1 })] },
     [jobB]: { account, leads: [saved('queued', other)] },
   })
-  assert.deepEqual((await dueReplyChecks(db)).jobIds, [jobA])
+  assert.deepEqual((await dueReplyChecks(services)).jobIds, [jobA])
   assert.equal(await approvalsSettled(db), true)
   assert.equal(await reserveBrowser(db, 'one', runs('one')), true)
   assert.equal(await reserveBrowser(db, 'one', runs('one')), true)
@@ -427,7 +431,7 @@ void test('The daily limit holds approvals for another day, and unknown sends co
   const leads = () => db.updateTable('jobApplierOutreachLeads')
   assert.deepEqual((await saveCaps(db, { invitations: 1 })).invitations, { sent: 1, cap: 1 })
   // At the limit nothing starts: not the scheduled check, not a run, not a new approval.
-  assert.equal(await monitoringDue(db, runs()), false)
+  assert.equal(await monitoringDue(services, runs()), false)
   await reserveBrowser(db, 'one', runs('one'))
   assert.deepEqual((await chooseMessages(db, 'one', runs('one'))).messages, [])
   let started = 0
@@ -452,8 +456,61 @@ void test('The daily limit holds approvals for another day, and unknown sends co
     .where('state', '=', 'sent')
     .execute()
   await leads().set({ approvedAt: 0 }).where('jobId', '=', jobB).execute()
-  assert.equal(await monitoringDue(db, runs()), true)
+  assert.equal(await monitoringDue(services, runs()), true)
   assert.equal((await chooseMessages(db, 'one', runs('one'))).messages.length, 1)
+})
+void test('Replies are looked for at the interval, sooner after a failure, and never where nobody is waited for', async (t) => {
+  const hour = 3_600_000
+  const now = Date.now()
+  const open = (at: number, id: string, more: object = {}) => ({
+    ...{ account, checked: at, attempt: at, leads: [saved('sent', id, { sentAt: 1 })] },
+    ...more,
+  })
+  const { db, raw, services } = await store(t, {
+    [jobA]: open(now - 3 * hour, profile),
+    [jobB]: open(now - 2 * hour, other),
+  })
+  const look = async (at = now) => {
+    const { at: next, jobIds } = await replyChecks(db, () => jobs(services), at)
+    return { next: next && (next - now) / hour, jobIds }
+  }
+  const set = (jobId: string, values: { attemptedAt?: number; error?: string }) =>
+    db.updateTable('jobApplierOutreachBoards').set(values).where('jobId', '=', jobId).execute()
+  assert.deepEqual(await look(), { next: 3, jobIds: [] })
+  saveSettings({ linkedinIntervalHours: 1 })
+  assert.deepEqual(await look(), { next: -2, jobIds: [jobA, jobB] })
+  // One failure holds back all of them for half an hour. Then the one that failed goes last.
+  await set(jobA, { attemptedAt: now, error: 'timeout' })
+  assert.deepEqual(await look(), { next: 0.5, jobIds: [] })
+  assert.deepEqual((await look(now + hour / 2)).jobIds, [jobB, jobA])
+  // LinkedIn asks for the person, so it is left alone for a whole interval.
+  saveSettings({ linkedinIntervalHours: 6 })
+  await set(jobA, { error: 'review' })
+  assert.deepEqual(await look(now + 5 * hour), { next: 6, jobIds: [] })
+
+  const seen = async (paused = false) => {
+    const known = { jobs: await jobs(services), setup: null, paused, mailRuns: false }
+    return (await readChecks({ kysely: db }, known, now)).map((c) => [c.kind, c.state, c.reason])
+  }
+  assert.deepEqual(await seen(), [
+    ['mail', 'idle', null],
+    ['linkedin', 'waiting', 'linkedin'],
+  ])
+  saveSettings({ mailbox: 'person@example.org' })
+  assert.deepEqual((await seen())[0], ['mail', 'due', null])
+  assert.deepEqual((await seen(true))[0], ['mail', 'waiting', 'paused'])
+  // A closed application and one whose people all answered have nothing to look for.
+  raw.exec(
+    `update job_applier_applications set data_json=json_set(data_json,'$.status','Rejected') where job_id='${jobA}'`,
+  )
+  raw.exec(`update job_applier_outreach_leads set state='replied' where job_id='${jobB}'`)
+  assert.deepEqual(await look(now + 99 * hour), { next: null, jobIds: [] })
+  assert.deepEqual((await seen())[1], ['linkedin', 'idle', null])
+  saveSettings({ linkedinEnabled: false, enabled: false })
+  assert.deepEqual(await seen(), [
+    ['mail', 'off', null],
+    ['linkedin', 'off', null],
+  ])
 })
 void test('A message approved while the run was starting can still be cancelled', async (t) => {
   const { db } = await store(t, {

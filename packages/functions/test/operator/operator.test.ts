@@ -66,6 +66,7 @@ const tools: Record<string, string | null> = {
   readAgentUpdates: '/editor/events',
   listMailToSettle: '/mail/review',
   settleMail: '/mail/settle',
+  refreshIntervals: '/editor/refresh/intervals',
   manageOutreach: '/editor/outreach',
   readResumePlan: '/editor/generation/resume',
   readLetterOutline: '/editor/outline/read',
@@ -305,6 +306,17 @@ void test('a tool that changes something runs the page’s function once, and re
   assert.equal((paused as { person: boolean }).person, true)
   await page('/editor/pause/set', { paused: false })
   assert.deepEqual(await tool('getPause'), { person: false, update: false })
+
+  // An interval is one setting, whoever changes it, and the other one keeps its value.
+  assert.deepEqual(await tool('refreshIntervals', { linkedin: 12 }), { email: 0, linkedin: 12 })
+  assert.deepEqual(await page('/editor/refresh/intervals', { email: 3 }), {
+    ...{ email: 3, linkedin: 12 },
+  })
+  assert.equal(((await page('/editor/mail/settings')) as { enabled: boolean }).enabled, true)
+  assert.deepEqual(await tool('refreshIntervals', { email: 0, linkedin: 0 }), {
+    ...{ email: 0, linkedin: 0 },
+  })
+  assert.equal((await call('refreshIntervals', { email: 2 })).status, 422)
 
   // A refusal is the route's own, in status and words, and only a listed tool can be called.
   const absent = { messageId: 'absent', jobId: null }

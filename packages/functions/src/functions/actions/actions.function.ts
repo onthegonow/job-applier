@@ -5,9 +5,12 @@ import {
   ActionsInput,
   MailSettings,
   MailSettingsInput,
+  RefreshIntervals,
+  RefreshIntervalsInput,
 } from '../../job-applier/action-items.schemas.js'
-import { saveMailSettings, settings } from '../../job-applier/inbox.js'
+import { isPaused } from '../../job-applier/pause.js'
 import { refuseInPreview } from '../../lib/preview.js'
+import { saveSettings, settings } from '../../refresh/settings.js'
 
 export const readActionItems = pikkuSessionlessFunc({
   mcp: true,
@@ -22,20 +25,50 @@ export const readActionItems = pikkuSessionlessFunc({
 
 export const mailSettings = pikkuSessionlessFunc({
   description:
-    'Read or change which mailbox email checks read, and whether they run by themselves.',
+    'Read or change which mailbox email checks read, and read whether they run by themselves.',
   auth: false,
   input: MailSettingsInput,
   output: MailSettings,
-  func: async (_services, change) => {
-    const { mailbox: address, enabled: automatic } = change
-    const changed = address !== undefined || automatic !== undefined
-    if (changed) refuseInPreview()
-    const { mailbox, enabled } = changed
-      ? saveMailSettings({
-          ...(address !== undefined && { mailbox: address || null }),
-          ...(automatic !== undefined && { enabled: automatic }),
-        })
-      : settings()
+  func: async (_services, { mailbox: address }) => {
+    if (address !== undefined) refuseInPreview()
+    const { mailbox, enabled } =
+      address === undefined ? settings() : saveSettings({ mailbox: address })
     return { mailbox: mailbox ?? null, enabled }
+  },
+})
+
+export const refreshIntervals = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Read or change how often email and LinkedIn are checked for replies, in hours: 1, 3, 6, 12 or 24, and 0 for off. Give only what changes. A check that a change makes due starts at once.',
+  auth: false,
+  input: RefreshIntervalsInput,
+  output: RefreshIntervals,
+  func: async ({ kysely, logger }, { email, linkedin }, { rpc }) => {
+    const now = settings()
+    const view = (saved: typeof now) => ({
+      email: saved.enabled ? saved.scanIntervalHours : 0,
+      linkedin: saved.linkedinEnabled ? saved.linkedinIntervalHours : 0,
+    })
+    if (email === undefined && linkedin === undefined) return view(now)
+    refuseInPreview()
+    const saved = saveSettings({
+      ...(email !== undefined && {
+        enabled: email > 0,
+        scanIntervalHours: email || now.scanIntervalHours,
+      }),
+      ...(linkedin !== undefined && {
+        linkedinEnabled: linkedin > 0,
+        linkedinIntervalHours: linkedin || now.linkedinIntervalHours,
+      }),
+    })
+    // The schedules' own functions: they start a check only when it is due, and never a second one.
+    const later = (error: unknown) =>
+      logger.warn('The schedule will start this check.', error as Error)
+    if ((email || linkedin) && !(await isPaused({ kysely }))) {
+      if (email) await rpc.invoke('pollInbox').catch(later)
+      if (linkedin) await rpc.invoke('runOutreachBatch', { mode: 'recover' }).catch(later)
+    }
+    return view(saved)
   },
 })

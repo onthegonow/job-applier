@@ -51,7 +51,7 @@ import { WorkRow, type WorkState } from './WorkRow'
 const readActions = () => desktop.post('/editor/actions', {})
 type Feed = Awaited<ReturnType<typeof readActions>>
 /** Every reader shares one request. It comes round faster while work is under way. */
-const useActions = () =>
+export const useActions = () =>
   useQuery({
     queryKey: ['actions'],
     queryFn: readActions,

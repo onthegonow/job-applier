@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle } from 'lucide-react'
 import { useEffect, useId, useRef } from 'react'
 import { Button } from '@project/blocks/ui/button'
-import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
 import { RadioGroup, RadioGroupItem } from '@project/blocks/ui/radio-group'
@@ -14,7 +13,7 @@ import { workProblem, type Setup } from '@/lib/provider'
 import { SaveState } from './settings/SaveState'
 
 const mailKey = ['mail-settings']
-/** The choice that turns email checks off. No address is this word, so an empty field never is. */
+/** The choice of no mailbox. No address is this word, so an empty field never is. */
 const off = 'off'
 
 /** The mailboxes the assistant can read. The first look starts by itself once it works. */
@@ -41,13 +40,18 @@ function useMailboxes({ assistants, active }: Setup) {
     asked.current = due
     mutate()
   }, [due, mutate])
-  return { list, look, ready, name: assistant?.name ?? m.provider__theAssistant() }
+  return {
+    list,
+    look,
+    ready,
+    name: assistant?.name ?? m.provider__theAssistant(),
+  }
 }
 
 const readMail = () => desktop.post('/editor/mail/settings', {})
 type MailView = Awaited<ReturnType<typeof readMail>>
-type Mail = { mailbox: string; enabled: boolean }
-const savedMail = ({ mailbox, enabled }: MailView): Mail => ({ mailbox: mailbox ?? '', enabled })
+type Mail = { mailbox: string }
+const savedMail = ({ mailbox }: MailView): Mail => ({ mailbox: mailbox ?? '' })
 export const useMailSettings = () => useQuery({ queryKey: mailKey, queryFn: readMail })
 
 /** Which mailbox email checks read. Until the person chose one, no email is checked. */
@@ -71,12 +75,12 @@ export function MailSetting({ setup }: { setup: Setup }) {
     const mailbox = text.trim()
     if (!mailbox) return
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mailbox)) return m.provider__mailWrong()
-    change((mail) => ({ ...mail, mailbox }))
+    change(() => ({ mailbox }))
   }
   const typed = useTyped<'mailbox'>('mailbox', commit, { whole: true })
   if (!now) return saved.isError ? <p role="alert">{m.flow__error()}</p> : null
 
-  const { mailbox: current, enabled } = now
+  const { mailbox: current } = now
   const { state, mailboxes = [], unnamed = 0, problem: code } = list.data ?? {}
   const looking = state === 'looking' || look.isPending
   // Without a mail tool the assistant gives the task back. For the person that is the same.
@@ -112,11 +116,7 @@ export function MailSetting({ setup }: { setup: Setup }) {
         <RadioGroup
           aria-labelledby={id}
           value={current}
-          onValueChange={(value) =>
-            change((mail) =>
-              value === off ? { mailbox: '', enabled: false } : { ...mail, mailbox: value },
-            )
-          }
+          onValueChange={(value) => change(() => ({ mailbox: value === off ? '' : value }))}
         >
           {options.map((address, i) => (
             <div key={address} className="flex items-center gap-2">
@@ -163,14 +163,6 @@ export function MailSetting({ setup }: { setup: Setup }) {
           {m.provider__mailLook()}
         </Button>
       )}
-      <Label>
-        <Checkbox
-          checked={enabled}
-          disabled={!current}
-          onCheckedChange={(on) => change((mail) => ({ ...mail, enabled: on === true }))}
-        />
-        {m.provider__mailAuto()}
-      </Label>
       <SaveState {...saving} saved={!!current} />
       {(look.isError || list.isError) && (
         <p role="alert">{problem(look.error ?? list.error, m.provider__mailFailed({ name }))}</p>

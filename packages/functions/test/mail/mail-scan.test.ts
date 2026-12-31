@@ -44,6 +44,8 @@ type Machine = {
 
 function machine(t: TestContext, shape: Shape, m: Machine) {
   const asked: { capability: string; prompt: string; ids: string[]; taskId: string }[] = []
+  /** The messages whose text the app fetched itself. */
+  const fetched: string[] = []
   const tasks = new Map<string, { request?: TaskRequest<unknown>; answer?: string }>()
   let away = false
   const answerTo = ({ prompt }: TaskRequest<unknown>) => {
@@ -94,6 +96,7 @@ function machine(t: TestContext, shape: Shape, m: Machine) {
         return { emails: all.slice(at, at + 2).map(shown), next_page_token: next }
       }
       const ids = args.message_ids as string[]
+      fetched.push(...ids)
       return {
         emails: m.mails
           .filter((e) => ids.includes(e.id))
@@ -144,7 +147,7 @@ function machine(t: TestContext, shape: Shape, m: Machine) {
   }
   setProviderForTests(provider)
   t.after(() => setProviderForTests(null))
-  return { asked, tasks, leave: () => (away = true), arrive: () => (away = false) }
+  return { asked, fetched, tasks, leave: () => (away = true), arrive: () => (away = false) }
 }
 
 async function tracker(t: TestContext, cursorMs?: number) {
@@ -177,9 +180,9 @@ for (const shape of shapes) {
       email(now - 2 * day + hour),
       email(now - day, { from: 'News <no-reply@letters.example>', subject: 'Weekly deals', body }),
       email(now - 2 * hour, { from: `Me <${mailbox}>`, subject: 'Re: hello', body: 'Private.' }),
-      email(now - hour),
+      email(now - hour / 2),
     ]
-    const { asked } = machine(t, shape, { mails })
+    const { asked, fetched } = machine(t, shape, { mails })
     const { feed, over, saved, state, db } = await tracker(t, now - 2 * day)
     await feed(true)
     await over()
@@ -217,6 +220,23 @@ for (const shape of shapes) {
       await db.selectFrom('workflowStepHistory').selectAll().execute(),
     ])
     assert.doesNotMatch(history, /discuss the Head|Quick chat|agency\.example|person@example/)
+
+    // The next check lists the last hour again. What is saved is left out by its ID before any
+    // text is opened, also after a check that failed.
+    const again = [asked.length, fetched.length]
+    await db.updateTable('jobApplierInbox').set({ lastError: 'timeout' }).execute()
+    const clock = Date.now
+    t.mock.method(Date, 'now', () => clock() + 1000)
+    await feed(true)
+    await over()
+    assert.equal((await state()).lastError, null, 'it was checked')
+    assert.equal(fetched.length, again[1])
+    const later = asked.slice(again[0])
+    assert.equal(later.length, shape === 'reads' ? 1 : 0, 'only a listing')
+    for (const { ids, prompt } of later) {
+      assert.deepEqual(ids, [])
+      assert.ok(prompt.includes(JSON.stringify([mails.at(-1)!.id])), 'it is named as saved')
+    }
   })
 
   void test(`${shape}: a busy day is split and finished`, async (t) => {
@@ -450,7 +470,11 @@ void test('a second click joins the check that is waiting, and it survives a res
   const worker = machine(t, 'reads', { mails: [email(now - hour)] })
   worker.leave()
   const { feed, over, saved, db, app } = await tracker(t, now - 3 * hour)
-  await feed(true)
+  // An hour is a shorter interval than the three since the last check, so it starts at once.
+  await app.schedule('pollInbox')
+  assert.equal((await feed()).busy, false)
+  const interval = () => app.post('/editor/refresh/intervals', { email: 1 })
+  await Promise.all([interval(), interval(), app.schedule('pollInbox')])
   await until('the task', () => worker.tasks.size === 1)
   assert.equal((await feed(true)).busy, true)
   await app.schedule('pollInbox')

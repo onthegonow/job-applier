@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { ConflictError, NotFoundError } from '#pikku/error'
-import { settings } from '../../job-applier/inbox.js'
+import { settings } from '../../refresh/settings.js'
 import { nextRun } from '../../lib/start-once.js'
 import {
   askForMailboxes as ask,

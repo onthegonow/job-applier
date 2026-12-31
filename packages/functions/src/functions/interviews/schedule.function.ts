@@ -38,7 +38,7 @@ import {
   SendAnswer,
   SentCheckAnswer,
 } from '../../interviews/interview-reply.schemas.js'
-import { settings } from '../../job-applier/inbox.js'
+import { settings } from '../../refresh/settings.js'
 import { nextRun } from '../../lib/start-once.js'
 import { collectTask, ProviderError, startTask } from '../../providers/registry.js'
 import { automationRefusal } from '../../providers/settings.js'

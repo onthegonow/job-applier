@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { checkDecision, mailPrompt } from '../../src/mail/mail-decision.js'
 import { gmailSource, type ConnectorSession } from '../../src/mail/mail-source.js'
-import { checkDue, nextWindow, windowsLeft } from '../../src/mail/windows.js'
+import { checkDue, mailDueAt, nextWindow, windowsLeft } from '../../src/mail/windows.js'
 
 const jobs = new Set(['1', '2'])
 const text = 'Quick chat?\nWe would like to  discuss the Head of\nProduct role.'
@@ -155,6 +155,9 @@ void test('a check is due from the last success, waits after a failure and is fi
   const failed = { ...row, lastError: 'quota' }
   assert.equal(checkDue({ ...failed, lastAttempt: now - hour / 4 }, at, now), null)
   assert.equal(checkDue({ ...failed, lastAttempt: now - hour / 2 }, at, now), 'start')
+  // The header counts down to the very moment from which a check starts.
+  assert.equal(mailDueAt(row, 8), now)
+  assert.equal(mailDueAt({ ...failed, lastAttempt: now }, 8), now + hour / 2)
   const unfinished = { ...row, lastAttempt: now }
   assert.equal(checkDue(unfinished, { ...at, enabled: false }, now), 'continue')
 })

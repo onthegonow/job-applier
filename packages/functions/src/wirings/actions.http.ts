@@ -1,5 +1,9 @@
 import { wireHTTP } from '#pikku/http'
-import { mailSettings, readActionItems } from '../functions/actions/actions.function.js'
+import {
+  mailSettings,
+  readActionItems,
+  refreshIntervals,
+} from '../functions/actions/actions.function.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
 wireHTTP({
   method: 'post',
@@ -13,5 +17,12 @@ wireHTTP({
   route: '/editor/mail/settings',
   auth: false,
   func: mailSettings,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/editor/refresh/intervals',
+  auth: false,
+  func: refreshIntervals,
   middleware: [localOperator],
 })

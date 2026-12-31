@@ -5,6 +5,7 @@ import { useState, type ReactNode } from 'react'
 import { ActivityTray } from './ActivityTray'
 import { AssistantBanner } from './AssistantNotice'
 import { BrowserNotice } from './BrowserNotice'
+import { CheckClock } from './CheckClock'
 import { HeaderTools } from './HeaderTools'
 import { Logo } from './Logo'
 import { useArchive } from './editor/Requirements'
@@ -62,7 +63,9 @@ export function AppShell() {
   const query = useTracker()
   const { job, jobs, id } = useJob()
   const home = path === '/app' || path === '/app/'
-  const stats = useRouterState({ select: (s) => s.location.search.tab === 'stats' })
+  const stats = useRouterState({
+    select: (s) => s.location.search.tab === 'stats',
+  })
   const interviews = path === '/app/interviews'
   const peers = path === '/app/peers'
   const workflow = !home && !interviews && !peers && !['/app/rules', '/app/settings'].includes(path)
@@ -178,19 +181,7 @@ export function AppShell() {
                   </div>
                 )}
                 <div className="ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
-                  {about && (
-                    <p className="text-sm font-medium text-muted-foreground tabular-nums max-md:hidden">
-                      <span className="xl:hidden" aria-hidden>
-                        {m.flow__doneShort({
-                          done: about.done,
-                          total: about.total,
-                        })}
-                      </span>
-                      <span className="max-xl:sr-only">
-                        {m.flow__done({ done: about.done, total: about.total })}
-                      </span>
-                    </p>
-                  )}
+                  <CheckClock />
                   <ActivityTray data={query.data} current={current} />
                   <HeaderTools />
                 </div>

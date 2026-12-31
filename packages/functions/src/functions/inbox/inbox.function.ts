@@ -3,7 +3,8 @@ import { refuseInPreview } from '../../lib/preview.js'
 import { nextRun } from '../../lib/start-once.js'
 import { automationRefusal, requireAutomation } from '../../providers/settings.js'
 import { FeedInput, FeedView } from '../../job-applier/inbox.schemas.js'
-import { settings, feed, collectOutcomes, publishReplies } from '../../job-applier/inbox.js'
+import { feed, collectOutcomes, publishReplies } from '../../job-applier/inbox.js'
+import { settings } from '../../refresh/settings.js'
 import {
   askAboutMail,
   checkpoint,
