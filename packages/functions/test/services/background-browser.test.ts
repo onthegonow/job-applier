@@ -142,7 +142,7 @@ const pages: Record<string, (cookie?: string) => ReturnType<typeof html>> = {
       <label><input type=checkbox> I agree</label>
       <label>Résumé <input type=file style="display:none"></label>
       <button>Submit application</button><button type=button>Next</button>
-      <button type=button onclick="alert(1);document.title='pressed'">More</button>
+      <button type=button onclick="alert(1);document.title='pressed'">Ask</button>
       <a href=/other>Elsewhere</a></form>`),
   '/listing': () =>
     html(`<h1>Lead</h1><a href=/ target=_blank>Company page</a>
@@ -259,6 +259,15 @@ const run = (db: Kysely<DB>, id: string, status: string) =>
     } as never)
     .execute()
 
+type Cases = Record<string, () => Promise<void>>
+/** Most of a case is waiting for a page to be still, so they wait together. Each reports by itself. */
+async function atOnce(t: TestContext, cases: Cases) {
+  const started = Object.entries(cases).map(([name, work]) => ({ name, done: work() }))
+  await Promise.allSettled(started.map(({ done }) => done))
+  // Bun runs subtests one after another, so these only report.
+  for (const { name, done } of started) await t.test(name, () => done)
+}
+
 void test('the background browser keeps its rules', (t) => rules(t, standIn))
 void test('a real background browser works on local pages', { skip }, (t) => rules(t, realBrowser))
 
@@ -275,12 +284,11 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
   assert.match((await browser.open(anywhere('guard'), 'https://fixture.invalid/')).text, /Local/)
   await browser.close('guard')
 
-  await t.test('a sign-in lasts across restarts, and its end is noticed', async () => {
+  await t.test('a sign-in lasts across restarts', async () => {
     await browser.choose('background')
     await browser.check()
     assert.equal((await browser.state()).linkedin, 'signed_out')
-    const leave = anywhere('setup')
-    await browser.open(leave, 'https://www.linkedin.com/test-sign-in')
+    await browser.open(anywhere('setup'), 'https://www.linkedin.com/test-sign-in')
     await browser.stop()
     browser = make()
     await browser.check()
@@ -295,25 +303,74 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
     }
     assert.equal(state.signingIn, false)
     assert.equal(state.linkedin, 'signed_in')
-    await browser.open(leave, 'https://www.linkedin.com/test-sign-out')
-    // Any task that lands on the sign-in page stops and records it, as one end of one sign-in.
-    const feed = 'https://www.linkedin.com/feed/'
-    await assert.rejects(browser.open(leave, feed), needs('signIn'))
-    const { linkedin, expiredAt } = await browserChoice(db)
-    assert.equal(linkedin, 'signed_out')
-    await assert.rejects(browser.open(leave, feed), needs('signIn'))
-    assert.equal((await browserChoice(db)).expiredAt, expiredAt)
-    // LinkedIn's own check is no sign-in page. Nothing may go around it.
-    const check = new URL('/checkpoint/challenge/', feed).href
-    await assert.rejects(browser.open(leave, check), needs('review'))
-    assert.equal((await browserChoice(db)).linkedin, 'check')
-    await browser.close('setup')
   })
 
-  await t.test(
-    'a form takes one value for each field and one file, and stays open',
-    { skip: !real },
-    async () => {
+  // Each of these has a tab of its own, which stays open because its run goes on.
+  const runs = ['ended', 'form', 'editors', 'late', 'menu', 'photos', 'windows', 'section']
+  for (const id of runs) await run(db, id, 'running')
+  const everywhere: Cases = {
+    'the end of a sign-in is noticed, and nothing goes around a check': async () => {
+      const leave = anywhere('ended')
+      await browser.open(leave, 'https://www.linkedin.com/test-sign-out')
+      // Any task that lands on the sign-in page stops and records it, as one end of one sign-in.
+      const feed = 'https://www.linkedin.com/feed/'
+      await assert.rejects(browser.open(leave, feed), needs('signIn'))
+      const { linkedin, expiredAt } = await browserChoice(db)
+      assert.equal(linkedin, 'signed_out')
+      await assert.rejects(browser.open(leave, feed), needs('signIn'))
+      assert.equal((await browserChoice(db)).expiredAt, expiredAt)
+      // LinkedIn's own check is no sign-in page. Nothing may go around it.
+      const check = new URL('/checkpoint/challenge/', feed).href
+      await assert.rejects(browser.open(leave, check), needs('review'))
+      assert.equal((await browserChoice(db)).linkedin, 'check')
+      await browser.close('ended')
+    },
+    'a page cannot open a window of its own': async () => {
+      const leave = anywhere('windows')
+      const url = 'https://jobs.example.org/listing'
+      for (const [name, lands] of [
+        ['Company page', '/'],
+        ['Open a window', '/form'],
+      ]) {
+        const ref = refOf((await browser.open(leave, url)).text, name)
+        const page = await browser.click(leave, ref, (await browser.describe(leave, ref))!)
+        assert.equal(new URL(page.url).pathname, lands)
+      }
+      await browser.close('windows')
+    },
+    'a reading task cannot type, send, follow or reach the app itself': async () => {
+      const services = {
+        kysely: db,
+        catalogSheets: localSheetStore(db),
+        backgroundBrowser: browser,
+      }
+      const call = (name: string, input: object) =>
+        browseForMain(services, { name, input }) as Promise<Record<string, unknown>>
+      assert.deepEqual(await call('browser_open', { url: 'http://127.0.0.1:7104/' }), {
+        stop: true,
+        blocked: 'tab',
+      })
+      const page = await call('browser_open', {
+        url: 'https://jobs.example.org/listing',
+      })
+      for (const name of ['Follow', 'Send message'])
+        assert.ok(
+          (
+            await call('browser_click', {
+              ref: refOf(String(page.text), name),
+            })
+          ).refused,
+        )
+      assert.deepEqual(await call('browser_set', { ref: 1, value: 'x' }), {
+        stop: true,
+        blocked: 'review',
+      })
+      const ref = refOf(String(page.text), 'The description')
+      assert.match(String((await call('browser_field', { ref })).value), /The description/)
+    },
+  }
+  const onRealPages: Cases = {
+    'a form takes one value for each field and one file, and stays open': async () => {
       const leave = anywhere('form', true)
       const url = 'https://jobs.example.org/form'
       const { text } = await browser.open(leave, url)
@@ -338,8 +395,8 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       assert.equal((await browser.attach(leave, upload, file, 'one')).field?.files?.length, 1)
       assert.equal((await browser.attach(leave, upload, file, 'one')).refused, 'filled')
       // A page's message box is answered, so it cannot hold the page.
-      const more = refOf(text, 'More')
-      const after = await browser.click(leave, more, (await browser.describe(leave, more))!)
+      const ask = refOf(text, 'Ask')
+      const after = await browser.click(leave, ask, (await browser.describe(leave, ask))!)
       assert.equal(after.title, 'pressed')
       // Another task finds the same page, with what was typed.
       await browser.close('form')
@@ -347,12 +404,7 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       assert.match(again.text, /First name" \(filled/)
       assert.deepEqual(sent, [])
     },
-  )
-
-  await t.test(
-    'a text counts as entered only when the box holds every line of it',
-    { skip: !real },
-    async () => {
+    'a text counts as entered only when the box holds every line of it': async () => {
       const leave = anywhere('editors')
       const url = 'https://jobs.example.org/editors'
       const letter = 'It’s one,\n\nand I’d  like two.\nThree.\n\n\nFour. '
@@ -381,98 +433,77 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       assert.equal(await browser.stillEntered(leave), false)
       await browser.close('editors')
     },
-  )
-
-  await t.test('a LinkedIn page is read once its bar is there', { skip: !real }, async () => {
-    const { text } = await browser.open(
-      anywhere('late'),
-      'https://www.linkedin.com/in/synthetic-late/',
-    )
-    assert.match(text, /My Network[^]*Pat Example/)
-    await browser.close('late')
-  })
-
-  await t.test('an open menu comes first, wherever it is drawn', { skip: !real }, async () => {
-    const leave = anywhere('menu')
-    const page = await browser.open(leave, 'https://www.linkedin.com/in/synthetic-menu/')
-    assert.doesNotMatch(page.text, /item ""|on top of the page/)
-    for (const name of ['More actions', 'Shadow']) {
-      const ref = refOf(page.text, name)
-      const control = (await browser.describe(leave, ref))!
-      assert.equal(control.menu, true)
-      const { text, next } = await browser.click(leave, ref, control)
-      assert.match(
-        text,
-        /^\(open on top of the page\)\n\[\d+\] menuitem "Invite Pat Example to connect"\n\[\d+\] menuitem "Follow"\n\(the page behind it\)\n/,
+    'a LinkedIn page is read once its bar is there': async () => {
+      const { text } = await browser.open(
+        anywhere('late'),
+        'https://www.linkedin.com/in/synthetic-late/',
       )
-      assert.equal(text.match(/Invite Pat/g)?.length, 1)
-      assert.ok(next)
-    }
-    assert.equal((await browser.describe(leave, refOf(page.text, 'Connect')))!.menu, false)
-    await browser.close('menu')
-  })
-  await t.test(
-    'only a portrait that certainly belongs to a person is taken, from what the page loaded',
-    { skip: !real },
-    async () => {
-      const leave = { ...anywhere('photos'), portraits: true }
-      const at = 'https://www.linkedin.com/'
-      const notes: string[] = []
-      const taken = async (path: string) => {
-        asked.length = 0
-        await browser.open(leave, at + path)
-        const before = [...asked].sort()
-        const { found, note } = await browser.portraits(leave)
-        notes.push(note)
-        assert.deepEqual([...asked].sort(), before, 'It asked the site for something')
-        const large = found.some(({ bytes }) => bytes!.length > 1_500_000)
-        assert.equal(large, path === 'in/synthetic-ann/')
-        return found.map(({ profile, bytes }) => [
-          profile,
-          bytes!.subarray(70).toString().replaceAll('\0', ''),
-        ])
-      }
-      const of = (slug: string, name: string) => [`${at}in/${slug}/`, name]
-      assert.deepEqual(await taken('in/alex-sample/'), [of('alex-sample', 'alex')])
-      // The second time the browser has the picture already.
-      for (let visit = 0; visit < 2; visit++)
-        assert.deepEqual(await taken('in/synthetic-ann/'), [of('synthetic-ann', 'ann')])
-      assert.deepEqual(await taken('in/no-photo/'), [])
-      // The log says why, and names nobody.
-      assert.match(
-        notes.at(-1)!,
-        /^profile: 1 pictures; 1 another label; \(another label\) img\[src alt\]<section\[\] no link /,
-      )
-      assert.deepEqual(await taken('search/results/people/?network=x'), [
-        of('drew-example', 'drew'),
-        of('noor-invented', 'noor'),
-        of('synthetic-wide', 'wide'),
-        of('synthetic-una', 'una'),
-      ])
-      assert.deepEqual(await taken('feed/foryou/'), [])
-      assert.doesNotMatch(notes.join(), /Ann|Alex|Kim|Drew|Robin|Sam|Una|sample|synthetic|ghost|\?/)
-      await browser.close('photos')
+      assert.match(text, /My Network[^]*Pat Example/)
+      await browser.close('late')
     },
-  )
-
-  await t.test('a page cannot open a window of its own', async () => {
-    const leave = anywhere('windows')
-    const url = 'https://jobs.example.org/listing'
-    for (const [name, lands] of [
-      ['Company page', '/'],
-      ['Open a window', '/form'],
-    ]) {
-      const ref = refOf((await browser.open(leave, url)).text, name)
-      const page = await browser.click(leave, ref, (await browser.describe(leave, ref))!)
-      assert.equal(new URL(page.url).pathname, lands)
-    }
-    await browser.close('windows')
-  })
-
-  await t.test(
-    'the text under a heading is whole and holds nothing else',
-    { skip: !real },
-    async () => {
+    'an open menu comes first, wherever it is drawn': async () => {
+      const leave = anywhere('menu')
+      const page = await browser.open(leave, 'https://www.linkedin.com/in/synthetic-menu/')
+      assert.doesNotMatch(page.text, /item ""|on top of the page/)
+      for (const name of ['More actions', 'Shadow']) {
+        const ref = refOf(page.text, name)
+        const control = (await browser.describe(leave, ref))!
+        assert.equal(control.menu, true)
+        const { text, next } = await browser.click(leave, ref, control)
+        assert.match(
+          text,
+          /^\(open on top of the page\)\n\[\d+\] menuitem "Invite Pat Example to connect"\n\[\d+\] menuitem "Follow"\n\(the page behind it\)\n/,
+        )
+        assert.equal(text.match(/Invite Pat/g)?.length, 1)
+        assert.ok(next)
+      }
+      assert.equal((await browser.describe(leave, refOf(page.text, 'Connect')))!.menu, false)
+      await browser.close('menu')
+    },
+    'only a portrait that certainly belongs to a person is taken, from what the page loaded':
+      async () => {
+        const leave = { ...anywhere('photos'), portraits: true }
+        const at = 'https://www.linkedin.com/'
+        const notes: string[] = []
+        const taken = async (path: string) => {
+          asked.length = 0
+          await browser.open(leave, at + path)
+          const before = [...asked].sort()
+          const { found, note } = await browser.portraits(leave)
+          notes.push(note)
+          assert.deepEqual([...asked].sort(), before, 'It asked the site for something')
+          const large = found.some(({ bytes }) => bytes!.length > 1_500_000)
+          assert.equal(large, path === 'in/synthetic-ann/')
+          return found.map(({ profile, bytes }) => [
+            profile,
+            bytes!.subarray(70).toString().replaceAll('\0', ''),
+          ])
+        }
+        const of = (slug: string, name: string) => [`${at}in/${slug}/`, name]
+        assert.deepEqual(await taken('in/alex-sample/'), [of('alex-sample', 'alex')])
+        // The second time the browser has the picture already.
+        for (let visit = 0; visit < 2; visit++)
+          assert.deepEqual(await taken('in/synthetic-ann/'), [of('synthetic-ann', 'ann')])
+        assert.deepEqual(await taken('in/no-photo/'), [])
+        // The log says why, and names nobody.
+        assert.match(
+          notes.at(-1)!,
+          /^profile: 1 pictures; 1 another label; \(another label\) img\[src alt\]<section\[\] no link /,
+        )
+        assert.deepEqual(await taken('search/results/people/?network=x'), [
+          of('drew-example', 'drew'),
+          of('noor-invented', 'noor'),
+          of('synthetic-wide', 'wide'),
+          of('synthetic-una', 'una'),
+        ])
+        assert.deepEqual(await taken('feed/foryou/'), [])
+        assert.doesNotMatch(
+          notes.join(),
+          /Ann|Alex|Kim|Drew|Robin|Sam|Una|sample|synthetic|ghost|\?/,
+        )
+        await browser.close('photos')
+      },
+    'the text under a heading is whole and holds nothing else': async () => {
       const leave = anywhere('section')
       await browser.open(leave, 'https://jobs.example.org/job')
       const folded = await browser.section(leave, 'About the job')
@@ -485,7 +516,8 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       assert.equal(await browser.section(leave, 'Elsewhere'), null)
       await browser.close('section')
     },
-  )
+  }
+  await atOnce(t, real ? { ...onRealPages, ...everywhere } : everywhere)
 
   await t.test('a run that is over loses its tab, and a waiting one keeps it', async () => {
     const url = 'https://jobs.example.org/listing'
@@ -496,37 +528,6 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
     await browser.open(anywhere('next'), url)
     await assert.rejects(browser.read(anywhere('over')), needs('tab'))
     await browser.read(anywhere('waits'))
-  })
-
-  await t.test('a reading task cannot type, send, follow or reach the app itself', async () => {
-    const services = {
-      kysely: db,
-      catalogSheets: localSheetStore(db),
-      backgroundBrowser: browser,
-    }
-    const call = (name: string, input: object) =>
-      browseForMain(services, { name, input }) as Promise<Record<string, unknown>>
-    assert.deepEqual(await call('browser_open', { url: 'http://127.0.0.1:7104/' }), {
-      stop: true,
-      blocked: 'tab',
-    })
-    const page = await call('browser_open', {
-      url: 'https://jobs.example.org/listing',
-    })
-    for (const name of ['Follow', 'Send message'])
-      assert.ok(
-        (
-          await call('browser_click', {
-            ref: refOf(String(page.text), name),
-          })
-        ).refused,
-      )
-    assert.deepEqual(await call('browser_set', { ref: 1, value: 'x' }), {
-      stop: true,
-      blocked: 'review',
-    })
-    const ref = refOf(String(page.text), 'The description')
-    assert.match(String((await call('browser_field', { ref })).value), /The description/)
   })
 }
 
