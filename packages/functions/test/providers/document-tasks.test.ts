@@ -25,6 +25,7 @@ import { runRules } from '../../src/learning/rules.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
 import { saveJobSearch } from '../../src/job-applier/onboarding.js'
 import { trackedJob } from '../../src/job-applier/tracked-jobs.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { Extraction } from '../../src/job-applier/requirement.schemas.js'
 import {
@@ -36,7 +37,8 @@ import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { syntheticFiles } from '../lib/fixtures/synthetic.js'
 import { limitWait, usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
 import { documentAnswers, reviewedText } from '../lib/fixtures/areas/documents.js'
-import { answerAsWorker, app, mac, type Installed } from './setup-machine.test.js'
+import { fakeProvider } from './fake-provider.js'
+import { answerAsWorker, app, mac, type Installed, type Plan } from './setup-machine.test.js'
 
 const { draft, rejected, review } = documentAnswers
 const input = DocumentContext.parse({
@@ -99,9 +101,30 @@ function mainResumes(root: string) {
   }
 }
 
+/** An assistant in this process, for the tests that are not about a real one's program. It gives
+ * the answers of the newest plan, one to each prompt. */
+function scripted(t: TestContext) {
+  const prompts: string[] = []
+  const plan = ({ answer }: Plan) =>
+    setProviderForTests(
+      fakeProvider(
+        [answer].flat().map((each) => ({
+          from(prompt) {
+            prompts.push(prompt)
+            return JSON.stringify(each)
+          },
+        })),
+      ),
+    )
+  plan({ answer: [] })
+  t.after(() => setProviderForTests(null))
+  return { plan, prompts: () => prompts }
+}
+
 /** `checked`: the résumé was assessed as it is, so a run starts to write at once. */
-async function writing(t: TestContext, installed: Installed, checked = true) {
-  const computer = mac(t, installed)
+async function writing(t: TestContext, installed: Installed | 'scripted', checked = true) {
+  const computer =
+    installed === 'scripted' ? { ...mac(t, { chatGpt: true }), ...scripted(t) } : mac(t, installed)
   const running = await app(t)
   // Its requirements were read before.
   syntheticFiles(computer.root)
@@ -137,10 +160,14 @@ async function writing(t: TestContext, installed: Installed, checked = true) {
   return { ...computer, ...running, generate, finished, progress }
 }
 
-void test('ChatGPT writes, then reviews in a thread of its own', async (t) => {
-  const { plan, prompts, generate, finished } = await writing(t, { chatGpt: true })
+void test('ChatGPT writes, then reviews in a thread of its own, also after a new choice during the run', async (t) => {
+  const { plan, prompts, generate, finished } = await writing(t, { chatGpt: true, claude: true })
+  chooseAssistant('codex')
   plan({ answer: [draft, review] })
-  const { status, output, tasks } = await finished(await generate())
+  const runId = await generate()
+  while (!prompts().length) await new Promise((r) => setTimeout(r, 5))
+  chooseAssistant('claude')
+  const { status, output, tasks } = await finished(runId)
   assert.equal(status, 'completed')
   assert.equal(Proposal.parse(output).changes[0].text, reviewedText)
   assert.equal(prompts().length, 2)
@@ -154,14 +181,19 @@ void test('ChatGPT writes, then reviews in a thread of its own', async (t) => {
   assert.ok(tasks.every((task) => task.prompt === null && task.answer === null))
 })
 
-void test('a run has the résumé assessed first, saves that and gives it to both turns', async (t) => {
-  const { db, plan, prompts, generate, finished } = await writing(t, { chatGpt: true }, false)
-  plan({ answer: [judged, draft, review] })
+void test('a run has the résumé assessed first and gives that to every turn, also to the repair of a wrong one', async (t) => {
+  const { db, plan, prompts, generate, finished } = await writing(t, 'scripted', false)
+  plan({ answer: [judged, rejected, draft, review] })
   assert.equal((await finished(await generate())).status, 'completed')
   assert.match(prompts()[0], /^Review the entire supplied document/)
   assert.deepEqual(
     prompts().map((prompt) => givenIn(prompt).assessment),
-    [undefined, judged.findings, judged.findings],
+    [undefined, judged.findings, judged.findings, judged.findings],
+  )
+  assert.deepEqual(
+    prompts().map((prompt) => /previous answer was rejected/.test(prompt)),
+    [false, false, true, false],
+    'it is repaired once',
   )
   const saved = assessment(own)!
   assert.deepEqual([saved.text, saved.pending], [input.resume, false])
@@ -173,7 +205,7 @@ void test('a run has the résumé assessed first, saves that and gives it to bot
 })
 
 void test('accepted suggestions bring their assessment once the résumé says just what was reviewed', async (t) => {
-  const { root, plan, prompts, generate, finished, run } = await writing(t, { chatGpt: true })
+  const { root, plan, prompts, generate, finished, run } = await writing(t, 'scripted')
   mainResumes(root)
   plan({ answer: [draft, review] })
   const runId = await generate()
@@ -204,7 +236,7 @@ void test('accepted suggestions bring their assessment once the résumé says ju
 })
 
 void test('earlier lines are kept once at launch, and never while the person still types', async (t) => {
-  const { root, db, run, over, workflows, pauses } = await writing(t, { chatGpt: true })
+  const { root, db, run, over, workflows, pauses } = await writing(t, 'scripted')
   mainResumes(root)
   await importJobs(db)
   const write = async (text: string) => {
@@ -235,7 +267,7 @@ void test('earlier lines are kept once at launch, and never while the person sti
 })
 
 void test('an export stays approved when saving its lines fails, for both documents', async (t) => {
-  const { root, db, run, over, workflows } = await writing(t, { chatGpt: true })
+  const { root, db, run, over, workflows } = await writing(t, 'scripted')
   mainResumes(root)
   await importJobs(db)
   const { fields, version } = await resume('eu', undefined, root, '42')
@@ -322,7 +354,7 @@ const alike = (earlier: string) => ({
 })
 
 void test('a run has the requirements compared first, once, and refuses one that was not asked', async (t) => {
-  const kit = await writing(t, { chatGpt: true })
+  const kit = await writing(t, 'scripted')
   const text = await approvedElsewhere(kit, ['Win company customers'])
   kit.plan({ answer: [alike('E2'), alike('E1'), draft, review] })
   assert.equal((await kit.finished(await kit.generate())).status, 'completed')
@@ -336,14 +368,13 @@ void test('a run has the requirements compared first, once, and refuses one that
     })
   assert.match(kit.prompts()[1], /previous answer was rejected/)
   assert.deepEqual(offers().slice(2), [[[text, [1]]], [[text, [1]]]])
-  // The plan counts from the first prompt on.
-  kit.plan({ answer: [{}, {}, {}, {}, draft, review] })
+  kit.plan({ answer: [draft, review] })
   assert.equal((await kit.finished(await kit.generate())).status, 'completed')
   assert.equal(kit.prompts().length, 6, 'nothing is compared twice')
 })
 
 void test('a long list is compared in parts, and one that fails shows as failed', async (t) => {
-  const kit = await writing(t, { chatGpt: true })
+  const kit = await writing(t, 'scripted')
   await approvedElsewhere(
     kit,
     Array.from({ length: 101 }, (_, i) => 'Made-up requirement number ' + i),
@@ -382,11 +413,7 @@ void test('a long list is compared in parts, and one that fails shows as failed'
 })
 
 void test('without an assessment the run goes on, and its history shows the failure', async (t) => {
-  const { plan, prompts, generate, finished, workflows } = await writing(
-    t,
-    { chatGpt: true },
-    false,
-  )
+  const { plan, prompts, generate, finished, workflows } = await writing(t, 'scripted', false)
   const wrong = { findings: [] }
   plan({ answer: [wrong, wrong, draft, review] })
   const runId = await generate()
@@ -399,7 +426,7 @@ void test('without an assessment the run goes on, and its history shows the fail
 })
 
 void test('a saved résumé rule reaches both turns, and what it changed is recorded', async (t) => {
-  const { db, root, plan, prompts, generate, finished } = await writing(t, { chatGpt: true })
+  const { db, root, plan, prompts, generate, finished } = await writing(t, 'scripted')
   // Recording looks the changed field up in the main résumé's template.
   mainResumes(root)
   await db
@@ -423,27 +450,6 @@ void test('a saved résumé rule reaches both turns, and what it changed is reco
   assert.equal(prompts().length, 2)
   for (const prompt of prompts()) assert.match(prompt, /^R1 .*Open with the outcome\.$/m)
   assert.deepEqual((await runRules(db, runId)).fields, { summary: ['Open with the outcome.'] })
-})
-
-void test('a new choice during a run changes only the next run', async (t) => {
-  const both = await writing(t, { chatGpt: true, claude: true })
-  chooseAssistant('codex')
-  both.plan({ answer: [draft, review] })
-  const runId = await both.generate()
-  while (!both.prompts().length) await new Promise((r) => setTimeout(r, 5))
-  chooseAssistant('claude')
-  const { status, tasks } = await both.finished(runId)
-  assert.equal(status, 'completed')
-  assert.equal(both.prompts().length, 2)
-  assert.ok(tasks.every((task) => task.provider === 'codex'))
-})
-
-void test('a wrong answer is repaired once, then named', async (t) => {
-  const { plan, prompts, generate, finished } = await writing(t, { chatGpt: true })
-  plan({ answer: [rejected, draft, review] })
-  assert.equal((await finished(await generate())).status, 'completed')
-  assert.equal(prompts().length, 3)
-  assert.match(prompts()[1], /previous answer was rejected/)
 })
 
 void test('signed_out ends the run once, with its reason', async (t) => {

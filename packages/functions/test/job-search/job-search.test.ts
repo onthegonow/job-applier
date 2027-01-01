@@ -43,11 +43,15 @@ async function app(t: TestContext, places: string[], more: Record<string, StandI
     ...host,
     read,
     begin: (body = {}) => host.post('/search/run/start', body),
-    ended: () =>
-      until('the end of the search', async () => {
-        const run = await read()
-        return run?.state !== 'running' && run
-      }),
+    async ended() {
+      // Asks for the state alone: reading the whole search at every look would slow it down.
+      const runs = host.db.selectFrom('workflowRuns').select('workflowRunId')
+      const open = runs.where('status', 'in', ['running', 'suspended'])
+      await until('the end of the search', async () => !(await open.execute()).length)
+      const run = await read()
+      assert.notEqual(run.state, 'running')
+      return run
+    },
     tracked: async () =>
       (await host.db.selectFrom('jobApplierJobs').select('jobId').orderBy('jobId').execute()).map(
         ({ jobId }) => Number(jobId),

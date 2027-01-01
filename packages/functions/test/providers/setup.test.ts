@@ -44,6 +44,10 @@ void test('only ChatGPT: it is checked, then picked, then the thread question', 
   )
   await bind('codex')
   assert.equal((await setup()).next, 'done')
+  // Without a main thread, the question is not asked twice.
+  assert.equal((await setup({ releaseThread: true })).next, 'thread')
+  assert.equal((await setup({ withoutThread: 'codex' })).next, 'done')
+  assert.deepEqual(JSON.parse(settings()!), { provider: 'codex', withoutThread: ['codex'] })
 })
 
 void test('only Claude: no other program ever starts, and it needs a thread first', async (t) => {
@@ -109,9 +113,9 @@ void test('both: asks, whatever state they are in, and keeps the answer', async 
   assert.deepEqual([view.chosen, view.next], ['codex', 'done'])
 })
 
-void test('each problem of a check is named, picks nothing and can be checked again', async (t) => {
+void test('each problem of a check or of later work is named, picks nothing and can be checked again', async (t) => {
   const computer = mac(t, { chatGpt: true })
-  const { setup, settled } = await app(t, { plugin: false })
+  const { setup, settled, queue } = await app(t, { plugin: false })
   for (const { name, plan, problem, turns = 0 } of [
     { name: 'signed out', plan: { account: null }, problem: 'signed_out' },
     { name: 'a program that quits', plan: { exit: true }, problem: 'cannot_open' },
@@ -133,6 +137,14 @@ void test('each problem of a check is named, picks nothing and can be checked ag
   const view = await setup()
   assert.deepEqual([view.next, view.chosen], ['thread', 'codex'])
 
+  // Work that finds the assistant signed out says so too.
+  const task = { taskId: 'later', provider: 'codex', kind: 'text', deadlineMs: 1 }
+  const error = { code: 'signed_out' as const, message: 'x', effects: 'none' as const }
+  await sleep(5)
+  await queue.store(task, Date.now(), { error })
+  const later = await setup()
+  assert.deepEqual([later.next, of(later.assistants, 'codex').problem], ['fix', 'signed_out'])
+
   // Out of quota also says when it resets.
   const resetsAt = Math.floor(Date.now() / 1000) + 3600
   computer.plan({ error: { message: 'x', codexErrorInfo: 'usageLimitExceeded' }, resetsAt })
@@ -140,19 +152,6 @@ void test('each problem of a check is named, picks nothing and can be checked ag
   await settled()
   const { state, problem, resumeAt } = of((await setup()).assistants, 'codex')
   assert.deepEqual([state, problem, resumeAt], ['problem', 'quota', resetsAt * 1000])
-})
-
-void test('work that finds the assistant signed out shows in setup', async (t) => {
-  mac(t, { chatGpt: true })
-  const { setup, settled, queue } = await app(t, { plugin: false })
-  await setup({ check: 'codex' })
-  await settled()
-  const task = { taskId: 'later', provider: 'codex', kind: 'text', deadlineMs: 1 }
-  const error = { code: 'signed_out' as const, message: 'x', effects: 'none' as const }
-  await new Promise((r) => setTimeout(r, 5))
-  await queue.store(task, Date.now(), { error })
-  const view = await setup()
-  assert.deepEqual([view.next, of(view.assistants, 'codex').problem], ['fix', 'signed_out'])
 })
 
 void test('an app removed after setup is named, and the other is not used', async (t) => {
@@ -165,16 +164,6 @@ void test('an app removed after setup is named, and the other is not used', asyn
   await setup({ check: 'all' }).catch(() => {})
   assert.equal((await setup()).chosen, 'claude')
   assert.ok(started().length < 3)
-})
-
-void test('without a main thread, the question is not asked twice', async (t) => {
-  const { settings } = mac(t, { chatGpt: true })
-  const { setup, settled } = await app(t, { plugin: false })
-  await setup({ check: 'codex' })
-  await settled()
-  const view = await setup().then(() => setup({ withoutThread: 'codex' }))
-  assert.equal(view.next, 'done')
-  assert.deepEqual(JSON.parse(settings()!), { provider: 'codex', withoutThread: ['codex'] })
 })
 
 void test('setup names what the last browser and mail tasks lacked, and starts nothing', async (t) => {
