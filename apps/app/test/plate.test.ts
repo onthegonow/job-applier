@@ -311,6 +311,20 @@ void test('an approved sentence goes in at the cursor of a letter, or at its end
   editor.tf.select({ path: [0, 0], offset: 'Dear team,'.length })
   insertSentence(editor, 'I sell.')
   assert.equal(text(), 'Dear team, I sell. I bake.')
+  // Enter in a letter is a line in its one text, also as a suggestion.
+  const lines = createPlateEditor({
+    plugins: [SuggestionPlugin, fixedFields(new Set())],
+    value: makeDocument(letter, []),
+  })
+  lines.setOption(SuggestionPlugin, 'currentUserId', 'local')
+  lines.setOption(SuggestionPlugin, 'isSuggesting', true)
+  lines.tf.select(lines.api.end([])!)
+  lines.tf.insertBreak()
+  assert.deepEqual(
+    [...project(lines.children).authored.values()].map(({ added }) => added),
+    ['\n'],
+  )
+  assert.deepEqual([project(lines.children).fields, lines.children.length], [letter, 1])
 })
 
 void test('a new letter is suggested paragraph by paragraph on the text that is there', () => {
