@@ -66,7 +66,7 @@ export const goOnWithLostRuns = pikkuVoidFunc({
         switch (run.workflow) {
           case 'checkListings':
             // Still the one run of the day it was for.
-            await goOn({ ...checksWork(run.createdAt.getTime()), again }, (options) =>
+            await goOn({ ...checksWork(input.jobId, run.createdAt.getTime()), again }, (options) =>
               rpc.startWorkflow('checkListings', input, options),
             )
             break

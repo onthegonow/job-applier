@@ -10,7 +10,7 @@ export const checkListings = pikkuWorkflowFunc({
   auth: false,
   input: CheckListingsInput,
   output: ListingsChecked,
-  func: async (_services, _data, { workflow }) => {
+  func: async (_services, data, { workflow }) => {
     try {
       const browser = await workflow.waitFor('Wait for the browser', {
         check: 'reserveOutreachBrowser',
@@ -20,7 +20,7 @@ export const checkListings = pikkuWorkflowFunc({
         timeout: '12h',
       })
       if (browser.timedOut) throw new Error('The browser was busy all day.')
-      const chosen = await workflow.do('Choose the jobs', 'chooseListings', {}, { retries: 2 })
+      const chosen = await workflow.do('Choose the jobs', 'chooseListings', data, { retries: 2 })
       let stop: SearchStop | null = null
       let checked = 0
       let failed = 0
@@ -31,7 +31,7 @@ export const checkListings = pikkuWorkflowFunc({
             const seen = await workflow.do(
               `Check ${jobId}`,
               'checkListing',
-              { runId: workflow.runId, jobId },
+              { runId: workflow.runId, jobId, asked: !!data.jobId },
               { retries: 1, retryDelay: '10s' },
             )
             stop = seen.stop

@@ -1,6 +1,7 @@
 // Whether the jobs in the list can still be applied to. It opens a job's own page and looks for the
 // posting that was saved, and never looks at a job the person applied to or archived. A page without
-// the posting is only held at first: LinkedIn may be down, so `confirmGone` waits for a proof.
+// the posting is only held at first: LinkedIn may be down, so `confirmGone` waits for a proof. While
+// the posting is up, the employer's own page for applying is read too: it may be closed already.
 import type { Kysely } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
@@ -9,11 +10,13 @@ import { linkedIn } from '../job-applier/browser-steps.js'
 import { readPublicPage } from '../job-applier/company-research.js'
 import { linkedInSearch } from '../job-applier/job-search.js'
 import { unqueueScores } from '../job-applier/job-scores.js'
+import { listSubmissionQuestionTable } from '../job-applier/forms.js'
+import type { GoogleSheetsGateway } from '../job-applier/google-sheets.js'
 import { postingSnapshot } from '../job-applier/requirements.js'
 import { submitted } from '../job-applier/submission.js'
-import { archiveUnavailable } from '../job-applier/tracker.js'
+import { applicationAddress, archiveUnavailable } from '../job-applier/tracker.js'
 import { JobState } from '../job-applier/tracker.schemas.js'
-import { NeedsPerson, type PageView } from '../services/background-browser.js'
+import { NeedsPerson, type Leave, type PageView } from '../services/background-browser.js'
 import { complete, leaveOf, unlessStopped, type Services } from './linkedin.js'
 import { controlsIn, finishedPlace, listingOf, plain, sameJob } from './listing-text.js'
 import type {
@@ -26,7 +29,13 @@ import type {
 } from './listing-check.schemas.js'
 
 type Db = Kysely<DB>
-type Verdict = { result: z.infer<typeof ListingResult>; evidence: string }
+type Verdict = {
+  result: z.infer<typeof ListingResult>
+  evidence: string
+  /** The employer's page for applying said it, not the posting. */
+  applying?: boolean
+}
+type Checks = Services & { catalogSheets: GoogleSheetsGateway }
 
 const day = 86_400_000
 /**
@@ -39,11 +48,13 @@ const midnight = (now: number) => new Date(now).setHours(0, 0, 0, 0)
 
 /**
  * One run for each day of this Mac, so a day whose checks were stopped or failed has no second one.
+ * A job that a document is written for has one of its own.
  */
-export const checksWork = (now = Date.now()) => {
+export const checksWork = (jobId?: string, now = Date.now()) => {
   const date = new Date(now)
   const today = [date.getFullYear(), date.getMonth() + 1, date.getDate()].join('-')
-  return { workflow: 'checkListings', key: `listings:${today}`, again: 'never' as const }
+  const key = jobId ? `listing:${jobId}:${today}` : `listings:${today}`
+  return { workflow: 'checkListings', key, again: 'never' as const }
 }
 
 /** Jobs that are still to be applied to, each with its age and its last check. */
@@ -77,15 +88,21 @@ function isDue(job: OpenJob, now: number) {
   return result === 'open' && !untouched && now - checkedMs >= limits.againDays * day
 }
 
+/** Before a document is written for it: whatever its age, unless it was looked at within a day. */
+const isStale = ({ checkedMs, result }: OpenJob, now: number) =>
+  checkedMs === null || (now - checkedMs > day && (result === 'open' || result === 'unknown'))
+
 /** What to look at today: the jobs the person chose come first, then the oldest. */
-export async function dueListings(db: Db, now = Date.now()) {
+export async function dueListings(db: Db, now = Date.now(), jobId?: string) {
   // A run that a restart cut off goes on as another one, and the day's limit stays.
   const { looked } = await db
     .selectFrom('jobApplierListingChecks')
     .select((e) => e.fn.countAll<number>().as('looked'))
     .where('checkedMs', '>=', midnight(now))
     .executeTakeFirstOrThrow()
-  const due = (await openJobs(db)).filter((job) => isDue(job, now))
+  const due = (await openJobs(db)).filter((job) =>
+    jobId ? job.jobId === jobId && isStale(job, now) : isDue(job, now),
+  )
   due.sort((a, b) => Number(a.untouched) - Number(b.untouched) || a.found - b.found)
   return due.slice(0, Math.max(0, limits.perDay - looked)).map(({ jobId }) => jobId)
 }
@@ -148,6 +165,70 @@ export function verdictOf(
     /^(?:easy apply|apply|continue applying)\b/i.test(name),
   )
   return apply ? { result: 'open', evidence: quote(apply.name) } : null
+}
+
+const bare = (title: string) => wordsOf(title.replace(/\([^)]*\)/g, ' '))
+/** Whether a heading is this job's. An employer often leaves out a part of LinkedIn's title. */
+function namesJob(heading: string, title: string) {
+  const [shown, wanted] = [bare(heading), bare(title)]
+  const within = (part: string[], all: string[]) =>
+    ` ${all.join(' ')} `.includes(` ${part.join(' ')} `)
+  if (!shown.length || !wanted.length) return false
+  return within(wanted, shown) || (shown.length > 2 && within(shown, wanted))
+}
+const thing = '(?:job|position|role|opportunity|posting|vacancy|requisition|listing|stelle)'
+/** Whole sentences about the job itself, and not about a date, a form of contact or a condition. */
+const statuses = [
+  `(?:(?:this|the) )?(?:job )?${thing} (?:is|has been|was) (?:now |already |currently )?(?:closed|filled|no longer (?:available|open|active|accepting (?:new )?applications))(?! (?:to|with|by|on)\\b)`,
+  `(?:we are |we're )?(?:currently )?(?:no longer|not) accepting (?:new )?applications(?: (?:for|to) (?:this|the) ${thing}| at this time)?$`,
+  `applications (?:for (?:this|the) ${thing} )?(?:are|have) (?:now |been )?closed$`,
+  `diese (?:${thing}|stellenanzeige|ausschreibung) (?:ist|wurde) (?:leider |bereits )*(?:nicht mehr (?:verfugbar|aktiv|online)|besetzt|geschlossen)`,
+].map((words) => new RegExp(`^(?:(?:sorry|unfortunately|leider),? )?${words}`))
+const conditional = /\b(?:if|when|once|until|unless|wenn|falls|sobald)\b/
+const status = (line: string) =>
+  line
+    .split(/(?<=[.!?])\s+/)
+    .map((sentence) => sentence.trim())
+    .find((sentence) => {
+      const words = plain(sentence)
+        .replaceAll('’', "'")
+        .replace(/[.!]+$/, '')
+      return (
+        words.length < 160 && !conditional.test(words) && statuses.some((each) => each.test(words))
+      )
+    })
+const applies = /^(?:apply|easy apply|start (?:your )?application|(?:jetzt )?bewerben)\b/i
+
+/**
+ * What an employer's page says when this very job takes no more applications, or null. It counts
+ * only above or under the job's own title, and not while the page still has a button to apply.
+ */
+export function closedFor(page: Pick<PageView, 'title' | 'text'>, job: Original) {
+  const lines = page.text.split('\n').map((line) => line.trim())
+  const headingOf = (line: string) => /^# (.+)/.exec(line)?.[1]
+  const first = lines.map(headingOf).find((heading) => heading && !status(heading))
+  const byText = !!job.text && textThere(job.text, page.text)
+  if (!byText && !namesJob(page.title, job.title) && !(first && namesJob(first, job.title)))
+    return null
+  const shown = controlsIn(page.text)
+  if (shown.some(({ name, notes }) => applies.test(name) && !notes.includes('disabled')))
+    return null
+  let own = true
+  for (const line of lines) {
+    const heading = headingOf(line)
+    const said = status(heading ?? line)
+    // Under any other heading are other jobs, or the posting's own text.
+    if (heading && !said) own = namesJob(heading, job.title) || (byText && heading === first)
+    if (!own) continue
+    const [control] = controlsIn(line)
+    if (!control && said) return quote(said)
+    if (
+      control?.notes.includes('disabled') &&
+      /^(?:(?:job|position|applications?) )?(?:closed|geschlossen)$/i.test(control.name)
+    )
+      return quote(control.name)
+  }
+  return null
 }
 
 /** What a page shows in place of the posting, in a few of its own words. */
@@ -232,6 +313,39 @@ const unreachable = (error: unknown) =>
     ? error.reason === 'tab'
     : error instanceof Error && error.message === 'page'
 
+/** Looks at the employer's page, which may show its status a moment late. */
+const formLooks = 4
+
+/**
+ * Reads the saved address for applying, in a tab of its own: a form that is open there stays as it
+ * is. Whatever else comes there, such as a sign-in or an error, proves nothing.
+ */
+async function whereToApply(services: Checks, job: Original): Promise<Verdict | null> {
+  const { backgroundBrowser: browser, catalogSheets } = services
+  const address = await savedAddress(catalogSheets, job.jobId)
+  if (!address) return null
+  const leave: Leave = { tab: `apply:${job.jobId}`, goes: () => true }
+  try {
+    let page = await browser.open(leave, address)
+    for (let look = 1; ; look++) {
+      const evidence = closedFor(page, job)
+      if (evidence) return { result: 'closed', evidence, applying: true }
+      if (look === formLooks) return null
+      page = await browser.wait(leave)
+    }
+  } catch (error) {
+    if (error instanceof NeedsPerson || unreachable(error)) return null
+    throw error
+  } finally {
+    await browser.close(leave.tab)
+  }
+}
+/** Null without one, for LinkedIn's own form, and when a private part was left out of it. */
+export async function savedAddress(sheets: GoogleSheetsGateway, jobId: string) {
+  const address = applicationAddress(jobId, await listSubmissionQuestionTable(sheets, jobId))
+  return !address || linkedIn(address) || address.includes('[redacted]') ? null : address
+}
+
 /** Postings on LinkedIn that were not on their page today and wait for a proof. */
 async function heldToday(db: Db, now: number) {
   const rows = await db
@@ -253,8 +367,8 @@ async function heldToday(db: Db, now: number) {
  * it is the one that `confirmGone` asked for.
  */
 export async function checkListing(
-  services: Services,
-  { runId, jobId, again = false }: z.infer<typeof CheckListingInput>,
+  services: Checks,
+  { runId, jobId, again = false, asked = false }: z.infer<typeof CheckListingInput>,
 ): Promise<z.infer<typeof ListingChecked>> {
   const { kysely: db } = services
   const now = Date.now()
@@ -262,7 +376,8 @@ export async function checkListing(
   // The person may have applied or archived it since the day's jobs were chosen.
   const jobs = again ? await heldToday(db, now) : await openJobs(db)
   const job = jobs.find((each) => each.jobId === jobId)
-  if (!job || (again ? job.tries! > 0 : !isDue(job, now))) return nothing
+  const due = again ? job?.tries === 0 : job && (asked ? isStale(job, now) : isDue(job, now))
+  if (!job || !due) return nothing
   // Noted first, so that no restart opens the page a third time.
   if (again)
     await db
@@ -272,13 +387,16 @@ export async function checkListing(
       .execute()
   const original = { ...job, text: originalText(jobId) }
   const onSite = linkedIn(job.listingUrl)
-  const read = onSite
+  const posting = onSite
     ? await onLinkedIn(services, runId, original)
     : await elsewhere(job.listingUrl, original)
-  if ('stop' in read) return { result: null, stop: read.stop }
+  if ('stop' in posting) return { result: null, stop: posting.stop }
+  const read =
+    (posting.result === 'open' ? await whereToApply(services, original) : null) ?? posting
   const held = onSite && read.result === 'gone'
   const seen: Verdict = held ? { ...read, result: 'unknown' } : read
-  const tries = held ? Number(again) : seen.result === 'unknown' ? (job.tries ?? 0) + 1 : 0
+  // Also kept with a result, because there is one second look a day.
+  const tries = onSite ? Number(again) : seen.result === 'unknown' ? (job.tries ?? 0) + 1 : 0
   await db.transaction().execute((tx) => saveCheck(tx, job, { ...seen, tries }, now))
   return { result: seen.result, stop: null }
 }
@@ -296,21 +414,24 @@ export async function confirmGone(
   const shown = await db
     .selectFrom('jobApplierListingChecks as l')
     .innerJoin('jobApplierJobs as j', 'j.jobId', 'l.jobId')
-    .select(['j.listingUrl', 'l.checkedMs'])
+    .select(['j.listingUrl', 'l.checkedMs', 'l.result', 'l.tries'])
     .where('l.checkedMs', '>=', midnight(now))
-    .where('l.result', 'in', ['open', 'closed'])
     .execute()
+  const onSite = shown.filter((row) => linkedIn(row.listingUrl))
   const proof = Math.max(
     0,
-    ...shown.filter((row) => linkedIn(row.listingUrl)).map((row) => row.checkedMs),
+    ...onSite
+      .filter(({ result }) => result === 'open' || result === 'closed')
+      .map((row) => row.checkedMs),
   )
   const gone = held.filter((job) => works || job.checkedMs! < proof)
   await db.transaction().execute(async (tx) => {
     for (const { evidence, ...job } of gone)
-      await saveCheck(tx, job, { result: 'gone', evidence, tries: 0 }, now)
+      await saveCheck(tx, job, { result: 'gone', evidence, tries: job.tries! }, now)
   })
   const left = held.filter((job) => !gone.includes(job))
-  const looked = left.some((job) => job.tries! > 0)
+  // One second look a day, with the jobs page after it, keeps to the day's limit.
+  const looked = onSite.some(({ tries }) => tries > 0)
   return { gone: gone.length, again: looked ? null : (left[0]?.jobId ?? null) }
 }
 
@@ -337,7 +458,7 @@ export async function seeJobsPage(
 async function saveCheck(
   tx: Db,
   { jobId, title, company }: OpenJob,
-  { result, evidence, tries }: Verdict & { tries: number },
+  { result, evidence, tries, applying }: Verdict & { tries: number },
   now: number,
 ) {
   const row = { checkedMs: now, result, evidence, tries }
@@ -351,7 +472,7 @@ async function saveCheck(
   await unqueueScores(tx, jobId)
   const why =
     result === 'closed'
-      ? `Its page says “${evidence}”.`
+      ? `Its ${applying ? 'application page' : 'page'} says “${evidence}”.`
       : `In place of the posting there was “${evidence}”.`
   // A line among the finished work, which the archive's own list can undo.
   await tx
