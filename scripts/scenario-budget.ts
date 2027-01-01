@@ -20,10 +20,11 @@ export function overScenarioBudget(run: Run, caps: Budget) {
   const { results, selection, startedAt, finishedAt } = run
   const over = results.flatMap(({ scenarioName: name, durationMs }) =>
     name in caps.scenarios
-      ? overBudget(
-          { [name]: durationMs },
-          { files: 1, fileSeconds: caps.scenarios[name], totalSeconds: Infinity },
-        )
+      ? overBudget({ [name]: durationMs }, durationMs / 1000, {
+          files: 1,
+          fileSeconds: caps.scenarios[name],
+          totalSeconds: Infinity,
+        })
       : [`${name} has no budget in scenario-budget.json`],
   )
   const tag = selection.tags?.[0] ?? ''

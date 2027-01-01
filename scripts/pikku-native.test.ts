@@ -126,11 +126,17 @@ void test('the test suite stays within its budget', () => {
   )
   // CI checks the times with this.
   const limits = { files: 9, fileSeconds: 2, totalSeconds: 5 }
-  assert.deepEqual(overBudget({ a: 2000, b: 2000 }, limits), [])
-  assert.deepEqual(overBudget({ a: 2100, b: 2000, c: 1000 }, limits), [
+  // Files run side by side: together they may take longer than the whole run.
+  assert.deepEqual(overBudget({ a: 2000, b: 2000, c: 2000 }, 5, limits), [])
+  assert.deepEqual(overBudget({ a: 2100, b: 2000 }, 5.1, limits), [
     'a took 2.1s, allowed 2s',
-    'All files together took 5.1s, allowed 5s',
+    'The whole run took 5.1s, allowed 5s',
   ])
+  for (const seconds of [0, NaN])
+    assert.deepEqual(overBudget({}, seconds, limits), [
+      'Bun wrote no times',
+      'The time of the whole run was not measured',
+    ])
   // A slow machine slows every file, and one slow file does not make a slow machine.
   const recorded = { a: 1000, b: 1000, c: 1000, tiny: 1 }
   assert.equal(slowness({ a: 1500, b: 1500, c: 9000, tiny: 90, added: 5000 }, recorded), 1.5)

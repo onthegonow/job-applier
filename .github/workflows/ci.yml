@@ -134,10 +134,13 @@ jobs:
           echo "PRINT_CHROMIUM=$chrome" >> "$GITHUB_ENV"
 
       - name: Unit tests
-        run: bun run test:unit --timings "$RUNNER_TEMP/unit-timings.json" --update-timings
+        run: |
+          SECONDS=0
+          bun run test:unit --timings "$RUNNER_TEMP/unit-timings.json" --update-timings
+          echo "UNIT_SECONDS=$SECONDS" >> "$GITHUB_ENV"
 
       - name: Unit test budget
-        run: bun scripts/verify.ts --budget "$RUNNER_TEMP/unit-timings.json"
+        run: bun scripts/verify.ts --budget "$RUNNER_TEMP/unit-timings.json" "$UNIT_SECONDS"
 
       - name: Package the standalone app with the built frontend
         run: |

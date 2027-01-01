@@ -13,7 +13,8 @@
 //   --head <ref>   with --list: judge that commit instead of the working folder
 //   --strict       fail when the change needs the full suite, which only GitHub runs
 //   --all          run the whole unit suite (for CI, never locally)
-//   --budget <f>   only judge the test times that Bun wrote to this file (for CI, see test-budget.ts)
+//   --budget <f> <seconds>  only judge the test times that Bun wrote to this file, and how long the
+//                  whole run took (for CI, see test-budget.ts)
 //   --scenario-budget <f>  only judge the last scenario run (for CI, see scenario-budget.ts)
 import { spawnSync } from 'node:child_process'
 import {
@@ -646,7 +647,9 @@ function main(argv: string[]) {
 if (import.meta.main) {
   const args = process.argv.slice(2)
   if (args[0] === '--budget')
-    process.exit(withinBudget(JSON.parse(readFileSync(args[1], 'utf8')).files) ? 0 : 1)
+    process.exit(
+      withinBudget(JSON.parse(readFileSync(args[1], 'utf8')).files, Number(args[2])) ? 0 : 1,
+    )
   if (args[0] === '--scenario-budget')
     process.exit((await withinScenarioBudget(JSON.parse(readFileSync(args[1], 'utf8')))) ? 0 : 1)
   process.exit(main(args))
