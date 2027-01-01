@@ -49,7 +49,7 @@ export const lookupOf = ({
 
 export type ImportedJob = Omit<
   Row,
-  'application' | 'pages' | 'cover' | 'done' | 'total' | 'version' | 'companyInfo'
+  'application' | 'standing' | 'pages' | 'cover' | 'done' | 'total' | 'version' | 'companyInfo'
 > & {
   captureHash: string
   /** Its review said so before it was listed. */

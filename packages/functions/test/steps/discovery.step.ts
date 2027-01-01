@@ -50,8 +50,10 @@ export const ranksWhatMatters = pikkuScenarioStep<void, JobsBefore>({
     // nothing has changed for a while.
     const { scoring } = await app.post('/search/targets/read', {})
     assert.ok(scoring)
+    // Those they applied to get one too, for the others to be compared with.
     const open = jobs.filter(
-      (job) => job.status === 'New' && !job.applied && !job.hiddenFromTracker,
+      ({ status, applied, hiddenFromTracker }) =>
+        !hiddenFromTracker && (!!applied || !['Rejected', 'Closed'].includes(status)),
     )
     return { jobs: jobs.length, toScore: open.length }
   },
@@ -201,6 +203,43 @@ export const findsTheNotesInTheList = pikkuScenarioStep<FoundJobs & AskedScores,
       assert.equal(job.triage?.total, total)
     }
     return { jobs: again.length }
+  },
+})
+
+export const namesATrack = pikkuScenarioStep<void, { trackId: string }>({
+  name: 'namesATrack',
+  description: 'tells the main chat about one direction of the search',
+  virtualUser: true,
+  default: async () => {
+    const goal = 'Lead a product that people use every week. The role leads, not the industry.'
+    const { tracks } = await plugin().tool<{ tracks: { trackId: string }[] }>('saveTrack', {
+      ...{ name: 'Product lead', goal },
+    })
+    return { trackId: tracks[0].trackId }
+  },
+})
+
+export const findsJobsInTheTrack = pikkuScenarioStep<
+  FoundJobs & { trackId: string },
+  { compared: number }
+>({
+  name: 'findsJobsInTheTrack',
+  description: 'finds the jobs in the track, each with its place by its score',
+  virtualUser: true,
+  default: async (_services, { jobIds, trackId }, { scenarioStep }) => {
+    const { jobs, tracks } = await page(scenarioStep).post('/editor/tracker', {})
+    assert.deepEqual(tracks, [{ trackId, name: 'Product lead' }])
+    const compared = jobs
+      .filter(({ standing }) => standing.track === trackId && standing.place !== null)
+      .sort((a, b) => a.standing.place! - b.standing.place!)
+    const rated = jobIds.filter((id) => jobs.find((job) => job.id === id)?.triage?.total != null)
+    for (const id of rated) assert.ok(compared.some((job) => job.id === id))
+    for (const [i, { standing, triage }] of compared.entries()) {
+      assert.deepEqual([standing.place, standing.of], [i + 1, compared.length])
+      assert.ok(triage!.total! <= (compared[i - 1]?.triage?.total ?? 100))
+      assert.equal(standing.reason, 'Synthetic reason for the track.')
+    }
+    return { compared: compared.length }
   },
 })
 

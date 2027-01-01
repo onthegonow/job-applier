@@ -32,7 +32,7 @@ const names = z.array(name).max(targetLimits.deleted)
 export const DeletedTargets = z.object({ roles: names, titles: names, industries: names })
 export type DeletedTargets = z.infer<typeof DeletedTargets>
 
-/** Order is the priority, most important first, in each list on its own. */
+/** The order of the roles is their priority, most important first. */
 export const SearchTargets = z.object({
   roles: z
     .array(RoleTarget)
@@ -41,9 +41,7 @@ export const SearchTargets = z.object({
   industries: z
     .array(IndustryTarget)
     .max(targetLimits.list)
-    .describe(
-      'The industries, most important first, in an order of their own. Empty means that any is fine.',
-    ),
+    .describe('The industries. Their order lowers no score. Empty means that any is fine.'),
   deleted: DeletedTargets,
 })
 export type SearchTargets = z.infer<typeof SearchTargets>

@@ -4,7 +4,10 @@ import { previewMode } from '../lib/preview.js'
 import { ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
 import { preliminaryScore } from './preliminary.js'
 import { readJobSearch } from './onboarding.js'
-import { readTriage, unqueueScores } from './job-scores.js'
+import { unqueueScores } from './job-scores.js'
+import { readStandings } from './search-priorities.js'
+import { readTracks } from '../scoring/tracks.js'
+import { recordChoice } from '../scoring/choices.js'
 import { addedByPerson, jobIdFor, readScoringProfile } from './scout.js'
 import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
@@ -210,7 +213,7 @@ export async function readTracker(
   store: GoogleSheetsGateway,
   paths = jobApplierPaths(),
 ) {
-  const [sheets, records, threads, triage] = await Promise.all([
+  const [sheets, records, threads, standings, tracks] = await Promise.all([
     db.selectFrom('jobApplierWorkbook').selectAll().execute(),
     db
       .selectFrom('jobApplierJobs as j')
@@ -226,7 +229,8 @@ export async function readTracker(
       .where((eb) => eb.or([eb('threadId', 'is not', null), eb('kind', '=', 'download')]))
       .orderBy('updatedAt', 'asc')
       .execute(),
-    readTriage(db),
+    readStandings(db),
+    readTracks(db),
   ])
   const grids = sheets.map((s) => JSON.parse(s.gridJson) as Grid)
   const questions = await listSubmissionQuestionTable(
@@ -269,7 +273,7 @@ export async function readTracker(
     const state = JobState.parse(JSON.parse(record.dataJson))
     const details: Record<string, string> = JSON.parse(record.detailsJson)
     // By the person's own weights once they gave some, so the list sorts by what matters to them.
-    const weighted = triage.get(id)
+    const { triage: weighted, standing } = standings.get(id)!
     const known = weighted?.total ?? reviewedScore
     const score =
       known ?? (profile && preliminaryScore({ title, company, location, details }, profile, search))
@@ -333,6 +337,7 @@ export async function readTracker(
       score,
       preliminary: known === null && score !== null,
       triage: weighted,
+      standing,
       location,
       url,
       source,
@@ -355,6 +360,7 @@ export async function readTracker(
   })
   return {
     jobs,
+    tracks: tracks.map(({ trackId, name }) => ({ trackId, name })),
     headers: [...trackerHeaders],
     importedAt: sheets[0]?.importedAt ?? '',
     tabs: grids.map((g) => ({
@@ -420,10 +426,16 @@ export async function archiveTrackerJobs(
   db: DBConnection,
   input: z.infer<typeof TrackerArchiveInput>,
 ) {
-  return db.transaction().execute((tx) => setHidden(tx, input))
+  return db.transaction().execute(async (tx) => {
+    const standings = await readStandings(tx)
+    const { archived } = await setHidden(tx, input)
+    for (const jobId of archived)
+      await recordChoice(tx, jobId, input.hidden ? 'archive' : 'restore', standings.get(jobId)!)
+    return { changed: archived.length }
+  })
 }
 async function setHidden(tx: DBConnection, { jobs, hidden }: z.infer<typeof TrackerArchiveInput>) {
-  let changed = 0
+  const archived: string[] = []
   for (const { jobId, version } of jobs) {
     const row = await tx
       .selectFrom('jobApplierApplications')
@@ -443,9 +455,9 @@ async function setHidden(tx: DBConnection, { jobs, hidden }: z.infer<typeof Trac
       .where('version', '=', version)
       .returning('jobId')
       .executeTakeFirstOrThrow(() => new ConflictError('A newer tracker change was saved.'))
-    changed++
+    archived.push(jobId)
   }
-  return { changed }
+  return { archived }
 }
 /**
  * Keeps exactly which résumé and letter the person approved with a prepared application. It
@@ -484,7 +496,7 @@ export async function archiveOutOfScope(db: DBConnection, jobIds: string[]) {
       .execute()
     const jobs = rows.filter(({ dataJson }) => undecided(JobState.parse(JSON.parse(dataJson))))
     for (const { jobId } of jobs) await unqueueScores(tx, jobId)
-    return setHidden(tx, { jobs, hidden: true })
+    return { changed: (await setHidden(tx, { jobs, hidden: true })).archived.length }
   })
 }
 
@@ -517,6 +529,12 @@ async function commitTracker(
     throw new ConflictError('The tracker changed. Refresh and retry.')
   const next = JobState.parse({ ...current, ...change.patch })
   next.completed = [...new Set(next.completed)]
+  if (next.trackChoice === '') delete next.trackChoice
+  else if (
+    change.patch?.trackChoice &&
+    !(await readTracks(db)).some(({ trackId }) => trackId === next.trackChoice)
+  )
+    throw new ConflictError('There is no such track. Read the tracks again.')
   // Who unticks a step takes back its approval. A new tick then stands for the text of that moment.
   if (!next.completed.includes('resume')) delete next.approved?.resumeSha256
   if (!next.completed.includes('letter')) delete next.approved?.letterVersion
@@ -709,6 +727,9 @@ async function commitTracker(
       .where('version', '=', change.version)
       .returning('version')
       .executeTakeFirstOrThrow(() => new ConflictError('A newer tracker change was saved.'))
+    if (submitting) await recordChoice(tx, current.id, 'apply', current)
+    if (current.selected !== next.selected)
+      await recordChoice(tx, current.id, next.selected ? 'star' : 'unstar', current)
     if (snapshot) {
       await tx
         .insertInto('jobApplierSubmissions')

@@ -75,6 +75,13 @@ export type AskedJob = {
   posting: string | null
 }
 
+type AskedJobs = { jobs: AskedJob[]; tracks?: { trackId: string }[] }
+/** Every job that is about a product goes to the first track. */
+const trackFor = (title: string, [{ trackId }]: { trackId: string }[]) => ({
+  id: /product/i.test(title) ? trackId : null,
+  reason: 'Synthetic reason for the track.',
+})
+
 export const answers: Record<string, Answer> = {
   'list the mailboxes': {
     kind: 'connector.gmail.read',
@@ -191,10 +198,11 @@ export const answers: Record<string, Answer> = {
     answer: ({ prompt }, note) => {
       const asked = prompt.slice(prompt.lastIndexOf('\n{') + 1)
       note(asked)
-      const { jobs } = JSON.parse(asked) as { jobs: AskedJob[] }
+      const { jobs, tracks } = JSON.parse(asked) as AskedJobs
       return {
         jobs: jobs.map(({ jobId, company, title }) => ({
           jobId,
+          ...(tracks && { track: trackFor(title, tracks) }),
           // A posting of the tracker itself is none of the listings.
           ...(listingOf(company, title)?.scores ?? scores(50, 50)),
         })),

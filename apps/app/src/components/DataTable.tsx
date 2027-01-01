@@ -226,14 +226,17 @@ export function DataTable<T>({
     getExpandedRowModel: (instance) => () => {
       const model = instance.getPreExpandedRowModel()
       if (!instance.getState().grouping.length) return model
-      const groups = [...model.rows].sort(
+      const sections = [...model.rows].sort(
         (a, b) =>
+          (groups
+            ? groups.indexOf(String(a.groupingValue)) - groups.indexOf(String(b.groupingValue))
+            : 0) ||
           Number(b.groupingValue === firstGroup) - Number(a.groupingValue === firstGroup) ||
           String(a.groupingValue).localeCompare(String(b.groupingValue)),
       )
       // Stable partition after TanStack sorting preserves the active sort in each tier.
       const column = priorityWithin?.column
-      const rows = groups.flatMap((group) =>
+      const rows = sections.flatMap((group) =>
         column && group.groupingColumnId === priorityWithin?.group
           ? [...group.subRows].sort(
               (a, b) => Number(b.getValue(column)) - Number(a.getValue(column)),

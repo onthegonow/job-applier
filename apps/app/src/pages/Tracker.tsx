@@ -11,19 +11,13 @@ import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
 import { Emails } from './Emails'
 import { HealthOutreach } from './HealthOutreach'
-import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from '@project/blocks/ui/tooltip'
 import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
+import { band, Score, trackName } from '@/components/ScoreReasons'
 import { AssistantNotice } from '@/components/AssistantNotice'
 import { FirstRun } from '@/components/settings/SetupFlow'
 import { SearchStrip } from '@/components/SearchStrip'
@@ -47,7 +41,9 @@ const started = (job: Job) =>
   job.requests.length > 0 ||
   !!job.message ||
   inProgress(job.status)
-const groupingOptions = ['progress', 'company', 'status', 'location', 'source', 'none'] as const
+const groupingOptions = [
+  ...(['track', 'progress', 'company', 'status', 'location', 'source', 'none'] as const),
+] as const
 function Priority({ job }: { job: Job }) {
   const edit = useChange()
   return (
@@ -104,35 +100,25 @@ function Notes({ job }: { job: Job }) {
   )
 }
 type Group = 'all' | 'active' | 'applied' | 'finished' | 'priority' | 'archived'
-function band(score: number | null) {
-  if (score === null) return 'bg-muted text-muted-foreground'
-  if (score >= 70) return 'bg-score-high text-score-ink'
-  if (score >= 60) return 'bg-score-good text-score-ink'
-  if (score >= 50) return 'bg-score-fair text-score-ink'
-  return 'bg-score-low text-score-ink'
-}
-/** New facts about the job changed its score. It stays until the score changes again. */
-function Updated({ previous }: { previous: number }) {
-  return (
-    <TooltipProvider>
-      <Tooltip>
-        <Badge asChild variant="outline">
-          <TooltipTrigger>{m.flow__scoreUpdated()}</TooltipTrigger>
-        </Badge>
-        <TooltipContent side="bottom" className="max-w-64">
-          {m.flow__scoreUpdatedWhy({ previous })}
-        </TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  )
-}
 export function Tracker() {
   const { data, isError, refetch, isFetching } = useTracker()
   const { tab = 'jobs' } = useSearch({ from: '/app/' })
   const clinics = useProspects().data?.prospects.length
   const navigate = useNavigate()
   const archive = useArchiveJobs()
-  const [groupBy, setGroupBy] = usePaneChoice('tracker-group-by', 'progress', groupingOptions)
+  const [grouping, setGroupBy] = usePaneChoice<(typeof groupingOptions)[number] | ''>(
+    'tracker-group-by',
+    '',
+    groupingOptions,
+  )
+  const tracks = data?.tracks ?? []
+  // Until the person picks one, their tracks come first. A removed track leaves nothing to group by.
+  const groupBy =
+    grouping && (grouping !== 'track' || tracks.length)
+      ? grouping
+      : tracks.length && !grouping
+        ? 'track'
+        : 'progress'
   const [share, showShare] = useState(false)
   const [group, pick] = useState<Group>(
     () => (sessionStorage.getItem('tracker-group') as Group) || 'all',
@@ -191,29 +177,14 @@ export function Tracker() {
       shared.company,
       {
         id: 'score',
-        size: 87,
+        size: 96,
         minSize: 78,
         header: m.flow__score(),
         accessorFn: (j) => j.score,
-        sortingFn: 'basic',
-        cell: ({
-          row: {
-            original: { score, preliminary, triage },
-          },
-        }) => (
-          <div className="flex flex-wrap items-center gap-1">
-            <strong
-              className={cn(
-                'inline-flex min-w-14 justify-center rounded-md px-2 py-1 font-semibold tabular-nums',
-                band(score),
-              )}
-            >
-              {preliminary && '~'}
-              {score ?? '—'}
-            </strong>
-            {triage?.previousTotal !== undefined && <Updated previous={triage.previousTotal} />}
-          </div>
-        ),
+        // Of equal scores the newer job comes first, as in its place.
+        sortingFn: ({ original: a }, { original: b }) =>
+          (a.score ?? -1) - (b.score ?? -1) || (a.cells[13] ?? '').localeCompare(b.cells[13] ?? ''),
+        cell: ({ row }) => <Score job={row.original} tracks={data?.tracks ?? []} />,
       },
       {
         id: 'progress',
@@ -255,6 +226,12 @@ export function Tracker() {
       shared.listing,
       shared.notes,
     ]
+    if (data?.tracks.length)
+      cols.push({
+        id: 'track',
+        header: m.tracks__track(),
+        accessorFn: (j) => trackName(data.tracks, j.standing.track),
+      })
     data?.headers.forEach((head, i) => {
       if ([0, 1, 2, 3, 7, 9, 18, 19, 24].includes(i)) return
       cols.push({
@@ -370,6 +347,9 @@ export function Tracker() {
                 value={groupBy}
                 onChange={(event) => setGroupBy(event.currentTarget.value as typeof groupBy)}
               >
+                {tracks.length > 0 && (
+                  <NativeSelectOption value="track">{m.tracks__track()}</NativeSelectOption>
+                )}
                 <NativeSelectOption value="progress">{m.flow__groupProgress()}</NativeSelectOption>
                 <NativeSelectOption value="company">{m.forms__tableCompany()}</NativeSelectOption>
                 <NativeSelectOption value="status">{m.flow__status()}</NativeSelectOption>
@@ -377,6 +357,11 @@ export function Tracker() {
                 <NativeSelectOption value="source">{m.flow__source()}</NativeSelectOption>
                 <NativeSelectOption value="none">{m.flow__ungrouped()}</NativeSelectOption>
               </NativeSelect>
+              <Button asChild size="inline" variant="link">
+                <Link to="/app/settings" search={{ focus: 'tracks' }}>
+                  {tracks.length ? m.tracks__edit() : m.tracks__add()}
+                </Link>
+              </Button>
               <Label htmlFor="minimum-score">{m.flow__min()}</Label>
               <Input
                 type="number"
@@ -430,6 +415,11 @@ export function Tracker() {
               fillColumn="notes"
               unpaged
               groupBy={groupBy === 'none' ? undefined : groupBy}
+              groups={
+                groupBy === 'track'
+                  ? [...tracks.map(({ name }) => name), m.tracks__other()]
+                  : undefined
+              }
               firstGroup={m.flow__active()}
               priorityWithin={{ group: 'progress', column: 'selected' }}
               selection={{
@@ -465,7 +455,7 @@ export function Tracker() {
                   </>
                 ),
               }}
-              hidden={columns.flatMap((c) => (c.id && /^c\d+$/.test(c.id) ? [c.id] : []))}
+              hidden={columns.flatMap((c) => (c.id && /^(c\d+|track)$/.test(c.id) ? [c.id] : []))}
               label={m.nav__tracker()}
               rows={rows}
               columns={columns}

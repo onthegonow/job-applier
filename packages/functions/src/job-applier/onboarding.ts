@@ -388,7 +388,7 @@ export async function saveJobSearch(db: Db, input: z.infer<typeof SaveJobSearchI
       .values({ id: 1, ...row })
       .onConflict((c) => c.column('id').doUpdateSet(row))
       .execute()
-    if (roles) await updateTotals(tx)
+    if (roles) await updateTotals(tx, 'order')
   })
 }
 
@@ -422,7 +422,7 @@ export async function saveSearchTargets(
 ) {
   await db.transaction().execute(async (tx) => {
     await writeTargets(tx, targets, version)
-    await updateTotals(tx)
+    await updateTotals(tx, 'order')
   })
 }
 

@@ -9,10 +9,13 @@ import {
 import type { z } from 'zod'
 import { parseAnswer } from '../../src/providers/parse-answer.js'
 
-export type FakeReply = ({ answer: string } | { error: TaskError } | { hang: true }) & {
+type Asked = {
   /** Only for a question like this. Runs that ask at the same moment come in no fixed order. */
   when?: RegExp
 }
+export type FakeReply = ({ answer: string } | { error: TaskError } | { hang: true }) & Asked
+/** Answers from what is asked, for what has a new ID in each test. */
+type FromPrompt = { from: (prompt: string) => string } & Asked
 
 /** Waits out a turn that never answers, until the caller cancels or the deadline passes. */
 function hang({ signal, deadlineMs }: TaskRequest<unknown>): Promise<TaskError> {
@@ -31,22 +34,23 @@ function hang({ signal, deadlineMs }: TaskRequest<unknown>): Promise<TaskError> 
 
 /** Answers each task it starts with the next scripted reply that is for its question. */
 export function fakeProvider(
-  script: readonly FakeReply[],
+  script: readonly (FakeReply | FromPrompt)[],
 ): Provider & { calls: TaskRequest<unknown>[] } {
   const calls: TaskRequest<unknown>[] = []
   const used = new Set<number>()
   const tasks = new Map<string, { answer: string } | { error: TaskError }>()
   const gone: TaskError = { code: 'cancelled', message: 'The task was cancelled.', effects: 'none' }
-  const answer = async (request: TaskRequest<unknown>, reply?: FakeReply) => {
+  const answer = async (request: TaskRequest<unknown>, reply?: FakeReply | FromPrompt) => {
     if (!reply)
       return {
         error: { code: 'unavailable', message: 'No reply is scripted.', effects: 'none' } as const,
       }
     if ('hang' in reply) return { error: await hang(request) }
     if ('error' in reply) return reply
-    const parsed = parseAnswer(reply.answer, request.schema)
+    const text = 'from' in reply ? reply.from(request.prompt) : reply.answer
+    const parsed = parseAnswer(text, request.schema)
     return parsed.ok
-      ? reply
+      ? { answer: text }
       : { error: { code: 'invalid_output', message: parsed.message, effects: 'none' } as const }
   }
   return {

@@ -25,7 +25,15 @@ export type Change = {
   patch?: Partial<
     Pick<
       Job,
-      'notes' | 'applied' | 'selected' | 'status' | 'completed' | 'message' | 'profile' | 'lead'
+      | 'notes'
+      | 'applied'
+      | 'selected'
+      | 'status'
+      | 'completed'
+      | 'message'
+      | 'profile'
+      | 'lead'
+      | 'trackChoice'
     >
   >
   request?: RequestItem['kind']
