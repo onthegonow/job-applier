@@ -1,7 +1,7 @@
 import { pikkuScenario } from '#pikku/scenarios'
 
 export const outreachScenario = pikkuScenario<void, void>({
-  title: 'A person finds people to write to and has approved messages sent',
+  title: 'A person finds people to write to, has approved messages sent, and gets a rule from them',
   tags: ['filled'],
   func: async (_services, _data, { scenario, virtualUsers }) => {
     const { visitor, assistant } = virtualUsers
@@ -37,7 +37,14 @@ export const outreachScenario = pikkuScenario<void, void>({
     const { notes } = await scenario.when(
       'sends two',
       'answersTasks',
-      { tasks: ['send a message', 'send a message', 'sort the messages'] },
+      {
+        tasks: [
+          'send a message',
+          'send a message',
+          'sort the messages',
+          'suggest rules for messages',
+        ],
+      },
       { virtualUser: assistant },
     )
     await scenario.then('what went out', 'approvedMessagesWentOut', { notes })
@@ -47,6 +54,9 @@ export const outreachScenario = pikkuScenario<void, void>({
       { approvedAt, messages, invitations },
       { virtualUser: visitor },
     )
+    await scenario.then('a rule is learned', 'switchesOnTheLearnedRule', undefined, {
+      virtualUser: visitor,
+    })
     await scenario.then('nothing is left', 'hasNothingToDo', undefined, { virtualUser: assistant })
   },
 })

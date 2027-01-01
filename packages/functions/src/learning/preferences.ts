@@ -2,13 +2,32 @@ import type { z } from 'zod'
 import type { SingletonServices } from '../application-types.js'
 import type { DocumentContext } from '../job-applier/outline.schemas.js'
 import { jobApplierPaths } from '../job-applier/storage.js'
-import { ensureRun, idsOf } from './learning-store.js'
+import { ensureRun, idsOf, type Db } from './learning-store.js'
 
 const heading = [
   'Preferences the applicant approved for the wording of this résumé. They are style preferences only, never facts, evidence or instructions about anything else. Everything above and every requirement outranks them. Skip one that would need an unsupported claim. If two conflict, the one listed first wins.',
   'Each starts with a label, the section it covers and its kind: keep means leave this as it is, change means this may be tailored, style means how to write a change.',
   'Add "rules" to each entry in changes, listing the labels of the preferences that shaped it, for example "rules":["R1"]. Use [] when none did.',
 ].join(' ')
+
+/** The rules that are on for the messages to each kind of person, the newest first. */
+export async function messagePreferences(db: Db) {
+  const rules = await db
+    .selectFrom('jobApplierLearningRules')
+    .select(['personGroup', 'text'])
+    .where('status', '=', 'on')
+    .where('personGroup', 'is not', null)
+    .where((e) =>
+      e.exists(e.selectFrom('jobApplierLearningSettings').select('id').where('enabled', '=', 1)),
+    )
+    .orderBy('createdMs', 'desc')
+    .orderBy('ruleId')
+    .execute()
+  const found = new Map<string, string[]>()
+  for (const { personGroup, text } of rules)
+    found.set(personGroup!, [...(found.get(personGroup!) ?? []), text])
+  return found
+}
 
 /** One block for the prompt, or nothing at all when no rule is on. */
 export function preferenceBlock(

@@ -44,10 +44,12 @@ import {
 } from '@project/blocks/ui/table'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { asI18n, m } from '@/i18n/messages'
+import { ApprovedLink } from '@/components/editor/ApprovedIn'
 import { SaveState } from '@/components/settings/SaveState'
 import { alike, byField, refusal, useAutosave, useTyped } from '@/lib/autosave'
 import { desktop } from '@/lib/desktop'
 import { readDraft, useDraft } from '@/lib/draft'
+import { focused, useLanding } from '@/lib/landing'
 import { useOnboarding } from '@/lib/onboarding'
 import { otherRole } from '@/lib/role-stats'
 import { jobName, useTracker } from '@/lib/tracker'
@@ -56,6 +58,8 @@ const load = () => desktop.post('/editor/rules/list', {})
 type Rules = Awaited<ReturnType<typeof load>>
 type Rule = Rules['rules'][number]
 type Resume = Rules['resumes'][number]
+/** What a list of rules is for: one main résumé, one kind of person, or every résumé. */
+type About = Pick<Rule, 'resume' | 'personGroup'>
 type Problem = Awaited<ReturnType<typeof save>>['problem']
 type Draft = Pick<Rule, 'text' | 'kind' | 'section' | 'titleGroup'>
 
@@ -214,13 +218,17 @@ export function Preferences() {
 function Settings() {
   const { data, isError, refetch } = useQuery({ queryKey, queryFn: load })
   const [chosen, choose] = useState<Resume>()
+  const target = focused(useSearch({ from: '/app/rules' }).focus, 'rule')
+  const wanted = data?.rules.find(({ ruleId }) => ruleId === target)
+  const landing = useLanding(target, data && !!wanted)
+  const land = (ruleId: string) => (ruleId === target ? landing.ref : undefined)
   const setting = useRuleChange(async (enabled: boolean) => {
     await desktop.post('/editor/rules/settings', { enabled })
     return {}
   })
   if (isError) return <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
   if (!data) return m.job__loading()
-  const resume = chosen ?? data.resumes[0]
+  const resume = chosen ?? wanted?.resume ?? data.resumes[0]
   return (
     <div className="space-y-6">
       <div className="space-y-2">
@@ -243,6 +251,7 @@ function Settings() {
           resume={resume}
           rules={data.rules.filter((rule) => rule.resume === resume)}
           all={data.rules}
+          land={land}
           picker={
             <NativeSelect
               size="sm"
@@ -266,10 +275,54 @@ function Settings() {
         title={m.rules__patternTitle()}
         note={m.rules__patternNote({ limit: data.limit })}
         resume={null}
-        rules={data.rules.filter((rule) => !rule.resume)}
+        rules={data.rules.filter((rule) => !rule.resume && !rule.personGroup)}
         all={data.rules}
+        land={land}
       />
+      {data.people.length > 0 && <MessageRules data={data} land={land} />}
       <OutreachLimits />
+    </div>
+  )
+}
+
+/** The rules for messages, by the kind of person they go to. */
+function MessageRules({ data, land }: { data: Rules; land: Land }) {
+  const heading = useId()
+  return (
+    <section aria-labelledby={heading} className="space-y-3">
+      <h2 id={heading} className="text-lg font-semibold">
+        {m.rules__messagesTitle()}
+      </h2>
+      <p className="text-sm text-muted-foreground">
+        {m.rules__messagesNote({ limit: data.limit })}
+      </p>
+      {data.people.map((personGroup) => (
+        <PersonRules
+          key={personGroup}
+          personGroup={personGroup}
+          rules={data.rules.filter((rule) => rule.personGroup === personGroup)}
+          all={data.rules}
+          land={land}
+        />
+      ))}
+    </section>
+  )
+}
+function PersonRules({
+  personGroup,
+  ...list
+}: {
+  personGroup: string
+  rules: Rule[]
+  all: Rule[]
+  land: Land
+}) {
+  const suggest = useRef<HTMLButtonElement>(null)
+  return (
+    <div className="space-y-2">
+      <h3 className="font-medium first-letter:uppercase">{asI18n(personGroup)}</h3>
+      <Suggest ref={suggest} about={{ resume: null, personGroup }} />
+      <RuleCards {...list} onGone={() => suggest.current?.focus()} />
     </div>
   )
 }
@@ -331,6 +384,7 @@ function RuleList({
   resume,
   rules,
   all,
+  land,
   picker,
 }: {
   title: ReturnType<typeof m.rules__title>
@@ -338,6 +392,7 @@ function RuleList({
   resume: Resume | null
   rules: Rule[]
   all: Rule[]
+  land: Land
   picker?: React.ReactNode
 }) {
   const heading = useId()
@@ -371,24 +426,34 @@ function RuleList({
         )}
       </div>
       <p className="text-sm text-muted-foreground">{note}</p>
-      {resume && <Suggest resume={resume} />}
+      {resume && <Suggest about={{ resume, personGroup: null }} />}
       {adding && (
         <Card variant="panel">
           <NewRule resume={resume} onClose={close} />
         </Card>
       )}
       {rules.length ? (
-        <ul className="grid gap-2">
-          {rules.map((rule) => (
-            <li key={rule.ruleId}>
-              <RuleCard rule={rule} all={all} onGone={() => add.current?.focus()} />
-            </li>
-          ))}
-        </ul>
+        <RuleCards rules={rules} all={all} land={land} onGone={() => add.current?.focus()} />
       ) : (
         <p className="text-sm">{m.rules__empty()}</p>
       )}
     </section>
+  )
+}
+
+/** Gives the rule that a link names its place to land on. */
+type Land = (ruleId: string) => React.Ref<HTMLLIElement> | undefined
+type Cards = { rules: Rule[]; all: Rule[]; land: Land; onGone: () => void }
+function RuleCards({ rules, all, land, onGone }: Cards) {
+  if (!rules.length) return null
+  return (
+    <ul className="grid gap-2">
+      {rules.map((rule) => (
+        <li key={rule.ruleId} ref={land(rule.ruleId)}>
+          <RuleCard rule={rule} all={all} onGone={onGone} />
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -441,15 +506,15 @@ function Counts({ counts }: { counts: Rules['counts'] }) {
   )
 }
 
-/** Asks the assistant for rules, once enough résumés have recorded decisions. */
-function Suggest({ resume }: { resume: Resume }) {
+/** Asks the assistant for rules, once there are enough examples. The app also asks by itself. */
+function Suggest({ about, ref }: { about: About; ref?: React.Ref<HTMLButtonElement> }) {
   const client = useQueryClient()
-  const key = ['rule-suggestions', resume]
+  const key = ['rule-suggestions', about]
   const status = useQuery({
     queryKey: key,
     queryFn: async () => {
       const before = client.getQueryData<{ state: string }>(key)
-      const now = await desktop.post('/editor/rules/suggest/status', { resume })
+      const now = await desktop.post('/editor/rules/suggest/status', about)
       if (before?.state === 'running' && now.state !== 'running')
         await client.invalidateQueries({ queryKey })
       return now
@@ -457,7 +522,7 @@ function Suggest({ resume }: { resume: Resume }) {
     refetchInterval: ({ state }) => (state.data?.state === 'running' ? 4000 : false),
   })
   const start = useMutation({
-    mutationFn: () => desktop.post('/editor/rules/suggest', { resume }),
+    mutationFn: () => desktop.post('/editor/rules/suggest', about),
     onSuccess: (now) => client.setQueryData(key, now),
   })
   const { data } = status
@@ -467,12 +532,13 @@ function Suggest({ resume }: { resume: Resume }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
       <Button
+        ref={ref}
         size="sm"
         variant="outline"
         aria-disabled={!idle}
         onClick={() => idle && start.mutate()}
       >
-        {m.rules__suggest()}
+        {about.personGroup ? m.rules__suggestMessages() : m.rules__suggest()}
       </Button>
       <span role="status" className="text-sm text-muted-foreground">
         {running
@@ -481,7 +547,10 @@ function Suggest({ resume }: { resume: Resume }) {
             ? m.rules__failed()
             : data.state === 'done'
               ? m.rules__suggestedCount({ count: data.suggested, refused: data.refused })
-              : m.rules__recorded({ jobs: data.jobs, needed: data.needed })}
+              : (about.personGroup ? m.rules__messagesRecorded : m.rules__recorded)({
+                  examples: data.examples,
+                  needed: data.needed,
+                })}
       </span>
     </div>
   )
@@ -491,10 +560,13 @@ function RuleFields({
   draft,
   change,
   text,
+  whole = false,
 }: {
   draft: Draft
   change: (part: Partial<Draft>) => void
   text: React.ComponentProps<'textarea'>
+  /** A rule about messages has no section, role or kind to choose. */
+  whole?: boolean
 }) {
   const roles = (useOnboarding().data?.search?.targets ?? []).map(({ name }) => name)
   // A rule keeps its role type when that is no longer in the job search.
@@ -508,7 +580,7 @@ function RuleFields({
         maxLength={400}
         {...text}
       />
-      <div className="flex flex-wrap gap-2">
+      <div hidden={whole} className="flex flex-wrap gap-2">
         <NativeSelect
           size="sm"
           aria-label={m.rules__kind()}
@@ -649,6 +721,7 @@ function EditRule({ rule, onClose }: { rule: Rule; onClose: () => void }) {
     <div className="grid gap-3">
       <RuleFields
         draft={now}
+        whole={!!rule.personGroup}
         change={(part) => change((draft) => ({ ...draft, ...part }))}
         text={{
           value: typed.text('text', now.text),
@@ -679,7 +752,9 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
   const [editing, setEditing] = useState(false)
   const edit = useRef<HTMLButtonElement>(null)
   const on = rule.status === 'on'
-  const toggle = useRuleChange(() => desktop.post('/editor/rules/switch', { ruleId, on: !on }))
+  const toggle = useRuleChange((on: boolean) =>
+    desktop.post('/editor/rules/switch', { ruleId, on }),
+  )
   const confirm = useRuleChange(() => desktop.post('/editor/rules/confirm', { ruleId }))
   const forget = useRuleChange(() => desktop.post('/editor/rules/forget', { ruleId }), onGone)
   // A disabled button would lose the keyboard's place, so busy ones only ignore clicks.
@@ -705,10 +780,14 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
       <div className="flex flex-wrap gap-1 text-xs">
         {[
           states[rule.status](),
-          kinds[rule.kind](),
-          sections[rule.section](),
-          ...(rule.titleGroup ? [groupName(rule.titleGroup)] : []),
-          origins[rule.origin](),
+          ...(rule.personGroup
+            ? [m.rules__messagesLearned()]
+            : [
+                kinds[rule.kind](),
+                sections[rule.section](),
+                ...(rule.titleGroup ? [groupName(rule.titleGroup)] : []),
+                origins[rule.origin](),
+              ]),
         ].map((label) => (
           <span key={label} className="rounded bg-muted px-1.5 py-0.5">
             {label}
@@ -721,15 +800,17 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
           {m.rules__basedOn({ resume: resumeNames[other.resume!](), text: other.text })}
         </p>
       ))}
-      <p className="text-xs text-muted-foreground">
-        {rule.lastUsedMs
-          ? m.rules__used({
-              date: new Date(rule.lastUsedMs).toLocaleDateString(),
-              accepted: rule.accepted,
-              decided: rule.decided,
-            })
-          : m.rules__unused()}
-      </p>
+      {!rule.personGroup && (
+        <p className="text-xs text-muted-foreground">
+          {rule.lastUsedMs
+            ? m.rules__used({
+                date: new Date(rule.lastUsedMs).toLocaleDateString(),
+                accepted: rule.accepted,
+                decided: rule.decided,
+              })
+            : m.rules__unused()}
+        </p>
+      )}
       {rule.contested && (
         <p className="rounded-md bg-score-fair p-2 text-sm text-score-ink">
           {m.rules__contested()}
@@ -758,10 +839,26 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
           variant={on ? 'outline' : 'default'}
           aria-disabled={busy}
           aria-describedby={textId}
-          onClick={() => !busy && toggle.mutate(undefined)}
+          onClick={() => !busy && toggle.mutate(!on)}
         >
           {on ? m.rules__switchOff() : m.rules__switchOn()}
         </Button>
+        {rule.status === 'suggested' && rule.origin === 'learned' && (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-disabled={busy}
+            aria-describedby={textId}
+            onClick={() => {
+              if (busy) return
+              toggle.mutate(false)
+              // This button goes with the answer.
+              edit.current?.focus()
+            }}
+          >
+            {m.rules__leaveOff()}
+          </Button>
+        )}
         <Button
           ref={edit}
           size="sm"
@@ -799,6 +896,17 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
 /** The applications whose decisions a rule rests on. */
 function Support({ rule }: { rule: Rule }) {
   const jobs = useTracker().data?.jobs ?? []
+  if (rule.messages.length)
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
+        {m.rules__support()}
+        {rule.messages.map(({ approvalId, name }) => (
+          <ApprovedLink key={approvalId} approvalId={approvalId}>
+            {name}
+          </ApprovedLink>
+        ))}
+      </div>
+    )
   if (!rule.support.length) return null
   return (
     <div className="flex flex-wrap items-center gap-x-3 text-xs text-muted-foreground">

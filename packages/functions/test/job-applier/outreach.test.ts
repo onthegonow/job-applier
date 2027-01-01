@@ -961,12 +961,14 @@ void test('A draft is an approved note to the same kind of person, and never wha
   // The answer's shape allows only the order the person set: the same kind of role and person first.
   const queued = taskQueue(db)
   let shape: z.ZodType | undefined
+  let asked = ''
   let answer: object = {}
   setProviderForTests({
     id: 'stand-in',
     ...storedTask(queued, 'stand-in', {} as never),
     status: () => Promise.reject(new Error('Not asked')),
-    start: async ({ taskId, runId, capability, deadlineMs, schema }) => {
+    start: async ({ taskId, runId, capability, deadlineMs, schema, prompt }) => {
+      asked = prompt
       // As it reaches the assistant: only what JSON Schema can say.
       shape = z.fromJSONSchema(z.toJSONSchema(schema) as never)
       const task = { taskId, runId, kind: capability, deadlineMs, provider: 'stand-in' }
@@ -983,8 +985,27 @@ void test('A draft is an approved note to the same kind of person, and never wha
   const typed = lead('typed', { group: 'recruiter', from: 'M2' })
   const direct = lead('friend', { text: 'Hello Zoë, good to see your work.' })
   answer = { notes: [same, adapted, typed, direct] }
+  // A rule about messages reaches the assistant only for words that change anyway.
+  const rules = ['recruiter', 'founder or executive'].map((personGroup, i) => ({
+    ...{ ruleId: 'r' + i, pattern: 0, personGroup, text: 'Rule for ' + personGroup },
+    ...{ kind: 'style' as const, section: 'any' as const, origin: 'learned' as const },
+    ...{ status: 'suggested' as const, createdMs: i },
+  }))
+  await db.insertInto('jobApplierLearningRules').values(rules).execute()
+  const plain = { invocationId: 'plain', runId: 'plain' }
+  await startDraft(db, { runId: 'plain', jobId: jobA }, plain)
+  assert.doesNotMatch(asked, /preferences|Rule for/, 'nothing changes until one is on')
+  await db.updateTable('jobApplierLearningRules').set({ status: 'on' }).execute()
   const step = { invocationId: 'draft', runId: 'draft' }
   const { task } = await startDraft(db, { runId: 'draft', jobId: jobA }, step)
+  type Told = { lead: string; choices: Record<string, object>; preferences: object }
+  const data = JSON.parse(asked.slice(asked.lastIndexOf('Data: ') + 6)) as { people: Told[] }
+  const told = (id: string) => data.people.find((each) => each.lead === at(id))!
+  // A note that is reused whole comes with no rule.
+  assert.deepEqual(told('tight').choices.recruiter, { how: 'same', from: ['M2', 'M1'] })
+  const founders = { how: 'adapt', from: ['M3'], preferences: ['Rule for founder or executive'] }
+  assert.deepEqual(told('loose').choices['founder or executive'], founders)
+  assert.deepEqual(Object.values(told('friend').preferences).flat().length, 2)
   const takes = (note: object) => shape!.safeParse({ notes: [note] }).success
   assert.deepEqual(
     [

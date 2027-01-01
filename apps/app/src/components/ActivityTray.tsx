@@ -98,6 +98,7 @@ const pageNames = {
   '/app/interviews': m.nav__interviews,
   '/app/resume': m.nav__home,
   '/app/letters': m.nav__letters,
+  '/app/rules': m.rules__title,
   '/app/settings': m.provider__settings,
 }
 const time = (when: number) =>
@@ -205,8 +206,8 @@ function NeedRow({ need, job }: { need: Need; job?: Job }) {
   const kind = action?.kind
   const text = !kind
     ? m.action__stalled()
-    : kind === 'answers'
-      ? m.action__answers({ count: action.count ?? 0 })
+    : kind === 'answers' || kind === 'rulesReady'
+      ? m[`action__${kind}`]({ count: action.count ?? 0 })
       : m[`action__${kind}`]()
   const Icon =
     !action || action.unknown

@@ -17,6 +17,7 @@ import {
   type Facts,
   type Message,
 } from '../learning/approved-messages.js'
+import { messagePreferences } from '../learning/preferences.js'
 import { collectTask, startTask } from '../providers/registry.js'
 import { readDraft } from './letters.js'
 import type { TaskStep } from './outreach-run.js'
@@ -65,10 +66,11 @@ type Person = {
  */
 async function draftContext(db: Store, jobId: string) {
   if (await marksMissing(db)) return null
-  const [job, board, table] = await Promise.all([
+  const [job, board, table, rules] = await Promise.all([
     trackedJob(db, jobId),
     loadBoard(db, jobId),
     approvedTable(db),
+    messagePreferences(db),
   ])
   const leads = board?.leads.filter(waits) ?? []
   if (!job || !leads.length) return null
@@ -85,7 +87,7 @@ async function draftContext(db: Store, jobId: string) {
       ),
     }
   })
-  return { job, role, groups, people, table }
+  return { job, role, groups, people, table, rules }
 }
 type Context = NonNullable<Awaited<ReturnType<typeof draftContext>>>
 
@@ -188,7 +190,10 @@ const posting = (jobId: string) => {
     return undefined
   }
 }
-export function draftPrompt({ job, role, groups, people }: Context, jobId: string) {
+export function draftPrompt({ job, role, groups, people, rules }: Context, jobId: string) {
+  /** Those for a text that is written anew. A note that is reused as it is has none at all. */
+  const forNew = (choices: Person['choices']) =>
+    Object.fromEntries([...rules].filter(([group]) => !choices.has(group)))
   const used = new Map(
     people.flatMap(({ choices }) =>
       [...choices.values()].flatMap(({ rows }) => rows.map((row) => [row.lineId, row] as const)),
@@ -220,9 +225,13 @@ export function draftPrompt({ job, role, groups, people }: Context, jobId: strin
       choices: Object.fromEntries(
         [...choices].map(([group, { tight, rows }]) => [
           group,
-          { how: tight ? 'same' : 'adapt', from: rows.slice(0, 60).map(idOf) },
+          {
+            ...{ how: tight ? 'same' : 'adapt', from: rows.slice(0, 60).map(idOf) },
+            ...(!tight && rules.has(group) && { preferences: rules.get(group) }),
+          },
         ]),
       ),
+      ...(rules.size > 0 && { preferences: forNew(choices) }),
     })),
   }
   return [
@@ -235,6 +244,11 @@ export function draftPrompt({ job, role, groups, people }: Context, jobId: strin
     '- how "same": answer `from` with one of these IDs, the first unless another suits this person’s title better, and give no text. The app itself puts this person’s name, employer and titles in place of the earlier ones, and changes nothing else. Only for a sentence listed under that note’s `specific`, which was true of the earlier person only, you may give in `lines` {"old": that sentence exactly, "new": one sentence that says the same kind of thing about this person, from `about` or their title}. Give "new": null when Data has no such fact: the sentence is then left out. Never invent one.',
     '- how "adapt": answer `from` with the closest of these IDs, and in `text` that note with as few words changed as possible: this person’s name, employer and titles, and what would not be true of this person or this job. `names` lists the words in it for the earlier person, employer and job: put this person’s first name, this employer and this job in place of each. Keep its sentences, their order and its tone.',
     '- The group is not among the choices: answer "from": null, and write `text` anew: brief and warm, about their own work.',
+    ...(rules.size
+      ? [
+          '`preferences` say how the job seeker likes messages to that kind of person. They are about style only, never facts, and everything else here outranks them. With "adapt", changing as few words as possible comes first: follow the `preferences` beside it only in words that have to change anyway, and change nothing else for them. A text you write anew, also to somebody who is connected, follows the person’s own `preferences` for the kind of person they are.',
+        ]
+      : []),
     'Never name anybody a note under `approved` went to.',
     `For a person whose connection is "connected", answer only {"lead","text"}: a brief, warm direct message about their own work, of at most ${longest} characters.`,
     'Return only JSON {"notes":[…]} with one entry for each person, `lead` copied from Data, such as {"lead":"https://www.linkedin.com/in/somebody/","group":"recruiter","from":"M12"} or {"lead":"…","group":"investor","from":null,"text":"…"}.',

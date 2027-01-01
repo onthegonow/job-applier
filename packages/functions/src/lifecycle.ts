@@ -58,6 +58,9 @@ export const lifecycle = pikkuServerLifecycle({
       .scheduleRPC(1, 'sortMessagesSoon', null)
       .catch((error) => logger.warn('Approved messages are sorted at the next launch.', error))
     await schedulerService
+      .scheduleRPC(1, 'suggestRulesSoon', null)
+      .catch((error) => logger.warn('New rules are looked for after the next résumé.', error))
+    await schedulerService
       .scheduleRPC(1, 'draftOutreachSoon', null)
       .catch((error) => logger.warn('Drafts are written after the next look at LinkedIn.', error))
     await schedulerService

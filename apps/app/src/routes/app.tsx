@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { AppShell } from '@/components/AppShell'
 const focus =
-  /^(?:(?:field|lead|change|mail|request|run):[\w:/.%~+=@-]{1,400}|inbox|assistant|resume|roles|search|browser|ranking|branches|email|updates)$/
+  /^(?:(?:field|lead|change|mail|request|run|rule):[\w:/.%~+=@-]{1,400}|inbox|assistant|resume|roles|search|browser|ranking|branches|email|updates)$/
 export const Route = createFileRoute('/app')({
   component: AppShell,
   ssr: false,

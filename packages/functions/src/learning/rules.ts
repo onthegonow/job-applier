@@ -5,14 +5,15 @@ import { editorSnapshot, hasEditor, soleRegion } from '../job-applier/drafts.js'
 import { jobApplierPaths } from '../job-applier/storage.js'
 import { trackedJobs } from '../job-applier/tracked-jobs.js'
 import { countOutcomes } from './evaluate.js'
-import { idsOf, lastDecisions, type Db, type ResumeId } from './learning-store.js'
+import { messagePeople, namesInMessages } from './approved-messages.js'
+import { idsOf, lastDecisions, rulesFor, type Db, type RuleFor } from './learning-store.js'
 import { cleanRule, namesIn, properNames, ruleProblem, type RuleProblem } from './rule-check.js'
 import { Resume, Rule, type RulesView, type SaveRuleInput } from './learning.schemas.js'
 
 type Paths = ReturnType<typeof jobApplierPaths>
 type RuleRow = z.infer<typeof Rule>
 
-/** Rules switched on at once for one résumé, or among the patterns. */
+/** Rules switched on at once for one résumé or one kind of person, or among the patterns. */
 export const ruleLimit = 12
 const day = 86_400_000
 
@@ -22,10 +23,15 @@ export const mainResumes = (paths: Paths) => {
 }
 
 /** Everything a learned rule must not contain, from this computer's own records. */
-export async function knownNames(db: Db, resume: ResumeId | null, paths = jobApplierPaths()) {
-  const [jobs, companies] = await Promise.all([
+export async function knownNames(
+  db: Db,
+  { resume, personGroup }: RuleFor,
+  paths = jobApplierPaths(),
+) {
+  const [jobs, companies, messages] = await Promise.all([
     trackedJobs(db).execute(),
     db.selectFrom('jobApplierCompanies').select('name').execute(),
+    personGroup ? namesInMessages(db) : { employers: [], titles: [], names: [] },
   ])
   const headings = mainResumes(paths).flatMap((id) => {
     const { template, fields } = editorSnapshot(id, paths.root)
@@ -36,19 +42,27 @@ export async function knownNames(db: Db, resume: ResumeId | null, paths = jobApp
       .flatMap((node) => namesIn(fields[$(node).attr('data-field')!] ?? ''))
   })
   return {
-    employers: [...headings, ...companies.map((c) => c.name).flatMap(namesIn)],
-    titles: jobs.map((job) => job.title),
-    names: mainResumes(paths).flatMap((id) =>
-      properNames(Object.values(editorSnapshot(id, paths.root).fields)),
-    ),
-    resumes: mainResumes(paths)
+    employers: [
+      ...headings,
+      ...companies.map((c) => c.name).flatMap(namesIn),
+      ...messages.employers.flatMap(namesIn),
+    ],
+    titles: [...jobs.map((job) => job.title), ...messages.titles],
+    names: [
+      ...mainResumes(paths).flatMap((id) =>
+        properNames(Object.values(editorSnapshot(id, paths.root).fields)),
+      ),
+      ...messages.names,
+    ],
+    // A rule about messages quotes nothing.
+    resumes: (personGroup ? [] : mainResumes(paths))
       .filter((id) => !resume || id === resume)
       .map((id) => Object.values(editorSnapshot(id, paths.root).fields).join('\n')),
   }
 }
 
 async function problemWith(db: Db, rule: Omit<RuleRow, 'ruleId'>, paths: Paths) {
-  return ruleProblem(rule, await knownNames(db, rule.resume, paths))
+  return ruleProblem(rule, await knownNames(db, rule, paths))
 }
 
 const parse = (row: { contested: number }) => Rule.parse({ ...row, contested: !!row.contested })
@@ -76,6 +90,7 @@ export async function saveRule(
     ...change,
     text,
     resume: old ? old.resume : resume,
+    personGroup: old?.personGroup ?? null,
     status: old?.status ?? ('off' as const),
     origin: old?.origin ?? ('typed' as const),
     contested: old?.contested ?? false,
@@ -113,12 +128,10 @@ export async function switchRule(
   const problem = on && (await problemWith(db, rule, paths))
   if (problem) return problem
   return db.transaction().execute(async (tx) => {
-    const others = await tx
-      .selectFrom('jobApplierLearningRules')
+    const others = await rulesFor(tx, rule)
       .select('ruleId')
       .where('status', '=', 'on')
       .where('ruleId', '!=', ruleId)
-      .where('resume', rule.resume ? '=' : 'is', rule.resume)
       .execute()
     if (on && others.length >= ruleLimit) return 'full' as const
     const now = Date.now()
@@ -157,6 +170,20 @@ export async function forgetRule(db: Db, ruleId: string): Promise<RuleProblem | 
     await tx.deleteFrom('jobApplierLearningRules').where('ruleId', '=', ruleId).execute()
   })
   return null
+}
+
+/** What was learned and waits for a yes or no, the newest first. None while rules are off. */
+export async function rulesForPerson(db: Db) {
+  if (!(await learningEnabled(db))) return []
+  const rows = await db
+    .selectFrom('jobApplierLearningRules')
+    .select('ruleId')
+    .where('origin', '=', 'learned')
+    .where('status', '=', 'suggested')
+    .orderBy('createdMs', 'desc')
+    .orderBy('ruleId')
+    .execute()
+  return rows.map(({ ruleId }) => ruleId)
 }
 
 export async function learningEnabled(db: Db) {
@@ -200,11 +227,21 @@ export async function listRules(
     .innerJoin('jobApplierLearningEvents as e', 'e.eventId', 's.eventId')
     .select(['s.ruleId', 'e.jobId'])
     .execute()
+  const notes = await db
+    .selectFrom('jobApplierLearningSupport as s')
+    .innerJoin('jobApplierApprovedMessages as m', 'm.lineId', 's.lineId')
+    .innerJoin('jobApplierLineApprovals as a', 'a.lineId', 'm.lineId')
+    .select(['s.ruleId', 'm.personName as name', (e) => e.fn.max('a.approvalId').as('approvalId')])
+    .groupBy(['s.ruleId', 'm.lineId'])
+    .orderBy('m.lineId')
+    .execute()
+  const people = await messagePeople(db)
   const links = await db.selectFrom('jobApplierLearningPatternRules').selectAll().execute()
   return {
     counts: await countOutcomes(db),
     enabled: await learningEnabled(db),
     resumes: mainResumes(paths),
+    people: [...new Set([...people, ...rows.flatMap((row) => row.personGroup ?? [])])],
     limit: ruleLimit,
     rules: rows.map((row) => {
       const { ruleId, resume } = row
@@ -224,11 +261,18 @@ export async function listRules(
         if (s.ruleId === ruleId) jobs.set(s.jobId, (jobs.get(s.jobId) ?? 0) + 1)
       return {
         ...parse(row),
-        stale: row.status === 'on' && (now - since > 90 * day || jobsSince.size >= 20),
+        // The app does not keep which rules a draft of a message was written with.
+        stale:
+          row.status === 'on' &&
+          !row.personGroup &&
+          (now - since > 90 * day || jobsSince.size >= 20),
         lastUsedMs,
         accepted: settled.filter((d) => d.kind === 'accept').length,
         decided: settled.length,
         support: [...jobs].map(([jobId, count]) => ({ jobId, decisions: count })),
+        messages: notes
+          .filter((note) => note.ruleId === ruleId)
+          .map(({ approvalId, name }) => ({ approvalId, name })),
         basedOn: links.filter((l) => l.patternId === ruleId).map((l) => l.ruleId),
       }
     }),

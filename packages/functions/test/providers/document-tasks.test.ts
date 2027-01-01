@@ -23,6 +23,8 @@ import { RequirementLines } from '../../src/learning/learning.schemas.js'
 import { recordEdit } from '../../src/learning/learning-store.js'
 import { runRules } from '../../src/learning/rules.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
+import { saveJobSearch } from '../../src/job-applier/onboarding.js'
+import { trackedJob } from '../../src/job-applier/tracked-jobs.js'
 import { chooseAssistant } from '../../src/providers/settings.js'
 import { Extraction } from '../../src/job-applier/requirement.schemas.js'
 import {
@@ -252,9 +254,26 @@ void test('an export stays approved when saving its lines fails, for both docume
   await run('keepLinesSoon', { jobId: '42' })
   assert.equal(await last(), 'failed')
   await db.schema.alterTable('gone').renameTo('jobApplierLineApprovals').execute()
+  // By now two résumés for one kind of role are finished, so the same step asks for rules.
+  addSimilarJob(root)
+  await importJobs(db)
+  const { title } = (await trackedJob(db, '43'))!
+  await saveJobSearch(db, { roles: [title] })
+  const decided = { resume: 'eu' as const, atMs: 1 }
+  const edit = { kind: 'edit' as const, field: 'sales', section: 'bullet' as const }
+  for (const jobId of ['42', '43'])
+    await db
+      .insertInto('jobApplierLearningEvents')
+      .values([
+        { ...decided, ...edit, jobId, textBefore: 'Before', textAfter: 'After ' + jobId },
+        { ...decided, jobId, kind: 'completed' },
+      ])
+      .execute()
   // The next launch.
   await run('fillApprovedLines', undefined)
   assert.equal(await last(), 'completed')
+  const [asked, ...more] = await workflows.listRuns({ workflowName: 'suggestRules' })
+  assert.deepEqual([asked.input, more.length], [{ resume: 'eu', personGroup: null }, 0])
   const kept = await db
     .selectFrom('jobApplierApprovedLines as l')
     .innerJoin('jobApplierLineApprovals as a', 'a.lineId', 'l.lineId')
@@ -267,15 +286,18 @@ void test('an export stays approved when saving its lines fails, for both docume
     )
 })
 
+function addSimilarJob(root: string) {
+  const file = join(root, 'outputs/opportunity-scout/jobs.json')
+  const jobs = readJson<Record<string, object>>(file, {})
+  writeJson(file, { ...jobs, 43: { ...jobs[42], id: '43', company: 'Zorblatt', versions: [] } })
+}
 /** A line approved for job 43, with every requirement it was matched to there. */
 async function approvedElsewhere(
   { db, root }: Awaited<ReturnType<typeof writing>>,
   shows: string[],
 ) {
   mainResumes(root)
-  const file = join(root, 'outputs/opportunity-scout/jobs.json')
-  const jobs = readJson<Record<string, object>>(file, {})
-  writeJson(file, { ...jobs, 43: { ...jobs[42], id: '43', company: 'Zorblatt', versions: [] } })
+  addSimilarJob(root)
   await importJobs(db)
   const key = { jobId: '43', region: 'eu' as const, field: 'summary' }
   const text = 'Closed deals with nine companies.'

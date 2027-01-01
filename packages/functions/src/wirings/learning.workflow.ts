@@ -8,10 +8,11 @@ import {
   SuggestRulesInput,
 } from '../learning/learning.schemas.js'
 
-// The shape in `text-task.workflow.ts`: start, wait, save, clear. Steps carry IDs and counts. The
-// person starts it, and every rule it stores is switched off.
+// The shape in `text-task.workflow.ts`: start, wait, save, clear. Steps carry IDs and counts. Every
+// rule it stores is switched off. What is approved meanwhile waits for the next run.
 export const suggestRules = pikkuWorkflowFunc({
-  description: 'Suggest résumé rules from the decisions recorded for one main résumé.',
+  description:
+    'Suggest rules from the decisions on one main résumé, or from the approved messages to one kind of person.',
   auth: false,
   input: SuggestRulesInput,
   output: SuggestedRules,
@@ -21,12 +22,12 @@ export const suggestRules = pikkuWorkflowFunc({
       retryDelay: '5s',
     })
     if (!evidence.ready) {
-      return { suggested: 0, refused: 0 }
+      return { suggested: 0, refused: 0, mark: evidence.mark }
     }
     const started = await workflow.do(
       'Ask for rules',
       'startRuleTask',
-      { resume: data.resume, upTo: evidence.upTo },
+      { resume: data.resume, personGroup: data.personGroup, upTo: evidence.upTo },
       { retries: 2, retryDelay: '5s' },
     )
     try {
@@ -43,6 +44,7 @@ export const suggestRules = pikkuWorkflowFunc({
           taskId: started.taskId,
           provider: started.provider,
           resume: data.resume,
+          personGroup: data.personGroup,
           upTo: evidence.upTo,
         },
         { retries: 2, retryDelay: '5s' },
@@ -51,7 +53,7 @@ export const suggestRules = pikkuWorkflowFunc({
         retries: 2,
         retryDelay: '5s',
       })
-      return result
+      return { suggested: result.suggested, refused: result.refused, mark: evidence.mark }
     } catch (error) {
       await workflow.do('Settle the failed task', 'clearTextTask', started, {
         retries: 2,

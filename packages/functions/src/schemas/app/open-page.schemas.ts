@@ -26,7 +26,7 @@ export const OpenPageInput = z.object({
     .max(420)
     .optional()
     .describe(
-      'What to land on, often as readActionItems gives it: emails mail:<messageId>; clinics clinic:<domain>; resume change:<id>, or eu or us for that version; form field:<id>; outreach lead:<id>; interviews reply:<id> or prep:<jobId>; linkedinProfile study:<id>; settings assistant, resume, roles, search, browser, ranking, branches, email or updates.',
+      'What to land on, often as readActionItems gives it: emails mail:<messageId>; clinics clinic:<domain>; resume change:<id>, or eu or us for that version; form field:<id>; outreach lead:<id>; interviews reply:<id> or prep:<jobId>; linkedinProfile study:<id>; rules rule:<id>; settings assistant, resume, roles, search, browser, ranking, branches, email or updates.',
     ),
 })
 /** Where a page of the app is: its route, and what stands behind it in the address. */

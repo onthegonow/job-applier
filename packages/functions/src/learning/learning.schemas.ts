@@ -92,8 +92,10 @@ export const RuleKind = z.enum(['keep', 'change', 'style'])
 export const RuleSection = z.enum([...LearningSection.options, 'any'])
 export const Rule = z.object({
   ruleId: z.string(),
-  /** Empty for a pattern across résumés. */
+  /** The main résumé it is for. Without it and `personGroup` it is a pattern across résumés. */
   resume: Resume.nullable(),
+  /** The kind of person, for a rule about the first messages to them. */
+  personGroup: z.string().nullable(),
   text: z.string(),
   kind: RuleKind,
   section: RuleSection,
@@ -110,6 +112,8 @@ export const RuleView = Rule.extend({
   accepted: z.number(),
   decided: z.number(),
   support: z.array(z.object({ jobId: z.string().nullable(), decisions: z.number() })),
+  /** The approved messages behind a rule about messages. */
+  messages: z.array(z.object({ approvalId: z.number(), name: z.string() })),
   /** The résumé rules behind a pattern. */
   basedOn: z.array(z.string()),
 })
@@ -127,6 +131,8 @@ export const RulesView = z.object({
   counts: z.array(RuleCounts),
   enabled: z.boolean(),
   resumes: z.array(Resume),
+  /** Every kind of person with approved messages or rules. */
+  people: z.array(z.string()),
   limit: z.number(),
   rules: z.array(RuleView),
 })
@@ -153,20 +159,29 @@ export const RunRules = z.object({
 
 export const NoInput = z.object({})
 
-export const SuggestRulesInput = z.object({ resume: Resume })
-/** Counts and a position only. The decisions themselves stay in their table. */
+/** What rules are suggested for: one main résumé, or the messages to one kind of person. */
+export const SuggestRulesInput = Rule.pick({ resume: true, personGroup: true })
+/** Counts and a position only. The decisions and messages themselves stay in their tables. */
 export const RuleEvidence = z.object({
   ready: z.boolean(),
-  jobs: z.number(),
+  /** Customized résumés for the role type that has the most, or approved messages. */
+  examples: z.number(),
   decisions: z.number(),
   upTo: z.number(),
+  /** Another one after new evidence that has settled. Empty while there is not enough. */
+  mark: z.string(),
 })
 export const StartRulesInput = SuggestRulesInput.extend({ upTo: z.number() })
 export const SaveRulesInput = StartRulesInput.extend({ taskId: z.string(), provider: z.string() })
-export const SuggestedRules = z.object({ suggested: z.number(), refused: z.number() })
+export const SavedRules = z.object({
+  suggested: z.number(),
+  refused: z.number(),
+})
+/** With the mark of the evidence it looked at. Runs from before it looked by itself have none. */
+export const SuggestedRules = SavedRules.extend({ mark: z.string().optional() })
 export const SuggestRulesStatus = z.object({
   state: z.enum(['none', 'running', 'done', 'failed']),
-  jobs: z.number(),
+  examples: z.number(),
   needed: z.number(),
   ready: z.boolean(),
   suggested: z.number(),

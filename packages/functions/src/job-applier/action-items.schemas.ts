@@ -48,6 +48,7 @@ export const ActionKind = z.enum([
   'connectMail',
   'peersReady',
   'peersBlocked',
+  'rulesReady',
   'jobSearch',
 ])
 export const ActionRoute = z.enum([
@@ -58,6 +59,7 @@ export const ActionRoute = z.enum([
   '/app/resume',
   '/app/letters',
   '/app/peers',
+  '/app/rules',
   '/app/settings',
 ])
 /** One thing that waits for the person. It holds no private text. */

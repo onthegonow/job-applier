@@ -47,6 +47,31 @@ export async function seedOutreach(db: Kysely<DB>) {
 /** What LinkedIn shows later: the person wrote to somebody by hand, and got an answer. */
 export const byHand = { text: 'Hello Zoë, I wrote this myself.', reply: 'Good to hear from you.' }
 
+/** A note from long before, about a job that is not in the app. It is sorted already. */
+export const earlier = {
+  ...{ name: 'Toni Madeup', title: 'Head of Baking', company: 'Quux Bakeries' },
+  ...{ jobTitle: 'Bread Planner', text: 'Hi Toni, your bakery looks fun. Shall we talk?' },
+  ...{ jobId: '', profile: null, at: Date.UTC(2026, 0, 5), outcome: 'pending' as const },
+}
+export const earlierSorted = {
+  messages: [
+    {
+      ...{ id: 1, group: 'hiring manager', role: 'Bread Planner' },
+      ...{ specific: [], person: ['Toni'], employer: [], job: [] },
+    },
+  ],
+}
+/** What the assistant finds in the messages to one kind of person. All of them show it. */
+export const messagePattern = 'Keep the message short and friendly.'
+export const patterned = ({ prompt }: Asked) => {
+  const { messages } = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1)) as {
+    messages: { number: number }[]
+  }
+  const evidence = messages.map(({ number }) => number)
+  const rule = { text: messagePattern, kind: 'style', section: 'any', titleGroup: null, evidence }
+  return { rules: [rule] }
+}
+
 /**
  * What a search brings back: somebody who is not connected yet, without a text. The draft is then
  * the note that the person wrote by hand, with only the name changed.
