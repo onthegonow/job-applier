@@ -462,14 +462,21 @@ export async function archiveTrackerJobs(
     return { changed: changed.length }
   })
 }
-/** Archives a job whose posting is gone, unless the person has acted on it. Whether it did. */
-export async function archiveUnavailable(tx: DBConnection, jobId: string) {
+/**
+ * Archives a job whose posting is gone, unless the person has acted on it. Whether it did. `may`
+ * decides instead for a job that they did act on.
+ */
+export async function archiveUnavailable(
+  tx: DBConnection,
+  jobId: string,
+  may: (state: RecordState) => boolean = undecided,
+) {
   const row = await tx
     .selectFrom('jobApplierApplications')
     .select(['jobId', 'version', 'dataJson'])
     .where('jobId', '=', jobId)
     .executeTakeFirst()
-  if (!row || !undecided(JobState.parse(JSON.parse(row.dataJson)))) return false
+  if (!row || !may(JobState.parse(JSON.parse(row.dataJson)))) return false
   const archived = { reason: 'unavailable', by: 'app', atMs: Date.now() } as const
   return (await setArchived(tx, [row], true, archived)).length > 0
 }

@@ -223,9 +223,10 @@ export const awaitedWork: z.infer<typeof Capability> = 'browser.act'
 
 /**
  * A browser worker's own reason for stopping before the work was done. `signIn` is a plain sign-in
- * page only. A limit, a restriction or LinkedIn's own check is `review`, which no other browser may go
- * around. `humanCheck` is a check on an employer's application page that only the person may do, and
- * `mayBeSent` a page that may have sent the application.
+ * page only, LinkedIn's or the employer's. A limit, a restriction or LinkedIn's own check is
+ * `review`, which no other browser may go around. `humanCheck` is a check on an employer's application page that only the person may do,
+ * `mayBeSent` a page that may have sent the application, and `closed` a page that says the job takes
+ * no more applications.
  */
 export const Blocked = z.strictObject({
   blocked: z.enum([
@@ -237,6 +238,7 @@ export const Blocked = z.strictObject({
     'fileAccess',
     'humanCheck',
     'mayBeSent',
+    'closed',
   ]),
   /** What was wrong, in a few words for the person. */
   why: z.string().optional(),

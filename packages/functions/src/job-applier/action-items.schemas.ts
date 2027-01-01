@@ -17,6 +17,7 @@ export const ActionKind = z.enum([
   'submit',
   'nextPage',
   'answers',
+  'formClosed',
   'browserBlocked',
   'downloadBlocked',
   'reviewBlocked',

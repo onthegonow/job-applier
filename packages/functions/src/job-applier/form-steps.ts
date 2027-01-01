@@ -9,9 +9,15 @@ import {
   type OwnedTurn,
   type Store,
 } from './codex-queue.js'
-import { FieldIssue, FieldReport, FillProgress, TurnTicket } from './codex.schemas.js'
+import {
+  FieldIssue,
+  FieldReport,
+  FillProgress,
+  TurnTicket,
+  type MovedFor,
+} from './codex.schemas.js'
 import { documentStates } from './applications.js'
-import { planFields } from './fill-fields.js'
+import { planFields, withheldDocument } from './fill-fields.js'
 import { pendingField, recordField, startProgress, type Progress } from './fill-progress.js'
 import { formUrl, getSubmissionForm } from './forms.js'
 import { jobApplierPaths } from './storage.js'
@@ -20,12 +26,53 @@ import { JobState } from './tracker.schemas.js'
 import { browserWork } from './tracker.js'
 
 /** Which browser has this request now. Saved before the work begins, for a restart. */
-export const placed = (db: Store, turn: OwnedTurn, browser: 'background' | 'person') =>
-  edit(db, turn).set({ browser }).execute()
+export async function placed(
+  db: Store,
+  turn: OwnedTurn,
+  browser: 'background' | 'person',
+  /** The app's own browser does not start, so the person's has an employer's form from the start. */
+  instead = false,
+) {
+  await edit(db, turn).set({ browser }).execute()
+  if (instead) await movesFor(db, turn, 'browser')
+}
 
-/** A click left the form's page, so nobody can tell any more that nothing was sent. */
-export const mayBeSent = (db: Store, context: unknown) =>
-  edit(db, TurnTicket.parse(context)).set({ mayBeSent: 1 }).execute()
+/**
+ * Saves why a request goes to the person's browser. False once it was moved or cancelled. `anew`
+ * forgets what was entered, in the same change, so that the form begins again from the start.
+ */
+export async function movesFor(
+  db: Store,
+  turn: OwnedTurn,
+  why: z.infer<typeof MovedFor>,
+  anew = false,
+) {
+  const row = await edit(db, turn)
+    .where('reason', 'is', null)
+    .where('movedFor', 'is', null)
+    .set({
+      ...(why === 'humanCheck' ? { movedFor: why } : { reason: why }),
+      ...(anew ? { progressJson: null } : {}),
+    })
+    .returning('requestId')
+    .executeTakeFirst()
+  return Boolean(row)
+}
+
+/**
+ * Marks a click on a form before it is made, so that one cut off in the middle counts as a page
+ * that may have been sent. What it returns takes the page that followed: only one that is still the
+ * form takes the mark away again.
+ */
+export async function clickBegins(db: Store, context: unknown) {
+  const turn = TurnTicket.parse(context)
+  const mark = (sent: 0 | 1) => edit(db, turn).set({ mayBeSent: sent, updatedAt: Date.now() })
+  const first = await mark(1).where('mayBeSent', '=', 0).returning('requestId').executeTakeFirst()
+  return async (sameForm: boolean) => {
+    if (!sameForm) await mark(1).execute()
+    else if (first) await mark(0).execute()
+  }
+}
 
 const Start = z.object({ url: z.string().url() })
 /** What one field takes. A file has no answer beside it. */
@@ -58,6 +105,26 @@ export async function fillWork(
   const job = JobState.parse(JSON.parse(dataJson))
   const documents = documentStates(jobId, job, paths)
   return { work, page, formId, answerIds, job, documents, agreedAt: privacy.changedAt }
+}
+
+/**
+ * Why the app itself would give out no more answers for this form, whatever the browser. Nothing
+ * while the saved form, its answers, the consent and the documents are as they were approved.
+ */
+export async function refusal(
+  services: StepServices,
+  turn: OwnedTurn,
+  paths = jobApplierPaths(),
+): Promise<string | undefined> {
+  try {
+    const { work, page, documents, agreedAt } = await fillWork(services, turn, paths)
+    const withheld = withheldDocument(page, documents)
+    if (withheld) return withheld
+    for (const plan of planFields(page, work, documents, paths, agreedAt).values()) await plan()
+    return page.formUrl.includes('[redacted]') ? 'tab' : undefined
+  } catch {
+    return 'recordsChanged'
+  }
 }
 
 /** A repeated report, such as one whose reply was lost, changes nothing. */

@@ -12,6 +12,7 @@ import {
   FillProgress,
   CodexRun as SavedRun,
   CodexStatus as Status,
+  MovedFor,
   type TurnRequest,
   type TurnTicket,
 } from './codex.schemas.js'
@@ -45,6 +46,13 @@ type Row = NonNullable<Awaited<ReturnType<typeof lookup>>>
 export const cancelled = (row: Pick<Row, 'state' | 'reason'>) =>
   row.reason === 'cancelled' && row.state !== 'done'
 
+/**
+ * Why a request left the app's own browser. A human check is kept for good. Any other reason is
+ * the row's `reason` while it runs, and its outcome takes that place.
+ */
+export const movedFor = (row: Pick<Row, 'state' | 'reason' | 'movedFor'>) =>
+  MovedFor.safeParse(row.movedFor ?? (row.state === 'running' ? row.reason : null)).data
+
 export async function status(db: Store, ticket: Ticket) {
   const saved = await lookup(db, ticket)
   const row = saved && cancelled(saved) ? { ...saved, state: 'cancelled' } : saved
@@ -53,7 +61,13 @@ export async function status(db: Store, ticket: Ticket) {
   const task = await taskQueue(db).peek(row.requestId)
   const app = assistantById(task?.provider ?? null)
   const resumeAt = row.state === 'blocked' ? (task?.resumeMs ?? undefined) : undefined
-  const view = { ...row, assistant: app?.name, resumeAt }
+  const view = {
+    ...row,
+    assistant: app?.name,
+    resumeAt,
+    movedFor: movedFor(row),
+    quote: (row.state === 'blocked' && row.reason === 'closed' && task?.errorMessage) || undefined,
+  }
   if (row.kind !== 'fill') return Status.parse(view)
   const progress = row.progressJson
     ? FillProgress.parse(JSON.parse(row.progressJson))
@@ -313,6 +327,21 @@ export async function beginFill(db: Store, turn: OwnedTurn) {
   return Boolean(row)
 }
 
+/** Whether an earlier fill of this job was completed or is uncertain, so the form may be sent by now. */
+export async function formMayBeSent(db: Store, { jobId, requestId }: Ticket) {
+  const row = await db
+    .selectFrom(table)
+    .select('requestId')
+    .where('jobId', '=', jobId)
+    .where('requestId', '!=', requestId)
+    .where('kind', '=', 'fill')
+    .where((e) =>
+      e.or([e('state', '=', 'done'), e('mayBeSent', '=', 1), e('reason', '=', 'interrupted')]),
+    )
+    .executeTakeFirst()
+  return Boolean(row)
+}
+
 /** The person did the check, or opened their browser. False when nothing waits for that. */
 export async function goOn(db: Store, { jobId, requestId }: Ticket) {
   const row = await db
@@ -321,7 +350,7 @@ export async function goOn(db: Store, { jobId, requestId }: Ticket) {
     .where('jobId', '=', jobId)
     .where('requestId', '=', requestId)
     .where('state', '=', 'running')
-    .where('reason', 'is', null)
+    .where((e) => e.or([e('reason', 'is', null), e('reason', '!=', 'cancelled')]))
     .where('waitsFor', 'is not', null)
     .returning('requestId')
     .executeTakeFirst()

@@ -64,6 +64,14 @@ export function CodexNotice({ status }: { status: Pick<Status, 'data' | 'isError
       m.codex__incomplete()
     ) : run.reason === 'workspace' ? (
       m.codex__workspace()
+    ) : run.reason === 'closed' ? (
+      run.quote ? (
+        m.check__closedQuote({ quote: run.quote })
+      ) : (
+        m.check__closed()
+      )
+    ) : run.reason === 'recordsChanged' ? (
+      m.check__recordsChanged()
     ) : run.reason === 'tab' ? (
       m.codex__tab()
     ) : run.reason === 'fileAccess' ? (
@@ -113,7 +121,9 @@ export function CodexNotice({ status }: { status: Pick<Status, 'data' | 'isError
       role="status"
       className="inline-flex flex-wrap items-center gap-2 text-sm text-muted-foreground"
     >
-      {run?.state === 'running' && run.movedFor && !run.waitsFor && <span>{m.check__moved()}</span>}
+      {run?.state === 'running' && run.movedFor && !run.waitsFor && (
+        <span>{m[`check__moved_${run.movedFor}`]()}</span>
+      )}
       {hint}
       {run?.state === 'running' && run.idleSeconds !== undefined && run.idleSeconds >= 30 && (
         <span role="alert" className="font-medium text-destructive">

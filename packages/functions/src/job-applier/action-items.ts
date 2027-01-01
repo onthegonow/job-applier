@@ -280,7 +280,9 @@ export function listItems(s: Sources): Draft[] {
             : 'checkInBrowser'
           : interrupted
             ? 'fillInterrupted'
-            : (withheld ?? 'browserBlocked'),
+            : run.reason === 'closed'
+              ? 'formClosed'
+              : (withheld ?? 'browserBlocked'),
         job.id,
         run.requestId,
         '',
