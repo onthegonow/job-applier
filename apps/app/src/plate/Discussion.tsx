@@ -39,7 +39,10 @@ export const discussionPlugin = createPlatePlugin({
   options: { currentUserId: 'local', discussions: [] as Discussion[] },
 })
 export const comments = CommentPlugin.withComponent((props: PlateLeafProps) => (
-  <PlateLeaf {...props} className="bg-score-fair text-score-ink underline decoration-priority" />
+  <PlateLeaf
+    {...props}
+    className="bg-score-fair text-score-ink underline decoration-priority group-data-[mode=viewing]/editor:bg-transparent group-data-[mode=viewing]/editor:no-underline"
+  />
 ))
 /** Why the person turns a suggestion down. Choosing none still rejects. */
 function RejectWithReason({ id, onReject }: { id: string; onReject: () => void }) {
