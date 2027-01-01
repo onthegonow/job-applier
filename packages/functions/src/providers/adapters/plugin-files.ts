@@ -12,7 +12,7 @@ export const pluginId = `${pluginName}@${pluginName}`
  * Of both plugins and the code they load from the app. Raise it with every change to any of them,
  * then run `integrations/main-thread.ts`.
  */
-export const pluginVersion = '0.6.16'
+export const pluginVersion = '0.6.17'
 /** A tool of the plugin by its own name, from the name a hook of Claude gives it. */
 export const hookTool = (name: string) =>
   /^mcp__plugin_job-applier_tasks__(\w+)$/.exec(name)?.[1] ?? null
@@ -22,6 +22,12 @@ export const appName = 'Job Applier'
 
 /** The header in which a plugin says which version is calling. */
 export const pluginHeader = 'x-job-applier-plugin'
+
+/**
+ * The header in which a chat names the version of the plugin it runs from, when that is another
+ * one and this app did not install it. What such a chat loads from the app is up to date all the same.
+ */
+export const copyHeader = 'x-job-applier-copy'
 
 /** The header in which a plugin says which chat is calling, in the assistant's own words. */
 export const threadHeader = 'x-job-applier-thread'

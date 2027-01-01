@@ -107,3 +107,11 @@ void test('the guard catches unowned controls and accepts shadcn link compositio
  window.confirm('Leave?');document.createElement('a')`
   assert.equal(check('example.tsx', source).length, 9)
 })
+
+// The owner asked for this twice. The job picker says the company on hover and in its list.
+void test('the header does not show the company of the open job', async () => {
+  const shell = await Bun.file(new URL('../src/components/AppShell.tsx', import.meta.url)).text()
+  assert.match(shell, /<header/)
+  assert.doesNotMatch(shell, /<CompanyLink|\{[^{}]*\.(company|client|employer)\}/)
+  assert.match(shell, /title=\{named\}/)
+})

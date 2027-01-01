@@ -13,7 +13,7 @@ Every five minutes Pikku checks whether `scanIntervalHours` have passed since th
 
 ## Designate the Job Applier Lead
 
-Both assistants get the Job Applier plugin the same way: with one button in Job Applier under Settings, or by answering “Connect tools” to the setup command. The assistant's own program installs it. Settings says when the plugin is out of date and updates it with the same button. A chat that was already open needs a new one to see it. Claude's program for this comes with the Code tab, so open that tab once first.
+Both assistants get the Job Applier plugin the same way: with one button in Job Applier under Settings, or by answering “Connect tools” to the setup command. The assistant's own program installs it. Settings says when the plugin is out of date and updates it with the same button, and so does the header. A chat that was already open needs a new one to see it. Claude's program for this comes with the Code tab, so open that tab once first.
 
 In an assistant that has the plugin, open the thread that should be the main one and ask for it there. The assistant asks “Should this thread be your main job application manager?” and on a yes calls `bind_main_thread`, which binds the thread that calls it and returns the heartbeat to create. Settings shows the main thread, when it was chosen and its last check, and can release it. No command is needed.
 

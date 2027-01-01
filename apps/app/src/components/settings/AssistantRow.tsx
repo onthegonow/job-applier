@@ -26,6 +26,7 @@ import {
   assistantKey,
   assistantProblem,
   localTime,
+  pluginsInUse,
   useAssistants,
   type Assistant,
   type Setup,
@@ -311,7 +312,7 @@ function MainThread({
 
 /** The plugin that gives the main thread the app's tools. It is installed only by this button. */
 function MainThreadTools({
-  assistant: { id, name, tools },
+  assistant: { id, name, tools, uploaded },
   change,
 }: {
   assistant: Assistant
@@ -326,7 +327,7 @@ function MainThreadTools({
         {{
           connected: m.provider__toolsConnected,
           not_connected: m.provider__toolsHelp,
-          out_of_date: m.provider__toolsOutOfDate,
+          out_of_date: uploaded ? m.provider__toolsUploaded : m.provider__toolsOutOfDate,
           turned_off: m.provider__toolsOff,
           other_copy: m.provider__toolsOther,
           shared: m.provider__toolsShared,
@@ -361,14 +362,17 @@ const usesThread = ({ state, problem, thread }: Assistant) =>
   thread === 'chosen'
 
 /** Whether something needs the person, so the details open by themselves. */
-function needsPerson({ assistants, about, chosen, mainThread, next, unreadable }: Setup) {
+function needsPerson(setup: Setup) {
+  const { assistants, about, chosen, mainThread, next, unreadable } = setup
   const subject = assistants.find(({ id }) => id === (chosen ?? about))
   return (
     unreadable ||
     ['install', 'choose', 'fix', 'thread'].includes(next) ||
     !!subject?.missing.browser ||
     !!subject?.missing.mail ||
-    ['out_of_date', 'turned_off', 'other_copy', 'unknown'].includes(subject?.tools ?? '') ||
+    pluginsInUse(setup).some(({ tools }) =>
+      ['out_of_date', 'turned_off', 'other_copy', 'unknown'].includes(tools ?? ''),
+    ) ||
     ['stale', 'no_heartbeat', 'old_plugin'].includes(mainThread?.state ?? '')
   )
 }
@@ -439,7 +443,10 @@ export function AssistantRow({ ref }: { ref?: Ref<HTMLButtonElement> }) {
   const open = toggled ?? needy
   const { title, note } = summary(setup, needy)
   const plugins = installed.filter(
-    (each) => each === subject || ['no_plugin', 'old_plugin'].includes(each.problem ?? ''),
+    (each) =>
+      each === subject ||
+      pluginsInUse(setup).includes(each) ||
+      ['no_plugin', 'old_plugin'].includes(each.problem ?? ''),
   )
   return (
     <TooltipProvider>

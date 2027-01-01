@@ -915,6 +915,10 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     called: (assistant: string) => saw('called:' + assistant),
     calledAt: (assistant: string) => lastSeen('called:' + assistant),
 
+    /** That call came from an outdated copy of the plugin which this app did not install. */
+    calledFromCopy: (assistant: string) => saw('copy:' + assistant),
+    copySeen: (assistant: string) => lastSeen('copy:' + assistant),
+
     /** The main thread of this assistant was refused just now, because its plugin is too old. */
     refusedOld: (assistant: string) => saw('old-plugin:' + assistant),
     oldSeen: (assistant: string) => lastSeen('old-plugin:' + assistant),

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { addError, PikkuError, UnauthorizedError } from '#pikku/error'
 import { pikkuMiddleware } from '#pikku/middleware'
 import {
+  copyHeader,
   pluginHeader,
   pluginVersion,
   threadHeader,
@@ -64,7 +65,10 @@ export const heardFromThread = pikkuMiddleware({
     if (!thread || !allowsAssistant(http?.request?.header('authorization'))) return
     try {
       const main = await readBinding(kysely)
-      if (main?.thread === thread) await taskQueue(kysely).called(main.assistant)
+      if (main?.thread !== thread) return
+      const queue = taskQueue(kysely)
+      await queue.called(main.assistant)
+      if (http?.request?.header(copyHeader)) await queue.calledFromCopy(main.assistant)
     } catch {
       // The call itself was done, so it must not look as if it failed.
       logger.warn('A call of the main thread was not recorded.')

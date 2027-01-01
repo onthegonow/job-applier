@@ -256,7 +256,17 @@ for (const { id, before, fresh, bad } of [
     await bind(id)
     await queue.called(id)
     assert.equal(await tools(), 'shared')
-    assert.equal(await tools({ connect: id }), 'connected')
+    // Its thread runs an old copy that this app did not install, whatever the settings name.
+    const uploaded = async (input = {}) => {
+      const { tools, uploaded } = of((await setup(input)).assistants, id)
+      return [tools, uploaded]
+    }
+    await queue.calledFromCopy(id)
+    assert.deepEqual(await uploaded(), ['out_of_date', true])
+    assert.deepEqual(await uploaded({ connect: id }), ['out_of_date', true], 'the person’s to do')
+    await sleep(2)
+    await queue.called(id)
+    assert.deepEqual(await uploaded(), ['connected', false])
 
     for (let i = 0; i < 2; i++) assert.equal(await tools({ disconnect: id }), 'not_connected')
     if (id === 'codex') assert.equal(read(), before)
@@ -265,6 +275,26 @@ for (const { id, before, fresh, bad } of [
     await assert.rejects(setup({ connect: id }), /did not accept/)
     assert.equal(read(), bad, 'what cannot be read is not written over')
   })
+
+void test('the old plugin of the main thread is told while the other assistant is in use', async (t) => {
+  const { root } = mac(t, { chatGpt: true, claude: true })
+  const { setup, bind, queue } = await app(t, { plugin: false })
+  await setup({ connect: 'claude' })
+  await setup({ choose: 'codex' })
+  await bind('claude')
+  await queue.called('claude')
+  const claude = async (input = {}) => {
+    const { chosen, mainThread, assistants } = await setup(input)
+    assert.deepEqual([chosen, mainThread?.assistant], ['codex', 'claude'])
+    return of(assistants, 'claude').tools
+  }
+  assert.equal(await claude(), 'connected')
+  const manifest = 'local/assistant-plugin/claude/job-applier/.claude-plugin/plugin.json'
+  const file = join(root, manifest)
+  writeFileSync(file, readFileSync(file, 'utf8').replace(/"version": ".*"/, '"version": "0.0.9"'))
+  assert.equal(await claude(), 'out_of_date')
+  assert.equal(await claude({ connect: 'claude' }), 'connected')
+})
 
 void test('only Claude can go ahead without asking, only on a yes, and it is taken back', async (t) => {
   const { claudeConfig, settings } = mac(t, { chatGpt: true, claude: true })

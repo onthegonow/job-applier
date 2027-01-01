@@ -11,7 +11,7 @@ import { PageOpener } from './PageOpener'
 import { Logo } from './Logo'
 import { useArchive } from './editor/Requirements'
 import { postingMissing } from '@/lib/preview'
-import { CompanyLink, CompanyProvider } from './CompanySheet'
+import { CompanyProvider } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { ChartPie, Linkedin, MessagesSquare, Table2, Users, type LucideIcon } from 'lucide-react'
 import { m } from '@/i18n/messages'
@@ -79,7 +79,8 @@ export function AppShell() {
   // The job in the header, on the pages that are about one.
   const about = workflow ? current : undefined
   const wide = about ? 'lg' : 'md'
-  // The select shows the title alone, so its name says the company too.
+  // The owner does not want the company in the header, nor the client of a job posted for another.
+  // The picker says it on hover and in its list, and pages show it with `CompanyLink`.
   const named = current && m.job__pickNamed({ title: current.title, company: current.company })
   return (
     <PendingEdits>
@@ -150,7 +151,7 @@ export function AppShell() {
                   <div className="min-w-16 shrink">
                     <NativeSelect
                       size="sm"
-                      className="max-w-96"
+                      className="max-w-120 xl:max-w-160"
                       aria-label={named ?? m.job__pick()}
                       title={named}
                       value={current?.id ?? 'main'}
@@ -180,12 +181,6 @@ export function AppShell() {
                           </NativeSelectOption>
                         ))}
                     </NativeSelect>
-                  </div>
-                )}
-                {/* A select holds no link, so the employer stands beside it. Outreach names it itself. */}
-                {about && path !== '/app/outreach' && (
-                  <div className="line-clamp-1 max-w-24 shrink-0 text-sm font-medium break-all max-sm:hidden xl:max-w-64">
-                    <CompanyLink jobId={about.id} size="words" />
                   </div>
                 )}
                 <div className="ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2">

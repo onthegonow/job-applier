@@ -510,6 +510,30 @@ void test('the app publishes the code of its own version, once, and repairs it',
   assert.ok(existsSync(join(live, folder, 'tasks.mjs')))
 })
 
+void test('a main thread on an old copy that the app did not install is told apart from one on the app’s', async (t) => {
+  const { root, queue } = await setup(t)
+  const says = async (folder: string, version: string) => {
+    cpSync(plugin, folder, { recursive: true })
+    const file = join(folder, '.claude-plugin/plugin.json')
+    writeFileSync(file, readFileSync(file, 'utf8').replace(pluginVersion, version))
+    const client = mcpClient(root, {
+      command: process.execPath,
+      args: [join(folder, 'scripts/tasks-server.mjs')],
+      env: { CLAUDE_CODE_SESSION_ID: thread },
+    })
+    t.after(client.close)
+    answer(await client.tool('read_main_thread'))
+    return ((await queue.copySeen('claude')) ?? 0) >= (await queue.calledAt('claude'))!
+  }
+  // Its own copies are judged by the assistant's settings, also one that an open chat still runs.
+  assert.equal(await says(join(root, 'local/assistant-plugin/claude/job-applier'), '0.0.9'), false)
+  const elsewhere = mkdtempSync(join(tmpdir(), 'job-applier-upload-'))
+  t.after(() => rmSync(elsewhere, { recursive: true, force: true }))
+  assert.equal(await says(join(elsewhere, 'plugins/cache/job-applier'), '0.0.9'), false)
+  assert.equal(await says(join(elsewhere, 'current'), pluginVersion), false)
+  assert.equal(await says(join(elsewhere, 'old'), '0.0.9'), true)
+})
+
 void test('the plugin finds the usual data by itself, and says when it was given another folder', async (t) => {
   const home = '/Users/someone'
   const usual = join(home, 'Library/Application Support', appName, 'Data')
