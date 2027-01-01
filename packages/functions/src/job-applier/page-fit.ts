@@ -71,10 +71,10 @@ export function withPageNotes(
       typeof overview === 'object' && {
         overview: { ...overview, fix: [overview.fix, ...over].join(' ') },
       }),
-    changes: result.changes.map((change) =>
-      needs && longer.includes(change.field)
-        ? { ...change, reason: (change.reason ?? '') + needs }
-        : change,
-    ),
+    changes: result.changes.map((change) => ({
+      ...change,
+      ...(needs && longer.includes(change.field) && { reason: (change.reason ?? '') + needs }),
+      ...(fit.linesLeftWithoutTrims < 0 && trims.includes(change.field) && { forPage: true }),
+    })),
   }
 }

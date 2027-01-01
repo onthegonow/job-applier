@@ -30,12 +30,14 @@ const statuses = { covered: m.job__covered, partial: m.job__partial, missing: m.
 /** How much an edit helps and what it changes. Older suggestions and the person's own have none. */
 export function Impact({
   impact,
+  forPage,
   requirements,
 }: {
   impact: Suggestion['impact']
+  forPage: Suggestion['forPage']
   requirements: Requirement[]
 }) {
-  if (!impact) return null
+  if (!impact) return forPage ? <Badge variant="secondary">{m.impact__forPage()}</Badge> : null
   const { level, before, after, moves, requirementId, more } = impact
   const at = requirements.findIndex(({ id }) => id === requirementId)
   return (
@@ -58,8 +60,8 @@ export function Impact({
   )
 }
 
-/** The edits that help, then the polish, which stays closed until it is asked for. */
-export function EditGroups<T extends Pick<Suggestion, 'impact'> & { id: string }>({
+/** The edits that help or that the page limit needs, then the polish, which stays closed until it is asked for. */
+export function EditGroups<T extends Pick<Suggestion, 'impact' | 'forPage'> & { id: string }>({
   edits,
   selected,
   children,
@@ -70,11 +72,11 @@ export function EditGroups<T extends Pick<Suggestion, 'impact'> & { id: string }
 }) {
   const [open, setOpen] = useState(false)
   const all = edits.map((edit, index) => ({ edit, index }))
-  const polish = all.filter(({ edit }) => edit.impact === null)
+  const polish = all.filter(({ edit }) => edit.impact === null && !edit.forPage)
   const draw = (group: typeof all) => group.map(({ edit, index }) => children(edit, index))
   return (
     <>
-      {draw(all.filter(({ edit }) => edit.impact !== null))}
+      {draw(all.filter((each) => !polish.includes(each)))}
       {!!polish.length && (
         <Collapsible
           open={open || polish.some(({ edit }) => edit.id === selected)}

@@ -266,6 +266,8 @@ void test('the suggestions are measured against the page, and say what does not 
   const reasons = Object.fromEntries(fits.changes.map(({ field, reason }) => [field, reason]))
   assert.match(reasons.t1!, /only if you also accept the shorter “Signed five customers/)
   assert.equal(reasons.t2, trim.reason)
+  const needed = fits.changes.filter(({ forPage }) => forPage).map(({ field }) => field)
+  assert.deepEqual(needed, ['t2'])
   // Without one it is offered all the same, and the overview says what is wrong with it.
   const over = await run('3')
   assert.match(fixOf(over), /it still runs 1 line over one page\.$/)

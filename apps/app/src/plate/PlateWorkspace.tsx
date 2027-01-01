@@ -643,6 +643,7 @@ export function PlateWorkspace({
                         placeholder,
                         example,
                         impact,
+                        forPage,
                         approvedFor,
                         adaptedFrom,
                       },
@@ -660,7 +661,7 @@ export function PlateWorkspace({
                             <span className="min-h-5 pe-16 text-xs text-muted-foreground">
                               {m.changes__number({ number: i + 1 })}
                             </span>
-                            <Impact impact={impact} requirements={requirements} />
+                            <Impact impact={impact} forPage={forPage} requirements={requirements} />
                             <span className="font-semibold">
                               {text ? asI18n(text) : original && asI18n(original)}
                             </span>

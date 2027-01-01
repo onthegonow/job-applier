@@ -74,6 +74,8 @@ export const Changes = z
       adds: z.enum(['evidence', 'wording']).optional(),
       /** Null for polish, which moves no requirement. Left out in older proposals. */
       impact: EditImpact.nullable().optional(),
+      /** A shorter line without which the accepted suggestions would not fit the page limit. */
+      forPage: z.boolean().optional(),
       /** The job whose résumé has exactly this line, approved by the person. */
       approvedFor: z.string().optional(),
       /** The approved line that this one is an adaptation of, and the job it is from. */
