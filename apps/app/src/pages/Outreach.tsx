@@ -26,6 +26,10 @@ import { useAutomationRefusal } from '@/lib/provider'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { Textarea } from '@project/blocks/ui/textarea'
+import { Input } from '@project/blocks/ui/input'
+import { Label } from '@project/blocks/ui/label'
+import { SaveState } from '@/components/settings/SaveState'
+import { byField, useAutosave, useTyped } from '@/lib/autosave'
 import { asI18n, m } from '@/i18n/messages'
 import { ApprovedLink } from '@/components/editor/ApprovedIn'
 import { RequirementResponses } from '@/components/editor/RequirementResponses'
@@ -120,6 +124,43 @@ function Role({
       />
       {asI18n(after)}
     </>
+  )
+}
+type View = Awaited<ReturnType<typeof desktop.post<'/editor/outreach'>>>
+/** Why the person changed a message, in one line that they may leave empty. It saves by itself. */
+function Reason({ jobId, id, view }: { jobId: string; id: string; view: View }) {
+  const field = useId()
+  const kept = (of: View) => of.leads.find((each) => each.id === id)?.reason ?? ''
+  const { now, change, ...saving } = useAutosave<{ reason: string }, View>({
+    name: 'outreach-reason:' + jobId + ':' + id,
+    queryKey: ['outreach', jobId],
+    view,
+    read: () => desktop.post('/editor/outreach', { jobId, action: 'read' }),
+    saved: (of) => ({ reason: kept(of) }),
+    merge: byField,
+    send: ({ reason }) => desktop.post('/editor/outreach', { jobId, action: 'reason', id, reason }),
+  })
+  const typed = useTyped<'reason'>('outreach-reason-text:' + jobId + ':' + id, (_field, text) => {
+    change(() => ({ reason: text.trim() }))
+    return undefined
+  })
+  const text = typed.text('reason', now?.reason ?? '')
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={field}>{m.out__reason()}</Label>
+      <Input
+        id={field}
+        maxLength={500}
+        value={text}
+        aria-describedby={field + '-note'}
+        onChange={(event) => typed.type('reason', event.target.value)}
+        onBlur={() => typed.leave('reason')}
+      />
+      <p id={field + '-note'} className="text-xs text-muted-foreground">
+        {m.out__reasonNote()}
+      </p>
+      {(text || saving.pending || saving.error) && <SaveState {...saving} saved />}
+    </div>
   )
 }
 function Board({ job }: { job: Job }) {
@@ -565,6 +606,11 @@ function Board({ job }: { job: Job }) {
                   </p>
                 </>
               )}
+              {/* Nothing to explain while the message is the draft as the assistant wrote it. */}
+              {query.data &&
+                (lead.reason || (text.trim() && text.trim() !== lead.draft?.trim())) && (
+                  <Reason key={lead.id} jobId={jobId} id={lead.id} view={query.data} />
+                )}
             </Card>
           </section>
         )}

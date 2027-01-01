@@ -141,6 +141,12 @@ export const seesTheMessagesSent = pikkuScenarioStep<Approval & SentToday, SentT
       [byHand.text, 'replied'],
       [earlier.text, 'sent'],
     ])
+    // Why they wrote it so can still be said, and changes nothing else.
+    const { revision } = await leadOf(app, newcomer.id)
+    const reason = 'Short, because we never met.'
+    await app.post('/editor/outreach', { jobId, action: 'reason', id: newcomer.id, reason })
+    const said = await leadOf(app, newcomer.id)
+    assert.deepEqual([said.reason, said.revision, said.state], [reason, revision, 'sent'])
     return today
   },
 })
