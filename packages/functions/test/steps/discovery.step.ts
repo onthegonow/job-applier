@@ -196,15 +196,15 @@ export const archivesAndRestores = pikkuScenarioStep<FoundJobs, { restored: stri
   default: async (_services, { jobIds: [jobId] }, { scenarioStep }) => {
     const app = page(scenarioStep)
     const job = async () => (await tracked(app)).find(({ id }) => id === jobId)!
-    const set = async (hidden: boolean) =>
+    const set = async (reason: 'not_a_fit' | null) =>
       app.post('/editor/tracker/archive', {
         jobs: [{ jobId, version: (await job()).version }],
-        hidden,
+        reason,
       })
     const before = await job()
-    assert.deepEqual(await set(true), { changed: 1 })
-    assert.equal((await job()).hiddenFromTracker, true)
-    await set(false)
+    assert.deepEqual(await set('not_a_fit'), { changed: 1 })
+    assert.equal((await job()).archived?.reason, 'not_a_fit')
+    await set(null)
     const { hiddenFromTracker, standing, score } = await job()
     assert.deepEqual([hiddenFromTracker, standing, score], [false, before.standing, before.score])
     return { restored: jobId }

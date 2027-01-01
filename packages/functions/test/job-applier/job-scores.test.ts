@@ -500,20 +500,27 @@ void test('new jobs are scored once, and new weights only change the totals', as
 
   // Each choice keeps how the job stood. Archived, it takes no place.
   await edit({ selected: true })
-  const archive = async (hidden: boolean) =>
+  const archive = async (reason: 'not_a_fit' | 'unavailable' | null) =>
     run('setTrackerArchive', {
       jobs: [{ jobId: '101', version: (await jobs())['101'].version }],
-      hidden,
+      reason,
     })
-  await archive(true)
+  await archive('not_a_fit')
   assert.equal((await jobs())['101'].standing.place, null)
-  await archive(false)
+  await archive('unavailable')
+  // Another reason takes the place of the first.
+  assert.deepEqual(
+    (await standingChoices(db)).map(({ kind }) => kind),
+    ['star', 'unavailable'],
+  )
+  await archive(null)
   const choices = await db.selectFrom('jobApplierJobChoices').selectAll().execute()
   assert.deepEqual(
     choices.map(({ kind, trackId, place, total }) => [kind, trackId, place, total]),
     [
       ['star', schools, 1, 45],
-      ['archive', schools, 1, 45],
+      ['not_a_fit', schools, 1, 45],
+      ['unavailable', schools, null, 45],
       ['restore', schools, null, 45],
     ],
   )

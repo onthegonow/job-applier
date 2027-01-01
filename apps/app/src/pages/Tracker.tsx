@@ -4,9 +4,8 @@ import { CompanyFetch, CompanyLink } from '@/components/CompanySheet'
 import { NotesField, opportunityColumns, StatusPicker } from '@/components/OpportunityCells'
 import { useState, useMemo } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Archive, ArchiveRestore, ArrowLeft, Share2, RefreshCw, Star } from 'lucide-react'
+import { Archive, ArrowLeft, Share2, RefreshCw, Star } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
 import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
@@ -15,27 +14,19 @@ import { HealthOutreach } from './HealthOutreach'
 import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
-import { Toaster, toast } from '@project/blocks/ui/sonner'
+import { Toaster } from '@project/blocks/ui/sonner'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
 import { band, Score, trackName } from '@/components/ScoreReasons'
+import { ArchivedFor, ArchiveMany, ArchiveOne, Restore, archived } from '@/components/ArchiveJobs'
 import { AssistantNotice } from '@/components/AssistantNotice'
 import { FirstRun } from '@/components/settings/SetupFlow'
 import { SearchStrip } from '@/components/SearchStrip'
 import { GetStarted } from '@/components/SetupNotice'
 import { StarReading } from '@/components/StarReading'
 import { CopyButton } from '@/components/editor/BrowserRequest'
-import {
-  isSubmitted as applied,
-  useTracker,
-  useChange,
-  useArchiveJobs,
-  jobName,
-  trackerKey,
-  type Job,
-  type TrackerData,
-} from '@/lib/tracker'
+import { isSubmitted as applied, useTracker, useChange, jobName, type Job } from '@/lib/tracker'
 import { useProspects } from '@/lib/health'
 import { asI18n, m } from '@/i18n/messages'
 import { cn } from '@project/blocks/lib/utils'
@@ -88,60 +79,16 @@ function Status({ job }: { job: Job }) {
     />
   )
 }
-const archived = 'archived'
-/** Archives jobs, or restores them. An archive can be undone right after it. */
-function useArchive() {
-  const client = useQueryClient()
-  const { mutate, ...state } = useArchiveJobs()
-  const set = (jobs: Job[], hidden: boolean, after?: () => void) =>
-    mutate(
-      { jobs: jobs.map(({ id, version }) => ({ jobId: id, version })), hidden },
-      {
-        onSuccess: () => {
-          after?.()
-          if (hidden) offerUndo(jobs)
-          else toast.dismiss(archived)
-        },
-        onError: () => toast.error(m.flow__archiveFailed(), { id: archived, toasterId: archived }),
-      },
-    )
-  const offerUndo = (jobs: Job[]) => {
-    const ids = new Set(jobs.map(({ id }) => id))
-    toast(
-      jobs.length === 1
-        ? m.flow__archivedOne({ title: jobName(jobs[0]) })
-        : m.flow__archivedMany({ count: jobs.length }),
-      {
-        ...{ id: archived, toasterId: archived, duration: 20_000 },
-        action: {
-          label: m.job__undo(),
-          // The list was read again since, so these are the versions that the archive left.
-          onClick: () => {
-            const now = client.getQueryData<TrackerData>(trackerKey)?.jobs ?? []
-            set(
-              now.filter(({ id, hiddenFromTracker }) => hiddenFromTracker && ids.has(id)),
-              false,
-            )
-          },
-        },
-      },
-    )
-  }
-  return { ...state, set }
-}
-function Restore({ job }: { job: Job }) {
-  const { set, isPending } = useArchive()
+const ago = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+/** When the app first had the job. An older one is more likely to be gone. */
+function Found({ job }: { job: Job }) {
+  const at = Date.parse(job.cells[13] ?? '')
+  if (Number.isNaN(at)) return null
+  const days = Math.max(0, Math.floor((Date.now() - at) / 86_400_000))
   return (
-    <Button
-      size="sm"
-      variant="outline"
-      aria-label={m.flow__restoreJob({ title: jobName(job) })}
-      disabled={isPending}
-      onClick={() => set([job], false)}
-    >
-      <ArchiveRestore />
-      {m.flow__restore()}
-    </Button>
+    <p className="mt-1 text-xs text-muted-foreground">
+      {m.flow__found({ when: ago.format(-days, 'day') })}
+    </p>
   )
 }
 function listingValue(job: Job, column: number) {
@@ -166,7 +113,6 @@ export function Tracker() {
   const { tab = 'jobs' } = useSearch({ from: '/app/' })
   const clinics = useProspects().data?.prospects.length
   const navigate = useNavigate()
-  const archive = useArchive()
   const [grouping, setGroupBy] = usePaneChoice<(typeof groupingOptions)[number] | ''>(
     'tracker-group-by',
     '',
@@ -204,12 +150,19 @@ export function Tracker() {
     const cols: ColumnDef<Job>[] = [
       {
         id: 'selected',
-        size: 110,
+        size: 130,
         minSize: 54,
         header: m.flow__prioritized(),
         accessorFn: (j) => j.selected,
         cell: ({ row: { original: j } }) =>
-          j.hiddenFromTracker ? <Restore job={j} /> : <Priority job={j} />,
+          j.hiddenFromTracker ? (
+            <Restore job={j} />
+          ) : (
+            <div className="flex flex-wrap">
+              <Priority job={j} />
+              <ArchiveOne job={j} />
+            </div>
+          ),
       },
       {
         id: 'title',
@@ -236,7 +189,10 @@ export function Tracker() {
                     : m.flow__noDownload()}
               </span>
             )}
-            {j.learned && <StarReading job={j} learned={j.learned} />}
+            {j.hiddenFromTracker
+              ? j.archived && <ArchivedFor job={j} why={j.archived} />
+              : !applied(j) && <Found job={j} />}
+            {j.learned && !j.hiddenFromTracker && <StarReading job={j} learned={j.learned} />}
           </>
         ),
       },
@@ -506,19 +462,8 @@ export function Tracker() {
               priorityWithin={{ group: 'progress', column: 'selected' }}
               selection={{
                 label: (j) => m.flow__select({ title: jobName(j) }),
-                disabled: archive.isPending,
                 actions: (selected, clear) => (
-                  <>
-                    <Button
-                      size="sm"
-                      variant={selected.length ? 'default' : 'outline'}
-                      disabled={!selected.length || archive.isPending}
-                      onClick={() => archive.set(selected, !restoring, clear)}
-                    >
-                      {restoring ? <ArchiveRestore /> : <Archive />}
-                      {restoring ? m.flow__restore() : m.flow__archive()}
-                    </Button>
-                  </>
+                  <ArchiveMany jobs={selected} restoring={restoring} clear={clear} />
                 ),
               }}
               hidden={columns.flatMap((c) => (c.id && /^(c\d+|track)$/.test(c.id) ? [c.id] : []))}

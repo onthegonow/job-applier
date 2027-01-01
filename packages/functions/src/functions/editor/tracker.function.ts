@@ -73,7 +73,8 @@ export const addJob = pikkuSessionlessFunc({
 })
 export const setTrackerArchive = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Archive or restore selected opportunities without removing them from discovery.',
+  description:
+    'Archive opportunities with the person’s reason, or restore them. Nothing is deleted, and the job search does not add them again. Ask for the reason when they gave none.',
   auth: false,
   input: TrackerArchiveInput,
   output: TrackerArchiveResult,

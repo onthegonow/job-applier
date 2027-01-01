@@ -430,16 +430,28 @@ export async function archiveTrackerJobs(
   db: DBConnection,
   input: z.infer<typeof TrackerArchiveInput>,
 ) {
+  const { jobs, reason } = input
   return db.transaction().execute(async (tx) => {
     const standings = await readStandings(tx)
-    const { archived } = await setHidden(tx, input)
-    for (const jobId of archived)
-      await recordChoice(tx, jobId, input.hidden ? 'archive' : 'restore', standings.get(jobId)!)
-    return { changed: archived.length }
+    const changed = await setArchived(
+      tx,
+      jobs,
+      reason !== null,
+      reason ? { reason, by: 'person', atMs: Date.now() } : undefined,
+    )
+    for (const jobId of changed)
+      await recordChoice(tx, jobId, reason ?? 'restore', standings.get(jobId)!)
+    return { changed: changed.length }
   })
 }
-async function setHidden(tx: DBConnection, { jobs, hidden }: z.infer<typeof TrackerArchiveInput>) {
-  const archived: string[] = []
+/** Archives or restores jobs, or gives archived ones another reason. Returns those it changed. */
+async function setArchived(
+  tx: DBConnection,
+  jobs: z.infer<typeof TrackerArchiveInput>['jobs'],
+  hidden: boolean,
+  archived?: RecordState['archived'],
+) {
+  const changed: string[] = []
   for (const { jobId, version } of jobs) {
     const row = await tx
       .selectFrom('jobApplierApplications')
@@ -447,21 +459,22 @@ async function setHidden(tx: DBConnection, { jobs, hidden }: z.infer<typeof Trac
       .where('jobId', '=', jobId)
       .executeTakeFirstOrThrow(() => new ConflictError('Job not found. Refresh the tracker.'))
     const state = JobState.parse(JSON.parse(row.dataJson))
-    if (!!state.hiddenFromTracker === hidden) continue
+    if (!!state.hiddenFromTracker === hidden && state.archived?.reason === archived?.reason)
+      continue
     if (version !== row.version) throw new ConflictError('The tracker changed. Refresh and retry.')
     await tx
       .updateTable('jobApplierApplications')
       .set({
         version: version + 1,
-        dataJson: JSON.stringify({ ...state, hiddenFromTracker: hidden }),
+        dataJson: JSON.stringify({ ...state, hiddenFromTracker: hidden, archived }),
       })
       .where('jobId', '=', jobId)
       .where('version', '=', version)
       .returning('jobId')
       .executeTakeFirstOrThrow(() => new ConflictError('A newer tracker change was saved.'))
-    archived.push(jobId)
+    changed.push(jobId)
   }
-  return { archived }
+  return changed
 }
 /**
  * Keeps exactly which résumé and letter the person approved with a prepared application. It
@@ -500,7 +513,7 @@ export async function archiveOutOfScope(db: DBConnection, jobIds: string[]) {
       .execute()
     const jobs = rows.filter(({ dataJson }) => undecided(JobState.parse(JSON.parse(dataJson))))
     for (const { jobId } of jobs) await unqueueScores(tx, jobId)
-    return { changed: (await setHidden(tx, { jobs, hidden: true })).archived.length }
+    return { changed: (await setArchived(tx, jobs, true)).length }
   })
 }
 
