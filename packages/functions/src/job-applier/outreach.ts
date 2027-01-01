@@ -10,7 +10,7 @@ import { defaultApprovalSeconds } from '../lib/outreach-approval.js'
 import { readTracker } from './tracker.js'
 import { trackedJob } from './tracked-jobs.js'
 import type { SearchResult } from './outreach-search.js'
-import { draftSources, writtenByHand } from '../learning/approved-messages.js'
+import { draftSources, keepReason, writtenByHand } from '../learning/approved-messages.js'
 import { invitationLimit } from './outreach.schemas.js'
 import type {
   OutreachCaps,
@@ -97,6 +97,7 @@ const lead = (r: LeadRow): Lead => ({
   about: r.about ?? undefined,
   draft: r.draft ?? undefined,
   draftFrom: r.draftFrom ?? undefined,
+  reason: r.changeReason ?? undefined,
   company: r.company ?? undefined,
   relation: (r.companyRelation as Lead['relation'] | null) ?? undefined,
   source: r.companySource ? JSON.parse(r.companySource) : undefined,
@@ -124,6 +125,7 @@ const columns = (l: Lead) => ({
   about: l.about ?? null,
   draft: l.draft ?? null,
   draftFrom: l.draftFrom ?? null,
+  changeReason: l.reason || null,
   company: l.company ?? null,
   companyRelation: l.relation ?? null,
   companySource: l.source ? JSON.stringify(l.source) : null,
@@ -361,7 +363,10 @@ export function change(b: Board, input: LeadInput, applied: boolean, duplicate =
     (action === 'cancel' && l.state === 'queued') ||
     (action === 'edit' && text !== undefined)
   ) {
-    if (action === 'edit') l.text = text!
+    if (action === 'edit') {
+      l.text = text!
+      if (input.drafted) Object.assign(l, { draft: text, draftFrom: undefined })
+    }
     if (l.state !== 'blocked') l.state = 'draft'
   } else throw Error('Invalid action')
   l.revision = randomUUID()
@@ -459,6 +464,23 @@ async function changeLead(db: Store, input: LeadInput, applied: boolean, approva
   return next
 }
 
+/**
+ * Keeps why the person changed a message, here and with the approved note. The revision stays: the
+ * text is the same, so an approval and what is being typed are not disturbed.
+ */
+async function saveReason(db: Store, { jobId, id, reason }: LeadInput) {
+  const found = id && reason !== undefined ? await loadLead(db, jobId, id) : undefined
+  if (!found) throw Error('Refresh this lead')
+  const changeReason = reason!.replace(/\s+/gu, ' ').trim() || null
+  await db
+    .updateTable(leadTable)
+    .set({ changeReason })
+    .where('jobId', '=', jobId)
+    .where('profile', '=', found.lead.id)
+    .execute()
+  await keepReason(db, found.lead, changeReason)
+}
+
 const dayStart = (now: number) => new Date(now).setHours(0, 0, 0, 0)
 export const sendKind = (l: { connection: string }) =>
   l.connection === 'none' ? ('invitations' as const) : ('messages' as const)
@@ -514,6 +536,7 @@ export async function outreach(
   // An unknown outcome is settled whatever became of the application.
   if (action === 'wentOut' || action === 'didNot')
     await inTransaction(db, (tx) => changeLead(tx, input, false))
+  else if (action === 'reason') await inTransaction(db, (tx) => saveReason(tx, input))
   else if (action !== 'read') {
     const job = (await jobs(s)).find((j) => j.id === jobId)
     if (!job || !active(job)) throw Error('Inactive application')

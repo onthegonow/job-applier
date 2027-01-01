@@ -57,6 +57,8 @@
   "out__conversation": "Conversation",
   "out__invite": "Connection request with note",
   "out__direct": "Direct message",
+  "out__reason": "Why I changed this (optional)",
+  "out__reasonNote": "For example: a modest request, because my experience does not match what this company does. The next draft to somebody similar takes it into account.",
   "out__reply": "Latest reply",
   "out__stop": "Reply received. Further outreach paused.",
   "out__wait": "Waiting for connection acceptance.",

@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
   approvedTable,
+  conditional,
   factsOf,
   firstName,
   greets,
@@ -20,6 +21,7 @@ import {
 } from '../learning/approved-messages.js'
 import { messagePreferences } from '../learning/preferences.js'
 import { collectTask, startTask } from '../providers/registry.js'
+import { companyIdFor } from './companies.js'
 import { readDraft } from './letters.js'
 import type { TaskStep } from './outreach-run.js'
 import { contactOf, inTransaction, loadBoard, saveLead, type Lead, type Store } from './outreach.js'
@@ -88,11 +90,24 @@ async function draftContext(db: Store, jobId: string) {
       ),
     }
   })
-  return { job, role, groups, people, table, rules }
+  const names = new Set([job.company, ...leads.flatMap(({ company }) => company || [])])
+  // What their websites say, as far as the app has looked.
+  const companies = await db
+    .selectFrom('jobApplierCompanies')
+    .select(['name', 'summary', 'product'])
+    .where('companyId', 'in', [...names].map(companyIdFor))
+    .where('researchedAt', 'is not', null)
+    .execute()
+  return { job, role, groups, people, table, rules, companies }
 }
 type Context = NonNullable<Awaited<ReturnType<typeof draftContext>>>
 
 const quoted = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/**
+ * Whether every note of a choice was changed for a reason. None of them may hold for this person, so
+ * only then may a text be new where there are approved notes.
+ */
+const mayBeNew = ({ rows }: Choice) => rows.every(conditional)
 /** A text that names nobody an earlier message went to, and a whole one greets the person. */
 const clean = ({ others, to }: Person, most: number, part: 'whole' | 'sentence' = 'whole') => {
   const nobody = others.length ? `(?![\\s\\S]*(?:${others.map(quoted).join('|')}))` : ''
@@ -117,15 +132,17 @@ export function draftAnswer({ groups, people }: Pick<Context, 'groups' | 'people
     const sentence = clean(person, invitationLimit, 'sentence')
     const free = groups.filter((group) => !person.choices.has(group))
     return [
-      ...[...person.choices].map(([group, { tight, rows }]) => {
+      ...[...person.choices].flatMap(([group, choice]) => {
+        const { tight, rows } = choice
         const from = z.enum(rows.map(idOf))
         const line = z.strictObject({ old: z.string(), new: sentence.nullable() })
-        return tight
-          ? z.strictObject({
-              ...{ lead, group: z.literal(group), from },
-              lines: z.array(line).max(8).optional(),
-            })
-          : z.strictObject({ lead, group: z.literal(group), from, text })
+        const named = { lead, group: z.literal(group) }
+        return [
+          tight
+            ? z.strictObject({ ...named, from, lines: z.array(line).max(8).optional() })
+            : z.strictObject({ ...named, from, text }),
+          ...(mayBeNew(choice) ? [z.strictObject({ ...named, from: z.null(), text })] : []),
+        ]
       }),
       z.strictObject({ lead, group: z.enum([...free, newGroup]), from: z.null(), text }),
     ]
@@ -164,8 +181,11 @@ export function draftsFrom(context: Context, { notes }: z.infer<typeof AnyAnswer
       !/\[\[|\]\]/.test(text) &&
       greets(text, person.to.name) &&
       !person.others.some((name) => text.includes(name))
-    if (choice?.tight) {
-      const rows = source ? [source, ...choice.rows] : choice.rows
+    const anew = !!choice && !source && mayBeNew(choice)
+    if (choice?.tight && !anew) {
+      // One that was changed for a reason is reused only where the assistant chose it.
+      const others = choice.rows.filter((each) => !conditional(each))
+      const rows = source ? [source, ...others] : others
       const texts = rows.map((each, i) => ({
         ...{ from: each.lineId, text: reuse(each, person.to, i ? [] : note.lines)?.text },
       }))
@@ -175,9 +195,11 @@ export function draftsFrom(context: Context, { notes }: z.infer<typeof AnyAnswer
       continue
     }
     // With approved messages for this kind of person, it has to be one of them.
-    if (choice && !source) continue
+    if (choice && !source && !anew) continue
     const text = note.text?.trim()
-    if (!text || !sound(text) || (source && namesEarlier(text, source, person.to))) continue
+    const earlier = source ? [source] : anew ? choice.rows : []
+    if (!text || !sound(text) || earlier.some((each) => namesEarlier(text, each, person.to)))
+      continue
     drafts.set(person.lead.id, { text, from: source?.lineId })
   }
   return drafts
@@ -191,7 +213,10 @@ const posting = (jobId: string) => {
     return undefined
   }
 }
-export function draftPrompt({ job, role, groups, people, rules }: Context, jobId: string) {
+export function draftPrompt(
+  { job, role, groups, people, rules, companies }: Context,
+  jobId: string,
+) {
   /** Those for a text that is written anew. A note that is reused as it is has none at all. */
   const forNew = (choices: Person['choices']) =>
     Object.fromEntries([...rules].filter(([group]) => !choices.has(group)))
@@ -204,6 +229,7 @@ export function draftPrompt({ job, role, groups, people, rules }: Context, jobId
     job: { title: job.title, employer: job.company, kindOfRole: role },
     posting: posting(jobId),
     letter: readDraft(jobId, jobApplierPaths()).current?.text.slice(0, 4000),
+    companies,
     groups,
     approved: [...used.values()].slice(0, 60).map((row) => ({
       ...{
@@ -215,6 +241,7 @@ export function draftPrompt({ job, role, groups, people, rules }: Context, jobId
       ...{ wentTo: row.name, theirTitle: row.title, theirCompany: row.company },
       ...{ employer: row.employer, job: row.jobTitle },
       ...{ specific: row.specific, names: row.names },
+      ...(row.reason && { changedBecause: row.reason, onlyWhen: row.condition || undefined }),
     })),
     people: people.map(({ lead, choices }) => ({
       ...{
@@ -246,6 +273,11 @@ export function draftPrompt({ job, role, groups, people, rules }: Context, jobId
     '2. Look up that group under the person’s `choices`. It says which approved notes may be used, and how.',
     '- how "same": answer `from` with one of these IDs, the first unless another suits this person’s title better, and give no text. The app itself puts this person’s name, company, employer and titles in place of the earlier ones, and changes nothing else. Only for a sentence listed under that note’s `specific`, which was true of the earlier person only, you may give in `lines` {"old": that sentence exactly, "new": one sentence that says the same kind of thing about this person, from `about` or their title}. Give "new": null when Data has no such fact: the sentence is then left out. Never invent one.',
     '- how "adapt": answer `from` with the closest of these IDs, and in `text` that note with as few words changed as possible: this person’s name, company, employer and titles, and what would not be true of this person or this job. `names` lists the words in it for the earlier person, employer and job: put this person’s first name, their company or this employer, and this job in place of each. Keep its sentences, their order and its tone.',
+    ...([...used.values()].some(conditional)
+      ? [
+          '- A note with `changedBecause` is one the job seeker changed for that reason, and `onlyWhen` says when it may be used again. Before you choose it, look at whether that holds for this person’s company and this job, by what Data says of both: `companies`, the `posting` and the `letter`. A deliberately modest note, for one, is no model for somebody at a company where the job seeker’s experience is a strong fit. Where it does not hold, choose another ID of that group. Only when none of its notes holds, answer "from": null with that group, and write `text` anew as below.',
+        ]
+      : []),
     '- The group is not among the choices: answer "from": null, and write `text` anew: brief and warm, about their own work.',
     ...(rules.size
       ? [

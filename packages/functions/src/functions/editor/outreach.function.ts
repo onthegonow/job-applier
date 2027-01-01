@@ -66,7 +66,8 @@ const replyCheck = { workflow, key: 'outreach-replies', again: 'when-finished' }
 
 export const manageOutreach = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Read leads, save a revision or enqueue explicit outreach approvals.',
+  description:
+    'Read leads, save a revision or enqueue explicit outreach approvals. With `edit`, set `drafted` when you wrote the text, so that it is kept as the draft beside what the person makes of it. When the person says in chat or on a call why they changed a message, save that with `reason`, in their own words and also after it was sent: the next note to a similar person depends on it. Never ask for a reason and never make one up.',
   auth: false,
   input: OutreachInput,
   output: OutreachView,

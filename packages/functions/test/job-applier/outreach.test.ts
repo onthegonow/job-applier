@@ -42,7 +42,12 @@ import {
   companiesDue,
   saveCompanies,
 } from '../../src/job-applier/outreach-companies.js'
-import { draftsFrom, saveDraft, startDraft } from '../../src/job-applier/outreach-draft.js'
+import {
+  draftAnswer,
+  draftsFrom,
+  saveDraft,
+  startDraft,
+} from '../../src/job-applier/outreach-draft.js'
 import { writeTargets } from '../../src/job-applier/search-targets.js'
 import {
   approvedTable,
@@ -844,17 +849,43 @@ void test('A reused note names nothing of the earlier person, employer or job', 
   // Somebody at the employer itself has no second name to put there.
   assert.equal(text(both), undefined)
   // The next approved note takes the place of one that does not work. An adapted one is checked too.
-  const drafted = (tight: boolean, answer?: string) => {
-    const rows = [bad, { ...brand, lineId: 2 }]
+  const drafted = (
+    tight: boolean,
+    answer?: string,
+    from: string | null = 'M1',
+    because: object = {},
+  ) => {
+    const rows = [bad, { ...brand, lineId: 2, ...because }]
     const choices = new Map([['recruiter', { tight, rows }]])
     const person = { lead: { ...lead, name: to.name }, to, choices, others: [] }
-    const notes = [{ lead: lead.id, group: 'recruiter', from: 'M1', text: answer }]
+    const notes = [{ lead: lead.id, group: 'recruiter', from, text: answer }]
     return draftsFrom({ people: [person] } as never, { notes }).get(lead.id)
   }
   assert.deepEqual(drafted(true), { text: text(brand), from: 2 })
   assert.equal(drafted(false, 'Hi Robin, I like what Mapling builds.'), undefined)
   assert.equal(drafted(false, 'I like what Invented builds.'), undefined)
   assert.equal(drafted(false, 'Hi Robin, I like what Invented builds.')?.from, 1)
+  // One that was changed for a reason is taken only where the assistant chose it, and never stands
+  // in for another. Once its reason turned out to set no condition it is like any other.
+  const modest = { reason: 'A modest request, because I know little about maps.' }
+  assert.equal(drafted(true, undefined, 'M1', modest), undefined)
+  assert.equal(drafted(true, undefined, 'M2', modest)?.from, 2)
+  assert.equal(drafted(true, undefined, 'M1', { ...modest, condition: '' })?.from, 2)
+  // A new text where another note could be reused is refused. Where every note has a reason it is
+  // not, as long as it names nothing of them.
+  const anew = (text: string, rows: object[]) => {
+    const choices = new Map([['recruiter', { tight: true, rows }]])
+    const person = { lead: { ...lead, name: to.name }, to, choices, others: [] }
+    const context = { groups: ['recruiter'], people: [person] } as never
+    const notes = [{ lead: lead.id, group: 'recruiter', from: null, text }]
+    const allowed = draftAnswer(context).safeParse({ notes }).success
+    return [allowed, draftsFrom(context, { notes }).get(lead.id)?.text]
+  }
+  const fresh = 'Hi Robin, I built tea tools for years.'
+  const reasoned = { ...brand, ...modest }
+  assert.deepEqual(anew(fresh, [reasoned]), [true, fresh])
+  assert.deepEqual(anew('Hi Robin, I like Mapling.', [reasoned]), [true, undefined])
+  assert.deepEqual(anew(fresh, [brand, reasoned]), [false, text(brand)])
 })
 void test('A contact keeps the company of their title, and its owner only with what says so', async (t) => {
   const at = (id: string) => `https://www.linkedin.com/in/${id}/`
@@ -1029,6 +1060,43 @@ void test('A draft is an approved note to the same kind of person, and never wha
   )
   assert.deepEqual((await texts()).regret, byHand.text)
 
+  // Why the person changed a note, also said after it went out. It goes with the approved note, and
+  // the revision stays, so nothing that waits or is being typed is disturbed.
+  const said = 'Modest, because I do not know their market.'
+  const view = (input: object) =>
+    outreach(services, { jobId: jobA, ...input } as never, async () => ({
+      runId: 'none',
+      started: false,
+    }))
+  const of = (now: Awaited<ReturnType<typeof view>>, id: string) =>
+    now.leads.find((each) => each.id === at(id))!
+  const revision = of(await view({ action: 'read' }), 'sender').revision
+  const spoken = of(
+    await view({ action: 'reason', id: at('sender'), reason: said + '\n' }),
+    'sender',
+  )
+  assert.deepEqual([spoken.reason, spoken.revision, spoken.state], [said, revision, 'sent'])
+  // The draft is kept beside a note whoever sent it, also when the note was taken in before.
+  await leads()
+    .set({ draft: 'Hello Kim, a stiff draft.' })
+    .where('profile', '=', at('regret'))
+    .execute()
+  await takeInSent(db)
+  const beside = await db
+    .selectFrom('jobApplierApprovedMessages')
+    .select(['draft', 'changeReason'])
+    .orderBy('lineId')
+    .execute()
+  assert.deepEqual([beside[0].changeReason, beside[1].draft], [said, 'Hello Kim, a stiff draft.'])
+  // A text that an assistant puts in is its draft, and stays so once the person changes it.
+  const edit = async (text: string, more: object = {}) => {
+    const { revision } = of(await view({ action: 'read' }), 'friend')
+    return of(await view({ action: 'edit', id: at('friend'), revision, text, ...more }), 'friend')
+  }
+  assert.equal((await edit('From the chat', { drafted: true })).draft, 'From the chat')
+  assert.equal((await edit('Mine now')).draft, 'From the chat')
+  await leads().set({ text: '', draft: null }).where('profile', '=', at('friend')).execute()
+
   // The assistant sorts them, here with a group in another spelling and a sentence about one person.
   assert.match((await sortPrompt(db)) ?? '', /We met at the invented fair/)
   const sort = (id: number, group: string, specific: string[] = [], role = 'product') => ({
@@ -1042,6 +1110,16 @@ void test('A draft is an approved note to the same kind of person, and never wha
       sort(3, 'founder or executive', [], 'Gardener'),
     ],
   })
+  assert.equal(await sortPrompt(db), null)
+  // Another reason is read again, and may set a condition.
+  const sayMore = () => view({ action: 'reason', id: at('sender'), reason: said + ' At all.' })
+  await sayMore()
+  assert.match((await sortPrompt(db)) ?? '', /"changedBecause":"Modest, .* At all\."/)
+  const when = 'Only where the market is new to the job seeker.'
+  await saveSorted(db, { messages: [{ ...sort(1, 'recruiter'), condition: when }] })
+  assert.equal((await approvedTable(db)).find(({ lineId }) => lineId === 1)?.condition, when)
+  // Taken away, the note is reused like any other again.
+  await view({ action: 'reason', id: at('sender'), reason: ' ' })
   assert.equal(await sortPrompt(db), null)
   // Sorted before the names were marked: it is sorted once more, and until then nothing is drafted.
   const marks = db.updateTable('jobApplierApprovedMessages').where('lineId', '=', 1)
@@ -1164,10 +1242,8 @@ void test('A draft is an approved note to the same kind of person, and never wha
       'Hello Zoë, good to see your work.',
     ],
   )
-  const start = async () => ({ runId: 'none', started: false })
-  const view = await outreach(services, { jobId: jobA, action: 'read' }, start)
   assert.deepEqual(
-    view.leads.slice(2, 4).map(({ from }) => [from?.name, from?.same]),
+    (await view({ action: 'read' })).leads.slice(2, 4).map(({ from }) => [from?.name, from?.same]),
     [
       ['Alex Sample', false],
       ['Dana Elsewhere', false],

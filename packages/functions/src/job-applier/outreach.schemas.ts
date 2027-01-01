@@ -5,10 +5,25 @@ export const invitationLimit = 300
 export const OutreachInput = z.object({
   jobId: JobId,
   // `wentOut` and `didNot` are the person's answer about a send whose outcome is unknown.
-  action: z.enum(['read', 'find', 'edit', 'approve', 'cancel', 'photo', 'wentOut', 'didNot']),
+  // `reason` keeps why the person changed a message, also once it was sent. It needs no revision.
+  action: z.enum([
+    'read',
+    'find',
+    'edit',
+    'approve',
+    'cancel',
+    'photo',
+    'wentOut',
+    'didNot',
+    'reason',
+  ]),
   id: z.string().optional(),
   revision: z.string().optional(),
   text: z.string().max(6000).optional(),
+  /** With `edit`, when an assistant wrote the text. It is then kept as the draft. */
+  drafted: z.boolean().optional(),
+  /** With `reason`: the person's own words, in one line. Empty takes it away. */
+  reason: z.string().max(500).optional(),
 })
 /** Where a contact works, apart from the employer of the job. */
 export const ContactCompany = z.object({
@@ -59,6 +74,8 @@ export const OutreachLead = ContactCompany.extend({
   /** The assistant's draft as it was, and the approved message it was made from. */
   draft: z.string().optional(),
   draftFrom: z.number().optional(),
+  /** Why the person changed the message, in their own words. */
+  reason: z.string().optional(),
   /** That message for the page: one approval of it, whom it went to, and whether it is unchanged. */
   from: z.object({ approvalId: z.number(), name: z.string(), same: z.boolean() }).optional(),
   /** Why the assistant did not send it, in its own words. */
