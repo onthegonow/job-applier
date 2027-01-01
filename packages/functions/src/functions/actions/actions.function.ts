@@ -5,10 +5,16 @@ import {
   ActionsInput,
   MailSettings,
   MailSettingsInput,
+  MarkSeenInput,
+  MarkSeenOutput,
+  ReadNewsInput,
+  ReadNewsOutput,
   RefreshIntervals,
   RefreshIntervalsInput,
 } from '../../job-applier/action-items.schemas.js'
+import { readBinding } from '../../job-applier/lead-feed.js'
 import { isPaused } from '../../job-applier/pause.js'
+import { markSeen, readNews } from '../../job-applier/thread-news.js'
 import { refuseInPreview } from '../../lib/preview.js'
 import { saveSettings, settings } from '../../refresh/settings.js'
 
@@ -21,6 +27,30 @@ export const readActionItems = pikkuSessionlessFunc({
   output: ActionList,
   func: async ({ kysely, catalogSheets, workflowService, workflowRunService, logger }) =>
     actionItems({ kysely, catalogSheets, workflowService, workflowRunService, logger }),
+})
+
+export const readThreadNews = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'For the main thread, when it was woken: what the person should hear now, in `text`, with a question for each item and in `how` what to do after a yes. Follow `rules`. What it returns counts as told and is not given again. Null when there is nothing new.',
+  auth: false,
+  input: ReadNewsInput,
+  output: ReadNewsOutput,
+  func: async ({ kysely, catalogSheets, workflowService, workflowRunService, logger }) => {
+    const main = await readBinding(kysely)
+    const services = { kysely, catalogSheets, workflowService, workflowRunService, logger }
+    return { news: main && (await readNews(services, main.thread)) }
+  },
+})
+
+export const markResultsSeen = pikkuSessionlessFunc({
+  mcp: true,
+  description:
+    'Take a finished search for jobs or clinics off the list of what waits for the person, once they looked at what it found. Give the `key` of the item. Any other item stays.',
+  auth: false,
+  input: MarkSeenInput,
+  output: MarkSeenOutput,
+  func: async ({ kysely }, { key }) => ({ seen: await markSeen(kysely, key) }),
 })
 
 export const mailSettings = pikkuSessionlessFunc({

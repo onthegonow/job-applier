@@ -3,12 +3,12 @@ import { z } from 'zod'
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { readBinding } from '../../job-applier/lead-feed.js'
+import { offerNews, waitsToBeRead } from '../../job-applier/thread-news.js'
 import { isPaused } from '../../job-applier/pause.js'
 import { shareTaskBrowser } from '../../job-applier/use-browser.js'
 import { kindsFor } from '../../providers/worker-kinds.js'
 import { Blocked } from '../../providers/contract.js'
 import { answerStep, StepHandlerName } from '../../providers/task-steps.js'
-import { whatWaits } from '../../providers/main-thread.js'
 import { taskQueue } from '../../providers/task-queue.js'
 import { tellWaiters } from '../../providers/task-waiters.js'
 import {
@@ -28,6 +28,10 @@ import {
   WaitForTasksOutput,
 } from '../../schemas/assistant/tasks.schemas.js'
 
+/** An installed plugin can be older than the app and know of tasks only, so the list says this. */
+const readIt =
+  'Job Applier has something for the person, also when no task is listed. In the main thread, call call_app_tool with the name readThreadNews now and follow its rules. In any other thread, ignore this.'
+
 export const listAssistantTasks = pikkuSessionlessFunc({
   description: 'List the IDs and kinds of waiting assistant tasks, never their content.',
   auth: false,
@@ -35,7 +39,10 @@ export const listAssistantTasks = pikkuSessionlessFunc({
   output: ListTasksOutput,
   func: async ({ kysely }) => {
     const queue = taskQueue(kysely)
-    return { tasks: (await isPaused({ kysely })) ? [] : await queue.waiting() }
+    if (await isPaused({ kysely })) return { tasks: [] }
+    const main = await readBinding(kysely)
+    const news = !!main && (await waitsToBeRead(kysely, main.thread))
+    return { tasks: await queue.waiting(), ...(news && { next: readIt }) }
   },
 })
 
@@ -120,19 +127,34 @@ export const releaseAssistantTask = pikkuSessionlessFunc({
 })
 
 export const waitForAssistantTasks = pikkuSessionlessFunc({
-  description: 'Say how many tasks wait and are not announced yet. The plugin’s waiter asks again.',
+  description:
+    'Say how many tasks wait and are not announced yet, and what the person should hear. The plugin’s waiter asks again.',
   auth: false,
   input: WaitForTasksInput,
   output: WaitForTasksOutput,
-  func: async ({ kysely, workflowService, logger }, { session, repeat }) => {
+  func: async (
+    { kysely, catalogSheets, workflowService, workflowRunService, logger },
+    { session, repeat },
+  ) => {
     const main = await readBinding(kysely)
-    if (main?.thread !== session) return { chosen: false, waiting: 0 }
+    if (main?.thread !== session) return { chosen: false, waiting: 0, notice: null }
     const queue = taskQueue(kysely)
     await queue.listening()
-    const { tasks: waiting } = await whatWaits(kysely, main, repeat)
+    const paused = await isPaused({ kysely })
+    // Tasks count as announced from here on, unless the thread lost the notice (`repeat`).
+    const tasks = paused ? 0 : await queue.announce(repeat, main.assistant)
+    const services = { kysely, catalogSheets, workflowService, workflowRunService, logger }
+    // The tasks above are announced already, so a list that cannot be read must not lose them.
+    const notice = paused
+      ? null
+      : await offerNews(services, session, { repeat }).catch((error) => {
+          logger.warn('The main thread’s news could not be read.', error)
+          return null
+        })
     // Looking also ends tasks whose worker went silent.
     await shareTaskBrowser(kysely)
     await tellWaiters({ kysely, workflowService, logger })
-    return { chosen: true, waiting }
+    // A plugin that does not know `notice` wakes the thread for the number alone.
+    return { chosen: true, waiting: tasks + (notice ? 1 : 0), notice }
   },
 })

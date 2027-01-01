@@ -350,8 +350,10 @@ export function listItems(s: Sources): Draft[] {
       out.push(item('submit', job.id, '', '', { ...form, urgency: 'high' }))
       continue
     }
+    // Each page that is filled in waits anew. The first keeps the key it always had.
+    const filled = job.verifiedPages?.length ?? 0
     if (readyForNext.test(last)) {
-      out.push(item('nextPage', job.id, '', '', form))
+      out.push(item('nextPage', job.id, '', filled > 1 ? String(filled) : '', form))
       continue
     }
     // Files come from the documents, and private questions are answered in the employer's form.
@@ -364,9 +366,10 @@ export function listItems(s: Sources): Draft[] {
         f.classification !== 'blocked' &&
         f.answer?.state !== 'approved',
     )
+    const forms = new Set(s.fields.filter((f) => f.jobId === job.id).map((f) => f.formId)).size
     if (missing.length && !s.progress?.busy.has(job.id))
       out.push(
-        item('answers', job.id, '', '', {
+        item('answers', job.id, '', forms > 1 ? String(forms) : '', {
           ...form,
           focus: 'field:' + missing[0].fieldId,
           count: missing.length,
@@ -1016,8 +1019,15 @@ export async function actionItems(
       undefined,
     )
   const workWaits = (await menuState(db)).waiting > 0
+  const opened = await db
+    .selectFrom(table)
+    .select('itemKey')
+    .where('seenMs', 'is not', null)
+    .execute()
+  const seen = new Set(opened.map(({ itemKey }) => itemKey))
+  const open = listItems(saved).filter(({ key }) => !seen.has(key))
   return {
-    items: (await stamp(db, listItems(saved), now)).map((each) => {
+    items: (await stamp(db, open, now)).map((each) => {
       const job = saved.jobs.find(({ id }) => id === each.jobId)
       const { ask, how } = calls[each.kind]
       return {

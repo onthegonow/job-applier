@@ -249,7 +249,15 @@ function NeedRow({ need, job }: { need: Need; job?: Job }) {
         <PopoverClose asChild>
           <Button size="sm" variant="outline" asChild>
             {/* Every item names its own screen, job and item. The pages check what they accept. */}
-            <Link to={link.to} search={link.search as never}>
+            <Link
+              to={link.to}
+              search={link.search as never}
+              onClick={() => {
+                // What a search found is news until it is opened.
+                if (kind === 'jobsFound' || kind === 'clinicsFound')
+                  void desktop.post('/editor/actions/seen', { key: action!.key }).catch(() => {})
+              }}
+            >
               {kind ? m[`action__${kind}_open`]() : m.activity__show()}
             </Link>
           </Button>

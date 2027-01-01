@@ -59,19 +59,6 @@ const lastRead = async (db: Store, sessionId: string) =>
   )?.lastSequence ?? 0
 
 /**
- * How many updates a subscriber has not read, past a place, that are worth waking someone for. A
- * workflow that simply completed is routine: it is read at the next check.
- */
-export async function newUpdates(db: Store, session: string, sequence: number) {
-  const place = Math.max(sequence, await lastRead(db, session))
-  const { updates, newest } = await after(db, place, settings().mailbox)
-    .where('eventKey', 'not like', 'workflow:%:completed')
-    .select((e) => [e.fn.countAll<number>().as('updates'), e.fn.max('sequence').as('newest')])
-    .executeTakeFirstOrThrow()
-  return { updates, newest }
-}
-
-/**
  * One page of updates for a subscriber, who acknowledges it to read the next. With `newsSince`
  * it is the tray's news: every update recorded after that time, without what the first read of a
  * mailbox found.

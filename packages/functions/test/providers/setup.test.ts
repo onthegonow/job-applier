@@ -4,6 +4,9 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { saveMail } from '../../src/mail/mail-store.js'
+import { saveSettings } from '../../src/refresh/settings.js'
+import { mailbox, mailItem } from '../lib/fixtures/areas/mail.js'
 import { claudeHasPlugin } from '../lib/fixtures/assistant-server.js'
 import { runsUnasked } from '../../src/providers/settings.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
@@ -371,19 +374,19 @@ void test('settings show the main thread, how its check goes, and release it', a
   assert.equal(cursor, 'synthetic', 'the next thread goes on where this one stopped')
 })
 
-void test('something new wakes the ChatGPT main thread once, and the check stays for the rest', async (t) => {
+void test('what needs the person wakes the main thread once, in the words of the notification', async (t) => {
   const { queued, started, plan } = mac(t, { chatGpt: true, claude: true })
   const { run, settled, over, bind, db, setup } = await app(t)
   const thread = randomUUID()
   const long = Date.now() - 60 * 60_000
-  const news = (eventKey: string) =>
-    db
-      .insertInto('jobApplierEvents')
-      .values({ eventKey, kind: 'x', summary: 'private', occurredAt: 1 })
-      .execute()
+  saveSettings({ mailbox })
+  const offer = (id: string) =>
+    saveMail(db, mailbox, [mailItem(id, { state: 'review', kind: 'offer', jobId: null })])
   const look = () => run('wakeWaitingThread', undefined)
   const wakes = () => db.selectFrom('workflowRuns').select('workflowRunId').execute()
-  await news('one')
+  const read = async () =>
+    ((await run('readThreadNews', {})) as { news: { items: { ask: string }[] } | null }).news
+  await offer('one')
   await bind('codex', { thread })
   await look()
   assert.equal((await wakes()).length, 0, 'its first check has not read the feed yet')
@@ -392,9 +395,9 @@ void test('something new wakes the ChatGPT main thread once, and the check stays
   while (!queued().length) await sleep(10)
   const [{ threadId, input }] = queued()
   assert.equal(threadId, thread)
+  assert.match(input[0].text, /^Job Applier: .*offer.*\?\n/)
   assert.match(input[0].text, /poll_updates/)
-  assert.doesNotMatch(input[0].text, /private/)
-  await news('two')
+  await offer('two')
   await look()
   assert.equal((await wakes()).length, 1, 'it has not answered the first message')
   await db
@@ -404,30 +407,50 @@ void test('something new wakes the ChatGPT main thread once, and the check stays
   const [{ workflowRunId }] = await wakes()
   assert.equal((await over(workflowRunId)).status, 'completed')
   assert.equal((await setup()).mainThread?.wake, 'message', 'it answered')
-
-  // What only completed can wait for its next check, and starts nothing.
-  const answered = { polledMs: long + 1, wokenMs: long, wokenSequence: 2 }
-  await bind('codex', { thread, ...answered })
-  await news('workflow:one:completed')
-  const starts = started().length
+  const news = await read()
+  assert.deepEqual([news?.items.length, !!news?.items[0].ask], [2, true])
   await look()
-  assert.deepEqual([started().length, (await wakes()).length], [starts, 1])
+  assert.deepEqual([await read(), (await wakes()).length], [null, 1], 'each is told once')
 
   rmSync(join(process.env.JOB_APPLIER_ROOT!, 'queue.json'))
   plan({ noQueue: true })
-  await bind('codex', { thread, ...answered, wokenSequence: 3 })
-  await news('three')
+  await bind('codex', { thread, polledMs: long + 1, wokenMs: long })
+  await offer('three')
   for (let i = 0; i < 2; i++) await look()
   await settled()
   assert.deepEqual([queued().length, (await wakes()).length], [0, 2])
   assert.equal((await setup()).mainThread?.wake, 'check')
-  // A wake is no update, or each would cause the next.
-  await run('pollOutcomes', undefined)
-  const kinds = await db.selectFrom('jobApplierEvents').select('kind').execute()
-  assert.ok(kinds.every(({ kind }) => kind === 'x'))
 
+  // Claude's plugin asks by itself. The run only keeps what there is to say.
   await bind('claude', { thread, polledMs: null })
   const before = started().length
+  await read()
+  await offer('four')
   await look()
+  await settled()
+  const wait = (repeat = false) =>
+    run('waitForAssistantTasks', { session: thread, repeat, waitMs: 0 }) as Promise<{
+      waiting: number
+      notice: string | null
+    }>
+  const list = async () =>
+    ((await run('listAssistantTasks', {})) as { next?: string }).next !== undefined
+  assert.equal(await list(), false)
+  const first = await wait()
+  assert.deepEqual([first.waiting, /offer.*\?$/.test(first.notice!)], [1, true])
+  assert.equal(await list(), true, 'an older plugin learns from the list what to do')
+  assert.deepEqual([(await wait()).waiting, (await wait(true)).waiting], [0, 1])
+  assert.deepEqual([(await read())?.items.length, await list()], [1, false])
+  assert.equal((await wait(true)).waiting, 0, 'what was read is never offered again')
+  // The person settles this one before the chat hears of it.
+  await offer('five')
+  await look()
+  await settled()
+  await db
+    .updateTable('jobApplierMail')
+    .set({ state: 'dismissed' })
+    .where('messageId', '=', 'five')
+    .execute()
+  assert.equal((await wait()).waiting, 0)
   assert.equal(started().length, before, 'its plugin listens for itself')
 })

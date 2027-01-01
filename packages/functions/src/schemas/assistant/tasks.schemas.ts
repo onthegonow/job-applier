@@ -8,6 +8,8 @@ const ClaimToken = z.string().min(1).max(100)
 export const ListTasksInput = z.object({})
 export const ListTasksOutput = z.object({
   tasks: z.array(z.object({ taskId: z.string(), kind: z.string() })),
+  /** What the main thread does besides, while it has not read the news for the person. */
+  next: z.string().optional(),
 })
 export const ClaimTaskInput = z.object({
   taskId: TaskId,
@@ -63,5 +65,8 @@ export const WaitForTasksInput = z.object({
 export const WaitForTasksOutput = z.object({
   /** False when this is not the main thread, so the waiter leaves. */
   chosen: z.boolean(),
+  /** Tasks, and one more for a notice. */
   waiting: z.number(),
+  /** What to tell the person, in the words of the app’s notifications. */
+  notice: z.string().nullable(),
 })

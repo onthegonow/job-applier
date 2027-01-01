@@ -119,6 +119,21 @@ export const ActionItem = z.object({
   /** Epoch milliseconds. */
   firstSeen: z.number().int(),
 })
+/** What the main thread is told: the sentence, how to go through it, and each item. */
+export const ThreadNews = z.object({
+  text: z.string(),
+  rules: z.string(),
+  items: z.array(
+    ActionItem.pick({
+      ...{ key: true, kind: true, jobId: true, runId: true, title: true, company: true },
+      ...{ count: true, reason: true, ask: true, how: true, route: true, focus: true },
+    }),
+  ),
+})
+export const ReadNewsInput = z.object({})
+export const ReadNewsOutput = z.object({ news: ThreadNews.nullable() })
+export const MarkSeenInput = z.object({ key: z.string().max(200) })
+export const MarkSeenOutput = z.object({ seen: z.boolean() })
 export const WorkKind = z.enum([
   'capture',
   'fill',
