@@ -1,6 +1,8 @@
-// Loaded before every file of `bun run test:unit`. Each one gets its own empty folders, even when
-// the shell names real ones, so no test can read or change anybody's data.
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+// Loaded once by every worker of `bun run test:unit`. A worker runs many files and loads the app only
+// once for all of them. Each file finds empty folders and the same settings, whatever the one before
+// it left behind, even when the shell names real folders, so no test can read or change anybody's
+// data.
+import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after } from 'node:test'
@@ -8,13 +10,17 @@ import { after } from 'node:test'
 // What takes long to make and is the same for every file, such as the migrated database.
 process.env.JOB_APPLIER_TEST_CACHE ??= join(tmpdir(), 'job-applier-test-cache')
 const folder = mkdtempSync(join(tmpdir(), 'job-applier-unit-'))
-after(() => rmSync(folder, { recursive: true, force: true }))
+process.on('exit', () => rmSync(folder, { recursive: true, force: true }))
 // Whatever a test leaves in the temporary folder goes with it.
 process.env.TMPDIR = folder
-for (const [name, value] of Object.entries({ JOB_APPLIER_ROOT: 'root', PIKKU_DATA_DIR: 'data' })) {
-  process.env[name] = join(folder, value)
-  mkdirSync(join(folder, value))
+process.env.JOB_APPLIER_ROOT = join(folder, 'root')
+process.env.PIKKU_DATA_DIR = join(folder, 'data')
+const emptyFolders = () => {
+  for (const name of readdirSync(folder))
+    rmSync(join(folder, name), { recursive: true, force: true })
+  for (const name of ['root', 'data']) mkdirSync(join(folder, name))
 }
+emptyFolders()
 // Nothing here may start the assistant installed on this Mac. Tests bring their own stand-in.
 process.env.JOB_APPLIER_CODEX_BIN = join(folder, 'no-assistant')
 // Nor may anything read or change that assistant's own settings.
@@ -32,3 +38,13 @@ for (const name of [
   'PIKKU_DATABASE_FILE',
 ])
   delete process.env[name]
+
+const settings = { ...process.env }
+const started = process.cwd()
+// Before the next file is loaded, so this also holds for what a file does while it loads.
+after(() => {
+  process.chdir(started)
+  for (const name of Object.keys(process.env)) if (!(name in settings)) delete process.env[name]
+  Object.assign(process.env, settings)
+  emptyFolders()
+})
