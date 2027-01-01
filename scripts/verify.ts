@@ -493,9 +493,9 @@ export function plan(
             'test',
             '--timeout',
             '60000',
-            // Each file in a process state of its own, as in CI, and no more workers than leave room
-            // for the other checkouts on this Mac.
-            ...(tests.length > 8 ? ['--parallel=4'] : []),
+            // Each worker loads the app once, as in CI, and no more workers than leave room for the
+            // other checkouts on this Mac.
+            ...(tests.length > 8 ? ['--parallel=4', '--no-isolate'] : []),
             '--preload',
             `./${preload}`,
             ...paths,
