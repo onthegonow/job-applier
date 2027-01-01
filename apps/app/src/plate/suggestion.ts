@@ -14,6 +14,8 @@ export type Suggestion = {
   requirementIds: string[]
   /** Null for polish. Left out for the person's own changes and in older proposals. */
   impact?: Impact | null
+  /** A shorter line that the page limit needs, so it is shown with the edits that help. */
+  forPage?: boolean
   /** The job whose résumé has exactly this line, approved by the person. */
   approvedFor?: string
   /** The approved line that this one adapts, and the job it is from. */

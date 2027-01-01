@@ -894,6 +894,7 @@
   "impact__supports": "Adds evidence. Another edit makes the change.",
   "impact__helps": "Helps requirement #{number}: {text}",
   "impact__more": "Also helps with {count} more",
+  "impact__forPage": "Needed for the page limit",
   "impact__polish": "Polish ({count})",
   "impact__polishNote": "Better wording only. These edits change how no requirement is met.",
   "ask__overview": "Overview",
