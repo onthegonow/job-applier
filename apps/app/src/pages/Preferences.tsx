@@ -292,7 +292,7 @@ function Settings() {
   )
 }
 
-/** The sentences about the job scores that the person's stars taught. */
+/** The sentences about the job scores that the person's own choices taught. */
 function ScoreRules({ data, land }: { data: Rules; land: Land }) {
   const heading = useId()
   const section = useRef<HTMLElement>(null)
@@ -849,6 +849,15 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
             : m.rules__unused()}
         </p>
       )}
+      {rule.effect && (
+        <p className="text-xs text-muted-foreground">
+          {m.rules__effect({
+            count: rule.effect.jobs,
+            now: rule.effect.now,
+            without: rule.effect.without,
+          })}
+        </p>
+      )}
       {rule.contested && (
         <p className="rounded-md bg-score-fair p-2 text-sm text-score-ink">
           {m.rules__contested()}
@@ -881,7 +890,7 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
         >
           {on ? m.rules__switchOff() : m.rules__switchOn()}
         </Button>
-        {rule.status === 'suggested' && rule.origin === 'learned' && (
+        {rule.status === 'suggested' && ['learned', 'choice'].includes(rule.origin) && (
           <Button
             size="sm"
             variant="outline"

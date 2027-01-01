@@ -26,7 +26,7 @@ import type { TrackerData } from '../../src/job-applier/tracker.schemas.js'
 import type { Track, Tracks } from '../../src/scoring/tracks.schemas.js'
 import type { z } from 'zod'
 import { batchesToScore, jobScoresPrompt, saveJobScores } from '../../src/job-applier/job-scores.js'
-import { switchRule } from '../../src/learning/rules.js'
+import { listRules, switchRule } from '../../src/learning/rules.js'
 import { pendingChoices, recordChoice, standingChoices } from '../../src/scoring/choices.js'
 import { correctChoice, markOf, readingPrompt, saveReading } from '../../src/scoring/readings.js'
 import { queueEmployers } from '../../src/scoring/staying.js'
@@ -736,4 +736,87 @@ void test('a star raises the jobs like it, and every way back restores their sco
     ['off'],
   )
   assert.deepEqual(await ask(), [])
+
+  // “Not a fit” lowers jobs like it, but only once a second job agrees.
+  await db.deleteFrom('jobApplierLearningSupport').execute()
+  await db.deleteFrom('jobApplierLearningRules').where('factor', 'is not', null).execute()
+  const pick = async (jobId: string, kind: 'star' | 'not_a_fit' | 'restore') =>
+    recordChoice(db, jobId, kind, (await readStandings(db)).get(jobId)!)
+  const first901 = (await readStandings(db)).get('901')!
+  await recordChoice(db, '901', 'not_a_fit', {
+    ...first901,
+    standing: { ...first901.standing, place: 2, of: 6 },
+  })
+  const no = await keyNow()
+  const why = (await readingPrompt(db, no))!
+  assert.match(why, /"strong":\["role","exp/)
+  assert.match(why, /score lower/)
+  const travel = 'When the work means travel every week, the role does not suit me.'
+  const lower = {
+    ...{ despite: ['role' as const, 'location' as const], because: ['weekly travel'], same: [] },
+    sentences: [{ factor: 'role' as const, text: travel, against: [] }],
+  }
+  await saveReading(db, { ...no, taskId: 'no' }, lower)
+  const statuses = async () => (await ruleOf()).map((each) => [each.text, each.status])
+  assert.deepEqual(await statuses(), [[travel, 'suggested']])
+  assert.deepEqual(await ask(), [], 'a suggestion asks nothing')
+  const standing902 = (await readStandings(db)).get('902')!
+  const agree = async () => {
+    await recordChoice(db, '902', 'not_a_fit', {
+      ...standing902,
+      standing: { ...standing902.standing, place: 2, of: 6 },
+    })
+    const second = await keyNow()
+    const label = (await ruleOf())[0].ruleId.slice(0, 8)
+    assert.match((await readingPrompt(db, second))!, new RegExp(`"label":"${label}"`))
+    await saveReading(
+      db,
+      { ...second, taskId: 'agrees' + second.choiceId },
+      { ...lower, sentences: [], same: [label] },
+    )
+  }
+  await agree()
+  assert.deepEqual(await statuses(), [[travel, 'on']])
+  // Taken back, one job is left, so it waits again.
+  await pick('902', 'restore')
+  assert.deepEqual(await statuses(), [[travel, 'suggested']])
+  await agree()
+  assert.deepEqual(await statuses(), [[travel, 'on']])
+  for (const { batch, prompt } of await ask()) {
+    const data = dataOf(prompt)
+    await saveJobScores(db, batch, {
+      jobs: data.jobs.map(({ jobId }) => ({
+        jobId,
+        sentences: [{ id: data.learned[0].id, covers: true, score: 20, reason: 'Travel.' }],
+      })),
+    })
+  }
+  assert.equal((await readStandings(db)).get('903')?.triage?.factors.role.score, 20)
+  const { effect } = (await listRules(db)).rules.find((each) => each.factor)!
+  assert.equal(effect, null, 'no job is starred in the list')
+  await db
+    .updateTable('jobApplierApplications')
+    .set({ dataJson: JSON.stringify({ ...JSON.parse(dataJson), selected: true }) })
+    .where('jobId', '=', '903')
+    .execute()
+  const shown = (await listRules(db)).rules.find((each) => each.factor)!.effect
+  assert.equal(shown?.jobs, 1)
+
+  // Two stars on jobs it lowered go against it. One taken off, and it counts again.
+  await pick('903', 'star')
+  assert.deepEqual(await statuses(), [[travel, 'on']])
+  await pick('904', 'star')
+  const [contested] = await ruleOf()
+  assert.deepEqual([contested.status, contested.contested], ['off', 1])
+  assert.equal((await readStandings(db)).get('903')?.triage?.factors.role.score, 80)
+  // A later choice about another job is no reason to switch it on again.
+  await pick('906', 'not_a_fit')
+  assert.equal((await ruleOf())[0].status, 'off')
+  await recordChoice(db, '904', 'unstar', (await readStandings(db)).get('904')!)
+  const [back] = await ruleOf()
+  assert.deepEqual([back.status, back.contested], ['on', 0])
+  // Both taken back: nothing is left of it that counts.
+  await pick('901', 'restore')
+  await pick('902', 'restore')
+  assert.ok(!(await statuses()).some(([, status]) => status === 'on'))
 })

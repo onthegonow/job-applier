@@ -3,6 +3,7 @@ import { load } from 'cheerio'
 import type { z } from 'zod'
 import { editorSnapshot, hasEditor, soleRegion } from '../job-applier/drafts.js'
 import { jobApplierPaths } from '../job-applier/storage.js'
+import { sentenceEffects } from '../job-applier/search-priorities.js'
 import { trackedJobs } from '../job-applier/tracked-jobs.js'
 import { countOutcomes } from './evaluate.js'
 import { messagePeople, namesInMessages } from './approved-messages.js'
@@ -121,8 +122,9 @@ export async function saveRule(
 
 /**
  * Only the person gets here: by their own click, or by asking the main chat for that exact rule.
- * Nothing else switches a rule on, except that a star is such a click for the sentences about the
- * scores that come from it (`saveReading` in `scoring/readings.ts`).
+ * Nothing else switches a rule on, except that a star, or a second job that is not a fit, is such a
+ * click for the sentences about the scores that come from it (`saveReading` in
+ * `scoring/readings.ts`).
  */
 export async function switchRule(
   db: Db,
@@ -246,6 +248,7 @@ export async function listRules(
     .innerJoin('jobApplierJobChoices as c', 'c.choiceId', 's.choiceId')
     .select(['s.ruleId', 'c.jobId'])
     .execute()
+  const effects = await sentenceEffects(db)
   const people = await messagePeople(db)
   const links = await db.selectFrom('jobApplierLearningPatternRules').selectAll().execute()
   return {
@@ -279,6 +282,7 @@ export async function listRules(
           !row.personGroup &&
           !row.factor &&
           (now - since > 90 * day || jobsSince.size >= 20),
+        effect: effects.get(ruleId) ?? null,
         lastUsedMs,
         accepted: settled.filter((d) => d.kind === 'accept').length,
         decided: settled.length,

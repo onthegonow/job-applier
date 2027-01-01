@@ -17,9 +17,10 @@ import {
   type Triage,
 } from './search-priorities.schemas.js'
 import { hasEnded } from './application-status.js'
+import { submitted } from './submission.js'
 import { inOrder, readTargets } from './search-targets.js'
 import { JobState } from './tracker.schemas.js'
-import { readSentences, withSentences } from '../scoring/sentences.js'
+import { readSentences, withSentences, type Sentence } from '../scoring/sentences.js'
 import { places, readTracks, trackOf } from '../scoring/tracks.js'
 import { enoughFacts } from '../scoring/staying.schemas.js'
 import type { Standing } from '../scoring/tracks.schemas.js'
@@ -96,6 +97,10 @@ export function changeOf(
 
 /** Every job that has scores or that the person decided on, as their tracks and order leave it. */
 export async function judgedJobs(db: Db) {
+  const saved = await savedJobs(db)
+  return judge(saved, saved.sentences)
+}
+async function savedJobs(db: Db) {
   const [tracks, targets, sentences, rows] = await Promise.all([
     readTracks(db),
     readTargets(db),
@@ -108,6 +113,12 @@ export async function judgedJobs(db: Db) {
       .select(['s.factorsJson', 's.total', 's.changeJson'])
       .execute(),
   ])
+  return { tracks, targets, sentences, rows }
+}
+function judge(
+  { tracks, targets, rows }: Awaited<ReturnType<typeof savedJobs>>,
+  sentences: Sentence[],
+) {
   return rows.map(({ factorsJson, dataJson, detailsJson, ...row }) => {
     const state = JobState.parse(JSON.parse(dataJson))
     const answer = factorsJson && JudgedScores.parse(JSON.parse(factorsJson))
@@ -146,6 +157,52 @@ export async function updateTotals(tx: Db, cause?: ChangeCause) {
   }
 }
 
+/** Whether a job stands in the list that the person chooses from. */
+const isCompared = ({ state }: { state: z.infer<typeof JobState> }) =>
+  !state.hiddenFromTracker && !state.applied && !hasEnded(state.status)
+
+/**
+ * Where the starred jobs and those applied to stand on average among the open jobs of their track,
+ * with each sentence and without it. By rule, for the ones that count now.
+ */
+export async function sentenceEffects(db: Db) {
+  const effects = new Map<string, { jobs: number; now: number; without: number }>()
+  const [{ weights }, jobs] = await Promise.all([saved(db), savedJobs(db)])
+  if (!weights || !jobs.sentences.length) return effects
+  const standing = (sentences: Sentence[], only: string | null) => {
+    const all = judge(jobs, sentences).flatMap((job) => {
+      const total = job.factors && triage({ factors: job.factors }, weights).total
+      return total === null ? [] : [{ ...job, total }]
+    })
+    const chosen = all.filter(
+      ({ state, track }) =>
+        (state.selected || submitted(state)) &&
+        !state.hiddenFromTracker &&
+        (!only || track.track === only),
+    )
+    const places = chosen.map(
+      (job) =>
+        1 +
+        all.filter(
+          (each) =>
+            isCompared(each) && each.track.track === job.track.track && each.total > job.total,
+        ).length,
+    )
+    const mean = places.reduce((sum, place) => sum + place, 0) / places.length
+    return { jobs: places.length, place: Math.round(mean * 10) / 10 }
+  }
+  for (const { ruleId, trackId } of jobs.sentences) {
+    const now = standing(jobs.sentences, trackId)
+    if (!now.jobs) continue
+    const others = jobs.sentences.filter((each) => each.ruleId !== ruleId)
+    effects.set(ruleId, {
+      ...{ jobs: now.jobs, now: now.place },
+      without: standing(others, trackId).place,
+    })
+  }
+  return effects
+}
+
 /** How each job scored and where it stands in its track, by job. */
 export async function readStandings(db: Db) {
   const [{ weights }, jobs] = await Promise.all([saved(db), judgedJobs(db)])
@@ -155,7 +212,7 @@ export async function readStandings(db: Db) {
     const change = changeJson ? ScoreChange.parse(JSON.parse(changeJson)) : undefined
     return {
       ...job,
-      compared: !state.hiddenFromTracker && !state.applied && !hasEnded(state.status),
+      compared: isCompared({ state }),
       triage:
         factors && weights
           ? {

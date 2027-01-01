@@ -120,6 +120,11 @@ export const RuleView = Rule.extend({
   accepted: z.number(),
   decided: z.number(),
   support: z.array(z.object({ jobId: z.string().nullable(), decisions: z.number() })),
+  /**
+   * For a sentence about the scores that is on: the average place of the jobs the person chose, with
+   * it and without it.
+   */
+  effect: z.object({ jobs: z.number(), now: z.number(), without: z.number() }).nullable(),
   /** The approved messages behind a rule about messages. */
   messages: z.array(z.object({ approvalId: z.number(), name: z.string() })),
   /** The résumé rules behind a pattern. */

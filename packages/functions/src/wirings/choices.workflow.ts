@@ -63,7 +63,7 @@ export const readChoice = pikkuWorkflowFunc({
       'Ask why it was chosen',
       'startChoiceTask',
       { choiceId: data.choiceId, mark: data.mark, provider: chosen.provider },
-      { retries: 2, retryDelay: '5s' },
+      { retries: 10, retryDelay: '1s' },
     )
     try {
       await workflow.do('Wait for the reading', 'waitForTextTask', started, {

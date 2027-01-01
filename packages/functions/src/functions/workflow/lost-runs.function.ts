@@ -132,6 +132,10 @@ export const goOnWithLostRuns = pikkuVoidFunc({
           case 'sortApprovedMessages':
             await rpc.invoke('sortMessagesSoon')
             break
+          case 'learnFromChoices':
+          case 'readChoice':
+            await rpc.invoke('learnFromChoicesSoon')
+            break
           case 'readWhoHires':
             await rpc.invoke('readWhoHiresSoon')
             break
