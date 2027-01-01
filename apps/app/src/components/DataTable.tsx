@@ -1,6 +1,7 @@
 import { Hint } from './Hint'
-import { readPane, writePane } from '@/lib/pane'
-import { orderedColumns, readLayout } from '@/lib/table-layout'
+import { useView } from '@/lib/views'
+import { orderedColumns, readTable } from '@/lib/table-layout'
+import type { TableName } from '../../../../packages/functions/src/schemas/app/views.schemas'
 import {
   ColumnTools,
   ResizeHandle,
@@ -30,8 +31,6 @@ import {
   type ColumnDef,
   type ColumnDefTemplate,
   type SortingState,
-  type VisibilityState,
-  type ColumnFiltersState,
 } from '@tanstack/react-table'
 import {
   ArrowDown,
@@ -97,6 +96,7 @@ export function DataTable<T>({
   linkedIds,
   getRowId,
   remember,
+  searchKey = remember,
   hidden = [],
   adjustable = false,
   fillColumn,
@@ -125,7 +125,10 @@ export function DataTable<T>({
   striped?: boolean
   unpaged?: boolean
   hidden?: string[]
-  remember?: string
+  /** The name under which the arrangement of this table is kept, for every job. */
+  remember?: TableName
+  /** Where a search is kept until the tab closes, when it belongs to one job. */
+  searchKey?: string
   rows: T[]
   columns: ColumnDef<T>[]
   label: string
@@ -139,41 +142,29 @@ export function DataTable<T>({
   initialSorting?: SortingState
   getRowId?: (row: T, index: number) => string
 }) {
-  const [restored] = useState<{
-    globalFilter?: string
-    columnFilters?: ColumnFiltersState
-    sorting?: SortingState
-    open?: boolean
-  }>(() => {
+  const [restored] = useState(() => {
     try {
-      return remember ? JSON.parse(sessionStorage.getItem(remember) ?? '{}') : {}
+      return (searchKey && sessionStorage.getItem('search:' + searchKey)) || ''
     } catch {
-      return {}
+      return ''
     }
   })
+  const [view, keep] = useView(remember && `table:${remember}`, (saved) =>
+    readTable(
+      saved,
+      columns.map((c) => c.id ?? ('accessorKey' in c ? String(c.accessorKey) : '')),
+      {
+        columnVisibility: Object.fromEntries(hidden.map((id) => [id, false])),
+        sorting: initialSorting,
+      },
+    ),
+  )
   const [customize, toggle] = useState(false)
-  const [visibilityKey] = useState(() => remember && 'job-applier:columns:' + remember)
-  const [initialVisibility] = useState<VisibilityState>(() => {
-    const defaults = Object.fromEntries(hidden.map((id) => [id, false]))
-    try {
-      const saved = visibilityKey && localStorage.getItem(visibilityKey)
-      return saved ? JSON.parse(saved) : defaults
-    } catch {
-      return defaults
-    }
-  })
   const container = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (linkedIds?.length)
       container.current?.querySelector('[data-linked]')?.scrollIntoView({ block: 'nearest' })
   }, [linkedIds])
-  const layoutKey = adjustable && remember ? 'layout:' + remember : ''
-  const [layout] = useState(() =>
-    readLayout(
-      layoutKey ? readPane(layoutKey) : null,
-      columns.map((c) => c.id ?? ''),
-    ),
-  )
   const [fillWidth, setFillWidth] = useState(0)
   const sizedColumns = useMemo(
     () =>
@@ -182,7 +173,7 @@ export function DataTable<T>({
         : columns,
     [columns, fillColumn, fillWidth],
   )
-  const [filters, show] = useState(restored.open ?? false)
+  const [filters, show] = useState(view.filters)
   const grouping = useMemo(() => (groupBy ? [groupBy] : []), [groupBy])
   const table = useReactTable({
     state: { grouping },
@@ -212,11 +203,13 @@ export function DataTable<T>({
     enableColumnPinning: adjustable,
     getRowId,
     initialState: {
-      ...layout,
-      columnVisibility: initialVisibility,
-      globalFilter: restored.globalFilter ?? '',
-      columnFilters: restored.columnFilters ?? [],
-      sorting: restored.sorting ?? initialSorting,
+      columnOrder: view.columnOrder,
+      columnSizing: view.columnSizing,
+      columnPinning: view.columnPinning,
+      columnVisibility: view.columnVisibility,
+      columnFilters: view.columnFilters,
+      sorting: view.sorting,
+      globalFilter: restored,
       pagination: { pageIndex: 0, pageSize: 20 },
     },
     getCoreRowModel: getCoreRowModel(),
@@ -245,6 +238,7 @@ export function DataTable<T>({
     columnSizing,
     columnPinning,
     columnSizingInfo,
+    columnVisibility,
   } = current
   // Stretch the default only. TanStack keeps explicit user sizes and pin offsets authoritative.
   const fill = fillColumn ? table.getColumn(fillColumn) : undefined
@@ -263,29 +257,33 @@ export function DataTable<T>({
     return () => observer.disconnect()
   }, [otherColumnsWidth])
   const drag = useColumnDrag(table)
+  // Saved when the person arranges something, and never for only opening the table.
+  const arranged = JSON.stringify({
+    ...{ columnOrder, columnSizing, columnPinning, columnVisibility },
+    ...{ sorting, columnFilters, filters },
+  })
+  const last = useRef(arranged)
+  const resizing = !!columnSizingInfo.isResizingColumn
   useEffect(() => {
-    if (layoutKey && !columnSizingInfo.isResizingColumn)
-      writePane(layoutKey, JSON.stringify({ columnOrder, columnSizing, columnPinning }))
-  }, [layoutKey, columnOrder, columnSizing, columnPinning, columnSizingInfo.isResizingColumn])
+    if (resizing || arranged === last.current) return
+    last.current = arranged
+    keep({
+      ...JSON.parse(arranged),
+      // Each column by name, so that one that comes later still starts as it should.
+      columnVisibility: Object.fromEntries(
+        table.getAllLeafColumns().map((column) => [column.id, column.getIsVisible()]),
+      ),
+    })
+  }, [arranged, resizing, keep, table])
   useEffect(() => {
-    if (!remember) return
+    if (!searchKey) return
     try {
-      sessionStorage.setItem(
-        remember,
-        JSON.stringify({ sorting, columnFilters, globalFilter, open: filters }),
-      )
+      sessionStorage.setItem('search:' + searchKey, globalFilter ?? '')
     } catch {
-      // Filters still work in memory if storage is disabled.
+      // The search still works in memory if storage is disabled.
     }
-  }, [remember, sorting, columnFilters, globalFilter, filters])
-  useEffect(() => {
-    if (!visibilityKey) return
-    try {
-      localStorage.setItem(visibilityKey, JSON.stringify(current.columnVisibility))
-    } catch {
-      // Keep the table usable without persistent preferences.
-    }
-  }, [visibilityKey, current.columnVisibility])
+  }, [searchKey, globalFilter])
+  const filtering = columnFilters.length + (extraFilter?.active ? 1 : 0)
   const model = table.getRowModel()
   /** The headings of `groups` from one row's group up to, and without, the next row's. */
   const emptyGroups = (after?: string, before?: string) => {
@@ -326,12 +324,12 @@ export function DataTable<T>({
         <Hint text={m.table__filters()}>
           <Button
             size="sm"
-            variant="outline"
+            variant={filtering ? 'secondary' : 'outline'}
             aria-expanded={filters}
             onClick={() => show(!filters)}
           >
             <ListFilter />
-            <span>{m.table__filters()}</span>
+            <span>{filtering ? m.table__filtersOn({ count: filtering }) : m.table__filters()}</span>
           </Button>
         </Hint>
         {(filters || extraFilter?.active) && extraFilter?.control}

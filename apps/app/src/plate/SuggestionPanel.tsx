@@ -11,6 +11,7 @@ import { GenerateButton, type useResumeGeneration } from '@/components/editor/Ge
 import { asI18n, m } from '@/i18n/messages'
 import { useDraft } from '@/lib/draft'
 import { problem } from '@/lib/preview'
+import { useViewOpen } from '@/lib/views'
 import type { Suggestion } from './suggestion'
 
 type Generation = ReturnType<typeof useResumeGeneration>
@@ -70,7 +71,7 @@ export function EditGroups<T extends Pick<Suggestion, 'impact' | 'forPage'> & { 
   selected: string
   children: (edit: T, index: number) => ReactNode
 }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useViewOpen('suggestions:polish', false)
   const all = edits.map((edit, index) => ({ edit, index }))
   const polish = all.filter(({ edit }) => edit.impact === null && !edit.forPage)
   const draw = (group: typeof all) => group.map(({ edit, index }) => children(edit, index))

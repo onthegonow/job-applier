@@ -61,6 +61,7 @@ import {
 } from '@/lib/interviews'
 import { problem } from '@/lib/preview'
 import { jobName, useTracker } from '@/lib/tracker'
+import { useViewChoice } from '@/lib/views'
 
 export function Interviews() {
   const { interviewId } = useSearch({ from: '/app/interviews' })
@@ -146,7 +147,12 @@ const views = {
 type View = keyof typeof views
 
 function Detail({ interview, onDeleted }: { interview: Interview; onDeleted: () => void }) {
-  const { show = 'all' } = useSearch({ from: '/app/interviews' })
+  const [liked, keep] = useViewChoice('interviews:show', 'all', [
+    'all',
+    'questions',
+    'requirements',
+  ])
+  const { show = liked } = useSearch({ from: '/app/interviews' })
   const navigate = useNavigate()
   const { data, isError, refetch } = useInterview(interview.id)
   const [shown, setShown] = useState<{ quote?: Quote }>()
@@ -215,7 +221,8 @@ function Detail({ interview, onDeleted }: { interview: Interview; onDeleted: () 
       {items.length > 0 && (
         <Tabs
           value={show}
-          onValueChange={(next) =>
+          onValueChange={(next) => {
+            keep(next as View)
             void navigate({
               to: '/app/interviews',
               search: {
@@ -224,7 +231,7 @@ function Detail({ interview, onDeleted }: { interview: Interview; onDeleted: () 
               },
               replace: true,
             })
-          }
+          }}
         >
           <TabsList aria-label={m.interview__filter()}>
             <TabsTrigger value="all">{m.interview__all({ count: items.length })}</TabsTrigger>

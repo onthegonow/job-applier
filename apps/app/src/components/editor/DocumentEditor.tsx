@@ -14,6 +14,7 @@ import { Button } from '@project/blocks/ui/button'
 import { asI18n, m } from '@/i18n/messages'
 import { targetKey } from '@/lib/line-targets'
 import { problem } from '@/lib/preview'
+import { useViewOpen } from '@/lib/views'
 import { LiveEditor } from '@/plate/LiveEditor'
 import { Hint } from '../Hint'
 import { useAttribution, type DocumentKind } from './Attribution'
@@ -132,7 +133,11 @@ export function DocumentEditor({
 }) {
   const { data, error, busy, conflict, epoch } = saved
   // Kept here because a change on the server mounts the editor again.
-  const [print, setPrint] = useState(false)
+  const [asPdf, keepPdf, setPrint] = useViewOpen(
+    kind === 'letter' ? 'letter:pdf' : 'resume:pdf',
+    false,
+  )
+  const print = asPdf && !!editor?.pdf
   const { active, preview, select } = useAttribution()
   const citing = active?.kind === kind || preview?.kind === kind
   const failed = useProblem(generation?.state)
@@ -186,7 +191,10 @@ export function DocumentEditor({
                 aria-label={m.lab__print()}
                 aria-pressed={printing}
                 disabled={(locked && !result) || !editor.pdf}
-                onClick={() => showEditor(!printing)}
+                onClick={() => {
+                  showEditor(!printing)
+                  keepPdf(!printing)
+                }}
               >
                 {printing ? <PencilLine /> : <FileText />}
               </Button>

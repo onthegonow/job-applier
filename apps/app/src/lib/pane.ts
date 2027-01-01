@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react'
+import { useCallback } from 'react'
 
-// Editor providers are keyed by job. Persist only display choices, never draft or answer text.
+// Where the person was in one job, kept in this browser. Never draft or answer text. A choice about
+// how something is shown holds for every job and belongs in `views.ts`.
 export function readPane(key: string) {
   try {
     return localStorage.getItem('job-applier:' + key)
@@ -16,29 +17,6 @@ export function writePane(key: string, value: string) {
   } catch {
     // Private browsing and storage limits must not block editing.
   }
-}
-
-export function usePaneChoice<T extends string | boolean>(
-  key: string,
-  fallback: T,
-  choices: readonly T[],
-) {
-  const [value, set] = useState<T>(() => {
-    const saved = readPane(key)
-    return choices.find((choice) => String(choice) === saved) ?? fallback
-  })
-  const choose = useCallback(
-    (next: T) => {
-      set(next)
-      writePane(key, String(next))
-    },
-    [key],
-  )
-  return [value, choose] as const
-}
-
-export function usePaneOpen(key: string, initial: boolean) {
-  return usePaneChoice(key, initial, [true, false])
 }
 
 /** Scrolls just enough that the end of a row shows, and never so far that its start is hidden. */

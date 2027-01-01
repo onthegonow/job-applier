@@ -42,6 +42,7 @@ import { StateMark } from './Logo'
 import { useAutomationRefusal } from '@/lib/provider'
 import { useFollowWork } from '@/lib/fresh'
 import { RemarkLine, useRemarks } from './AssistantRemarks'
+import { useViewOpen } from '@/lib/views'
 import { AssistantNotice } from './AssistantNotice'
 import { RequestNotice } from './editor/BrowserRequest'
 import { ThreadLink } from './editor/CodexStatus'
@@ -299,15 +300,18 @@ function EntryRow({ entry: { job, label, note, percent, to, detail, state } }: {
 
 function Section({
   title,
-  open,
+  open: initial = false,
+  view,
   children,
 }: {
   title: string
+  view: 'activity:working' | 'activity:done' | 'activity:remarks'
   open?: boolean
   children: ReactNode
 }) {
+  const [open, toggle] = useViewOpen(view, initial)
   return (
-    <Collapsible defaultOpen={open}>
+    <Collapsible open={open} onOpenChange={toggle}>
       <CollapsibleTrigger asChild>
         <Button size="sm" variant="ghost" className="group w-full justify-between">
           <span className="text-xs font-semibold tracking-wide uppercase">{asI18n(title)}</span>
@@ -505,7 +509,11 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
               })}
             </section>
             {working.length > 0 && (
-              <Section open title={m.action__working({ count: working.length })}>
+              <Section
+                open
+                view="activity:working"
+                title={m.action__working({ count: working.length })}
+              >
                 {working.length > 5 && !each ? (
                   <ul>
                     {byOpportunity(
@@ -534,7 +542,10 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
               </Section>
             )}
             {news.length + last.length > 0 && (
-              <Section title={m.action__done({ count: news.length + last.length })}>
+              <Section
+                view="activity:done"
+                title={m.action__done({ count: news.length + last.length })}
+              >
                 {news.length > 0 && (
                   <Button
                     size="sm"
@@ -599,7 +610,7 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
             )}
             {/* They ask for nothing, so they never change the tray's state or its count. */}
             {remarks.length > 0 && (
-              <Section title={m.remark__title({ count: remarks.length })}>
+              <Section view="activity:remarks" title={m.remark__title({ count: remarks.length })}>
                 <ul className="divide-y">
                   {remarks.map((remark) => {
                     const job = jobs.find((j) => j.id === remark.jobId)

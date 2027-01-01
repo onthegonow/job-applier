@@ -9,21 +9,41 @@ export function postingSide(pair: Pair): Side | undefined {
   if (pair.right === 'posting') return 'right'
 }
 
-/** `default` until the person changes the layout of a job. Layouts saved before this do not count. */
-export const views = ['default', 'both', 'left', 'right'] as const
+/** What is open of a document and its job posting. */
+export type Shown = 'both' | 'document' | 'posting'
+export type PostingView = { shown: Shown; side: Side }
 
-/** How a job opens: the posting on the left and the document on the right, or as it was left. */
-export function openingPair<T extends Pair>(pair: T, view: (typeof views)[number]) {
-  if (view !== 'default') return { ...pair, mode: view }
+/** What a pair shows, if the posting is part of it. */
+export function shownOf(pair: Pair): Shown | undefined {
   const side = postingSide(pair)
+  if (!side) return
+  if (pair.mode === 'both') return 'both'
+  return pair.mode === side ? 'posting' : 'document'
+}
+
+/** A document and its posting, as the person likes to see them. */
+export function placed<T extends string>(document: T, { shown, side }: PostingView) {
+  return {
+    left: side === 'left' ? ('posting' as const) : document,
+    right: side === 'left' ? document : ('posting' as const),
+    mode: shown === 'both' ? shown : shown === 'posting' ? side : opposite(side),
+  }
+}
+
+/** For a link to something in the document, which then has to be open. */
+export const withDocument = (view: PostingView): PostingView =>
+  view.shown === 'posting' ? { ...view, shown: 'both' } : view
+
+/**
+ * How a job opens: the document beside its posting, in the view that holds for every job. Two
+ * résumés that the person set side by side for this job stay as they were left.
+ */
+export function openingPair<T extends Pair>(pair: T, view: PostingView, compared: boolean) {
+  const side = postingSide(pair)
+  if (!side && compared) return pair
   const main = pair.mode === 'both' && pair.right.endsWith('-main')
   const document = side ? opposite(side) : pair.mode === 'both' ? 'right' : pair.mode
-  return {
-    ...pair,
-    left: 'posting' as const,
-    right: pair[main ? 'left' : document],
-    mode: 'both' as const,
-  }
+  return placed<T['left'] | T['right']>(pair[main ? 'left' : document], view)
 }
 
 // Temporarily replace the reference pane without overwriting a saved A/B comparison.

@@ -196,7 +196,7 @@ function ReviewReport({ state }: { state: State }) {
           total: result.validation.findings.length,
         })}
       </p>
-      <Disclosure label={m.outline__critical()}>
+      <Disclosure view="generation:critical" label={m.outline__critical()}>
         <dl className="mt-2 space-y-2 text-xs">
           {(Object.keys(result.critique) as (keyof typeof result.critique)[]).map((k) => {
             const finding = result.critique[k]

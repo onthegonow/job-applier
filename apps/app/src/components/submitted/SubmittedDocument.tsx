@@ -16,7 +16,8 @@ import {
 import { evidenceFor } from '@/components/editor/Attribution'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
-import { usePaneOpen, usePaneScroll } from '@/lib/pane'
+import { usePaneScroll } from '@/lib/pane'
+import { useViewOpen } from '@/lib/views'
 import { localTime } from '@/lib/provider'
 import type { Job } from '@/lib/tracker'
 import type { Submission } from './submission'
@@ -56,9 +57,9 @@ function Submitted({
   const { review, frozen, region } = data
   const kind = document === 'letter' ? 'letter' : region
   const shown = data.documents[document]
-  const { paneKey, select } = useAttribution()
+  const { select } = useAttribution()
   const archive = useArchive(job.id)
-  const [open, toggle] = usePaneOpen(paneKey + ':submitted:requirements', true)
+  const [open, toggle] = useViewOpen('submitted:requirements', true)
   const [version, choose] = useState('')
   const [laidOut, setText] = useState('')
   const text = document === 'letter' ? shown.content : laidOut

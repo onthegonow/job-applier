@@ -13,6 +13,8 @@ import { queue } from '../../src/job-applier/outreach.js'
 import { jobApplierPaths } from '../../src/job-applier/storage.js'
 import { listStudies, readStudy, studiesForPerson } from '../../src/job-applier/peer-study.js'
 import { readTracker } from '../../src/job-applier/tracker.js'
+import { readViews, saveView } from '../../src/functions/app/views.function.js'
+import { ViewName } from '../../src/schemas/app/views.schemas.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
 import { jobIds } from './fixtures/areas/applications.js'
 import { formFields } from './fixtures/areas/forms.js'
@@ -93,4 +95,28 @@ void test('the role examples study reads back with its votes and suggestions', a
   )
   // Once the person voted, nothing waits for them.
   assert.deepEqual(await studiesForPerson(db), [])
+})
+
+void test('a choice about a view is kept once for every job, and the newest one stays', async (t) => {
+  const { db } = await filled(t)
+  const services = { kysely: db } as never
+  const save = (name: string, value: unknown) =>
+    saveView.func(services, { name, value } as never, {} as never)
+  const read = async () => readViews.func(services, {}, {} as never)
+  assert.deepEqual(await read(), { views: {} })
+  await save('tracker:group-by', 'company')
+  await save('tracker:group-by', 'track')
+  await save('requirements:open', false)
+  await save('table:clinics', { sorting: [], filters: true })
+  assert.deepEqual(await read(), {
+    views: {
+      'tracker:group-by': 'track',
+      'requirements:open': false,
+      'table:clinics': { sorting: [], filters: true },
+    },
+  })
+  // A name stands for a view. None can name a job.
+  for (const name of ['tracker:group-by', 'table:clinics'])
+    assert.ok(ViewName.safeParse(name).success)
+  assert.ok(!ViewName.safeParse('pane:42:resume:view').success)
 })

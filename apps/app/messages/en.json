@@ -284,6 +284,7 @@
   "table__search": "Search {label}",
   "table__find": "Search all columns",
   "table__filters": "Filters",
+  "table__filtersOn": "Filters: {count} on",
   "table__reset": "Reset",
   "table__count": "{visible} of {total}",
   "table__sort": "Sort by {name}",

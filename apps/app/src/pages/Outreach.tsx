@@ -33,7 +33,7 @@ import { byField, useAutosave, useTyped } from '@/lib/autosave'
 import { asI18n, m } from '@/i18n/messages'
 import { ApprovedLink } from '@/components/editor/ApprovedIn'
 import { RequirementResponses } from '@/components/editor/RequirementResponses'
-import { usePaneOpen } from '@/lib/pane'
+import { useViewOpen } from '@/lib/views'
 const nothing = () => {}
 export function Outreach() {
   const { job } = useJob()
@@ -200,7 +200,7 @@ function Board({ job }: { job: Job }) {
       void client.invalidateQueries({ queryKey: ['tracker'] })
     },
   })
-  const [approved, showApproved] = usePaneOpen('outreach:approved', false)
+  const [approved, showApproved] = useViewOpen('outreach:approved', false)
   const approvedId = useId()
   const approvedButton = useRef<HTMLButtonElement>(null)
   const dirty = edit !== undefined

@@ -105,6 +105,7 @@ The owner uses the app from a running dev server while you work. `bun run dev:li
 - Use theme tokens and flow-relative layout. Edit presets in `packages/theme/themes`. Leave generated CSS untouched.
 - Use `m.*()` for UI strings and `asI18n()` for external text.
 - **Inputs save by themselves**, on each choice and when a person leaves a text field. Work that follows from a change waits in its workflow (`workflow.sleep`) until everything it needs is there and the changes have settled, then runs once with the newest values. Anything that leaves the Mac still needs the person's explicit go.
+- **A choice about how something is shown is made once and holds everywhere**, for every job and after a restart. Keep it with `useView` (`apps/app/src/lib/views.ts`) under a name in `views.schemas.ts` that says the view, never the job. What a link opens is shown and not saved.
 
 ## Checks before you stop
 

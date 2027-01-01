@@ -1,4 +1,4 @@
-import { usePaneChoice } from '@/lib/pane'
+import { useViewChoice } from '@/lib/views'
 import {
   createContext,
   useContext,
@@ -372,8 +372,8 @@ export function CompanyFacts({ companyId, start }: { companyId: string; start?: 
 }
 
 function Profile({ selection, restore }: { selection: Selection; restore: () => void }) {
-  const [side, snap] = usePaneChoice(
-    selection.beside ? 'company-side:beside' : 'company-side',
+  const [side, snap] = useViewChoice(
+    selection.beside ? 'company:side-beside' : 'company:side',
     selection.beside ?? 'right',
     ['left', 'right'] as const,
   )

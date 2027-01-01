@@ -1,26 +1,71 @@
-import type { ColumnPinningState, ColumnSizingState, Table, Column } from '@tanstack/react-table'
+import type {
+  Column,
+  ColumnFiltersState,
+  ColumnPinningState,
+  ColumnSizingState,
+  SortingState,
+  Table,
+  VisibilityState,
+} from '@tanstack/react-table'
 
 export type Layout = {
   columnOrder: string[]
   columnPinning: ColumnPinningState
   columnSizing: ColumnSizingState
 }
+/** All that a person can arrange in a table. What they search for is not part of it. */
+export type TableView = Layout & {
+  columnVisibility: VisibilityState
+  columnFilters: ColumnFiltersState
+  sorting: SortingState
+  /** Whether the row with a filter for each column is open. */
+  filters: boolean
+}
+
+const parts = <T>(saved: unknown): { [K in keyof T]?: unknown } =>
+  saved && typeof saved === 'object' ? saved : {}
+
+/** A saved view, without the columns that are gone. New columns are shown as by default. */
+export function readTable(
+  from: unknown,
+  ids: string[],
+  initial: Pick<TableView, 'columnVisibility' | 'sorting'>,
+): TableView {
+  const saved = parts<TableView>(from)
+  const listed = <T extends { id: string }>(list: unknown, valid: (item: T) => boolean) =>
+    Array.isArray(list)
+      ? list.filter((item): item is T => ids.includes(item?.id) && valid(item))
+      : undefined
+  const visible = Object.entries(parts<VisibilityState>(saved.columnVisibility)).filter(
+    (entry): entry is [string, boolean] => ids.includes(entry[0]) && typeof entry[1] === 'boolean',
+  )
+  return {
+    ...readLayout(from, ids),
+    columnVisibility: { ...initial.columnVisibility, ...Object.fromEntries(visible) },
+    sorting:
+      listed<SortingState[number]>(saved.sorting, ({ desc }) => typeof desc === 'boolean') ??
+      initial.sorting,
+    columnFilters:
+      listed<ColumnFiltersState[number]>(
+        saved.columnFilters,
+        ({ value }) => typeof value === 'string',
+      ) ?? [],
+    filters: saved.filters === true,
+  }
+}
 
 // Keep saved layouts usable when the imported tracker gains or loses columns.
-export function readLayout(raw: string | null, ids: string[]): Layout {
-  let saved: Partial<Layout> = {}
-  try {
-    saved = JSON.parse(raw || '{}') ?? {}
-  } catch {
-    /* Ignore damaged preferences. */
-  }
+export function readLayout(from: unknown, ids: string[]): Layout {
+  const saved = parts<Layout>(from)
   const valid = (list: unknown) =>
     Array.isArray(list) ? [...new Set(list.filter((id): id is string => ids.includes(id)))] : []
-  const left = valid(saved.columnPinning?.left)
-  const right = valid(saved.columnPinning?.right).filter((id) => !left.includes(id))
+  const pinned = parts<ColumnPinningState>(saved.columnPinning)
+  const sizes = parts<ColumnSizingState>(saved.columnSizing)
+  const left = valid(pinned.left)
+  const right = valid(pinned.right).filter((id) => !left.includes(id))
   const columnSizing: ColumnSizingState = {}
   for (const id of ids) {
-    const size = saved.columnSizing?.[id]
+    const size = sizes[id]
     if (typeof size === 'number' && Number.isFinite(size) && size > 0) columnSizing[id] = size
   }
   return { columnOrder: valid(saved.columnOrder), columnPinning: { left, right }, columnSizing }

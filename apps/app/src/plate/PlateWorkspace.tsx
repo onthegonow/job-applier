@@ -49,7 +49,7 @@ import { asI18n, m } from '@/i18n/messages'
 import { useSearch } from '@tanstack/react-router'
 import { focused, useLanding } from '@/lib/landing'
 import { setLineTarget } from '@/lib/line-targets'
-import { usePaneOpen } from '@/lib/pane'
+import { useViewOpen } from '@/lib/views'
 import { Reused } from '@/components/Reused'
 import { Hint } from '@/components/Hint'
 import { markPrompts } from '@/lib/passages'
@@ -291,7 +291,7 @@ export function PlateWorkspace({
     [value, places],
   )
   const [mode, setMode] = useState(pending.size ? 'suggestion' : 'editing')
-  const [showComments, toggleComments] = usePaneOpen('plate:' + kind + ':comments', true)
+  const [showComments, keepComments, toggleComments] = useViewOpen(`${kind}:comments`, true)
   const modes = [
     {
       ...{ value: 'editing', label: m.lab__editing(), note: m.lab__editingNote() },
@@ -401,7 +401,9 @@ export function PlateWorkspace({
   const wanted = asked ? changes[Number(asked) - 1]?.id : undefined
   const landing = useLanding(asked, !!wanted, () => {
     if (!wanted) return
+    // The link asks for the change, so its editor opens whatever the person likes to see.
     toggleComments(true)
+    onPrint?.(false)
     choose(wanted)
   })
   useLayoutEffect(() => {
@@ -558,7 +560,7 @@ export function PlateWorkspace({
                 size="sm"
                 variant="outline"
                 aria-pressed={showComments}
-                onClick={() => toggleComments(!showComments)}
+                onClick={() => keepComments(!showComments)}
               >
                 <MessageSquareText />
                 {showComments ? m.lab__hide() : m.lab__show()}

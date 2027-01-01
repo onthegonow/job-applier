@@ -8,8 +8,16 @@ import { GitBranch, Settings } from 'lucide-react'
 import { Popover, PopoverContent, PopoverTrigger } from '@project/blocks/ui/popover'
 import { DocumentEditor, useSavedDocument } from '@/components/editor/DocumentEditor'
 import { useResumeGeneration } from '@/components/editor/Generation'
-import { openingPair, opposite, postingSide, views, withPosting } from '@/lib/comparison'
-import { usePaneChoice, usePaneScroll } from '@/lib/pane'
+import {
+  openingPair,
+  opposite,
+  placed,
+  postingSide,
+  withDocument,
+  withPosting,
+} from '@/lib/comparison'
+import { readPane, usePaneScroll, writePane } from '@/lib/pane'
+import { usePostingView } from '@/lib/views'
 import {
   AttributionProvider,
   useAttribution,
@@ -55,7 +63,9 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
   const requirements = useRequirements(id)
   const { archive, items, fromSheet } = requirements
   const extraction = useExtraction(id, requirements)
-  const [view, remember] = usePaneChoice(attribution.paneKey + ':view', 'default', views)
+  const { view, keep } = usePostingView('resume')
+  // That the person compares two résumés of this job is the job's own, unlike how they see it.
+  const comparedKey = attribution.paneKey + ':compared'
   const [texts, setTexts] = useState<Record<string, { text: string; revision: string }>>({})
   const queryKey = ['comparison', id]
   const { data, error, refetch, isFetching } = useQuery({
@@ -65,6 +75,7 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
   })
   const only = onlyPaper(useOnboarding().data?.resume)
   const requested = useSearch({ from: '/app/resume', select: (s) => s.review })
+  const linked = useSearch({ from: '/app/resume', select: (s) => !!s.focus })
   const [review, setReview] = useState<ReviewState | undefined>(() =>
     requested && id ? { kind: requested, ids: [] } : undefined,
   )
@@ -73,12 +84,11 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
   const savedPair: Pair | undefined =
     selection ??
     (requested && id
-      ? {
-          left: 'posting',
-          right: requested,
-          mode: ['left', 'right'].includes(view) ? 'right' : 'both',
-        }
-      : data && (id ? openingPair(data, view) : data))
+      ? placed<Pair['left']>(requested, withDocument(view))
+      : data &&
+        (id
+          ? openingPair<Pair>(data, linked ? withDocument(view) : view, !!readPane(comparedKey))
+          : data))
   // A résumé for a kind of role is shown alone, like the only main one.
   const branch = data?.forks.find((each) => each.id === fork)
   const pair: Pair | undefined = branch
@@ -133,7 +143,10 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
     )
   function select(next: Pair) {
     const view = { left: next.left, right: next.right, mode: next.mode }
-    if (id) remember(next.mode)
+    if (id && pair) {
+      keep(next, pair)
+      writePane(comparedKey, postingSide(next) ? '' : 'yes')
+    }
     setReview(undefined)
     setPreviewPosting(false)
     set(view)

@@ -84,7 +84,7 @@ export function Forms() {
   return (
     <div className="mx-auto max-w-5xl space-y-4 py-5">
       {job && <EmployerPages job={job} key={job.id + ':' + job.pages} />}
-      <Disclosure panel label={m.flow__library()}>
+      <Disclosure panel view="forms:library" label={m.flow__library()}>
         <QuestionCatalog />
       </Disclosure>
     </div>
@@ -207,6 +207,7 @@ function QuestionCatalog() {
           <DataTable
             rows={data.records}
             columns={columns}
+            remember="library"
             label={m.forms__catalog()}
             initialSorting={[{ id: 'title', desc: false }]}
             getRowId={questionRowId}
@@ -467,7 +468,7 @@ function EmployerPages({ job }: { job: Job }) {
                 : undefined
             }
           />
-          <Disclosure panel label={m.flow__advanced()}>
+          <Disclosure panel view="forms:advanced" label={m.flow__advanced()}>
             <FormReview key={current.formId} jobId={job.id} formId={current.formId} />
           </Disclosure>
         </>
@@ -670,7 +671,7 @@ function ApplicationPage({
     // A link's question wins over the place this page was last scrolled to.
     <div ref={land ? undefined : attachScroll} className="space-y-4">
       <div className="flex flex-wrap justify-end">
-        <SheetReview paneKey={'pane:' + job.id + ':form'} />
+        <SheetReview />
       </div>
       <SavedAnswers
         jobId={job.id}
@@ -1173,7 +1174,7 @@ function QuestionReview({ jobId, formId, field }: { jobId: string; formId: strin
         />
       )}
       {!!revisions.length && (
-        <Disclosure panel label={m.forms__history()}>
+        <Disclosure panel view="forms:history" label={m.forms__history()}>
           <ol className="mt-2 max-h-80 divide-y overflow-auto">
             {revisions.map((revision) => (
               <li className="space-y-1 py-2 text-sm" key={revision.answerId}>

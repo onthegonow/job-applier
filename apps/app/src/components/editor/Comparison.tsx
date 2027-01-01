@@ -1,4 +1,5 @@
-import { usePaneOpen, usePaneScroll } from '@/lib/pane'
+import { usePaneScroll } from '@/lib/pane'
+import { useViewOpen } from '@/lib/views'
 import { CitationSurface, type DocumentKind, useAttribution } from './Attribution'
 import { Hint } from '../Hint'
 import { ListingButton } from '../ListingLink'
@@ -59,8 +60,8 @@ export function Comparison({
   children: ReactNode
 }) {
   const { job } = useJob()
-  const { select, paneKey, step } = useAttribution()
-  const [responses, showResponses] = usePaneOpen(paneKey + ':responses', false)
+  const { select, step } = useAttribution()
+  const [responses, showResponses] = useViewOpen(`${step}:lines-open`, false)
   const responsesId = useId()
   const responsesButton = useRef<HTMLButtonElement>(null)
   const workspace = useRef<HTMLDivElement>(null)

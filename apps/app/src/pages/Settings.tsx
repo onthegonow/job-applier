@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSearch } from '@tanstack/react-router'
-import { Download, Mail, ShieldCheck, Timer } from 'lucide-react'
 import { useState } from 'react'
+import { Download, Mail, ShieldCheck, Timer } from 'lucide-react'
 import { MailSetting, useMailSettings } from '@/components/MailSetting'
 import { AppUpdates } from '@/components/AppUpdates'
 import { PrivacySetting, useFormPreferences } from '@/components/PrivacySetting'
@@ -14,6 +14,7 @@ import { useLanding } from '@/lib/landing'
 import { useFinish } from '@/lib/onboarding'
 import { useAssistants } from '@/lib/provider'
 import { useUpdates } from '@/lib/updates'
+import { useView } from '@/lib/views'
 
 export function Settings() {
   const { focus } = useSearch({ from: '/app/settings' })
@@ -28,17 +29,24 @@ export function Settings() {
     queryFn: () => desktop.post('/editor/preview', {}),
     staleTime: Infinity,
   })
-  const [open, setOpen] = useState<Partial<Record<string, boolean>>>({})
+  const [open, keep] = useView('settings:open', (saved) =>
+    saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {},
+  )
+  // The section that a link opened. It is no choice of the person.
+  const [asked, ask] = useState<string>()
   const target =
     focus === 'email' || focus === 'privacy' || focus === 'updates' || focus === 'checks'
       ? focus
       : undefined
   const { ref } = useLanding(target, target === 'email' ? !!setup || undefined : true, () => {
-    if (target) setOpen((all) => ({ ...all, [target]: true }))
+    ask(target)
   })
   const place = (id: 'email' | 'privacy' | 'updates' | 'checks') => ({
-    open: !!open[id],
-    onOpenChange: (to: boolean) => setOpen((all) => ({ ...all, [id]: to })),
+    open: asked === id || open[id] === true,
+    onOpenChange: (to: boolean) => {
+      if (asked === id) ask(undefined)
+      keep({ ...open, [id]: to })
+    },
     ref: target === id ? ref : undefined,
   })
   return (

@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
 import { desktop } from './desktop'
-import { readPane, writePane } from './pane'
 import type { Job, TrackerData } from './tracker'
+import { useViewText } from './views'
 
 export const tracksKey = ['tracks']
 export const readTracks = () => desktop.post('/search/tracks/read', {})
@@ -36,16 +35,12 @@ export function byTrack<J extends Pick<Job, 'standing'>>(tracks: TrackerData['tr
 }
 
 /** The chosen tab. Without its track, or without any track, it is the one with all jobs. */
-export const tabOf = (tracks: TrackerData['tracks'], saved: string | null) =>
-  tracks.length && saved && (saved === other || tracks.some(({ trackId }) => trackId === saved))
+export const tabOf = (tracks: TrackerData['tracks'], saved: string) =>
+  tracks.length && (saved === other || tracks.some(({ trackId }) => trackId === saved))
     ? saved
     : all
 
 export function useTrackTab(tracks: TrackerData['tracks']) {
-  const [saved, set] = useState(() => readPane('tracker-track'))
-  const choose = (id: string) => {
-    set(id)
-    writePane('tracker-track', id)
-  }
+  const [saved, choose] = useViewText('tracker:track', all)
   return [tabOf(tracks, saved), choose] as const
 }
