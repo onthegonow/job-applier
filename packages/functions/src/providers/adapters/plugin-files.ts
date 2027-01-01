@@ -12,10 +12,13 @@ export const pluginId = `${pluginName}@${pluginName}`
  * Of both plugins and the code they load from the app. Raise it with every change to any of them,
  * then run `integrations/main-thread.ts`.
  */
-export const pluginVersion = '0.6.14'
+export const pluginVersion = '0.6.15'
 /** A tool of the plugin by its own name, from the name a hook of Claude gives it. */
 export const hookTool = (name: string) =>
   /^mcp__plugin_job-applier_tasks__(\w+)$/.exec(name)?.[1] ?? null
+
+/** What the app is called, and its folder in Application Support and in Documents. */
+export const appName = 'Job Applier'
 
 /** The header in which a plugin says which version is calling. */
 export const pluginHeader = 'x-job-applier-plugin'
@@ -27,20 +30,9 @@ export const threadHeader = 'x-job-applier-thread'
  * What a chat is told when the code that calls is not this app's. An open chat loads the code that
  * the app publishes, so it is a plugin too old to do that, or one that could not load it. The same
  * for both assistants.
- * `app` is the one that refuses, because a chat can use either.
  */
-export const updateStep = (sent: string | null | undefined, app: string) =>
-  `This chat runs ${sent ? `version ${sent} of the Job Applier plugin` : 'an older Job Applier plugin'}, and ${app} needs version ${pluginVersion}. Tell the person to update the Job Applier plugin: press “Update the plugin” in ${app}'s setup, or update it in this assistant's own plugin settings. Then start a new chat.`
-
-/**
- * The apps a chat can use, by the folder each keeps in Application Support. The plugin finds these
- * itself, chat by chat. `job-applier.mjs` holds the same list, and a test compares them.
- */
-export const appFolders = { dev: 'Job Applier', rc: 'Job Applier RC' }
-
-/** What the app with this data folder is called. */
-export const appName = (root: string) =>
-  root.split('/').includes(appFolders.rc) ? appFolders.rc : appFolders.dev
+export const updateStep = (sent: string | null | undefined) =>
+  `This chat runs ${sent ? `version ${sent} of the Job Applier plugin` : 'an older Job Applier plugin'}, and ${appName} needs version ${pluginVersion}. Tell the person to update the Job Applier plugin: press “Update the plugin” in ${appName}'s setup, or update it in this assistant's own plugin settings. Then start a new chat.`
 
 /**
  * What the app publishes for the plugins to load, so an open chat follows an update. `live.mjs`

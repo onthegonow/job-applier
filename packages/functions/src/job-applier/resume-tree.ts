@@ -243,10 +243,7 @@ export const letterPdf = 'Cover letter.pdf'
 const exported = (folder: string) =>
   [resumePdf, letterPdf].some((name) => pathExists(join(folder, name)))
 
-/** Named after the app that keeps the data, so the release candidate stays out of the real folder. */
-const defaultExports = () => {
-  return join(homeFolder(), 'Documents', appName(rootOf()), 'Résumés')
-}
+const defaultExports = () => join(homeFolder(), 'Documents', appName, 'Résumés')
 async function exportRoot(db: Db | Transaction<DB>) {
   const row = await db.selectFrom('jobApplierResumeFolder').select('path').executeTakeFirst()
   return row?.path ?? defaultExports()

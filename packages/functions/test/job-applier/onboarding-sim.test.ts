@@ -216,14 +216,14 @@ void test('a guide that changed adapts the run or stops it by name', async (t) =
 
 void test('real data is never set up by the simulation', () => {
   const real = '/Users/x/Library/Application Support/Job Applier/Data'
-  const other = '/Users/x/Library/Application Support/Job Applier RC/Data'
+  const other = '/Users/x/copy/Data'
   for (const [url, folder, why] of [
     ['http://127.0.0.1:7204/api', other, /real data/],
     ['http://localhost:7205', other, /real data/],
-    ['http://127.0.0.1:7304/api', real, /real data/],
-    ['http://127.0.0.1:7304/api', null, /No simulated/],
-    ['https://example.org:7304', other, /on this Mac/],
+    ['http://127.0.0.1:47311/api', real, /real data/],
+    ['http://127.0.0.1:47311/api', null, /No simulated/],
+    ['https://example.org:47311', other, /on this Mac/],
   ] as const)
     assert.match(refusal(url, folder, real)!, why)
-  assert.equal(refusal('http://127.0.0.1:7304/api', other, real), null)
+  assert.equal(refusal('http://127.0.0.1:47311/api', other, real), null)
 })

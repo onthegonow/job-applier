@@ -311,8 +311,7 @@ void test('an old plugin is told how to update by every tool of both assistants'
     const { result } = await client.request('tools/list')
     const { tools } = result as { tools: { name: string }[] }
     assert.equal(tools.length, args.length ? 8 : 11)
-    // use_app changes only which app the plugin asks, so it asks none.
-    for (const { name } of tools.filter(({ name }) => name !== 'use_app')) {
+    for (const { name } of tools) {
       const before = requests.length
       const answer = await client.tool(name, {
         taskId: 'x',

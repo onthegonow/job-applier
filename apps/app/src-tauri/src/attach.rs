@@ -1,7 +1,6 @@
 //! Job Applier Dev shows a dev server that someone else runs (`bun run dev:live`). It
 //! only ever asks that server for its pages: it starts and stops none, and it opens no
-//! data folder. The release candidate shows the newest pages in the same way, from the
-//! second page server of `dev:live`, and keeps its own server and data.
+//! data folder.
 
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
@@ -14,9 +13,6 @@ use crate::{host, settings, update};
 const EVERY: Duration = Duration::from_secs(1);
 /// How long the window waits for the server before it says that there is none.
 const PATIENCE: Duration = Duration::from_secs(3);
-
-/// How often in a row the live pages may be missing before the built-in ones return.
-const MISSES: u32 = 5;
 
 /// How many seconds a page may show nothing before it is loaded again. Each further try waits
 /// twice as long, up to 8 times. The first load after a start of Vite takes about 7 seconds.
@@ -66,10 +62,6 @@ async fn shows(app: &AppHandle) -> bool {
 }
 
 pub fn watch(app: AppHandle) {
-    if settings::is_candidate(&app) {
-        tauri::async_runtime::spawn(async move { live_pages(&app).await });
-        return;
-    }
     if !settings::is_dev(&app) {
         return;
     }
@@ -119,41 +111,6 @@ async fn follow(app: &AppHandle, port: u16) {
             Now::Failed => {
                 if host::answers(&page).await && window::starting(app) {
                     window::arrive(app, page.clone());
-                }
-            }
-        }
-        tokio::time::sleep(EVERY).await;
-    }
-}
-
-/// Moves the candidate's window to the live pages while they are served, and back.
-async fn live_pages(app: &AppHandle) {
-    let mut missed = 0;
-    let mut pulse = Pulse::default();
-    loop {
-        let port = match window::now(app) {
-            Now::Ready(server) => server.port().and_then(|own| settings::live_pages_port(app, own)),
-            _ => None,
-        };
-        match port {
-            None => window::show_live(app, None),
-            Some(port) if window::is_live(app) => {
-                missed = if listens(port) { 0 } else { missed + 1 };
-                if missed == 0 {
-                    // Does nothing while the window is there.
-                    window::show_live(app, Some(app_page(port)));
-                    pulse.check(app, &app_page(port)).await;
-                } else if missed >= MISSES {
-                    // Clears what a page that is gone said about unsaved changes.
-                    shows(app).await;
-                    window::show_live(app, None);
-                }
-            }
-            Some(port) => {
-                missed = 0;
-                let page = app_page(port);
-                if host::answers(&page).await {
-                    window::show_live(app, Some(page));
                 }
             }
         }

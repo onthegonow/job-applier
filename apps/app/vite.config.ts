@@ -8,10 +8,6 @@ import { pikkuVite } from '@pikku/vite'
 
 const base = process.env.PIKKUSTUDIO_FRONTEND_BASE || '/'
 
-// Set for a second server beside the usual one on this checkout (scripts/dev-data.ts). It keeps
-// its own prepared packages and leaves compiling the translations to the first.
-const second = !!process.env.VITE_SECOND_SERVER
-
 /**
  * Pikku writes its client again each time it generates, for a migration too, and mostly only the
  * paths of types differ. Then nothing that runs has changed, so the page must not reload.
@@ -86,13 +82,13 @@ function followDeploys(): Plugin {
 
 export default defineConfig({
   base,
-  cacheDir: second ? 'node_modules/.vite-second' : 'node_modules/.vite',
+  cacheDir: 'node_modules/.vite',
   plugins: [
     keepPageWhenGenerating(),
     followDeploys(),
     // Compile messages/*.json → src/paraglide so `m` resolves, with HMR
     // on message edits. Must run first.
-    !second && paraglideVitePlugin({ project: './project.inlang', outdir: './src/paraglide' }),
+    paraglideVitePlugin({ project: './project.inlang', outdir: './src/paraglide' }),
     tailwindcss(),
     // Pikku serves index.html for client routes in the standalone executable.
     tanstackStart({ spa: { enabled: true, prerender: { outputPath: '/index.html' } } }),

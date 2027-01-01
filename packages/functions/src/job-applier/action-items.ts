@@ -503,7 +503,7 @@ export function listItems(s: Sources): Draft[] {
         urgency: 'low',
         route: '/app/settings',
         focus: 'email',
-        reason: `No mail is connected. If the person wants replies to their applications tracked, they enter the mail address in Settings in the ${s.firstSteps.app} window. It is optional.`,
+        reason: `No mail is connected. If the person wants replies to their applications tracked, they enter the mail address in Settings in the ${appName} window. It is optional.`,
       }),
     )
 
@@ -843,7 +843,6 @@ export async function firstSteps(db: Services['kysely'], jobs: number, now = Dat
     .executeTakeFirst()
   if (!finished) return null
   return {
-    app: appName(jobApplierPaths().root),
     search: !jobs,
     mail: !settings().mailbox && now - finished.completedMs < offerMail,
   }

@@ -40,7 +40,6 @@ import {
   onboardingThread,
 } from '../packages/functions/src/providers/adapters/onboarding-test.js'
 import { previewData } from './preview-data.js'
-import { channels } from './release/channel.js'
 
 const checkout = fileURLToPath(new URL('..', import.meta.url))
 const scratch = join(checkout, '.pikku-runtime')
@@ -56,9 +55,6 @@ const inUse = 75
 const again = 76
 /** `bun run dev` and the older tracker use these. */
 const reserved = new Set([3000, 7104])
-
-/** `CANDIDATE_PORT` in settings.rs. Job Applier RC looks for its live pages on the port after it. */
-const candidatePort = 7304
 
 /** A free loopback port: `preferred` when it can be had, else one the system picks. */
 export function freePort(preferred = 0, taken: number[] = []): Promise<number> {
@@ -1089,21 +1085,6 @@ async function serve({ data, env, live, onboarding }: Settings) {
     vite.child.on('message', (said: { unsaved?: boolean }) => (unsaved = !!said.unsaved))
     const closed = vite.ended.then(() => stop(1, 'Stopped: the page server ended.'))
     await Promise.race([serving, closed])
-    // The same pages for Job Applier RC, on its own server and data. If this ends, nothing else does.
-    if (live && !stopping && existsSync(`/Applications/${channels.rc.name}.app`)) {
-      const port = String(candidatePort + 1)
-      run(
-        'rc pages',
-        [join(checkout, 'node_modules/.bin/vite'), 'dev', '--port', port, '--logLevel', 'warn'],
-        {
-          cwd: join(checkout, 'apps/app'),
-          env: {
-            VITE_API_PROXY: `http://127.0.0.1:${candidatePort}`,
-            VITE_SECOND_SERVER: '1',
-          },
-        },
-      )
-    }
     current = !stopping && server === next
   }
 

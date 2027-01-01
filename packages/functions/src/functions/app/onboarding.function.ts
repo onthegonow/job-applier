@@ -40,7 +40,6 @@ import {
 } from '../../job-applier/search-ideas.js'
 import { nextRun } from '../../lib/start-once.js'
 import { assistantApps } from '../../providers/adapters/apps.js'
-import { appName } from '../../providers/adapters/plugin-files.js'
 
 const read = ({ kysely, workflowService }: Parameters<typeof mainResumeReading>[0]) =>
   readSetup(kysely, jobApplierPaths(), workflowService)
@@ -187,7 +186,7 @@ export const finishOnboarding = pikkuSessionlessFunc({
     const steps = await firstSteps(kysely, jobs.length)
     return {
       ...(await read({ kysely, workflowService })),
-      guide: finishedGuide(appName(jobApplierPaths().root), steps),
+      guide: finishedGuide(steps),
     }
   },
 })

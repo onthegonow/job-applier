@@ -1,13 +1,13 @@
 // Finds the code that a running program of this plugin uses. A chat keeps the program it started
 // with, from whatever copy of the plugin that was, while the app is updated. So the app publishes
 // the code of its own version in its data folder and names it beside its address, and this loads
-// what is named there now. Only this file, the program that uses it and its own copy of how to find
-// an app stay as old as the chat.
+// what is named there now. Only this file and the program that uses it stay as
+// old as the chat.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { access, appOf } from './job-applier.mjs'
+import { access, appData } from './job-applier.mjs'
 import * as own from './tasks.mjs'
 
 const loaded = new Map()
@@ -24,16 +24,16 @@ async function load(folder, files) {
 }
 
 /**
- * The code for the app of these chats. `problem` says that the app's own could not be loaded, so
+ * The code for the app. `problem` says that the app's own could not be loaded, so
  * this is the last that could. An app that publishes none gets this plugin's own.
  */
-export async function current(chats) {
+export async function current() {
   let root, published
   try {
-    root = appOf(chats).root
+    root = appData().root
     published = access(root).plugin
   } catch {
-    // The call itself says that the app is not there, or that the choice of app is damaged.
+    // The call itself says that the app is not there.
     return { code: lastGood }
   }
   if (!published) return { code: own }

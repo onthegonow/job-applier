@@ -1,17 +1,11 @@
 name: Build Mac app
 
 # Compiles the Mac app without signing it. The owner starts this by hand for one commit
-# and then runs `bun run release:mac <run>` on their own Mac, where the keys are. For the
-# release candidate, tick `rc` and add `--rc` to that command. This
+# and then runs `bun run release:mac <run>` on their own Mac, where the keys are. This
 # workflow has no secrets, publishes nothing, and runs at no other time.
 
 on:
   workflow_dispatch:
-    inputs:
-      rc:
-        description: Build the release candidate, a separate app that never updates itself
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -62,10 +56,6 @@ jobs:
           export JOB_APPLIER_REAL_BROWSER=1
           bun run test:unit
 
-      - name: Choose the release candidate
-        if: inputs.rc
-        run: echo "JOB_APPLIER_CHANNEL=rc" >> "$GITHUB_ENV"
-
       - name: Build the unsigned app
         run: bun run package:mac
 
@@ -74,25 +64,12 @@ jobs:
 
       - name: Pack it with its commit and checksum
         run: |
-          set -euo pipefail
-          mkdir "$RUNNER_TEMP/out"
-          app="apps/app/src-tauri/target/release/bundle/macos/$(bun scripts/release/channel.ts name).app"
-          file="job-applier-unsigned.zip"
-          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/out/$file"
-          jq -n \
-            --arg commit "$GITHUB_SHA" \
-            --arg version "$(jq -r .version package.json)" \
-            --arg file "$file" \
-            --arg sha256 "$(shasum -a 256 "$RUNNER_TEMP/out/$file" | cut -d' ' -f1)" \
-            --arg channel "${JOB_APPLIER_CHANNEL:-}" \
-            '{commit: $commit, version: $version, file: $file, sha256: $sha256}
-              + (if $channel == "" then {} else {channel: $channel} end)' \
-            > "$RUNNER_TEMP/out/manifest.json"
+          bun scripts/release/pack.ts "$RUNNER_TEMP/out"
           cat "$RUNNER_TEMP/out/manifest.json" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.rc && 'job-applier-mac-rc' || 'job-applier-mac' }}
+          name: job-applier-mac
           path: ${{ runner.temp }}/out
           if-no-files-found: error
           retention-days: 14

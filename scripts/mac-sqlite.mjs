@@ -26,11 +26,7 @@ const options = [
   'THREADSAFE=1',
 ].map((option) => `-DSQLITE_${option}`)
 
-/** With `reuse`, one made earlier is kept until its source or this file changes. */
-export async function buildSqlite({ reuse = false } = {}) {
-  const made = (await Bun.file(library).exists()) ? Bun.file(library).lastModified : 0
-  const inputs = ['bun.lock', 'scripts/mac-sqlite.mjs', 'apps/app/src-tauri/tauri.macos.conf.json']
-  if (reuse && inputs.every((file) => Bun.file(file).lastModified < made)) return library
+export async function buildSqlite() {
   await $`mkdir -p ${folder}`
   await $`xcrun clang -dynamiclib -O2 -arch arm64 -mmacosx-version-min=${conf.bundle.macOS.minimumSystemVersion} ${options} -install_name @rpath/libsqlite3.dylib -o ${library} ${source}/sqlite3.c`
   return library

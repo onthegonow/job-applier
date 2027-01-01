@@ -19,23 +19,13 @@ import app from '../package.json' with { type: 'json' }
 import config from '../apps/app/src-tauri/tauri.macos.conf.json' with { type: 'json' }
 import type { Release } from '../release/layout.ts'
 import { folderBucket } from './release/bucket.ts'
-import {
-  checkBuild,
-  commitFile,
-  placeholderKey,
-  run,
-  sourceOf,
-  tryServer,
-  workflow,
-} from './release/build.ts'
+import { checkBuild, placeholderKey, run, sourceOf, tryServer, workflow } from './release/build.ts'
 import { confirm, unfinished, type CheckRun } from './release/checks.ts'
-import { checkExact, checkOnMain, cleanEnv } from './release/checkout.ts'
+import { checkExact, checkOnMain, cleanEnv, holdCheckout } from './release/checkout.ts'
 import { filesIn, keepFinished, keyInUse, readFinished } from './release/finished.ts'
 import { checkNoneSkipped, hasPassed, keepPass, macTests } from './release/mac-tests.ts'
 import { checkNext, commitInUse, promote, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
-import { onlyOne } from './rc-build.ts'
-import { checkDataFolder, installedCommit, options, plan } from './rc-refresh.ts'
 
 const root = resolve(import.meta.dir, '..')
 const folder = mkdtempSync(join(tmpdir(), 'job-applier-release-test-'))
@@ -196,8 +186,6 @@ describe('the app from GitHub', () => {
     expect(check({ file: '../app.zip' })).toThrow('strange')
     expect(check({}, { conclusion: 'failure' })).toThrow('successful')
     expect(check({}, { workflowName: 'CI' })).toThrow('successful')
-    // A release candidate can only be asked for by name, so none is ever offered as an update.
-    expect(check({ channel: 'rc' })).toThrow('is the rc')
   })
 
   test('is refused when its signed server says its version but cannot open a database', async () => {
@@ -343,97 +331,24 @@ describe('a finished release', () => {
     release('1.0.1', run('git', ['-C', root, 'rev-parse', 'HEAD']))
     expect(keyInUse(bucket, 'own', () => {})).toBe(config.plugins.updater.pubkey)
   })
-})
 
-describe('refreshing the release candidate', () => {
-  test('takes only its own options', () => {
-    const none = { empty: false, install: true, notarized: false, help: false, trial: null }
-    expect(options([])).toEqual(none)
-    expect(options(['--empty']).empty).toBe(true)
-    expect(options(['--notarized', '--no-install']).install).toBe(false)
-    expect(() => options(['--no-install'])).toThrow('needs --notarized')
-    expect(options(['--help']).help).toBe(true)
-    expect(() => options(['--empty', '--no-install'])).toThrow('not both')
-    expect(() => options(['--force'])).toThrow('--force')
-    expect(() => options(['123'])).toThrow()
-    const trial = (home: string, port: string) => options(['--home', home, '--port', port]).trial
-    expect(trial('/tmp/a', '47311')).toEqual({
-      home: '/tmp/a',
-      port: 47311,
-      app: '/tmp/a/Job Applier RC.app',
-    })
-    for (const port of ['7104', '7204', '7205', '7304'])
-      expect(() => trial('/tmp/a', port)).toThrow('another Job Applier')
-    expect(() => trial('a', '47311')).toThrow('full path')
-    expect(() => options(['--port', '47311'])).toThrow('both')
-    expect(() => options(['--notarized', '--home', '/tmp/a', '--port', '47311'])).toThrow(
-      'Leave out',
-    )
-  })
-
-  test('waits while another one runs', () => {
+  test('waits while another one is made', () => {
     if (process.platform !== 'darwin') return
     const place = mkdtempSync(join(folder, 'lock-'))
     const said: string[] = []
-    const other = Bun.spawn(['/usr/bin/lockf', '-k', join(place, 'refresh.lock'), '/bin/cat'], {
+    const other = Bun.spawn(['/usr/bin/lockf', '-k', join(place, 'release.lock'), '/bin/cat'], {
       stdin: 'pipe',
       stdout: 'pipe',
     })
     const held = () =>
-      Bun.spawnSync(['/usr/bin/lockf', '-skt', '0', join(place, 'refresh.lock'), '/usr/bin/true'])
+      Bun.spawnSync(['/usr/bin/lockf', '-skt', '0', join(place, 'release.lock'), '/usr/bin/true'])
         .exitCode !== 0
     while (!held()) Bun.sleepSync(10)
-    onlyOne(() => {
-      said.push('waits')
+    holdCheckout((text) => {
+      said.push(text)
       other.kill()
     }, place)
-    expect(said).toEqual(['waits'])
+    expect(said).toEqual([expect.stringContaining('Another release')])
     expect(held()).toBe(true)
-  })
-
-  test('builds only the newest main, and only when it is not installed yet', () => {
-    const [main, older] = ['a'.repeat(40), 'b'.repeat(40)]
-    expect(() => plan({ head: older, main, installed: main, empty: false })).toThrow('origin/main')
-    expect(plan({ head: main, main, installed: null, empty: false })).toBe('build')
-    expect(plan({ head: main, main, installed: older, empty: true })).toBe('build')
-    expect(plan({ head: main, main, installed: main, empty: false })).toBe('nothing')
-    expect(plan({ head: main, main, installed: main, empty: true })).toBe('empty')
-  })
-
-  test('reads the commit from the app, and an app without one is unknown', () => {
-    const app = mkdtempSync(join(folder, 'installed-'))
-    expect(installedCommit(app)).toBe(null)
-    mkdirSync(join(app, 'Contents/Resources'), { recursive: true })
-    writeFileSync(join(app, commitFile), 'c'.repeat(40) + '\n')
-    expect(installedCommit(app)).toBe('c'.repeat(40))
-    writeFileSync(join(app, commitFile), 'half')
-    expect(installedCommit(app)).toBe(null)
-  })
-
-  test('empties the candidate’s own data folder and no other', () => {
-    const home = realpathSync(mkdtempSync(join(folder, 'home-')))
-    const support = join(home, 'Library/Application Support')
-    const own = join(support, 'Job Applier RC')
-    mkdirSync(join(support, 'Job Applier/Data'), { recursive: true })
-    // Nothing there yet is fine.
-    expect(checkDataFolder(join(own, 'Data'), home)).toBe(join(own, 'Data'))
-    for (const other of [
-      join(support, 'Job Applier/Data'),
-      own,
-      support,
-      join(own, 'Data/local'),
-      `${own}/../Job Applier/Data`,
-      `${own}/Data/`,
-      '',
-    ])
-      expect(() => checkDataFolder(other, home)).toThrow('Only')
-    // A link at any level could lead to the real data.
-    symlinkSync(join(support, 'Job Applier'), own)
-    expect(() => checkDataFolder(join(own, 'Data'), home)).toThrow('link')
-    rmSync(own)
-    mkdirSync(own)
-    expect(checkDataFolder(join(own, 'Data'), home)).toBe(join(own, 'Data'))
-    symlinkSync(join(support, 'Job Applier/Data'), join(own, 'Data'))
-    expect(() => checkDataFolder(join(own, 'Data'), home)).toThrow('link')
   })
 })

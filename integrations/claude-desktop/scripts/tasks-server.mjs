@@ -3,7 +3,6 @@
 // With --main-thread there are no worker tools: see `tasks.mjs`.
 import { createInterface } from 'node:readline'
 import { current } from './live.mjs'
-import { chatsOf } from './tasks.mjs'
 
 const send = (message) =>
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n')
@@ -16,9 +15,9 @@ const refusal = (text) => ({ content: [{ type: 'text', text }], isError: true })
 const inputOf = (tools, name) =>
   JSON.stringify(tools.find((tool) => tool.name === name)?.inputSchema)
 
-/** The code for these chats now. Tells the assistant when that has other tools than it knows. */
-async function codeFor(chats) {
-  const found = await current(chats)
+/** The code now. Tells the assistant when that has other tools than it knows. */
+async function codeFor() {
+  const found = await current()
   const { tools } = found.code
   const known = newer ?? offered
   if (known && JSON.stringify(known) !== JSON.stringify(tools)) {
@@ -29,8 +28,7 @@ async function codeFor(chats) {
 }
 
 async function callTool(params) {
-  const chats = chatsOf(params._meta)
-  let { code, problem } = await codeFor(chats)
+  let { code, problem } = await codeFor()
   let result
   for (;;) {
     const known = offered && inputOf(offered, params.name)
@@ -41,7 +39,7 @@ async function callTool(params) {
     result = await code.callTool(params)
     if (!result._meta?.[code.refusedVersion]) break
     // The app was updated during the call and did nothing. Its new code may ask once more.
-    const next = await codeFor(chats)
+    const next = await codeFor()
     problem = next.problem
     if (next.code === code) break
     code = next.code
@@ -52,7 +50,7 @@ async function callTool(params) {
 
 async function answer({ method, params }) {
   if (method === 'initialize') {
-    const { code } = await codeFor([process.env.CLAUDE_CODE_SESSION_ID])
+    const { code } = await codeFor()
     return {
       protocolVersion: params?.protocolVersion ?? '2025-06-18',
       capabilities: { tools: { listChanged: true } },
@@ -61,7 +59,7 @@ async function answer({ method, params }) {
   }
   if (method === 'ping') return {}
   if (method === 'tools/list') {
-    offered = newer ?? (await current([process.env.CLAUDE_CODE_SESSION_ID])).code.tools
+    offered = newer ?? (await current()).code.tools
     newer = null
     return { tools: offered }
   }

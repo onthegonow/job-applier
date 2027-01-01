@@ -78,103 +78,24 @@ bun run notarize:mac
 
 This uploads the DMG to Apple, waits for the answer and attaches it to the DMG. Without the profile it stops and says so. If Apple refuses, `xcrun notarytool log <submission id> --keychain-profile job-applier-notary` gives the reasons.
 
-## Dev and release candidate
+## Dev and the release
 
-One Mac runs two copies of Job Applier at once, with one plugin for both:
+One Mac can have two apps, and both are called Job Applier:
 
-| | Dev | Release candidate |
+| | Dev | Release |
 |---|---|---|
-| Start it with | `bun run dev:live` | The app, `Job Applier RC` |
-| Data | `~/Library/Application Support/Job Applier/Data`, the real data | `~/Library/Application Support/Job Applier RC/Data`, empty at first |
-| PDFs, unless a folder was chosen | `~/Documents/Job Applier/Résumés` | `~/Documents/Job Applier RC/Résumés` |
-| Address | `127.0.0.1:7204`, and 7205 for its API | `127.0.0.1:7304`, or a free port when that is taken |
-| Server log | In the terminal | `server-rc.log` in its data folder |
-| Identifier | `tech.benpollack.jobapplier.dev`, for the optional window | `tech.benpollack.jobapplier.rc` |
+| Start it with | `bun run dev:live` | The app, `Job Applier` |
+| Address | `127.0.0.1:7204`, and 7205 for its API | `127.0.0.1` on a free port |
+| Server log | In the terminal | `server.log` in the data folder |
+| Identifier | `tech.benpollack.jobapplier.dev`, for the optional window | `tech.benpollack.job-applier` |
+
+Both use `~/Library/Application Support/Job Applier/Data`. Only one server at a time can hold that folder: a second one says so and does not start.
 
 `bun run dev:app` builds **Job Applier Dev**, a window for the running `dev:live`. It holds no server, is signed but not notarized, and never updates itself. See [Run locally](../README.md#in-the-mac-window).
 
-The release candidate says **Job Applier RC** in its window title and **RC** beside its menu-bar icon. It refuses to start on any folder but its own, whatever its settings or a link say. It has no update address or key, so it never updates itself.
+There is no separate app for trying a release. `release:mac` opens the finished app in an empty home folder before it can be published, and [Check it](#check-it) says how to do the same by hand.
 
-### See page changes in the release candidate at once
-
-While `dev:live` runs, an open Job Applier RC shows the pages of that checkout, with hot reload and without a new build. Its title then says **Job Applier RC (live pages)**. Without `dev:live` it shows its built-in pages. It changes over by itself both ways, and waits while the page has unsaved changes.
-
-- Only the pages come from dev. `dev:live` starts a second page server at `127.0.0.1:7305` when Job Applier RC is in Applications, and that one passes every call to RC's server at 7304. RC keeps its own server and test data.
-- It works only while RC's server has port 7304. A candidate that took another port keeps its built-in pages.
-- The live pages can be newer than RC's server. A change to functions, migrations or the native shell still needs `bun run rc:refresh`.
-- **Do the final check of a release candidate on its built-in pages**, with `bun run rc:refresh --notarized`. Stop `dev:live` first, and see that the title has no “(live pages)”.
-- The released app never does this.
-
-### Refresh the release candidate
-
-One command builds the newest `main` on this Mac, signs it, puts it in Applications and opens it in the background:
-
-```bash
-bun run rc:refresh
-```
-
-It takes one to two minutes, longer while other builds run, and about three and a half the first time. It is the whole app with its window, signed with the same certificate and the hardened runtime. Apple does not check it, because this copy never leaves the Mac. GitHub is not used.
-
-- Run it from a checkout that is on the newest `origin/main` and has no uncommitted changes. It refuses anything else. If the installed copy already comes from that commit, it says so and stops. The commit is in the app, in `Contents/Resources/build-commit`.
-- The old app keeps running during the build. It is replaced only when the new one is signed, has started on an empty database, and is copied whole. Its data stays. Job Applier and Job Applier Dev are never touched, and nothing goes to the update server.
-- `--empty` also removes the release candidate's data, so it starts as for a new person. If the installed copy is already current, it only does that.
-- One refresh runs at a time on this Mac. A second one says that it waits.
-- It builds in a checkout of its own, `~/Library/Caches/job-applier-build/rc/source`, which every worktree shares. That is what makes it fast. It takes about 3 GB. If a build fails for no clear reason, or to get the space back, remove it with `git worktree remove --force ~/Library/Caches/job-applier-build/rc/source`. The next refresh makes it again.
-- Rust compiles only what changed, in smaller pieces. `scripts/package-mac.mjs --local` sets this. A release does not use it.
-
-It does **not** cover the checks and tests that GitHub runs, notarization, or the exact files of a release.
-
-To try a commit that is not on `main`, or to test this command, give it a home folder and a port of its own:
-
-```bash
-bun run rc:refresh --home /tmp/rc-trial --port 47311
-```
-
-The app is then in that folder, with its data in `Library/Application Support/Job Applier RC/Data` there, and the real release candidate is left alone. Its window opens at `-1700,100` without taking the focus; `JOB_APPLIER_TEST_WINDOW=x,y` puts it elsewhere. A plugin started with that `HOME` finds it as `rc`. Stop it before you refresh the real one, because macOS sees both as the same app:
-
-```bash
-pkill -xf "/tmp/rc-trial/Job Applier RC.app/Contents/MacOS/job-applier"
-```
-
-### Check a release candidate before a release
-
-```bash
-bun run rc:refresh --notarized
-```
-
-This goes the way of a release, and takes about ten minutes: GitHub tests and compiles the newest `main`, this Mac signs it, Apple checks it, and the app is installed from the disk image. It needs the notary sign-in, not the updater key. A copy that was built here counts as not current, so it is replaced.
-
-- `--empty` works as above.
-- `--no-install` stops at the notarized DMG in `.deploy/mac`. The file name ends in the commit.
-
-If signing fails, there is no need to build again. The error gives the command that repeats it, `bun run release:mac <run> --rc`. Open the DMG it makes and drag **Job Applier RC** to Applications.
-
-Without `--rc`, `release:mac` refuses such a run, so a release candidate cannot become a release by mistake. The one switch is `JOB_APPLIER_CHANNEL=rc`, which the workflow sets. It adds `tauri.rc.conf.json` to the build. To make a DMG here instead, use `JOB_APPLIER_CHANNEL=rc bun run package:dmg`, then `JOB_APPLIER_CHANNEL=rc bun run notarize:mac`.
-
-### Empty the release candidate's data
-
-`bun run rc:refresh --empty` does this. By hand, quit Job Applier RC first. This touches only its own folder:
-
-```bash
-rm -r "$HOME/Library/Application Support/Job Applier RC/Data"
-```
-
-It starts empty the next time. If the plugin was last installed from the release candidate's own setup screen, install it again from dev, because the assistant runs it from the folder you just removed.
-
-### Which app a chat uses
-
-Every chat uses dev until something says otherwise, so the owner's chats need no set-up. Each chat can have its own app, and chats on different apps work at the same time:
-
-- In the chat: ask it to use the release candidate. It calls the plugin's `use_app` tool.
-- From outside, before a test chat starts its work: `bun run plugin:target rc --session <id>`. The ID is the Claude session or the ChatGPT thread. `dev` in place of `rc` takes it back.
-- `bun run plugin:target rc` changes every chat with no choice of its own. Avoid it while the owner's chats are open.
-- `bun run plugin:target status` lists the choices.
-
-The plugin looks in this order at each call: `JOB_APPLIER_ROOT`, the chat's own choice, the choice for every chat, then dev. The choices are small files beside the real `Data` folder, `plugin-targets/<id>.json` and `plugin-target.json`. The newest 200 chats are kept. A choice that cannot be read stops the call, so it never ends at the real data by mistake.
-
-Every answer to the main thread from the release candidate says so, and `read_main_thread` names the app as `target` and `appName`. Workers' answers say nothing of it. Each app has its own main thread, and work in one app never wakes a chat that uses the other. A fork or a cleared chat has a new ID, so it starts on dev again: choose the app again there.
-
-The two apps may be of different plugin versions. Each publishes the plugin's code of its own version, and a chat loads that of the app it uses.
+The assistants' plugin finds the data folder by itself. A copy such as `dev:copy` names its own in `JOB_APPLIER_ROOT`, and the plugin's answers to the main thread then say that they come from a separate copy.
 
 ### After a change to the plugin's version
 

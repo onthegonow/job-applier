@@ -194,12 +194,8 @@ void test('a handoff is imported once, and the editor opens what it can', async 
   // With a résumé in the tree, setup does not ask for one.
   assert.equal((await tool<{ next: string }>('readOnboarding')).next, 'assistant')
 
-  // The release candidate has a folder of its own, until the person chooses one.
   const folder = async () => (await tool<z.infer<typeof ResumeTree>>('listResumes')).folder
   assert.equal(await folder(), base)
-  // Closing the server puts the variable back.
-  process.env.JOB_APPLIER_ROOT = join(root, 'Job Applier RC/Data')
-  assert.equal(await folder(), join(home, 'Documents/Job Applier RC/Résumés'))
   await tool('setResumeFolder', { folder: '~/Chosen' })
   assert.equal(await folder(), join(home, 'Chosen'))
 })

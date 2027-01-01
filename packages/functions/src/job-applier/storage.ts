@@ -543,7 +543,7 @@ const logBytes = 200_000
 export function serverLog(folder = process.env.PIKKU_DATA_DIR) {
   if (!folder) return ''
   try {
-    const file = openSync(join(folder, process.env.JOB_APPLIER_LOG ?? 'server.log'), 'r')
+    const file = openSync(join(folder, 'server.log'), 'r')
     try {
       const { size } = fstatSync(file)
       const tail = Buffer.alloc(Math.min(size, logBytes))

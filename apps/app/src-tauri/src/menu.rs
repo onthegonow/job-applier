@@ -67,15 +67,6 @@ fn first(app: &AppHandle, status: Option<Status>) -> String {
     line(status)
 }
 
-/// The words beside the icon. They tell the release candidate from the app in daily use.
-fn title(candidate: bool, count: Option<String>) -> Option<String> {
-    match (candidate, count) {
-        (true, Some(count)) => Some(format!("RC {count}")),
-        (true, None) => Some("RC".into()),
-        (false, count) => count,
-    }
-}
-
 /// Says in the menu that a version is waiting.
 pub fn update(app: &AppHandle, version: Option<String>) {
     let _ = app.state::<UpdateItem>().0.set_text(match version {
@@ -98,7 +89,7 @@ pub fn show(app: &AppHandle, status: Option<Status>) {
     };
     let _ = tray.icon.set_icon_templated(Some(image));
     let count = status.filter(|status| status.needs > 0).map(|status| status.needs.to_string());
-    let _ = tray.icon.set_title(title(settings::is_candidate(app), count));
+    let _ = tray.icon.set_title(count);
     let name = &app.package_info().name;
     let _ = tray.icon.set_tooltip(Some(match status {
         None => name.clone(),
@@ -159,11 +150,7 @@ pub fn add(app: &App) -> tauri::Result<()> {
     let rule = PredefinedMenuItem::separator(app)?;
     // A template: macOS colors it to suit the menu bar.
     let name = app.package_info().name.clone();
-    let mut icon = TrayIconBuilder::new();
-    if let Some(title) = title(settings::is_candidate(app.handle()), None) {
-        icon = icon.title(title);
-    }
-    let icon = icon
+    let icon = TrayIconBuilder::new()
         .icon_templated(tauri::include_image!("icons/tray/idle@2x.png"))
         .tooltip(name)
         .menu(&Menu::with_items(app, &[&line, &open, &pause, &rule, &updates, &quit])?)
@@ -216,8 +203,5 @@ mod tests {
             assert_eq!(drawn(status), icon, "{status:?}");
             assert_eq!(line(status), words, "{status:?}");
         }
-        let two = || Some("2".to_string());
-        assert_eq!([title(false, None), title(false, two())], [None, two()]);
-        assert_eq!([title(true, None), title(true, two())], [Some("RC".into()), Some("RC 2".into())]);
     }
 }

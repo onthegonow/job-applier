@@ -1,24 +1,11 @@
 // The tools of both assistants, which pass one request each to Job Applier. The app publishes this
 // file and `job-applier.mjs`, and `live.mjs` loads them again after an update. Five carry
 // tasks to workers. Two give the main thread the app's own tools, which the app lists and describes,
-// three choose that thread and one chooses which app this chat uses. With --main-thread there are no worker tools, and two more for a scheduled check: the assistant
+// and three choose that thread. With --main-thread there are no worker tools, and two more for a scheduled check: the assistant
 // that needs those starts no workers itself.
 import { randomUUID } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
-import {
-  appOf,
-  appTool,
-  call,
-  chooseApp,
-  currentApp,
-  guardFile,
-  inChat,
-  mainThread,
-  named,
-  notice,
-  updates,
-  versionProblem,
-} from './job-applier.mjs'
+import { appTool, call, guardFile, inChat, mainThread, notice, updates } from './job-applier.mjs'
 
 /** For the waiter, so that it calls the app with the same code. */
 export { call, inChat, version } from './job-applier.mjs'
@@ -91,7 +78,7 @@ const notes = { annotations: { readOnlyHint: false, destructiveHint: false, open
 const threadTools = [
   tool(
     'read_main_thread',
-    'For a thread the person talks to. Says which thread is the main one, whether it is this one, how its check goes, what to do next, and as `target` and `appName` which Job Applier this chat uses.',
+    'For a thread the person talks to. Says which thread is the main one, whether it is this one, how its check goes and what to do next.',
     {},
     reads,
   ),
@@ -117,19 +104,6 @@ const threadTools = [
     'Leaves Job Applier without a main thread. Only the main thread can, and only when the person asks for it there.',
     {},
     changes,
-  ),
-  tool(
-    'use_app',
-    'Chooses which Job Applier on this Mac this chat uses, and changes no other chat. Every chat starts with the person’s usual app and real data. Call it only when the person or your task says to use the release candidate, or to go back. A `warning` in the answer means that this app refuses the plugin’s version: tell the person.',
-    {
-      target: {
-        type: 'string',
-        enum: ['dev', 'rc'],
-        description:
-          '"rc" is the release candidate, with its own test data. "dev" is the usual app.',
-      },
-    },
-    notes,
   ),
 ]
 const appTools = [
@@ -209,7 +183,6 @@ function callerOf(_meta) {
   return {
     assistant: 'codex',
     thread: turn.thread_id,
-    parent: turn.parent_thread_id,
     helper: Boolean(
       turn.subagent_kind ||
       turn.parent_thread_id ||
@@ -259,60 +232,23 @@ const run = {
       )
     return (await appTool('call', { name, input })).result ?? null
   },
-  read_main_thread: async (_input, caller) => ({
-    ...(await mainThread('read', { caller })),
-    ...named(currentApp()),
-  }),
+  read_main_thread: (_input, caller) => mainThread('read', { caller }),
   bind_main_thread: ({ automation, replace }, caller) =>
     mainThread('bind', { caller, automation, replace }),
   release_main_thread: (_input, caller) => mainThread('release', { caller }),
-  async use_app({ target }, caller) {
-    const { thread, helper, scheduled } = caller
-    if (helper || scheduled)
-      throw new Error(
-        'Only the person’s own chat can choose its app, and not in a scheduled check.',
-        {
-          cause: 'tool',
-        },
-      )
-    if (process.env.JOB_APPLIER_ROOT)
-      throw new Error(
-        'This plugin was installed for one data folder, so the chat cannot change it.',
-        {
-          cause: 'tool',
-        },
-      )
-    chooseApp(target, thread ?? '')
-    const app = appOf([thread])
-    const { appName } = named(app)
-    const problem = await versionProblem([thread], caller)
-    return {
-      ...named(app),
-      note: notice(app) ?? 'This chat uses the person’s usual Job Applier.',
-      ...(problem && {
-        warning: `The choice is saved, but ${appName} refuses every call of this chat until the plugin is updated. It says: ${problem}`,
-      }),
-    }
-  },
   poll_updates: (_input, { thread }) => updates('poll', { thread }),
   acknowledge_updates: ({ sequence }, { thread }) => updates('acknowledge', { thread, sequence }),
 }
 
-// A worker is given a task and never chooses the app, so its answers hold nothing but the task.
+// A worker is given a task, so its answers hold nothing but the task.
 const forWorkers = ['claim_task', 'task_step', 'submit_result', 'release_task']
-
-/** A helper's thread has no choice of its own, so it uses the app of the chat that started it. */
-export function chatsOf(_meta) {
-  const { thread, parent } = callerOf(_meta)
-  return [thread, parent]
-}
 
 /** Marks an answer that is only the app's refusal of this code's version. Nothing was done. */
 export const refusedVersion = 'job-applier/refused-version'
 
 export function callTool({ name, arguments: input = {}, _meta }) {
-  const { parent, ...caller } = callerOf(_meta)
-  return inChat([caller.thread, parent], () => answerTool(name, input, caller))
+  const caller = callerOf(_meta)
+  return inChat([caller.thread], () => answerTool(name, input, caller))
 }
 
 async function answerTool(name, input, caller) {
@@ -323,7 +259,7 @@ async function answerTool(name, input, caller) {
   })
   if (!tools.some((offered) => offered.name === name)) return reply('Unknown tool.', true)
   try {
-    if (name !== 'use_app' && !forWorkers.includes(name)) about = notice(currentApp())
+    if (!forWorkers.includes(name)) about = notice()
     return reply(JSON.stringify(await run[name](input, caller)))
   } catch (error) {
     if (error.message === 'unclaimable')

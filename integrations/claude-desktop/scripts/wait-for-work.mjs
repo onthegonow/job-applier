@@ -5,7 +5,7 @@
 // listening. Any other end is a quiet 0.
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { apps, currentApp, inChat, localFile } from './job-applier.mjs'
+import { inChat, localFile } from './job-applier.mjs'
 import { current as currentCode } from './live.mjs'
 
 const started = Date.now()
@@ -42,16 +42,12 @@ async function wait({ hook_event_name: event, session_id: session, agent_id: age
   let pause = 1000
   // Whether the app's last answer said that this is the main thread.
   let chosenNow = false
-  const said = () => {
-    const { target } = currentApp()
-    return target === 'rc' ? apps.rc + ' (release candidate)' : apps.dev
-  }
   while (current()) {
     const asked = Date.now()
     try {
       const waitMs = Math.max(0, Math.min(holdMs, end - asked))
       // Looked up each time, because an idle thread's waiter can outlast an update of the app.
-      const { code } = await currentCode([session])
+      const { code } = await currentCode()
       const { chosen, waiting } = await code.inChat([session], () =>
         code.call('wait', { session, repeat, waitMs }, waitMs + 10_000),
       )
@@ -60,7 +56,9 @@ async function wait({ hook_event_name: event, session_id: session, agent_id: age
       mine = chosenNow = true
       if (waiting) {
         const tasks = waiting === 1 ? '1 task is' : `${waiting} tasks are`
-        console.error(`${said()}: ${tasks} waiting. Use the run-tasks skill. This is not an error.`)
+        console.error(
+          `Job Applier: ${tasks} waiting. Use the run-tasks skill. This is not an error.`,
+        )
         return 2
       }
       repeat = false
@@ -77,7 +75,7 @@ async function wait({ hook_event_name: event, session_id: session, agent_id: age
   // Out of time, still the newest waiter of the main thread, and the app is there to ask.
   if (chosenNow && process.ppid === parent && readFileSync(lock, 'utf8') === id) {
     console.error(
-      `${said()}: still listening. Nothing waits. End this turn without a reply. This is not an error.`,
+      `Job Applier: still listening. Nothing waits. End this turn without a reply. This is not an error.`,
     )
     return 2
   }
@@ -86,7 +84,6 @@ async function wait({ hook_event_name: event, session_id: session, agent_id: age
 
 async function start() {
   const input = JSON.parse(readFileSync(0, 'utf8'))
-  // The same app as this chat's tools, so work in another app never wakes it.
   return inChat([input.session_id], () => wait(input))
 }
 

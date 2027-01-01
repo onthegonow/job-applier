@@ -553,7 +553,7 @@ export function refusal(url: string, folder: string | null, realData: string): s
   if (['7204', '7205'].includes(port)) return `Port ${port} is for the real data.`
   if (folder === realData || folder?.startsWith(realData + '/'))
     return 'This app has the real data.'
-  return folder ? null : 'No simulated or release-candidate app is known at this address.'
+  return folder ? null : 'No simulated app is known at this address.'
 }
 
 /** Refuses an app that anybody has started to set up. */

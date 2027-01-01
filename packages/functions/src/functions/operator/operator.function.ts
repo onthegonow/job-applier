@@ -169,7 +169,6 @@ const around = [
   'read_main_thread',
   'bind_main_thread',
   'release_main_thread',
-  'use_app',
   'list_app_tools',
 ]
 

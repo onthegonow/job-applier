@@ -7,7 +7,6 @@ import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import type { SingletonServices } from '#pikku/function'
 import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
-import { appName } from '../providers/adapters/plugin-files.js'
 import { homeFolder, installedBrowser } from '../providers/detect.js'
 import { activeAssistant } from '../providers/settings.js'
 import { taskQueue } from '../providers/task-queue.js'
@@ -190,7 +189,6 @@ export async function readOnboarding(
     complete,
     guide: onboardingGuide({
       ...state,
-      app: appName(paths.root),
       answered: await allAnswered(db, [
         ...(reading.state === 'reading' ? [reading.runId] : []),
         ...(!search && suggested.state === 'reading' ? [ideasRun] : []),

@@ -29,9 +29,7 @@ import {
 
 const checkout = fileURLToPath(new URL('..', import.meta.url))
 const notesFile = join(checkout, '.pikku-runtime/dev-onboarding.json')
-const support = join(homedir(), 'Library/Application Support')
-const realData = join(support, 'Job Applier/Data')
-const candidateData = join(support, 'Job Applier RC/Data')
+const realData = join(homedir(), 'Library/Application Support/Job Applier/Data')
 const devData = join(checkout, 'scripts/dev-data.ts')
 
 /** The access file in this folder, if its app is the one at this address. */
@@ -44,17 +42,14 @@ function accessIn(folder: string, app: URL): Access | null {
 
 const resolved = (path: string) => (existsSync(path) ? realpathSync(path) : path)
 
-/** Finds the app at this address among those a simulation may use, or throws. */
+/** Finds the app at this address if a simulation may use it, or throws. */
 function reach(address: string) {
-  const known = [candidateData]
-  if (existsSync(notesFile)) {
-    const { accessFile } = JSON.parse(readFileSync(notesFile, 'utf8')) as { accessFile: string }
-    known.push(dirname(dirname(accessFile)))
-  }
   const early = refusal(address, 'unknown', realData)
   if (early) throw new Deviation(early)
   const app = new URL(address)
-  for (const folder of known.map(resolved)) {
+  if (existsSync(notesFile)) {
+    const { accessFile } = JSON.parse(readFileSync(notesFile, 'utf8')) as { accessFile: string }
+    const folder = resolved(dirname(dirname(accessFile)))
     // Checked before anything in the folder is read.
     const why = refusal(address, folder, resolved(realData))
     if (why) throw new Deviation(why)

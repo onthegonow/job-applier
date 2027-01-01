@@ -290,12 +290,11 @@ void test('setup refuses what is wrong, and every answer can be changed', async 
   assert.match((await call('finishOnboarding')).message!, /read and approved first/)
   await db.updateTable('jobApplierResumeReading').set({ approvedMs: 1 }).execute()
 
-  // Once the workers have answered, nobody is sent to look for tasks. The words name this app.
+  // Once the workers have answered, nobody is sent to look for tasks.
   const reading = { ...state, resume: { ...state.resume!, reading: 'reading' as const } }
-  const told = (answered: boolean) =>
-    onboardingGuide({ ...reading, app: 'Job Applier RC', answered })
+  const told = (answered: boolean) => onboardingGuide({ ...reading, answered })
   assert.match(told(false)!, /List your waiting tasks/)
-  assert.match(told(true)!, /Job Applier RC is checking them[^]*Read this again now/)
+  assert.match(told(true)!, /Job Applier is checking them[^]*Read this again now/)
   assert.doesNotMatch(told(true)!, /List your waiting tasks/)
 
   // The ranking is asked for only after the search, and not again once it is saved.

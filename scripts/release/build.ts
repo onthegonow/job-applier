@@ -4,7 +4,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { previewMarker } from '../../packages/functions/src/lib/preview.ts'
-import { channels, type ChannelName } from './channel.ts'
 
 /** Written by `.github/workflows/build-mac.yml` beside the app it built. */
 export type Manifest = {
@@ -12,12 +11,12 @@ export type Manifest = {
   version: string
   file: string
   sha256: string
-  /** Only a release candidate says so. */
-  channel?: string
 }
 export type Run = { headSha: string; conclusion: string; workflowName: string }
 
 export const workflow = 'Build Mac app'
+/** What that workflow calls the two files it leaves. */
+export const artifact = 'job-applier-mac'
 export const placeholderKey = 'REPLACE_WITH_THE_UPDATER_PUBLIC_KEY'
 
 /** Runs a program and gives what it printed. A failure stops the release. */
@@ -46,26 +45,18 @@ export function run(
 export const sha256 = (file: string) =>
   createHash('sha256').update(readFileSync(file)).digest('hex')
 
-/** Inside a release candidate: the file that names the commit it was built from. */
-export const commitFile = 'Contents/Resources/build-commit'
-/** Where a finished release candidate is kept, from the root of the checkout. */
-export const candidateImage = (version: string, commit: string) =>
-  `.deploy/mac/${channels.rc.file}-${version}-${commit.slice(0, 7)}.dmg`
-
 /** Throws unless the folder holds the app that this run built from its commit. */
-export function checkBuild(found: Run, folder: string, channel: ChannelName = 'release') {
+export function checkBuild(found: Run, folder: string) {
   if (found.workflowName !== workflow || found.conclusion !== 'success')
     throw new Error(`That is not a successful run of “${workflow}”.`)
-  return checkPackage(found.headSha, folder, channel)
+  return checkPackage(found.headSha, folder)
 }
 
-/** Throws unless the folder holds the whole app, built from `commit` for this channel. */
-export function checkPackage(commit: string, folder: string, channel: ChannelName) {
+/** Throws unless the folder holds the whole app, built from `commit`. */
+export function checkPackage(commit: string, folder: string) {
   const manifest = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8')) as Manifest
   if (manifest.commit !== commit)
     throw new Error(`The app was built from another commit, not from ${commit}.`)
-  if ((manifest.channel ?? 'release') !== channel)
-    throw new Error(`That build is the ${manifest.channel ?? 'release'} and not the ${channel}.`)
   if (!/^[\w.-]+$/.test(manifest.file)) throw new Error('The manifest names a strange file.')
   if (sha256(join(folder, manifest.file)) !== manifest.sha256)
     throw new Error('The app does not match its checksum.')

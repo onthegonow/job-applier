@@ -33,12 +33,6 @@ pub fn environment() -> HashMap<String, String> {
         .collect()
 }
 
-/// Only the release candidate has this identifier. It comes from `tauri.rc.conf.json`,
-/// which a build adds when JOB_APPLIER_CHANNEL is `rc`.
-pub fn is_candidate(app: &AppHandle) -> bool {
-    app.config().identifier.ends_with(".rc")
-}
-
 /// Only Job Applier Dev has this identifier. It comes from `tauri.dev.conf.json`.
 pub fn is_dev(app: &AppHandle) -> bool {
     dev(&app.config().identifier)
@@ -62,19 +56,14 @@ const LIVE_PORT: u16 = 7204;
 
 /// Where `dev:live` serves its pages, unless the environment names another port.
 pub fn dev_port(env: &HashMap<String, String>) -> Result<u16, String> {
-    allowed_or(env, LIVE_PORT)
+    let named = env.get("JOB_APPLIER_PORT").filter(|port| !port.is_empty());
+    named.map_or(Ok(LIVE_PORT), |port| allowed_port(port))
 }
 
 /// The port of a dev app that shows something else than the running `dev:live`, such as a test.
 pub fn test_copy(app: &AppHandle) -> Option<u16> {
     let port = dev_port(&environment()).ok()?;
     (is_dev(app) && port != LIVE_PORT).then_some(port)
-}
-
-/// The port the environment names, or `usual`.
-fn allowed_or(env: &HashMap<String, String>, usual: u16) -> Result<u16, String> {
-    let named = env.get("JOB_APPLIER_PORT").filter(|port| !port.is_empty());
-    named.map_or(Ok(usual), |port| allowed_port(port))
 }
 
 fn allowed_port(text: &str) -> Result<u16, String> {
@@ -84,29 +73,8 @@ fn allowed_port(text: &str) -> Result<u16, String> {
     }
 }
 
-/// The candidate's usual port. A release takes any free one, and `dev:live` 7204 and 7205.
-pub const CANDIDATE_PORT: u16 = 7304;
-
-/// Where `dev:live` serves the newest pages for the release candidate's own server: the port
-/// after the server's. `None` for every other app, and for a candidate that had to take
-/// another port than its own, because those pages would speak to someone else's server.
-pub fn live_pages_port(app: &AppHandle, server: u16) -> Option<u16> {
-    let own = allowed_or(&environment(), CANDIDATE_PORT).ok()?;
-    pages_port(is_candidate(app), own, server)
-}
-
-fn pages_port(candidate: bool, own: u16, server: u16) -> Option<u16> {
-    (candidate && server == own).then(|| own.checked_add(1)).flatten()
-}
-
 /// Where the server's output goes, in the data folder.
-pub fn log_name(candidate: bool) -> &'static str {
-    if candidate {
-        "server-rc.log"
-    } else {
-        "server.log"
-    }
-}
+pub const LOG: &str = "server.log";
 
 /// Named after the app, so the UpdateTest build never reads the real one's.
 pub fn launch_file(app: &AppHandle) -> Result<PathBuf, String> {
@@ -118,34 +86,7 @@ pub fn launch_file(app: &AppHandle) -> Result<PathBuf, String> {
 /// `launch.json` and whatever else the person keeps there, which the app never touches.
 pub fn of(app: &AppHandle) -> Result<Settings, String> {
     let launch_file = launch_file(app)?;
-    let settings = resolve(&environment(), &launch_file, &launch_file.with_file_name("Data"))?;
-    if is_candidate(app) {
-        let support = app.path().data_dir().map_err(|error| error.to_string())?;
-        confine(&settings, &support, &app.package_info().name)?;
-    }
-    Ok(settings)
-}
-
-/// Keeps the release candidate in a folder of its own, whatever its settings or a link
-/// say, so that it can never open the data of the app the person uses.
-fn confine(settings: &Settings, support: &Path, name: &str) -> Result<(), String> {
-    let own = real(support)?.join(name);
-    for place in [
-        settings.data_dir.clone(),
-        settings.root.clone(),
-        settings.database_file.clone(),
-        real(&settings.root.join("local"))?,
-        real(&settings.root.join("outputs"))?,
-    ] {
-        if !place.starts_with(&own) {
-            return Err(format!(
-                "{} is outside {}. The release candidate only opens its own test data, so it did not start.",
-                place.display(),
-                own.display()
-            ));
-        }
-    }
-    Ok(())
+    resolve(&environment(), &launch_file, &launch_file.with_file_name("Data"))
 }
 
 /// The data folder and the database, as the server gets them.
@@ -243,8 +184,8 @@ pub fn in_environment() -> bool {
 
 /// Makes the default data folder on first launch. A folder that was named in the
 /// settings is already there, since `resolve` refuses one that is not.
-pub fn prepare(data_dir: &Path, log: &str) -> Result<(), String> {
-    let probe = data_dir.join(log);
+pub fn prepare(data_dir: &Path) -> Result<(), String> {
+    let probe = data_dir.join(LOG);
     std::fs::create_dir_all(data_dir)
         .and_then(|()| std::fs::OpenOptions::new().create(true).append(true).open(probe))
         .map(|_| ())
@@ -516,19 +457,10 @@ mod tests {
     #[test]
     fn only_the_dev_app_attaches_and_it_looks_for_dev_live() {
         assert!(dev("tech.benpollack.jobapplier.dev"));
-        for other in ["tech.benpollack.job-applier", "tech.benpollack.jobapplier.rc"] {
-            assert!(!dev(other), "{other}");
-        }
+        assert!(!dev("tech.benpollack.job-applier"));
         assert_eq!(dev_port(&env(&[])), Ok(7204));
         assert_eq!(dev_port(&env(&[("JOB_APPLIER_PORT", "4567")])), Ok(4567));
         assert!(dev_port(&env(&[("JOB_APPLIER_PORT", "7104")])).is_err());
-    }
-
-    #[test]
-    fn only_a_candidate_on_its_own_port_shows_live_pages() {
-        assert_eq!(pages_port(true, CANDIDATE_PORT, CANDIDATE_PORT), Some(7305));
-        assert_eq!(pages_port(true, CANDIDATE_PORT, 51234), None);
-        assert_eq!(pages_port(false, CANDIDATE_PORT, CANDIDATE_PORT), None);
     }
 
     /// A folder that looks like a checkout or a worktree of this repository.
@@ -615,54 +547,18 @@ mod tests {
         let home = dir.0.join("Home With Spaces");
         let data = home.join("Job Applier/Data");
         let found = resolve(&env(&[]), &home.join("Job Applier/launch.json"), &data).unwrap();
-        prepare(&found.data_dir, log_name(false)).unwrap();
-        prepare(&found.data_dir, log_name(false)).unwrap();
+        prepare(&found.data_dir).unwrap();
+        prepare(&found.data_dir).unwrap();
         assert!(data.is_dir());
 
         let locked = dir.0.join("locked");
         std::fs::create_dir(&locked).unwrap();
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap();
         for folder in [locked.join("Data"), locked.clone()] {
-            let message = prepare(&folder, log_name(false)).unwrap_err();
+            let message = prepare(&folder).unwrap_err();
             assert!(message.contains("cannot write to its data folder"), "{message}");
         }
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o700)).unwrap();
-    }
-
-    #[test]
-    fn the_release_candidate_only_opens_its_own_folder() {
-        use std::os::unix::fs::symlink;
-        let dir = Folder::new("candidate");
-        let real_data = dir.0.join("Job Applier/Data");
-        std::fs::create_dir_all(&real_data).unwrap();
-        std::fs::write(real_data.join("pikku.db"), "").unwrap();
-        let opened = |pairs: &[(&str, &str)], folder: &str| {
-            let data = dir.0.join(folder).join("Data");
-            let found = resolve(&env(pairs), &dir.0.join("none"), &data).unwrap();
-            confine(&found, &dir.0, "Job Applier RC").map(|()| found.data_dir)
-        };
-        let own = dir.0.join("Job Applier RC/Data");
-        assert_eq!(opened(&[], "Job Applier RC"), Ok(own.clone()));
-        assert!(opened(&[], "Job Applier").is_err());
-        let real_path = real_data.to_str().unwrap();
-        let both = [("JOB_APPLIER_ROOT", real_path), ("PIKKU_DATA_DIR", real_path)];
-        assert!(opened(&both, "Job Applier RC").is_err());
-        let database = real_data.join("pikku.db");
-        let database = [("PIKKU_DATABASE_FILE", database.to_str().unwrap())];
-        assert!(opened(&database, "Job Applier RC").is_err());
-        // Links are followed first: one file, one folder in it, then the whole folder.
-        std::fs::create_dir_all(&own).unwrap();
-        for (link, to) in [
-            (own.join("pikku.db"), real_data.join("pikku.db")),
-            (own.join("local"), real_data.clone()),
-        ] {
-            symlink(to, &link).unwrap();
-            assert!(opened(&[], "Job Applier RC").is_err());
-            std::fs::remove_file(link).unwrap();
-        }
-        std::fs::remove_dir_all(own.parent().unwrap()).unwrap();
-        symlink(dir.0.join("Job Applier"), own.parent().unwrap()).unwrap();
-        assert!(opened(&[], "Job Applier RC").is_err());
     }
 
     #[test]
