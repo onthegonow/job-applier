@@ -105,11 +105,13 @@ const tools: Record<string, string | null> = {
   addHealthProspects: null,
   startClinicSearch: '/health-outreach/search/start',
   readClinicSearch: '/health-outreach/search/read',
+  openPage: null,
 }
 
 /** Why the main agent has no tool for a function a page calls: by wiring file, or by name. */
 const withoutTool: Record<string, string> = {
   'assistant.http.ts': 'Workers and the waiter carry tasks. The main thread only hands them out.',
+  'open-page.http.ts': 'How an open page hears and answers openPage.',
   'operator.http.ts':
     'These routes are how a main thread lists and calls the tools and reads its updates.',
   'provider.http.ts': 'Choosing and setting up the assistant is the person’s, in Settings.',
@@ -349,4 +351,72 @@ void test('a tool that changes something runs the page’s function once, and re
   assert.deepEqual(await tool('getPause'), { person: false, update: false })
   for (const name of ['mailSettings', 'outreachLimits', 'claimAssistantTask', 'constructor'])
     assert.equal((await call(name, {})).status, 404, name)
+})
+
+void test('a page is shown once, in the window first, and never later', async (t) => {
+  const { hub, page, call, tool } = await setup(t)
+  const shows = { path: '/app/settings', tab: null, jobId: null, heading: 'Settings', busy: null }
+  const answer = async (body: object) =>
+    ((await page('/editor/open-page', body)) as { yours: boolean }).yours
+  const ask = { page: 'settings', focus: 'email' }
+  type Opened = { state: string; host: string | null; busy: string | null; shows: unknown }
+  const heard: { topic: string; id: string; to: string; search: object }[] = []
+  const hears = (on: string, then: (id: string) => Promise<unknown>) => {
+    heard.length = 0
+    hub.hear = async (topic, data) => {
+      const request = data as (typeof heard)[number]
+      heard.push({ ...request, topic })
+      if (topic === 'open-page:' + on) await then(request.id)
+    }
+  }
+
+  // Nobody is there: it says so, and a page that comes later gets nothing.
+  hears('nobody', async () => {})
+  assert.equal(((await tool('openPage', ask)) as Opened).state, 'none')
+  assert.deepEqual(
+    heard.map(({ topic, to, search }) => [topic, to, search]),
+    ['window', 'window', 'browser', 'browser'].map((host) => [
+      'open-page:' + host,
+      '/app/settings',
+      { focus: 'email' },
+    ]),
+  )
+  assert.equal(await answer({ id: heard[0]!.id }), false)
+  assert.equal(await answer({ id: heard[0]!.id, shows }), false)
+
+  // The window takes it, so no tab is asked, and only the first to take it has it.
+  const taken: boolean[] = []
+  hears('window', async (id) => {
+    taken.push(await answer({ id }), await answer({ id }), await answer({ id, shows }))
+  })
+  const { message: _, ...opened } = (await tool('openPage', ask)) as Opened & { message: string }
+  const at = { page: 'settings', jobId: null, title: null, company: null, heading: 'Settings' }
+  assert.deepEqual(opened, { state: 'open', host: 'window', busy: null, shows: at })
+  assert.deepEqual([taken, heard.length], [[true, false, true], 1])
+
+  const states: [object, string][] = [
+    [{ ...shows, busy: 'typing' }, 'offered'],
+    [{ ...shows, path: '/app', tab: 'stats' }, 'other'],
+  ]
+  for (const [now, state] of states) {
+    hears('browser', async (id) => (await answer({ id })) && answer({ id, shows: now }))
+    const { state: said, host } = (await tool('openPage', ask)) as Opened
+    assert.deepEqual([said, host], [state, 'browser'])
+  }
+  hears('window', (id) => answer({ id }))
+  assert.equal(((await tool('openPage', ask)) as Opened).state, 'unanswered')
+
+  // Only the app's own pages, and only jobs it knows. Nothing is asked of a page for these.
+  hears('window', async () => {})
+  const refused: [object, number][] = [
+    [{ page: 'https://x.test' }, 422],
+    [{ page: '/app/settings' }, 422],
+    [{ page: 'resume' }, 400],
+    [{ page: 'resume', jobId: '42' }, 404],
+    [{ page: 'tracker', jobId: '42' }, 400],
+    [{ page: 'settings', focus: 'https://x.test' }, 400],
+  ]
+  for (const [input, status] of refused)
+    assert.equal((await call('openPage', input)).status, status, JSON.stringify(input))
+  assert.deepEqual(heard, [])
 })

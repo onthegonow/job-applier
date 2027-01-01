@@ -120,6 +120,7 @@ const harmless = [
   'placePeerSuggestions',
   'commentOnPeerExamples',
   'learnFromPeerPicks',
+  'openPage',
 ]
 /** Of these only the calls named here are. The others send, fill in a form or approve. */
 const harmlessWhen: Record<string, (input: Record<string, unknown>) => boolean> = {
@@ -308,6 +309,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
       addHealthProspects: () => rpc.invoke('addHealthProspects', data),
       startClinicSearch: () => rpc.invoke('startClinicSearch', data),
       readClinicSearch: () => rpc.invoke('readClinicSearch', data),
+      openPage: () => rpc.invoke('openPage', data),
     }
     if (!Object.hasOwn(tools, name) || !Object.hasOwn(getMCPToolsMeta(), name))
       throw new NotFoundError('No such tool.')

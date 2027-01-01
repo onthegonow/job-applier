@@ -8,6 +8,7 @@ import { localSheetStore } from './job-applier/local-sheet-store.js'
 import { googleSheetsGateway } from './job-applier/google-sheets.js'
 import { declareFlagsTo } from './lib/declared-flag-source.js'
 import { BackgroundBrowser } from './services/background-browser.js'
+import { OpenPages } from './services/open-pages.js'
 import { holdBackgroundWork } from './lib/preview-guard.js'
 import { previewMode } from './lib/preview.js'
 
@@ -31,6 +32,7 @@ export const createSingletonServices = pikkuServices(async (config, existingServ
     googleSheets,
     catalogSheets: localSheetStore(kysely, googleSheets),
     backgroundBrowser: new BackgroundBrowser(kysely),
+    openPages: new OpenPages(),
   }
 })
 

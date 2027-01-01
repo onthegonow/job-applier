@@ -1925,5 +1925,7 @@
   "messages__same": "Same as your note to {name}",
   "messages__adapted": "Adapted from your note to {name}",
   "messages__draft": "The assistant’s draft",
-  "messages__writing": "A draft is on its way. You can also write your own."
+  "messages__writing": "A draft is on its way. You can also write your own.",
+  "openPage__title": "Your assistant wants to show you: {page}",
+  "openPage__open": "Open"
 }
