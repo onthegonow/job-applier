@@ -17,6 +17,7 @@ import {
 } from '../../src/job-applier/search-targets.js'
 import type { SearchTargetsView } from '../../src/job-applier/search-targets.schemas.js'
 import type { TrackerData } from '../../src/job-applier/tracker.schemas.js'
+import type { Track, Tracks } from '../../src/scoring/tracks.schemas.js'
 import type { z } from 'zod'
 import { order, scores } from '../lib/fixtures/areas/discovery.js'
 import { until } from '../lib/fixtures/until.js'
@@ -133,7 +134,15 @@ void test('new jobs are scored once, and new weights only change the totals', as
   const answer = (...jobs: object[]) => ({ answer: JSON.stringify({ jobs }) })
   const first = { jobId: '101', ...scores(100, 0) }
   const provider = fakeProvider([
-    answer(first, { jobId: '102', ...scores(0, null) }, { jobId: '999', ...scores(1, 1) }),
+    answer(
+      first,
+      { jobId: '102', ...scores(0, null) },
+      { jobId: '103', ...scores(70, 70) },
+      {
+        jobId: '999',
+        ...scores(1, 1),
+      },
+    ),
     answer(first),
     answer({ jobId: '102', ...scores(20, null) }),
     answer({ jobId: '101', ...scores(100, 60) }),
@@ -141,6 +150,31 @@ void test('new jobs are scored once, and new weights only change the totals', as
       { jobId: '101', ...scores(100, 60), industryTarget: 'Clinics' },
       { jobId: '102', ...scores(20, null), industryTarget: null },
     ),
+    {
+      from: (prompt) => {
+        // The track of a job the person placed is given with it.
+        const asked = JSON.parse(prompt.slice(prompt.lastIndexOf('\n{') + 1))
+        const [clinics, schools] = (asked.tracks as Track[]).map(({ trackId }) => trackId)
+        const place = (
+          jobId: string,
+          role: number,
+          id: string | null,
+          also: string | null = null,
+        ) => ({
+          ...{ jobId, ...scores(role, null), track: { id, reason: 'Synthetic fit.', also } },
+        })
+        const all = [
+          place('101', 80, clinics, schools),
+          place('102', 20, null),
+          place('103', 90, clinics),
+        ]
+        return JSON.stringify({ jobs: all })
+      },
+    },
+    answer({
+      ...{ jobId: '101', ...scores(40, null) },
+      track: { id: null, reason: 'The person placed it.', also: null },
+    }),
   ])
   setProviderForTests(provider)
 
@@ -195,17 +229,19 @@ void test('new jobs are scored once, and new weights only change the totals', as
   const preferences = { salary: 'At least 70,000 USD a year' }
   const saved = await save({ ranking: order, preferences })
   assert.equal(saved.weights?.role, 33)
-  await scored(2)
+  await scored(3)
   assert.match(provider.calls[0].prompt, /untrusted data[^]*70,000 USD[^]*Zorblatt/)
-  assert.doesNotMatch(provider.calls[0].prompt, /School Nurse/)
+  assert.doesNotMatch(provider.calls[0].prompt, /"tracks"/)
   const after = await jobs()
   // (33 × 100 + 27 × 0 + 40 × 50) / 100, and without the salary (40 × 50) / 73.
   assert.deepEqual([after['101'].score, after['102'].score], [53, 27.4])
   assert.deepEqual(after['102'].triage?.unknown, ['salary'])
   assert.deepEqual(
-    [after['101'].preliminary, after['103'].triage, after['103'].score],
-    [false, undefined, before['103'].score],
+    [after['101'].preliminary, after['101'].standing.place, after['101'].standing.of],
+    [false, 1, 2],
   )
+  // One they applied to is judged once, for comparison, and has no place among the open ones.
+  assert.deepEqual([after['103'].triage?.total, after['103'].standing.place], [62.0, null])
 
   // The same jobs again, and other weights: no question is asked.
   assert.deepEqual(await run('startJobScoring', { again: true }), { started: 0 })
@@ -242,25 +278,31 @@ void test('new jobs are scored once, and new weights only change the totals', as
   assert.deepEqual(await run('startJobScoring', {}), { started: 0 })
   assert.equal((await jobs())['102'].score, 50, 'the last score stays until there is a new one')
   await run('startJobScoring', { again: true })
-  await scored(2)
+  await scored(3)
   assert.equal(provider.calls.length, 3)
   assert.doesNotMatch(provider.calls[2].prompt, /"jobId":"101"/)
 
-  // Neither a first score nor another wish is news about the job. A new fact is.
-  const previous = async () => (await jobs())['101'].triage?.previousTotal
-  assert.deepEqual([(await jobs())['101'].score, await previous()], [25, undefined])
+  // A change says what caused it, which factors moved and what the score was before.
+  const change = async () => {
+    const { before, causes, factors } = (await jobs())['101'].triage?.change ?? {}
+    return before === undefined ? undefined : { before, causes, factors }
+  }
+  assert.equal((await jobs())['101'].score, 25)
   await db
     .updateTable('jobApplierJobs')
     .set({ location: 'Remote, Ohio' })
     .where('jobId', '=', '101')
     .execute()
   await run('startJobScoring', {})
-  await scored(2)
-  assert.deepEqual([(await jobs())['101'].score, await previous()], [55, 25])
+  await scored(3)
+  const moved = [{ factor: 'salary', before: 0, after: 60 }]
+  const facts = { before: 25, causes: ['facts'], factors: moved }
+  assert.deepEqual([(await jobs())['101'].score, await change()], [55, facts])
   assert.deepEqual(await run('startJobScoring', {}), { started: 0 })
-  assert.equal(await previous(), 25, 'it stays until the score changes again')
+  assert.deepEqual(await change(), facts, 'it stays until the score changes again')
   await save({ weights: { ...only, industry: 0 } })
-  assert.deepEqual([(await jobs())['101'].score, await previous()], [60, undefined])
+  const own = { before: 55, causes: ['weights'], factors: [] }
+  assert.deepEqual([(await jobs())['101'].score, await change()], [60, own])
 
   // Industries are a new question, asked once. Its answer says which of them the employer is in.
   const both = { role: 1, salary: 0, experienceFit: 0, location: 0, industry: 1 }
@@ -293,22 +335,87 @@ void test('new jobs are scored once, and new weights only change the totals', as
   pauses.held = false
   await pauses.next()
   await until('the question', async () => provider.calls.length > 4)
-  await scored(2)
+  await scored(3)
   const rounds = await workflows.listRuns({ workflowName: 'scoreChangedSearch' })
   assert.ok(rounds.every(({ status }) => status !== 'failed'))
   const asked = provider.calls.length
   assert.match(provider.calls[asked - 1].prompt, /"industries":\["Clinics","Schools"\]/)
   assert.match(provider.calls[asked - 1].prompt, /Health care/, 'what they said about it stays')
-  // Second in both lists: (100 × 0.9 + 50 × 0.9) / 2. The welder is in neither.
+  // Second in the roles: (100 × 0.9 + 50) / 2. The welder is in none. Industries lower nothing.
   const totals = async () => {
     const all = await jobs()
     return [all['101'].score, all['102'].score, all['101'].triage?.factors.role.score]
   }
-  assert.deepEqual(await totals(), [67.5, 31.5, 90])
+  assert.deepEqual(await totals(), [70, 34, 90])
   // Another order of one list, or other groups of the same titles, is only arithmetic.
   await rank({ ...wanted, roles: [...wanted.roles].reverse() })
-  assert.deepEqual(await totals(), [72.5, 31.5, 100])
+  assert.deepEqual(await totals(), [75, 34, 100])
   await rank({ ...wanted, industries: [...wanted.industries].reverse() })
-  assert.deepEqual(await totals(), [70, 31.5, 90])
+  assert.deepEqual(await totals(), [70, 34, 90])
   assert.equal(provider.calls.length, asked)
+
+  // Two tracks: the jobs are placed and judged by their goals, and compared inside each.
+  const goal = 'Get closer to the patients, in any role that a clinic has for me.'
+  await run('saveTrack', { name: 'Clinics', goal, industries: ['Clinics', ' clinics '] })
+  await assert.rejects(run('saveTrack', { name: 'clinics', goal }) as Promise<unknown>, /already/)
+  const { tracks } = (await run('saveTrack', {
+    ...{ name: 'Schools', goal: 'Teach, close to home.', roles: ['Nurse Educator'] },
+  })) as z.infer<typeof Tracks>
+  assert.deepEqual(tracks[0].industries, ['Clinics'])
+  await until('the placing', async () => (await jobs())['101'].standing.track !== null)
+  await scored(3)
+  const [clinics, schools] = tracks.map(({ trackId }) => trackId)
+  const placed = await jobs()
+  assert.match(provider.calls[asked].prompt, /any role that a clinic has/)
+  // No order of roles in a track: (80 + 50) / 2. The welder is in none, and still counts less.
+  assert.deepEqual([placed['101'].score, placed['102'].score], [65, 34])
+  const { standing } = placed['101']
+  assert.deepEqual(
+    [standing.track, standing.also, standing.place, standing.of, placed['103'].standing.track],
+    [clinics, schools, 1, 1, clinics],
+  )
+  assert.deepEqual((await change())?.causes, ['tracks'])
+
+  // The person moves it. That stays, and the job is judged by the goal it is moved to.
+  const edit = async (patch: object) =>
+    run('changeJobTracker', { jobId: '101', version: (await jobs())['101'].version, patch })
+  await assert.rejects(edit({ trackChoice: 'nowhere' }), /no such track/)
+  await edit({ trackChoice: schools })
+  await until('the new judgement', async () => (await jobs())['101'].score === 45)
+  assert.equal(provider.calls.length, asked + 2)
+  const { standing: now101, triage: judged } = (await jobs())['101']
+  assert.deepEqual(
+    [now101.track, now101.chosen, judged?.change?.causes],
+    [schools, true, ['moved']],
+  )
+
+  // Each choice keeps how the job stood. Archived, it takes no place.
+  await edit({ selected: true })
+  const archive = async (hidden: boolean) =>
+    run('setTrackerArchive', {
+      jobs: [{ jobId: '101', version: (await jobs())['101'].version }],
+      hidden,
+    })
+  await archive(true)
+  assert.equal((await jobs())['101'].standing.place, null)
+  await archive(false)
+  const choices = await db.selectFrom('jobApplierJobChoices').selectAll().execute()
+  assert.deepEqual(
+    choices.map(({ kind, trackId, place, total }) => [kind, trackId, place, total]),
+    [
+      ['star', schools, 1, 45],
+      ['archive', schools, 1, 45],
+      ['restore', schools, null, 45],
+    ],
+  )
+  assert.equal(JSON.parse(choices[0].factorsJson!).role.score, 40)
+  // Without the tracks, all jobs are one list again. Undo brings one back with its jobs.
+  await run('removeTrack', { trackId: clinics })
+  await run('removeTrack', { trackId: schools })
+  assert.deepEqual(
+    [(await jobs())['101'].standing.track, (await jobs())['101'].standing.of],
+    [null, 2],
+  )
+  await run('removeTrack', { trackId: schools, undo: true })
+  assert.equal((await jobs())['101'].standing.track, schools)
 })

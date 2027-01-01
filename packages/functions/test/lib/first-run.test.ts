@@ -1016,5 +1016,5 @@ void test('a search from before keeps its roles, searches and scores', async (t)
   assert.equal((await outdatedIdeas(db))?.fileKey, 'x')
   // The order they were typed in was no ranking, so it changes no score until they rank them.
   const judged = scores(80, 80, 80)
-  assert.deepEqual(inOrder(judged, 'Infirmier', targets), judged)
+  assert.deepEqual(inOrder(judged, 'Infirmier', targets, false), judged)
 })

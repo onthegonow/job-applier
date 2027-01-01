@@ -16,6 +16,7 @@ import {
 } from '@/lib/onboarding'
 import { studyOf, usePeerStudies, useStartStudy, type Started } from '@/lib/peers'
 import { problem, whatFailed } from '@/lib/preview'
+import { useTracks } from '@/lib/tracks'
 import { useAssistants, useAutomationRefusal, type Assistant } from '@/lib/provider'
 import { AssistantQuestions } from './AssistantQuestions'
 import { AssistantRow } from './AssistantRow'
@@ -25,6 +26,7 @@ import { ResumeSetting } from './ResumeSetting'
 import { SearchSetting } from './SearchSetting'
 import { SearchTargets } from './SearchTargets'
 import { Section } from './Section'
+import { Tracks } from './Tracks'
 
 /** Offers a study of the first role. It is optional, so it never holds up the setup. */
 function RoleExamplesOffer({ role }: { role: string }) {
@@ -74,7 +76,7 @@ function RoleExamplesOffer({ role }: { role: string }) {
 }
 
 type Step = {
-  id: 'questions' | 'resume' | 'roles' | 'search' | 'examples' | 'ranking' | 'branches'
+  id: 'questions' | 'resume' | 'roles' | 'tracks' | 'search' | 'examples' | 'ranking' | 'branches'
   title: I18nString
   result: I18nString | null
   done: boolean
@@ -121,6 +123,7 @@ function useSteps(
   browserFirst: boolean,
 ): Step[] {
   const targets = useSearchTargets().data
+  const tracks = useTracks().data?.tracks ?? []
   const weights = useRanking().data?.weights
   const branches = useResumeBranches().data?.branches
   if (!data) return []
@@ -166,6 +169,19 @@ function useSteps(
       done: roles.length > 0,
       content: <SearchTargets />,
     },
+    // Nothing waits for them, so a new person is not asked.
+    ...(complete || tracks.length
+      ? [
+          {
+            id: 'tracks' as const,
+            title: m.tracks__title(),
+            result: tracks.length ? some(tracks.map(({ name }) => name)) : m.tracks__none(),
+            done: tracks.length > 0,
+            optional: true,
+            content: <Tracks />,
+          },
+        ]
+      : []),
     {
       id: 'search',
       title: m.setup__search(),

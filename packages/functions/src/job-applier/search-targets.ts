@@ -176,39 +176,24 @@ export async function setTitles(tx: Db, titles: string[]) {
   await writeTargets(tx, { roles: [...named, ...off], industries })
 }
 
-/** What a place in a list leaves of a score: the first three count most. */
+/** What a place in the list leaves of a score: the first three count most. */
 const shareOf = (place: number) => [1, 0.9, 0.8][place] ?? 0.6
 
 /**
- * The scores with the person's order in them: each list lowers only its own factor. What is in no
- * list counts like the last item of it. The assistant judges without the order, so another order
- * is only arithmetic.
+ * The scores with the person's order of roles in them: it lowers only the role. A role that is in no list
+ * counts like the last one of it. The assistant judges without the order, so another order is only
+ * arithmetic. A job in a track is judged by the goal of that track, so there the order is left out.
  */
 export function inOrder(
-  scores: FactorScores & { industryTarget?: string | null },
+  factors: FactorScores,
   title: string,
-  { roles, industries, ranked }: UsedTargets,
+  { roles, ranked }: UsedTargets,
+  inTrack: boolean,
 ): FactorScores {
-  const { industryTarget, ...factors } = scores
-  if (!ranked) return factors
-  const lowered = (factor: 'role' | 'industry', names: string[], name: string | null) => {
-    const { score, reason } = factors[factor]
-    if (score === null || !names.length) return factors[factor]
-    const place = names.findIndex((each) => name !== null && same(each, name.trim()))
-    const share = shareOf(place < 0 ? names.length - 1 : place)
-    return { score: Math.round(score * share), reason }
-  }
-  const kinds = roles.map(({ name }) => name)
-  return {
-    ...factors,
-    role: lowered('role', kinds, roleOf(title, roles)),
-    // Scores from before there were industries say nothing about them until they are asked again.
-    ...(industryTarget !== undefined && {
-      industry: lowered(
-        'industry',
-        industries.map(({ name }) => name),
-        industryTarget,
-      ),
-    }),
-  }
+  const { score, reason } = factors.role
+  if (!ranked || inTrack || score === null || !roles.length) return factors
+  const name = roleOf(title, roles)
+  const place = roles.findIndex((role) => name !== null && same(role.name, name.trim()))
+  const share = shareOf(place < 0 ? roles.length - 1 : place)
+  return { ...factors, role: { score: Math.round(score * share), reason } }
 }

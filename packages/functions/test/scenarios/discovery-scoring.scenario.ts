@@ -9,6 +9,10 @@ export const discoveryScoringScenario = pikkuScenario<void, void>({
     const { jobs, toScore } = await scenario.when('ranks', 'ranksWhatMatters', undefined, {
       virtualUser: visitor,
     })
+    // Said in one go, so every job is placed and scored by one answer.
+    const { trackId } = await scenario.when('names a track', 'namesATrack', undefined, {
+      virtualUser: visitor,
+    })
     const batch = await scenario.when('takes them in', 'takesInThePostings', undefined, {
       virtualUser: assistant,
     })
@@ -26,6 +30,12 @@ export const discoveryScoringScenario = pikkuScenario<void, void>({
       'they are listed',
       'findsTheJobsListed',
       { batchId, jobIds, asked, jobs, toScore },
+      { virtualUser: visitor },
+    )
+    await scenario.then(
+      'they are in the track',
+      'findsJobsInTheTrack',
+      { batchId, jobIds, trackId },
       { virtualUser: visitor },
     )
     const repeated = await scenario.when('the same batch', 'savesTheBatch', batch, {

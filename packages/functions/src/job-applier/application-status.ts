@@ -85,6 +85,9 @@ export const undecided = (state: {
 const answered = (status: string) =>
   interviewing.includes(status) || status === 'Rejected' || status === 'Closed'
 
+/** Nothing is left to do for a job in these statuses, and an applied one has had its turn. */
+export const hasEnded = (status: string) => ['Applied', 'Rejected', 'Closed'].includes(status)
+
 type Decided = {
   status: string
   statusSetAt?: number

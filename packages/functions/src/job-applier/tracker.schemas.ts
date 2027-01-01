@@ -2,6 +2,7 @@ import { Criterion } from './assessment.schemas.js'
 import { CompanyId, CompanyLookup } from './company.schemas.js'
 import { EarlierVersions, SubmissionReview } from '../submissions/review.schemas.js'
 import { Triage } from './search-priorities.schemas.js'
+import { Standing, Track } from '../scoring/tracks.schemas.js'
 import { z } from 'zod'
 import { JobId } from '../schemas/applications/application-cli.schemas.js'
 import { FormId, EditableAnswer } from '../schemas/forms/forms.schemas.js'
@@ -45,6 +46,14 @@ export const JobState = z.object({
   submittedAt: z.string().optional(),
   selected: z.boolean(),
   hiddenFromTracker: z.boolean().optional(),
+  trackChoice: z
+    .string()
+    .max(50)
+    .nullable()
+    .optional()
+    .describe(
+      'The track the person put the job in, by its `trackId`, or null for none of them. It stays until they change it. An empty text lets the app choose again.',
+    ),
   /** The exact documents that the person approved with the prepared application. */
   approved: z
     .object({ resumeSha256: z.string().optional(), letterVersion: z.string().optional() })
@@ -87,6 +96,8 @@ export const TrackerRow = JobState.extend({
   preliminary: z.boolean().optional(),
   /** How the job scored on each factor that the person ranked, and why. */
   triage: Triage.optional(),
+  /** Its track, and where it stands there. Without tracks, all jobs are one list. */
+  standing: Standing,
   cells: z.array(z.string()),
   cover: z.enum(['unknown', 'allowed', 'unavailable']),
   pages: z.number(),
@@ -108,6 +119,8 @@ export const TrackerActivity = z.object({
 export const TrackerData = z.object({
   activity: z.array(TrackerActivity).optional(),
   jobs: z.array(TrackerRow),
+  /** In the order they were added, which ranks none above another. */
+  tracks: z.array(Track.pick({ trackId: true, name: true })),
   headers: z.array(z.string()),
   importedAt: z.string(),
   tabs: z.array(z.object({ name: z.string(), rows: z.number() })),

@@ -177,9 +177,9 @@ function setupGuide(state: State): string | null {
         resume ? '' : greeting,
         ideas(state),
         'Turn whatever they say into the same criteria: kinds of role with the job titles of each level they want, industries, locations, remote, hybrid or on-site, keywords, and titles to leave out. Any role and any place is theirs to choose.',
-        'Ask which roles to search for now: only those are saved with `active: true`, and the others keep their place in the list for later. Every level of a role counts unless they drop some. Ask which industries they want, if any, and for the order of the roles and, by itself, the order of the industries: the first three of each count most. Take the levels and the order they gave already as answered, and never choose for them.',
+        'Ask which roles to search for now: only those are saved with `active: true`, and the others keep their place in the list for later. Every level of a role counts unless they drop some. Ask which industries they want, if any, and for the order of the roles: the first three count most. Take the levels and the order they gave already as answered, and never choose for them.',
         'Ask where, and whether remote, hybrid or on-site matters, if neither they nor the ideas say. Leave the locations empty only when they say that anywhere is fine. If they give exact search words or LinkedIn search links, keep those word for word as queries, and still save the role types they stand for.',
-        'Repeat what you understood in one line, both lists in their order. After their yes, call readSearchTargets for its `version`, then saveSearchTargets with the roles and industries, and then saveJobSearch with everything else. It takes the job titles from the saved roles, so leave `roles` out.',
+        'Repeat what you understood in one line, the roles in their order. After their yes, call readSearchTargets for its `version`, then saveSearchTargets with the roles and industries, and then saveJobSearch with everything else. It takes the job titles from the saved roles, so leave `roles` out.',
         always,
       ]
         .filter(Boolean)

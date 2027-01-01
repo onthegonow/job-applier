@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { TrackAnswer } from '../scoring/tracks.schemas.js'
 
 export const factors = ['location', 'role', 'experienceFit', 'salary', 'industry'] as const
 export const Factor = z.enum(factors)
@@ -81,23 +82,47 @@ const FactorScore = z.object({
 export const FactorScores = byFactor(FactorScore)
 export type FactorScores = z.infer<typeof FactorScores>
 
-/**
- * As the assistant gave them. The industry of the person's list that the employer is in is null
- * when it is in none, and left out when they had no list.
- */
+/** As the assistant gave them. What the person had none of then is left out. */
 export const JudgedScores = FactorScores.extend({
+  /** The industry of the person's list that the employer is in, for the résumé to start from. */
   industryTarget: z.string().max(100).nullable().optional(),
+  track: TrackAnswer.optional(),
 })
+
+/**
+ * Why a total changed: new facts about the job, the track the person put it in, their tracks, what
+ * they said they want, their résumé, their weights, or their order of roles.
+ */
+export const changeCauses = [
+  'facts',
+  'moved',
+  'tracks',
+  'wants',
+  'resume',
+  'weights',
+  'order',
+] as const
+export type ChangeCause = (typeof changeCauses)[number]
+const points = z.number().nullable()
+export const ScoreChange = z.object({
+  /** The total before it. */
+  before: z.number(),
+  causes: z.array(z.enum(changeCauses)),
+  /** Empty when no factor moved, only what each counts. */
+  factors: z.array(z.object({ factor: Factor, before: points, after: points })),
+  atMs: z.number(),
+})
+export type ScoreChange = z.infer<typeof ScoreChange>
 
 export const Triage = z.object({
   /** The factors by their weights, 0 to 100. Null when no factor that counts is known. */
   total: z.number().nullable(),
-  /** The person’s order of roles and of industries is in the scores of these two. */
+  /** The person’s order of roles is in the score of that factor. */
   factors: FactorScores,
   /** The factors that the total leaves out because nothing is known about them. */
   unknown: z.array(Factor),
-  /** The total before new facts about the job changed it. Left out when nothing did. */
-  previousTotal: z.number().optional(),
+  /** What last changed the total, for a week. */
+  change: ScoreChange.optional(),
 })
 
 export const JobScoresAnswer = z.object({

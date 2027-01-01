@@ -5,6 +5,7 @@ import { earlierVersion } from '../../submissions/review.js'
 import { EarlierVersionInput, EarlierVersionText } from '../../submissions/review.schemas.js'
 import { focusApplicationTab } from '../../job-applier/storage.js'
 import { requestRun } from '../../job-applier/codex-queue.js'
+import { updateTotals } from '../../job-applier/search-priorities.js'
 import { trackerActivity } from '../../job-applier/activity.js'
 import { letterPdfStates, savedLetterPdf } from '../../job-applier/letter-pdf.js'
 import { researchOnce } from '../../job-applier/company-start.js'
@@ -87,7 +88,8 @@ export const focusApplication = pikkuSessionlessFunc({
 })
 export const changeJobTracker = pikkuSessionlessFunc({
   mcp: true,
-  description: 'Record a versioned change to a job or queue an explicit browser request.',
+  description:
+    'Record a versioned change to a job, such as its star, its status or the track the person moves it to, or queue an explicit browser request.',
   auth: false,
   input: TrackerChange,
   output: TrackerRow,
@@ -101,6 +103,11 @@ export const changeJobTracker = pikkuSessionlessFunc({
       false,
       workflowService,
     )
+    // A job that the person moved is judged by the goal of its new track.
+    if (data.patch?.trackChoice !== undefined) {
+      await kysely.transaction().execute((tx) => updateTotals(tx, 'moved'))
+      await rpc.invoke('scoreAfterChanges')
+    }
     // Ticking the résumé or the letter, or applying with them, approves every line in them.
     const done = data.patch?.completed
     if (done?.includes('resume') || done?.includes('letter') || data.patch?.status === 'Applied')
