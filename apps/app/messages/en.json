@@ -1356,6 +1356,7 @@
   "provider__toolsUploaded": "Your main thread in {name} runs an older copy of the plugin that Job Applier did not install, for example an upload to your {name} account. Remove that copy in {name}’s plugin settings, then start a new chat there and make it your main thread.",
   "provider__toolsUpdated": "The plugin in {name} is updated. Open chats go on working, and the next chat you start uses all of it.",
   "provider__toolsUpdatedNewThread": "The plugin in {name} is updated. Start a new chat there and make it your main thread.",
+  "provider__toolsUpdateShort": "Update plugin",
   "provider__toolsUpdateIn": "Update the plugin in {name}",
   "provider__toolsUpdating": "Updating the plugin in {name}…",
   "provider__toolsUpdate": "Update the plugin",

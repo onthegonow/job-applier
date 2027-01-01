@@ -1,5 +1,5 @@
 import { Link, useRouterState } from '@tanstack/react-router'
-import { Bug, CircleAlert, Download, LoaderCircle, Menu, Puzzle, Settings } from 'lucide-react'
+import { ArrowRight, Bug, CircleAlert, LoaderCircle, Menu, Settings } from 'lucide-react'
 import { useContext, useEffect, useRef, useState } from 'react'
 import { Button } from '@project/blocks/ui/button'
 import {
@@ -48,12 +48,21 @@ function usePluginUpdate() {
   return { label, isPending, start }
 }
 
+// From which width the tools stand side by side, by the number of updates. Below it they are one
+// small menu, so an update is never cut down to its arrow and the job picker stays readable.
+const room = [
+  ['max-sm:hidden', 'sm:hidden'],
+  ['max-lg:hidden', 'lg:hidden'],
+  ['max-xl:hidden', 'xl:hidden'],
+  ['max-[90rem]:hidden', 'min-[90rem]:hidden'],
+]
+
 /**
- * The end of the header: an update of the app or of the plugin, Report a bug and Settings, each an
- * icon. On a narrow window they no longer fit beside a job, and are one small menu. Settings says so when
- * the assistant in use needs the person.
+ * The end of the header: an update of the app or of the plugin, each in words, then Report a bug
+ * and Settings as icons. `job` says that the job picker needs room too. Settings says so when the
+ * assistant in use needs the person.
  */
-export function HeaderTools() {
+export function HeaderTools({ job }: { job: boolean }) {
   const { data } = useAssistants()
   const { show, latest } = useUpdates()
   const plugin = usePluginUpdate()
@@ -72,20 +81,24 @@ export function HeaderTools() {
   const settings = attention ? m.provider__settingsAttention() : m.provider__settings()
   const update =
     show && (latest ? m.update__availableVersion({ version: latest }) : m.update__available())
-  // With both updates the icons need more room, so the menu stays a little longer.
-  const [icons, menu] =
-    update && plugin ? ['max-md:hidden', 'md:hidden'] : ['max-sm:hidden', 'sm:hidden']
-  const PluginIcon = plugin?.isPending ? LoaderCircle : Puzzle
-  const spin = plugin?.isPending ? 'motion-safe:animate-spin' : undefined
+  const updates = Number(!!update) + Number(!!plugin)
+  const [icons, menu] = room[updates && job ? updates + 1 : updates]!
+  // The arrow of an update. While one goes on the spinner has its place, at the same width.
+  const mark = plugin?.isPending ? (
+    <LoaderCircle aria-hidden className="motion-safe:animate-spin" />
+  ) : (
+    <ArrowRight aria-hidden className="rtl:rotate-180" />
+  )
   return (
     <>
       <div className={`flex items-center gap-1 ${icons}`}>
         {update && (
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button asChild size="icon-sm" variant="secondary">
-                <Link to="/app/settings" search={{ focus: 'updates' }} aria-label={update}>
-                  <Download aria-hidden />
+              <Button asChild size="pill" variant="outline">
+                <Link to="/app/settings" search={{ focus: 'updates' }}>
+                  {m.update__available()}
+                  <ArrowRight aria-hidden className="rtl:rotate-180" />
                 </Link>
               </Button>
             </TooltipTrigger>
@@ -96,9 +109,9 @@ export function HeaderTools() {
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
-                size="icon-sm"
-                variant="secondary"
-                aria-label={plugin.label}
+                size="pill"
+                variant="outline"
+                aria-busy={plugin.isPending}
                 aria-disabled={plugin.isPending}
                 onClick={({ currentTarget }) => {
                   // This button goes away with the update, so a keyboard goes on beside it.
@@ -106,7 +119,8 @@ export function HeaderTools() {
                   plugin.start(() => keyboard && settingsLink.current?.focus())
                 }}
               >
-                <PluginIcon aria-hidden className={spin} />
+                {m.provider__toolsUpdateShort()}
+                {mark}
               </Button>
             </TooltipTrigger>
             <TooltipContent>{plugin.label}</TooltipContent>
@@ -153,17 +167,22 @@ export function HeaderTools() {
             <Button
               ref={narrow}
               size="icon-sm"
+              className="relative"
               variant={here || attention || update || plugin ? 'secondary' : 'ghost'}
               aria-label={update || plugin ? m.nav__moreUpdate() : m.nav__more()}
             >
-              {attention ? (
+              {plugin?.isPending ? (
+                mark
+              ) : attention ? (
                 <CircleAlert aria-hidden />
-              ) : update ? (
-                <Download aria-hidden />
-              ) : plugin ? (
-                <PluginIcon aria-hidden className={spin} />
               ) : (
                 <Menu aria-hidden />
+              )}
+              {updates > 0 && (
+                <span
+                  aria-hidden
+                  className="absolute end-1 top-1 size-2 rounded-full bg-attention ring-2 ring-background"
+                />
               )}
             </Button>
           </DropdownMenuTrigger>
@@ -171,15 +190,15 @@ export function HeaderTools() {
             {update && (
               <DropdownMenuItem asChild>
                 <Link to="/app/settings" search={{ focus: 'updates' }}>
-                  <Download aria-hidden />
                   {update}
+                  <ArrowRight aria-hidden className="ms-auto rtl:rotate-180" />
                 </Link>
               </DropdownMenuItem>
             )}
             {plugin && (
               <DropdownMenuItem aria-disabled={plugin.isPending} onSelect={() => plugin.start()}>
-                <PluginIcon aria-hidden className={spin} />
                 {plugin.label}
+                <span className="ms-auto">{mark}</span>
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={() => report(true)}>
