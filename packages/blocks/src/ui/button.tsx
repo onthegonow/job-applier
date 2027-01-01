@@ -42,7 +42,11 @@ const buttonVariants = cva(
         cell: 'h-auto justify-start p-0 text-start whitespace-normal',
         inline: 'h-auto justify-start p-0 text-start whitespace-normal underline',
         /** Part of a line of text, in the type of that line. */
-        words: 'type-of-line inline h-auto p-0 text-start whitespace-normal underline',
+        words: 'inline h-auto p-0 text-start whitespace-normal underline',
+        'words-xs': 'inline h-auto p-0 text-start text-xs whitespace-normal underline',
+        'words-base': 'inline h-auto p-0 text-start text-base whitespace-normal underline',
+        'words-xl':
+          'inline h-auto p-0 text-start text-xl font-semibold whitespace-normal underline',
         tile: 'h-auto flex-col gap-2 py-6',
         row: 'h-9 justify-start gap-3 px-4',
         profile: 'h-auto justify-start gap-3 px-3 py-2',
