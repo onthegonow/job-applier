@@ -2,7 +2,8 @@ import { problem } from '@/lib/preview'
 import { Disclosure } from '@/components/Disclosure'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
-import { RefreshCw } from 'lucide-react'
+import { ClipboardCheck, RefreshCw } from 'lucide-react'
+import { Hint } from '../Hint'
 import { Button } from '@project/blocks/ui/button'
 import {
   Dialog,
@@ -287,9 +288,16 @@ export function GenerationControls({
         </Button>
       ) : (
         (state.status.data || state.generate.isError || state.status.isError) && (
-          <Button size="sm" variant="ghost" onClick={() => show(true)}>
-            {m.gen__result()}
-          </Button>
+          <Hint text={m.gen__result()}>
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              aria-label={m.gen__result()}
+              onClick={() => show(true)}
+            >
+              <ClipboardCheck />
+            </Button>
+          </Hint>
         )
       )}
       <Dialog open={report} onOpenChange={show}>

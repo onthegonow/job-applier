@@ -4,7 +4,8 @@ import { resumeSuggestions } from '@/plate/suggestion'
 import { SuggestionSummary } from '@/plate/SuggestionPanel'
 import { decisionsOf } from '@/plate/decisions'
 import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
-import { ChevronRight, GitBranch, Settings } from 'lucide-react'
+import { GitBranch, Settings } from 'lucide-react'
+import { Popover, PopoverContent, PopoverTrigger } from '@project/blocks/ui/popover'
 import { DocumentEditor, useSavedDocument } from '@/components/editor/DocumentEditor'
 import { useResumeGeneration } from '@/components/editor/Generation'
 import { openingPair, opposite, postingSide, views, withPosting } from '@/lib/comparison'
@@ -242,25 +243,12 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
                   ? [m.job__eu(), m.job__enterprise()]
                   : [mainTitle(region)]
                 : []
+          const derived = m.job__derivedFrom({ names: parents.join(' › ') })
           const picker = (
             <>
-              {parents.length > 0 && (
-                <div className="flex basis-full flex-wrap items-center gap-1 text-xs text-muted-foreground">
-                  <GitBranch className="size-3.5" aria-hidden="true" />
-                  {m.job__derivedFrom()}
-                  {parents.map((parent, index) => (
-                    <span key={parent} className="inline-flex items-center gap-1">
-                      {index > 0 && (
-                        <ChevronRight aria-hidden="true" className="size-3 rtl:rotate-180" />
-                      )}
-                      <strong className="font-medium text-foreground">{asI18n(parent)}</strong>
-                    </span>
-                  ))}
-                </div>
-              )}
               {!branch && (
                 <NativeSelect
-                  className="field-sizing-content"
+                  className="field-sizing-content max-w-48"
                   size="sm"
                   value={key}
                   disabled={busy}
@@ -278,6 +266,20 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
                     </NativeSelectOption>
                   ))}
                 </NativeSelect>
+              )}
+              {parents.length > 0 && (
+                <Popover>
+                  <Hint text={derived}>
+                    <PopoverTrigger asChild>
+                      <Button size="icon-sm" variant="ghost" aria-label={derived}>
+                        <GitBranch />
+                      </Button>
+                    </PopoverTrigger>
+                  </Hint>
+                  <PopoverContent align="start" className="w-auto max-w-64">
+                    <p className="text-sm">{derived}</p>
+                  </PopoverContent>
+                </Popover>
               )}
             </>
           )

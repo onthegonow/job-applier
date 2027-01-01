@@ -15,6 +15,7 @@ import { asI18n, m } from '@/i18n/messages'
 import { targetKey } from '@/lib/line-targets'
 import { problem } from '@/lib/preview'
 import { LiveEditor } from '@/plate/LiveEditor'
+import { Hint } from '../Hint'
 import { useAttribution, type DocumentKind } from './Attribution'
 import { DocumentPane } from './Comparison'
 import { GenerationControls, useProblem, type Generation } from './Generation'
@@ -178,16 +179,18 @@ export function DocumentEditor({
           )}
           {shown && (
             // Here and not in the editor, which a chosen requirement covers with its evidence.
-            <Button
-              size="sm"
-              variant="outline"
-              aria-pressed={printing}
-              disabled={(locked && !result) || !editor.pdf}
-              onClick={() => showEditor(!printing)}
-            >
-              {printing ? <PencilLine /> : <FileText />}
-              {printing ? m.lab__back() : m.lab__print()}
-            </Button>
+            <Hint text={printing ? m.lab__back() : m.lab__print()}>
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label={m.lab__print()}
+                aria-pressed={printing}
+                disabled={(locked && !result) || !editor.pdf}
+                onClick={() => showEditor(!printing)}
+              >
+                {printing ? <PencilLine /> : <FileText />}
+              </Button>
+            </Hint>
           )}
           {shown && tools}
         </>
