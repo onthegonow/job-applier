@@ -29,44 +29,35 @@ const reasons = [
 ] as const
 const nameOf = (reason: Reason) => reasons.find((each) => each.reason === reason)!.name()
 
-/** Archives jobs for a reason, or restores them. An archive can be undone right after it. */
+/** Archives a job for a reason, or restores it. An archive can be undone right after it. */
 export function useArchive() {
   const client = useQueryClient()
   const { mutate, isPending } = useArchiveJobs()
-  const set = (jobs: Job[], reason: Reason | null, after?: () => void) =>
+  const set = (job: Job, reason: Reason | null) =>
     mutate(
-      { jobs: jobs.map(({ id, version }) => ({ jobId: id, version })), reason },
+      { jobs: [{ jobId: job.id, version: job.version }], reason },
       {
         onSuccess: () => {
-          after?.()
           if (!reason) toast.dismiss(archived)
-          else if (!jobs.some((job) => job.hiddenFromTracker)) offerUndo(jobs, reason)
+          else if (!job.hiddenFromTracker) offerUndo(job, reason)
         },
         onError: () => toast.error(m.flow__archiveFailed(), { id: archived, toasterId: archived }),
       },
     )
-  const offerUndo = (jobs: Job[], reason: Reason) => {
-    const ids = new Set(jobs.map(({ id }) => id))
-    toast(
-      jobs.length === 1
-        ? m.flow__archivedOne({ reason: nameOf(reason), title: jobName(jobs[0]) })
-        : m.flow__archivedMany({ reason: nameOf(reason), count: jobs.length }),
-      {
-        ...{ id: archived, toasterId: archived, duration: 20_000 },
-        action: {
-          label: m.job__undo(),
-          // The list was read again since, so these are the versions that the archive left.
-          onClick: () => {
-            const now = client.getQueryData<TrackerData>(trackerKey)?.jobs ?? []
-            set(
-              now.filter(({ id, hiddenFromTracker }) => hiddenFromTracker && ids.has(id)),
-              null,
-            )
-          },
+  const offerUndo = (job: Job, reason: Reason) =>
+    toast(m.flow__archivedOne({ reason: nameOf(reason), title: jobName(job) }), {
+      ...{ id: archived, toasterId: archived, duration: 20_000 },
+      action: {
+        label: m.job__undo(),
+        // The list was read again since, so this is the version that the archive left.
+        onClick: () => {
+          const now = client
+            .getQueryData<TrackerData>(trackerKey)
+            ?.jobs.find(({ id, hiddenFromTracker }) => hiddenFromTracker && id === job.id)
+          if (now) set(now, null)
         },
       },
-    )
-  }
+    })
   return { set, isPending }
 }
 
@@ -85,7 +76,7 @@ export function ArchiveOne({ job }: { job: Job }) {
               className="-my-1.5"
               aria-label={m.flow__archiveAs({ reason: name(), title: jobName(job) })}
               disabled={isPending}
-              onClick={() => set([job], reason)}
+              onClick={() => set(job, reason)}
             >
               <Icon className="text-muted-foreground" />
             </Button>
@@ -105,7 +96,7 @@ export function Restore({ job }: { job: Job }) {
       variant="outline"
       aria-label={m.flow__restoreJob({ title: jobName(job) })}
       disabled={isPending}
-      onClick={() => set([job], null)}
+      onClick={() => set(job, null)}
     >
       <ArchiveRestore />
       {m.flow__restore()}
@@ -123,7 +114,7 @@ export function ArchivedFor({ job, why }: { job: Job; why: NonNullable<Job['arch
       aria-label={m.flow__archivedFor({ title: jobName(job) })}
       disabled={isPending}
       value={why.reason}
-      onChange={(event) => set([job], event.currentTarget.value as Reason)}
+      onChange={(event) => set(job, event.currentTarget.value as Reason)}
     >
       {reasons.map(({ reason, name }) => (
         <NativeSelectOption key={reason} value={reason}>
@@ -132,28 +123,4 @@ export function ArchivedFor({ job, why }: { job: Job; why: NonNullable<Job['arch
       ))}
     </NativeSelect>
   )
-}
-
-type Actions = { jobs: Job[]; restoring: boolean; clear: () => void }
-/** The same for every selected job at once. */
-export function ArchiveMany({ jobs, restoring, clear }: Actions) {
-  const { set, isPending } = useArchive()
-  const shared = {
-    size: 'sm',
-    variant: jobs.length ? 'default' : 'outline',
-    disabled: !jobs.length || isPending,
-  } as const
-  if (restoring)
-    return (
-      <Button {...shared} onClick={() => set(jobs, null, clear)}>
-        <ArchiveRestore />
-        {m.flow__restore()}
-      </Button>
-    )
-  return reasons.map(({ reason, name, Icon }) => (
-    <Button key={reason} {...shared} onClick={() => set(jobs, reason, clear)}>
-      <Icon />
-      {name()}
-    </Button>
-  ))
 }

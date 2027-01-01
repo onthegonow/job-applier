@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createTable, getCoreRowModel, type TableState } from '@tanstack/react-table'
 import {
@@ -25,7 +26,9 @@ import {
 } from '../src/lib/priorities'
 import { AttributionProvider } from '../src/components/editor/Attribution'
 import { CoveragePanel, type Finding } from '../src/components/editor/Requirements'
-import { keepInView } from '../src/lib/pane'
+import { keepInView, usePaneChoice } from '../src/lib/pane'
+import { groupings } from '../src/lib/tracker'
+import { byTrack, tabOf } from '../src/lib/tracks'
 import { moveColumn, orderedColumns, readLayout, clampWidth } from '../src/lib/table-layout'
 
 const ids = ['a', 'b', 'c', 'd']
@@ -64,6 +67,50 @@ void test('column layouts tolerate corrupt preferences, missing columns and new 
   assert.deepEqual(table.getState().columnSizing, { c: 213 })
   assert.equal(clampWidth(table.getColumn('a')!, 22), 48)
   assert.equal(clampWidth(table.getColumn('a')!, 1000), 800)
+})
+void test('the tabs above the jobs filter by track, and choices that are gone fall back', (t) => {
+  const tracks = [
+    { trackId: 'one', name: 'Product lead' },
+    { trackId: 'two', name: 'Clinic sales' },
+  ]
+  const job = (id: string, track: string | null, reason: string | null, chosen = false) => ({
+    ...{ id, standing: { track, reason, chosen, also: null, place: null, of: 0 } },
+  })
+  const jobs = [
+    job('placed', 'two', 'Synthetic reason.'),
+    job('by hand', 'one', null, true),
+    job('in none', null, 'Synthetic reason.'),
+    job('none by hand', null, null, true),
+    job('not read yet', null, null),
+  ]
+  assert.deepEqual(
+    byTrack(tracks, jobs).map((tab) => [tab.id, tab.jobs.map(({ id }) => id)]),
+    [
+      ['all', jobs.map(({ id }) => id)],
+      ['one', ['by hand']],
+      ['two', ['placed']],
+      ['other', ['in none', 'none by hand']],
+    ],
+  )
+  assert.equal(tabOf(tracks, 'two'), 'two')
+  assert.equal(tabOf(tracks, 'other'), 'other')
+  for (const saved of [null, 'removed']) assert.equal(tabOf(tracks, saved), 'all')
+  assert.equal(tabOf([], 'other'), 'all')
+
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  t.after(() =>
+    before
+      ? Object.defineProperty(globalThis, 'localStorage', before)
+      : Reflect.deleteProperty(globalThis, 'localStorage'),
+  )
+  const groupedBy = (saved: string) => {
+    const value = { getItem: () => saved }
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value })
+    const Chosen = () => usePaneChoice('tracker-group-by', 'progress', groupings)[0]
+    return renderToStaticMarkup(createElement(Chosen))
+  }
+  assert.equal(groupedBy('track'), 'progress')
+  assert.equal(groupedBy('company'), 'company')
 })
 void test('moving and pinning preserve header and cell alignment through hiding, reload and reset', () => {
   const table = grid()
