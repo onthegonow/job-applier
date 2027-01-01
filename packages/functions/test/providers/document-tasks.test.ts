@@ -427,7 +427,7 @@ const alike = (earlier: string) => ({
   matches: [{ requirement: 'R1', earlier, relation: 'same', part: '', reason: 'Both sell.' }],
 })
 
-void test('a run has the requirements compared first, once, and refuses one that was not asked', async (t) => {
+void test('a run compares the requirements once, and looks an earlier résumé up only when asked', async (t) => {
   const kit = await writing(t, 'scripted')
   const text = await approvedElsewhere(kit, ['Win company customers'])
   kit.plan({ answer: [alike('E2'), alike('E1'), draft, review] })
@@ -445,6 +445,45 @@ void test('a run has the requirements compared first, once, and refuses one that
   kit.plan({ answer: [draft, review] })
   assert.equal((await kit.finished(await kit.generate())).status, 'completed')
   assert.equal(kit.prompts().length, 6, 'nothing is compared twice')
+
+  // Once the résumé of that line is saved as it was sent, the writer can ask for it, in one more task.
+  const page = [text, 'Led a team of six.'].map((each, i) => `<p data-field="t${i}">${each}</p>`)
+  const snapshot = {
+    ...{ region: 'eu', resume: `<main class="page">${page.join('')}</main>`, pages: [] },
+    ...{ letter: '', letterVersion: '' },
+  }
+  await kit.db
+    .insertInto('jobApplierSubmissions')
+    .values({ jobId: '43', submittedAt: '2026-10-01', snapshotJson: JSON.stringify(snapshot) })
+    .execute()
+  const { lineId } = await kit.db
+    .selectFrom('jobApplierApprovedLines')
+    .select('lineId')
+    .executeTakeFirstOrThrow()
+  const atMs = Date.parse('2026-10-01')
+  await kit.db
+    .insertInto('jobApplierLineApprovals')
+    .values({ lineId, how: 'submitted', atMs })
+    .execute()
+  kit.plan({ answer: [{ lookUp: ['A1'] }, draft, review] })
+  const asking = await kit.finished(await kit.generate())
+  assert.equal(asking.status, 'completed')
+  assert.ok(asking.tasks.every(({ prompt }) => prompt === null))
+  const lookedUp = kit
+    .prompts()
+    .slice(6)
+    .map((prompt) => (givenIn(prompt) as { lookedUp?: object[] }).lookedUp)
+  const whole = {
+    lines: ['A1'],
+    approval: 'submitted 2026-10-01',
+    text: text + '\nLed a team of six.',
+  }
+  assert.deepEqual(
+    lookedUp.map((each) => each?.map(({ from: _, ...rest }: { from?: string }) => rest)),
+    [undefined, [whole], [whole]],
+  )
+  assert.match(kit.prompts()[6], /"lookUp":\["A1"\]/)
+  assert.doesNotMatch(kit.prompts()[7], /may first ask/)
 })
 
 void test('a long list is compared in parts, and one that fails shows as failed', async (t) => {

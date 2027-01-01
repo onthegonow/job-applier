@@ -76,6 +76,8 @@ void test('each pause and wait lasts as long as it should', () => {
     'generateReviewedDocument: tpl,Wait out the usage limit on the coverage ,item,again,':
       'judgeWait',
     'generateReviewedDocument: tpl,Wait out the usage limit on the draft ,item,again,': 'draftWait',
+    'generateReviewedDocument: tpl,Wait out the usage limit on the full draft ,item,again,':
+      'fullWait',
     'generateReviewedDocument: tpl,Wait out the usage limit on the review ,item,again,':
       'reviewWait',
     'interviewReply: Approve the interview reply': '',

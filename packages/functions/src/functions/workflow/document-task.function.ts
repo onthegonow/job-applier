@@ -5,6 +5,7 @@ import {
   acceptDraft,
   acceptReview,
   draftTask,
+  lookUpIn,
   reviewTask,
 } from '../../job-applier/document-model.js'
 import { beingAnswered } from '../../job-applier/activity.js'
@@ -30,12 +31,13 @@ import {
   PageFit,
   Proposal,
   ResumeCoverage,
+  ResumesAsked,
   ReviewAnswer,
   ReviewRequest,
   ReviewedDocument,
   Written,
 } from '../../job-applier/outline.schemas.js'
-import { approvedLinesFor } from '../../learning/approved-lines.js'
+import { approvedLinesFor, resumesOf } from '../../learning/approved-lines.js'
 import { recordSuggestions } from '../../learning/learning-store.js'
 import { preferencesFor } from '../../learning/preferences.js'
 import { collectTask, startTask } from '../../providers/registry.js'
@@ -153,6 +155,18 @@ export const startDocumentDraft = pikkuSessionlessFunc({
   func: async ({ kysely, logger }, { provider, data }, { workflowStep }) => {
     const preferences = await preferencesFor({ kysely, logger }, data, workflowStep?.runId)
     return startTask(kysely, request(workflowStep, draftTask(data, preferences)), provider)
+  },
+})
+export const lookUpResumes = pikkuSessionlessFunc({
+  description:
+    'Say whether the writer asks for the résumé that an approved line stood in, and find it.',
+  auth: false,
+  input: DraftAnswer,
+  output: ResumesAsked,
+  func: async ({ kysely }, { data, task }) => {
+    const ids = lookUpIn(await collectTask(kysely, task, draftTask(data).schema))
+    if (!ids) return { asked: false, resumes: [] }
+    return { asked: true, resumes: await resumesOf(kysely, data.approvedLines ?? [], ids) }
   },
 })
 export const saveDocumentDraft = pikkuSessionlessFunc({

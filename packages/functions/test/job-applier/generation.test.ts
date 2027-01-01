@@ -299,6 +299,17 @@ void test('a résumé answer names only known lines, requirements and parts', as
     writeDocument(given('sales'), async () => answered(edit)),
     /stays under the employer/,
   )
+  // Instead of a draft it may ask for the résumé of a line that was supplied, and only once.
+  const takes = (data: Parameters<typeof draftTask>[0], ...lookUp: string[]) =>
+    draftTask(data).schema.safeParse({ lookUp }).success
+  const placed = { ...given('summary'), lookedUp: [] }
+  assert.deepEqual(
+    [takes(given('summary'), 'A1'), takes(given('summary'), 'A2'), takes(given('summary'))],
+    [true, false, false],
+  )
+  assert.deepEqual([takes(input, 'A1'), takes(placed, 'A1')], [false, false])
+  assert.match(draftTask(placed).prompt, /not saved any more/)
+  assert.doesNotMatch(draftTask(input).prompt, /lookUp|lookedUp/)
   const reused = await writeDocument(given('summary'), async () => answered(edit))
   assert.equal(reused.changes[0].approvedFor, line.from)
   // An adaptation says so, and names only a line that was supplied and may go there.

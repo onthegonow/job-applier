@@ -11,7 +11,11 @@ import { words } from '../job-applier/document-evidence.js'
 import { editorSnapshot, hasCopy, hasEditor, jobFolder, jobRegion } from '../job-applier/drafts.js'
 import { readDraft } from '../job-applier/letters.js'
 import { MissingPostingError, PostingArchiveError } from '../job-applier/missing-posting.js'
-import type { ApprovedLine, DocumentContext } from '../job-applier/outline.schemas.js'
+import type {
+  ApprovedLine,
+  DocumentContext,
+  LookedUpResume,
+} from '../job-applier/outline.schemas.js'
 import { editorRequirements, requirementId } from '../job-applier/requirements.js'
 import { digest, jobApplierPaths, loadCatalog } from '../job-applier/storage.js'
 import { submitted } from '../job-applier/submission.js'
@@ -27,6 +31,7 @@ import {
   linesOf,
   lineUses,
   recordExport,
+  resumeText,
   sectionsOfKind,
   sentDocuments,
   surroundings,
@@ -633,6 +638,37 @@ export async function approvedLinesFor(
     lines.push(offer)
   }
   return { lines, left: offers.length - lines.length }
+}
+/**
+ * The résumés that the writer asks for by the ids of its offers, as they were submitted or approved,
+ * the newest first. Two lines of the same one give it once. One that is not saved any more is left out.
+ */
+export async function resumesOf(
+  db: Db,
+  offers: Pick<Offer, 'id' | 'text'>[],
+  ids: string[],
+  paths = jobApplierPaths(),
+): Promise<z.infer<typeof LookedUpResume>[]> {
+  const usesOf = await lineUses(db, 'resume')
+  const found: z.infer<typeof LookedUpResume>[] = []
+  for (const { id, text: line } of offers.filter((offer) => ids.includes(offer.id))) {
+    const approvals = usesOf(line)
+      .filter(({ adapted }) => !adapted)
+      .flatMap((use) => use.approvals.map((approval) => ({ ...approval, from: use.job.name })))
+    for (const approval of approvals) {
+      const saved = (await approvedDocument(db, approval.id, paths))?.saved
+      const text = saved && resumeText(saved)
+      if (!text) continue
+      const same = found.find((each) => each.text === text)
+      if (same) same.lines.push(id)
+      else
+        found.push({
+          ...{ lines: [id], from: approval.from, approval: approvalText(approval), text },
+        })
+      break
+    }
+  }
+  return found
 }
 /** How and when, such as “submitted 2026-12-28”. */
 const approvalText = ({ how, atMs }: { how: How; atMs: number | null }) =>

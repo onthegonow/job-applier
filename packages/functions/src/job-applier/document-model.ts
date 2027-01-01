@@ -11,6 +11,7 @@ import {
 import {
   Critique,
   LetterFocus,
+  LookUp,
   ResumeAnswer,
   StatusBefore,
   Verification,
@@ -61,6 +62,15 @@ const length = (pages: number) =>
 /** Follows the sentence on who a job is with that its company only posted for somebody else. */
 const postedForRule =
   ' This outranks every other rule here: where one asks for the employer, its name, its work or a reason to join it, that is the client.'
+/** Whether the writer may still ask for the résumé that an approved line stood in. */
+const mayLookUp = ({ document, approvedLines, lookedUp }: Context) =>
+  document === 'resume' && !!approvedLines?.length && !lookedUp
+const lookUpPrompt =
+  'Only when you cannot tell what an approved line means or in which of its fields it fits, and knowing it would change your edits, you may first ask for the résumé it stood in. Then return only {"lookUp":["A1"]}, with the ids of one or two approved lines and nothing else. You get the text once, and then give your answer. In every other case, give your answer now.'
+const lookedUpRule =
+  'lookedUp holds the whole résumé that approved lines stood in, as it was saved then. Its lines names them by id. Use it only to understand those lines and to place them. It is no source of facts or wording and no reason for any other edit: everything else in it stays there.'
+const notSaved =
+  'The résumé that you asked for is not saved any more. Judge the approved lines by what is supplied here.'
 const stageRequest = (stage: Stage, data: Context, prompt: string, preferences: string) => ({
   effort: stage === 'Review and amend' ? ('high' as const) : ('medium' as const),
   prompt: [
@@ -72,6 +82,7 @@ const stageRequest = (stage: Stage, data: Context, prompt: string, preferences: 
           ...(data.approvedLines?.length ? [letterLines] : []),
         ]
       : [resumePrompt]),
+    ...(data.lookedUp?.length ? [lookedUpRule] : []),
     ...(data.postedFor ? [data.postedFor + postedForRule] : []),
     ...(data.page
       ? [resumePagePrompt(data.maxPages ?? 1)]
@@ -204,14 +215,27 @@ export const acceptDraft = (data: Context, answer: unknown) => ({
   ...parseDocument(data, answer),
   ...(data.document === 'letter' && { focus: chosenFocus(data, answer) }),
 })
+/** The approved lines whose résumé the writer asks for before it writes. Undefined for a draft. */
+export const lookUpIn = (answer: unknown) => LookUp.safeParse(answer).data?.lookUp
 /** The writer's task, for whichever assistant does it. */
-export const draftTask = (data: Context, preferences = '') => ({
-  ...stageRequest('Generate', data, draftPrompt(data), preferences),
-  schema: answerSchema(data, data.document === 'letter' ? letterDraft.shape : {}, (answer) =>
-    acceptDraft(data, answer),
-  ),
-  deadlineMs: timeLimit,
-})
+export function draftTask(data: Context, preferences = '') {
+  const prompt = [
+    draftPrompt(data),
+    ...(mayLookUp(data) ? [lookUpPrompt] : []),
+    ...(data.lookedUp && !data.lookedUp.length ? [notSaved] : []),
+  ].join('\n')
+  const answer = answerSchema(data, data.document === 'letter' ? letterDraft.shape : {}, (given) =>
+    acceptDraft(data, given),
+  )
+  const asks = LookUp.refine(({ lookUp }) =>
+    lookUp.every((id) => data.approvedLines?.some((line) => line.id === id)),
+  )
+  return {
+    ...stageRequest('Generate', data, prompt, preferences),
+    schema: mayLookUp(data) ? z.union([answer, asks]) : answer,
+    deadlineMs: timeLimit,
+  }
+}
 const amended = z.object({ critique: Critique, validation: Verification })
 const letterVerdict = [
   'focus is the choice that the writer made before writing: the ranks of the requirements the letter is built around, its angle and why. Check the letter against it. Where the letter does not tell that story, correct it within these rules and from the factual sources. In coverage, say whether it tells it.',
