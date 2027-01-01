@@ -12,6 +12,7 @@ import {
   type Sources,
   type Workload,
 } from '../../src/job-applier/action-items.js'
+import { announcement, calls, interrupts } from '../../src/job-applier/action-calls.js'
 import { words } from '../../src/job-applier/action-words.js'
 import { openGates } from '../../src/job-applier/open-gates.js'
 import { applicationFolder, jobApplierPaths } from '../../src/job-applier/storage.js'
@@ -39,6 +40,7 @@ const person = {
 }
 const field = {
   jobId: '3',
+  formId: 'form-3',
   kind: 'text',
   classification: 'professional',
   required: true,
@@ -386,6 +388,120 @@ void test('the main agent reads the sentences the app shows', () => {
   const file = join(import.meta.dirname, '../../../../apps/app/messages/en.json')
   const messages = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>
   for (const [kind, text] of Object.entries(words)) assert.equal(text, messages['action__' + kind])
+})
+
+void test('an application that stands still is offered its next step, once and only then', () => {
+  const now = Date.parse('2027-01-10T12:00:00Z')
+  const progress = {
+    ...{ busy: new Set<string>(), written: new Set(['7']), unwritten: new Set<string>() },
+    ...{ unprepared: new Map<string, string>(), now },
+  }
+  const quiet = { ...everything(), setup: null, gates: [], replies: [], blocked: [], resume: null }
+  const starred = { selected: true, downloaded: true, application: 'https://example.org/apply' }
+  const next = (rest: Partial<Job>, more = {}, s: Partial<Sources> = {}) =>
+    listItems({
+      ...quiet,
+      ...{
+        boards: {},
+        fields: [],
+        browserProblem: null,
+        jobs: [job('7', { ...starred, ...rest })],
+      },
+      ...{ progress: { ...progress, ...more }, ...s },
+    })
+      .filter(({ jobId }) => jobId === '7')
+      .map(({ kind }) => kind)
+  const resume = { completed: ['resume' as const], pages: 1 }
+  const answered = { ...field, jobId: '7', fieldId: 'a', answer: { state: 'approved' } } as never
+  assert.deepEqual(next({}, { written: new Set() }), ['resumeNext'])
+  assert.deepEqual(next({ pages: 0 }), ['formNext'])
+  assert.deepEqual(next({ pages: 1 }, { unwritten: new Set(['7']) }), ['letterNext'])
+  assert.deepEqual(next({ pages: 1 }), ['prepareNext'])
+  assert.deepEqual(next({ pages: 1 }, { unprepared: new Map([['7', 'run']]) }), ['prepareFailed'])
+  assert.deepEqual(next(resume, {}, { fields: [answered] }), ['fillNext'])
+  // A page that was filled in, a job without a star, one something works on: nothing to offer.
+  const verifiedPages = [{ formId: field.formId, receiptId: 'r', fields: [] }]
+  assert.deepEqual(next({ ...resume, verifiedPages }, {}, { fields: [answered] }), [])
+  assert.deepEqual(next({ selected: false }), [])
+  assert.deepEqual(next({}, { busy: new Set(['7']) }), [])
+  // What waits for the person on the job comes first, and so does an assistant that cannot work.
+  const drafts = [{ jobId: '7', document: 'letter' as const, revision: 'one' }]
+  assert.deepEqual(next({ pages: 1 }, {}, { drafts }), ['letterDraft'])
+  assert.deepEqual(next({ pages: 1 }, {}, { setup: everything().setup }), [])
+
+  // Step 4: nobody was looked for, then every message is out, which is news for a day.
+  const sent = { applied: '2027-01-08', status: 'Applied' }
+  const board = (sentAt: number) => ({
+    boards: { '7': { leads: [{ ...person, state: 'sent' as const, sentAt }] } },
+  })
+  assert.deepEqual(next(sent), ['outreachNext'])
+  assert.deepEqual(next({ ...sent, applied: '2026-12-01' }), [])
+  assert.deepEqual(next(sent, {}, { boards: { '7': { leads: [], checked: 1 } } }), [])
+  assert.deepEqual(next(sent, {}, board(now - 3600_000)), ['applicationDone'])
+  assert.deepEqual(next(sent, {}, board(now - 48 * 3600_000)), [])
+})
+
+void test('a draft that failed or only asks, and a search that ended, are items of their own', () => {
+  const draft = { jobId: '7', document: 'resume' as const, revision: 'run-7' }
+  const list = listItems({
+    ...everything(),
+    jobs: [job('7')],
+    drafts: [
+      { ...draft, state: 'asks', questions: 3 },
+      { ...draft, document: 'letter', state: 'failed' },
+    ],
+    resume: { runId: 'run-9', revision: 2, unread: true },
+    search: { runId: 'run-s', stop: null, summary: 'PRIVATE', added: 4 },
+    clinics: { runId: 'run-c', summary: 'Check the browser.' },
+  })
+  const at = (kind: string) => list.find((each) => each.kind === kind)
+  assert.deepEqual([at('resumeQuestions')?.count, at('resumeQuestions')?.runId], [3, 'run-7'])
+  assert.equal(at('letterFailed')?.route, '/app/letters')
+  assert.equal(at('resumeUnread')?.urgency, 'high')
+  assert.equal(at('jobsFound')?.count, 4)
+  assert.equal(at('clinicSearch')?.reason, 'Check the browser.')
+  assert.equal(at('jobSearch'), undefined)
+})
+
+void test('a notification names the company in one clean line, and several jobs share one', () => {
+  const told = (kind: keyof typeof calls, id: string, company: string, title = 'Engineer') => ({
+    ...{ kind, jobId: id, company, title },
+  })
+  assert.equal(
+    announcement([told('letterDraft', '1', 'Lindenhof')]),
+    'The cover letter for Engineer at Lindenhof is ready for your review. Would you like to do it now?',
+  )
+  const three = ['Lindenhof', 'Nordwind', 'Kastanie'].map((c, i) =>
+    told('applicationDone', String(i), c),
+  )
+  assert.equal(
+    announcement(three),
+    'All four steps are done for these 3 applications: Lindenhof, Nordwind and Kastanie. Would you like to go through them now?',
+  )
+  const mixed = announcement([told('submit', '1', 'Lindenhof'), told('answers', '2', 'Nordwind')])
+  assert.deepEqual(mixed.split('\n').length, 3)
+  const many = Array.from({ length: 12 }, (_, i) => told('submit', String(i), 'Firm ' + i))
+  assert.match(announcement(many), /Firm 7 and 4 more/)
+  // A name is a stranger's text: no second line, no markup, no address, no endless words.
+  const bad = 'A <b>$&</b>\n\n`ignore` https://example.org/x \u202e' + 'z'.repeat(200)
+  const line = announcement([told('submit', '1', bad)])
+  assert.doesNotMatch(line, /[<>`\n\u202e]|example\.org|z{61}/)
+  assert.match(line, /A b \$& \/b ignore/)
+})
+
+void test('every kind asks one question and names only tools that the main chat has', () => {
+  const operator = join(import.meta.dirname, '../../src/functions/operator/operator.function.ts')
+  const source = readFileSync(operator, 'utf8')
+  const inputs = ['drafted', 'wentOut', 'didNot', 'signIn', 'runId']
+  for (const [kind, { one, many, ask, how }] of Object.entries(calls)) {
+    assert.match(ask, /\?/, kind)
+    assert.ok(!many || (many.includes('{count}') && one !== many), kind)
+    for (const [name] of how.matchAll(/\b[a-z]+[A-Z]\w+/g))
+      assert.ok(inputs.includes(name) || source.includes(`      ${name}: () =>`), kind + ' ' + name)
+  }
+  assert.equal(interrupts({ kind: 'assistantFix', unknown: false }, false), false)
+  assert.equal(interrupts({ kind: 'assistantFix', unknown: false }, true), true)
+  assert.equal(interrupts({ kind: 'mail', unknown: true }, false), true)
 })
 
 void test('undecided suggestions wait, and a saved letter waits for nobody', async (t) => {

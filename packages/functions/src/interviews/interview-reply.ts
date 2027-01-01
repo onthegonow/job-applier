@@ -304,15 +304,39 @@ export async function repliesForPerson(db: Store, workflows: Workflows | undefin
   const rows = await db
     .selectFrom(replies)
     .selectAll()
-    .where((eb) => eb.or([eb('outcome', 'is', null), eb('outcome', '=', 'uncertain')]))
+    .where((eb) =>
+      eb.or([
+        eb('outcome', 'is', null),
+        eb('outcome', '=', 'uncertain'),
+        // One that the person settled themselves is no news to them.
+        eb.and([
+          eb('outcome', 'in', ['failed', 'unavailable', 'notSent']),
+          eb('settledBy', 'is', null),
+        ]),
+      ]),
+    )
     .orderBy('createdMs')
     .execute()
-  const out: { id: string; jobId: string; runId: string | null; state: 'review' | 'uncertain' }[] =
-    []
+  const out: {
+    id: string
+    jobId: string
+    runId: string | null
+    state: 'review' | 'uncertain' | 'failed'
+  }[] = []
   for (const row of rows) {
     const state = await stateOf(row, workflows)
-    if (state === 'review' || state === 'uncertain')
-      out.push({ id: row.id, jobId: row.jobId, runId: row.runId, state })
+    const at = { id: row.id, jobId: row.jobId, runId: row.runId }
+    if (state === 'review' || state === 'uncertain') out.push({ ...at, state })
+    // A newer reply to the same company takes its place.
+    else if (state === 'failed' || state === 'unavailable' || state === 'notSent') {
+      const newer = await db
+        .selectFrom(replies)
+        .select('id')
+        .where('jobId', '=', row.jobId)
+        .where('createdMs', '>', row.createdMs)
+        .executeTakeFirst()
+      if (!newer) out.push({ ...at, state: 'failed' })
+    }
   }
   return out
 }

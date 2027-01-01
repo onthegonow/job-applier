@@ -206,7 +206,11 @@ function NeedRow({ need, job }: { need: Need; job?: Job }) {
   const kind = action?.kind
   const text = !kind
     ? m.action__stalled()
-    : kind === 'answers' || kind === 'rulesReady'
+    : kind === 'answers' ||
+        kind === 'rulesReady' ||
+        kind === 'jobsFound' ||
+        kind === 'clinicsFound' ||
+        kind === 'resumeQuestions'
       ? m[`action__${kind}`]({ count: action.count ?? 0 })
       : m[`action__${kind}`]()
   const Icon =
