@@ -115,15 +115,16 @@ void test('a second caller joins a run that is still working', async (t) => {
   assert.equal(await runs(), 1)
 })
 
-for (const status of ['running', 'suspended', 'compensating'] as const)
-  void test(`a ${status} run has not ended, so it is returned`, async (t) => {
-    const { store, start, runs } = await setup(t)
-    const { runId } = await start('when-finished')
+void test('a running, suspended or compensating run has not ended, so it is returned', async (t) => {
+  const { store, start, runs } = await setup(t)
+  const { runId } = await start('when-finished')
+  for (const status of ['running', 'suspended', 'compensating'] as const) {
     await store.updateRunStatus(runId, status)
     for (const again of ['never', 'when-finished'] as const)
-      assert.deepEqual(await start(again), { runId, started: false })
-    assert.equal(await runs(), 1)
-  })
+      assert.deepEqual(await start(again), { runId, started: false }, status)
+  }
+  assert.equal(await runs(), 1)
+})
 
 void test('a caller that died before saving the key leaves a run the next caller finds', async (t) => {
   const { kysely, store, start, runs, savedId, forget } = await setup(t)
@@ -201,7 +202,7 @@ void test('a workflow still starts after another with the same key had its run d
   assert.equal((await store.getRun(other.runId))?.workflow, 'researchCompany')
 })
 
-void test('never does not repeat finished work whose run was deleted', async (t) => {
+void test('finished work whose run was deleted is repeated by when-finished only', async (t) => {
   const { pikkuKysely, steps, start, runs, savedId } = await setup(t)
   const { runId } = await start('never')
   await start('never')
@@ -210,15 +211,7 @@ void test('never does not repeat finished work whose run was deleted', async (t)
   assert.equal(await runs(), 0)
   assert.equal(steps.turns, 1)
   assert.equal(await savedId(), runId)
-})
 
-void test('when-finished starts again after its run was deleted', async (t) => {
-  const { pikkuKysely, start, savedId } = await setup(t)
-  const { runId } = await start('when-finished')
-  await start('never')
-  assert.equal(await savedId(), runId)
-  const runService = new KyselyWorkflowRunService(pikkuKysely)
-  await runService.deleteRun(runId)
   const next = await start('when-finished')
   assert.equal(next.started, true)
   assert.notEqual(next.runId, runId)
@@ -318,7 +311,7 @@ void test('a program that holds the database is waited for, and a killed one los
     console.log('reads'); setInterval(() => {}, 1000)`)
   await save('beside a reader')
   await other(`db.exec('begin immediate'); ${insert('by a writer')}; console.log('writes');
-    setTimeout(() => db.exec('commit'), 200)`)
+    setTimeout(() => db.exec('commit'), 50)`)
   await save('after a writer')
   // What it saved is only in the log beside the file when it is killed.
   const killed = await other(

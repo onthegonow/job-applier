@@ -42,7 +42,7 @@ const schedules = [
   'wakeWaitingThread',
 ]
 
-async function start(preview: string) {
+async function startPreview() {
   const root = mkdtempSync(join(tmpdir(), 'job-applier-server-'))
   syntheticFiles(root)
   const file = join(root, 'data/pikku.db')
@@ -52,7 +52,7 @@ async function start(preview: string) {
     -- The copy was made long after the message's 15-second pause.
     update workflow_step set created_at='2026-01-01T00:00:00.000Z',updated_at='2026-01-01T00:00:00.000Z';
     update workflow_runs set created_at='2026-01-01T00:00:00.000Z',updated_at='2026-01-01T00:00:00.000Z'`)
-  if (preview) writeFileSync(join(root, 'job-applier-preview.json'), '{}')
+  writeFileSync(join(root, 'job-applier-preview.json'), '{}')
   const rows = () =>
     Object.fromEntries(
       work.map((table) => [table, db.prepare(`select * from ${table} order by 1`).all()]),
@@ -73,14 +73,16 @@ async function start(preview: string) {
         PIKKU_DATA_DIR: join(root, 'data'),
         PIKKU_DATABASE_FILE: file,
         BETTER_AUTH_SECRET: 'synthetic-secret-for-tests-only-00000000',
-        JOB_APPLIER_PREVIEW: preview,
+        JOB_APPLIER_PREVIEW: '1',
       },
     },
   )
   let output = ''
   child.stdout.on('data', (chunk) => (output += chunk))
   child.stderr.on('data', (chunk) => (output += chunk))
-  await until('the server', () => /READY \d+/.test(output) || child.exitCode !== null, 20_000)
+  const ready = () =>
+    until('the server', () => /READY \d+/.test(output) || child.exitCode !== null, 20_000)
+  await ready()
   const port = /READY (\d+)/.exec(output)?.[1]
   assert.ok(port, output)
   const origin = 'http://127.0.0.1:' + port
@@ -90,6 +92,12 @@ async function start(preview: string) {
     before,
     rows,
     queue,
+    /** Starts the same data as the app itself, without the flag and the marker. */
+    async goLive() {
+      output = ''
+      child.kill('SIGUSR2')
+      await ready()
+    },
     output: () => output,
     schedules: () => JSON.parse(/ARMED (.*)/.exec(output)![1]) as string[],
     /** The unfinished runs that something has worked on. */
@@ -123,17 +131,8 @@ void test(
   'saved work that a normal start resumes stays still in a preview, where local edits still save',
   { timeout: 60_000 },
   async (t) => {
-    // The same data with and without the flag, started together: each start takes about a second.
-    // Both are ready before the first look, and the unflagged one then gets time to resume its
-    // work, so the preview has had at least as long.
-    const [app, live] = await Promise.all([start('1'), start('')])
+    const app = await startPreview()
     t.after(app.close)
-    t.after(live.close)
-    await until('the unflagged app to resume everything', () => live.resumed().length === 4, 20_000)
-    await until('a way out', () => live.calls().length, 20_000)
-    assert.match(live.output(), /Workflow recovery: 1 sleeps woken/)
-    assert.deepEqual(live.schedules(), schedules)
-
     assert.deepEqual(app.schedules(), [])
     assert.deepEqual(app.calls(), [])
     assert.doesNotMatch(app.output(), /Running scheduled task|Workflow recovery/)
@@ -197,6 +196,15 @@ void test(
     assert.deepEqual(app.rows(), state.rows)
     assert.equal(app.queue(), state.queue)
     assert.deepEqual(app.calls(), [])
+    assert.deepEqual(app.resumed(), [])
+    assert.doesNotMatch(app.output(), /Running scheduled task|Workflow recovery/)
+
+    // All of that would have moved without the flag: the same data, started as the app itself.
+    await app.goLive()
+    await until('the unfinished work to go on', () => app.resumed().length === 4, 20_000)
+    await until('a way out', () => app.calls().length, 20_000)
+    assert.match(app.output(), /Workflow recovery: 1 sleeps woken/)
+    assert.deepEqual(app.schedules(), schedules)
   },
 )
 

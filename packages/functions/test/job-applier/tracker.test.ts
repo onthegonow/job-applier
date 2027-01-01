@@ -1070,7 +1070,8 @@ void test('browser verification survives a closed handoff and invalidates only a
   await assert.rejects(updateTracker(db, store, { jobId, version: 1, verification }, paths))
 })
 
-async function confirmsOnce(t: TestContext, start: string, ends: string) {
+/** A job of this status whose form is filled in and verified, so the person can confirm it. */
+async function readyToConfirm(t: TestContext, status: string) {
   const { db, store, paths, capture, close } = await setup()
   t.after(close)
   const jobId = '42'
@@ -1114,12 +1115,22 @@ async function confirmsOnce(t: TestContext, start: string, ends: string) {
     .set({
       dataJson: JSON.stringify({
         ...JSON.parse(row.dataJson),
-        status: start,
+        status,
         baseline: { status: 'New' },
       }),
     })
     .where('jobId', '=', jobId)
     .execute()
+  return { db, store, paths, jobId, meta, answerId, confirm: () => confirm(ready.version) }
+}
+void test('confirming a submission keeps an interview status and records the date', async (t) => {
+  const { confirm } = await readyToConfirm(t, 'Interview Requested')
+  const { applied, status, baseline } = await confirm()
+  assert.match(applied, /^\d{4}-\d{2}-\d{2}$/)
+  assert.deepEqual([status, baseline], ['Interview Requested', { status: 'Applied' }])
+})
+void test('tray confirmation freezes the verified revision and steps once, leaving outreach open', async (t) => {
+  const { db, store, paths, jobId, meta, answerId, confirm } = await readyToConfirm(t, 'New')
   // One tracked change of the person's own is open with a reply, one was accepted, one has no record.
   const place = { jobId, document: 'resume' as const, region: 'eu' as const, run: 'manual' }
   const mark = (type: string) => ({ suggestion_c1: { id: 'c1', userId: 'local', type } })
@@ -1145,13 +1156,13 @@ async function confirmsOnce(t: TestContext, start: string, ends: string) {
   ]
   await recordComments(db, place, entries)
   await recordComments(db, place, entries)
-  const saved = await confirm(ready.version)
+  const saved = await confirm()
   assert.match(saved.applied, /^\d{4}-\d{2}-\d{2}$/)
   assert.ok(Date.parse(saved.submittedAt!))
-  assert.equal(saved.status, ends)
+  assert.equal(saved.status, 'Applied')
   assert.deepEqual(saved.baseline, { status: 'Applied' })
   const { version } = saved
-  await assert.rejects(confirm(version))
+  await assert.rejects(updateTracker(db, store, { jobId, version, confirmSubmission: true }, paths))
   await assert.rejects(
     updateTracker(db, store, { jobId, version, patch: { applied: '', status: 'New' } }, paths),
   )
@@ -1215,11 +1226,7 @@ async function confirmsOnce(t: TestContext, start: string, ends: string) {
     [unsaved.snapshot, unsaved.frozen, history(unsaved)],
     [null, false, history(old)],
   )
-}
-void test('tray confirmation freezes the verified revision and steps once, leaving outreach open', (t) =>
-  confirmsOnce(t, 'New', 'Applied'))
-void test('confirming a submission keeps an interview status and records the date', (t) =>
-  confirmsOnce(t, 'Interview Requested', 'Interview Requested'))
+})
 
 void test('archived opportunities stay discoverable by ID and restore with their star and progress', async (t) => {
   const { db, store, paths, close } = await setup()

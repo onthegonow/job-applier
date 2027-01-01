@@ -70,17 +70,12 @@ const counts = {
   undecided: 1,
 }
 
-void test('a dry run counts and writes nothing', async (t) => {
+void test('a dry run writes nothing, then accept and reject are recovered, the unclear one as unknown, and once', async (t) => {
   const { db, events } = await past(t)
-  const result = await recoverDecisions(db)
-  assert.deepEqual(result, { written: false, ...counts })
+  assert.deepEqual(await recoverDecisions(db), { written: false, ...counts })
   assert.deepEqual(await events(), [])
-  assert.deepEqual(await db.selectFrom('jobApplierLearningRuns').selectAll().execute(), [])
-  assert.deepEqual(await db.selectFrom('jobApplierLearningSuggestions').selectAll().execute(), [])
-})
-
-void test('accept and reject are recovered, the unclear one is unknown, and a repeat adds nothing', async (t) => {
-  const { db, events } = await past(t)
+  for (const table of ['jobApplierLearningRuns', 'jobApplierLearningSuggestions'] as const)
+    assert.deepEqual(await db.selectFrom(table).selectAll().execute(), [], table)
   assert.deepEqual(await recoverDecisions(db, { write: true }), { written: true, ...counts })
   const rows = await events()
   assert.deepEqual(

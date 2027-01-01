@@ -95,17 +95,23 @@ async function openWriter(t: TestContext, file: string) {
   await new Promise((resolve) => child.stdout.once('data', resolve))
 }
 
-const copy = (...args: string[]) => run([], args)
-function run(options: string[], args: string[]) {
+/** Runs the command itself. */
+function copy(...args: string[]) {
   const { status, stdout, stderr } = spawnSync(
     process.execPath,
-    ['--no-env-file', ...options, script, ...args],
+    ['--no-env-file', script, ...args],
     {
       encoding: 'utf8',
       env: { HOME: process.env.HOME, PATH: process.env.PATH },
     },
   )
   return { status, stdout, stderr }
+}
+/** Makes the copy in this process, whose umask it sets. */
+function copyHere(t: TestContext, from: string, to: string) {
+  const umask = process.umask()
+  t.after(() => process.umask(umask))
+  return previewData(from, to)
 }
 
 void test(
@@ -257,8 +263,7 @@ void test(
     const record = 'local/applications/42/letter-export.json'
     writeFileSync(join(from, record), JSON.stringify({ pdf: join(outside, pdf) }))
     const before = [snapshot(from), snapshot(outside)]
-    const result = copy('--from', from, '--to', to)
-    assert.equal(result.status, 0, result.stderr)
+    await copyHere(t, from, to)
     assert.deepEqual([snapshot(from), snapshot(outside)], before)
     const copied = new Database(join(to, 'data/pikku.db'), { readonly: true })
     assert.deepEqual(applied(copied), { total: 1 })
@@ -339,12 +344,10 @@ void test('gives up clearly when the live database never rests', { timeout: 60_0
   withoutWal(file)
   writeFileSync(file + '-journal', 'unfinished')
   const before = snapshot(base)
-  // The command tries for 30 seconds. Its clock runs a thousand times faster here.
-  const quick = join(folder(t), 'quick.mjs')
-  writeFileSync(quick, 'const now = Date.now; Date.now = () => now() * 1000')
-  const result = run(['--preload', quick], ['--from', from, '--to', to])
-  assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /kept changing|unfinished journal/)
+  // It tries for 30 seconds. Its clock runs a thousand times faster here.
+  const now = Date.now
+  t.mock.method(Date, 'now', () => now() * 1000)
+  await assert.rejects(copyHere(t, from, to), /kept changing|unfinished journal/)
   assert.deepEqual(snapshot(base), before)
 })
 
@@ -368,11 +371,8 @@ void test('refuses unsafe destinations without touching them', { timeout: 60_000
     ['no source', join(base, 'missing'), to, /source/i],
     ['a database that is absent', other, to, /database/i],
   ]
-  // The copy sets the umask of its process, which this one shares.
-  const umask = process.umask()
-  t.after(() => process.umask(umask))
   for (const [name, source, target, message] of refused)
-    await assert.rejects(previewData(source, target), { message }, name)
+    await assert.rejects(copyHere(t, source, target), { message }, name)
   // The command itself says why and fails.
   for (const [args, message] of [
     [['--from', from, '--to', occupied], /not empty/],

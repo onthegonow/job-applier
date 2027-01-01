@@ -662,20 +662,25 @@ const steps = {
   clearTextTask,
 }
 
-/** Six jobs whose bullet the person accepted and then reworded, in two kinds of role. */
+type Kit = Awaited<ReturnType<typeof setup>>
+/** A job whose bullet the person accepted and then reworded. */
+async function edit(kit: Kit, id: string) {
+  const run = 'run-' + id
+  await kit.suggest(run, id, [
+    kit.change('t5', 'Proposed secret bullet ' + id),
+    kit.change('t3', 'Proposed summary ' + id),
+  ])
+  await kit.save(id, { t5: 'Proposed secret bullet ' + id }, run, [
+    { field: 't5', action: 'accept' },
+  ])
+  await kit.save(id, { t5: 'Outcome first ' + id })
+}
+/** Six of these jobs, in two kinds of role. */
 async function edited(t: TestContext, jobs = ['1', '2', '3', '4', '5', '6']) {
-  const kit = await setup(t)
-  for (const id of jobs) {
-    const run = 'run-' + id
-    await kit.suggest(run, id, [
-      kit.change('t5', 'Proposed secret bullet ' + id),
-      kit.change('t3', 'Proposed summary ' + id),
-    ])
-    await kit.save(id, { t5: 'Proposed secret bullet ' + id }, run, [
-      { field: 't5', action: 'accept' },
-    ])
-    await kit.save(id, { t5: 'Outcome first ' + id })
+  const build = async (kit: Kit) => {
+    for (const id of jobs) await edit(kit, id)
   }
+  const kit = await setup(t, jobs.length ? { name: jobs.join(), build } : undefined)
   const learned = async () =>
     (await listRules(kit.db)).rules.filter((rule) => rule.origin === 'learned')
   return { ...kit, learned }

@@ -199,8 +199,8 @@ export const personas: Persona[] = [
   {
     name: 'nurse',
     about: 'A nurse who leaves the ward for teaching, so the suggested search is wrong for her.',
-    files: [{ path: 'Desktop/Tamsin Orrery CV.md', text: read('nurse.md'), daysOld: 3 }],
-    resume: 'Desktop/Tamsin Orrery CV.md',
+    files: [{ path: 'Desktop/Tamsin Orrery CV.txt', text: read('nurse.md'), daysOld: 3 }],
+    resume: 'Desktop/Tamsin Orrery CV.txt',
     reading: {
       name: 'Tamsin Orrery',
       headline: 'Registered Nurse',
