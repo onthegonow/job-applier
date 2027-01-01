@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { test, type TestContext } from 'node:test'
 import { sql } from 'kysely'
 import { requestAssessment, readReview } from '../../src/job-applier/assessment.js'
+import { afterCheck, archiveClosed } from '../../src/job-applier/codex-actions.js'
+import { clickBegins } from '../../src/job-applier/form-steps.js'
 import { claim, enqueue, lookup, status, type Run } from '../../src/job-applier/codex-queue.js'
 import { documentProposal } from '../../src/job-applier/document-proposals.js'
 import { DocumentContext } from '../../src/job-applier/outline.schemas.js'
@@ -11,7 +14,7 @@ import { runPath } from '../../src/job-applier/outline.js'
 import { readJson, writeJson } from '../../src/job-applier/storage.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { readTracker, updateTracker } from '../../src/job-applier/tracker.js'
-import type { TaskRequest } from '../../src/providers/contract.js'
+import type { TaskError, TaskRequest } from '../../src/providers/contract.js'
 import { answerStep } from '../../src/providers/task-steps.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
@@ -572,18 +575,141 @@ void test('a fill cancelled half-way gives out no more fields and is withdrawn',
   assert.equal(host.turns().length, 1)
 })
 
-void test('a worker that stops for a reason blocks the request with that reason', async (t) => {
+void test('a form that fails in the background browser goes once to the person’s, and ends there', async (t) => {
   const host = await waitingFill(t)
-  // Only a human check moves a form that was begun out of the app's own browser.
-  await host.db.updateTable('jobApplierCodexRuns').set({ browser: 'background' }).execute()
+  const { requestId } = host.ticket
+  const say = async (nth: number, answer: object) => {
+    await until('turn ' + nth, () => host.turns().length === nth)
+    await host.browser().collect(requestId, async () => answer)
+  }
+  const inBackground = () =>
+    host.db.updateTable('jobApplierCodexRuns').set({ browser: 'background' }).execute()
+  const why = async () => (await status(host.db, host.ticket)).movedFor
+  await inBackground()
   assert.deepEqual(await host.call('approved_form_answers', { url: page + '/other' }), {
     stop: true,
     blocked: 'tab',
   })
-  await host.browser().collect(host.ticket.requestId, async () => ({ blocked: 'tab' }))
+  // What one browser shows is no proof that the job is closed.
+  await say(1, { blocked: 'closed', why: 'No longer accepting applications' })
+  await until('the move', () => host.turns().length === 2)
+  const moved = await status(host.db, host.ticket)
+  assert.deepEqual([moved.state, moved.movedFor, moved.quote], ['running', 'closed', undefined])
+  assert.equal((await host.saved()).browser, 'person')
+  // A sign-in there is the person's, and the same form goes on after it.
+  await say(2, { blocked: 'signIn' })
+  await until('the sign-in', async () => (await host.saved()).waitsFor === 'humanCheck')
+  assert.equal(await why(), 'closed')
+  await host.post('/forms/go-on', host.ticket)
+  // Words that do not say it leave the job alone.
+  await say(3, { blocked: 'closed', why: ' This page\nis not here ' })
   const row = await host.ends(host.ticket)
-  assert.deepEqual([row.state, row.reason, row.movedFor], ['blocked', 'tab', null])
-  assert.equal(host.turns().length, 1)
+  assert.deepEqual([row.state, row.reason], ['blocked', 'closed'])
+  const { quote, movedFor } = await status(host.db, host.ticket)
+  assert.deepEqual([quote, movedFor], ['This page is not here', undefined])
+  const { items } = await host.post('/editor/actions', {})
+  assert.ok((items as { kind: string }[]).some(({ kind }) => kind === 'formClosed'))
+  assert.equal((await host.job()).archived, undefined)
+  assert.equal(host.turns().length, 3)
+})
+
+void test('a job that both browsers show as closed is archived once, also when the step runs again', async (t) => {
+  const host = await waitingFill(t)
+  const { jobId, requestId } = host.ticket
+  const closed = { blocked: 'closed', why: ' No longer\naccepting applications ' }
+  await host.db.updateTable('jobApplierCodexRuns').set({ browser: 'background' }).execute()
+  await host.browser().collect(requestId, async () => closed)
+  await until('the move', () => host.turns().length === 2)
+  await host.browser().collect(requestId, async () => closed)
+  const row = await host.ends(host.ticket)
+  assert.deepEqual([row.state, row.reason], ['cancelled', 'closed'])
+  assert.ok((await host.steps()).includes('Archive a closed job succeeded'))
+  const { version, archived } = await host.job()
+  assert.deepEqual([archived?.reason, archived?.by], ['unavailable', 'app'])
+  const turn = { jobId, requestId, attempt: 1, provider: 'fake' }
+  assert.equal(await archiveClosed(host.services() as never, turn), true)
+  assert.equal((await host.job()).version, version)
+  const events = await host.db
+    .selectFrom('jobApplierEvents')
+    .select('summary')
+    .where('jobId', '=', jobId)
+    .execute()
+  assert.deepEqual(
+    events.map(({ summary }) => summary.split('. ')[1]),
+    ['Its application page says “No longer accepting applications”.'],
+  )
+  assert.ok(!(await host.runs()).includes('failed'))
+  assert.deepEqual(
+    (await host.post('/editor/actions', {})).items.filter(
+      (i: { jobId: string }) => i.jobId === jobId,
+    ),
+    [],
+  )
+})
+
+void test('which stops in the background browser move a form, and which end it', async (t) => {
+  const host = await waitingFill(t)
+  const { jobId, requestId } = host.ticket
+  const turn = { jobId, requestId, attempt: 1, provider: 'fake' }
+  const services = host.services() as never
+  const task = host.browser().task(requestId)!
+  const table = 'jobApplierCodexRuns'
+  // The run waits for its answer meanwhile, so each case is decided on its own.
+  const decide = async (answer: object | TaskError['code'], row = {}) => {
+    const fresh = { reason: null, movedFor: null, mayBeSent: 0, progressJson: null }
+    const set = { browser: 'background' as const, ...fresh, ...row }
+    await host.db.updateTable(table).set(set).execute()
+    if (typeof answer === 'string')
+      task.state = { state: 'failed', error: { code: answer, message: '', effects: 'possible' } }
+    else Object.assign(task, { state: { state: 'ready' }, answer: JSON.stringify(answer) })
+    const { next } = await afterCheck(services, turn, host.paths)
+    const after = await host.saved()
+    task.state = { state: 'running' }
+    return next === 'again' ? (after.movedFor ?? after.reason) : next
+  }
+  const stops = ['signIn', 'tab', 'closed', 'browser', 'fileAccess', 'review', 'humanCheck']
+  for (const blocked of stops) assert.equal(await decide({ blocked }), blocked)
+  for (const code of ['timeout', 'unknown_outcome', 'invalid_output'] as const)
+    assert.equal(await decide(code), 'failed')
+  const progressJson = JSON.stringify({ activityAt: 1, fields: [] })
+  const partial = { review: true, valid: false, nextAction: 'submit' }
+  assert.equal(await decide(partial, { progressJson }), 'incomplete')
+  // A click counts as sent until the page that follows is still the form, also if the app dies in it.
+  const sent = async () => (await host.saved()).mayBeSent
+  const { attempt } = turn
+  const settle = await clickBegins(host.db, { jobId, requestId, attempt })
+  assert.equal(await sent(), 1)
+  await settle(true)
+  assert.equal(await sent(), 0)
+  await (
+    await clickBegins(host.db, { jobId, requestId, attempt })
+  )(false)
+  await (
+    await clickBegins(host.db, { jobId, requestId, attempt })
+  )(true)
+  assert.equal(await sent(), 1)
+  // Possibly sent, cancelled, moved before, or a limit of the assistant that no browser changes.
+  assert.equal(await decide({ blocked: 'mayBeSent' }), 'none')
+  assert.equal(await decide({ blocked: 'tab' }, { mayBeSent: 1 }), 'none')
+  assert.equal(await decide('unknown_outcome', { mayBeSent: 1 }), 'none')
+  assert.equal(await decide({ blocked: 'tab' }, { reason: 'cancelled' }), 'none')
+  assert.equal(await decide({ blocked: 'tab' }, { browser: 'person', reason: 'tab' }), 'none')
+  assert.equal(await decide('quota'), 'none')
+  // Closed there too, but the person may have sent a form that was filled in before.
+  const earlier = { jobId, requestId: randomUUID() }
+  await enqueue(host.db, { ...earlier, kind: 'fill' })
+  const other = host.db.updateTable(table).where('requestId', '=', earlier.requestId)
+  await other.set({ state: 'done' }).execute()
+  const closed = { blocked: 'closed', why: 'This job is closed' }
+  const set = { browser: 'person', reason: 'closed', mayBeSent: 0 } as const
+  await host.db.updateTable(table).where('requestId', '=', requestId).set(set).execute()
+  Object.assign(task, { state: { state: 'ready' }, answer: JSON.stringify(closed) })
+  assert.equal(await archiveClosed(services, turn), false)
+  assert.equal((await host.job()).archived, undefined)
+  await host.db.deleteFrom(table).where('requestId', '=', earlier.requestId).execute()
+  // What the app itself refuses, it refuses in every browser.
+  await host.db.deleteFrom('jobApplierCatalogRows').execute()
+  await assert.rejects(decide({ blocked: 'review' }), /recordsChanged/)
 })
 
 /**

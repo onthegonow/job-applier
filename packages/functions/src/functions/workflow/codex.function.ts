@@ -2,6 +2,7 @@ import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import {
   AfterCheck,
   AssignedTurn,
+  ClosedJob,
   CodexStatus,
   PersonReady,
   StartedTurn,
@@ -17,6 +18,7 @@ import { sentence } from '../../job-applier/action-words.js'
 import { nextRun } from '../../lib/start-once.js'
 import {
   afterCheck,
+  archiveClosed,
   dropTask,
   requestProvider,
   resultSaved,
@@ -102,7 +104,7 @@ export const checkAssistantTurn = pikkuSessionlessFunc({
 })
 export const lookForHumanCheck = pikkuSessionlessFunc({
   description:
-    'Say whether a human check stopped this request, and whether it now goes on in the person’s own browser or waits for them there.',
+    'Say whether a form that was not read or filled in now goes on in the person’s own browser, or waits for them there.',
   input: StartedTurn,
   output: AfterCheck,
   func: async ({ kysely, catalogSheets }, turn, { workflowStep }) => {
@@ -133,6 +135,15 @@ export const checkPersonReady = pikkuSessionlessFunc({
   output: PersonReady,
   func: async ({ kysely }, turn, { workflowStep }) => ({
     ready: await personReady(kysely, turn, workflowStep!.runId),
+  }),
+})
+export const archiveClosedJob = pikkuSessionlessFunc({
+  description:
+    'Archive the job when its application page, in the person’s own browser, says that it is closed.',
+  input: StartedTurn,
+  output: ClosedJob,
+  func: async ({ kysely, catalogSheets }, turn) => ({
+    archived: await archiveClosed({ kysely, catalogSheets }, turn),
   }),
 })
 export const saveAssistantTurn = pikkuSessionlessFunc({
@@ -221,7 +232,9 @@ export const publishCodexOutcome = pikkuSessionlessFunc({
   func: async ({ kysely }, ticket) => {
     const row = await lookup(kysely, ticket)
     const { state } = await status(kysely, ticket)
-    if (row) await recordOutcome(kysely, { ...row, state })
+    // A job that was archived as closed has its own notice.
+    const closed = state === 'cancelled' && row?.reason === 'closed'
+    if (row && !closed) await recordOutcome(kysely, { ...row, state })
     return { state }
   },
 })

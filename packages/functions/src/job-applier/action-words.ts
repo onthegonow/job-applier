@@ -12,7 +12,7 @@ export const words: Record<z.infer<typeof ActionKind>, string> = {
   humanCheck:
     'The form is filled in. Only its human check is left: do it in the form’s browser tab, then go on.',
   checkInBrowser:
-    'A human check stops a form in your own browser. Do it in that open tab, then choose Go on.',
+    'A form in your own browser needs you to sign in or to do a human check. Do it in that open tab, then choose Go on.',
   openBrowser:
     'A form waits for your own browser, such as Brave. Open it, check that your assistant’s extension is connected, then choose Go on.',
   approval: 'A prepared application waits for your yes or no. Tell the main chat.',
@@ -20,6 +20,7 @@ export const words: Record<z.infer<typeof ActionKind>, string> = {
   submit: 'Form complete. Review and submit.',
   nextPage: 'Page complete. Click Next in the browser, then capture the next page.',
   answers: 'Required questions without an approved answer: {count}',
+  formClosed: 'The application page says that this job takes no more applications.',
   browserBlocked: 'Browser work stopped and needs you.',
   downloadBlocked: 'The posting could not be downloaded. Unstar and star it to retry.',
   reviewBlocked: 'A document review stopped. Reanalyze to retry.',

@@ -21,7 +21,25 @@ export const TurnProgress = z.object({
   /** Its browser could not do it and nothing was begun, so it goes on in another one. */
   moves: z.boolean(),
 })
-/** What only the person can do before a request goes on. */
+/**
+ * Why a form left Job Applier's own browser for the person's. `failed` is a turn that gave no
+ * usable answer.
+ */
+export const MovedFor = z.enum([
+  'humanCheck',
+  'signIn',
+  'tab',
+  'closed',
+  'browser',
+  'fileAccess',
+  'incomplete',
+  'review',
+  'failed',
+])
+/**
+ * What only the person can do before a request goes on. `humanCheck` is also a sign-in to the
+ * employer's site: both are done in the form's own tab.
+ */
 export const WaitsFor = z.enum(['humanCheck', 'browser'])
 /** What follows an answer: nothing, the person's own browser now, or that browser once they say so. */
 export const AfterCheck = z.object({
@@ -29,6 +47,8 @@ export const AfterCheck = z.object({
   /** The rounds left, as the names of their steps. */
   rounds: z.array(z.string()),
 })
+/** Whether the job was archived because its own page says that it is closed. */
+export const ClosedJob = z.object({ archived: z.boolean() })
 export const PersonReady = z.object({ ready: z.boolean() })
 export const TurnFailure = TurnTicket.extend({ message: z.string() })
 export const FieldIssue = z.enum([
@@ -68,7 +88,9 @@ export const CodexStatus = TurnState.extend({
   /** Epoch milliseconds, when a usage limit's reset time is known. */
   resumeAt: z.number().optional(),
   /** Why it left Job Applier's own browser for the person's. */
-  movedFor: z.enum(['humanCheck']).nullish(),
+  movedFor: MovedFor.nullish(),
+  /** The page's own words, where it says that the job is closed. */
+  quote: z.string().optional(),
   /** What the person does in their own browser before it goes on. */
   waitsFor: WaitsFor.nullish(),
 })

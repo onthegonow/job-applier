@@ -96,6 +96,19 @@ const browserOf = (browser?: BrowserUse) => ({
 const BrowserStop = z.enum(['signIn', 'browser'])
 const stoppedBy = (value: unknown) =>
   BrowserStop.safeParse(Blocked.safeParse(value).data?.blocked).data
+const AskedAgain = z.looseObject({ linkedin: z.boolean().optional(), turn: z.unknown().optional() })
+/**
+ * Whether a stop sends this task to wait for a browser here. The sign-in it can wait for is
+ * LinkedIn's. An employer's form leaves the app's own browser in its workflow, which says why.
+ */
+function waitsAfter(
+  stop: z.infer<typeof BrowserStop>,
+  { browser, request }: { browser?: string | null; request?: string | null },
+) {
+  if (!request) return false
+  const { linkedin, turn } = AskedAgain.parse(JSON.parse(request))
+  return linkedin || !turn || (stop === 'browser' && browser === 'person')
+}
 /** Which claim made a call. It is kept beside the context of the calls. */
 const Called = z.looseObject({
   calledBy: z.string().optional(),
@@ -518,7 +531,11 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         const toolMissing = stop === 'browser' ? 1 : 0
         const done =
           // When the app's own browser is gone, the app has moved the task already.
-          stop && !(own && toolMissing) && row.request && !row.begun && row.moves < maxMoves
+          stop &&
+          !(own && toolMissing) &&
+          waitsAfter(stop, row) &&
+          !row.begun &&
+          row.moves < maxMoves
             ? { ...parked, errorMessage: stop, toolMissing }
             : { ...noText, state: 'answered' as const, answer, toolMissing }
         const accepted = await update(taskId, claimHash, done)
@@ -650,13 +667,14 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       const begun = before?.begun ?? 0
       const stop =
         browser && 'answer' in outcome ? stoppedBy(JSON.parse(outcome.answer)) : undefined
+      const parks = !!stop && waitsAfter(stop, { browser: browser?.use, request: browser?.again })
       const error = 'error' in outcome ? outcome.error : undefined
       const unused = gaveUp(error?.message)
       const waits =
         !!browser?.again &&
         !begun &&
         browser.moves < (unused ? maxUnused : maxMoves) &&
-        (!!stop || unused || error?.code === 'no_browser')
+        (parks || unused || error?.code === 'no_browser')
       const result = waits
         ? { ...parked, request: browser.again, errorMessage: stop ?? null }
         : 'answer' in outcome
@@ -703,6 +721,12 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
      * asked in one that can. False when it was started, or may not move: then it ends where it is.
      */
     async park(taskId: string, stop: z.infer<typeof BrowserStop>) {
+      const task = await db
+        .selectFrom(tasks)
+        .select(['browser', 'request'])
+        .where('taskId', '=', taskId)
+        .executeTakeFirst()
+      if (!task || !waitsAfter(stop, task)) return false
       const row = await db
         .updateTable(tasks)
         .set({ ...parked, errorMessage: stop, updatedMs: now() })
@@ -896,15 +920,21 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
 
     /**
      * Lets work that ended be asked again under its ID, also work that is otherwise asked once. Only
-     * for a caller that knows from the saved records that nothing was sent.
+     * for a caller that knows from the saved records that nothing was sent. `failed` is work whose
+     * own outcome is unknown, which needs the app to have seen every click.
      */
-    async reopen(taskId: string) {
+    async reopen(taskId: string, failed = false) {
       await db
         .updateTable(tasks)
         .set({ ...noText, state: 'cancelled', claims: 0, begun: 0, updatedMs: now() })
         .where('taskId', '=', taskId)
-        .where('state', 'in', ['answered', 'cancelled'])
+        .where('state', 'in', ['answered', 'cancelled', ...(failed ? ['failed' as const] : [])])
         .execute()
+    },
+
+    /** Keeps a few words about how a task ended, for the person to read. They outlive its text. */
+    async explain(taskId: string, errorMessage: string) {
+      await db.updateTable(tasks).set({ errorMessage }).where('taskId', '=', taskId).execute()
     },
 
     /** The main thread asked for work just now, so it listens. */

@@ -211,10 +211,10 @@ export const calls: Record<Kind, Call> = {
   },
   checkInBrowser: {
     notify: true,
-    one: 'A human check stops the form for {job} in your own browser.',
-    many: 'Human checks stop {count} forms in your own browser: {jobs}.',
+    one: 'The form for {job} needs you to sign in or to do a human check in your own browser.',
+    many: '{count} forms need you to sign in or to do a human check in your own browser: {jobs}.',
     ask: 'Would you like to do it now?',
-    how: `${inBrowser}, then call goOnInBrowser. Never do the check for them.`,
+    how: `${inBrowser}, then call goOnInBrowser. Never sign in or do the check for them.`,
   },
   openBrowser: {
     notify: true,
@@ -236,6 +236,13 @@ export const calls: Record<Kind, Call> = {
     many: '{count} application forms are complete: {jobs}.',
     ask: 'Would you like to review and submit it now?',
     how: 'Go through the answers with them. Submit only after their yes to this application.',
+  },
+  formClosed: {
+    notify: true,
+    one: 'The application page for {job} says that it takes no more applications.',
+    many: '{count} application pages say that they take no more applications: {jobs}.',
+    ask: 'Would you like to look at it now?',
+    how: 'The app did not archive it, because its words were unclear or a form may already have been sent. Show the page with openPage and let the person decide.',
   },
   browserBlocked: {
     notify: true,

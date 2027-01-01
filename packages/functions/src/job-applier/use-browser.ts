@@ -2,8 +2,8 @@
 // what happens when Job Applier's own browser cannot do it: a sign-in that is over, or a browser
 // that does not start, moves the work to the person's browser. A limit or a restriction never does, and
 // neither does a check on LinkedIn. `waitForTextTask` waits for the answer and carries out the move.
-// A human check on an employer's application page is the one other reason, and the
-// workflow's step `lookForHumanCheck` decides on it.
+// An employer's application form goes to the person's browser for any stop that sent nothing. The
+// workflow's step `lookForHumanCheck` decides on that.
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
@@ -141,7 +141,7 @@ async function ask<T>(
         }
   // Saved before the work begins, so that a restart knows which browser had it.
   const turn = request.thread?.turn
-  if (turn) await placed(db, turn, use)
+  if (turn) await placed(db, turn, use, moves && use === 'person' && !request.linkedin)
   return { ...(await startTask(db, asked, provider)), browser: use }
 }
 

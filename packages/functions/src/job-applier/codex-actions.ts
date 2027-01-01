@@ -6,13 +6,15 @@ import {
   listingReceived,
 } from './download.js'
 import { refuseInPreview } from '../lib/preview.js'
-import { editApplication, assertOpen } from './submission.js'
+import { editApplication, assertOpen, submitted } from './submission.js'
+import { hasEnded, interviewing } from './application-status.js'
+import { unqueueScores } from './job-scores.js'
 import { withheldDocument } from './fill-fields.js'
 import { pendingField, verifiedPage } from './fill-progress.js'
-import { fillWork, turnThread } from './form-steps.js'
+import { fillWork, movesFor, refusal, turnThread } from './form-steps.js'
 import { z } from 'zod'
 import { jobApplierPaths, type JobApplierPaths } from './storage.js'
-import { browserWork, updateTracker } from './tracker.js'
+import { archiveUnavailable, browserWork, updateTracker } from './tracker.js'
 import { JobState } from './tracker.schemas.js'
 import { FormCapture } from '../schemas/forms/forms.schemas.js'
 import { captureSubmissionForm, getSubmissionForm } from './forms.js'
@@ -42,6 +44,7 @@ import { ActionError } from './codex-client.js'
 import {
   FieldIssue,
   FillProgress,
+  MovedFor,
   type AfterCheck,
   type AssignedTurn,
   type StartedTurn,
@@ -51,8 +54,10 @@ import {
   beginFill,
   changeProgress,
   edit,
+  formMayBeSent,
   isActive,
   lookup,
+  movedFor,
   openTurn,
   settle,
   type OwnedTurn,
@@ -68,8 +73,10 @@ const block = (why: string): never => {
 }
 const instructions = {
   download: downloadInstruction,
-  capture:
+  capture: [
     'Capture only. Find the matching employer application. If missing and application is supplied, use that exact application URL in the browser. If neither is available, open the exact listing URL provided in the browser and follow only its verified external application link to page one. Stop on auth, closed posting or ambiguity. Verify employer AND role (not another job at this company). Do not fill or advance. Read all visible fields in order, including optional and conditional ones and file uploads, using only field metadata, never answers. Do not copy tokens or private values. Include cover-letter upload or text fields and surrounding labels. Return {"url":"exact HTTPS application URL without tracking or secrets","company":"observed employer","title":"observed role","fields":[{"label":"exact prompt","kind":"text|textarea|email|tel|url|number|date|select|multiselect|radio|checkbox|file|other","required":false,"context":"","options":[]}]}. Use one valid kind per field. Never omit a field, infer the answer or include a value.',
+    'Where no application is supplied, an employer’s sign-in is {"blocked":"review"}, not signIn.',
+  ].join(' '),
   fill: [
     'Verify the exact application URL, company, job and page fields. Reuse the matching tab or open the exact provided URL there if missing. Never refresh a partially filled form. Stop on mismatch.',
     'Call approved_form_answers once with the visible URL. It returns ONE field. For each assignment verify the original label, type, choices and blank state. Enter only the supplied answer or file. The user authorizes the listed PDF uploads and every supplied answer. An assignment with `consent` agrees to this employer’s privacy or data storage terms: it is the user’s own consent, given in Job Applier in the way and at the time it states, so enter it and do not ask again. For a single checkbox a supplied Yes means tick it. Give no other consent and accept no other terms: leave every box without a supplied answer as it is. Never use resume autofill. Verify each filename and wait until the employer finishes processing (no pending spinner, enabled Replace or Delete). A delayed upload must never be attached a second time. Recheck at intervals under 30 seconds. On the specific browser error "Allow access to file URLs" report issue fileAccess, never a generic permission failure. Keep going with the other fields. Do not change settings.',
@@ -136,6 +143,8 @@ type Kind = {
   /** What to ask, or nothing when the app already has the answer. */
   ask(open: Open): Promise<Ask | undefined>
   schema: (open: Open) => z.ZodType | Promise<z.ZodType>
+  /** Why an answer of the right shape is not the work that was asked for. */
+  wrong?(open: Open, answer: unknown): Promise<string | undefined>
   /** Checks an answer against the saved records and saves it. It may run again. */
   save(open: Open, answer: () => Promise<unknown>, started: Started): Promise<void>
 }
@@ -174,6 +183,13 @@ async function pending({ services: { kysely, catalogSheets }, turn, paths }: Ope
     title: 'Job Applier · ' + company + ' · ' + title + ' · ' + jobId,
     version,
   }
+}
+
+/** A form request with what its worker reported for each field. */
+async function filled({ services, turn, paths }: Open) {
+  const work = await fillWork(services, turn, paths)
+  const row = await lookup(services.kysely, turn)
+  return { ...work, progress: FillProgress.parse(JSON.parse(row?.progressJson ?? 'null')) }
 }
 
 /** Saves a browser result and removes its request in one tracker change. */
@@ -219,17 +235,20 @@ const kinds: Record<Run['kind'], Kind> = {
       return { data, title }
     },
     schema: () => orBlocked(Capture),
+    async wrong(open, answer) {
+      const { data } = await pending(open, 'capture')
+      const { company, title, url } = answer as z.infer<typeof Capture>
+      const same =
+        sameName(title, data.title) &&
+        sameName(company, data.company, / (?:gmbh|inc|llc|ltd)$/) &&
+        (!data.application || new URL(data.application).origin === new URL(url).origin)
+      return same ? undefined : 'tab'
+    },
     async save(open, answer) {
       const { services, turn, paths } = open
       const { catalogSheets: store } = services
-      const { data } = await pending(open, 'capture')
-      const { company, title, ...capture } = (await answer()) as z.infer<typeof Capture>
-      if (
-        !sameName(title, data.title) ||
-        !sameName(company, data.company, / (?:gmbh|inc|llc|ltd)$/) ||
-        (data.application && new URL(data.application).origin !== new URL(capture.url).origin)
-      )
-        block('tab')
+      const given = (await answer()) as z.infer<typeof Capture>
+      const { company: _company, title: _title, ...capture } = given
       const { jobId } = turn
       const { formId } = await editApplication(
         services.kysely,
@@ -261,25 +280,23 @@ const kinds: Record<Run['kind'], Kind> = {
       return { data: { ...data, application: page.formUrl, fields }, title }
     },
     schema: () => orBlocked(Filled),
-    async save(open, answer) {
-      const { valid, nextAction, humanCheck } = (await answer()) as z.infer<typeof Filled>
-      const { page, formId, answerIds, documents } = await fillWork(
-        open.services,
-        open.turn,
-        open.paths,
-      )
-      const row = await lookup(open.services.kysely, open.turn)
-      const progress = FillProgress.parse(JSON.parse(row?.progressJson ?? 'null'))
+    async wrong(open, answer) {
+      const { valid, nextAction } = answer as z.infer<typeof Filled>
+      const { page, documents, progress } = await filled(open)
       const withheld = withheldDocument(page, documents)
       const entered = progress.fields.every(({ state }) => ['filled', 'existing'].includes(state))
-      if (withheld && entered) return block(withheld)
+      if (withheld && entered) return withheld
       const required = page.fields.flatMap((f, i) => (f.required ? [i + 1] : []))
-      if (!verifiedPage(progress, required, nextAction, valid) || nextAction === 'unknown')
-        return block(
-          progress.fields.some((f) => f.state === 'error' && f.issue === 'fileAccess')
-            ? 'fileAccess'
-            : 'incomplete',
-        )
+      if (verifiedPage(progress, required, nextAction, valid)) return
+      return progress.fields.some((f) => f.state === 'error' && f.issue === 'fileAccess')
+        ? 'fileAccess'
+        : 'incomplete'
+    },
+    async save(open, answer) {
+      const { nextAction, humanCheck } = (await answer()) as z.infer<typeof Filled>
+      // `wrong` has refused it already.
+      if (nextAction === 'unknown') return block('incomplete')
+      const { page, formId, answerIds, progress } = await filled(open)
       const fieldIds = progress.fields.map((f) => page.fields[f.number - 1].fieldId)
       const verification = {
         formId,
@@ -339,8 +356,9 @@ export function startTurn(
     const opened = await openTurn(db, turn)
     if (!opened) return block('cancelled')
     if (opened.begun) return block('interrupted')
-    const { movedFor, waitsFor } = (await lookup(db, turn))!
-    if (waitsFor) return block(waitsFor)
+    const row = (await lookup(db, turn))!
+    if (row.waitsFor) return block(row.waitsFor)
+    const moved = !!movedFor(row)
     const { kind } = opened.run
     const open = { services, turn, paths }
     if (kind !== 'lead') await assertOpen(db, turn.jobId)
@@ -360,7 +378,7 @@ export function startTurn(
       thread: {
         ...turnThread(db, turn, asked.title ?? 'Job Applier · ' + jobId, fill, active),
         // A thread keeps the instructions of the browser it was started for.
-        id: movedFor ? undefined : opened.threadId,
+        id: moved ? undefined : opened.threadId,
       },
     }
     const text = { capability: 'text' as const, deadlineMs: 5 * 60_000 }
@@ -376,7 +394,13 @@ export function startTurn(
         signal,
       }
       if (kind === 'review') return startTask(db, { ...request, ...text }, turn.provider)
-      return useBrowser(services, { ...request, ...browser }, turn.provider, !!movedFor)
+      try {
+        return await useBrowser(services, { ...request, ...browser }, turn.provider, moved)
+      } catch (error) {
+        // A turn that failed is found by the check that follows, which may move it.
+        if (error instanceof ProviderError && (await turnTask(db, turn)).state === 'failed') return
+        throw error
+      }
     })
     return { ...turn, version: asked.version }
   })
@@ -400,15 +424,52 @@ const turnTask = (db: Store, { requestId: taskId, provider }: Assigned) =>
 
 const Checked = z.object({ humanCheck: z.literal(true) })
 const checkRounds = ['1', '2', '3', '4', '5']
+/** Failures of the assistant itself, which no other browser changes, and a cancel. */
+const notTheBrowser = ['quota', 'signed_out', 'unavailable', 'cancelled']
+
+/** Why a turn that ended did not do its work. Nothing when it did, or when no browser can help. */
+async function stopOf(
+  open: Open & { turn: Assigned },
+  kind: 'fill' | 'capture',
+  background: boolean,
+) {
+  const { kysely: db } = open.services
+  const { requestId: taskId, provider } = open.turn
+  if (!['ready', 'failed'].includes((await turnTask(db, open.turn)).state)) return
+  const schema = orBlocked(kind === 'fill' ? Filled : Capture)
+  try {
+    const value = await collectTask(db, { taskId, provider }, schema)
+    const stop = Blocked.safeParse(value).data?.blocked
+    // In the person's browser an open check inside a filled form is simply what is left to do.
+    if (stop || !background) return stop
+    return Checked.safeParse(value).success ? 'humanCheck' : await kinds[kind].wrong!(open, value)
+  } catch (error) {
+    if (!(error instanceof ProviderError)) throw error
+    return notTheBrowser.includes(error.code) ? undefined : 'failed'
+  }
+}
 
 /**
- * Decides what a human check on an application page leads to. In Job Applier's own browser the same
- * request goes to the person's, without asking them. There it waits until they did the check. It
- * is asked again only while the saved records show that nothing was sent. Pikku may repeat this.
+ * Whether this stop is on an employer's page. LinkedIn's own pages stay where they are. A capture
+ * that began at a LinkedIn listing meets a `humanCheck` only behind the link to the employer.
+ */
+async function onEmployerPage(open: Open, kind: 'fill' | 'capture', stop: string) {
+  const { application, url } = (await pending(open, kind)).data
+  return !linkedIn(application || (stop === 'humanCheck' ? '' : (url ?? '')))
+}
+
+/**
+ * Decides what follows when an application form was not filled in or read. In Job Applier's own
+ * browser the same request goes to the person's, once and without asking them, for anything that
+ * sent nothing. The app makes every click there, refuses each one that could send, and marks a page
+ * that left the form, so this also holds for a worker that was lost. A page that says `closed` there
+ * moves too, because what one browser shows is no proof. In the person's browser a human
+ * check or a sign-in waits until they did it. Pikku may repeat this.
  */
 export function afterCheck(
   services: StepServices,
   turn: Assigned,
+  paths = jobApplierPaths(),
 ): Promise<z.infer<typeof AfterCheck>> {
   const { kysely: db } = services
   const { requestId: taskId, provider } = turn
@@ -417,33 +478,107 @@ export function afterCheck(
     const row = await lookup(db, turn)
     if (!row || (row.kind !== 'fill' && row.kind !== 'capture')) return none
     if (!(await isActive(db, turn))) return none
+    const kind = row.kind as 'fill' | 'capture'
+    const open = { services, turn, paths }
+    const background = row.browser === 'background'
     const again = async (next: 'again' | 'wait') => {
       await clearTask(db, { taskId, provider })
-      await taskQueue(db).reopen(taskId)
+      await taskQueue(db).reopen(taskId, background)
       return { next, rounds: checkRounds }
     }
+    const moved = movedFor(row)
     // Decided before, by an attempt of this step that died.
     if (row.waitsFor) return again('wait')
-    if (row.movedFor && row.browser === 'background') return again('again')
-    if (row.mayBeSent || (await turnTask(db, turn)).state !== 'ready') return none
-    const value = await collectTask(
-      db,
-      { taskId, provider },
-      orBlocked(row.kind === 'fill' ? Filled : Capture),
-    )
-    const stop = Blocked.safeParse(value).data?.blocked
-    const background = row.browser === 'background'
-    // In the person's browser an open check inside a filled form is simply what is left to do.
-    if (background && (stop === 'humanCheck' || Checked.safeParse(value).success)) {
-      await edit(db, turn).set({ movedFor: 'humanCheck', progressJson: null }).execute()
-      return again('again')
+    if (moved && background) return again('again')
+    if (row.mayBeSent) return none
+    const stop = await stopOf(open, kind, background)
+    if (!stop || stop === 'mayBeSent') return none
+    if (background) {
+      // What the app itself refuses, it refuses in every browser.
+      const refused = kind === 'fill' && (await refusal(services, turn, paths))
+      if (refused) return block(refused)
+      if (!(await onEmployerPage(open, kind, stop))) return none
+      const why = MovedFor.safeParse(stop).data ?? 'review'
+      return (await movesFor(db, turn, why, true)) ? again('again') : none
     }
     const entered = FillProgress.safeParse(JSON.parse(row.progressJson ?? 'null')).data?.fields
-    const unopened = stop === 'browser' && row.movedFor && !entered?.length
-    if (background || (stop !== 'humanCheck' && !unopened)) return none
+    const unopened = stop === 'browser' && moved && !entered?.length
+    const theirs =
+      stop === 'humanCheck' || (stop === 'signIn' && (await onEmployerPage(open, kind, stop)))
+    if (!theirs && !unopened) return none
     const waitsFor: z.infer<typeof WaitsFor> = unopened ? 'browser' : 'humanCheck'
     await edit(db, turn).set({ waitsFor, progressJson: null }).execute()
     return again('wait')
+  })
+}
+
+const quoteOf = (why = '') => why.replace(/\s+/g, ' ').trim().slice(0, 160)
+/** What pages say of a closed job, in the languages of the listings. A missing page is no such thing. */
+const closedWords =
+  /\b(?:closed|filled|expired)\b|no longer (?:accept|available|open|active)|not (?:currently )?accepting|(?:applications?|deadline).*(?:ended|passed)|geschlossen|besetzt|abgelaufen|nicht mehr|pourvue?|expirée?|n[’']est plus|ferm[ée]|cerrad[ao]|chius[ao]|gesloten|vervuld/iu
+const missingWords =
+  /\b(?:page|session|link|url|seite|404|not found|error|(?:sign|log)(?:ged)? ?(?:in|out))\b/iu
+const saysClosed = (quote: string) => closedWords.test(quote) && !missingWords.test(quote)
+
+/** Whether nothing says that the person applied, and the job is still to be applied to. */
+const stillToApply = (state: z.infer<typeof JobState>) =>
+  !submitted(state) &&
+  !state.hiddenFromTracker &&
+  !interviewing.includes(state.status) &&
+  !hasEnded(state.status)
+
+/**
+ * Archives the job when the page in the person's own browser said that it is closed, and ends the
+ * request. The worker only reports those words. One transaction does all of it, so a second attempt
+ * finds it done. False leaves the answer to `saveTurn`, also when a form may already have been sent.
+ */
+export function archiveClosed(services: StepServices, turn: Assigned) {
+  const { kysely: db } = services
+  const { jobId, requestId: taskId, provider } = turn
+  return withReason(async () => {
+    const row = await lookup(db, turn)
+    if (row?.state === 'cancelled' && row.reason === 'closed') {
+      await dropTask(db, turn)
+      return true
+    }
+    if (!row || (row.kind !== 'fill' && row.kind !== 'capture')) return false
+    if (row.browser !== 'person' || row.mayBeSent || !(await isActive(db, turn))) return false
+    if ((await turnTask(db, turn)).state !== 'ready') return false
+    const schema = orBlocked(row.kind === 'fill' ? Filled : Capture)
+    const stop = Blocked.safeParse(await collectTask(db, { taskId, provider }, schema)).data
+    const quote = quoteOf(stop?.why)
+    if (stop?.blocked !== 'closed' || !saysClosed(quote)) return false
+    const archived = await db.transaction().execute(async (tx) => {
+      // A page that was filled in, or may have been, can be one that the person has sent since.
+      if ((await formMayBeSent(tx, turn)) || !(await archiveUnavailable(tx, jobId, stillToApply)))
+        return false
+      await unqueueScores(tx, jobId)
+      const now = Date.now()
+      const check = { checkedMs: now, result: 'closed' as const, evidence: quote, tries: 0 }
+      await tx
+        .insertInto('jobApplierListingChecks')
+        .values({ jobId, ...check })
+        .onConflict((c) => c.column('jobId').doUpdateSet(check))
+        .execute()
+      const job = await tx
+        .selectFrom('jobApplierJobs as j')
+        .innerJoin('jobApplierCompanies as c', 'c.companyId', 'j.companyId')
+        .select(['j.title', 'c.name as company'])
+        .where('j.jobId', '=', jobId)
+        .executeTakeFirstOrThrow()
+      await tx
+        .insertInto('jobApplierEvents')
+        .values({
+          ...{ eventKey: 'closed:' + taskId, jobId, kind: 'checkListings', occurredAt: now },
+          summary: `Archived as no longer available: ${job.title} at ${job.company}. Its application page says “${quote}”.`,
+        })
+        .onConflict((c) => c.column('eventKey').doNothing())
+        .execute()
+      await edit(tx, turn).set({ state: 'cancelled', reason: 'closed', updatedAt: now }).execute()
+      return true
+    })
+    if (archived) await dropTask(db, turn)
+    return archived
   })
 }
 
@@ -461,9 +596,14 @@ export function saveTurn(services: StepServices, turn: Started, paths = jobAppli
         const task = { taskId: turn.requestId, provider: turn.provider }
         const value = await collectTask(db, task, await kind.schema(open))
         const stopped = Blocked.safeParse(value).data
-        if (!stopped) return value
+        if (!stopped) {
+          const wrong = await kind.wrong?.(open, value)
+          return wrong ? block(wrong) : value
+        }
         // The same rule as for a turn that was cut off: only the person can tell what went in.
         const sent = row.mayBeSent || stopped.blocked === 'mayBeSent'
+        const quote = stopped.blocked === 'closed' && quoteOf(stopped.why)
+        if (quote) await taskQueue(db).explain(turn.requestId, quote)
         return block(sent ? 'interrupted' : stopped.blocked)
       }
       await kind.save(open, answer, turn)

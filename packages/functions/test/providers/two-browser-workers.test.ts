@@ -162,10 +162,12 @@ void test('work that is done once can be asked again only after it was reopened'
   assert.equal(await queue.begin(task), false)
   await queue.reopen(task.taskId)
   assert.equal(await queue.begin(task), true)
-  // One that is still at work, or whose outcome is unknown, is never reopened.
+  // One that is still at work is never reopened, and one whose outcome is unknown only on request.
   await queue.reopen(task.taskId)
   assert.equal(await queue.begin(task), false)
   await queue.giveUp(task.taskId)
   await queue.reopen(task.taskId)
   assert.equal(await queue.begin(task), false)
+  await queue.reopen(task.taskId, true)
+  assert.equal(await queue.begin(task), true)
 })

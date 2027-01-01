@@ -20,7 +20,7 @@ import {
 } from '../providers/task-steps.js'
 import { approvedText, recordClick, SendContext } from './outreach-steps.js'
 import { searchesPeople, takePhotos } from './outreach-photos.js'
-import { mayBeSent, openField } from './form-steps.js'
+import { clickBegins, openField } from './form-steps.js'
 import { formUrl } from './forms.js'
 import { newIntake, receiveIntake } from './scout.js'
 
@@ -94,17 +94,22 @@ const anyCheck =
   'These rules are for a human check, such as a CAPTCHA or Turnstile, on an employer’s application page that the task reads or fills in. Only the person does such a check. Never solve it, click in it or tick its box, never use a service that solves it, and never get around it or disguise the browser. One that clears by itself while you wait is fine: go on. A badge that asks for nothing is no check. LinkedIn’s own checks are always `{"blocked":"review"}`.'
 const maySend =
   'If something you did may have sent the application, touch nothing more and answer `{"blocked":"mayBeSent"}`, whatever the page shows then, also a human check.'
-/** What a human check on an application page means, for the browser that the worker is in. */
+/** Stops on an employer's page that the app acts on. The worker only reports what it saw. */
+const employerStops =
+  'The next rules hold only while the task reads or fills in an employer’s application form, and come before any more general rule about stopping. When the page opens, look first whether it says that this job is closed or takes no more applications. If it does, answer `{"blocked":"closed","why":"…"}` instead of `tab` or `review`, also when the page offers a sign-in too: `why` holds the page’s own words for it, copied exactly, at most 15. Answer it only for such words on the page, never for a missing page, an error or a guess. If the employer’s site shows the form only after a sign-in, leave the tab open and answer `{"blocked":"signIn"}`. Never sign in, create an account, or enter a password or a code.'
+/** What stops the work on an application page, for the browser that the worker is in. */
 export const checkRules = {
   background: [
     anyCheck,
     'Look for such a check when the page opens and again before you finish. If there is one, call `browser_read` with `wait` set to 10, at most twice. If it stays, or the site refuses this browser as automated instead of showing the form, stop at once, also with the form half filled, and answer `{"blocked":"humanCheck"}`. Job Applier then moves the same application to the person’s own browser. Nothing else gets that answer: not a sign-in, not a missing answer, not a slow page.',
     maySend,
+    employerStops,
   ].join(' '),
   person: [
     anyCheck,
     'Give such a check up to 20 seconds. If it stays and keeps you from the form, stop, leave the tab open and answer `{"blocked":"humanCheck"}`: Job Applier asks the person to do it in that tab. If the fields can still be used, leave the check alone, do the rest of the task and report it with `humanCheck`.',
     maySend,
+    employerStops,
   ].join(' '),
 }
 
@@ -118,7 +123,7 @@ export const backgroundRules = [
   'An answer with `refused` says that the app does not allow this. Do not try it in another way. An answer with `stop` ends the work: a sign-in, a check for robots, or a window the person is using. Then answer with its `blocked`. If a page itself shows a login, a code or a check for robots, stop too. Never enter a password or a code.',
   checkRules.background,
   formRules,
-  'When you must stop, answer `{"blocked":"tab"}` for a missing or different page, or `{"blocked":"review"}` for anything that needs the person. Job Applier takes the portraits from the pages itself, so leave every `photo` out and look for no images.',
+  'When you must stop and the task names no reason of its own for it, answer `{"blocked":"tab"}` for a missing or different page, or `{"blocked":"review"}` for anything that needs the person. Job Applier takes the portraits from the pages itself, so leave every `photo` out and look for no images.',
 ].join('\n')
 
 const starts = (words: string) => new RegExp(`^(?:${words})(?![\\p{L}-])`, 'iu')
@@ -167,8 +172,11 @@ type Limits = {
   /** The app itself compares what was typed, and only then may it be sent. */
   compares?: boolean
   file?: () => Promise<{ path: string; key: string } | null>
-  /** Told once a click was made: the page that followed, or null when it cannot be shown. */
-  clicked?: (page: PageView | null) => Promise<unknown>
+  /**
+   * Called before a click. What it returns is told the page that followed, or null when that cannot
+   * be shown.
+   */
+  clicks?: () => Promise<(page: PageView | null) => Promise<unknown>>
 }
 
 async function limits(
@@ -207,9 +215,9 @@ async function limits(
         return field.written && value !== field.answer ? 'This is not the approved answer.' : null
       },
       // Nothing here presses Submit. A page that leaves the form after a click may still have sent it.
-      clicked: async (page) => {
-        if (page && formUrl(page.url) === url) return
-        await mayBeSent(services.kysely, inner)
+      clicks: async () => {
+        const settle = await clickBegins(services.kysely, inner)
+        return (page) => settle(!!page && formUrl(page.url) === url)
       },
       file: async () => (field?.file ? { path: field.file, key: field.key } : null),
     }
@@ -279,12 +287,13 @@ async function act(
   if (name === 'browser_click') {
     const refused = await may.click(control)
     if (refused) return refuse(refused)
+    const settle = await may.clicks?.()
     try {
       const page = await browser.click(leave, ref, control)
-      await may.clicked?.(page)
+      await settle?.(page)
       return page
     } catch (error) {
-      await may.clicked?.(null)
+      await settle?.(null)
       throw error
     }
   }

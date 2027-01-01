@@ -92,8 +92,8 @@ export const dispatchCodex = pikkuWorkflowFunc({
             }
           }
         }
-        // A human check on the application page. The same request then goes to the person's own
-        // browser and begins again from the start. If the check is there too, only they do it.
+        // A form that the app's own browser could not do. The same request then goes to the
+        // person's and begins again from the start. A human check or a sign-in there is theirs.
         const check = await workflow.do('Look for a human check', 'lookForHumanCheck', started, {
           retries: 2,
           retryDelay: '2s',
@@ -131,15 +131,22 @@ export const dispatchCodex = pikkuWorkflowFunc({
             next = after.next
           }
         }
-        await workflow.do('Save the checked result', 'saveAssistantTurn', started, {
+        // The worker only reports that the page says so. This decides and saves it.
+        const closed = await workflow.do('Archive a closed job', 'archiveClosedJob', started, {
           retries: 2,
           retryDelay: '2s',
         })
-        // A run of its own, so this one gives the browser back at once.
-        await workflow.do('Fill in saved answers', 'fillCapturedForm', data, {
-          retries: 2,
-          retryDelay: '2s',
-        })
+        if (!closed.archived) {
+          await workflow.do('Save the checked result', 'saveAssistantTurn', started, {
+            retries: 2,
+            retryDelay: '2s',
+          })
+          // A run of its own, so this one gives the browser back at once.
+          await workflow.do('Fill in saved answers', 'fillCapturedForm', data, {
+            retries: 2,
+            retryDelay: '2s',
+          })
+        }
       } catch (e) {
         await workflow.do(
           'Settle the failed turn',
