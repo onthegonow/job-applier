@@ -586,7 +586,8 @@ export function PlateWorkspace({
               ref={refs}
               className={
                 showComments && !print
-                  ? 'grid min-h-0 flex-1 grid-cols-3 gap-2'
+                  ? // Beside the text where both can be read, and otherwise below it.
+                    'flex min-h-0 flex-1 flex-col gap-2 overflow-auto @3xl:grid @3xl:grid-cols-3'
                   : 'grid min-h-0 flex-1 grid-cols-1'
               }
             >
@@ -594,7 +595,7 @@ export function PlateWorkspace({
                 variant={print ? 'bleed' : 'panel'}
                 className={
                   showComments && !print
-                    ? 'col-span-2 min-h-0 min-w-0 overflow-hidden'
+                    ? 'min-h-48 min-w-0 flex-1 overflow-hidden @3xl:col-span-2 @3xl:min-h-0'
                     : 'min-h-0 min-w-0 overflow-hidden'
                 }
               >
@@ -613,7 +614,11 @@ export function PlateWorkspace({
               {showComments && (
                 <Card
                   variant="panel"
-                  className={print ? 'hidden' : 'min-h-0 min-w-0 overflow-auto'}
+                  className={
+                    print
+                      ? 'hidden'
+                      : 'max-h-1/2 min-h-32 min-w-0 shrink-0 overflow-auto @3xl:max-h-none @3xl:min-h-0'
+                  }
                 >
                   {landing.done && (
                     <p role="status" className="text-sm text-muted-foreground">
