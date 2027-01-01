@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -27,6 +28,10 @@ import {
   tryServer,
   workflow,
 } from './release/build.ts'
+import { confirm, unfinished, type CheckRun } from './release/checks.ts'
+import { checkExact, checkOnMain, cleanEnv } from './release/checkout.ts'
+import { filesIn, keepFinished, keyInUse, readFinished } from './release/finished.ts'
+import { checkNoneSkipped, hasPassed, keepPass, macTests } from './release/mac-tests.ts'
 import { checkNext, commitInUse, promote, publish } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
 import { onlyOne } from './rc-build.ts'
@@ -192,7 +197,7 @@ describe('the app from GitHub', () => {
     expect(check({}, { conclusion: 'failure' })).toThrow('successful')
     expect(check({}, { workflowName: 'CI' })).toThrow('successful')
     // A release candidate can only be asked for by name, so none is ever offered as an update.
-    expect(check({ channel: 'rc' })).toThrow('built the rc')
+    expect(check({ channel: 'rc' })).toThrow('is the rc')
   })
 
   test('is refused when its signed server says its version but cannot open a database', async () => {
@@ -211,6 +216,132 @@ describe('the app from GitHub', () => {
     if (config.plugins.updater.pubkey === placeholderKey)
       expect(() => sourceOf('c1', show)).toThrow('no updater key')
     else expect(sourceOf('c1', show).version).toBe(app.version)
+  })
+})
+
+describe('the tests of a build', () => {
+  const [commit, other] = ['a'.repeat(40), 'b'.repeat(40)]
+  const check = (file: string, change: Partial<CheckRun> = {}): CheckRun => ({
+    id: 1,
+    path: `.github/workflows/${file}.yml`,
+    event: 'push',
+    head_sha: commit,
+    status: 'completed',
+    conclusion: 'success',
+    html_url: 'https://example.test/run',
+    ...change,
+  })
+  const running = { status: 'in_progress', conclusion: null }
+
+  test('passed on GitHub for exactly this commit, or nothing is released', () => {
+    const ci = (...changes: Partial<CheckRun>[]) =>
+      unfinished([check('checks'), ...changes.map((change) => check('ci', change))], commit)
+    expect(ci({})).toEqual([])
+    expect(ci(running)).toEqual(['CI'])
+    for (const conclusion of ['failure', 'cancelled', 'skipped', 'timed_out'])
+      expect(() => ci({ conclusion })).toThrow(`CI ended with “${conclusion}”`)
+    expect(() => ci()).toThrow('CI never ran')
+    expect(() => ci({ head_sha: other })).toThrow('CI never ran')
+    expect(() => ci({ event: 'pull_request' })).toThrow('CI never ran')
+    expect(() => ci({ path: '.github/workflows/other.yml' })).toThrow('CI never ran')
+    expect(() => unfinished([check('ci')], commit)).toThrow('Checks never ran')
+    // Only the newest run counts, whatever the order of the list.
+    expect(() => ci({ id: 3, conclusion: 'failure' }, { id: 2 })).toThrow('failure')
+    expect(ci({ id: 2, conclusion: 'failure' }, { id: 3 })).toEqual([])
+  })
+
+  test('are waited for only a short time on GitHub', async () => {
+    let asked = 0
+    const after = (times: number) => () =>
+      Promise.resolve([check('checks'), check('ci', ++asked > times ? {} : running)])
+    await confirm(commit, after(2), { tries: 3, seconds: 0 })
+    expect(asked).toBe(3)
+    asked = 0
+    expect(confirm(commit, after(9), { tries: 3, seconds: 0 })).rejects.toThrow('CI still ran')
+  })
+
+  test('that need a Mac are remembered by commit, the newest 50', () => {
+    const file = join(folder, 'passes/list')
+    expect(hasPassed(commit, file)).toBe(false)
+    keepPass(commit, file)
+    expect(hasPassed(commit, file)).toBe(true)
+    expect(hasPassed(other, file)).toBe(false)
+    expect(hasPassed(commit.slice(0, 7), file)).toBe(false)
+    for (let i = 0; i < 50; i++) keepPass(String(i).padStart(40, '0'), file)
+    expect(hasPassed(commit, file)).toBe(false)
+  })
+
+  test('that need a Mac count only for a clean checkout of their commit', () => {
+    const place = mkdtempSync(join(folder, 'checkout-'))
+    const git = (...args: string[]) =>
+      run('git', ['-C', place, '-c', 'user.name=Test', '-c', 'user.email=t@example.test', ...args])
+    git('init', '--quiet')
+    writeFileSync(join(place, 'file'), 'one')
+    git('add', '.')
+    git('commit', '--quiet', '-m', 'one')
+    const head = git('rev-parse', 'HEAD')
+    checkExact(place, head)
+    expect(() => checkExact(place, other)).toThrow('not on')
+    // It also has to be on main.
+    git('branch', 'released')
+    checkOnMain(head, place, 'released')
+    git('commit', '--quiet', '--allow-empty', '-m', 'only here')
+    const ahead = git('rev-parse', 'HEAD')
+    expect(() => checkOnMain(ahead, place, 'released')).toThrow('is not on released')
+    git('reset', '--quiet', '--hard', head)
+    writeFileSync(join(place, 'file'), 'two')
+    expect(() => checkExact(place, head)).toThrow('changes that are not in')
+    git('checkout', '--quiet', 'file')
+    writeFileSync(join(place, 'new'), '')
+    expect(() => checkExact(place, head)).toThrow('changes that are not in')
+  })
+
+  test('and a build here are told nothing of this shell', () => {
+    expect(Object.keys(cleanEnv())).toEqual(['PATH', 'HOME', 'USER', 'TMPDIR', 'LANG'])
+  })
+
+  test('that need a Mac are found by what they say, and none may be skipped', () => {
+    const found = macTests(root)
+    for (const file of ['lib/preview', 'job-applier/mac-pdf', 'lib/data-lock'])
+      expect(found).toContain(`packages/functions/test/${file}.test.ts`)
+    expect(found).not.toContain('scripts/mac-app.test.ts')
+    expect(found.every((file) => existsSync(join(root, file)))).toBe(true)
+    checkNoneSkipped(' 96 pass\n 0 skip\n 0 fail')
+    expect(() => checkNoneSkipped(' 95 pass\n 1 skip')).toThrow('1 skip')
+    expect(() => checkNoneSkipped('(skip) a real browser')).toThrow('a real browser')
+  })
+})
+
+describe('a finished release', () => {
+  const release = { version: '1.0.1', commit: 'c1', builtBy: 'this Mac', signature: 's' }
+  function keep() {
+    const files = { archive: join(folder, 'new.tar.gz'), image: join(folder, 'new.dmg') }
+    writeFileSync(files.archive, 'synthetic archive')
+    writeFileSync(files.image, 'synthetic image')
+    const place = join(folder, 'finished')
+    return { place, kept: keepFinished(place, { ...release, dryRun: false }, files) }
+  }
+
+  test('is published as the files that were tested, and no other', () => {
+    const { place, kept } = keep()
+    expect(kept.archive).toBe(createHash('sha256').update('synthetic archive').digest('hex'))
+    expect(readFinished(place)).toEqual(kept)
+    for (const file of Object.values(filesIn(place))) {
+      keep()
+      writeFileSync(file, 'another build')
+      expect(() => readFinished(place)).toThrow('not the file that was tested')
+    }
+    // Without its record, which is written last, nothing says that it was tested.
+    keep()
+    rmSync(join(place, 'finished.json'))
+    expect(() => readFinished(place)).toThrow('no finished release')
+  })
+
+  test('is signed for the key that installed copies trust', () => {
+    const { bucket, release } = setUp()
+    expect(keyInUse(bucket, 'own')).toBe('own')
+    release('1.0.1', run('git', ['-C', root, 'rev-parse', 'HEAD']))
+    expect(keyInUse(bucket, 'own', () => {})).toBe(config.plugins.updater.pubkey)
   })
 })
 

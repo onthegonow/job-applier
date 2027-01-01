@@ -273,6 +273,8 @@ const known = {
   'scripts/notarize-mac.mjs': 'release commands, run by hand',
   'scripts/release/bucket.ts': 'release commands, run by hand',
   'scripts/release/build.ts': 'release commands, run by hand',
+  'scripts/release/finished.ts': 'release commands, run by hand',
+  'scripts/release-publish.ts': 'release commands, run by hand',
   'scripts/release-mac.ts': 'release commands, run by hand',
   'scripts/rc-refresh.ts': 'release commands, run by hand',
   'scripts/rc-build.ts': 'release commands, run by hand',

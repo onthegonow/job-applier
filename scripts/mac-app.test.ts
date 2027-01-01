@@ -16,10 +16,7 @@ import { checkServer, checkSignature, programs } from './sign-mac.mjs'
 
 const bundle = resolve(
   process.env.JOB_APPLIER_APP ??
-    join(
-      import.meta.dir,
-      `../apps/app/src-tauri/target/release/bundle/macos/${channel.name}.app`,
-    ),
+    join(import.meta.dir, `../apps/app/src-tauri/target/release/bundle/macos/${channel.name}.app`),
 )
 const wanted =
   process.platform === 'darwin' && (Boolean(process.env.JOB_APPLIER_APP) || existsSync(bundle))
@@ -182,7 +179,11 @@ describe.skipIf(!wanted)('the Mac app bundle', () => {
     test('the server may only compile code at run time, and the window nothing extra', () => {
       const rights = (path: string) =>
         run('/usr/bin/codesign', '-d', '--entitlements', '-', path).text.match(/com\.apple\.\S+/g)
-      expect(rights(server)).toEqual(['com.apple.security.cs.allow-jit'])
+      // `release:mac` compiles the libraries in unsigned. See release/server.entitlements.
+      const libraries = process.env.JOB_APPLIER_RELEASE
+        ? ['com.apple.security.cs.disable-library-validation']
+        : []
+      expect(rights(server)).toEqual(['com.apple.security.cs.allow-jit', ...libraries])
       expect(rights(bundle)).toBeNull()
     })
 

@@ -1,12 +1,14 @@
-// bun run release:mac <run> [--notes <file>] [--replace-key] [--dry-run <folder>]
+// bun run release:mac <run> | --local [--replace-key] [--dry-run <folder>]
 // bun run release:mac <run> --rc
 //
-// Takes the unsigned app that GitHub built in <run>, signs and notarizes it with the
-// keys on this Mac, and offers it to Early, which is what every installed copy gets. `--dry-run` signs with no certificate and
-// with a throwaway key, skips Apple, and keeps the result in a folder. `--replace-key` is for
-// a lost or stolen updater key: copies people have now cannot install such a release.
-// `--rc` signs and notarizes a release candidate and leaves its disk image in .deploy/mac. It never
-// speaks to the update server and needs no updater key.
+// Makes a release and stops: takes the unsigned app that GitHub built in <run>, signs and notarizes it
+// with the keys on this Mac, tests the finished files and keeps them in .deploy/mac with their
+// checksums. `bun run release:publish <folder>` then offers exactly those files to everyone.
+// The commit is the one this checkout is on. `--local` builds it here, for when GitHub has no runner.
+// `--dry-run` signs with no certificate and with a throwaway key, skips Apple, and keeps the result
+// in a folder. `--replace-key` is for a lost or stolen updater key: copies people have now cannot
+// install such a release. `--rc` signs and notarizes a release candidate and leaves its disk image in
+// .deploy/mac. Nothing here sends anything to the update server.
 import {
   copyFileSync,
   mkdirSync,
@@ -25,12 +27,17 @@ import {
   candidateImage,
   checkBuild,
   commitFile,
+  checkPackage,
   run,
-  sha256,
   sourceOf,
   type Run,
 } from './release/build.ts'
-import { checkNext, commitInUse, publish } from './release/publish.ts'
+import { checkExact, checkOnMain, holdCheckout } from './release/checkout.ts'
+import { checksHere, confirm } from './release/checks.ts'
+import { keepFinished, keyInUse, testFinished } from './release/finished.ts'
+import { buildHere } from './release/mac-build.ts'
+import { passHere } from './release/mac-tests.ts'
+import { checkNext } from './release/publish.ts'
 import { checkSignature } from './release/signature.ts'
 import { sign, signApp } from './sign-mac.mjs'
 
@@ -38,17 +45,19 @@ if (process.platform !== 'darwin') throw new Error('A release is signed on the o
 const candidate = process.argv.includes('--rc')
 const channel = channels[candidate ? 'rc' : 'release']
 const replaceKey = process.argv.includes('--replace-key')
-const given = process.argv.slice(2).filter((text) => text !== '--replace-key' && text !== '--rc')
-if (candidate && given.length !== 1)
+const local = process.argv.includes('--local')
+const given = process.argv
+  .slice(2)
+  .filter((text) => !['--replace-key', '--rc', '--local'].includes(text))
+if (candidate && (local || given.length !== 1))
   throw new Error('A release candidate takes the number of its run and --rc, nothing else.')
 // A candidate gets no way to reach the update server.
 const { bucket, rest, dryRun } = candidate
   ? { bucket: null, rest: given, dryRun: null }
   : chooseBucket(given)
-const at = rest.indexOf('--notes')
-const notes = at === -1 ? '' : readFileSync(rest[at + 1] ?? '', 'utf8').trim()
-const [id = ''] = at === -1 ? rest : rest.toSpliced(at, 2)
-if (!/^\d+$/.test(id)) throw new Error('Give the number of a “Build Mac app” run.')
+const [id = '', ...more] = rest
+if (more.length || (local ? id : !/^\d+$/.test(id)))
+  throw new Error('Give the number of a “Build Mac app” run, or --local and no number.')
 
 const root = resolve(import.meta.dirname, '..')
 const tauri = join(root, 'node_modules/.bin/tauri')
@@ -95,22 +104,48 @@ function updaterKey(publicKey: string) {
   }
 }
 
-try {
-  say(`Downloading the app from run ${id}`)
+/** What GitHub built, or the same made here. */
+function unsigned() {
+  if (local) {
+    const commit = run('git', ['rev-parse', 'HEAD'])
+    say(`Building ${commit.slice(0, 7)} on this Mac, not on GitHub`)
+    buildHere(commit, work)
+    return checkPackage(commit, work, 'release')
+  }
+  say(`Downloading the app that GitHub built in run ${id}`)
   const fields = 'headSha,conclusion,workflowName'
   const found = JSON.parse(run('gh', ['run', 'view', id, '--json', fields])) as Run
   run('gh', ['run', 'download', id, '--name', channel.artifact, '--dir', work])
-  const manifest = checkBuild(found, work, candidate ? 'rc' : 'release')
+  return checkBuild(found, work, candidate ? 'rc' : 'release')
+}
+
+/** Ends when every test has passed for the commit of this checkout. Throws when one did not. */
+async function checkSource() {
+  const commit = run('git', ['rev-parse', 'HEAD'])
+  checkExact(root, commit)
+  run('git', ['fetch', '--quiet', 'origin', '+refs/heads/main:refs/remotes/origin/main'])
+  checkOnMain(commit)
+  const { version } = sourceOf(commit)
+  if (bucket) checkNext(bucket, version, commit)
+  say(`Checking what GitHub tested for ${version}, commit ${commit.slice(0, 7)}`)
+  await confirm(commit, () => checksHere(commit))
+  holdCheckout(say)
+  passHere(commit, say)
+  return commit
+}
+
+try {
+  process.chdir(root)
+  const tested = candidate ? null : await checkSource()
+  const manifest = unsigned()
+  if (tested && manifest.commit !== tested)
+    throw new Error(`That run built ${manifest.commit}. Check out that commit first.`)
   run('git', ['fetch', '--quiet', 'origin', manifest.commit])
-  const source = dryRun ? { version: manifest.version, publicKey: '' } : sourceOf(manifest.commit)
+  const source = sourceOf(manifest.commit)
   const { version } = source
   if (manifest.version !== version) throw new Error('The app and its source differ in version.')
-  if (bucket) checkNext(bucket, version, manifest.commit)
-  // Checked by the copies people have now. It differs from this commit's own key only in
-  // the release that changes the key.
-  const inUse = !bucket || dryRun || replaceKey ? null : commitInUse(bucket, 'early')
-  if (inUse) run('git', ['fetch', '--quiet', 'origin', inUse])
-  const trustedKey = inUse ? sourceOf(inUse).publicKey : source.publicKey
+  const publicKey =
+    bucket && !dryRun && !replaceKey ? keyInUse(bucket, source.publicKey) : source.publicKey
 
   say(`Signing ${version}`)
   const unpacked = join(work, 'app')
@@ -135,10 +170,10 @@ try {
     run('/usr/bin/tar', ['-czf', archive, '-C', unpacked, basename(app)], {
       COPYFILE_DISABLE: '1',
     })
-    const { publicKey, env } = updaterKey(trustedKey)
-    run(tauri, ['signer', 'sign', '--app-version', version, archive], env)
+    const key = updaterKey(publicKey)
+    run(tauri, ['signer', 'sign', '--app-version', version, archive], key.env)
     signature = readFileSync(archive + '.sig', 'utf8').trim()
-    checkSignature({ file: archive, signature, publicKey, version })
+    checkSignature({ file: archive, signature, publicKey: key.publicKey, version })
   }
 
   say('Making the disk image from the notarized app')
@@ -155,20 +190,21 @@ try {
   notarize(image, image)
 
   if (bucket) {
-    say(dryRun ? `Writing to ${dryRun}` : 'Uploading, then offering it to Early')
-    publish(
-      bucket,
-      {
-        version,
-        notes,
-        date: new Date().toISOString(),
-        signature,
-        sha256: sha256(archive),
-        commit: manifest.commit,
-      },
+    say('Testing the finished app, from both files')
+    await testFinished({ archive, image, work, notarized: !dryRun })
+    const folder = join(
+      dryRun ? resolve(dryRun) : join(root, '.deploy/mac'),
+      `${version}-${manifest.commit.slice(0, 7)}`,
+    )
+    const builtBy = local ? 'this Mac' : `GitHub, run ${id}`
+    const finished = keepFinished(
+      folder,
+      { version, commit: manifest.commit, builtBy, signature, dryRun: Boolean(dryRun) },
       { archive, image },
     )
-    say(`${version} is out: installed copies update to it by themselves.`)
+    say(
+      `${version} is ready and nothing was published. Built by ${builtBy}.\n  update      ${finished.archive}\n  disk image  ${finished.image}\nTo offer exactly these files: bun run release:publish "${folder}" --notes <file>${dryRun ? ` --dry-run "${dryRun}"` : ''}`,
+    )
   } else {
     const kept = join(root, candidateImage(version, manifest.commit))
     mkdirSync(dirname(kept), { recursive: true })

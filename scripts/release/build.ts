@@ -21,18 +21,26 @@ export const workflow = 'Build Mac app'
 export const placeholderKey = 'REPLACE_WITH_THE_UPDATER_PUBLIC_KEY'
 
 /** Runs a program and gives what it printed. A failure stops the release. */
-export function run(program: string, args: string[], env?: Record<string, string>) {
+export function run(
+  program: string,
+  args: string[],
+  env?: Record<string, string>,
+  /** Runs it there, and with nothing in its environment but `env`. */
+  folder?: string,
+) {
   const result = spawnSync(program, args, {
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...process.env, ...env },
+    env: folder ? env : { ...process.env, ...env },
+    cwd: folder,
   })
   // The arguments can name a key, so only the program is said.
   if (result.status !== 0)
     throw new Error(
       `${program} ${args[0] ?? ''} failed.\n${result.stdout ?? ''}${result.stderr ?? result.error}`,
     )
-  return result.stdout.trim()
+  // Bun's tests report on the error output.
+  return (folder ? result.stdout + result.stderr : result.stdout).trim()
 }
 
 export const sha256 = (file: string) =>
@@ -48,19 +56,27 @@ export const candidateImage = (version: string, commit: string) =>
 export function checkBuild(found: Run, folder: string, channel: ChannelName = 'release') {
   if (found.workflowName !== workflow || found.conclusion !== 'success')
     throw new Error(`That is not a successful run of “${workflow}”.`)
+  return checkPackage(found.headSha, folder, channel)
+}
+
+/** Throws unless the folder holds the whole app, built from `commit` for this channel. */
+export function checkPackage(commit: string, folder: string, channel: ChannelName) {
   const manifest = JSON.parse(readFileSync(join(folder, 'manifest.json'), 'utf8')) as Manifest
-  if (manifest.commit !== found.headSha)
-    throw new Error('The downloaded app was built from another commit than the run says.')
+  if (manifest.commit !== commit)
+    throw new Error(`The app was built from another commit, not from ${commit}.`)
   if ((manifest.channel ?? 'release') !== channel)
-    throw new Error(`That run built the ${manifest.channel ?? 'release'} and not the ${channel}.`)
+    throw new Error(`That build is the ${manifest.channel ?? 'release'} and not the ${channel}.`)
   if (!/^[\w.-]+$/.test(manifest.file)) throw new Error('The manifest names a strange file.')
   if (sha256(join(folder, manifest.file)) !== manifest.sha256)
-    throw new Error('The downloaded app does not match its checksum.')
+    throw new Error('The app does not match its checksum.')
   return manifest
 }
 
 /** The version and updater key of a commit, read from git and not from the download. */
-export function sourceOf(commit: string, show = (path: string) => run('git', ['show', path])) {
+export function sourceOf(
+  commit: string,
+  show = (path: string) => run('git', ['-C', import.meta.dirname, 'show', path]),
+) {
   const { version } = JSON.parse(show(`${commit}:package.json`)) as { version: string }
   const config = JSON.parse(show(`${commit}:apps/app/src-tauri/tauri.macos.conf.json`)) as {
     plugins: { updater: { pubkey: string } }

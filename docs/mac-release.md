@@ -187,7 +187,7 @@ The installed copies still matter for the skills, agents, hooks and guard. They 
 
 ## Release through the update server
 
-GitHub compiles the app without signing it. This Mac signs it, because the keys are here. Versions only move forward: a bad release is fixed by the next one.
+GitHub compiles the app without signing it. This Mac signs it, because the keys are here. When GitHub has no free Mac, this Mac compiles it too. The app is built once: the files that were tested are the files that are published. Versions only move forward: a bad release is fixed by the next one.
 
 ### Set up once
 
@@ -271,25 +271,56 @@ GitHub only shows **Run workflow** for a file that is on the default branch, whi
 
 ### Each release
 
-1. Raise `version` in `package.json` and commit it. It is the only place a version is written.
-2. On GitHub, open Actions, **Build Mac app**, **Run workflow**, and choose the branch. Note the run's number from its address.
-3. Sign it, have Apple check it, and release it. Write what changed in a text file first:
+1. Raise `version` in `package.json` and merge it. It is the only place a version is written.
+2. In a checkout of that commit, with no changes, make the release. It must be on `main`.
+   - On GitHub, open Actions, **Build Mac app**, **Run workflow** on `main`. When it has finished, give the run's number from its address:
+
+     ```bash
+     bun run release:mac 123456789
+     ```
+
+   - When GitHub has no Mac free, build it here. Nothing else changes:
+
+     ```bash
+     bun run release:mac --local
+     ```
+
+   This publishes nothing. It names a folder in `.deploy/mac` with the update, the disk image and their checksums, and says who built them.
+3. Open the disk image and try the app, if you want to.
+4. Publish exactly those files. Write what changed in a text file first:
 
    ```bash
-   bun run release:mac 123456789 --notes notes.txt
+   bun run release:publish .deploy/mac/<version>-<commit> --notes notes.txt
    ```
 
-4. Update your own copy through the app, not by hand.
+5. Update your own copy through the app, not by hand.
 
-The script says it offers the version to Early. That is what every installed copy gets and what the download page, `https://updates.benpollack.tech/download`, serves. `bun run release:promote` currently changes nothing people see.
+The script offers the version to Early. That is what every installed copy gets and what the download page, `https://updates.benpollack.tech/download`, serves. `bun run release:promote` currently changes nothing people see.
 
-If step 3 stops half-way, run it again. Nothing is offered until both files have arrived whole. The update server refuses to replace a version that was offered: raise the number.
+If step 4 stops half-way, run it again. Nothing is offered until both files have arrived whole. The update server refuses to replace a version that was offered: raise the number.
 
-To try step 3 without Apple, the update server or your updater key, add `--dry-run` and a folder:
+To try this without Apple, the update server or your updater key, add `--dry-run` and the same folder to both commands. The app is then signed with no certificate, and can never be published.
 
-```bash
-bun run release:mac 123456789 --dry-run /tmp/job-applier-dry-run
-```
+#### What `release:mac` checks
+
+It stops at the first thing that is not so:
+
+1. The checkout has no changes and its commit is on `origin/main`, and the version can still be released.
+2. CI and Checks passed on GitHub for exactly this commit. It waits up to five minutes for one that still runs. The run of a pull request does not count.
+3. The tests that need a Mac pass here: the shell's, the unit tests that name `darwin`, and the background browser on a real Chrome. A skipped test counts as failed. A pass is kept by commit in `~/Library/Caches/job-applier-build/mac-tests-passed`.
+4. The unsigned app is from this commit and matches its checksum, and holds no personal details.
+5. Apple accepts it.
+6. The finished files work. The app in the disk image and the one in the update are the same, macOS sees them as notarized, and `scripts/mac-app.test.ts` passes. The app is then opened with a new home folder and a free port, must answer with empty data, and must leave nothing running. Its window opens at `-1700,100`; `JOB_APPLIER_TEST_WINDOW=x,y` puts it elsewhere. Your installed app and its data are not touched, and it may stay open.
+
+`release:publish` refuses a file that is not the one tested in step 6.
+
+#### A build made here
+
+`--local` runs the commands of the GitHub workflow in a new checkout in `~/Library/Caches/job-applier-build/mac`, which is removed afterwards. The build gets none of the shell's settings or keys. Three things differ from GitHub:
+
+- The privacy check looks for more: also your name, account and email address, which GitHub's Mac does not know.
+- It uses the Xcode and Rust of this Mac. The app still runs on macOS 14 or later, which is checked, but a newer Xcode can give the window the look of a newer macOS.
+- The packages it builds with run under your account, as in every `bun install` here. GitHub's Mac has nothing of yours to read.
 
 ### The first release
 
@@ -305,7 +336,8 @@ After the five set-up steps:
 |---|---|
 | Apple did not accept it | Run the `notarytool log` command the script prints |
 | “The signed server does not run” | The hardened runtime blocked it. See `release/server.entitlements` |
-| “signed with another key” | The Keychain key is not the one in that commit. Do not publish. Find the right key |
+| “signed with another key” | The Keychain key is not the one in that commit. Find the right key |
+| A test that needs a Mac failed | Read it. If only Chrome stalled because the Mac was busy, run the command again |
 | A bad version is out | Fix it, raise the version, release again. The app can update even when its server does not start |
 | The updater key may be stolen | Make a new key and release with it, using `--replace-key`. Then have everyone install by hand from `https://updates.benpollack.tech/download`: their old copies trust the stolen key |
 | The updater key is lost | Make a new one and release with it, using `--replace-key`. Have everyone install by hand from `https://updates.benpollack.tech/download`: old copies cannot install it |
