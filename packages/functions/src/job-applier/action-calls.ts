@@ -330,7 +330,7 @@ export const calls: Record<Kind, Call> = {
     notify: true,
     one: 'The search for jobs is finished. New jobs: {count}.',
     ask: 'Would you like to go through them now?',
-    how: 'Read readJobSearchRun and go through the new jobs, the best score first. Star one with changeJobTracker, or archive it with setTrackerArchive, as they say.',
+    how: 'Read readJobSearchRun and go through the new jobs, the best score first. Star one with changeJobTracker, or archive it with setTrackerArchive, as they say. Then call markResultsSeen with the item’s `key`.',
   },
   clinicSearch: {
     notify: true,
@@ -342,7 +342,7 @@ export const calls: Record<Kind, Call> = {
     notify: true,
     one: 'The search for clinics is finished. New clinics: {count}.',
     ask: 'Would you like to go through them now?',
-    how: 'Read readClinicSearch and go through the new clinics. Show the clinics page with openPage. The person sends each message themselves.',
+    how: 'Read readClinicSearch and go through the new clinics. Show the clinics page with openPage. The person sends each message themselves. Then call markResultsSeen with the item’s `key`.',
   },
   peersReady: {
     notify: false,

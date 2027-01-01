@@ -2,27 +2,9 @@ import type { Kysely } from 'kysely'
 import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import type { MainThreadView } from '../schemas/providers/provider.schemas.js'
-import { newUpdates } from '../job-applier/inbox.js'
-import { checkState, silentMs, wakeAfter, type Binding } from '../job-applier/lead-feed.js'
-import { isPaused } from '../job-applier/pause.js'
+import { checkState, silentMs, type Binding } from '../job-applier/lead-feed.js'
 import { assistantApps } from './adapters/apps.js'
 import { taskQueue } from './task-queue.js'
-
-/**
- * What the main thread should be woken for now, whichever assistant it is in and however it is
- * woken: tasks it has to hand out, and updates if it is one that reads them. Nothing is while work
- * is paused. Tasks count as announced from here on, unless the thread lost the notice (`repeat`).
- */
-export async function whatWaits(kysely: Kysely<DB>, main: Binding, repeat = false) {
-  if (await isPaused({ kysely })) return { tasks: 0, updates: 0, newest: null }
-  const after = wakeAfter(main)
-  return {
-    tasks: await taskQueue(kysely).announce(repeat, main.assistant),
-    ...(after === null
-      ? { updates: 0, newest: null }
-      : await newUpdates(kysely, main.cursor, after)),
-  }
-}
 
 // The plugin's waiter calls in every few seconds, so a longer silence means it is not running.
 const listeningMs = 90_000

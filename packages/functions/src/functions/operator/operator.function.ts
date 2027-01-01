@@ -10,7 +10,7 @@ import { JobId } from '../../schemas/applications/application-cli.schemas.js'
 import { FeedView } from '../../job-applier/inbox.schemas.js'
 import { checkFeed } from '../../job-applier/lead-feed.js'
 import { contactOf, loadBoard } from '../../job-applier/outreach.js'
-import { ActionItem, WorkItem } from '../../job-applier/action-items.schemas.js'
+import { ActionItem, ThreadNews, WorkItem } from '../../job-applier/action-items.schemas.js'
 import { hookTool } from '../../providers/adapters/plugin-files.js'
 import { runsUnasked } from '../../providers/settings.js'
 import { taskQueue } from '../../providers/task-queue.js'
@@ -104,6 +104,8 @@ const harmless = [
   'listResumeRules',
   'switchResumeRule',
   'readActionItems',
+  'readThreadNews',
+  'markResultsSeen',
   'readOpportunity',
   'addJob',
   'sayWhoHires',
@@ -178,6 +180,8 @@ export const AcknowledgeInput = z.object({
   thread: MainThread,
   sequence: z.number().int().positive(),
 })
+/** The updates, with what the person should hear now when there is something. */
+export const MainThreadUpdates = FeedView.extend({ news: ThreadNews.optional() })
 export const Acknowledged = z.object({ acknowledged: z.number(), more: z.boolean() })
 
 export const readOpportunity = pikkuSessionlessFunc({
@@ -295,6 +299,8 @@ export const callOperatorTool = pikkuSessionlessFunc({
       switchResumeRule: () => rpc.invoke('switchResumeRule', data),
       recordSentNote: () => rpc.invoke('recordSentNote', data),
       readActionItems: () => rpc.invoke('readActionItems', data),
+      readThreadNews: () => rpc.invoke('readThreadNews', data),
+      markResultsSeen: () => rpc.invoke('markResultsSeen', data),
       readOpportunity: () => rpc.invoke('readOpportunity', data),
       addJob: () => rpc.invoke('addJob', data),
       sayWhoHires: () => rpc.invoke('sayWhoHires', data),
@@ -385,11 +391,15 @@ export const pollMainThread = pikkuSessionlessFunc({
     'Give the chosen main thread its next updates. It starts, sends and settles nothing.',
   auth: false,
   input: PollInput,
-  output: FeedView,
-  func: async ({ kysely }, { thread }, { rpc }) =>
-    FeedView.parse(
-      await checkFeed(kysely, { thread }, (input) => rpc.invoke('readAgentUpdates', input)),
-    ),
+  output: MainThreadUpdates,
+  func: async ({ kysely }, { thread }, { rpc }) => {
+    // This refuses any other thread, so only the main one gets the news.
+    const updates = await checkFeed(kysely, { thread }, (input) =>
+      rpc.invoke('readAgentUpdates', input),
+    )
+    const { news } = await rpc.invoke('readThreadNews', {})
+    return MainThreadUpdates.parse({ ...updates, ...(news && { news }) })
+  },
 })
 
 export const acknowledgeMainThread = pikkuSessionlessFunc({

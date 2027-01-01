@@ -62,6 +62,8 @@ const tools: Record<string, string | null> = {
   listResumeRules: '/editor/rules/list',
   switchResumeRule: '/editor/rules/switch',
   readActionItems: '/editor/actions',
+  readThreadNews: null,
+  markResultsSeen: '/editor/actions/seen',
   readOpportunity: null,
   addJob: null,
   sayWhoHires: '/editor/who-hires',

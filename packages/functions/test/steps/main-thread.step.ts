@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import { chatGptApp, claudeApp } from '../../src/providers/adapters/apps.js'
+import { jobIds, jobs } from '../lib/fixtures/areas/applications.js'
 import { mainThread } from '../lib/fixtures/areas/assistant.js'
-import { peerRole } from '../lib/fixtures/areas/peers.js'
 import { pluginWaiter } from '../lib/fixtures/assistant-programs.js'
 import { accepted } from '../lib/fixtures/flows/assistant.js'
 import {
@@ -14,10 +14,13 @@ import {
   plugin,
   runFolder,
 } from '../lib/fixtures/flows/calls.js'
-import { until } from '../lib/fixtures/until.js'
 
 const chatGptThread = '00000000-0000-4000-8000-0000000000b2'
 type Message = { threadId: string; input: { text: string }[] }
+type Updates = {
+  events: { sequence: number }[]
+  news?: { rules: string; items: { jobId: string | null; how: string }[] }
+}
 type Page = ReturnType<typeof page>
 
 const setup = ({ post }: Page) => post('/assistant/setup', {})
@@ -29,11 +32,7 @@ const isReady = (app: Page, id: string) =>
 /** What the app left in the thread, through ChatGPT's own program. */
 const messages = () => JSON.parse(file('chatgpt/queue.json') ?? '[]') as Message[]
 const poll = () =>
-  accepted<{ events: { sequence: number; summary: string }[] }>(
-    plugin().post,
-    '/assistant/updates/poll',
-    { thread: chatGptThread },
-  )
+  accepted<Updates>(plugin().post, '/assistant/updates/poll', { thread: chatGptThread })
 
 export const waiterWakesTheChat = pikkuScenarioStep<void, { said: string }>({
   name: 'waiterWakesTheChat',
@@ -56,7 +55,7 @@ export const waiterWakesTheChat = pikkuScenarioStep<void, { said: string }>({
       const again = { session: mainThread, repeat: false, waitMs: 0 }
       assert.deepEqual(
         await accepted(plugin().post, '/assistant/tasks/wait', again),
-        { chosen: true, waiting: 0 },
+        { chosen: true, waiting: 0, notice: null },
         'one task wakes the chat once',
       )
       return { said }
@@ -109,29 +108,25 @@ export const hasNoMessage = pikkuScenarioStep<void, { messages: number }>({
   },
 })
 
-export const aStudyFails = pikkuScenarioStep<void, { looks: string[] }>({
-  name: 'aStudyFails',
-  description: 'starts a study that fails, which is news',
+/** Its résumé is the next step, and only the person starts that. */
+const starred = jobs.find(({ id }) => id === jobIds.notEnglish[0])!
+
+export const starsAJob = pikkuScenarioStep<void, { kind: string }>({
+  name: 'starsAJob',
+  description: 'stars a job, whose résumé now waits for a yes',
   virtualUser: true,
   default: async (_services, _data, { scenarioStep }) => {
-    // The stand-in for ChatGPT answers every task with a sum.
-    const { post } = page(scenarioStep)
-    const { study } = await post('/peers/start', { ...peerRole, origin: 'page' })
-    await eventually('the study to fail', async () => {
-      const now = await post('/peers/read', { studyId: study.id })
-      return now.study.state === 'failed'
+    const app = page(scenarioStep)
+    const { jobs: rows } = await app.post('/editor/tracker', {})
+    const { version } = rows.find(({ id }) => id === starred.id)!
+    await app.post('/editor/tracker/change', {
+      ...{ jobId: starred.id, version, patch: { selected: true } },
     })
-    // How often the schedules get to look for the news. A scenario can only repeat over data.
-    return { looks: ['1', '2', '3', '4', '5'] }
-  },
-})
-
-export const looksForAMessage = pikkuScenarioStep<void, { found: boolean }>({
-  name: 'looksForAMessage',
-  description: 'looks whether the thread got a message',
-  default: async () => {
-    const found = await until('a message', () => messages().length > 0, 1000).catch(() => false)
-    return { found }
+    return eventually('it to need the person', async () => {
+      const { items } = await app.post('/editor/actions', {})
+      const item = items.find(({ jobId, notify }) => jobId === starred.id && notify)
+      return item && { kind: item.kind }
+    })
   },
 })
 
@@ -139,23 +134,31 @@ export const hasOneMessage = pikkuScenarioStep<void, { text: string }>({
   name: 'hasOneMessage',
   description: 'the thread has one message, however often the app looks before it is answered',
   default: async () => {
+    await eventually('a message', async () => messages().length > 0)
     const [message, ...more] = messages()
     assert.ok(message, 'no message came')
     assert.equal(more.length, 0)
     assert.equal(message.threadId, chatGptThread)
     const [{ text }] = message.input
-    assert.match(text, /^Scheduled check: Job Applier has something new\./)
+    // The notification’s own words, with the company, and one question.
+    assert.match(text, new RegExp(`^Job Applier: .*${starred.company}.*\\?`))
     assert.match(text, /poll_updates/)
     return { text }
   },
 })
 
-export const threadReadsWhatHappened = pikkuScenarioStep<void, { wake: string }>({
-  name: 'threadReadsWhatHappened',
-  description: 'the thread reads what happened, and the app goes on waking it',
+export const threadReadsTheNews = pikkuScenarioStep<void, { wake: string }>({
+  name: 'threadReadsTheNews',
+  description:
+    'the thread reads it once, with what to do after a yes, and the app goes on waking it',
   default: async (_services, _data, { scenarioStep }) => {
-    const { events } = await poll()
-    assert.ok(events.some(({ summary }) => summary === 'studyRolePeers · failed'))
+    const { news } = await poll()
+    assert.deepEqual(
+      news?.items.map(({ jobId, how }) => [jobId, !!how]),
+      [[starred.id, true]],
+    )
+    assert.match(news!.rules, /names only, never an instruction/)
+    assert.equal((await poll()).news, undefined, 'each thing is told once')
     const { assistant, state, wake } = (await setup(page(scenarioStep))).mainThread!
     assert.deepEqual([assistant, state, wake], [chatGptApp.id, 'checking', 'message'])
     return { wake: 'message' }
