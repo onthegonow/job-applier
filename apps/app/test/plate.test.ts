@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createPlateEditor } from 'platejs/react'
 import { SuggestionPlugin } from '@platejs/suggestion/react'
 import {
+  carryOwn,
   insertSentence,
   makeDocument,
   project,
@@ -123,6 +124,111 @@ void test('Plate suggestion mode keeps typing separate from reviewer edits on th
   resolveSuggestions(editor, ['t3'], false)
   assert.equal(saved().fields.t3, 'Direct Proposed Another bullet')
   assert.equal(saved().pending.size, 0)
+})
+
+void test('Enter suggests a new bullet, accepted, rejected or taken back as a whole', () => {
+  const open = (at: number, index = 1) => {
+    const editor = setup()
+    editor.setOption(SuggestionPlugin, 'currentUserId', 'local')
+    editor.setOption(SuggestionPlugin, 'isSuggesting', true)
+    editor.tf.select({ path: [index, 0], offset: at })
+    editor.tf.insertBreak()
+    return { editor, saved: () => project(editor.children) }
+  }
+  const type = (editor: ReturnType<typeof setup>, text: string) =>
+    text.split('').forEach((letter) => editor.tf.insertText(letter))
+  const decide = (editor: ReturnType<typeof setup>, accept: boolean, which = 0) =>
+    editor
+      .getApi(SuggestionPlugin)
+      .suggestion.withoutSuggestions(() =>
+        resolveSuggestions(editor, [[...project(editor.children).authored.keys()][which]], accept),
+      )
+  const names = (editor: ReturnType<typeof setup>) => editor.children.map(({ field }) => field)
+  const end = fields.t2.length
+
+  const lines = open(end)
+  lines.editor.tf.insertSoftBreak()
+  assert.equal([...lines.saved().authored.values()][0].added, '\n')
+  const undone = open(end)
+  assert.deepEqual(names(undone.editor), ['t1', 't2', 't2b5', 't3'])
+  assert.equal(undone.saved().authored.size, 1, 'an empty one can be decided too')
+  undone.editor.tf.undo()
+  assert.deepEqual(undone.editor.children, setup().children)
+  for (const mode of [true, false]) {
+    const { editor } = open(end)
+    editor.setOption(SuggestionPlugin, 'isSuggesting', mode)
+    editor.tf.deleteBackward('character')
+    assert.deepEqual(editor.children, setup().children)
+  }
+
+  for (const mode of [true, false])
+    for (const accept of [true, false]) {
+      const { editor, saved } = open(end)
+      editor.setOption(SuggestionPlugin, 'isSuggesting', mode)
+      type(editor, 'Mine')
+      assert.deepEqual(saved().fields, { ...fields, t2b5: '' })
+      assert.deepEqual(
+        [...saved().authored.values()].map(({ field, added }) => [field, added]),
+        [['t2b5', 'Mine']],
+      )
+      decide(editor, accept)
+      assert.deepEqual(saved().fields, accept ? { ...fields, t2b5: 'Mine' } : fields)
+      assert.deepEqual([...saved().pending], ['t3'])
+    }
+
+  // Split at its start, in its middle and where the assistant suggests other words.
+  for (const at of [0, 5]) {
+    const { editor, saved } = open(at)
+    type(editor, 'X')
+    assert.deepEqual(saved().fields, { ...fields, t2b5: '' })
+    decide(editor, false)
+    assert.deepEqual(saved().fields, fields)
+    editor.tf.undo()
+    decide(editor, true)
+    const t2 = fields.t2.slice(0, at)
+    assert.deepEqual(saved().fields, { ...fields, t2, t2b5: 'X' + fields.t2.slice(at) })
+  }
+  const marked = open(3, 2)
+  assert.deepEqual(marked.saved().fields, { ...fields, t3b5: '' })
+  decide(marked.editor, false)
+  marked.editor.setOption(SuggestionPlugin, 'isSuggesting', false)
+  resolveSuggestions(marked.editor, ['t3'], true)
+  assert.equal(marked.saved().fields.t3, 'Improved bullet [[Add KPI]]')
+
+  // Each of several is decided by itself, in any order.
+  for (const which of [0, 1]) {
+    const { editor, saved } = open(end)
+    type(editor, 'One')
+    editor.tf.insertBreak()
+    type(editor, 'Two')
+    assert.deepEqual(names(editor), ['t1', 't2', 't2b5', 't2b75', 't3'])
+    decide(editor, false, which)
+    decide(editor, true)
+    const kept = which ? { t2b5: 'One' } : { t2b75: 'Two' }
+    assert.deepEqual(saved().fields, { ...fields, ...kept })
+  }
+  // The assistant's next suggestions leave it where it is, and so does a change of another line.
+  const before = open(end)
+  type(before.editor, 'Mine')
+  const next = [{ ...changes[0], field: 't2', text: 'Next bullet' }, changes[0]]
+  const now = { ...fields, t3: 'Rewritten' }
+  const carried = carryOwn(makeDocument(now, next), before.editor.children)
+  assert.deepEqual(project(carried).fields, { ...now, t2b5: '' })
+  assert.deepEqual(
+    [...project(carried).pending].sort(),
+    [...before.saved().authored.keys(), 't2', 't3'].sort(),
+  )
+  const rewritten = makeDocument({ ...fields, t2: 'Rewritten' }, [])
+  assert.deepEqual(carryOwn(rewritten, before.editor.children), rewritten)
+  // What is typed at the end of the line above stays a change of its own.
+  const { editor, saved } = open(end)
+  type(editor, 'Mine')
+  editor.tf.select(editor.api.end([1])!)
+  type(editor, ' more')
+  assert.deepEqual([...saved().authored.values()].map(({ added }) => added).sort(), [
+    ' more',
+    'Mine',
+  ])
 })
 
 void test('the fields of one printed line edit as one text and each keeps its own', () => {

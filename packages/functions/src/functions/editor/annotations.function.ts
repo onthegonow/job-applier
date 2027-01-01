@@ -2,7 +2,7 @@ import { dirname } from 'node:path'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { AnnotationInput, AnnotationResult } from '../../job-applier/annotations.schemas.js'
 import { digest, lockedApplication, readJson, writeJson } from '../../job-applier/storage.js'
-import { markupFile, recordComments } from '../../submissions/comments.js'
+import { lastMarkup, markupFile, recordComments } from '../../submissions/comments.js'
 import { editApplication } from '../../job-applier/submission.js'
 
 export const documentAnnotations = pikkuSessionlessFunc({
@@ -17,7 +17,11 @@ export const documentAnnotations = pikkuSessionlessFunc({
       const snapshot = readJson<string>(file, '')
       return { version: digest(snapshot), snapshot, conflict: false }
     }
-    if (!save) return read()
+    if (!save) {
+      const now = read()
+      if (now.snapshot || document !== 'resume') return now
+      return { ...now, earlier: lastMarkup(dirname(file)) }
+    }
     return editApplication(kysely, jobId, () =>
       lockedApplication(dirname(file), async () => {
         const prior = read()

@@ -445,6 +445,9 @@ void test('top roles and industries suggest branches, and a job starts from the 
   const notes = await post<{ version: string }>('/editor/annotations', note)
   const markup = { ...note, save: { version: notes.version, snapshot: 'synthetic' } }
   await post('/editor/annotations', markup)
+  const next = { ...note, run: 'next' }
+  const fresh = { snapshot: '', earlier: 'synthetic' }
+  assert.partialDeepStrictEqual(await post('/editor/annotations', next), fresh)
   const ofMain = await post<{ snapshot: string }>('/editor/annotations', {
     ...note,
     fork: undefined,

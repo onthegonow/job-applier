@@ -6,7 +6,7 @@ import type { DB } from '#job-db/schema.gen.js'
 import { hasEditor, resume } from '../job-applier/drafts.js'
 import { readDraft } from '../job-applier/letters.js'
 import { runPath } from '../job-applier/outline.js'
-import { digest, jobApplierPaths, readJson } from '../job-applier/storage.js'
+import { digest, jobApplierPaths, listFolder, readJson, savedAt } from '../job-applier/storage.js'
 import { acceptedText, idsOf, mainResume, suggestionsFor } from '../learning/learning-store.js'
 import type { CommentEntry, DocumentComment, DocumentComments } from './review.schemas.js'
 
@@ -26,6 +26,15 @@ export const markupFile = (
   run: string,
   paths = jobApplierPaths(),
 ) => join(paths.local, 'document-reviews', owner, region, document, digest(run) + '.json')
+
+/** The markup of a document that was saved last, whichever run it is from. */
+export function lastMarkup(folder: string) {
+  const [last] = listFolder(folder)
+    .filter((name) => name.endsWith('.json'))
+    .map((name) => join(folder, name))
+    .sort((a, b) => savedAt(b) - savedAt(a))
+  return last && readJson<string>(last, '')
+}
 
 /** Adds what was said and decided. An entry that is there already stays as it is. */
 export async function recordComments(
