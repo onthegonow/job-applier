@@ -67,6 +67,6 @@ export const WaitForTasksOutput = z.object({
   chosen: z.boolean(),
   /** Tasks, and one more for a notice. */
   waiting: z.number(),
-  /** What to tell the person, in the words of the app’s notifications. */
+  /** What the waiter prints to wake the thread, with the words of the app’s notifications. */
   notice: z.string().nullable(),
 })

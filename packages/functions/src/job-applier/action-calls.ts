@@ -492,8 +492,11 @@ type Told = Pick<
   'kind' | 'jobId' | 'title' | 'company' | 'count' | 'contact'
 >
 
-/** What a notification says about these items. The same kind for several jobs is one line. */
-export function announcement(items: Told[]) {
+/**
+ * What a notification says about these items. The same kind for several jobs is one line. `most` is
+ * how many lines there is room for.
+ */
+export function announcement(items: Told[], most = Infinity) {
   const kinds = new Map<Kind, Told[]>()
   for (const item of items) kinds.set(item.kind, [...(kinds.get(item.kind) ?? []), item])
   const lines = [...kinds].map(([kind, all]) => {
@@ -516,7 +519,11 @@ export function announcement(items: Told[]) {
       .replace('{job}', () => (title ? `${title} at ${company(item)}` : company(item)))
   })
   if (!lines.length) return ''
-  if (lines.length > 1) return [...lines, 'Would you like to start with the first one?'].join('\n')
+  if (lines.length > 1) {
+    const rest = lines.splice(most).length
+    if (rest) lines.push(`And ${rest} more.`)
+    return [...lines, 'Would you like to start with the first one?'].join('\n')
+  }
   const [[kind, all]] = kinds
   const several = new Set(all.map(({ jobId }) => jobId)).size > 1
   return `${lines[0]} ${several && calls[kind].many ? 'Would you like to go through them now?' : calls[kind].ask}`

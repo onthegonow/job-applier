@@ -4,7 +4,6 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { claimNotices } from '../../src/job-applier/notify.js'
 import { saveMail } from '../../src/mail/mail-store.js'
 import { saveSettings } from '../../src/refresh/settings.js'
 import { mailbox, mailItem } from '../lib/fixtures/areas/mail.js'
@@ -389,12 +388,17 @@ void test('what needs the person wakes the main thread once, in the words of the
   const read = async () => ((await run('readThreadNews', {})) as Read).news
   // One was notified today. The other two have been open for longer.
   await offer('one')
-  const { items } = (await run('readActionItems', {})) as { items: { key: string }[] }
-  await claimNotices(
-    db,
-    items.map(({ key }) => key),
-    true,
-  )
+  const { items } = (await run('readActionItems', {})) as { items: { key: string; kind: string }[] }
+  const offered = items.filter(({ kind }) => kind === 'offer').map(({ key }) => key)
+  // The Mac window gets the words from here too, once.
+  const claim = () =>
+    run('claimNotifications', { keys: offered, shown: true }) as Promise<{
+      keys: string[]
+      text: string | null
+    }>
+  const notified = await claim()
+  assert.match(notified.text!, /offer.*\?$/)
+  assert.deepEqual(await claim(), { keys: [], text: null })
   for (const id of ['old', 'older']) await offer(id)
   await bind('codex', { thread })
   await look()
@@ -405,6 +409,7 @@ void test('what needs the person wakes the main thread once, in the words of the
   const [{ threadId, input }] = queued()
   assert.equal(threadId, thread)
   assert.match(input[0].text, /^Job Applier: .*offer.*\?\n/)
+  assert.ok(input[0].text.includes(notified.text!), 'the chat hears the same words')
   assert.match(input[0].text, /\n2 other things have been waiting.*\?\n/)
   assert.match(input[0].text, /poll_updates/)
   await offer('two')

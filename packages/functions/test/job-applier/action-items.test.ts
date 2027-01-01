@@ -480,6 +480,11 @@ void test('a notification names the company in one clean line, and several jobs 
   )
   const mixed = announcement([told('submit', '1', 'Lindenhof'), told('answers', '2', 'Nordwind')])
   assert.deepEqual(mixed.split('\n').length, 3)
+  // A notification has room for a few lines.
+  const room = (['submit', 'answers', 'letterDraft'] as const).map((kind) =>
+    told(kind, '1', 'Lindenhof'),
+  )
+  assert.match(announcement(room, 2), /^[^\n]+\n[^\n]+\nAnd 1 more\.\nWould you like[^\n]+$/)
   const many = Array.from({ length: 12 }, (_, i) => told('submit', String(i), 'Firm ' + i))
   assert.match(announcement(many), /Firm 7 and 4 more/)
   // Pay and brackets are not said, also where a bracket never closes. The one who wrote is.

@@ -1,11 +1,11 @@
 ---
 name: run-tasks
-description: Hands waiting Job Applier tasks to worker agents. Use when a notice says that Job Applier tasks are waiting, or when asked to run Job Applier tasks.
+description: Hands waiting Job Applier tasks to worker agents. Use when a notice says that Job Applier tasks are waiting or that there is something for the person, or when asked to run Job Applier tasks.
 ---
 
 Job Applier has tasks waiting. Hand each one to its own worker and do no task work in this thread.
 
-1. Call the `list_tasks` tool of the `tasks` server from the Job Applier plugin. It returns task IDs and kinds only. If there are none, stop.
+1. Call the `list_tasks` tool of the `tasks` server from the Job Applier plugin. It returns task IDs and kinds only. If the answer also has `next`, do what it says, once the agents are started. If there are no tasks and no `next`, stop.
 2. Start one agent for each task ID, chosen by its kind. The whole prompt is `Task ID: <the ID>`. Add nothing else.
    - `text`: `job-applier:worker`
    - `connector.gmail.read`: `job-applier:mail-reader`

@@ -1,7 +1,8 @@
-//! Mac notifications for the few Needs-you items that may interrupt, and what the
+//! Mac notifications for the Needs-you items that may interrupt, and what the
 //! menu-bar icon shows. The list is the server's (`/editor/actions`); this asks for
-//! it as often as the page's own list does. Which items were notified is kept by
-//! the server, so a restart never notifies twice.
+//! it as often as the page's own list does. The server says which items interrupt and
+//! in which words, the same for the main chat. It keeps which ones were notified, so a
+//! restart never notifies twice.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -21,85 +22,23 @@ const EVERY: Duration = Duration::from_secs(10);
 /// After a notification, whatever opens within this long arrives together as the next one.
 const TOGETHER: Duration = Duration::from_secs(60);
 
-/// One Needs-you item. It holds IDs and no private text.
+/// What this needs of one Needs-you item.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Item {
     key: String,
-    kind: String,
     job_id: Option<String>,
     route: String,
     focus: Option<String>,
     tab: Option<String>,
+    /// Whether it may interrupt.
     #[serde(default)]
-    unknown: bool,
+    notify: bool,
 }
 
 #[derive(Deserialize)]
 struct List {
     items: Vec<Item>,
-}
-
-/// Why an item may interrupt. Nothing else does.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Reason {
-    /// Something may or may not have gone out.
-    Unknown,
-    Submit,
-    Reply,
-    /// An interview was requested and the prepared reply waits for a yes or no.
-    Interview,
-    /// The assistant cannot work while work waits for it.
-    Assistant,
-    Offer,
-    /// A prepared application, with its résumé and letter, waits at its gate.
-    Review,
-    /// Suggestions or a letter written on their own, outside a prepared application.
-    Resume,
-    Letter,
-    Form,
-}
-
-fn reason(item: &Item, work_waits: bool) -> Option<Reason> {
-    if item.unknown {
-        return Some(Reason::Unknown);
-    }
-    match item.kind.as_str() {
-        "sendUncertain" | "fillInterrupted" | "interviewReplyUncertain" => Some(Reason::Unknown),
-        "submit" => Some(Reason::Submit),
-        "outreachReply" => Some(Reason::Reply),
-        "interviewReply" => Some(Reason::Interview),
-        "offer" => Some(Reason::Offer),
-        // While this waits, the list names neither of the two documents alone.
-        "approval" => Some(Reason::Review),
-        "resumeDraft" => Some(Reason::Resume),
-        "letterDraft" => Some(Reason::Letter),
-        "answers" | "nextPage" => Some(Reason::Form),
-        "browserBlocked" if item.route == "/app/forms" => Some(Reason::Form),
-        "assistantInstall" | "assistantChoose" | "assistantCheck" | "assistantFix"
-        | "assistantThread" | "browserTools" | "browserSignIn"
-            if work_waits =>
-        {
-            Some(Reason::Assistant)
-        }
-        _ => None,
-    }
-}
-
-/// The words of a notification. They never name a company, a person or a message.
-fn sentence(reason: Reason) -> &'static str {
-    match reason {
-        Reason::Unknown => "Something may or may not have gone out. Check what happened.",
-        Reason::Submit => "An application form is complete. Review and submit.",
-        Reason::Reply => "A contact replied on LinkedIn.",
-        Reason::Interview => "An interview was requested. Review the reply.",
-        Reason::Assistant => "The assistant cannot work, and work is waiting for it.",
-        Reason::Offer => "An email brings an offer.",
-        Reason::Resume => "Résumé suggestions are ready for your review.",
-        Reason::Letter => "A cover letter draft is ready for your review.",
-        Reason::Review => "A prepared application waits for your review.",
-        Reason::Form => "An application form needs your attention.",
-    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -116,13 +55,12 @@ enum Decision {
 fn decide(
     items: &[Item],
     known: &HashSet<String>,
-    work_waits: bool,
     focused: bool,
     since: Option<Duration>,
 ) -> Decision {
     let new: Vec<String> = items
         .iter()
-        .filter(|item| reason(item, work_waits).is_some() && !known.contains(&item.key))
+        .filter(|item| item.notify && !known.contains(&item.key))
         .map(|item| item.key.clone())
         .collect();
     if new.is_empty() {
@@ -133,13 +71,6 @@ fn decide(
         Decision::Wait
     } else {
         Decision::Show(new)
-    }
-}
-
-fn text(reasons: &[Reason]) -> String {
-    match reasons {
-        [one] => sentence(*one).into(),
-        many => format!("{} things need you.", many.len()),
     }
 }
 
@@ -233,7 +164,7 @@ async fn look(app: &AppHandle, seen: &mut Seen, links: &Links) {
         .get_webview_window("main")
         .is_some_and(|window| window.is_focused().unwrap_or(false));
     let since = seen.last.map(|last| last.elapsed());
-    let (keys, shown) = match decide(&items, &seen.known, work_waits, focused, since) {
+    let (keys, shown) = match decide(&items, &seen.known, focused, since) {
         Decision::Wait => return,
         Decision::Quiet(keys) => (keys, false),
         Decision::Show(keys) => (keys, true),
@@ -248,10 +179,10 @@ async fn look(app: &AppHandle, seen: &mut Seen, links: &Links) {
         .iter()
         .filter(|item| answer["keys"].as_array().is_some_and(|keys| keys.contains(&json!(item.key))))
         .collect();
-    if !shown || fresh.is_empty() {
+    // Without words there is nothing to show: all of it was settled in the meantime.
+    let Some(text) = answer["text"].as_str().filter(|_| shown && !fresh.is_empty()) else {
         return;
-    }
-    let reasons: Vec<Reason> = fresh.iter().filter_map(|item| reason(item, work_waits)).collect();
+    };
     seen.shown += 1;
     // The list is in order, so a click on several lands on the most urgent.
     if let Some(to) = link(&server, fresh[0]) {
@@ -262,7 +193,7 @@ async fn look(app: &AppHandle, seen: &mut Seen, links: &Links) {
         .builder()
         .id(seen.shown)
         .title(&app.package_info().name)
-        .body(text(&reasons))
+        .body(text)
         .show();
     match sent {
         Ok(()) => seen.last = Some(Instant::now()),
@@ -277,12 +208,11 @@ mod tests {
     fn item(kind: &str) -> Item {
         Item {
             key: format!("{kind}:1"),
-            kind: kind.into(),
             job_id: Some("7".into()),
             route: "/app/forms".into(),
             focus: None,
             tab: None,
-            unknown: false,
+            notify: kind != "mail",
         }
     }
 
@@ -291,92 +221,35 @@ mod tests {
     }
 
     #[test]
-    fn only_the_owner_s_set_of_items_may_interrupt() {
-        let why = |kind: &str, work_waits| reason(&item(kind), work_waits);
-        for (kind, expected) in [
-            ("sendUncertain", Reason::Unknown),
-            ("fillInterrupted", Reason::Unknown),
-            ("submit", Reason::Submit),
-            ("outreachReply", Reason::Reply),
-            ("interviewReply", Reason::Interview),
-            ("interviewReplyUncertain", Reason::Unknown),
-            ("approval", Reason::Review),
-            ("offer", Reason::Offer),
-            ("resumeDraft", Reason::Resume),
-            ("letterDraft", Reason::Letter),
-            ("answers", Reason::Form),
-            ("nextPage", Reason::Form),
-            ("browserBlocked", Reason::Form),
-        ] {
-            assert_eq!(why(kind, false), Some(expected), "{kind}");
-        }
-        for kind in [
-            "downloadBlocked",
-            "reviewBlocked",
-            "outreachDraft",
-            "outreachBlocked",
-            "mail",
-            "letterPdf",
-            "mailTools",
-            "mailCheck",
-            "somethingNew",
-        ] {
-            assert_eq!(why(kind, true), None, "{kind}");
-        }
-        // A broken assistant interrupts only while work waits for it.
-        for kind in [
-            "assistantInstall",
-            "assistantChoose",
-            "assistantCheck",
-            "assistantFix",
-            "assistantThread",
-            "browserTools",
-            "browserSignIn",
-        ] {
-            assert_eq!(why(kind, false), None, "{kind}");
-            assert_eq!(why(kind, true), Some(Reason::Assistant), "{kind}");
-        }
-        // Stopped browser work for outreach is not the application form.
-        let outreach = Item { route: "/app/outreach".into(), ..item("browserBlocked") };
-        assert_eq!(reason(&outreach, true), None);
-        // Whatever its kind, an unknown outcome interrupts.
-        let unknown = Item { unknown: true, ..item("somethingNew") };
-        assert_eq!(reason(&unknown, false), Some(Reason::Unknown));
-    }
-
-    #[test]
     fn new_items_arrive_once_and_together_and_never_while_the_window_is_in_front() {
         let items = [item("submit"), item("mail"), item("outreachReply")];
         let mut known = HashSet::new();
         // Several new items make one notification, and the rest of the list makes none.
-        let first = decide(&items, &known, false, false, None);
+        let first = decide(&items, &known, false, None);
         assert_eq!(first, Decision::Show(keys(&["submit", "outreachReply"])));
         known.extend(keys(&["submit", "outreachReply"]));
-        assert_eq!(decide(&items, &known, false, false, Some(TOGETHER)), Decision::Wait);
+        assert_eq!(decide(&items, &known, false, Some(TOGETHER)), Decision::Wait);
 
         // Items that open soon after wait, then arrive as one.
         let more = [item("submit"), item("answers"), item("sendUncertain")];
         let soon = Some(TOGETHER - Duration::from_secs(1));
-        assert_eq!(decide(&more, &known, false, false, soon), Decision::Wait);
+        assert_eq!(decide(&more, &known, false, soon), Decision::Wait);
         assert_eq!(
-            decide(&more, &known, false, false, Some(TOGETHER)),
+            decide(&more, &known, false, Some(TOGETHER)),
             Decision::Show(keys(&["answers", "sendUncertain"]))
         );
 
         // In front of the person they are settled without a notification, however long it has been.
         assert_eq!(
-            decide(&more, &known, false, true, None),
+            decide(&more, &known, true, None),
             Decision::Quiet(keys(&["answers", "sendUncertain"]))
         );
         known.extend(keys(&["answers", "sendUncertain"]));
-        assert_eq!(decide(&more, &known, false, false, None), Decision::Wait);
+        assert_eq!(decide(&more, &known, false, None), Decision::Wait);
     }
 
     #[test]
-    fn a_notification_names_nothing_private_and_opens_its_item() {
-        assert_eq!(text(&[Reason::Reply]), "A contact replied on LinkedIn.");
-        assert_eq!(text(&[Reason::Reply, Reason::Submit, Reason::Form]), "3 things need you.");
-
+    fn a_notification_opens_its_item() {
         let server: Url = "http://127.0.0.1:4567/app".parse().unwrap();
         let to = |item: &Item| link(&server, item).map(String::from);
         let lead = Item {

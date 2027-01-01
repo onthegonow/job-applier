@@ -27,7 +27,7 @@ export function notice() {
 
 export const localFile = (...parts) => join(appData().root, 'local', ...parts)
 /** Sent with every call, so the app can refuse code that is not its own. */
-const plugin = { version: '0.6.15' }
+const plugin = { version: '0.6.16' }
 export const { version } = plugin
 
 /** The status of the refusal that says how to update this plugin. Its error has the cause `version`. */
