@@ -12,6 +12,7 @@ import {
   browserChoice,
   type Leave,
 } from '../../src/services/background-browser.js'
+import type { BrowserConnection } from '../../src/services/browser-connection.js'
 import { pictureHost } from '../../src/services/browser-page-script.js'
 import { browseForMain } from '../../src/job-applier/browser-steps.js'
 import { useBrowser } from '../../src/job-applier/use-browser.js'
@@ -262,10 +263,49 @@ const run = (db: Kysely<DB>, id: string, status: string) =>
     } as never)
     .execute()
 
+type During = <T>(what: string, work: () => Promise<T>) => Promise<T>
+/**
+ * A test that runs out of time says only that. Shortly before, this names the cases and the calls
+ * to the browser that are still open, and since when.
+ */
+function watched(t: TestContext) {
+  const open = new Map<symbol, { what: string; since: number }>()
+  const during: During = async (what, work) => {
+    const id = Symbol()
+    open.set(id, { what, since: performance.now() })
+    return work().finally(() => open.delete(id))
+  }
+  const late = setTimeout(() => {
+    const lines = [...open.values()].map(
+      ({ what, since }) => `  ${((performance.now() - since) / 1000).toFixed(1)}s  ${what}`,
+    )
+    console.error(['Still open after 25 seconds:', ...lines].join('\n'))
+  }, 25_000)
+  t.after(() => clearTimeout(late))
+  /** Each call to this browser, and each call it makes to the program. */
+  const watch = (browser: BackgroundBrowser) => {
+    const inner = browser as unknown as { startProgram: () => Promise<BrowserConnection> }
+    const start = inner.startProgram.bind(browser)
+    inner.startProgram = async () => {
+      const connection = await during('starts the browser', start)
+      const { send } = connection
+      connection.send = (method, params, session) =>
+        during(`${session?.slice(0, 4) ?? 'browser'} ${method} ${summary(params)}`, () =>
+          send(method, params, session),
+        )
+      return connection
+    }
+    return browser
+  }
+  return { during, watch }
+}
+/** Enough to tell which page and which wait it is. */
+const summary = (params: object = {}) => JSON.stringify(params).slice(0, 100)
+
 type Cases = Record<string, () => Promise<void>>
 /** Most of a case is waiting for a page to be still, so they wait together. Each reports by itself. */
-async function atOnce(t: TestContext, cases: Cases) {
-  const started = Object.entries(cases).map(([name, work]) => ({ name, done: work() }))
+async function atOnce(t: TestContext, cases: Cases, during: During) {
+  const started = Object.entries(cases).map(([name, work]) => ({ name, done: during(name, work) }))
   await Promise.allSettled(started.map(({ done }) => done))
   // Bun runs subtests one after another, so these only report.
   for (const { name, done } of started) await t.test(name, () => done)
@@ -276,8 +316,9 @@ void test('a real background browser works on local pages', { skip }, (t) => rul
 
 async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser) {
   const real = setup === realBrowser
+  const { during, watch } = watched(t)
   const { db, make, stop } = await setup(t)
-  let browser = make()
+  let browser = watch(make())
   t.after(async () => {
     await browser.stop()
     stop()
@@ -293,7 +334,7 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
     assert.equal((await browser.state()).linkedin, 'signed_out')
     await browser.open(anywhere('setup'), 'https://www.linkedin.com/test-sign-in')
     await browser.stop()
-    browser = make()
+    browser = watch(make())
     await browser.check()
     assert.equal((await browser.state()).linkedin, 'signed_in')
     // The sign-in window closes by itself on any tab of the feed.
@@ -520,7 +561,7 @@ async function rules(t: TestContext, setup: typeof standIn | typeof realBrowser)
       await browser.close('section')
     },
   }
-  await atOnce(t, real ? { ...onRealPages, ...everywhere } : everywhere)
+  await atOnce(t, real ? { ...onRealPages, ...everywhere } : everywhere, during)
 
   await t.test('a run that is over loses its tab, and a waiting one keeps it', async () => {
     const url = 'https://jobs.example.org/listing'

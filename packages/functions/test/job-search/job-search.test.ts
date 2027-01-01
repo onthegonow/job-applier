@@ -76,6 +76,7 @@ void test('new jobs of each place are added once, and an unclear place waits for
     '--no-first-run',
     '--no-default-browser-check',
     '--no-startup-window',
+    '--disable-renderer-backgrounding',
   ])
   assert.deepEqual(ids(run), [[found.first.id, found.second.id], [], [found.dutch.id]])
   assert.deepEqual(
