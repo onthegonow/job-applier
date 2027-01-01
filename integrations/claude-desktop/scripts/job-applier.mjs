@@ -12,6 +12,7 @@ export function appData({ env = process.env, home = homedir() } = {}) {
   return { root, usual: root === usual }
 }
 
+const isChat = (id) => typeof id === 'string' && /^[\w-]{1,100}$/.test(id)
 const chat = new AsyncLocalStorage()
 /** Every call in `work` says that it comes from this chat. One server can have several. */
 export const inChat = (ids, work) => chat.run(ids, work)
