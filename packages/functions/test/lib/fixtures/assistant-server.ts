@@ -83,12 +83,14 @@ export async function assistantServer() {
   const content = contentIn(root, logger)
   /** Stands in for the event hub: what an open page does when it hears something. */
   const hub = { hear: async (_topic: string, _data: unknown) => {} }
+  /** How long an open page has to take a request and to show it, in milliseconds. */
+  const pageLimits = { take: 5, show: 5 }
   setSingletonServices({
     kysely: db,
     content,
     catalogSheets: localSheetStore(db),
     backgroundBrowser: new BackgroundBrowser(db),
-    openPages: new OpenPages({ take: 20, show: 20 }),
+    openPages: new OpenPages(pageLimits),
     eventHub: { publish: async (topic: string, data: unknown) => void hub.hear(topic, data) },
     logger,
     variables,
@@ -129,6 +131,7 @@ export async function assistantServer() {
     db,
     content,
     hub,
+    pageLimits,
     queue: taskQueue(db),
     access,
     logged,
