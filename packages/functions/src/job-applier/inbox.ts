@@ -168,7 +168,13 @@ export async function collectOutcomes(
       // Only a newer prepared application cancels one, and that one has its own item.
       if (r.workflow === 'reviewApplication' && r.status === 'cancelled') continue
       const own = ownOutcome[r.workflow]?.(r.input ?? {}, r.id)
-      const quiet = ['reviewApplicationInbox', 'linkedinOutreach', 'reconcileApplications']
+      // Each job that the checks archive has its own line.
+      const quiet = [
+        'checkListings',
+        'reviewApplicationInbox',
+        'linkedinOutreach',
+        'reconcileApplications',
+      ]
       if (r.status === 'completed' && (own || quiet.includes(r.workflow))) continue
       const recorded =
         own &&

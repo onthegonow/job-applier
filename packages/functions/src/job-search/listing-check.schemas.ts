@@ -1,0 +1,30 @@
+import { z } from 'zod'
+import { JobId } from '../schemas/applications/application-cli.schemas.js'
+import { SearchStop } from './job-search-run.schemas.js'
+
+/** What a job's own page says about applying. */
+export const ListingResult = z.enum(['open', 'closed', 'gone', 'unknown'])
+
+/** A posting that no longer takes applications, as the tracker shows it. */
+export const ListingGone = z.object({
+  /** The few words of the page that say so. They are other people's text. */
+  evidence: z.string(),
+  checkedAt: z.number().int(),
+})
+
+export const CheckListingsInput = z.object({})
+export const ListingsChecked = z.object({
+  checked: z.number().int(),
+  /** What ended the day's checks early. */
+  stop: SearchStop.nullable(),
+})
+export const ChooseListingsInput = z.object({})
+export const ChosenListings = z.object({ jobs: z.array(JobId) })
+export const CheckListingInput = z.object({ runId: z.string(), jobId: JobId })
+export const ListingChecked = z.object({
+  /** Null when the job no longer waits for a check, or nothing could be read. */
+  result: ListingResult.nullable(),
+  stop: SearchStop.nullable(),
+})
+export const SettleChecksInput = z.object({ runId: z.string() })
+export const ChecksSettled = z.object({ closed: z.boolean() })

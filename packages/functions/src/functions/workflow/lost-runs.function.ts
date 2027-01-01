@@ -12,6 +12,7 @@ import { ideasWork } from '../../job-applier/search-ideas.js'
 import { jobApplierPaths, lockedApplication, readJson } from '../../job-applier/storage.js'
 import { linesWork } from '../../learning/approved-lines.js'
 import { comparisonWork } from '../../learning/similar-requirements.js'
+import { checksWork } from '../../job-search/listing-check.js'
 import { rulesWork } from '../../learning/suggest-rules.js'
 import { showRun } from '../editor/outline.function.js'
 import { goesOnByItself, needsStart } from '../../lib/lost-runs.js'
@@ -63,6 +64,12 @@ export const goOnWithLostRuns = pikkuVoidFunc({
         }
         if (!(await needsStart(kysely, run))) continue
         switch (run.workflow) {
+          case 'checkListings':
+            // Still the one run of the day it was for.
+            await goOn({ ...checksWork(run.createdAt.getTime()), again }, (options) =>
+              rpc.startWorkflow('checkListings', input, options),
+            )
+            break
           case 'prepareMainResume':
             await goOn({ ...resumeWork(input.revision), again }, (options) =>
               rpc.startWorkflow('prepareMainResume', input, options),

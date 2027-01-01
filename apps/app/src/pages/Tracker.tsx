@@ -11,6 +11,7 @@ import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
 import { Emails } from './Emails'
 import { HealthOutreach } from './HealthOutreach'
+import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
@@ -80,15 +81,25 @@ function Status({ job }: { job: Job }) {
   )
 }
 const ago = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+const daysAgo = (at: number) =>
+  ago.format(-Math.max(0, Math.floor((Date.now() - at) / 86_400_000)), 'day')
 /** When the app first had the job. An older one is more likely to be gone. */
 function Found({ job }: { job: Job }) {
   const at = Date.parse(job.cells[13] ?? '')
   if (Number.isNaN(at)) return null
-  const days = Math.max(0, Math.floor((Date.now() - at) / 86_400_000))
   return (
-    <p className="mt-1 text-xs text-muted-foreground">
-      {m.flow__found({ when: ago.format(-days, 'day') })}
-    </p>
+    <p className="mt-1 text-xs text-muted-foreground">{m.flow__found({ when: daysAgo(at) })}</p>
+  )
+}
+/** What the app saw on the posting. A job the person acted on stays in the list with this mark. */
+function Gone({ job, seen }: { job: Job; seen: NonNullable<Job['gone']> }) {
+  return (
+    <div className="mt-1 text-xs text-muted-foreground">
+      {!job.hiddenFromTracker && <Badge variant="outline">{m.flow__unavailable()}</Badge>}
+      <p className="mt-1">
+        {m.flow__goneSeen({ when: daysAgo(seen.checkedAt), words: seen.evidence })}
+      </p>
+    </div>
   )
 }
 function listingValue(job: Job, column: number) {
@@ -166,7 +177,7 @@ export function Tracker() {
       },
       {
         id: 'title',
-        size: 172,
+        size: 190,
         minSize: 90,
         header: m.forms__tableJob(),
         accessorFn: (j) => j.title,
@@ -192,6 +203,7 @@ export function Tracker() {
             {j.hiddenFromTracker
               ? j.archived && <ArchivedFor job={j} why={j.archived} />
               : !applied(j) && <Found job={j} />}
+            {j.gone && !applied(j) && <Gone job={j} seen={j.gone} />}
             {j.learned && !j.hiddenFromTracker && <StarReading job={j} learned={j.learned} />}
           </>
         ),

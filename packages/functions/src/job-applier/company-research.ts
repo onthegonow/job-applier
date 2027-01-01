@@ -34,69 +34,89 @@ export function publicPage(input: string, origin?: URL) {
 }
 
 // Resolve once per hop and connect to that public address. Never forward a browser session.
-export async function fetchCompanyPage(address: string): Promise<Page | undefined> {
+export const fetchCompanyPage = async (address: string) => (await readPublicAddress(address)).page
+/** The words of a page. `missing` is the status of an address that no longer has one. */
+export async function readPublicPage(address: string) {
+  // The request leaves the query out, and without it an address may be another page.
+  if (!URL.canParse(address) || new URL(address).search) return { page: null, missing: null }
+  const { page, missing = null } = await readPublicAddress(address)
+  if (!page) return { page: null, missing }
+  const html = load(page.html)
+  html('script,style,noscript').remove()
+  return { page: { url: page.url, text: html('body').text() }, missing }
+}
+async function readPublicAddress(address: string): Promise<{ page?: Page; missing?: number }> {
   const origin = publicPage(address)
-  if (!origin) return
+  if (!origin) return {}
   let url: URL | undefined = origin
   for (let hop = 0; url && hop < 4; hop++) {
     const target: URL = url
     const addresses = await lookup(target.hostname, { family: 4, all: true })
     const ip = addresses.find((entry) => ipaddr.parse(entry.address).range() === 'unicast')
-    if (!ip) return
-    const response = await new Promise<{ html?: string; redirect?: string }>((resolve, reject) => {
-      const req = request(
-        {
-          hostname: ip.address,
-          servername: target.hostname,
-          path: target.pathname,
-          method: 'GET',
-          agent: false,
-          signal: AbortSignal.timeout(12000),
-          headers: {
-            Host: target.hostname,
-            Accept: 'text/html',
-            'Accept-Encoding': 'identity',
-            'User-Agent': 'JobApplier/1.0',
+    if (!ip) return {}
+    const response = await new Promise<{ html?: string; redirect?: string; missing?: number }>(
+      (resolve, reject) => {
+        const req = request(
+          {
+            hostname: ip.address,
+            servername: target.hostname,
+            path: target.pathname,
+            method: 'GET',
+            agent: false,
+            signal: AbortSignal.timeout(12000),
+            headers: {
+              Host: target.hostname,
+              Accept: 'text/html',
+              'Accept-Encoding': 'identity',
+              'User-Agent': 'JobApplier/1.0',
+            },
           },
-        },
-        (res) => {
-          const status = res.statusCode ?? 0
-          if (status >= 300 && status < 400) {
-            resolve({ redirect: res.headers.location })
-            res.destroy()
-            return
-          }
-          if (status === 429 || status === 408 || status >= 500) {
-            reject(new Error('Company website temporarily unavailable.'))
-            res.destroy()
-            return
-          }
-          if (status !== 200 || !res.headers['content-type']?.includes('text/html')) {
-            resolve({})
-            res.destroy()
-            return
-          }
-          const parts: Buffer[] = []
-          let size = 0
-          res.on('data', (chunk: Buffer) => {
-            size += chunk.length
-            if (size > 4_000_000) {
+          (res) => {
+            const status = res.statusCode ?? 0
+            if (status >= 300 && status < 400) {
+              resolve({ redirect: res.headers.location })
+              res.destroy()
+              return
+            }
+            if (status === 429 || status === 408 || status >= 500) {
+              reject(new Error('Company website temporarily unavailable.'))
+              res.destroy()
+              return
+            }
+            if (status === 404 || status === 410) {
+              resolve({ missing: status })
+              res.destroy()
+              return
+            }
+            if (status !== 200 || !res.headers['content-type']?.includes('text/html')) {
               resolve({})
               res.destroy()
               return
             }
-            parts.push(chunk)
-          })
-          res.on('error', reject)
-          res.on('end', () => resolve({ html: Buffer.concat(parts).toString('utf8') }))
-        },
-      )
-      req.on('error', reject)
-      req.end()
-    })
-    if (response.html) return { url: target.href, html: response.html }
+            const parts: Buffer[] = []
+            let size = 0
+            res.on('data', (chunk: Buffer) => {
+              size += chunk.length
+              if (size > 4_000_000) {
+                resolve({})
+                res.destroy()
+                return
+              }
+              parts.push(chunk)
+            })
+            res.on('error', reject)
+            res.on('end', () => resolve({ html: Buffer.concat(parts).toString('utf8') }))
+          },
+        )
+        req.on('error', reject)
+        req.end()
+      },
+    )
+    if (response.missing) return { missing: response.missing }
+    if (response.html) return { page: { url: target.href, html: response.html } }
     url = response.redirect ? publicPage(response.redirect, target) : undefined
   }
+  return {}
 }
 
 const financing =

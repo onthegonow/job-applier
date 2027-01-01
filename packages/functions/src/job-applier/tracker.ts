@@ -214,7 +214,7 @@ export async function readTracker(
   store: GoogleSheetsGateway,
   paths = jobApplierPaths(),
 ) {
-  const [sheets, records, threads, standings, tracks, readings] = await Promise.all([
+  const [sheets, records, threads, standings, tracks, readings, checks] = await Promise.all([
     db.selectFrom('jobApplierWorkbook').selectAll().execute(),
     db
       .selectFrom('jobApplierJobs as j')
@@ -233,7 +233,15 @@ export async function readTracker(
     readStandings(db),
     readTracks(db),
     choiceViews(db),
+    db
+      .selectFrom('jobApplierListingChecks')
+      .select(['jobId', 'evidence', 'checkedMs'])
+      .where('result', 'in', ['closed', 'gone'])
+      .execute(),
   ])
+  const gone = new Map(
+    checks.map(({ jobId, evidence, checkedMs }) => [jobId, { evidence, checkedAt: checkedMs }]),
+  )
   const grids = sheets.map((s) => JSON.parse(s.gridJson) as Grid)
   const questions = await listSubmissionQuestionTable(
     store,
@@ -342,6 +350,7 @@ export async function readTracker(
       triage: weighted,
       standing,
       learned: readings.get(id),
+      gone: gone.get(id),
       location,
       url,
       source,
@@ -441,8 +450,22 @@ export async function archiveTrackerJobs(
     )
     for (const jobId of changed)
       await recordChoice(tx, jobId, reason ?? 'restore', standings.get(jobId)!)
+    // What the app saw may have been wrong, so a job that comes back is looked at again.
+    if (!reason && changed.length)
+      await tx.deleteFrom('jobApplierListingChecks').where('jobId', 'in', changed).execute()
     return { changed: changed.length }
   })
+}
+/** Archives a job whose posting is gone, unless the person has acted on it. Whether it did. */
+export async function archiveUnavailable(tx: DBConnection, jobId: string) {
+  const row = await tx
+    .selectFrom('jobApplierApplications')
+    .select(['jobId', 'version', 'dataJson'])
+    .where('jobId', '=', jobId)
+    .executeTakeFirst()
+  if (!row || !undecided(JobState.parse(JSON.parse(row.dataJson)))) return false
+  const archived = { reason: 'unavailable', by: 'app', atMs: Date.now() } as const
+  return (await setArchived(tx, [row], true, archived)).length > 0
 }
 /** Archives or restores jobs, or gives archived ones another reason. Returns those it changed. */
 async function setArchived(

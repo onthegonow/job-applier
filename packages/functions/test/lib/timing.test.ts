@@ -29,6 +29,7 @@ const workflows = Object.entries(pikkuState(null, 'workflows', 'meta')).map(
 void test('each schedule runs as often as the app needs', () => {
   const schedules = Object.entries(pikkuState(null, 'scheduler', 'meta'))
   assert.deepEqual(Object.fromEntries(schedules.map(([name, meta]) => [name, meta.schedule])), {
+    checkListingsToday: '40 * * * *',
     goOnWithLostRuns: '* * * * *',
     monitorOutreach: '*/5 * * * *',
     pollInbox: '*/5 * * * *',
@@ -60,6 +61,7 @@ void test('each pause and wait lasts as long as it should', () => {
   assert.deepEqual(Object.fromEntries(waits), {
     'askForClinics: tpl,Wait out the usage limit ,item,again,': 'wait',
     'backUpTextTask: Look at the task': '30s for data,within',
+    'checkListings: Wait for the browser': '30s for 12h',
     'commentOnPeers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'compareRequirements: tpl,Wait out the usage limit ,item,turn,': 'wait',
     'connectorCatalogPlan: The connector confirms the planned rows': '15min',

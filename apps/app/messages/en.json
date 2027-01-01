@@ -588,6 +588,7 @@
   "flow__archiveAs": "{reason}: archive {title}",
   "flow__archivedFor": "Why {title} is archived",
   "flow__found": "Found {when}",
+  "flow__goneSeen": "Checked {when}: “{words}”",
   "flow__archived": "Archived",
   "flow__archivedCount": "Archived ({count})",
   "flow__backToJobs": "Back to jobs",
