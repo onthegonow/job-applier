@@ -108,6 +108,11 @@ main:has([data-requirements-position]) {
       &:has([data-table-tools]) :has(> .requirement-summary) {
         grid-area: 1 / 1 / span 2;
         padding-block-end: calc(var(--spacing) * 10);
+        /* The list's empty frame lies over them, and would take the clicks on their buttons. */
+        > *,
+        + [data-review-toggle] {
+          z-index: 1;
+        }
       }
       /* Containment would cut the list off from the shared rows. */
       .requirement-review {
