@@ -21,7 +21,8 @@ import type { Release } from '../release/layout.ts'
 import { folderBucket } from './release/bucket.ts'
 import { checkBuild, placeholderKey, run, sourceOf, tryServer, workflow } from './release/build.ts'
 import { confirm, unfinished, type CheckRun } from './release/checks.ts'
-import { checkExact, checkOnMain, cleanEnv, holdCheckout } from './release/checkout.ts'
+import { checkExact, checkOnMain, cleanEnv } from './release/checkout.ts'
+import { holdCheckout, waitForRelease } from './release/lock.ts'
 import { filesIn, keepFinished, keyInUse, readFinished } from './release/finished.ts'
 import { checkNoneSkipped, hasPassed, keepPass, macTests } from './release/mac-tests.ts'
 import { checkNext, commitInUse, promote, publish } from './release/publish.ts'
@@ -332,23 +333,36 @@ describe('a finished release', () => {
     expect(keyInUse(bucket, 'own', () => {})).toBe(config.plugins.updater.pubkey)
   })
 
-  test('waits while another one is made', () => {
+  test('waits while another one is made, and so do the checks of every checkout', () => {
     if (process.platform !== 'darwin') return
     const place = mkdtempSync(join(folder, 'lock-'))
     const said: string[] = []
-    const other = Bun.spawn(['/usr/bin/lockf', '-k', join(place, 'release.lock'), '/bin/cat'], {
-      stdin: 'pipe',
-      stdout: 'pipe',
-    })
     const held = () =>
       Bun.spawnSync(['/usr/bin/lockf', '-skt', '0', join(place, 'release.lock'), '/usr/bin/true'])
         .exitCode !== 0
-    while (!held()) Bun.sleepSync(10)
-    holdCheckout((text) => {
+    const release = () => {
+      const made = Bun.spawn(['/usr/bin/lockf', '-k', join(place, 'release.lock'), '/bin/cat'], {
+        stdin: 'pipe',
+        stdout: 'pipe',
+      })
+      while (!held()) Bun.sleepSync(10)
+      return made
+    }
+    let other = release()
+    const end = (text: string) => {
       said.push(text)
       other.kill()
-    }, place)
-    expect(said).toEqual([expect.stringContaining('Another release')])
+    }
+    waitForRelease(end, place)
+    expect(said).toEqual([expect.stringContaining('A release is being made')])
+    // Waiting took nothing, so a release never waits for a check.
+    expect(held()).toBe(false)
+    waitForRelease(end, place)
+    waitForRelease(end, join(place, 'no release yet'))
+    expect(said.length).toBe(1)
+    other = release()
+    holdCheckout(end, place)
+    expect(said).toEqual([said[0], expect.stringContaining('Another release')])
     expect(held()).toBe(true)
   })
 })

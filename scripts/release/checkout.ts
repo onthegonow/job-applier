@@ -1,25 +1,10 @@
 // A release's own checkout on this Mac. Each use gets a new one that is removed afterwards, so
 // nothing of an earlier build, or of anyone's worktree, is in what it tests and builds.
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, openSync, readFileSync, rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { run } from './build.ts'
-
-// The privacy check looks for the name of the folder around a checkout, so that name is a short one.
-const cache = join(homedir(), 'Library/Caches/job-applier-build/mac')
-
-/** One release at a time has the checkout. Held until this command ends, however it ends. Call it once. */
-export function holdCheckout(say: (text: string) => void, folder = cache) {
-  mkdirSync(folder, { recursive: true })
-  const file = openSync(join(folder, 'release.lock'), 'a')
-  const lock = (...limit: string[]) =>
-    spawnSync('/usr/bin/lockf', ['-s', ...limit, '3'], { stdio: ['ignore', 'pipe', 'pipe', file] })
-      .status === 0
-  if (lock('-t', '0')) return
-  say('Another release is being made on this Mac. Waiting for it to end')
-  if (!lock()) throw new Error('Could not wait for the other release.')
-}
+import { cache } from './lock.ts'
 
 /** Throws unless `folder` holds exactly `commit`, with no change of its own. */
 export function checkExact(folder: string, commit: string) {

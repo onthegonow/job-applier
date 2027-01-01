@@ -8,6 +8,7 @@
 // and schedule named on the way to the file behind it, and on through that file's imports.
 //
 // Run it directly, never inside the `heavy` lock: it takes the lock for each command itself.
+// Before each of those it also waits for a release that is being made on this Mac.
 //   --base <ref>   compare with this instead of origin/main
 //   --list         print the steps and the chosen test files with the reason for each, run nothing
 //   --head <ref>   with --list: judge that commit instead of the working folder
@@ -30,6 +31,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { waitForRelease } from './release/lock.ts'
 import { withinScenarioBudget } from './scenario-budget.ts'
 import { withinBudget } from './test-budget.ts'
 
@@ -611,6 +613,7 @@ function main(argv: string[]) {
       continue
     }
     step.prepare?.()
+    if (step.heavy) waitForRelease(console.log)
     const run = step.heavy && existsSync(lock) ? [lock, ...step.run] : step.run
     process.stdout.write(`${step.name}: ${step.run.join(' ')}\n`)
     const at = performance.now()

@@ -206,7 +206,7 @@ GitHub only shows **Run workflow** for a file that is on the default branch, whi
      bun run release:mac --local
      ```
 
-   This publishes nothing. It names a folder in `.deploy/mac` with the update, the disk image and their checksums, and says who built them.
+   This publishes nothing. It names a folder in `.deploy/mac` with the update, the disk image and their checksums, and says who built them. While it runs, `bun run verify` and the scenarios of every checkout on this Mac wait before their next heavy step.
 3. Open the disk image and try the app, if you want to.
 4. Publish exactly those files. Write what changed in a text file first:
 

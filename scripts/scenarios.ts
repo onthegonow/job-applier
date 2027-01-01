@@ -19,6 +19,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { waitForRelease } from './release/lock.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const scratch = join(root, '.pikku-runtime/scenarios')
@@ -236,6 +237,7 @@ async function main(args: string[]) {
   const data = take('--data')
   const flows = take('--flows', '-f')
   if (data && !datasets.includes(data)) fail(`--data is “filled” or “empty”, not “${data}”.`)
+  waitForRelease(console.log)
   const check = async () => {
     if (upToDate()) return
     if (never) fail('what Pikku generated does not belong to this code (--no-generate).')

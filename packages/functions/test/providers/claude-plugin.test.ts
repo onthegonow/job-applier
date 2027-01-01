@@ -1038,7 +1038,7 @@ void test('the guard blocks our agents when it cannot decide, and nobody else ev
   assert.deepEqual(await all([ourCall, others[0]], broken), ['blocked', 'open'])
 })
 
-void test('the MCP server offers five task tools and six for the main thread, and a mail task only to the agent that the guard has just seen', async (t) => {
+void test('the MCP server offers five task tools and five for the main thread, and a mail task only to the agent that the guard has just seen', async (t) => {
   const { root, queue } = await setup(t)
   const client = mcpClient(root)
   t.after(client.close)
@@ -1059,7 +1059,6 @@ void test('the MCP server offers five task tools and six for the main thread, an
       'read_main_thread',
       'bind_main_thread',
       'release_main_thread',
-      'use_app',
       'list_app_tools',
       'call_app_tool',
     ],
