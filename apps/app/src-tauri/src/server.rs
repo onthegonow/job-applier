@@ -260,7 +260,7 @@ async fn run(app: &AppHandle) -> Result<(), Failed> {
     Ok(())
 }
 
-/// `preferred` when nothing uses it, else one the system picks.
+/// One that the system picks and nothing uses.
 fn free_port() -> std::io::Result<u16> {
     loop {
         let port = TcpListener::bind(("127.0.0.1", 0))?.local_addr()?.port();
