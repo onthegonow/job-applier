@@ -55,7 +55,6 @@ import { Checkbox } from '@project/blocks/ui/checkbox'
 import { Label } from '@project/blocks/ui/label'
 import { Input } from '@project/blocks/ui/input'
 import { Button } from '@project/blocks/ui/button'
-import { cn } from '@project/blocks/lib/utils'
 import { m, asI18n } from '@/i18n/messages'
 
 /**
@@ -119,12 +118,9 @@ export function DataTable<T>({
   extraFilter?: { control: ReactNode; active: boolean; reset: () => void }
   /** More controls for the row with the search and the filters. */
   controls?: ReactNode
-  /**
-   * The rows scroll in this element, below headings that stay, in the height that the parent gives.
-   * Without it the page scrolls.
-   */
+  /** The element that the rows scroll in, below headings that stay. */
   scroller?: Ref<HTMLDivElement>
-  /** Only with `scroller`: about the selected row, below the rows or, with enough room, beside them. */
+  /** About the selected row, below the rows or, with enough room, beside them. */
   detail?: ReactNode
   /** What to say while there are no rows at all. */
   empty?: string
@@ -352,10 +348,7 @@ export function DataTable<T>({
   const page = current.pagination.pageIndex + 1
   const pages = unpaged ? 1 : Math.max(1, table.getPageCount())
   return (
-    <div
-      ref={container}
-      className={cn('min-w-0', scroller ? 'flex min-h-0 flex-1 flex-col gap-2' : 'space-y-2')}
-    >
+    <div ref={container} className="flex min-h-0 min-w-0 flex-col gap-2">
       <div data-table-tools className="flex flex-wrap items-center gap-2">
         <Input
           className="max-w-56"
@@ -428,9 +421,10 @@ export function DataTable<T>({
           {m.table__count({ visible: filtered, total: rows.length })}
         </span>
       </div>
-      <div className={scroller ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2' : 'space-y-2'}>
+      <div className="flex min-h-0 min-w-0 flex-col gap-2">
         {customize && (
           <div
+            data-table-columns
             role="group"
             aria-label={m.table__columns()}
             className="space-y-3 rounded-lg border bg-muted/40 p-3"
@@ -507,7 +501,7 @@ export function DataTable<T>({
             </div>
           </div>
         )}
-        <div className={scroller ? 'flex min-h-0 flex-1 flex-col @3xl:flex-row' : undefined}>
+        <div className="flex min-h-0 flex-col @3xl:flex-row">
           <Table
             aria-label={label}
             scroller={scroller}

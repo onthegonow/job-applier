@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { ArrowUpRight } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
+import { TablePanel } from '@project/blocks/ui/table'
 import { DataTable } from '@/components/DataTable'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
@@ -46,7 +47,7 @@ export function JobBoards() {
     },
   }))
   return (
-    <div className="min-w-0 space-y-3 rounded-xl border bg-background p-3 shadow-sm">
+    <TablePanel>
       <p className="text-sm text-muted-foreground">
         {m.flow__boardSummary({ count: rows.length })}
       </p>
@@ -61,6 +62,6 @@ export function JobBoards() {
         columns={columns}
         getRowId={(row) => row.id}
       />
-    </div>
+    </TablePanel>
   )
 }

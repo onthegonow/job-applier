@@ -13,6 +13,7 @@ import {
   TableCell,
   TableHead,
   TableHeader,
+  TablePanel,
   TableRow,
 } from '@project/blocks/ui/table'
 import { AnswerScore } from '@/components/InterviewScores'
@@ -145,7 +146,7 @@ export function InterviewTable({
   const { rows } = table.getRowModel()
   if (!rows.length) return <p className="py-6 text-sm">{m.interview__none()}</p>
   return (
-    <div className="overflow-hidden rounded-lg border bg-background">
+    <TablePanel flush className="max-sm:*:max-h-none">
       <Table className="table-fixed max-sm:block">
         <TableHeader className="max-sm:sr-only">
           {table.getHeaderGroups().map((group) => (
@@ -170,6 +171,6 @@ export function InterviewTable({
           ))}
         </TableBody>
       </Table>
-    </div>
+    </TablePanel>
   )
 }
