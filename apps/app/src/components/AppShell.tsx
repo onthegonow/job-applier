@@ -7,6 +7,7 @@ import { AssistantBanner } from './AssistantNotice'
 import { BrowserNotice } from './BrowserNotice'
 import { CheckClock } from './CheckClock'
 import { HeaderTools } from './HeaderTools'
+import { PageOpener } from './PageOpener'
 import { Logo } from './Logo'
 import { useArchive } from './editor/Requirements'
 import { postingMissing } from '@/lib/preview'
@@ -84,6 +85,7 @@ export function AppShell() {
     <PendingEdits>
       <CompanyProvider>
         <div className="flex h-dvh flex-col bg-muted/40 print:block print:h-auto">
+          <PageOpener jobId={about?.id ?? null} />
           <PreviewBanner />
           <AssistantBanner />
           <BrowserNotice />

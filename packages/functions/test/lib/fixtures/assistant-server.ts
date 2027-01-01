@@ -19,6 +19,7 @@ import { localSheetStore } from '../../../src/job-applier/local-sheet-store.js'
 import { assistantAccess } from '../../../src/providers/task-access.js'
 import { taskQueue } from '../../../src/providers/task-queue.js'
 import { BackgroundBrowser } from '../../../src/services/background-browser.js'
+import { OpenPages } from '../../../src/services/open-pages.js'
 import { freshDatabase } from './synthetic.js'
 
 const integration = (path: string) =>
@@ -80,11 +81,15 @@ export async function assistantServer() {
   const logger = { info: log, warn: log, error: log, debug: log, trace: log, setLevel() {} }
   const variables = { get: async () => undefined }
   const content = contentIn(root, logger)
+  /** Stands in for the event hub: what an open page does when it hears something. */
+  const hub = { hear: async (_topic: string, _data: unknown) => {} }
   setSingletonServices({
     kysely: db,
     content,
     catalogSheets: localSheetStore(db),
     backgroundBrowser: new BackgroundBrowser(db),
+    openPages: new OpenPages({ take: 20, show: 20 }),
+    eventHub: { publish: async (topic: string, data: unknown) => void hub.hear(topic, data) },
     logger,
     variables,
   } as unknown as Parameters<typeof setSingletonServices>[0])
@@ -123,6 +128,7 @@ export async function assistantServer() {
     root,
     db,
     content,
+    hub,
     queue: taskQueue(db),
     access,
     logged,

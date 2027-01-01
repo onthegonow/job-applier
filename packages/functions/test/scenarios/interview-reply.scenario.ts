@@ -16,6 +16,12 @@ export const interviewReplyScenario = pikkuScenario<void, void>({
     const draft = await scenario.then('is asked', 'isAskedAboutTheReply', undefined, {
       virtualUser: visitor,
     })
+    await scenario.then(
+      'is shown it',
+      'isShownTheReply',
+      { id: draft.id },
+      { virtualUser: visitor },
+    )
     const saved = await scenario.when('edits it', 'editsTheReply', draft, { virtualUser: visitor })
     await scenario.then('nothing is sent before the yes', 'hasNothingToDo', undefined, {
       virtualUser: assistant,

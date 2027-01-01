@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { pikkuScenarioStep } from '#pikku/scenarios'
+import { pikkuScenarioStep, requireScenarioEnv } from '#pikku/scenarios'
 import { jobIds } from '../lib/fixtures/areas/applications.js'
 import { replyProposal as proposal } from '../lib/fixtures/flows/answers.js'
-import { eventually, page } from '../lib/fixtures/flows/calls.js'
+import { eventually, page, plugin } from '../lib/fixtures/flows/calls.js'
+import { guardedFetch } from '../lib/fixtures/flows/folders.js'
 import { interviewRequest, requestMailbox as mailbox } from '../lib/fixtures/flows/seeds.js'
 
 const jobId = jobIds.applied
@@ -51,6 +52,39 @@ export const isAskedAboutTheReply = pikkuScenarioStep<void, ReplyRef & { revisio
     )
     assert.deepEqual([waiting.jobId, waiting.focus], [jobId, 'reply:' + id])
     return { id, revision }
+  },
+})
+
+export const isShownTheReply = pikkuScenarioStep<ReplyRef, { state: string }>({
+  name: 'isShownTheReply',
+  description: 'the main thread shows the reply in the window the person has open',
+  virtualUser: true,
+  default: async (_services, { id }, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const { apiUrl } = requireScenarioEnv(scenarioStep)
+    // The open window, which hears of it over the app's own stream.
+    const left = new AbortController()
+    const stream = await guardedFetch(
+      new Request(apiUrl + '/editor/open-page/window', { signal: left.signal }),
+    )
+    const asked = plugin().tool<{ state: string; shows: { page: string } }>('openPage', {
+      page: 'interviews',
+      focus: 'reply:' + id,
+    })
+    let text = ''
+    for await (const part of stream.body!.pipeThrough(new TextDecoderStream())) {
+      text += part
+      if (/^data: .+\n\n/m.test(text)) break
+    }
+    left.abort()
+    const request = JSON.parse(/^data: (.+)$/m.exec(text)![1])
+    assert.deepEqual([request.to, request.search], ['/app/interviews', { focus: 'reply:' + id }])
+    assert.deepEqual(await post('/editor/open-page', { id: request.id }), { yours: true })
+    const shows = { path: request.to, tab: null, jobId: null, heading: 'Interviews', busy: null }
+    await post('/editor/open-page', { id: request.id, shows })
+    const { state, shows: at } = await asked
+    assert.deepEqual([state, at.page], ['open', 'interviews'])
+    return { state }
   },
 })
 
