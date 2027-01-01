@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import { jobIds } from '../lib/fixtures/areas/applications.js'
-import { byHand, newcomer, people } from '../lib/fixtures/areas/outreach.js'
+import {
+  byHand,
+  earlier,
+  messagePattern,
+  newcomer,
+  people,
+} from '../lib/fixtures/areas/outreach.js'
 import { eventually, page } from '../lib/fixtures/flows/calls.js'
 import { approvalSeconds } from '../lib/fixtures/flows/folders.js'
 
@@ -131,8 +137,40 @@ export const seesTheMessagesSent = pikkuScenarioStep<Approval & SentToday, SentT
     assert.deepEqual(rows.map(({ text, message }) => [text, message?.outcome]).sort(), [
       [newcomer.text, 'sent'],
       [byHand.text, 'replied'],
+      [earlier.text, 'sent'],
     ])
     return today
+  },
+})
+
+export const switchesOnTheLearnedRule = pikkuScenarioStep<void, { messages: number }>({
+  name: 'switchesOnTheLearnedRule',
+  description: 'sees what their three messages have in common, switched off, and switches it on',
+  virtualUser: true,
+  default: async (_services, _data, { scenarioStep }) => {
+    const { post } = page(scenarioStep)
+    const waiting = async () =>
+      (await post('/editor/actions', {})).items.find(({ kind }) => kind === 'rulesReady')
+    const { rules } = await eventually('the rule', async () => {
+      const now = await post('/editor/rules/list', {})
+      return now.rules.some(({ personGroup }) => personGroup) && now
+    })
+    const learned = rules.filter(({ personGroup }) => personGroup)
+    assert.deepEqual(
+      learned.map(({ text, status, personGroup }) => [text, status, personGroup]),
+      [[messagePattern, 'suggested', 'hiring manager']],
+    )
+    const [{ ruleId, messages }] = learned
+    const from = [earlier, written, newcomer].map(({ name }) => name)
+    assert.deepEqual(messages.map(({ name }) => name).sort(), from.sort())
+    assert.equal((await waiting())?.focus, 'rule:' + ruleId)
+    await post('/editor/rules/switch', { ruleId, on: true })
+    assert.equal(await waiting(), undefined, 'it is answered')
+    const after = (await post('/editor/rules/list', {})).rules.find(
+      (rule) => rule.ruleId === ruleId,
+    )
+    assert.equal(after?.status, 'on')
+    return { messages: messages.length }
   },
 })
 

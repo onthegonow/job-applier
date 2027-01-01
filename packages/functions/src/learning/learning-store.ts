@@ -8,7 +8,7 @@ import type { DocumentContext, Proposal } from '../job-applier/outline.schemas.j
 import { readJobSearch } from '../job-applier/onboarding.js'
 import { digest, jobApplierPaths } from '../job-applier/storage.js'
 import { roleOf } from '../job-applier/title-groups.js'
-import type { LearningSection, Resume, SavedEdit } from './learning.schemas.js'
+import type { LearningSection, Resume, Rule, SavedEdit } from './learning.schemas.js'
 import { isLearned } from './rule-check.js'
 
 export type Db = Kysely<DB>
@@ -18,6 +18,15 @@ export type Suggestion = Awaited<ReturnType<typeof suggestionsFor>>[number]
 type Edit = z.infer<typeof SavedEdit>
 type Paths = ReturnType<typeof jobApplierPaths>
 type Written = Pick<z.infer<typeof DocumentContext>, 'id' | 'region' | 'title'>
+
+/** What a rule is for: one main résumé, the messages to one kind of person, or every résumé. */
+export type RuleFor = Pick<z.infer<typeof Rule>, 'resume' | 'personGroup'>
+/** The rules for the same thing. They share one limit, and none says what another says. */
+export const rulesFor = (db: Db, { resume, personGroup }: RuleFor) =>
+  db
+    .selectFrom('jobApplierLearningRules')
+    .where('resume', resume ? '=' : 'is', resume)
+    .where('personGroup', personGroup ? '=' : 'is', personGroup)
 
 export const idsOf = (json: string) => JSON.parse(json) as string[]
 

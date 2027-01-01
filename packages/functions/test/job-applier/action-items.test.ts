@@ -138,6 +138,7 @@ const everything = (): Sources => ({
   resume: { runId: 'run-5', revision: 1 },
   readings: [],
   studies: [],
+  rules: [],
   setup: { next: 'fix', about: 'claude', assistants: [assistant] },
   inbox: { mailbox: 'test@example.org', failed: true },
   browserProblem: 'browserSignIn',
@@ -351,6 +352,18 @@ void test('role examples wait for a first vote, or for what stopped their run', 
   )
   const again = items({ studies: [{ ...studies[1], runId: 'run-2' }] })
   assert.notEqual(again[0].key, items({ studies })[1].key, 'a run that stops again is news')
+})
+
+void test('suggested rules are one quiet item, whatever their number', () => {
+  const items = (rules: string[]) =>
+    listItems({ ...everything(), rules }).filter(({ kind }) => kind === 'rulesReady')
+  assert.deepEqual(items([]), [])
+  const [item] = items(['new', 'old'])
+  assert.deepEqual(
+    [item.route, item.focus, item.count, item.urgency],
+    ['/app/rules', 'rule:new', 2, 'low'],
+  )
+  assert.equal(items(['old'])[0].key, item.key)
 })
 
 void test('an outdated prepared application is never listed as ready', () => {

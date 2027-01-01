@@ -17,7 +17,7 @@ import {
   sortPrompt,
   takeInSent,
 } from '../../learning/approved-messages.js'
-import type { ResumeId } from '../../learning/learning-store.js'
+import type { RuleFor } from '../../learning/learning-store.js'
 import {
   Comparison,
   ComparisonJob,
@@ -32,6 +32,7 @@ import {
   MessagesSorted,
   RuleEvidence,
   SaveComparisonInput,
+  SavedRules,
   SaveLinesInput,
   SaveRulesInput,
   StartComparisonInput,
@@ -50,9 +51,10 @@ import {
 } from '../../learning/similar-requirements.js'
 import {
   chooseEvidence,
-  jobsNeeded,
+  examplesNeeded,
   RuleAnswer,
   rulePrompt,
+  ruleSubjects,
   saveSuggestions,
 } from '../../learning/suggest-rules.js'
 import { collectTask, startTask } from '../../providers/registry.js'
@@ -60,26 +62,27 @@ import { automationRefusal, requireText } from '../../providers/settings.js'
 import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 
 export const chooseRuleEvidence = pikkuSessionlessFunc({
-  description: 'Count the recorded decisions a rule could rest on, and fix where they end.',
+  description:
+    'Count the recorded decisions or approved messages a rule could rest on, and fix where they end.',
   auth: false,
   input: SuggestRulesInput,
   output: RuleEvidence,
-  func: async ({ kysely }, { resume }) => chooseEvidence(kysely, resume),
+  func: async ({ kysely }, about) => chooseEvidence(kysely, about),
 })
 
 export const startRuleTask = pikkuSessionlessFunc({
-  description: 'Ask the assistant for rules, with a prompt built from the recorded decisions.',
+  description: 'Ask the assistant for rules, with a prompt built from what they could rest on.',
   auth: false,
   input: StartRulesInput,
   output: StartedTextTask,
-  func: async ({ kysely }, { resume, upTo }, { workflowStep }) => {
+  func: async ({ kysely }, { upTo, ...about }, { workflowStep }) => {
     if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
     return startTask(kysely, {
       // The same on every attempt of this step, so a restart finds the task it started.
       taskId: workflowStep.invocationId,
       runId: workflowStep.runId,
       capability: 'text',
-      prompt: await rulePrompt(kysely, resume, upTo),
+      prompt: await rulePrompt(kysely, about, upTo),
       schema: RuleAnswer,
       effort: 'medium',
       tools: [],
@@ -93,19 +96,22 @@ export const saveRuleSuggestions = pikkuSessionlessFunc({
   description: 'Check the proposed rules and store the good ones, switched off.',
   auth: false,
   input: SaveRulesInput,
-  output: SuggestedRules,
-  func: async ({ kysely }, { taskId, provider, resume, upTo }, { workflowStep }) => {
+  output: SavedRules,
+  func: async ({ kysely }, { taskId, provider, ...about }, { workflowStep }) => {
     if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
     const answer = await collectTask(kysely, { taskId, provider }, RuleAnswer)
-    return saveSuggestions(kysely, { resume, upTo, runId: workflowStep.runId }, answer)
+    return saveSuggestions(kysely, { ...about, runId: workflowStep.runId }, answer)
   },
 })
 
 type Services = Pick<SingletonServices, 'kysely' | 'workflowService'>
-const work = (resume: ResumeId) => ({ workflow: 'suggestRules', key: 'rules:' + resume })
+const work = ({ resume, personGroup }: RuleFor) => ({
+  workflow: 'suggestRules',
+  key: 'rules:' + (resume ?? 'messages:' + personGroup),
+})
 
-async function statusOf({ kysely, workflowService }: Services, resume: ResumeId, runId?: string) {
-  const { ready, jobs } = await chooseEvidence(kysely, resume)
+async function statusOf({ kysely, workflowService }: Services, about: RuleFor, runId?: string) {
+  const { ready, examples } = await chooseEvidence(kysely, about)
   const run = runId ? await workflowService?.getRun(runId) : undefined
   const result = SuggestedRules.safeParse(run?.output)
   const ended = run && ['failed', 'cancelled'].includes(run.status)
@@ -118,33 +124,62 @@ async function statusOf({ kysely, workflowService }: Services, resume: ResumeId,
           ? ('failed' as const)
           : ('running' as const),
     ready,
-    jobs,
-    needed: jobsNeeded,
+    examples,
+    needed: examplesNeeded(about),
     suggested: result.data?.suggested ?? 0,
     refused: result.data?.refused ?? 0,
   }
 }
 
 export const startRuleSuggestions = pikkuSessionlessFunc({
-  description: 'Look for new rules in the recorded decisions because the person asked.',
+  description:
+    'Look for new rules in the recorded decisions or approved messages because the person asked.',
   tags: ['outbound'],
   auth: false,
   input: SuggestRulesInput,
   output: SuggestRulesStatus,
-  func: async ({ kysely, workflowService }, { resume }, { rpc }) => {
+  func: async ({ kysely, workflowService }, about, { rpc }) => {
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
     const services = { kysely, workflowService }
-    const now = await statusOf(services, resume)
+    const now = await statusOf(services, about)
     if (!now.ready) return now
-    const next = await nextRun(services, { ...work(resume), again: 'when-finished' })
+    const next = await nextRun(services, { ...work(about), again: 'when-finished' })
     if (next.start) {
       try {
-        await rpc.startWorkflow('suggestRules', { resume }, next.start)
+        await rpc.startWorkflow('suggestRules', about, next.start)
       } catch (error) {
         if (!(await workflowService.getRun(next.runId))) throw error
       }
     }
-    return statusOf(services, resume, next.runId)
+    return statusOf(services, about, next.runId)
+  },
+})
+
+// Runs at launch, once the lines of a job were kept and once messages were sorted, so what it reads
+// has settled. What comes in during a run, or what a crash left out, is found by the next of these.
+export const suggestRulesSoon = pikkuVoidFunc({
+  description:
+    'Look for new rules where finished résumés or approved messages have shown something new since the last look.',
+  func: async ({ kysely, workflowService, logger }, _data, { rpc }) => {
+    try {
+      if (!workflowService || previewMode() || automationRefusal()) return
+      const services = { kysely, workflowService }
+      for (const about of await ruleSubjects(kysely)) {
+        const { ready, mark } = await chooseEvidence(kysely, about)
+        if (!ready || !mark) continue
+        const last = await nextRun(services, { ...work(about), again: 'never' })
+        const run = last.start ? null : await workflowService.getRun(last.runId)
+        if (run && !hasEnded(run.status)) continue
+        if (SuggestedRules.safeParse(run?.output).data?.mark === mark) continue
+        const next = await nextRun(services, { ...work(about), again: 'when-finished' })
+        if (next.start)
+          await rpc.startWorkflow('suggestRules', about, next.start).catch(async (error) => {
+            if (!(await workflowService.getRun(next.runId))) throw error
+          })
+      }
+    } catch (error) {
+      logger.warn('New rules are looked for after the next résumé or message.', error)
+    }
   },
 })
 
@@ -153,11 +188,11 @@ export const readRuleSuggestions = pikkuSessionlessFunc({
   auth: false,
   input: SuggestRulesInput,
   output: SuggestRulesStatus,
-  func: async ({ kysely, workflowService }, { resume }) => {
-    if (!workflowService) return statusOf({ kysely, workflowService }, resume)
+  func: async ({ kysely, workflowService }, about) => {
+    if (!workflowService) return statusOf({ kysely, workflowService }, about)
     const services = { kysely, workflowService }
-    const last = await nextRun(services, { ...work(resume), again: 'never' })
-    return statusOf(services, resume, last.runId)
+    const last = await nextRun(services, { ...work(about), again: 'never' })
+    return statusOf(services, about, last.runId)
   },
 })
 
@@ -180,10 +215,11 @@ export const saveApprovedLines = pikkuSessionlessFunc({
   auth: false,
   input: SaveLinesInput,
   output: LinesSaved,
-  func: async ({ kysely, catalogSheets }, { jobId, mark }) => {
+  func: async ({ kysely, catalogSheets }, { jobId, mark }, { rpc }) => {
     const now = await lineMark(kysely, jobId)
     if (now.mark !== mark) return { ...now, saved: false }
     await saveLines({ kysely, catalogSheets }, jobId)
+    await rpc.invoke('suggestRulesSoon')
     return { mark, saved: true }
   },
 })
@@ -265,6 +301,7 @@ export const saveMessageSort = pikkuSessionlessFunc({
     const saved = await saveSorted(kysely, await collectTask(kysely, task, SortAnswer))
     // Drafts wait while messages have to be sorted again.
     await rpc.invoke('draftOutreachSoon')
+    await rpc.invoke('suggestRulesSoon')
     return saved
   },
 })

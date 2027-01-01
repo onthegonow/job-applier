@@ -1,6 +1,6 @@
 import { loadSqliteRuntime } from '@pikku/migrator-sql/sqlite'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { sql } from 'kysely'
@@ -8,7 +8,9 @@ import { InMemorySchedulerService } from '@pikku/schedule'
 import { setSingletonServices } from '@pikku/core/state'
 import { saveResume } from '../../src/functions/editor/resume.function.js'
 import { renderDraft, resume } from '../../src/job-applier/drafts.js'
-import { suggestionsFor } from '../../src/learning/learning-store.js'
+import { takeInByHand } from '../../src/job-applier/outreach-check.js'
+import { saveSorted } from '../../src/learning/approved-messages.js'
+import { suggestionsFor, type RuleFor } from '../../src/learning/learning-store.js'
 import {
   approvedLinesFor,
   samePlace,
@@ -45,11 +47,13 @@ import {
   saveRuleSuggestions,
   startRuleSuggestions,
   startRuleTask,
+  suggestRulesSoon,
 } from '../../src/functions/workflow/learning.function.js'
 import { cleanRule, namesIn, properNames, ruleProblem } from '../../src/learning/rule-check.js'
-import { preferencesFor } from '../../src/learning/preferences.js'
+import { messagePreferences, preferencesFor } from '../../src/learning/preferences.js'
 import { listRules, saveRule, setLearning, switchRule } from '../../src/learning/rules.js'
 import {
+  chooseEvidence,
   evidenceFor,
   RuleAnswer,
   rulePrompt,
@@ -530,6 +534,60 @@ void test('approved lines from before letters had any are all still there', asyn
   assert.deepEqual(rows, [])
 })
 
+void test('the rules from before messages had any keep every row, and each new one is for one thing', async (t) => {
+  const file = scratchFile('.db')
+  await migratedFile(file, migrationsBefore('0075'))
+  const db = openDatabase(file)
+  t.after(() => db.destroy())
+  const row = (ruleId: string, resume: 'us' | null, origin: 'learned' | 'typed' | 'peers') => ({
+    ...{ ruleId, pattern: resume ? 0 : 1, resume, text: 'Rule ' + ruleId, kind: 'style' as const },
+    ...{ section: 'bullet' as const, titleGroup: resume && 'Registered Nurse', origin },
+    ...{ status: 'on' as const, contested: 1, createdMs: 5, switchedOnMs: 6, confirmedMs: 7 },
+  })
+  const old = [row('a', 'us', 'learned'), row('b', null, 'peers'), row('c', 'us', 'typed')]
+  const insert = (values: object) =>
+    db
+      .insertInto('jobApplierLearningRules')
+      .values(values as never)
+      .execute()
+  const support = (values: object) =>
+    db
+      .insertInto('jobApplierLearningSupport')
+      .values(values as never)
+      .execute()
+  await insert(old)
+  for (const eventId of [1, 2]) await support({ ruleId: 'a', eventId })
+  // The starting rules are there as well.
+  const rules = sql<object>`select * from job_applier_learning_rules order by rule_id`
+  const before = (await rules.execute(db)).rows
+  const raw = (await loadSqliteRuntime()).open(file)
+  raw.exec('pragma foreign_keys = off; pragma legacy_alter_table = on')
+  raw.exec(readFileSync(join(migrations, '0075-message-rules.sql'), 'utf8'))
+  raw.close()
+  assert.ok(before.length > old.length)
+  assert.deepEqual(
+    (await rules.execute(db)).rows,
+    before.map((each) => ({ ...each, personGroup: null })),
+  )
+  assert.deepEqual(await db.selectFrom('jobApplierLearningSupport').selectAll().execute(), [
+    { ruleId: 'a', eventId: 1, lineId: null },
+    { ruleId: 'a', eventId: 2, lineId: null },
+  ])
+  const message = { ...row('d', null, 'learned'), pattern: 0, personGroup: 'recruiter' }
+  await insert(message)
+  await support({ ruleId: 'd', lineId: 1 })
+  await assert.rejects(insert({ ...message, ruleId: 'e', pattern: 1 }), /CHECK/)
+  await assert.rejects(insert({ ...message, ruleId: 'e', resume: 'us' }), /CHECK/)
+  await assert.rejects(insert({ ...message, ruleId: 'e', personGroup: null }), /CHECK/)
+  await assert.rejects(support({ ruleId: 'd', lineId: 1 }), /UNIQUE/)
+  await assert.rejects(support({ ruleId: 'a', eventId: 1 }), /UNIQUE/)
+  await assert.rejects(support({ ruleId: 'd' }), /CHECK/)
+  assert.deepEqual((await sql`pragma foreign_key_check`.execute(db)).rows, [])
+  const { rows } = await sql<{ name: string }>`
+    select name from sqlite_master where sql like '%learning_%_new%'`.execute(db)
+  assert.deepEqual(rows, [])
+})
+
 void test('a line shows every application it went out with, whatever happened to it since', async (t) => {
   const { db, paths, text, save, keep } = await approved(t)
   const day = (n: number) => Date.UTC(2026, 9, n)
@@ -593,6 +651,9 @@ void test('a bullet stays under its employer and role, however the employer is d
   assert.equal(samePlace(place, place.replace('Shop Lead', 'Founder')), false)
 })
 
+const us = { resume: 'us' as const, personGroup: null }
+const eu = { resume: 'eu' as const, personGroup: null }
+const job7 = { id: '7', region: 'US', title: titles[7], document: 'resume' } as never
 const steps = {
   chooseRuleEvidence,
   startRuleTask,
@@ -640,8 +701,8 @@ async function workflow(
     rpcWithWire: (name: keyof typeof steps, data: never, wire: never) =>
       steps[name].func({ kysely: db, logger } as never, data, wire),
   }
-  const run = (runId = 'suggest') =>
-    workflows.startWorkflow('suggestRules', { resume: 'us' }, { type: 'internal' }, rpc as never, {
+  const run = (runId = 'suggest', about: RuleFor = us) =>
+    workflows.startWorkflow('suggestRules', about, { type: 'internal' }, rpc as never, {
       inline: true,
       runId,
     })
@@ -659,22 +720,24 @@ const answer = (...rules: object[]): FakeReply => ({ answer: JSON.stringify({ ru
 
 void test('a run stores suggestions switched off, and its steps hold only IDs and counts', async (t) => {
   const kit = await edited(t)
-  const { items } = await evidenceFor(kit.db, 'us')
+  const { items } = await evidenceFor(kit.db, us)
   const { provider, workflows, run } = await workflow(t, kit, [
     answer(
-      rule(items.map((item) => item.eventId)),
+      rule(items.map((item) => item.id)),
       rule(
-        items.map((item) => item.eventId),
+        items.map((item) => item.id),
         { text: 'Praise the work done at zorblatt.' },
       ),
       rule(
-        items.slice(0, 2).map((item) => item.eventId),
+        items.slice(0, 2).map((item) => item.id),
         { text: 'Prefer short bullets.' },
       ),
     ),
   ])
   await run()
-  assert.deepEqual((await workflows.getRun('suggest'))?.output, { suggested: 1, refused: 2 })
+  assert.deepEqual((await workflows.getRun('suggest'))?.output, {
+    ...{ suggested: 1, refused: 2, mark: '' },
+  })
   const rules = await kit.learned()
   assert.deepEqual(
     rules.map((r) => [r.resume, r.status, r.text]).sort((a, b) => Number(!a[0]) - Number(!b[0])),
@@ -696,22 +759,53 @@ void test('a run stores suggestions switched off, and its steps hold only IDs an
   assert.match(provider.calls[0].prompt, /secret/)
   assert.equal((await provider.check(provider.calls[0].taskId)).state, 'failed', 'text is cleared')
 
-  const next = { id: '7', region: 'US', title: titles[7], document: 'resume' } as never
-  assert.equal(await preferencesFor({ kysely: kit.db, logger }, next, 'later'), '')
+  assert.equal(await preferencesFor({ kysely: kit.db, logger }, job7, 'later'), '')
   await switchRule(kit.db, { ruleId: pattern.ruleId, on: true })
   const after = await kit.learned()
   assert.equal(after.find((r) => r.ruleId === own.ruleId)?.status, 'suggested')
 })
 
-void test('nothing is asked below five résumés, or when learning is switched off', async (t) => {
-  const few = await edited(t, ['1', '2', '3', '4'])
+void test('two customized résumés for one kind of role are enough, and one for each of two is not', async (t) => {
+  const { db } = await edited(t, ['1', '3'])
+  const { examples, ready } = await chooseEvidence(db, us)
+  assert.deepEqual([examples, ready], [2, true])
+  // Another main résumé has its own.
+  assert.equal((await chooseEvidence(db, eu)).examples, 0)
+  const few = await edited(t, ['1', '2', '4'])
   const first = await workflow(t, few, [])
   await first.run()
-  assert.deepEqual((await first.workflows.getRun('suggest'))?.output, { suggested: 0, refused: 0 })
+  const none = { suggested: 0, refused: 0, mark: '' }
+  assert.deepEqual((await first.workflows.getRun('suggest'))?.output, none)
   assert.equal(first.provider.calls.length, 0)
   const services = { kysely: few.db, workflowService: first.workflows } as never
-  const start = (await startRuleSuggestions.func(services, { resume: 'us' }, {} as never))!
-  assert.deepEqual([start.state, start.jobs, start.ready], ['none', 4, false])
+  const start = (await startRuleSuggestions.func(services, us, {} as never))!
+  assert.deepEqual([start.state, start.examples, start.needed, start.ready], ['none', 1, 2, false])
+})
+
+void test('a rule one kind of role shows is for that one, and the same in a second is a pattern', async (t) => {
+  const kit = await edited(t, ['1', '2', '3', '7'])
+  // Enough support for each: the reworded bullet, and the summary of the same two jobs.
+  for (const id of ['1', '2', '3', '7'])
+    await kit.save(id, { t3: 'Own summary ' + id }, 'run-' + id, [
+      { field: 't3', action: 'accept' },
+    ])
+  const { items, upTo } = await evidenceFor(kit.db, us)
+  const save = (runId: string, type: string) => {
+    const evidence = items.filter((item) => item.titleGroup === type).map(({ id }) => id)
+    const rules = [rule(evidence, { section: 'any' })]
+    return saveSuggestions(kit.db, { ...us, upTo, runId }, RuleAnswer.parse({ rules }))
+  }
+  await save('one', 'Registered Nurse')
+  assert.deepEqual(
+    (await kit.learned()).map((r) => [r.resume, r.titleGroup, r.status]),
+    [['us', 'Registered Nurse', 'suggested']],
+  )
+  assert.deepEqual(await save('same', 'Registered Nurse'), { suggested: 0, refused: 1 })
+  await save('two', 'School Nurse')
+  const rules = await kit.learned()
+  const pattern = rules.find((r) => !r.resume)!
+  assert.deepEqual([rules.length, pattern.titleGroup, pattern.status], [3, null, 'suggested'])
+  assert.equal(pattern.basedOn.length, 2)
 })
 
 void test('the master switch stops suggestions', async (t) => {
@@ -735,8 +829,8 @@ void test('a failed task fails the run, stores nothing and leaves no text behind
 
 void test('saving the same answer again adds nothing, and a known rule is not suggested twice', async (t) => {
   const kit = await edited(t)
-  const { items, upTo } = await evidenceFor(kit.db, 'us')
-  const evidence = items.map((item) => item.eventId)
+  const { items, upTo } = await evidenceFor(kit.db, us)
+  const evidence = items.map((item) => item.id)
   const { provider, run } = await workflow(t, kit, [
     answer(rule(evidence)),
     answer(rule(evidence, { text: 'open bullets with the OUTCOME.' })),
@@ -744,7 +838,7 @@ void test('saving the same answer again adds nothing, and a known rule is not su
   t.mock.method(provider, 'clear', async () => {})
   await run()
   const before = await kit.learned()
-  const task = { taskId: provider.calls[0].taskId, provider: 'fake', resume: 'us' as const, upTo }
+  const task = { taskId: provider.calls[0].taskId, provider: 'fake', ...us, upTo }
   const wire = { workflowStep: { runId: 'suggest', invocationId: 'x' } } as never
   await saveRuleSuggestions.func({ kysely: kit.db } as never, task, wire)
   assert.deepEqual(await kit.learned(), before)
@@ -771,9 +865,9 @@ void test('support is counted from the record: three decisions, two jobs, and bu
   await save('1', { t3: 'A' })
   await save('1', { t2: 'A' })
   await save('1', { t6: 'A' })
-  const { items } = await evidenceFor(db, 'us')
+  const { items } = await evidenceFor(db, us)
   const ids = (test: (item: (typeof items)[number]) => boolean) =>
-    items.filter(test).map((item) => item.eventId)
+    items.filter(test).map((item) => item.id)
   const { workflows, run } = await workflow(t, kit, [
     answer(
       rule(
@@ -781,7 +875,7 @@ void test('support is counted from the record: three decisions, two jobs, and bu
         { text: 'Only bulk clicks support this.' },
       ),
       rule(
-        ids((i) => i.jobId === '1'),
+        ids((i) => i.from === '1'),
         { text: 'Only a single job supports this.', section: 'any' },
       ),
       rule(
@@ -792,7 +886,9 @@ void test('support is counted from the record: three decisions, two jobs, and bu
     ),
   ])
   await run()
-  assert.deepEqual((await workflows.getRun('suggest'))?.output, { suggested: 0, refused: 4 })
+  assert.deepEqual((await workflows.getRun('suggest'))?.output, {
+    ...{ suggested: 0, refused: 4, mark: '' },
+  })
   assert.deepEqual(await learned(), [])
 })
 
@@ -823,9 +919,9 @@ void test('undone, untrue and rule-made decisions are no evidence, and one edit 
   await decide('t5', 'reject', fields.t5, { reason: 'untrue' })
   for (const text of ['O', 'On', 'One', 'One edit']) await save('1', { t6: text })
   await save(undefined, { t3: 'Main edit' })
-  const { items } = await evidenceFor(db, 'us')
+  const { items } = await evidenceFor(db, us)
   assert.deepEqual(
-    items.map((i) => [i.jobId, i.section, i.what, i.weight, i.before, i.after]),
+    items.map((i) => [i.from, i.section, i.what, i.weight, i.before, i.after]),
     [
       ['1', 'summary', 'accepted', 0, fields.t3, 'B'],
       ['1', 'bullet', 'edited', 1, fields.t6, 'One edit'],
@@ -833,7 +929,7 @@ void test('undone, untrue and rule-made decisions are no evidence, and one edit 
     ],
   )
   await save('1', { t3: 'B, reworded' })
-  const reworded = (await evidenceFor(db, 'us')).items.find((i) => i.what === 'reworded')
+  const reworded = (await evidenceFor(db, us)).items.find((i) => i.what === 'reworded')
   assert.deepEqual([reworded?.proposed, reworded?.after, reworded?.weight], ['B', 'B, reworded', 1])
 })
 
@@ -841,42 +937,189 @@ void test('the prompt names no company and never mixes in another résumé', asy
   const { db, save, change, suggest } = await edited(t)
   await suggest('eu-run', '1', [change('t5', 'Only in Europe')], 'EU')
   await save('1', { t5: 'Only in Europe' }, 'eu-run', [{ field: 't5', action: 'accept' }], 'eu')
-  const { upTo } = await evidenceFor(db, 'us')
-  const prompt = await rulePrompt(db, 'us', upTo)
+  const { upTo } = await evidenceFor(db, us)
+  const prompt = await rulePrompt(db, us, upTo)
   assert.doesNotMatch(prompt, /Only in Europe|Example 1|Zorblatt|Synthetic Person/)
   assert.match(prompt, /"job":"job 1"/)
-  assert.match(await rulePrompt(db, 'eu', upTo + 99), /Only in Europe/)
+  assert.match(await rulePrompt(db, eu, upTo + 99), /Only in Europe/)
+})
+
+/** Starts runs in the same process, as the app's own RPC does, and notes each start. */
+function starter(kit: Awaited<ReturnType<typeof edited>>, workflows: InMemoryWorkflowService) {
+  const started: string[] = []
+  const inner = {
+    rpcWithWire: (step: keyof typeof steps, data: never, wire: never) =>
+      steps[step].func({ kysely: kit.db, logger } as never, data, wire),
+  }
+  const startWorkflow = (name: string, input: object, options: { runId: string }) => {
+    started.push(options.runId)
+    return workflows.startWorkflow(name, input, { type: 'internal' }, inner as never, {
+      inline: true,
+      runId: options.runId,
+    })
+  }
+  return { started, rpc: { startWorkflow } }
+}
+
+/** A program where the app looks for one. Nothing starts it: the stand-in does the work. */
+function assistantInstalled(t: TestContext) {
+  const program = process.env.JOB_APPLIER_CLAUDE_BIN!
+  writeFileSync(program, '', { mode: 0o755 })
+  t.after(() => rmSync(program))
+}
+
+/** Approved messages, already sorted by the kind of person they went to. */
+async function notes(kit: Awaited<ReturnType<typeof edited>>, people: [string, string][]) {
+  const first = (await kit.db.selectFrom('jobApplierApprovedMessages').select('lineId').execute())
+    .length
+  for (const [name] of people)
+    await takeInByHand(kit.db, {
+      ...{ name, title: 'Talent Partner', company: 'Globex', jobTitle: 'Registered Nurse' },
+      ...{ text: `Hi ${name}, glad to meet you. Shall we talk?`, sentOn: '2026-01-05' },
+      ...{ approximate: false, outcome: 'pending' },
+    })
+  const sorted = people.map(([, group], i) => ({
+    ...{ id: first + i + 1, group, role: 'Registered Nurse' },
+    ...{ specific: [], person: [], employer: [], job: [] },
+  }))
+  await saveSorted(kit.db, { messages: sorted })
+}
+
+void test('three approved messages to one kind of person give patterns for that kind, switched off', async (t) => {
+  const kit = await edited(t, [])
+  const about = (personGroup: string) => ({ resume: null, personGroup })
+  const recruiters = about('recruiter')
+  const [ann, ben, cleo, dora] = ['Ann', 'Ben', 'Cleo', 'Dora'].map((name) => name + ' Invented')
+  await notes(kit, [
+    [ann, 'recruiter'],
+    [ben, 'recruiter'],
+    [cleo, 'hiring manager'],
+  ])
+  // The messages get these numbers as they come in.
+  const evidence = [1, 2, 4]
+  const text = 'Ask for a short talk at the end.'
+  const refused = [
+    'Greet Ann by name.',
+    'Praise Globex at the start.',
+    'Ask the recruiter for a talk.',
+    'Keep it under fifty words.',
+  ].map((each) => rule(evidence, { text: each }))
+  const script = [answer(rule(evidence, { text }), ...refused)]
+  const { provider, workflows } = await workflow(t, kit, script)
+  const { started, rpc } = starter(kit, workflows)
+  const services = { kysely: kit.db, workflowService: workflows, logger } as never
+  const look = () => suggestRulesSoon.func(services, undefined as never, { rpc } as never)
+  assistantInstalled(t)
+  await look()
+  // Two of one kind are not enough, whatever went to others.
+  assert.deepEqual([(await chooseEvidence(kit.db, recruiters)).examples, started.length], [2, 0])
+  await notes(kit, [[dora, 'recruiter']])
+  await kit.db
+    .updateTable('jobApplierApprovedMessages')
+    .set({ draft: 'A long stiff draft.' })
+    .where('personName', '=', ann)
+    .execute()
+  const { items, upTo } = await evidenceFor(kit.db, recruiters)
+  assert.deepEqual(
+    items.map(({ what, proposed }) => [what, proposed]),
+    [
+      ['reworded', 'A long stiff draft.'],
+      ['approved', null],
+      ['approved', null],
+    ],
+  )
+  await look()
+  await look()
+  assert.equal(started.length, 1, 'one run, for the one kind with three')
+  const { prompt } = provider.calls[0]
+  assert.match(prompt, /"kindOfPerson":"recruiter"/)
+  assert.match(prompt, /A long stiff draft/)
+  assert.doesNotMatch(prompt, /Cleo/)
+  const [learned, ...rest] = await kit.learned()
+  assert.deepEqual(
+    [learned.personGroup, learned.resume, learned.status, learned.text, rest.length],
+    ['recruiter', null, 'suggested', text, 0],
+  )
+  assert.deepEqual(
+    learned.messages.map(({ name }) => name),
+    [ann, ben, dora],
+  )
+  assert.equal(await preferencesFor({ kysely: kit.db, logger }, job7, 'later'), '')
+  assert.equal((await messagePreferences(kit.db)).size, 0, 'off until the person switches it on')
+  // The same step again, as after a crash.
+  const input = { ...recruiters, upTo, runId: started[0] }
+  await saveSuggestions(kit.db, input, RuleAnswer.parse({ rules: [rule(evidence, { text })] }))
+  assert.deepEqual(await kit.learned(), [learned])
+  // Left off, it is remembered and not proposed again.
+  await switchRule(kit.db, { ruleId: learned.ruleId, on: false })
+  const next = { ...input, runId: 'next' }
+  const again = RuleAnswer.parse({ rules: [rule(evidence, { text })] })
+  assert.deepEqual(await saveSuggestions(kit.db, next, again), { suggested: 0, refused: 1 })
+  await switchRule(kit.db, { ruleId: learned.ruleId, on: true })
+  assert.deepEqual([...(await messagePreferences(kit.db))], [['recruiter', [text]]])
+  assert.equal(await preferencesFor({ kysely: kit.db, logger }, job7, 'later'), '')
+  await setLearning(kit.db, false)
+  assert.equal((await messagePreferences(kit.db)).size, 0)
+})
+
+void test('the app looks for rules by itself once résumés are finished, and again only after more', async (t) => {
+  const kit = await edited(t, ['1', '3', '5'])
+  for (const id of ['1', '3']) await kit.save(id, { t6: 'Outcome first as well ' + id })
+  const { items } = await evidenceFor(kit.db, us)
+  const { provider, workflows } = await workflow(t, kit, [
+    answer(rule(items.map(({ id }) => id))),
+    answer(),
+  ])
+  const { started, rpc } = starter(kit, workflows)
+  const services = { kysely: kit.db, workflowService: workflows, logger } as never
+  const look = () => suggestRulesSoon.func(services, undefined as never, { rpc } as never)
+  const finish = (jobId: string) =>
+    kit.db
+      .insertInto('jobApplierLearningEvents')
+      .values({ kind: 'completed', jobId, resume: 'us', atMs: 1 })
+      .execute()
+  await look()
+  await finish('1')
+  await look()
+  assert.equal(started.length, 0, 'one of the two is still being worked on')
+  await finish('3')
+  await setLearning(kit.db, false)
+  await look()
+  assert.equal(started.length, 0, 'nothing is looked for while rules are off')
+  await setLearning(kit.db, true)
+  await look()
+  assert.equal(started.length, 0, 'nor while no assistant is installed')
+  assistantInstalled(t)
+  await Promise.all([look(), look()])
+  assert.equal(new Set(started).size, 1)
+  assert.equal(provider.calls.length, 1)
+  await look()
+  assert.equal(provider.calls.length, 1, 'nothing new, though a third is being worked on')
+  assert.deepEqual(
+    (await kit.learned()).map(({ status }) => status),
+    ['suggested'],
+  )
+  await finish('5')
+  await look()
+  assert.equal(provider.calls.length, 2)
+  await look()
+  assert.equal(new Set(started).size, 2)
 })
 
 void test('clicking twice starts one run, and its result can be read later', async (t) => {
   const kit = await edited(t)
-  const { items } = await evidenceFor(kit.db, 'us')
-  const { provider, workflows } = await workflow(t, kit, [
-    answer(rule(items.map((i) => i.eventId))),
-  ])
+  const { items } = await evidenceFor(kit.db, us)
+  const { provider, workflows } = await workflow(t, kit, [answer(rule(items.map((i) => i.id)))])
   const services = { kysely: kit.db, workflowService: workflows } as never
-  const started: string[] = []
-  const rpc = {
-    async startWorkflow(name: string, input: object, options: { runId: string }) {
-      started.push(options.runId)
-      const inner = {
-        rpcWithWire: (step: keyof typeof steps, data: never, wire: never) =>
-          steps[step].func({ kysely: kit.db, logger } as never, data, wire),
-      }
-      return workflows.startWorkflow(name, input, { type: 'internal' }, inner as never, {
-        inline: true,
-        runId: options.runId,
-      })
-    },
-  }
-  const click = () => startRuleSuggestions.func(services, { resume: 'us' }, { rpc } as never)
+  const { started, rpc } = starter(kit, workflows)
+  const click = () => startRuleSuggestions.func(services, us, { rpc } as never)
   const both = await Promise.all([click(), click()])
   assert.equal(new Set(started).size, 1)
   assert.equal(provider.calls.length, 1)
   assert.ok(both.some((status) => status!.state === 'done'))
-  const read = (await readRuleSuggestions.func(services, { resume: 'us' }, {} as never))!
+  const read = (await readRuleSuggestions.func(services, us, {} as never))!
   assert.deepEqual([read.state, read.suggested], ['done', 1])
-  const other = (await readRuleSuggestions.func(services, { resume: 'eu' }, {} as never))!
+  const other = (await readRuleSuggestions.func(services, eu, {} as never))!
   assert.equal(other.state, 'none')
 })
 
@@ -891,7 +1134,7 @@ void test('filling a prompt is no new support, and accept with a rewording in on
   await save('1', { t5: 'Grew the workshop. It is larger.' })
   await save('1', { t3: 'New summary, my way' }, 'run', [{ field: 't3', action: 'accept' }])
   const seen = async () =>
-    (await evidenceFor(db, 'us')).items.map((i) => [i.section, i.what, i.weight, i.after])
+    (await evidenceFor(db, us)).items.map((i) => [i.section, i.what, i.weight, i.after])
   assert.deepEqual(await seen(), [
     ['bullet', 'accepted', 0.5, 'Grew the workshop. It is larger.'],
     ['summary', 'reworded', 1, 'New summary, my way'],
@@ -900,7 +1143,7 @@ void test('filling a prompt is no new support, and accept with a rewording in on
   assert.deepEqual((await seen())[1], ['bullet', 'reworded', 1, 'Made the workshop larger.'])
 })
 
-void test('jobs whose every decision was undone or untrue do not count towards the five', async (t) => {
+void test('jobs whose every decision was undone or untrue do not count as examples', async (t) => {
   const { db, change, suggest, save } = await edited(t, ['1'])
   for (const id of ['2', '3']) {
     await suggest('r' + id, id, [change('t2', 'A')])
@@ -909,7 +1152,7 @@ void test('jobs whose every decision was undone or untrue do not count towards t
   }
   await suggest('r4', '4', [change('t2', 'A')])
   await save('4', { t2: fields.t2 }, 'r4', [{ field: 't2', action: 'reject', reason: 'untrue' }])
-  assert.equal((await evidenceFor(db, 'us')).jobs, 1)
+  assert.equal((await chooseEvidence(db, us)).examples, 1)
 })
 
 void test('an employer named only inside a bullet is refused in a learned rule', async (t) => {
@@ -918,12 +1161,12 @@ void test('an employer named only inside a bullet is refused in a learned rule',
   await save('4', { t6: 'Wrote the handbook with Globex and others.' }, 'more', [
     { field: 't6', action: 'accept' },
   ])
-  const { items, upTo } = await evidenceFor(db, 'us')
+  const { items, upTo } = await evidenceFor(db, us)
   const answer = rule(
-    items.map((i) => i.eventId),
+    items.map((i) => i.id),
     { text: 'Put globex work before the rest.' },
   )
-  const input = { resume: 'us' as const, upTo, runId: 'x' }
+  const input = { ...us, upTo, runId: 'x' }
   const counts = await saveSuggestions(db, input, RuleAnswer.parse({ rules: [answer] }))
   assert.deepEqual(counts, { suggested: 0, refused: 1 })
 })

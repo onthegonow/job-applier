@@ -11,7 +11,7 @@ const titles =
 const plainCapitals = new Set(['AI', 'KPI', 'KPIs', 'OKR', 'OKRs', 'UX', 'UI', 'API', 'I'])
 // Words that may open a sentence. A name can hide there, so any other opening is refused.
 const openings = new Set(
-  "a add adapt after all always an and any avoid be before begin bold both bring bullet bullets but change choose close combine concrete connect cut define describe do don't drop each emphasise emphasize end every existing experience explain favor favour finish focus follow for frame from give group headline headlines highlight if in include it keep lead leave let limit link make match mention merge mirror move name never no not omit on only open opening order phrase place plain prefer preserve put reflect remove reorder rephrase replace restore retain reword rewrite say sentences set shorten show skip split start state stay stick stress summaries summarise summarize summary tailor that the then these this those tie to treat trim try turn use verbs when where while with without words wording write".split(
+  "a adapt add after all always an and any ask avoid be before begin bold both bring bullet bullets but change choose close combine concrete connect cut define describe do don't drop each emphasise emphasize end every existing experience explain favor favour finish focus follow for frame from give greet group headline headlines highlight if in include introduce invite it keep lead leave let limit link make match mention merge mirror move name never no not offer omit on only open opening order phrase place plain prefer preserve put refer reflect remove reorder rephrase replace restore retain reword rewrite say sentences set shorten show skip sound split start state stay stick stress suggest summaries summarise summarize summary tailor tell thank that the then these this those tie to treat trim try turn use verbs when where while with without wording words write".split(
     ' ',
   ),
 )
@@ -94,7 +94,12 @@ export const isLearned = (origin: z.infer<typeof Rule>['origin']) =>
  */
 export function ruleProblem(
   rule: Pick<z.infer<typeof Rule>, 'text' | 'kind' | 'origin'>,
-  known: { employers: string[]; titles: string[]; names: string[]; resumes: string[] },
+  known: {
+    employers: string[]
+    titles: string[]
+    names: string[]
+    resumes: string[]
+  },
 ): RuleProblem | undefined {
   const { kind, origin } = rule
   const text = cleanRule(rule.text)

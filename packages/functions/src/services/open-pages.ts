@@ -28,7 +28,7 @@ export const places: Record<Name, { to: Place['to']; tab?: string; job?: true; f
   outreach: { to: '/app/outreach', job: true, focus: /^lead:[\w:/.%~+=@-]{1,400}$/ },
   interviews: { to: '/app/interviews', focus: /^(?:reply|prep):[\w-]{1,100}$/ },
   linkedinProfile: { to: '/app/peers', focus: /^study:[\w-]{1,100}$/ },
-  rules: { to: '/app/rules' },
+  rules: { to: '/app/rules', focus: /^rule:[\w-]{1,100}$/ },
   settings: {
     to: '/app/settings',
     focus: /^(?:assistant|resume|roles|search|browser|ranking|branches|email|updates)$/,

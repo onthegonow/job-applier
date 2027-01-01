@@ -20,7 +20,12 @@ export const startingGroups = [
   'investor',
 ]
 /** What a message says of the one it went to. The next person gets their own in its place. */
-export type Facts = { name: string; title: string; company: string; jobTitle: string }
+export type Facts = {
+  name: string
+  title: string
+  company: string
+  jobTitle: string
+}
 /** What the assistant marked in a message, each as it stands in the text. */
 type Marks = {
   /** The sentences that are true of that one person only, and those that lean on one of them. */
@@ -250,6 +255,44 @@ export async function approvedTable(db: Db): Promise<Message[]> {
   }))
 }
 /**
+ * The sorted messages to one kind of person, the oldest first, with what the assistant had drafted.
+ * `upTo` gives a later step the same ones as an earlier one.
+ */
+export const messagesTo = (db: Db, group: string, upTo = Number.MAX_SAFE_INTEGER) =>
+  db
+    .selectFrom('jobApplierApprovedLines as l')
+    .innerJoin('jobApplierApprovedMessages as m', 'm.lineId', 'l.lineId')
+    .select(['l.lineId', 'l.field', 'l.text', 'm.draft'])
+    .where('m.personGroup', '=', group)
+    .where('m.specificJson', 'not like', sortedBefore)
+    .where('l.lineId', '<=', upTo)
+    .orderBy('l.lineId')
+    .execute()
+/** Every kind of person a message went to, the starting ones first. */
+export async function messagePeople(db: Db) {
+  const rows = await db
+    .selectFrom('jobApplierApprovedMessages')
+    .select('personGroup')
+    .distinct()
+    .where('personGroup', 'is not', null)
+    .orderBy('personGroup')
+    .execute()
+  const groups = rows.flatMap(({ personGroup }) => personGroup ?? [])
+  return [
+    ...startingGroups.filter((group) => groups.includes(group)),
+    ...groups.filter((group) => !startingGroups.includes(group)),
+  ]
+}
+/** What the approved messages name. No rule learned from them may. */
+export async function namesInMessages(db: Db) {
+  const table = await approvedTable(db)
+  return {
+    employers: table.flatMap(({ company, names }) => [company, ...names.employer]),
+    titles: table.flatMap(({ title, jobTitle, names }) => [title, jobTitle, ...names.job]),
+    names: table.flatMap(({ name, names }) => [name, firstName(name), ...names.person]),
+  }
+}
+/**
  * The kind of role of a job: what the assistant sorted an approved message of this job into, or
  * of one with the same title, and else what its title says by the person's own titles.
  */
@@ -348,7 +391,14 @@ async function record(db: Db, sent: Sent) {
 export async function recordApproved(
   db: Db,
   jobId: string,
-  l: { id: string; name: string; role: string; text: string; draft?: string; draftFrom?: number },
+  l: {
+    id: string
+    name: string
+    role: string
+    text: string
+    draft?: string
+    draftFrom?: number
+  },
   at: number,
 ) {
   const job = await trackedJobs(db).where('j.jobId', '=', jobId).executeTakeFirst()
@@ -600,7 +650,13 @@ export async function messageRows(db: Db, jobId: string): Promise<Row[]> {
     .map(({ order: _order, ...row }) => row)
 }
 
-type Drafted = { id: string; name: string; role: string; text: string; draftFrom?: number }
+type Drafted = {
+  id: string
+  name: string
+  role: string
+  text: string
+  draftFrom?: number
+}
 /**
  * The approved message each draft was made from, by the lead's ID: whom it went to, and whether
  * the draft is that message with nothing changed but the name, the employer and the titles.

@@ -416,7 +416,7 @@ export async function saveLearned(
   if (!(await findStudy(kysely, studyId))) return { kept: false }
   const [found, known, enabled] = await Promise.all([
     material(services, studyId),
-    knownNames(kysely, null, paths),
+    knownNames(kysely, { resume: null, personGroup: null }, paths),
     learningEnabled(kysely),
   ])
   const { read } = found

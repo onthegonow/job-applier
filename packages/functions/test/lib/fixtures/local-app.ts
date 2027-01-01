@@ -62,6 +62,7 @@ const launchChecks = [
   'recoverPeerStudies',
   'recoverRequirements',
   'renewSearchIdeas',
+  'suggestRulesSoon',
 ]
 
 class QuickScheduler extends InMemorySchedulerService {

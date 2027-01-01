@@ -29,6 +29,7 @@ import { editorSnapshot } from './drafts.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
 import { pauseState } from './pause.js'
 import { studiesForPerson } from './peer-study.js'
+import { rulesForPerson } from '../learning/rules.js'
 import { digest, jobApplierPaths } from './storage.js'
 import { approvalGate, openGates } from './open-gates.js'
 import { mainResumeReading } from './resume-reading.js'
@@ -88,6 +89,8 @@ export type Sources = {
   readings: string[]
   /** Studies of LinkedIn profiles that wait for a first vote, or whose run stopped for the person. */
   studies: Awaited<ReturnType<typeof studiesForPerson>>
+  /** The rules the app suggested that the person has not answered, the newest first. */
+  rules: string[]
   setup: Pick<z.infer<typeof SetupView>, 'next' | 'about' | 'assistants'> | null
   inbox: { mailbox: string; failed: boolean } | null
   /** What stops Job Applier's own browser, while it is in use. */
@@ -375,6 +378,17 @@ export function listItems(s: Sources): Draft[] {
       item(state === 'ready' ? 'peersReady' : 'peersBlocked', null, id, runId ?? '', {
         route: '/app/peers',
         focus: 'study:' + id,
+      }),
+    )
+
+  // One item for all of them, however many come or go.
+  if (s.rules.length)
+    out.push(
+      item('rulesReady', null, 'rules', '', {
+        urgency: 'low',
+        route: '/app/rules',
+        focus: 'rule:' + s.rules[0],
+        count: s.rules.length,
       }),
     )
 
@@ -782,6 +796,7 @@ async function sources(services: Services, now: number): Promise<Sources> {
         : null,
     readings: await jobsWithReading(db),
     studies: await studiesForPerson(db),
+    rules: await rulesForPerson(db),
     setup: await readSetup(services),
     inbox: mailbox ? { mailbox, failed: !!inbox?.lastError } : null,
     browserProblem: browserProblem(browser),

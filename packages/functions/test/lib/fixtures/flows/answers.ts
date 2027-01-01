@@ -16,7 +16,7 @@ import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
 import { mailbox, newMail, readMailbox } from '../areas/mail.js'
 import { clinicMessage, clinicsListed, contactFound, websiteOf } from '../areas/health.js'
-import { account, drafted, found, linkedInNow, send, sorted } from '../areas/outreach.js'
+import { account, drafted, found, linkedInNow, patterned, send, sorted } from '../areas/outreach.js'
 import { requestMailbox } from './seeds.js'
 import {
   ownFound,
@@ -127,6 +127,11 @@ export const answers: Record<string, Answer> = {
     kind: 'text',
     when: /Write the first LinkedIn message from a job seeker/,
     answer: drafted,
+  },
+  'suggest rules for messages': {
+    kind: 'text',
+    when: /^You study the first LinkedIn messages/,
+    answer: patterned,
   },
   'look at LinkedIn': {
     kind: 'browser.read',
