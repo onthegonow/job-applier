@@ -59,6 +59,8 @@ const tools: Record<string, string | null> = {
   readRequirementLines: '/editor/requirement-lines',
   readApprovedLine: '/editor/approved-line',
   recordSentNote: '/editor/approved-messages/sent-by-hand',
+  listResumeRules: '/editor/rules/list',
+  switchResumeRule: '/editor/rules/switch',
   readActionItems: '/editor/actions',
   readOpportunity: null,
   addJob: null,
@@ -122,7 +124,15 @@ const withoutTool: Record<string, string> = {
   'setup.http.ts': 'A new install is set up in the window.',
   'preview.http.ts': 'Only the window shows that it is a preview copy.',
   'notify.http.ts': 'The menu bar and Mac notifications read these.',
-  'learning.http.ts': 'Learned rules are the person’s to switch on, keep or forget.',
+  saveResumeRule: 'Rules are written on the Preferences page.',
+  confirmResumeRule: 'Learned rules are the person’s to keep or forget.',
+  forgetResumeRule: 'Learned rules are the person’s to keep or forget.',
+  setResumeLearning: 'Whether rules are used at all is the person’s, on the Preferences page.',
+  readRunRules: 'The rules behind a suggestion are shown beside it, in the editor.',
+  startRuleSuggestions: 'Rules are suggested by themselves. Asking sooner is a button of the page.',
+  readRuleSuggestions: 'Rules are suggested by themselves. Asking sooner is a button of the page.',
+  removeRequirementLine: 'What a line does not show is said beside the line.',
+  fillApprovedLines: 'Runs by itself at launch.',
   'assessment.http.ts': 'Document review belongs to the editor and its own worker.',
   'editor.http.ts': 'Documents are edited in the editor, which this version leaves alone.',
   'letter-pdf.http.ts': 'The window repairs missing files when it opens.',
@@ -327,6 +337,19 @@ void test('a tool that changes something runs the page’s function once, and re
   assert.equal((paused as { person: boolean }).person, true)
   await page('/editor/pause/set', { paused: false })
   assert.deepEqual(await tool('getPause'), { person: false, update: false })
+
+  // A rule the person asks for is switched on as by their click, and the page shows it.
+  const typed = { resume: null, kind: 'style', section: 'any', titleGroup: null }
+  await page('/editor/rules/save', { ...typed, text: 'Keep every sentence short.' })
+  type Listed = { rules: { ruleId: string; status: string }[] }
+  const [rule] = ((await tool('listResumeRules')) as Listed).rules
+  assert.equal(rule.status, 'off')
+  const asked = { ruleId: rule.ruleId, on: true }
+  assert.deepEqual(await tool('switchResumeRule', asked), { problem: null })
+  assert.equal(((await page('/editor/rules/list')) as Listed).rules[0].status, 'on')
+  await tool('switchResumeRule', { ...asked, on: false })
+  assert.deepEqual(await tool('listResumeRules'), await page('/editor/rules/list'))
+  assert.equal(((await page('/editor/rules/list')) as Listed).rules[0].status, 'off')
 
   // An interval is one setting, whoever changes it, and the other one keeps its value.
   assert.deepEqual(await tool('refreshIntervals', { linkedin: 12 }), { email: 0, linkedin: 12 })
