@@ -18,6 +18,7 @@ import {
   glp1Labels,
   glp1Of,
   glp1Order,
+  healthFilter,
   kindLabels,
   kinds,
   useDecide,
@@ -26,6 +27,7 @@ import {
   type Prospect,
 } from '@/lib/health'
 import { statusLabel } from '@/lib/status'
+import { useView } from '@/lib/views'
 import { Status } from '../../../../packages/functions/src/job-applier/application-status'
 
 const matches = (prospect: Prospect, { kind, glp1, status }: HealthFilter) =>
@@ -35,17 +37,25 @@ const matches = (prospect: Prospect, { kind, glp1, status }: HealthFilter) =>
 
 /** Outreach to clinics. It is apart from the job search: no clinic is a job or counts as one. */
 export function HealthOutreach() {
-  const { kind, glp1, status, clinic } = useSearch({ from: '/app/' })
+  const { clinic, ...search } = useSearch({ from: '/app/' })
+  const linked = healthFilter(search)
+  const [liked, keep] = useView('clinics:filter', (saved) => healthFilter(Object(saved)))
+  // A link that names a filter shows that one, and leaves the saved one as it is.
+  const { kind, glp1, status } = Object.keys(linked).length ? linked : liked
   const navigate = useNavigate()
   const { data, isError, refetch } = useProspects()
   const go = (change: HealthFilter & { clinic?: string }) =>
-    void navigate({
+    navigate({
       to: '/app',
       search: { tab: 'health', kind, glp1, status, clinic, ...change },
       replace: true,
       // Nothing is lost here: the details save what was typed when they close.
       ignoreBlocker: true,
     })
+  const filter = (change: HealthFilter) => {
+    keep(healthFilter({ ...liked, ...change }))
+    void go(change)
+  }
   const all = data?.prospects ?? []
   const rows = useMemo(
     () => (data?.prospects ?? []).filter((each) => matches(each, { kind, glp1, status })),
@@ -77,7 +87,7 @@ export function HealthOutreach() {
                   size="sm"
                   variant={each === kind ? 'default' : 'outline'}
                   aria-pressed={each === kind}
-                  onClick={() => go({ kind: each })}
+                  onClick={() => filter({ kind: each })}
                 >
                   {each ? kindLabels[each]() : m.health__all()}
                   <span className="tabular-nums opacity-70">{asI18n(count)}</span>
@@ -91,14 +101,14 @@ export function HealthOutreach() {
               label={m.health__glp1()}
               value={glp1}
               choices={glp1Order.map((each) => [each, glp1Labels[each]()])}
-              onPick={(next) => go({ glp1: next })}
+              onPick={(next) => filter({ glp1: next })}
             />
             <Choice
               id="health-status"
               label={m.flow__status()}
               value={status}
               choices={Status.options.map((each) => [each, statusLabel(each)])}
-              onPick={(next) => go({ status: next })}
+              onPick={(next) => filter({ status: next })}
             />
           </div>
           <TablePanel>
@@ -110,15 +120,15 @@ export function HealthOutreach() {
               hidden={['sign']}
               unpaged
               rows={rows}
-              columns={columns((domain) => go({ clinic: domain }))}
+              columns={columns((domain) => void go({ clinic: domain }))}
               getRowId={({ domain }) => domain}
               initialSorting={[{ id: 'glp1', desc: false }]}
               selectedRow={open}
-              onRowSelect={({ domain }) => go({ clinic: domain })}
+              onRowSelect={({ domain }) => void go({ clinic: domain })}
               extraFilter={{
                 control: null,
                 active: !!(kind || glp1 || status),
-                reset: () => go({ kind: undefined, glp1: undefined, status: undefined }),
+                reset: () => filter({ kind: undefined, glp1: undefined, status: undefined }),
               }}
             />
           </TablePanel>
@@ -129,12 +139,12 @@ export function HealthOutreach() {
           <p className="text-muted-foreground">{m.health__emptyNote()}</p>
         </div>
       )}
-      <Sheet open={!!open} onOpenChange={(next) => !next && go({ clinic: undefined })}>
+      <Sheet open={!!open} onOpenChange={(next) => !next && void go({ clinic: undefined })}>
         {open && (
           <HealthProspect
             key={open.domain}
             prospect={open}
-            onGone={() => go({ clinic: undefined })}
+            onGone={() => void go({ clinic: undefined })}
           />
         )}
       </Sheet>

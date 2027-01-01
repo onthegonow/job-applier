@@ -3,8 +3,8 @@ import type { I18nString } from '@pikku/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@project/blocks/ui/button'
 import { m } from '@/i18n/messages'
-import { readPane, writePane } from '@/lib/pane'
 import { whatFailed } from '@/lib/preview'
+import { useView } from '@/lib/views'
 
 type Moved = { location: { pdfOpenParams: string } }
 /**
@@ -28,13 +28,15 @@ type ViewerWindow = Window & {
   PDFViewerApplicationOptions: { setAll: (options: Record<string, unknown>) => void }
 }
 
-/** Kept only once the person picks another zoom than the automatic one. */
-const zoomKey = 'pdf:zoom-picked'
-const zoomOption = () => ({ defaultZoomValue: readPane(zoomKey) || 'auto' })
+/** A zoom as the viewer names it: in percent, or by what it fits. */
+const readZoom = (saved: unknown) =>
+  typeof saved === 'string' && /^(?:page-(?:actual|fit|height|width)|\d+(?:\.\d+)?)$/.test(saved)
+    ? saved
+    : 'auto'
 
 /** Only looking: nothing here changes, saves, prints or opens a file. */
-const options = () => ({
-  ...zoomOption(),
+const options = (zoom: string) => ({
+  defaultZoomValue: zoom,
   annotationEditorMode: -1,
   annotationMode: 1,
   disablePreferences: true,
@@ -98,6 +100,9 @@ export function PdfPreview({
   print: () => Promise<{ base64: string }>
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
+  const [picked, pickZoom] = useView('pdf:zoom', readZoom)
+  // For the viewer's own events, which come between renders.
+  const zoom = useRef(picked)
   const [viewer, setViewer] = useState<Viewer>()
   const [shown, setShown] = useState<string>()
   const [broken, setBroken] = useState(false)
@@ -125,18 +130,18 @@ export function PdfPreview({
     const loaded = (event: Event) => {
       const page = (event as CustomEvent<{ source: ViewerWindow }>).detail.source
       if (page !== frame.current?.contentWindow) return
-      page.PDFViewerApplicationOptions.setAll(options())
+      page.PDFViewerApplicationOptions.setAll(options(zoom.current))
       const app = page.PDFViewerApplication
       void app.initializedPromise.then(() => {
         if (gone) return
         fitToPanel(page)
         app.pdfLinkService.externalLinkEnabled = false
-        app.eventBus.on('scalechanging', ({ scale, presetValue }) =>
-          writePane(
-            zoomKey,
-            presetValue === 'auto' ? '' : (presetValue ?? String(Math.round(scale * 10_000) / 100)),
-          ),
-        )
+        app.eventBus.on('scalechanging', ({ scale, presetValue }) => {
+          const next = presetValue ?? String(Math.round(scale * 10_000) / 100)
+          if (next === zoom.current) return
+          zoom.current = next
+          pickZoom(next)
+        })
         setViewer(app)
       })
     }
@@ -145,7 +150,7 @@ export function PdfPreview({
       gone = true
       document.removeEventListener('webviewerloaded', loaded)
     }
-  }, [])
+  }, [pickZoom])
   const opening = useRef(Promise.resolve())
   useEffect(() => {
     if (!viewer || !pdf) return
@@ -153,9 +158,10 @@ export function PdfPreview({
     opening.current = opening.current.then(async () => {
       if (late) return
       const page = frame.current?.contentWindow as ViewerWindow | null | undefined
-      page?.PDFViewerApplicationOptions.setAll(zoomOption())
-      // The same place and zoom in the same document as before the change.
-      viewer.initialBookmark = places.get(id) ?? null
+      page?.PDFViewerApplicationOptions.setAll({ defaultZoomValue: zoom.current })
+      // The same place in the same document as before the change. The zoom holds for all of them.
+      viewer.initialBookmark =
+        places.get(id)?.replace(/zoom=[^,&]*/, 'zoom=' + zoom.current) ?? null
       try {
         await viewer.open({ data: Uint8Array.from(atob(pdf), (char) => char.charCodeAt(0)) })
         if (late) return

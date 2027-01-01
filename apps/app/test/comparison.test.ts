@@ -1,22 +1,32 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { QueryClient } from '@tanstack/react-query'
-import { openingPair, postingSide, withPosting } from '../src/lib/comparison'
+import { openingPair, postingSide, shownOf, withDocument, withPosting } from '../src/lib/comparison'
 import { followEvery, outdated, reloadRequirements } from '../src/lib/extraction'
 
-void test('a job opens beside its posting until the person chooses another layout', () => {
+void test('a job opens in the view that holds for all, beside its posting at first', () => {
+  const both = { shown: 'both', side: 'left' } as const
   const beside = (right: string) => ({ left: 'posting', right, mode: 'both' })
   for (const mode of ['both', 'left', 'right'] as const) {
-    assert.deepEqual(openingPair({ left: 'posting', right: 'eu', mode }, 'default'), beside('eu'))
-    assert.deepEqual(openingPair({ left: 'us', right: 'posting', mode }, 'default'), beside('us'))
+    assert.deepEqual(openingPair({ left: 'posting', right: 'eu', mode }, both, false), beside('eu'))
+    assert.deepEqual(openingPair({ left: 'us', right: 'posting', mode }, both, false), beside('us'))
   }
   const drafts = { left: 'us', right: 'eu', mode: 'left' } as const
-  assert.deepEqual(openingPair(drafts, 'default'), beside('us'))
+  assert.deepEqual(openingPair(drafts, both, false), beside('us'))
   const main = { left: 'eu', right: 'eu-main', mode: 'both' } as const
-  assert.deepEqual(openingPair(main, 'default'), beside('eu'))
-  assert.deepEqual(openingPair(main, 'both'), main)
-  const closed = { left: 'posting', right: 'eu', mode: 'both' } as const
-  assert.deepEqual(openingPair(closed, 'right'), { ...closed, mode: 'right' })
+  assert.deepEqual(openingPair(main, both, false), beside('eu'))
+  // Two résumés that were set side by side belong to the job.
+  assert.deepEqual(openingPair(main, { shown: 'document', side: 'right' }, true), main)
+  const saved = { left: 'posting', right: 'eu', mode: 'both' } as const
+  for (const side of ['left', 'right'] as const)
+    for (const shown of ['both', 'document', 'posting'] as const) {
+      const pair = openingPair(saved, { shown, side }, false)
+      assert.deepEqual([shownOf(pair), postingSide(pair)], [shown, side])
+      assert.equal(pair[side === 'left' ? 'right' : 'left'], 'eu')
+      const linked = openingPair(saved, withDocument({ shown, side }), false)
+      assert.equal(shownOf(linked), shown === 'posting' ? 'both' : shown)
+    }
+  assert.equal(shownOf(main), undefined)
 })
 
 void test('an open page loads the requirements that somebody else had read', async () => {

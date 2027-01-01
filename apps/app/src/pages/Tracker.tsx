@@ -18,7 +18,7 @@ import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
 import { Toaster } from '@project/blocks/ui/sonner'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
-import { usePaneChoice } from '@/lib/pane'
+import { useViewChoice, useViewText } from '@/lib/views'
 import { DataTable } from '@/components/DataTable'
 import { band, Score, trackName } from '@/components/ScoreReasons'
 import { ArchivedFor, ArchiveOne, Restore, archived } from '@/components/ArchiveJobs'
@@ -124,7 +124,8 @@ function Notes({ job }: { job: Job }) {
     />
   )
 }
-type Group = 'all' | 'active' | 'applied' | 'finished' | 'priority' | 'archived'
+const groupNames = ['all', 'active', 'applied', 'finished', 'priority'] as const
+type Group = (typeof groupNames)[number] | 'archived'
 export function Tracker() {
   const { data, isError, refetch, isFetching } = useTracker()
   const { tab = 'jobs' } = useSearch({ from: '/app/' })
@@ -132,12 +133,14 @@ export function Tracker() {
   const navigate = useNavigate()
   const tracks = data?.tracks ?? []
   const [track, showTrack] = useTrackTab(tracks)
-  const [groupBy, setGroupBy] = usePaneChoice('tracker-group-by', 'progress', groupings)
+  const [groupBy, setGroupBy] = useViewChoice('tracker:group-by', 'progress', groupings)
   const [share, showShare] = useState(false)
-  const [group, pick] = useState<Group>(
-    () => (sessionStorage.getItem('tracker-group') as Group) || 'all',
-  )
-  const [min, setMin] = useState(() => sessionStorage.getItem('tracker-min') ?? '')
+  const [liked, keep] = useViewChoice('tracker:group', 'all', groupNames)
+  // Only until the tab closes: later it would look as if the jobs were gone.
+  const [archive, openArchive] = useState(() => !!sessionStorage.getItem('tracker-archived'))
+  const group: Group = archive ? 'archived' : liked
+  const [lowest, setMin] = useViewText('tracker:minimum', '')
+  const min = Number(lowest) ? lowest : ''
   const columns = useMemo<ColumnDef<Job>[]>(() => {
     const shared = opportunityColumns<Job>({
       company: (j) => j.company,
@@ -299,8 +302,9 @@ export function Tracker() {
     ['archived', m.flow__archived(), inTrack.filter((j) => j.hiddenFromTracker)],
   ] as const
   function changeGroup(next: Group) {
-    pick(next)
-    sessionStorage.setItem('tracker-group', next)
+    openArchive(next === 'archived')
+    sessionStorage.setItem('tracker-archived', next === 'archived' ? 'yes' : '')
+    if (next !== 'archived') keep(next)
   }
   const hidden = inTrack.length - visible.length
   const rows = (groups.find((g) => g[0] === group)?.[2] ?? visible).filter(
@@ -448,15 +452,12 @@ export function Tracker() {
                           max={100}
                           id="minimum-score"
                           className="w-20"
-                          value={min}
-                          onChange={(e) => {
-                            setMin(e.target.value)
-                            sessionStorage.setItem('tracker-min', e.target.value)
-                          }}
+                          value={lowest}
+                          onChange={(e) => setMin(e.target.value)}
                         />
                       </div>
                       {restoring ? (
-                        <Button size="sm" variant="outline" onClick={() => changeGroup('all')}>
+                        <Button size="sm" variant="outline" onClick={() => changeGroup(liked)}>
                           <ArrowLeft />
                           {m.flow__backToJobs()}
                         </Button>
@@ -492,8 +493,11 @@ export function Tracker() {
                     </>
                   }
                   extraFilter={{
-                    active: group !== 'all',
-                    reset: () => changeGroup('all'),
+                    active: group !== 'all' || !!min,
+                    reset: () => {
+                      changeGroup('all')
+                      setMin('')
+                    },
                     control: (
                       <NativeSelect
                         size="sm"

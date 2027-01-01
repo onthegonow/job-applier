@@ -2,7 +2,8 @@ import { postingMissing, problem } from '@/lib/preview'
 import { ReviewLinks } from './ResumeChanges'
 import { useCodexStatus } from './CodexStatus'
 import { workProblem } from '@/lib/provider'
-import { keepInView, usePaneOpen, usePaneScroll } from '@/lib/pane'
+import { keepInView, usePaneScroll } from '@/lib/pane'
+import { useViewOpen } from '@/lib/views'
 import {
   HighlightButton,
   CitationList,
@@ -339,7 +340,8 @@ function Review({
         {...table}
         unpaged
         getRowId={(row) => row.id}
-        remember={paneKey + ':' + kind + ':requirements'}
+        remember="requirements"
+        searchKey={paneKey + ':' + kind}
         rows={rows}
         label={m.job__matrix()}
         onRowSelect={inspect}
@@ -628,9 +630,8 @@ export function DocumentChecklist({
   posting?: React.ReactNode
   notes?: React.ReactNode
 }) {
-  const { paneKey } = useAttribution()
   // Open at first. After that only the person opens or closes it, whatever is selected beside it.
-  const [show, set] = usePaneOpen(paneKey + ':' + region + ':panel', true)
+  const [show, set] = useViewOpen('requirements:open', true)
   const { rows, check, status } = useAssessment(jobId, region, text, items, busy, revision)
   return (
     <CoveragePanel

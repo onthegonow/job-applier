@@ -1,6 +1,6 @@
-import test from 'node:test'
+import test, { type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { act, createElement } from 'react'
+import { act, createElement, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -26,13 +26,20 @@ import {
 } from '../src/lib/priorities'
 import { AttributionProvider } from '../src/components/editor/Attribution'
 import { CoveragePanel, type Finding } from '../src/components/editor/Requirements'
-import { keepInView, usePaneChoice } from '../src/lib/pane'
-import { groupings } from '../src/lib/tracker'
+import { desktop } from '../src/lib/desktop'
+import { keepInView } from '../src/lib/pane'
 import { byTrack, tabOf } from '../src/lib/tracks'
-import { moveColumn, orderedColumns, readLayout, clampWidth } from '../src/lib/table-layout'
+import {
+  moveColumn,
+  orderedColumns,
+  readLayout,
+  readTable,
+  clampWidth,
+} from '../src/lib/table-layout'
+import { savedViews, useViewChoice } from '../src/lib/views'
 
 const ids = ['a', 'b', 'c', 'd']
-function grid(raw: string | null = null) {
+function grid(saved?: unknown) {
   const table = createTable({
     columns: ids.map((id) => ({ id, accessorFn: () => id, minSize: 48, maxSize: 800 })),
     data: [{}],
@@ -47,19 +54,17 @@ function grid(raw: string | null = null) {
   })
   table.setOptions((opts) => ({
     ...opts,
-    state: { ...table.initialState, ...readLayout(raw, ids) },
+    state: { ...table.initialState, ...readLayout(saved, ids) },
   }))
   return table
 }
 void test('column layouts tolerate corrupt preferences, missing columns and new columns', () => {
-  assert.deepEqual(readLayout('bad', ids), readLayout(null, ids))
-  const table = grid(
-    JSON.stringify({
-      columnOrder: ['c', 'old', 'a', 'c'],
-      columnSizing: { c: 213, old: 55, a: -10 },
-      columnPinning: { left: ['a', 'a'], right: ['a', 'b', 'old'] },
-    }),
-  )
+  assert.deepEqual(readLayout('bad', ids), readLayout(undefined, ids))
+  const table = grid({
+    columnOrder: ['c', 'old', 'a', 'c'],
+    columnSizing: { c: 213, old: 55, a: -10 },
+    columnPinning: { left: ['a', 'a'], right: ['a', 'b', 'old'] },
+  })
   assert.deepEqual(
     orderedColumns(table).map((c) => c.id),
     ['a', 'c', 'd', 'b'],
@@ -67,8 +72,33 @@ void test('column layouts tolerate corrupt preferences, missing columns and new 
   assert.deepEqual(table.getState().columnSizing, { c: 213 })
   assert.equal(clampWidth(table.getColumn('a')!, 22), 48)
   assert.equal(clampWidth(table.getColumn('a')!, 1000), 800)
+  const initial = { columnVisibility: { b: false, d: false }, sorting: [{ id: 'a', desc: true }] }
+  for (const saved of [undefined, 'bad', { sorting: 3, columnFilters: [null], filters: 'yes' }]) {
+    const { columnVisibility, sorting, columnFilters, filters } = readTable(saved, ids, initial)
+    assert.deepEqual({ columnVisibility, sorting }, initial)
+    assert.deepEqual([columnFilters, filters], [[], false])
+  }
+  const view = readTable(
+    {
+      columnVisibility: { a: false, b: true, old: false, c: 'no' },
+      sorting: [
+        { id: 'old', desc: true },
+        { id: 'c', desc: false },
+      ],
+      columnFilters: [
+        { id: 'c', value: 'x' },
+        { id: 'a', value: 4 },
+      ],
+      filters: true,
+    },
+    ids,
+    initial,
+  )
+  assert.deepEqual(view.columnVisibility, { a: false, b: true, d: false })
+  assert.deepEqual(view.sorting, [{ id: 'c', desc: false }])
+  assert.deepEqual([view.columnFilters, view.filters], [[{ id: 'c', value: 'x' }], true])
 })
-void test('the tabs above the jobs filter by track, and choices that are gone fall back', (t) => {
+void test('the tabs above the jobs filter by track, and choices that are gone fall back', () => {
   const tracks = [
     { trackId: 'one', name: 'Product lead' },
     { trackId: 'two', name: 'Clinic sales' },
@@ -94,23 +124,53 @@ void test('the tabs above the jobs filter by track, and choices that are gone fa
   )
   assert.equal(tabOf(tracks, 'two'), 'two')
   assert.equal(tabOf(tracks, 'other'), 'other')
-  for (const saved of [null, 'removed']) assert.equal(tabOf(tracks, saved), 'all')
+  for (const saved of ['all', 'removed']) assert.equal(tabOf(tracks, saved), 'all')
   assert.equal(tabOf([], 'other'), 'all')
-
-  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
-  t.after(() =>
-    before
-      ? Object.defineProperty(globalThis, 'localStorage', before)
-      : Reflect.deleteProperty(globalThis, 'localStorage'),
-  )
-  const groupedBy = (saved: string) => {
-    const value = { getItem: () => saved }
-    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value })
-    const Chosen = () => usePaneChoice('tracker-group-by', 'progress', groupings)[0]
-    return renderToStaticMarkup(createElement(Chosen))
+})
+void test('a view that the person chose holds for every job, also after a new start', async (t) => {
+  const sent: unknown[] = []
+  t.mock.method(desktop, 'post', async (_route: string, input: unknown) => {
+    sent.push(input)
+    return { saved: true }
+  })
+  let pick: (next: 'company' | 'progress') => void = () => {}
+  let show = pick
+  const Chosen = () => {
+    const [value, choose, only] = useViewChoice('tracker:group-by', 'progress', [
+      'company',
+      'progress',
+    ])
+    useEffect(() => {
+      pick = choose
+      show = only
+    })
+    return value
   }
-  assert.equal(groupedBy('track'), 'progress')
-  assert.equal(groupedBy('company'), 'company')
+  const page = (client: QueryClient, job: string) =>
+    createElement(QueryClientProvider, { client }, createElement(Chosen, { key: job }))
+  const opened = (saved: object) => {
+    const client = new QueryClient()
+    client.setQueryData(savedViews.queryKey, saved as never)
+    return client
+  }
+  const client = opened({})
+  browser(t)
+  const host = new Element('DIV')
+  const root = createRoot(host as unknown as HTMLElement)
+  await act(async () => root.render(page(client, 'one')))
+  // What a link shows is no choice, and opening a page saves nothing.
+  await act(async () => show('company'))
+  assert.deepEqual([host.textContent, sent], ['company', []])
+  await act(async () => root.render(page(client, 'two')))
+  assert.equal(host.textContent, 'progress')
+  await act(async () => pick('company'))
+  await act(async () => root.render(page(client, 'three')))
+  assert.equal(host.textContent, 'company')
+  assert.deepEqual(sent, [{ name: 'tracker:group-by', value: 'company' }])
+  await act(async () => root.unmount())
+  const started = (saved: object) => renderToStaticMarkup(page(opened(saved), 'four'))
+  assert.equal(started({ 'tracker:group-by': 'company' }), 'company')
+  assert.equal(started({ 'tracker:group-by': 'track' }), 'progress')
 })
 void test('moving and pinning preserve header and cell alignment through hiding, reload and reset', () => {
   const table = grid()
@@ -128,7 +188,7 @@ void test('moving and pinning preserve header and cell alignment through hiding,
   )
   moveColumn(table, 'a', 'd')
   assert.deepEqual(table.getState().columnPinning.left, ['a', 'd'])
-  const restored = grid(JSON.stringify(table.getState()))
+  const restored = grid(table.getState())
   assert.deepEqual(
     restored.getHeaderGroups()[0].headers.map((h) => h.id),
     ['a', 'd', 'c', 'b'],
@@ -279,6 +339,9 @@ class Element {
   get all(): Element[] {
     return [this, ...this.childNodes.flatMap((node) => node.all)]
   }
+  get textContent(): string {
+    return this.nodeValue + this.childNodes.map((node) => node.textContent).join('')
+  }
   set textContent(text: string) {
     this.childNodes = text ? [new Element('#text', text)] : []
   }
@@ -327,7 +390,8 @@ const page = {
   removeEventListener() {},
 }
 
-void test('choosing a requirement and refreshing the list keep every cell of its rows', async (t) => {
+/** As much of a page as React needs to mount a component. */
+function browser(t: TestContext) {
   class Frame {}
   const listeners = { addEventListener() {}, removeEventListener() {} }
   const location = { search: '' }
@@ -345,7 +409,9 @@ void test('choosing a requirement and refreshing the list keep every cell of its
       else Reflect.deleteProperty(globalThis, name)
     })
   }
-
+}
+void test('choosing a requirement and refreshing the list keep every cell of its rows', async (t) => {
+  browser(t)
   const quote = 'Sorted the tool shelf.'
   // A missing requirement has no passage to show.
   const findings = (reason: string) =>

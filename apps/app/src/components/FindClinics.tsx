@@ -17,6 +17,7 @@ import {
 import { useDraft } from '@/lib/draft'
 import { kindLabels, kinds } from '@/lib/health'
 import { refusedInPreview, whatFailed } from '@/lib/preview'
+import { useViewOpen } from '@/lib/views'
 
 type Wanted = Pick<ClinicSearch, 'city' | 'kinds' | 'pitch'>
 
@@ -26,6 +27,7 @@ type Wanted = Pick<ClinicSearch, 'city' | 'kinds' | 'pitch'>
  */
 export function FindClinics({ open }: { open: boolean }) {
   const id = useId()
+  const [shown, toggle] = useViewOpen('clinics:find', open)
   const { data, isPending } = useClinicSearch()
   const start = useFindClinics()
   const { draft, edit, saved } = useDraft<Wanted>('find-clinics')
@@ -50,7 +52,7 @@ export function FindClinics({ open }: { open: boolean }) {
   const assistant = refused ? !refusedInPreview(start.error) : run?.stop === 'assistant'
   const settings = assistant ? 'assistant' : browser && !refused ? 'browser' : null
   return (
-    <Collapsible asChild defaultOpen={open}>
+    <Collapsible asChild open={shown} onOpenChange={toggle}>
       <section aria-labelledby={id + 'title'} className="space-y-3 text-sm">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h2 id={id + 'title'}>

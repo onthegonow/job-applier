@@ -23,7 +23,8 @@ import { Hint } from '@/components/Hint'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { useLineTargets, type LineTarget } from '@/lib/line-targets'
-import { usePaneChoice, usePaneScroll } from '@/lib/pane'
+import { usePaneScroll } from '@/lib/pane'
+import { useViewChoice } from '@/lib/views'
 import { problem } from '@/lib/preview'
 
 type Document = 'resume' | 'letter' | 'message'
@@ -212,7 +213,7 @@ export function RequirementResponses({
   const message = document === 'message'
   const targets = useLineTargets(jobId, message ? 'letter' : document)
   const scroll = usePaneScroll('requirement-lines:' + document + ':' + jobId)
-  const [scope, choose] = usePaneChoice('requirement-lines:' + document, message ? 'all' : 'job', [
+  const [scope, choose] = useViewChoice(`${document}:lines-scope`, message ? 'all' : 'job', [
     'job',
     'all',
   ])
@@ -431,7 +432,7 @@ export function RequirementResponses({
         }
         fillColumn="line"
         mergeColumn="requirement"
-        remember={'requirement-lines:' + document}
+        remember={`requirement-lines:${document}`}
         label={title}
         rows={rows}
         columns={columns}

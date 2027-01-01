@@ -1,4 +1,4 @@
-import { usePaneOpen } from '@/lib/pane'
+import { useViewOpen } from '@/lib/views'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button } from '@project/blocks/ui/button'
@@ -6,8 +6,8 @@ import { m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { DataTable } from '@/components/DataTable'
 
-export function SheetReview({ paneKey }: { paneKey: string }) {
-  const [open, expand] = usePaneOpen(paneKey + ':answers', false)
+export function SheetReview() {
+  const [open, expand] = useViewOpen('forms:evidence', false)
   const [copied, mark] = useState('')
   const facts = useQuery({
     queryKey: ['approved-evidence'],
@@ -35,6 +35,7 @@ export function SheetReview({ paneKey }: { paneKey: string }) {
             m.job__noEvidence()
           ) : (
             <DataTable
+              remember="evidence"
               label={m.job__sheetDisplay()}
               rows={rows}
               columns={[

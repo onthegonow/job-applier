@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, FileDown, ListTree } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -18,10 +18,11 @@ import { LetterOutline, useLetterOutline } from '@/components/editor/LetterOutli
 import { DocumentChecklist, useRequirements } from '@/components/editor/Requirements'
 import { ReviewLinks, type ReviewState } from '@/components/editor/ResumeChanges'
 import { m } from '@/i18n/messages'
-import { opposite } from '@/lib/comparison'
+import { opposite, placed, postingSide, withDocument } from '@/lib/comparison'
 import { desktop, usePendingEdit } from '@/lib/desktop'
 import { onlyPaper, useOnboarding } from '@/lib/onboarding'
-import { usePaneChoice, usePaneOpen, usePaneScroll } from '@/lib/pane'
+import { usePaneScroll } from '@/lib/pane'
+import { usePostingView } from '@/lib/views'
 import { whatFailed } from '@/lib/preview'
 import { useDocumentBusy, useJob } from '@/lib/tracker'
 import type { PlateSnapshot } from '@/plate/PlateWorkspace'
@@ -50,15 +51,18 @@ function Letter({ id, initial }: { id: string; initial: string }) {
   const { job } = useJob()
   const checked = job?.completed.includes('letter')
   const { paneKey, select } = useAttribution()
-  const [swapped, swap] = usePaneOpen(paneKey + ':swapped', false)
-  const postingSide = swapped ? 'right' : 'left'
-  // A new key: what was saved before the posting opened by default was no choice of the person.
-  const [layout, setLayout] = usePaneChoice<ComparisonMode>(paneKey + ':view', 'both', [
-    'both',
-    'left',
-    'right',
-  ])
-  const panes = visibleSides(layout)
+  const { view, keep } = usePostingView('letter')
+  const linked = useSearch({ from: '/app/letters', select: (s) => !!s.focus })
+  const [chosen, set] = useState<ReturnType<typeof placed<'letter'>>>()
+  const pair = chosen ?? placed('letter', linked ? withDocument(view) : view)
+  const arrange = (next: typeof pair) => {
+    keep(next, pair)
+    set(next)
+  }
+  const { mode } = pair
+  const setMode = (mode: ComparisonMode) => arrange({ ...pair, mode })
+  const postingAt = postingSide(pair)!
+  const panes = visibleSides(mode)
   const requirements = useRequirements(id)
   const { archive, items, fromSheet } = requirements
   const extraction = useExtraction(id, requirements)
@@ -139,13 +143,11 @@ function Letter({ id, initial }: { id: string; initial: string }) {
       </div>
       <Comparison
         busy={disabled}
-        showingPosting={panes.includes(postingSide)}
-        togglePosting={() =>
-          setLayout(panes.includes(postingSide) ? opposite(postingSide) : 'both')
-        }
-        mode={layout}
-        onMode={setLayout}
-        onSwap={() => swap(!swapped)}
+        showingPosting={panes.includes(postingAt)}
+        togglePosting={() => setMode(panes.includes(postingAt) ? opposite(postingAt) : 'both')}
+        mode={mode}
+        onMode={setMode}
+        onSwap={() => arrange({ ...pair, left: pair.right, right: pair.left })}
         actions={
           <>
             <Button
@@ -209,7 +211,7 @@ function Letter({ id, initial }: { id: string; initial: string }) {
         )}
       >
         {panes.map((side) =>
-          side === postingSide ? (
+          side === postingAt ? (
             <PostingPane key="posting" archive={archive} />
           ) : (
             <DocumentEditor

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import {
   BriefcaseBusiness,
   CalendarDays,
@@ -16,6 +16,7 @@ import { asI18n, m } from '@/i18n/messages'
 import { useOnboarding } from '@/lib/onboarding'
 import { classify, otherRole, summarize } from '@/lib/role-stats'
 import type { Job } from '@/lib/tracker'
+import { useViewText } from '@/lib/views'
 
 type Summary = ReturnType<typeof summarize>
 const percentFormat = new Intl.NumberFormat('en', { style: 'percent' })
@@ -247,11 +248,12 @@ function Locations({ markets, total }: Pick<Summary, 'markets' | 'total'>) {
 export function RoleStats({ jobs }: { jobs: Job[] }) {
   const roles = useOnboarding().data?.search?.targets
   const listings = useMemo(() => jobs.map((job) => classify(job, roles ?? [])), [jobs, roles])
-  const [chosen, chooseRole] = useState('all')
+  const [chosen, chooseRole] = useViewText('stats:role', 'all')
   // A role type can be renamed or dropped while it is chosen.
   const role = listings.some((j) => j.role === chosen) ? chosen : 'all'
-  const [market, chooseMarket] = useState('all')
+  const [place, chooseMarket] = useViewText('stats:market', 'all')
   const choices = [...new Set(listings.map((j) => j.market))].sort()
+  const market = choices.find((each) => each === place) ?? 'all'
   const scope = listings.filter((j) => market === 'all' || j.market === market)
   const stats = summarize(scope.filter((j) => role === 'all' || j.role === role))
   const { total, companies, applied, replies, paid } = stats

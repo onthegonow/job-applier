@@ -2,6 +2,7 @@ import { SubmittedView } from './SubmittedView'
 import { PendingEdits } from './PendingEdits'
 import { PreviewBanner } from './PreviewBanner'
 import { useState, type ReactNode } from 'react'
+import { useQuery } from '@tanstack/react-query'
 import { ActivityTray } from './ActivityTray'
 import { AssistantBanner } from './AssistantNotice'
 import { BrowserNotice } from './BrowserNotice'
@@ -11,6 +12,7 @@ import { PageOpener } from './PageOpener'
 import { Logo } from './Logo'
 import { useArchive } from './editor/Requirements'
 import { postingMissing } from '@/lib/preview'
+import { savedViews } from '@/lib/views'
 import { CompanyProvider } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { ChartPie, Linkedin, MessagesSquare, Table2, Users, type LucideIcon } from 'lucide-react'
@@ -57,7 +59,12 @@ const face = (Icon: LucideIcon, label: string, from: Reveal) => (
   </>
 )
 
+/** Waits for how the person likes to see things, so that no page changes its layout on opening. */
 export function AppShell() {
+  return useQuery(savedViews).isFetched && <Shell />
+}
+
+function Shell() {
   const [documentBusy, setDocumentBusy] = useState(false)
   const path = useRouterState({ select: (s) => s.location.pathname })
   const nav = useNavigate()

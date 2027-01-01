@@ -125,6 +125,7 @@ const withoutTool: Record<string, string> = {
     'These routes are how a main thread lists and calls the tools and reads its updates.',
   'provider.http.ts': 'Choosing and setting up the assistant is the person’s, in Settings.',
   'setup.http.ts': 'A new install is set up in the window.',
+  'views.http.ts': 'How a page looks is the person’s choice, made on the page itself.',
   'preview.http.ts': 'Only the window shows that it is a preview copy.',
   'notify.http.ts': 'The menu bar and Mac notifications read these.',
   saveResumeRule: 'Rules are written on the Preferences page.',
