@@ -70,7 +70,7 @@ const web = [
 const linkedin = [
   `Read-only browser task on signed-in LinkedIn. ${untrusted}`,
   'Only open pages, search and scroll. Never contact anyone and change nothing: no Connect, Follow, Message, InMail, Like or Save. Never open contact info, Sales Navigator or Recruiter. Work at a calm pace in one tab, and close only a tab you opened.',
-  'Stop at once, without another try or a way around it, when LinkedIn shows a sign-in page, a CAPTCHA, a limit or an unusual-activity notice. Then return only {"blocked":"signIn"} for a plain sign-in page, or {"blocked":"review"} for anything else that needs the person.',
+  'Stop at once, without another try or a way around it, when LinkedIn shows a sign-in page, a CAPTCHA, a limit or an unusual-activity notice. Then return only {"blocked":"signIn"} for a plain sign-in page, or {"blocked":"review","why":"…"} for anything else that needs the person.',
 ]
 const kindNames = Object.entries(healthKinds)
   .map(([kind, name]) => `${kind} (${name})`)

@@ -603,18 +603,15 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
                 <ul className="divide-y">
                   {remarks.map((remark) => {
                     const job = jobs.find((j) => j.id === remark.jobId)
+                    const at = new Date(remark.at).toLocaleString([], {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })
                     return (
                       <li key={remark.key} className="space-y-1 py-2">
                         <RemarkLine remark={remark} />
                         <div className="flex flex-wrap items-baseline gap-2 text-xs">
-                          <span className="text-muted-foreground tabular-nums">
-                            {asI18n(
-                              new Date(remark.at).toLocaleString([], {
-                                dateStyle: 'medium',
-                                timeStyle: 'short',
-                              }),
-                            )}
-                          </span>
+                          <span className="text-muted-foreground tabular-nums">{asI18n(at)}</span>
                           {job && (
                             <>
                               <CompanyLink jobId={job.id} />
