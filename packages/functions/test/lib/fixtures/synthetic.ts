@@ -21,7 +21,7 @@ import {
   type SyncSqliteDatabase,
 } from '@pikku/migrator-sql/sqlite'
 import { createCoercionPlugin } from '@pikku/kysely'
-import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
+import { BunSqliteDatabase, createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
 import { sql } from 'kysely'
 import migrator from '@pikku/migrator-sql/package.json' with { type: 'json' }
 import { coercionMap } from '#job-db/coercion.gen.js'
@@ -165,6 +165,19 @@ export async function appDatabase(t: { after(done: () => Promise<void>): void })
   const db = await freshDatabase()
   t.after(() => db.destroy())
   return db
+}
+// A test asks the same few hundred questions thousands of times, and compiling them anew was an
+// eighth of its time. Each connection keeps those it has compiled.
+type Compiled = ReturnType<BunSqliteDatabase['prepare']>
+const compiled = new WeakMap<BunSqliteDatabase, Map<string, Compiled>>()
+const { prepare } = BunSqliteDatabase.prototype
+BunSqliteDatabase.prototype.prepare = function (text) {
+  if (!/^(?:select|insert|update|delete|with)\b/i.test(text)) return prepare.call(this, text)
+  let kept = compiled.get(this)
+  if (!kept) compiled.set(this, (kept = new Map()))
+  let statement = kept.get(text)
+  if (!statement) kept.set(text, (statement = prepare.call(this, text)))
+  return statement
 }
 /** Opens a database as the app does. */
 export const openDatabase = (filename: string) =>
