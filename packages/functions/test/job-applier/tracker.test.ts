@@ -19,7 +19,12 @@ import { browserPermission } from '../../src/job-applier/codex-client.js'
 import { claim, enqueue, settle, status, type Ticket } from '../../src/job-applier/codex-queue.js'
 import { readReview, requestAssessment } from '../../src/job-applier/assessment.js'
 import { readProfile, saveResearch } from '../../src/job-applier/companies.js'
-import { researchWebsite, publicPage } from '../../src/job-applier/company-research.js'
+import {
+  extractCompanyPage,
+  isSiteOf,
+  publicPage,
+  researchWebsite,
+} from '../../src/job-applier/company-research.js'
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -359,7 +364,7 @@ void test('each captured field and each quoted requirement resolves to the sourc
 void test('company evidence uses public attributed sources and excludes customer funding', async () => {
   const website = 'https://example.org/'
   const pages: Record<string, string> = {
-    [website]: `<meta property="og:site_name" content="Example"><meta name="description" content="We build robots for pharmaceutical plants. We also provide training. Third sentence."><p>Our customer raised $75M.</p><a href="/about">About</a><a href="/series-a">Funding</a>`,
+    [website]: `<meta property="og:site_name" content="Example"><meta name="description" content="We build robots for pharmaceutical plants. We also provide training. Third sentence."><p>Our customer raised $75M.</p><p>We want every talk to build trust.” Hollow Robots provides its service on Example.</p><p>Example helps Hollow Robots cut its costs by half each year.</p><blockquote>Example is a partner that helps with everything.</blockquote><a href="/about">About</a><a href="/series-a">Funding</a>`,
     [website + 'about']:
       '<p>Example is a robotics company based in Berlin. We work with pharmaceutical manufacturers. Our mission is safer production.</p><script type="application/ld+json">{"@type":"Organization","industry":"Robotics","numberOfEmployees":{"value":75}}</script>',
     [website + 'series-a']: '<h1>Example raises €12M Series A</h1>',
@@ -372,6 +377,24 @@ void test('company evidence uses public attributed sources and excludes customer
   assert.equal(
     facts.summary,
     'Example is a robotics company based in Berlin. We work with pharmaceutical manufacturers.',
+  )
+  const home = { url: website, html: pages[website] }
+  assert.equal(
+    extractCompanyPage(home, 'Example').facts.summary,
+    undefined,
+    'what customers say is no overview',
+  )
+  const defined = {
+    ...home,
+    html: '<title>Example | Robots</title><p>Example is a maker of robots for plants.</p>',
+  }
+  assert.equal(
+    extractCompanyPage(defined, 'Example').facts.summary,
+    'Example is a maker of robots for plants.',
+  )
+  assert.deepEqual(
+    ['Example GmbH', 'Example', 'Another Example', 'Robot'].map((name) => isSiteOf(defined, name)),
+    [true, true, false, false],
   )
   assert.equal(facts.industry, 'Robotics')
   assert.equal(

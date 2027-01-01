@@ -6,6 +6,7 @@ import { Badge } from '@project/blocks/ui/badge'
 import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
+import { CompanyIn } from '@/components/CompanySheet'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { useInterviews } from '@/lib/interviews'
@@ -54,7 +55,6 @@ export function InterviewPrep() {
   }, [target, ready])
   if (!jobs.length) return null
   const job = jobs.find((each) => each.id === jobId)
-  const name = job ? jobName(job) : ''
   return (
     <section aria-labelledby={id} className="space-y-3">
       <div className="flex flex-wrap items-center gap-2 print:hidden">
@@ -107,7 +107,15 @@ export function InterviewPrep() {
           <div className="space-y-5">
             <div>
               <h3 id={id + 'sheet'} className="text-base font-semibold">
-                {m.interview__prepFor({ name: name || sheet.data.company })}
+                <CompanyIn
+                  text={(company) =>
+                    m.interview__prepFor({
+                      name: job ? jobName({ ...job, company }) : company,
+                    })
+                  }
+                  jobId={jobId}
+                  name={sheet.data.company}
+                />
               </h3>
               <p className="text-sm text-muted-foreground">
                 {m.interview__prepStatus({ status: sheet.data.status })}

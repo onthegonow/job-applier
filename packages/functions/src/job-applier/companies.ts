@@ -1,6 +1,6 @@
 import type { Kysely, Selectable } from 'kysely'
 import type { DB, JobApplierCompanies } from '#job-db/schema.gen.js'
-import { ConflictError, NotFoundError } from '#pikku/error'
+import { NotFoundError } from '#pikku/error'
 import type { z } from 'zod'
 import { join } from 'node:path'
 import { recordOutcomes } from '../learning/outcomes.js'
@@ -140,20 +140,21 @@ async function queue(tx: Db, ticket: Ticket) {
   return ticket
 }
 /** The lookup that the person asks for, or null when its facts are there. One under way is kept. */
-export async function askForResearch(db: Db, companyId: string): Promise<Ticket | null> {
+export async function askForResearch(
+  db: Db,
+  companyId: string,
+  again = false,
+): Promise<Ticket | null> {
   return db.transaction().execute(async (tx) => {
     const company = await tx
       .selectFrom('jobApplierCompanies')
       .selectAll()
       .where('companyId', '=', companyId)
       .executeTakeFirstOrThrow(() => new NotFoundError('This company is not in the tracker.'))
-    const lookup = lookupOf(company)
-    if (lookup === 'done') return null
-    const { researchKey } = company
-    if (lookup === 'pending' && researchKey)
+    const { researchKey, researchDue } = company
+    if (researchDue !== null && researchKey)
       return { companyId, idempotencyKey: researchKey, asked: true }
-    if (!siteOfCompany(company))
-      throw new ConflictError('No website is known for this company, so there is nothing to read.')
+    if (lookupOf(company) === 'done' && !again) return null
     // It follows from the last one, so two presses at once ask for the same lookup.
     const idempotencyKey = digest(JSON.stringify([companyId, 'asked', researchKey]))
     return queue(tx, { companyId, idempotencyKey, asked: true })
@@ -168,6 +169,7 @@ export async function readProfile(db: Db, companyId: string) {
   if (!row) return null
   return CompanyProfile.parse({
     ...Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null)),
+    lookup: lookupOf(row),
     pending: row.researchDue !== null,
   })
 }
@@ -239,7 +241,8 @@ export async function saveResearch(db: Db, input: z.infer<typeof CompanyReading>
     .set({
       ...(facts.name && companyIdFor(facts.name) === companyId && { name: facts.name }),
       ...(facts.industry && { industry: facts.industry }),
-      ...(facts.summary && { summary: facts.summary }),
+      // An overview that the website no longer bears out goes, once it says what the company does.
+      ...((facts.summary || facts.product) && { summary: facts.summary ?? null }),
       ...(facts.product && { product: facts.product }),
       ...(facts.financing &&
         facts.financingUrl && { financing: facts.financing, financingUrl: facts.financingUrl }),

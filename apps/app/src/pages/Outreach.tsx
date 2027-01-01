@@ -19,6 +19,7 @@ import {
   Users,
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@project/blocks/ui/avatar'
+import { CompanyIn } from '@/components/CompanySheet'
 import { AssistantNotice } from '@/components/AssistantNotice'
 import { focused, useLanding } from '@/lib/landing'
 import { useAutomationRefusal } from '@/lib/provider'
@@ -191,7 +192,9 @@ function Board({ job }: { job: Job }) {
   ]
   return (
     <main className="mx-auto max-w-6xl space-y-5 px-5 py-7">
-      <h1 className="text-xl font-semibold">{m.out__title()}</h1>
+      <h1 className="text-xl font-semibold">
+        <CompanyIn text={(company) => m.out__titleAt({ company })} jobId={jobId} beside="left" />
+      </h1>
       <AssistantNotice feature="outreach" />
       {landing.done && (
         <p role="status" className="text-sm text-muted-foreground">

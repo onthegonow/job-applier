@@ -11,7 +11,7 @@ import { PageOpener } from './PageOpener'
 import { Logo } from './Logo'
 import { useArchive } from './editor/Requirements'
 import { postingMissing } from '@/lib/preview'
-import { CompanyProvider } from './CompanySheet'
+import { CompanyLink, CompanyProvider } from './CompanySheet'
 import { Link, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { ChartPie, Linkedin, MessagesSquare, Table2, Users, type LucideIcon } from 'lucide-react'
 import { m } from '@/i18n/messages'
@@ -180,6 +180,12 @@ export function AppShell() {
                           </NativeSelectOption>
                         ))}
                     </NativeSelect>
+                  </div>
+                )}
+                {/* A select holds no link, so the employer stands beside it. Outreach names it itself. */}
+                {about && path !== '/app/outreach' && (
+                  <div className="line-clamp-1 max-w-24 shrink-0 text-sm font-medium break-all max-sm:hidden xl:max-w-48">
+                    <CompanyLink jobId={about.id} size="words" />
                   </div>
                 )}
                 <div className="ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2">

@@ -5,6 +5,7 @@ import { Button } from '@project/blocks/ui/button'
 import { Card } from '@project/blocks/ui/card'
 import { Label } from '@project/blocks/ui/label'
 import { Textarea } from '@project/blocks/ui/textarea'
+import { CompanyIn } from '@/components/CompanySheet'
 import { asI18n, m } from '@/i18n/messages'
 import { SaveState } from '@/components/settings/SaveState'
 import { byField, refusal, useAutosave, useTyped } from '@/lib/autosave'
@@ -55,7 +56,14 @@ export function InterviewReplies() {
             aria-label={name ? asI18n(name) : m.interview__replies()}
           >
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              {name && <h3 className="font-medium">{asI18n(name)}</h3>}
+              {job && (
+                <h3 className="font-medium">
+                  <CompanyIn
+                    text={(company) => asI18n(jobName({ ...job, company }))}
+                    jobId={job.id}
+                  />
+                </h3>
+              )}
               <p className="min-w-0 flex-1 text-sm wrap-anywhere text-muted-foreground">
                 {m.interview__replyFrom({ sender: reply.sender, subject: reply.subject })}
               </p>

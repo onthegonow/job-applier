@@ -306,3 +306,12 @@ main:has([data-requirements-position]) {
 .lab-editor[data-mode='viewing'] del {
   @apply bg-transparent no-underline;
 }
+
+/* A link that is part of a line of text takes the type of that line, not its button's. */
+@utility type-of-line {
+  &:any-link {
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+  }
+}

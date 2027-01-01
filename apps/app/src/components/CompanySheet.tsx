@@ -1,5 +1,15 @@
 import { usePaneChoice } from '@/lib/pane'
-import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react'
+import type { I18nString } from '@pikku/react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Building2, ExternalLink, GripHorizontal, LoaderCircle, Search } from 'lucide-react'
 import { Button } from '@project/blocks/ui/button'
@@ -22,29 +32,74 @@ import { prospectsKey } from '@/lib/health'
 import { whatFailed } from '@/lib/preview'
 import { trackerKey, useTracker, type Job } from '@/lib/tracker'
 
-type Selection = { companyId: string; name: string }
-const CompanyContext = createContext<(selection: Selection) => void>(() => {})
+/** `beside` is where it opens on a page whose text should stay in sight, until it is moved there. */
+type Selection = { companyId: string; name: string; beside?: 'left' }
+const CompanyContext = createContext<(selection: Selection, opener: HTMLElement) => void>(() => {})
 
-export function CompanyLink({ jobId, name }: { jobId: string; name?: string }) {
+/** The employer of a job, by the job or by its name, as a link that opens what is known of it. */
+export function CompanyLink({
+  jobId,
+  name,
+  beside,
+  size = 'inline',
+}: {
+  jobId?: string
+  name?: string
+  beside?: Selection['beside']
+  /** `words` takes the type of the line it is in. */
+  size?: 'inline' | 'words'
+}) {
   const { data } = useTracker()
-  const job = data?.jobs.find((row) => row.id === jobId)
+  const job = data?.jobs.find((row) => (jobId ? row.id === jobId : row.company === name))
   const open = useContext(CompanyContext)
   const label = name ?? job?.company ?? ''
   if (!job) return asI18n(label)
   return (
-    <Button type="button" asChild variant="link" size="inline">
+    <Button type="button" asChild variant="link" size={size}>
       <a
         href={'#company-' + job.companyId}
         aria-haspopup="dialog"
         onClick={(event) => {
           event.preventDefault()
-          open({ companyId: job.companyId, name: job.company })
+          open({ companyId: job.companyId, name: job.company, beside }, event.currentTarget)
         }}
       >
         {asI18n(label)}
       </a>
     </Button>
   )
+}
+
+/** A sentence of the app that names an employer, with that name as its link. */
+export function CompanyIn({
+  text,
+  ...employer
+}: {
+  text: (name: string) => I18nString
+} & ComponentProps<typeof CompanyLink>) {
+  const [before, after = ''] = text('\n').split('\n')
+  return (
+    <>
+      {asI18n(before)}
+      <CompanyLink {...employer} size="words" />
+      {asI18n(after)}
+    </>
+  )
+}
+
+type Asked = Parameters<typeof desktop.post<'/editor/company/look-up'>>[1]
+function useLookUp() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: (of: Asked) => desktop.post('/editor/company/look-up', of),
+    // The button stays busy until the lists say how it stands.
+    onSettled: () =>
+      Promise.all(
+        [trackerKey, prospectsKey, ['company-profile']].map((queryKey) =>
+          client.invalidateQueries({ queryKey }),
+        ),
+      ),
+  })
 }
 
 /** A company's name, with a button beside it that fetches its info until that is there. */
@@ -54,24 +109,14 @@ export function CompanyFetch({
   info,
   children,
 }: {
-  of: Parameters<typeof desktop.post<'/editor/company/look-up'>>[1]
+  of: Asked
   name: string
   info: Job['companyInfo']
   children: ReactNode
 }) {
-  const client = useQueryClient()
   const place = useRef<HTMLDivElement>(null)
   const focused = useRef(false)
-  const fetch = useMutation({
-    mutationFn: () => desktop.post('/editor/company/look-up', of),
-    // The button stays busy until the lists say how it stands.
-    onSettled: () =>
-      Promise.all(
-        [trackerKey, prospectsKey, ['company-profile']].map((queryKey) =>
-          client.invalidateQueries({ queryKey }),
-        ),
-      ),
-  })
+  const fetch = useLookUp()
   const done = info === 'done'
   useLayoutEffect(() => {
     // The button is gone, so whoever was on it goes on from the name.
@@ -102,7 +147,7 @@ export function CompanyFetch({
                   aria-disabled={busy}
                   onFocus={() => (focused.current = true)}
                   onBlur={() => (focused.current = false)}
-                  onClick={() => !busy && fetch.mutate()}
+                  onClick={() => !busy && fetch.mutate(of)}
                 >
                   {busy ? (
                     <LoaderCircle className="motion-safe:animate-spin" />
@@ -129,11 +174,12 @@ export function CompanyFetch({
 
 export function CompanyProvider({ children }: { children: ReactNode }) {
   const [active, show] = useState<Selection>()
-  const opener = useRef<Element | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
   return (
     <CompanyContext.Provider
-      value={(selection) => {
-        opener.current = document.activeElement
+      value={(selection, from) => {
+        // Not the focused element: a click gives a link no focus in the Mac window.
+        opener.current = from
         show(selection)
       }}
     >
@@ -148,10 +194,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
           <Profile
             key={active.companyId}
             selection={active}
-            restore={() => {
-              if (opener.current instanceof HTMLElement)
-                opener.current.focus({ preventScroll: true })
-            }}
+            restore={() => opener.current?.focus({ preventScroll: true })}
           />
         )}
       </Sheet>
@@ -191,17 +234,16 @@ const useCompany = (companyId: string) =>
         : false,
   })
 
-/** What is known of a company, with its sources. */
-export function CompanyFacts({ companyId }: { companyId: string }) {
+/** What is known of a company, with its sources. `start` looks it up when nobody has yet. */
+export function CompanyFacts({ companyId, start }: { companyId: string; start?: boolean }) {
   const query = useCompany(companyId)
+  const look = useLookUp()
   const company = query.data
-  const fields = [
-    { label: m.co__summary(), value: company?.summary },
-    { label: m.co__industry(), value: company?.industry },
-    { label: m.co__product(), value: company?.product },
-    { label: m.co__financing(), value: company?.financing, source: company?.financingUrl },
-    { label: m.co__employees(), value: company?.employees, source: company?.employeesUrl },
-  ]
+  const { mutate, isIdle } = look
+  const first = start && isIdle && company?.lookup === 'none' && !company.pending
+  useEffect(() => {
+    if (first) mutate({ companyId })
+  }, [first, mutate, companyId])
   if (query.isError)
     return (
       <Button variant="outline" onClick={() => void query.refetch()}>
@@ -209,34 +251,64 @@ export function CompanyFacts({ companyId }: { companyId: string }) {
       </Button>
     )
   if (query.isPending) return <p role="status">{m.job__loading()}</p>
+  const { summary, product } = company ?? {}
+  const fields = [
+    { label: m.co__summary(), value: summary ?? product },
+    { label: m.co__industry(), value: company?.industry },
+    // Without an overview the product stands in its place.
+    ...(summary ? [{ label: m.co__product(), value: product }] : []),
+    { label: m.co__financing(), value: company?.financing, source: company?.financingUrl },
+    { label: m.co__employees(), value: company?.employees, source: company?.employeesUrl },
+  ]
+  const busy = look.isPending || first || company?.pending
+  const failed = !busy && (look.isError || company?.lookup === 'failed')
   return (
     <>
-      <dl className="divide-y border-y">
-        {fields.map(({ label, value, source }) => (
-          <div key={label} className="space-y-1.5 py-4">
-            <dt className="text-xs font-semibold tracking-wide text-muted-foreground">{label}</dt>
-            <dd className="space-y-1 text-sm leading-6">
-              <p>{value ? asI18n(value) : m.co__unknown()}</p>
-              {value && source && <Source url={source} label={m.co__source()} />}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-4 text-xs leading-5 text-muted-foreground" role="status">
-        {company?.pending
-          ? m.co__pending()
-          : company?.researchedAt
-            ? m.co__checked({ date: new Date(company.researchedAt).toLocaleDateString() })
-            : company?.website
-              ? m.co__after()
-              : m.co__missing()}
-      </p>
+      {(company?.researchedAt || fields.some(({ value }) => value)) && (
+        <dl className="mb-4 divide-y border-y">
+          {fields.map(({ label, value, source }) => (
+            <div key={label} className="space-y-1.5 py-4">
+              <dt className="text-xs font-semibold tracking-wide text-muted-foreground">{label}</dt>
+              <dd className="space-y-1 text-sm leading-6">
+                <p>{value ? asI18n(value) : m.co__unknown()}</p>
+                {value && source && <Source url={source} label={m.co__source()} />}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <div className="flex flex-wrap items-center gap-3 text-xs leading-5 text-muted-foreground">
+        <p role="status" className="flex min-w-0 items-center gap-2">
+          {busy && <LoaderCircle aria-hidden className="size-4 motion-safe:animate-spin" />}
+          {busy
+            ? m.co__pending()
+            : failed
+              ? whatFailed(look.error, company?.website ? m.co__fetchFailed() : m.co__missing())
+              : company?.researchedAt
+                ? m.co__checked({ date: new Date(company.researchedAt).toLocaleDateString() })
+                : m.co__after()}
+        </p>
+        {company && (failed || company.researchedAt) && (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-disabled={busy}
+            onClick={() => !busy && mutate({ companyId, again: true })}
+          >
+            {m.co__again()}
+          </Button>
+        )}
+      </div>
     </>
   )
 }
 
 function Profile({ selection, restore }: { selection: Selection; restore: () => void }) {
-  const [side, snap] = usePaneChoice('company-side', 'right', ['left', 'right'] as const)
+  const [side, snap] = usePaneChoice(
+    selection.beside ? 'company-side:beside' : 'company-side',
+    selection.beside ?? 'right',
+    ['left', 'right'] as const,
+  )
   const panel = useRef<HTMLDivElement>(null)
   const drag = useRef<{ start: number; left: number; id: number } | undefined>(undefined)
   const { companyId, name } = selection
@@ -317,7 +389,7 @@ function Profile({ selection, restore }: { selection: Selection; restore: () => 
         </div>
       </SheetHeader>
       <div className="min-h-0 overflow-y-auto px-5 pb-6">
-        <CompanyFacts companyId={companyId} />
+        <CompanyFacts companyId={companyId} start />
       </div>
     </SheetContent>
   )

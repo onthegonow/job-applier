@@ -13,6 +13,42 @@ export const researchCompany = pikkuWorkflowFunc({
   output: CompanyResult,
   func: async (_services, data, { workflow }) => {
     try {
+      // Only for somebody who waits for it. Work that starts by itself asks no assistant.
+      if (data.asked) {
+        const asking = await workflow.do('Ask for an unknown website', 'askCompanyWebsite', data, {
+          retries: 2,
+          retryDelay: '5s',
+        })
+        if (asking.task) {
+          try {
+            await workflow.do('Wait for the website', 'waitForTextTask', asking.task, {
+              retries: 2,
+              retryDelay: '2s',
+              compensate: false,
+            })
+            await workflow.do(
+              'Keep the website that is really theirs',
+              'saveCompanyWebsite',
+              {
+                companyId: data.companyId,
+                idempotencyKey: data.idempotencyKey,
+                task: asking.task,
+              },
+              { retries: 2, retryDelay: '5s' },
+            )
+            await workflow.do('Clear the task text', 'clearTextTask', asking.task, {
+              retries: 2,
+              retryDelay: '5s',
+            })
+          } catch (error) {
+            await workflow.do('Settle the failed task', 'clearTextTask', asking.task, {
+              retries: 2,
+              retryDelay: '5s',
+            })
+            throw new Error((error as Error).message)
+          }
+        }
+      }
       let reading = null
       try {
         reading = await workflow.do('Read public company evidence', 'readCompanyWebsite', data, {

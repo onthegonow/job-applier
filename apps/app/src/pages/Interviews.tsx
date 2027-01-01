@@ -34,6 +34,7 @@ import {
 } from '@project/blocks/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@project/blocks/ui/tabs'
 import { Textarea } from '@project/blocks/ui/textarea'
+import { CompanyLink } from '@/components/CompanySheet'
 import { InterviewPrep } from '@/components/InterviewPrep'
 import { InterviewReplies } from '@/components/InterviewReplies'
 import { NextRound, ScoringStatus } from '@/components/InterviewScores'
@@ -160,7 +161,12 @@ function Detail({ interview, onDeleted }: { interview: Interview; onDeleted: () 
     items.filter((item) => item.type === type).length
   return (
     <>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {interview.jobId && (
+          <p className="me-2 text-sm font-medium">
+            <CompanyLink jobId={interview.jobId} />
+          </p>
+        )}
         <Button
           size="sm"
           variant="outline"

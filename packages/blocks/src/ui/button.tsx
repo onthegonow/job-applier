@@ -41,6 +41,8 @@ const buttonVariants = cva(
           'absolute inset-y-0 end-0 z-10 h-full w-2.5 touch-none cursor-col-resize rounded-none select-none after:h-1/2 after:w-px after:bg-input hover:after:bg-primary focus-visible:after:bg-primary data-[resizing]:after:bg-primary',
         cell: 'h-auto justify-start p-0 text-start whitespace-normal',
         inline: 'h-auto justify-start p-0 text-start whitespace-normal underline',
+        /** Part of a line of text, in the type of that line. */
+        words: 'type-of-line inline h-auto p-0 text-start whitespace-normal underline',
         tile: 'h-auto flex-col gap-2 py-6',
         row: 'h-9 justify-start gap-3 px-4',
         profile: 'h-auto justify-start gap-3 px-3 py-2',

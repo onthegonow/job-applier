@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 import { addProspects, readProspects } from '../../src/health-outreach/prospects.js'
 import { companyIdFor } from '../../src/job-applier/companies.js'
+import { hasEnded } from '../../src/lib/start-once.js'
+import { setProviderForTests } from '../../src/providers/registry.js'
 import { writeJson } from '../../src/job-applier/storage.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
 import { likelyClinic } from '../lib/fixtures/areas/health.js'
@@ -209,14 +211,58 @@ void test('a lookup that a person asks for fails at once, may be tried again, an
   await until('another lookup', async () => (await f.lookups(companyId)).length === 2)
   await until('its end', async () => (await info()) === 'failed')
 
-  // The same for the employer of a job. One without a website says so and queues nothing.
+  // The same for the employer of a job.
   await press({ companyId: failing })
   await until('the failed employer', async () => (await jobs())[0][1] === 'failed')
-  await assert.rejects(press({ companyId: quiet }), /No website is known/)
   assert.deepEqual(await jobs(), [
     ['1', 'failed'],
     ['2', 'none'],
   ])
+
+  // For one without a website the assistant is asked, and its word alone is not kept.
+  const asked: string[] = []
+  const names = (website: string | null) => {
+    setProviderForTests({
+      id: 'synthetic',
+      status: async () => {
+        throw Error('not used')
+      },
+      start: async ({ prompt }) => void asked.push(prompt),
+      check: async () => ({ state: 'ready' }),
+      collect: async (taskId, schema) => ({
+        ok: true,
+        value: schema.parse({ website }),
+        run: {
+          ...{ taskId, provider: 'synthetic', model: null },
+          ...{ startedAt: 0, durationMs: 0, error: null },
+        },
+      }),
+      clear: async () => {},
+    })
+  }
+  t.after(() => setProviderForTests(null))
+  const site = async () =>
+    f.db
+      .selectFrom('jobApplierCompanies')
+      .select(['website', 'researchedAt'])
+      .where('companyId', '=', quiet)
+      .executeTakeFirstOrThrow()
+  const ends = async (count: number) => {
+    await press({ companyId: quiet })
+    await until('the end of lookup ' + count, async () => {
+      const all = await f.lookups(quiet)
+      return all.length === count && all.every(({ status }) => hasEnded(status))
+    })
+    assert.deepEqual(await site(), { website: null, researchedAt: null })
+    assert.equal((await jobs())[1][1], 'failed')
+  }
+  names(null)
+  await ends(1)
+  assert.match(asked[0], /"name":"Quiet".*"title":"Product Manager"/)
+  lookedUp.length = 0
+  names('https://quiet.example.org/about')
+  await ends(2)
+  assert.ok(lookedUp.includes('quiet.example.org'), 'its page is opened first')
   // What is there is not fetched again.
   await f.db
     .updateTable('jobApplierCompanies')

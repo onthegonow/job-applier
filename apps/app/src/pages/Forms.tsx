@@ -9,8 +9,16 @@ import { documentStep } from '@/lib/form-document'
 import { readPane, writePane, usePaneScroll } from '@/lib/pane'
 import { focused, useLanding } from '@/lib/landing'
 import { JobIdLink } from '@/components/ListingLink'
-import { CompanyLink } from '@/components/CompanySheet'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { CompanyIn, CompanyLink } from '@/components/CompanySheet'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react'
 import type { ColumnDef } from '@tanstack/react-table'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ExternalLink, History, ShieldAlert } from 'lucide-react'
@@ -389,7 +397,13 @@ function EmployerPages({ job }: { job: Job }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="me-auto text-xl font-semibold">{m.flow__formName()}</h1>
+        <div className="me-auto">
+          <h1 className="text-xl font-semibold">{m.flow__formName()}</h1>
+          {/* A narrow header has no room for it. */}
+          <div className="sm:hidden">
+            <CompanyLink jobId={job.id} />
+          </div>
+        </div>
         {url && (
           <Button size="sm" variant="outline" asChild>
             <a href={url} target="_blank" rel="noreferrer">
@@ -881,21 +895,24 @@ function AnswerOrigin({
   disabled: boolean
   approve: () => void
 }) {
+  const named = (text: ComponentProps<typeof CompanyIn>['text']) => (
+    <CompanyIn text={text} name={company ?? undefined} />
+  )
   const origin =
     from === 'resume'
       ? m.fill__resume()
       : from === 'draft'
         ? company
-          ? m.fill__draft({ company })
+          ? named((company) => m.fill__draft({ company }))
           : m.fill__ownDraft()
         : company && scope === 'job'
-          ? m.fill__from({ company })
+          ? named((company) => m.fill__from({ company }))
           : m.fill__saved()
   return (
     <div className="space-y-1 text-xs">
       <p className="flex items-center justify-end gap-1 text-right font-medium text-primary">
         <History className="size-3.5 shrink-0" aria-hidden="true" />
-        {origin}
+        <span>{origin}</span>
       </p>
       {sourceLabel && !sameWords(sourceLabel, prompt) && (
         <p className="text-right text-muted-foreground">
