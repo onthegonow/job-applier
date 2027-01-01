@@ -4,6 +4,7 @@ import { pikkuVoidFunc } from '#pikku/function'
 import { readingWork as transcriptWork, scoringWork } from '../../interviews/interview-view.js'
 import { fillWork } from '../../job-applier/answer-fill.js'
 import { generatedAgain } from '../../job-applier/document-proposals.js'
+import { reviewWork } from '../../job-applier/application-review.js'
 import { scoringWork as jobsWork } from '../../job-applier/job-scores.js'
 import { runPath } from '../../job-applier/outline.js'
 import { readingWork as resumeWork } from '../../job-applier/resume-reading.js'
@@ -25,7 +26,8 @@ type Options = NonNullable<Awaited<ReturnType<typeof nextRun>>['start']>
 // outside is here, as listed in `lost-runs.ts`. Each new run has the key of the old one, so a page
 // finds it, and the very same input, which is how `lost-runs.ts` counts them.
 export const goOnWithLostRuns = pikkuVoidFunc({
-  description: 'Start text work again whose run ended only because the app restarted too often.',
+  description:
+    'Start work inside the app again whose run ended only because the app restarted too often.',
   func: async ({ kysely, workflowService, workflowRunService, logger }, _data, { rpc }) => {
     if (!workflowService || !workflowRunService)
       throw new ServiceUnavailableError('Workflow storage unavailable.')
@@ -94,6 +96,11 @@ export const goOnWithLostRuns = pikkuVoidFunc({
           case 'fillSavedAnswers':
             await goOn({ ...fillWork(input.jobId), again }, (options) =>
               rpc.startWorkflow('fillSavedAnswers', input, options),
+            )
+            break
+          case 'reviewApplication':
+            await goOn({ ...reviewWork(input.jobId), again }, (options) =>
+              rpc.startWorkflow('reviewApplication', input, options),
             )
             break
           case 'suggestRules':

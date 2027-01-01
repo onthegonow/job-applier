@@ -781,4 +781,27 @@ void test('a document that restarts cut off for good is written by a new run, an
   assert.equal(asked, before)
   assert.equal((await shown()).status, 'failed')
   assert.equal((await documentProposal(host.services(), key))?.state, 'failed')
+
+  // A prepared application has done nothing outside either, so it is prepared and shown once more.
+  const review = { jobId: '42', source: 'manual', region: 'EU' } as const
+  const { runId } = await host.rpc().startWorkflow('reviewApplication', review)
+  const rest = async (id: string) =>
+    until('the review', async () => (await host.runs.getRun(id))?.status !== 'running')
+  await rest(runId)
+  const error = { message: "Workflow step 'x' lost its worker on every one of its 3 attempts" }
+  await host.services().workflowService!.updateRunStatus(runId, 'failed', undefined, error)
+  const reviews = async () =>
+    (await host.db.selectFrom('workflowRuns').selectAll().execute()).filter(
+      (run) => run.workflow === 'reviewApplication' && run.input === JSON.stringify(review),
+    )
+  await host.schedule('goOnWithLostRuns')
+  await host.schedule('goOnWithLostRuns')
+  const both = await reviews()
+  assert.equal(both.length, 2)
+  const next = both.find((run) => run.workflowRunId !== runId)!.workflowRunId
+  await rest(next)
+  // This job has no résumé here. That is a failure of its own, so it stays and is shown.
+  assert.equal((await host.runs.getRun(next))?.status, 'failed')
+  await host.schedule('goOnWithLostRuns')
+  assert.equal((await reviews()).length, 2)
 })

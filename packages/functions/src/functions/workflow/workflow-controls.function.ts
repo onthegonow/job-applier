@@ -5,6 +5,7 @@ import {
   applicationReviewReason,
   preparedPacket,
   reviewBlocked,
+  reviewWork,
   waitingReview,
 } from '../../job-applier/application-review.js'
 import { assertDocumentsSettled } from '../../job-applier/document-proposals.js'
@@ -59,7 +60,7 @@ export const startApplicationReview = pikkuSessionlessFunc({
     // Also one that is still being prepared. Calls at the same moment get the same run.
     const { runId, start } = await nextRun(
       { kysely, workflowService },
-      { workflow: 'reviewApplication', key: 'review:' + jobId, again: 'when-finished' },
+      { ...reviewWork(jobId), again: 'when-finished' },
     )
     if (start)
       try {

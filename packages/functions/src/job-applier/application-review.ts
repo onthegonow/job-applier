@@ -10,6 +10,12 @@ import { permitsLetter } from './tracker.js'
 export const applicationReviewReason = 'Review the prepared application'
 export const applicationReviewGate = approvalGate + applicationReviewReason
 
+/** One prepared application at a time for each job. */
+export const reviewWork = (jobId: string) => ({
+  workflow: 'reviewApplication' as const,
+  key: 'review:' + jobId,
+})
+
 type Runs = {
   workflowService: NonNullable<SingletonServices['workflowService']>
   workflowRunService: NonNullable<SingletonServices['workflowRunService']>

@@ -8,8 +8,10 @@ type Run = Pick<
 >
 
 /**
- * Workflows that ask an assistant for text and change nothing outside, so `goOnWithLostRuns` may
- * start them again. The others with such steps have a schedule of their own that does it.
+ * Workflows that change nothing outside the app, so `goOnWithLostRuns` may start them again. Most
+ * ask an assistant for text. `reviewApplication` makes the PDF and asks for the person's yes, which
+ * it does once more. Filling in the form is other work, and is never started again. Text work that
+ * is not here has a schedule of its own.
  */
 const startedAgain: readonly string[] = [
   'compareRequirements',
@@ -20,6 +22,7 @@ const startedAgain: readonly string[] = [
   'prepareMainResume',
   'readInterviewTranscript',
   'readWhoHires',
+  'reviewApplication',
   'scoreChangedSearch',
   'scoreInterviewAnswers',
   'scoreJobs',
