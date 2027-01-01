@@ -3,6 +3,7 @@ import { PostedFor } from '../employers/employers.schemas.js'
 import { CompanyId, CompanyLookup } from './company.schemas.js'
 import { EarlierVersions, SubmissionReview } from '../submissions/review.schemas.js'
 import { Triage } from './search-priorities.schemas.js'
+import { ListingGone } from '../job-search/listing-check.schemas.js'
 import { ChoiceView } from '../scoring/choices.schemas.js'
 import { Standing, Track } from '../scoring/tracks.schemas.js'
 import { z } from 'zod'
@@ -110,6 +111,8 @@ export const TrackerRow = JobState.extend({
   standing: Standing,
   /** What the app took from their star or application, once it was read. */
   learned: ChoiceView.optional(),
+  /** Set once the app saw that the posting takes no applications any more. */
+  gone: ListingGone.optional(),
   cells: z.array(z.string()),
   cover: z.enum(['unknown', 'allowed', 'unavailable']),
   pages: z.number(),

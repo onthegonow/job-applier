@@ -51,7 +51,7 @@ import {
 } from './listing-text.js'
 import { knownPlace, rememberPlace } from './places.js'
 
-type Services = { kysely: Kysely<DB>; backgroundBrowser: BackgroundBrowser }
+export type Services = { kysely: Kysely<DB>; backgroundBrowser: BackgroundBrowser }
 /** Result pages that are read for one search. */
 const pages = 3
 const perPage = 25
@@ -62,11 +62,11 @@ const shortLooks = 4
 /** Tries of a press whose control LinkedIn replaced meanwhile. */
 const turns = 3
 
-const leaveOf = (runId: string): Leave => ({ tab: runId, goes: linkedIn })
+export const leaveOf = (runId: string): Leave => ({ tab: runId, goes: linkedIn })
 class Refused extends Error {}
 
 /** Does the browser work of one step, or says what the person has to do first. */
-async function unlessStopped<T>(
+export async function unlessStopped<T>(
   { kysely, backgroundBrowser }: Services,
   work: () => Promise<T>,
 ): Promise<T | { stop: SearchStop }> {
@@ -95,7 +95,7 @@ const pageNow = async (browser: BackgroundBrowser, leave: Leave) =>
   whole(browser, leave, await browser.read(leave))
 
 /** Reads the page until it is complete. Null when it never is. */
-async function complete<T>(
+export async function complete<T>(
   browser: BackgroundBrowser,
   leave: Leave,
   first: PageView,
