@@ -1,5 +1,8 @@
-// Whether CI and Checks, which GitHub runs on every push to main, passed for exactly one commit.
-import { run as call } from './build.ts'
+// bun scripts/release/checks.ts <commit>
+//
+// Whether CI and Checks, which GitHub runs on every push to main, passed for exactly one commit. The
+// Mac build asks this before anything is installed, so this file imports nothing of ours.
+import { execFileSync } from 'node:child_process'
 
 export type CheckRun = {
   id: number
@@ -49,9 +52,24 @@ export async function confirm(
   }
 }
 
-/** The runs GitHub has for `commit`, asked with the sign-in of this Mac. */
+/** The runs GitHub has for `commit`, asked with the sign-in or `GH_TOKEN` of this machine. */
 export function checksHere(commit: string) {
   const path = `repos/{owner}/{repo}/actions/runs?head_sha=${commit}&per_page=100`
-  const answer = JSON.parse(call('gh', ['api', path])) as { workflow_runs: CheckRun[] }
+  const answer = JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8' })) as {
+    workflow_runs: CheckRun[]
+  }
   return Promise.resolve(answer.workflow_runs)
+}
+
+if (import.meta.main) {
+  const commit = process.argv[2] ?? ''
+  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('Give a whole commit.')
+  try {
+    await confirm(commit, () => checksHere(commit))
+    console.log(`CI and Checks passed for ${commit}`)
+  } catch (error) {
+    // GitHub shows this line on the page of the run.
+    console.log(`::error::${(error as Error).message}`)
+    process.exitCode = 1
+  }
 }

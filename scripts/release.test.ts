@@ -249,6 +249,31 @@ describe('the tests of a build', () => {
     expect(confirm(commit, after(9), { tries: 3, seconds: 0 })).rejects.toThrow('CI still ran')
   })
 
+  test('are confirmed before GitHub builds, and the build is the one made here', () => {
+    const at = (path: string) => readFileSync(join(import.meta.dir, path), 'utf8')
+    type Job = { needs?: string; permissions?: object; steps: { run?: string }[] }
+    const file = Bun.YAML.parse(at('../.github/workflows/build-mac.yml')) as {
+      permissions: object
+      jobs: { checked: Job; build: Job }
+    }
+    const { checked, build } = file.jobs
+    expect(build.needs).toBe('checked')
+    expect(checked.steps.at(-1)?.run).toBe('bun scripts/release/checks.ts "$GITHUB_SHA"')
+    // Before anything is installed, so it may use nothing of ours.
+    expect(at('release/checks.ts')).not.toMatch(/from '[.#]/)
+    expect([file.permissions, build.permissions]).toEqual([{ contents: 'read' }, undefined])
+    expect(checked.permissions).toEqual({ contents: 'read', actions: 'read' })
+    const steps = build.steps.map(({ run = '' }) => run).join('\n')
+    for (const command of [
+      'bun install --frozen-lockfile',
+      'pikku db codegen',
+      'bun run package:mac',
+      'bun test ./scripts/mac-app.test.ts',
+      'bun scripts/release/pack.ts',
+    ])
+      expect(steps).toContain(command)
+  })
+
   test('that need a Mac are remembered by commit, the newest 50', () => {
     const file = join(folder, 'passes/list')
     expect(hasPassed(commit, file)).toBe(false)

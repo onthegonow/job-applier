@@ -1,8 +1,9 @@
 name: Build Mac app
 
-# Compiles the Mac app without signing it. The owner starts this by hand for one commit
-# and then runs `bun run release:mac <run>` on their own Mac, where the keys are. This
-# workflow has no secrets, publishes nothing, and runs at no other time.
+# Compiles the Mac app without signing it, once CI and Checks have passed for its commit. The owner
+# starts this by hand and then runs `bun run release:mac <run>` on their own Mac, where the keys are
+# and where the tests that need a Mac run. This workflow has no secrets, publishes nothing, and runs
+# at no other time. `release:mac --local` builds the same way: change scripts/release/mac-build.ts too.
 
 on:
   workflow_dispatch:
@@ -11,9 +12,32 @@ permissions:
   contents: read
 
 jobs:
+  # Lint, types, unit tests and scenarios ran on the push to main and are not repeated.
+  checked:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Confirm that CI and Checks passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: bun scripts/release/checks.ts "$GITHUB_SHA"
+
   build:
+    needs: checked
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,36 +49,9 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      - name: Generate an ephemeral signing key for this test run
-        run: echo "PIKKU_CONTENT_SIGNING_KEY=$(openssl rand -base64 32)" >> "$GITHUB_ENV"
-
-      - name: Prepare generated types
-        run: |
-          bunx --bun pikku bootstrap
-          bunx --bun pikku db codegen
-          bunx --bun pikku all
-          bun run build
-
-      - name: Lint, format and types
-        run: |
-          bun run lint
-          bun run format:check
-          bunx tsc --noEmit
-          (cd apps/app && bun run tsc)
-
-      - name: Shell tests
-        working-directory: apps/app/src-tauri
-        run: |
-          mkdir -p binaries
-          touch "binaries/pikku-server-$(rustc -vV | sed -n 's/^host: //p')"
-          cargo test --locked --lib
-
-      - name: Unit tests
-        run: |
-          export PRINT_CHROMIUM="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-          test -x "$PRINT_CHROMIUM"
-          export JOB_APPLIER_REAL_BROWSER=1
-          bun run test:unit
+      # `package:mac` generates the rest and builds the pages itself.
+      - name: Prepare the database types
+        run: bunx --bun pikku db codegen
 
       - name: Build the unsigned app
         run: bun run package:mac

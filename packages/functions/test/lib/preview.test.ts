@@ -273,6 +273,7 @@ const known = {
   'scripts/notarize-mac.mjs': 'release commands, run by hand',
   'scripts/release/bucket.ts': 'release commands, run by hand',
   'scripts/release/build.ts': 'release commands, run by hand',
+  'scripts/release/checks.ts': 'release commands, and the Mac build: asks GitHub for its checks',
   'scripts/release/lock.ts': 'holds and waits for a lock file, no network',
   'scripts/release/finished.ts': 'release commands, run by hand',
   'scripts/release-publish.ts': 'release commands, run by hand',

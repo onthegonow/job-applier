@@ -188,13 +188,13 @@ The app sends reports to the update server, which keeps them and mails them to t
 
 #### 5. Put the build workflow on `main`
 
-GitHub only shows **Run workflow** for a file that is on the default branch, which is `main`. Merge `.github/workflows/build-mac.yml` there first. The run itself can then use any branch.
+GitHub only shows **Run workflow** for a file that is on the default branch, which is `main`. Merge `.github/workflows/build-mac.yml` there first. Run it on `main` too: a commit that was never pushed to `main` has no CI and Checks, and the build refuses it.
 
 ### Each release
 
 1. Raise `version` in `package.json` and merge it. It is the only place a version is written.
 2. In a checkout of that commit, with no changes, make the release. It must be on `main`.
-   - On GitHub, open Actions, **Build Mac app**, **Run workflow** on `main`. When it has finished, give the run's number from its address:
+   - On GitHub, open Actions, **Build Mac app**, **Run workflow** on `main`. It first confirms that CI and Checks passed for that commit, waits up to five minutes for one that still runs, and otherwise stops before it takes a Mac. It repeats none of their tests: it builds the app, tests the built app and packs it with its checksum. When it has finished, give the run's number from its address:
 
      ```bash
      bun run release:mac 123456789
