@@ -47,11 +47,14 @@ function restore(
     if (!authored.size) return
     const kept = JSON.stringify(value)
     const discussions = state.discussions.filter(({ id }) => kept.includes(id))
-    return { ...state, changes: given, value, discussions, pending: [...pending], decided: {} }
+    // Those of the assistant on a line that the person is changing are left out.
+    const left = given.filter((each) => !pending.has(idOf(each))).length
+    const open = { changes: given, value, discussions, pending: [...pending], decided: {} }
+    return { ...state, ...open, left }
   }
   const { changes = given } = state
   const value = withoutMarks(state.value, new Set(changes.map(idOf)))
-  return { ...state, changes, value, pending: [...project(value).pending] }
+  return { ...state, changes, value, pending: [...project(value).pending], left: 0 }
 }
 export function LiveEditor(props: Props) {
   const { jobId, fork, region, kind: document, run } = props
@@ -84,12 +87,7 @@ function Session({
 }: Props & { source: Source }) {
   const [initial] = useState(() => restore(source, editor))
   const [changes] = useState(initial?.changes ?? editor.changes)
-  // Those of the assistant on a line that the person is changing are left out as well.
-  const [outdated] = useState(
-    () =>
-      (editor.outdated ?? 0) +
-      (initial ? changes.filter((each) => !initial.pending.includes(idOf(each))).length : 0),
-  )
+  const [outdated] = useState((editor.outdated ?? 0) + (initial?.left ?? 0))
   const previous = useRef(initial?.pending ?? changes.map(idOf))
   const version = useRef(source.version)
   const [next, setNext] = useState<PlateSnapshot>()
