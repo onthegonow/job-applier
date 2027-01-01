@@ -20,9 +20,14 @@ import { hasEnded } from './application-status.js'
 import { inOrder, readTargets } from './search-targets.js'
 import { JobState } from './tracker.schemas.js'
 import { places, readTracks, trackOf } from '../scoring/tracks.js'
+import { enoughFacts } from '../scoring/staying.schemas.js'
 import type { Standing } from '../scoring/tracks.schemas.js'
 
 type Db = Kysely<DB>
+
+type Judged = { factors: FactorScores } & Partial<
+  Pick<z.infer<typeof JudgedScores>, 'staying' | 'onsite'>
+>
 
 const counting = (weights: Weights | null) => {
   if (!weights) throw new BadRequestError('At least one factor must count.')
@@ -32,15 +37,24 @@ const counting = (weights: Weights | null) => {
 /** The weights of a ranking that names each factor once. */
 export function rankingWeights({ order, doesNotMatter }: Ranking): Weights {
   const named = [...order.flat(), ...doesNotMatter]
-  if (named.length !== factors.length || new Set(named).size !== factors.length)
+  const all = named.includes('stayingPower') ? factors.length : factors.length - 1
+  if (named.length !== all || new Set(named).size !== all)
     throw new BadRequestError(
       `Name each factor once, in the ranking or as one that does not matter: ${factors.join(', ')}.`,
     )
   return counting(orderWeights(order))
 }
 
-/** The weighted average of the known factors. Without a score, a factor’s weight goes to the rest. */
-export function triage(scores: FactorScores, weights: Weights): z.infer<typeof Triage> {
+/**
+ * The weighted average of the known factors. Without a score, a factor’s weight goes to the rest. So
+ * does a part of the weight of staying power while it rests on one or two facts.
+ */
+export function triage(
+  { factors: scores, staying, onsite = null }: Judged,
+  own: Weights,
+): Omit<z.infer<typeof Triage>, 'change'> {
+  const sure = Math.min(1, (staying?.facts.length ?? 0) / enoughFacts)
+  const weights = { ...own, stayingPower: own.stayingPower * sure }
   const known = factors.filter((factor) => scores[factor].score !== null)
   const weight = known.reduce((all, factor) => all + weights[factor], 0)
   const points = known.reduce((all, factor) => all + weights[factor] * scores[factor].score!, 0)
@@ -48,6 +62,8 @@ export function triage(scores: FactorScores, weights: Weights): z.infer<typeof T
     total: weight ? Math.round((points / weight) * 10) / 10 : null,
     factors: scores,
     unknown: factors.filter((factor) => !known.includes(factor)),
+    ...(staying && { staying }),
+    onsite,
   }
 }
 
@@ -102,6 +118,7 @@ export async function judgedJobs(db: Db) {
       factors: answer
         ? inOrder(FactorScores.parse(answer), row.title, targets, track.track !== null)
         : null,
+      ...(answer && { staying: answer.staying, onsite: answer.onsite }),
     }
   })
 }
@@ -112,7 +129,7 @@ export async function updateTotals(tx: Db, cause?: ChangeCause) {
   if (!weights) return
   for (const row of jobs) {
     if (!row.factors) continue
-    const { total } = triage(row.factors, weights)
+    const { total } = triage({ ...row, factors: row.factors }, weights)
     if (total === row.total) continue
     await tx
       .updateTable('jobApplierJobScores')
@@ -129,7 +146,7 @@ export async function updateTotals(tx: Db, cause?: ChangeCause) {
 export async function readStandings(db: Db) {
   const [{ weights }, jobs] = await Promise.all([saved(db), judgedJobs(db)])
   const since = Date.now() - shownFor
-  const all = jobs.map(({ factors, total, changeJson, state, ...job }) => {
+  const all = jobs.map(({ factors, staying, onsite, total, changeJson, state, ...job }) => {
     const change = changeJson ? ScoreChange.parse(JSON.parse(changeJson)) : undefined
     return {
       ...job,
@@ -137,7 +154,7 @@ export async function readStandings(db: Db) {
       triage:
         factors && weights
           ? {
-              ...triage(factors, weights),
+              ...triage({ factors, staying, onsite }, weights),
               total,
               ...(change && change.atMs > since && { change }),
             }
@@ -222,29 +239,49 @@ export async function saveSearchPriorities(
       throw new BadRequestError('Give `skip` alone, or leave it out.')
     return skipSearchPriorities(db)
   }
-  if (!order === !given) throw new BadRequestError('Give either a ranking or weights.')
+  if ((order && given) || (!order && !given && !preferences))
+    throw new BadRequestError('Give either a ranking or weights.')
   if (given && doesNotMatter.length)
     throw new BadRequestError('With weights, give a factor that does not matter a weight of 0.')
-  const ranking = order ? { order, doesNotMatter } : null
-  const weights = ranking
-    ? rankingWeights(ranking)
-    : counting(factors.some((factor) => given![factor]) ? given! : null)
   const now = Date.now()
-  const row = {
-    rankingJson: ranking && JSON.stringify(ranking),
-    weightsJson: JSON.stringify(weights),
-    updatedMs: now,
-  }
-  const said = preferences && { preferencesJson: JSON.stringify(preferences) }
   await db.transaction().execute(async (tx) => {
-    if (updatedAt !== undefined && updatedAt !== (await saved(tx)).row?.updatedMs)
+    const { row: before, weights: last } = await saved(tx)
+    if (updatedAt !== undefined && updatedAt !== before?.updatedMs)
       throw new ConflictError('The ranking was changed meanwhile. Read it again, then save.')
+    const ranked = order || given
+    if (!ranked && !last)
+      throw new BadRequestError('Nothing is ranked yet. Give a ranking or weights with it.')
+    const ranking = order ? { order, doesNotMatter } : null
+    const next = ranking ? rankingWeights(ranking) : given
+    const weights = next && {
+      ...next,
+      // Left out, it keeps its number.
+      stayingPower:
+        (ranking && ![...order!, doesNotMatter].flat().includes('stayingPower')
+          ? last?.stayingPower
+          : (next.stayingPower ?? last?.stayingPower)) ?? 0,
+    }
+    if (weights) counting(factors.some((factor) => weights[factor]) ? weights : null)
+    const said = {
+      ...(before && Preferences.parse(JSON.parse(before.preferencesJson))),
+      ...preferences,
+    }
+    const row = {
+      ...(weights && {
+        rankingJson: ranking && JSON.stringify(ranking),
+        weightsJson: JSON.stringify(weights),
+      }),
+      preferencesJson: JSON.stringify(
+        Object.fromEntries(Object.entries(said).filter(([, text]) => text.trim())),
+      ),
+      updatedMs: now,
+    }
     // A skip before this is no earlier ranking.
     await tx.deleteFrom('jobApplierSearchPriorities').where('weightsJson', '=', 'null').execute()
     await tx
       .insertInto('jobApplierSearchPriorities')
-      .values({ id: 1, preferencesJson: '{}', savedMs: now, ...row, ...said })
-      .onConflict((c) => c.column('id').doUpdateSet({ ...row, ...said }))
+      .values({ id: 1, savedMs: now, weightsJson: JSON.stringify(weights ?? last), ...row })
+      .onConflict((c) => c.column('id').doUpdateSet(row))
       .execute()
     await updateTotals(tx, 'weights')
   })

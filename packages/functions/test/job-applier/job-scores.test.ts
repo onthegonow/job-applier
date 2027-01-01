@@ -6,7 +6,11 @@ import { setMachineForTests } from '../../src/providers/detect.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { linkedInSearches } from '../../src/job-applier/job-search.js'
 import { readJobSearch, saveJobSearch } from '../../src/job-applier/onboarding.js'
-import { rankingWeights, triage } from '../../src/job-applier/search-priorities.js'
+import {
+  rankingWeights,
+  saveSearchPriorities,
+  triage,
+} from '../../src/job-applier/search-priorities.js'
 import type { SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
 import {
   readAllTargets,
@@ -20,7 +24,8 @@ import type { TrackerData } from '../../src/job-applier/tracker.schemas.js'
 import type { Track, Tracks } from '../../src/scoring/tracks.schemas.js'
 import type { z } from 'zod'
 import { standingChoices } from '../../src/scoring/choices.js'
-import { order, scores } from '../lib/fixtures/areas/discovery.js'
+import { queueEmployers } from '../../src/scoring/staying.js'
+import { order, scores, unstated } from '../lib/fixtures/areas/discovery.js'
 import { until } from '../lib/fixtures/until.js'
 import { workspace } from '../lib/fixtures/workspace.js'
 import { fakeProvider } from '../providers/fake-provider.js'
@@ -33,6 +38,7 @@ void test('a ranking gives weights that add up to 100', () => {
     experienceFit: 20,
     location: 13,
     industry: 7,
+    stayingPower: 0,
   })
   // Second and third are tied: 5, 3.5, 3.5, 2 and 1 of 15 points.
   assert.deepEqual(
@@ -40,14 +46,28 @@ void test('a ranking gives weights that add up to 100', () => {
       order: [['role'], ['location', 'salary'], ['experienceFit'], ['industry']],
       doesNotMatter: [],
     }),
-    { role: 34, location: 23, salary: 23, experienceFit: 13, industry: 7 },
+    {
+      role: 34,
+      location: 23,
+      salary: 23,
+      experienceFit: 13,
+      industry: 7,
+      stayingPower: 0,
+    },
   )
   assert.deepEqual(
     rankingWeights({
       order: [['salary'], ['role', 'location']],
       doesNotMatter: ['industry', 'experienceFit'],
     }),
-    { salary: 50, role: 25, location: 25, experienceFit: 0, industry: 0 },
+    {
+      salary: 50,
+      role: 25,
+      location: 25,
+      experienceFit: 0,
+      industry: 0,
+      stayingPower: 0,
+    },
   )
   for (const wrong of [order.slice(1), [...order, ['role' as const]]])
     assert.throws(() => rankingWeights({ order: wrong, doesNotMatter: [] }), /each factor once/)
@@ -56,11 +76,18 @@ void test('a ranking gives weights that add up to 100', () => {
 void test('an unknown factor leaves its weight to the others', () => {
   const weights = rankingWeights({ order, doesNotMatter: [] })
   // (33 × 100 + 40 × 50) / 73
-  const known = triage(scores(100, null), weights)
-  assert.deepEqual([known.total, known.unknown], [72.6, ['salary']])
-  assert.equal(triage(scores(null, null, null), weights).total, null)
-  const onlySalary = { location: 0, role: 0, experienceFit: 0, salary: 100, industry: 0 }
-  assert.equal(triage(scores(100, null), onlySalary).total, null)
+  const known = triage({ factors: scores(100, null) }, weights)
+  assert.deepEqual([known.total, known.unknown], [72.6, ['salary', 'stayingPower']])
+  assert.equal(triage({ factors: scores(null, null, null) }, weights).total, null)
+  const none = {
+    location: 0,
+    role: 0,
+    experienceFit: 0,
+    industry: 0,
+    stayingPower: 0,
+  }
+  const onlySalary = { ...none, salary: 100 }
+  assert.equal(triage({ factors: scores(100, null) }, onlySalary).total, null)
 })
 
 void test('nothing that works with the roles ever gets one that is off or deleted', async (t) => {
@@ -132,7 +159,11 @@ void test('new jobs are scored once, and new weights only change the totals', as
   setMachineForTests({ env: {}, home: root, exists: (path) => path === claudeApp.paths[0] })
   t.after(() => setMachineForTests(null))
   t.after(() => setProviderForTests(null))
-  const answer = (...jobs: object[]) => ({ answer: JSON.stringify({ jobs }) })
+  const answer = (...jobs: object[]) => ({
+    answer: JSON.stringify({
+      jobs: jobs.map((job) => ({ staying: unstated, ...job })),
+    }),
+  })
   const first = { jobId: '101', ...scores(100, 0) }
   const provider = fakeProvider([
     answer(
@@ -162,7 +193,12 @@ void test('new jobs are scored once, and new weights only change the totals', as
           id: string | null,
           also: string | null = null,
         ) => ({
-          ...{ jobId, ...scores(role, null), track: { id, reason: 'Synthetic fit.', also } },
+          ...{
+            jobId,
+            ...scores(role, null),
+            staying: unstated,
+            track: { id, reason: 'Synthetic fit.', also },
+          },
         })
         const all = [
           place('101', 80, clinics, schools),
@@ -176,6 +212,32 @@ void test('new jobs are scored once, and new weights only change the totals', as
       ...{ jobId: '101', ...scores(40, null) },
       track: { id: null, reason: 'The person placed it.', also: null },
     }),
+    // What the posting does not say is no fact, and neither are its days on site.
+    answer(
+      {
+        ...{
+          jobId: '101',
+          ...scores(40, null),
+          track: { id: null, reason: 'Placed.', also: null },
+        },
+        stayingPower: { score: 100, reason: 'A clinic that grows.' },
+        onsite: '4 days a week',
+        staying: {
+          role: 'Nurses are needed.',
+          business: null,
+          facts: [
+            { kind: 'level', quote: 'registered  nurse', from: 'posting' },
+            { kind: 'size', quote: '200 people', from: 'employer' },
+            { kind: 'funding', quote: 'Raised a lot', from: 'employer' },
+          ],
+        },
+      },
+      {
+        jobId: '102',
+        ...scores(20, null),
+        track: { id: null, reason: 'None.', also: null },
+      },
+    ),
   ])
   setProviderForTests(provider)
 
@@ -236,7 +298,7 @@ void test('new jobs are scored once, and new weights only change the totals', as
   const after = await jobs()
   // (33 × 100 + 27 × 0 + 40 × 50) / 100, and without the salary (40 × 50) / 73.
   assert.deepEqual([after['101'].score, after['102'].score], [53, 27.4])
-  assert.deepEqual(after['102'].triage?.unknown, ['salary'])
+  assert.deepEqual(after['102'].triage?.unknown, ['salary', 'stayingPower'])
   assert.deepEqual(
     [after['101'].preliminary, after['101'].standing.place, after['101'].standing.of],
     [false, 1, 2],
@@ -255,12 +317,19 @@ void test('new jobs are scored once, and new weights only change the totals', as
   // Numbers are kept as given, also over 100, and a total stays between 0 and 100.
   const large = { ...only, salary: 150, industry: 450 }
   const over = await save({ weights: large, updatedAt: changed.updatedAt })
-  assert.deepEqual(over.weights, large)
+  assert.deepEqual(over.weights, { ...large, stayingPower: 0 })
   assert.equal((await jobs())['102'].score, 50)
   // The page changes numbers, and those of a ranking give the totals that the ranking gave.
   const uneven = [['location'], ['industry'], ['role', 'salary'], ['experienceFit']]
   const { weights: numbers } = await save({ ranking: uneven })
-  assert.deepEqual(numbers, { location: 33, industry: 27, role: 17, salary: 17, experienceFit: 6 })
+  const five = {
+    location: 33,
+    industry: 27,
+    role: 17,
+    salary: 17,
+    experienceFit: 6,
+  }
+  assert.deepEqual(numbers, { ...five, stayingPower: 0 })
   const totalsNow = async () => Object.values(await jobs()).map(({ score }) => score)
   const ranked = await totalsNow()
   await save({ weights: numbers })
@@ -390,6 +459,31 @@ void test('new jobs are scored once, and new weights only change the totals', as
     [schools, true, ['moved']],
   )
 
+  // Staying power gets a number beside the others, which stay. Nothing is known of it yet, and a
+  // number asks nothing. New facts about the employer do, once it counts.
+  const calls = provider.calls.length
+  const score = (await jobs())['101'].score
+  const six = await save({ weights: { ...both, stayingPower: 2 } })
+  assert.deepEqual(six.weights, { ...both, stayingPower: 2 })
+  const kept = await save({ weights: both })
+  assert.equal(kept.weights?.stayingPower, 2)
+  assert.deepEqual([(await jobs())['101'].score, provider.calls.length], [score, calls])
+  await db.updateTable('jobApplierCompanies').set({ employees: '200 people' }).execute()
+  await run('startJobScoring', {})
+  await until('the facts', async () => !!(await jobs())['101'].triage?.staying?.facts.length)
+  const { triage: read, score: lasting } = (await jobs())['101']
+  assert.deepEqual(
+    read?.staying?.facts.map(({ kind }) => kind),
+    ['level', 'size'],
+  )
+  assert.equal(read?.onsite, null)
+  // Two facts of three, so two thirds of its weight: (40 + 50 + 4/3 × 100) / (2 + 4/3).
+  assert.equal(lasting, 67)
+  // At 0 it is shown and counts for nothing, and that is only arithmetic.
+  await save({ weights: { ...both, stayingPower: 0 } })
+  assert.deepEqual(await run('startJobScoring', {}), { started: 0 })
+  assert.equal((await jobs())['101'].score, 45)
+
   // Each choice keeps how the job stood. Archived, it takes no place.
   await edit({ selected: true })
   const archive = async (hidden: boolean) =>
@@ -415,6 +509,7 @@ void test('new jobs are scored once, and new weights only change the totals', as
     (await standingChoices(db)).map(({ kind }) => kind),
     ['star'],
   )
+
   // Without the tracks, all jobs are one list again. Undo brings one back with its jobs.
   await run('removeTrack', { trackId: clinics })
   await run('removeTrack', { trackId: schools })
@@ -424,4 +519,40 @@ void test('new jobs are scored once, and new weights only change the totals', as
   )
   await run('removeTrack', { trackId: schools, undo: true })
   assert.equal((await jobs())['101'].standing.track, schools)
+})
+
+void test('a few employers at the top are read, once staying power counts', async (t) => {
+  const db = await workspace(t)
+  const jobs = await db.selectFrom('jobApplierJobs').select(['jobId', 'companyId']).execute()
+  await db.updateTable('jobApplierCompanies').set({ website: 'https://zorblatt.example' }).execute()
+  await db
+    .updateTable('jobApplierCompanies')
+    .set({ researchKey: null, researchDue: null, researchedAt: null })
+    .execute()
+  for (const { jobId } of jobs)
+    await db
+      .insertInto('jobApplierJobScores')
+      .values({ jobId, inputHash: 'x', batch: 'x', factorsJson: JSON.stringify(scores(50, 50)) })
+      .onConflict((c) =>
+        c.column('jobId').doUpdateSet({ factorsJson: JSON.stringify(scores(50, 50)) }),
+      )
+      .execute()
+  let started = 0
+  const runs = {
+    listRuns: async () => Array.from({ length: started }, () => ({ createdAt: new Date() })),
+  } as unknown as Parameters<typeof queueEmployers>[1]
+  const queued = async () => {
+    await queueEmployers(db, runs)
+    const rows = await db.selectFrom('jobApplierCompanies').select('researchDue').execute()
+    return rows.filter(({ researchDue }) => researchDue !== null).length
+  }
+  const five = { role: 1, salary: 1, experienceFit: 1, location: 1, industry: 1 }
+  await saveSearchPriorities(db, { weights: five })
+  assert.equal(await queued(), 0, 'it counts for nothing yet')
+  await saveSearchPriorities(db, { weights: { ...five, stayingPower: 1 } })
+  started = 10
+  assert.equal(await queued(), 0, 'enough were read today')
+  started = 9
+  assert.equal(await queued(), 1)
+  assert.equal(await queued(), 1, 'a repeated step adds none')
 })

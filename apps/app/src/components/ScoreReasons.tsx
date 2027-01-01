@@ -11,6 +11,10 @@ import { factorNames, useRanking } from '@/lib/onboarding'
 import { byWeight } from '@/lib/priorities'
 import { jobName, useChange, type Job, type TrackerData } from '@/lib/tracker'
 import {
+  enoughFacts,
+  type StayingFact,
+} from '../../../../packages/functions/src/scoring/staying.schemas'
+import {
   factors,
   type ChangeCause,
 } from '../../../../packages/functions/src/job-applier/search-priorities.schemas'
@@ -67,6 +71,37 @@ function WhatChanged({ before, causes: why, factors: moved }: NonNullable<Triage
   )
 }
 
+const kinds: Record<StayingFact['kind'], () => I18nString> = {
+  team: () => m.score__factTeam(),
+  budget: () => m.score__factBudget(),
+  reportsTo: () => m.score__factReportsTo(),
+  level: () => m.score__factLevel(),
+  size: () => m.score__factSize(),
+  funding: () => m.score__factFunding(),
+  sells: () => m.score__factSells(),
+}
+
+/** What says how long the role and the employer are likely to last, in their own words. */
+function StayingFacts({ facts, role, business }: NonNullable<Triage['staying']>) {
+  return (
+    <>
+      {role && <p>{asI18n(role)}</p>}
+      {business && <p>{asI18n(business)}</p>}
+      {facts.length > 0 && (
+        <ul className="list-disc ps-4">
+          {facts.map(({ kind, quote, from }) => (
+            <li key={quote}>
+              {from === 'posting'
+                ? m.score__fromPosting({ kind: kinds[kind](), quote })
+                : m.score__fromEmployer({ kind: kinds[kind](), quote })}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
 const auto = 'auto'
 const other = 'other'
 
@@ -112,6 +147,8 @@ function Reasons({ job, triage, tracks }: { job: Job; triage: Triage; tracks: Tr
   const { data, isPending } = useRanking()
   const weights = data?.weights
   const { place, of, track } = job.standing
+  const { staying, onsite } = triage
+  const few = !!staying?.facts.length && staying.facts.length < enoughFacts
   // In their order from the start, so that none moves while it is read.
   if (isPending) return m.job__loading()
   return (
@@ -136,9 +173,17 @@ function Reasons({ job, triage, tracks }: { job: Job; triage: Triage; tracks: Tr
                     {weight ? m.score__counts({ percent: weight }) : m.score__countsNot()}
                   </span>
                 )}
+                {factor === 'stayingPower' && few && (
+                  <Badge variant="outline">{m.score__fewFacts()}</Badge>
+                )}
                 <span className="ms-auto font-medium tabular-nums">{shown(score)}</span>
               </dt>
-              <dd className="wrap-anywhere text-muted-foreground">{asI18n(reason)}</dd>
+              <dd className="space-y-1 wrap-anywhere text-muted-foreground">
+                <p>{reason ? asI18n(reason) : m.score__unread()}</p>
+                {factor === 'location' && onsite && <p>{m.score__onsite({ quote: onsite })}</p>}
+                {factor === 'stayingPower' && staying && <StayingFacts {...staying} />}
+                {factor === 'stayingPower' && few && !!weight && <p>{m.score__countsLess()}</p>}
+              </dd>
             </div>
           )
         })}

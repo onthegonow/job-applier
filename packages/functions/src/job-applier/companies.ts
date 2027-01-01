@@ -139,6 +139,22 @@ async function queue(tx: Db, ticket: Ticket) {
     .execute()
   return ticket
 }
+/** The one lookup of a company that the app starts by itself. Nothing when there was one before. */
+export async function askOnce(db: Db, companyId: string) {
+  await db.transaction().execute(async (tx) => {
+    const company = await tx
+      .selectFrom('jobApplierCompanies')
+      .select('companyId')
+      .where('companyId', '=', companyId)
+      .where('researchKey', 'is', null)
+      .executeTakeFirst()
+    if (company)
+      await queue(tx, {
+        companyId,
+        idempotencyKey: digest(JSON.stringify([companyId, 'scoring'])),
+      })
+  })
+}
 /** The lookup that the person asks for, or null when its facts are there. One under way is kept. */
 export async function askForResearch(
   db: Db,

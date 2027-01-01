@@ -153,7 +153,7 @@ for (const [i, persona] of personas.entries())
           const { result } = body as { result: z.infer<typeof SearchPriorities> }
           assert.deepEqual(
             [status, result.saved, result.skipped, result.weights],
-            [200, true, false, evenly],
+            [200, true, false, { ...evenly, stayingPower: 0 }],
           )
         }
 

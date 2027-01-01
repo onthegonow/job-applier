@@ -1,6 +1,7 @@
 // Discovery and scoring: postings as the browser captures them, what the assistant writes about each
 // after reading it, and how it scores them by what matters to the person.
 import type { CapturedPosting, PostingReview } from '../../../../src/job-applier/scout.schemas.js'
+import type { Staying } from '../../../../src/scoring/staying.schemas.js'
 import type { Factor, FactorScores } from '../../../../src/job-applier/search-priorities.schemas.js'
 
 /** Most important first. It gives the weights 33, 27, 20, 13 and 7. */
@@ -23,8 +24,12 @@ export const scores = (
     experienceFit: of(rest),
     salary: of(salary),
     industry: of(rest),
+    stayingPower: { score: null, reason: 'Nothing is stated.' },
   }
 }
+
+/** An answer that read no fact about how long the job is likely to last. */
+export const unstated: Staying = { facts: [], role: null, business: null }
 
 type Listing = {
   posting: CapturedPosting

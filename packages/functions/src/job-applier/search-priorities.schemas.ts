@@ -1,26 +1,34 @@
 import { z } from 'zod'
+import { Staying } from '../scoring/staying.schemas.js'
 import { TrackAnswer } from '../scoring/tracks.schemas.js'
 
-export const factors = ['location', 'role', 'experienceFit', 'salary', 'industry'] as const
+/** The sixth came later: it counts only for a person who gives it a number. */
+export const factors = [
+  ...(['location', 'role', 'experienceFit', 'salary', 'industry', 'stayingPower'] as const),
+] as const
 export const Factor = z.enum(factors)
 export type Factor = z.infer<typeof Factor>
 
 const byFactor = <T extends z.ZodType>(value: T) =>
-  z.object({ location: value, role: value, experienceFit: value, salary: value, industry: value })
+  z.object({
+    ...{ location: value, role: value, experienceFit: value, salary: value, industry: value },
+    stayingPower: value,
+  })
 
 /** How much each factor counts, next to the others. They add up to any sum. */
 export const maxWeight = 1000
-export const Weights = byFactor(z.number().min(0).max(maxWeight))
+const Weight = z.number().min(0).max(maxWeight)
+export const Weights = byFactor(Weight).extend({ stayingPower: Weight.default(0) })
 export type Weights = z.infer<typeof Weights>
 
 export const Ranking = z.object({
   /** Most important first. Factors in one group are tied. */
-  order: z.array(z.array(Factor).min(1)).min(1).max(5),
-  doesNotMatter: z.array(Factor).max(4),
+  order: z.array(z.array(Factor).min(1)).min(1).max(factors.length),
+  doesNotMatter: z.array(Factor).max(factors.length - 1),
 })
 export type Ranking = z.infer<typeof Ranking>
 
-export const Preferences = byFactor(z.string().max(500)).partial()
+export const Preferences = byFactor(z.string().max(1000)).partial()
 export type Preferences = z.infer<typeof Preferences>
 
 export const SaveSearchPrioritiesInput = z
@@ -35,11 +43,13 @@ export const SaveSearchPrioritiesInput = z
       .describe(
         'With a ranking: the factors that do not matter to the person, which are then not in `ranking`. They weigh 0.',
       ),
-    weights: Weights.optional().describe(
-      'Instead of a ranking, only when the person gave numbers themselves. They are kept as given and need not add up to 100: what counts is how large each is next to the others. 0 is a factor that does not matter.',
-    ),
+    weights: Weights.extend({ stayingPower: Weight.optional() })
+      .optional()
+      .describe(
+        'Instead of a ranking, only when the person gave numbers themselves. They are kept as given and need not add up to 100: what counts is how large each is next to the others. 0 is a factor that does not matter. Without `stayingPower`, that one keeps the number it has.',
+      ),
     preferences: Preferences.optional().describe(
-      'What the person said about a factor, in short words, such as salary "At least 90,000 USD a year" or industry "Prefers health care, avoids gambling". It replaces all saved preferences, so repeat what stays. Leave it out to keep them.',
+      'What the person said about a factor, in short words, such as salary "At least 90,000 USD a year" or industry "Prefers health care, avoids gambling". The ones of other factors stay, and an empty text removes one. With a saved ranking it can be given alone.',
     ),
     updatedAt: z
       .number()
@@ -55,7 +65,7 @@ export const SaveSearchPrioritiesInput = z
       ),
   })
   .describe(
-    `Give either \`ranking\` or \`weights\`, or only \`skip\`. With a ranking, name each of the five factors (${factors.join(', ')}) exactly once: in \`ranking\`, or in \`doesNotMatter\` instead.`,
+    `Give either \`ranking\` or \`weights\`, or \`preferences\` alone once one of them is saved, or only \`skip\`. With a ranking, name each of these factors (${factors.join(', ')}) exactly once: in \`ranking\`, or in \`doesNotMatter\` instead. Only \`stayingPower\` may be left out, and then it keeps the number it has.`,
   )
 
 export const SearchPrioritiesInput = z.object({})
@@ -79,15 +89,25 @@ const FactorScore = z.object({
   score: z.number().int().min(0).max(100).nullable(),
   reason: z.string().max(400),
 })
-export const FactorScores = byFactor(FactorScore)
+const Scores = byFactor(FactorScore)
+export const FactorScores = Scores.extend({
+  // Scores from before this factor was judged.
+  stayingPower: FactorScore.default({ score: null, reason: '' }),
+})
 export type FactorScores = z.infer<typeof FactorScores>
 
-/** As the assistant gave them. What the person had none of then is left out. */
-export const JudgedScores = FactorScores.extend({
+const extra = {
+  /** How often the work is on site, in the words of the posting. */
+  onsite: z.string().max(200).nullable().optional(),
   /** The industry of the person's list that the employer is in, for the résumé to start from. */
   industryTarget: z.string().max(100).nullable().optional(),
   track: TrackAnswer.optional(),
-})
+}
+/**
+ * As the assistant gave them. What the person had none of then is left out, and `staying` of a job
+ * that was judged before the app asked for it.
+ */
+export const JudgedScores = FactorScores.extend({ ...extra, staying: Staying.optional() })
 
 /**
  * Why a total changed: new facts about the job, the track the person put it in, their tracks, what
@@ -121,12 +141,15 @@ export const Triage = z.object({
   factors: FactorScores,
   /** The factors that the total leaves out because nothing is known about them. */
   unknown: z.array(Factor),
+  /** What the score of its staying power rests on. It counts less when that is little. */
+  staying: Staying.optional(),
+  onsite: z.string().nullable(),
   /** What last changed the total, for a week. */
   change: ScoreChange.optional(),
 })
 
 export const JobScoresAnswer = z.object({
-  jobs: z.array(JudgedScores.extend({ jobId: z.string() })).max(20),
+  jobs: z.array(Scores.extend({ ...extra, staying: Staying, jobId: z.string() })).max(20),
 })
 
 export const StartJobScoringInput = z.object({
