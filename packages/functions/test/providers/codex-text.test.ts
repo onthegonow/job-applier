@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { z } from 'zod'
@@ -193,14 +193,14 @@ void test('a quota failure of the real turn resumes when the last used-up window
 })
 
 void test('the real turn tells a deadline from a cancellation', { timeout: 10_000 }, async (t) => {
-  const { root, requests } = standIn(t, { hang: true })
-  const turns = () =>
-    existsSync(join(root, 'requests'))
-      ? requests().filter(({ method }) => method === 'turn/start').length
-      : 0
+  const { root } = standIn(t, { hang: true })
+  // The program may be half-way through a line, so the lines are not parsed.
+  const asked = () =>
+    existsSync(join(root, 'requests')) &&
+    readFileSync(join(root, 'requests'), 'utf8').includes('"method":"turn/start"')
   const control = new AbortController()
   const ended = complete(codexProvider(), request({ signal: control.signal }))
-  await until('the turn', () => turns() === 1)
+  await until('the turn', asked)
   control.abort()
   const stopped = await ended
   assert.equal(!stopped.ok && stopped.error.code, 'cancelled')
