@@ -281,6 +281,7 @@ async function chatGptTakesAndGives({ access, as, saved }: Threads) {
     /Never use mouse, keyboard or screen control/,
     /`openPage` through call_app_tool, once/,
     /Only `open` means that it shows/,
+    /one item and one question at a time, and wait for each answer/,
   ])
     assert.match(rules, rule)
   assert.ok(!JSON.stringify(unbound).includes(access.token))

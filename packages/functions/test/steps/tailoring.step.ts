@@ -129,8 +129,11 @@ export const isAskedToApprove = pikkuScenarioStep<DocumentRun, { eligible: boole
       return now.status === 'ready' && now.proposal
     })
     assert.equal(proposal.eligible, true)
-    const waiting = (await actionsOf(app, jobId)).map(({ kind }) => kind)
-    assert.deepEqual(waiting, [document + 'Draft'])
+    // The notification and the main chat get it with the run to read and one question to ask.
+    const waiting = (await actionsOf(app, jobId)).map((item) => ({
+      ...{ kind: item.kind, notify: item.notify, run: item.runId, asks: item.ask.endsWith('?') },
+    }))
+    assert.deepEqual(waiting, [{ kind: document + 'Draft', notify: true, run: runId, asks: true }])
     const prepare = { jobId, source: 'tracker' }
     const early = await app.request('POST', '/job-applier/runs/application', prepare)
     assert.equal(early.status, 409, 'nothing is prepared before the answer')
