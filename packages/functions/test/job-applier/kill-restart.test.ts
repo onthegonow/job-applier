@@ -1,8 +1,8 @@
-// The tests that kill the real server. In the first, a LinkedIn message and a Sheets write are under way at
-// that moment, and a form fill waits for the one browser seat that the message has. Neither of the
-// first two may happen again, and the fill must still happen, once. The other moments a crash can
-// strike, such as inside the form, are covered in this process by outreach-crash, recover and
-// sheet-sync.
+// The one test that kills the real server. A LinkedIn message, a Sheets write and a question to the
+// assistant are under way at that moment, and a form fill waits for the one browser seat that the
+// message has. Neither of the first two may happen again, the fill must still happen, once, and the
+// question is asked again by itself. The other moments a crash can strike, such as inside the form,
+// are covered in this process by outreach-crash, recover and sheet-sync.
 import assert from 'node:assert/strict'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -19,7 +19,8 @@ import { approvedFill, page } from './fixtures/approved-fill.js'
 const alex = lead('alex', 'queued')
 const header = 'Requirement ID,Requirement,Category,Job IDs,Source quotes,Source URLs,Last seen'
 
-// Presses Send or enters a field, logs it, and then says nothing more.
+// Presses Send or enters a field, logs it, and then says nothing more. It answers the question the
+// second time.
 const assistant = `
 const fs = require('node:fs')
 if (process.argv[2] === 'archive') process.exit(0)
@@ -59,10 +60,18 @@ lines.on('line', (line) => {
   if (id === undefined) return
   // The app starts no turn until the assistant says the app's own tools are off in it.
   if (method === 'mcpServerStatus/list') return emit({ id, result: { data: [] } })
-  emit({ id, result: { thread, turn } })
+  if (method === 'account/read') return emit({ id, result: { account: { type: 'chatgpt' } } })
+  emit({ id, result: { thread, turn, isolatedDynamicTools: true } })
   if (method !== 'turn/start') return
-  log('turns.log', 'turn')
   const prompt = params.input[0].text
+  if (prompt.includes('synthetic check')) {
+    log('asked.log', 'asked')
+    if (fs.readFileSync('asked.log', 'utf8').trim().split('\\n').length < 2) return
+    const ids = { threadId: thread.id, turnId: turn.id }
+    emit({ method: 'item/completed', params: { ...ids, item: { type: 'agentMessage', text: '{"sum":42}' } } })
+    return emit({ method: 'turn/completed', params: { ...ids, turn } })
+  }
+  log('turns.log', 'turn')
   void (prompt.includes('Only process supplied recipients') ? send(prompt) : fill())
 })
 `
@@ -135,8 +144,25 @@ void test(
         .where('workflow', '=', 'dispatchCodex')
         .execute()
 
+    const questions = () =>
+      db
+        .selectFrom('workflowRuns')
+        .select(['workflowRunId', 'status'])
+        .where('workflow', '=', 'checkAssistant')
+        .execute()
+
     await app.start()
     app.check()
+    await app.post('/assistant/setup', { check: 'codex' })
+    await until('the question', () => app.log('asked.log').length === 1, 10_000)
+    const [question] = await questions()
+    // As if the app had been killed in it once before.
+    await db
+      .updateTable('workflowStep')
+      .set({ currentAttempt: 2 })
+      .where('workflowRunId', '=', question.workflowRunId)
+      .where('status', '=', 'running')
+      .execute()
     await app.post('/job-applier/sheet-sync', {})
     await until('the message and the Sheets write', () => effects()[0] && effects()[2], 10_000)
     await due()
@@ -150,6 +176,10 @@ void test(
     await waitFrom(3_600_000)
     rmSync(join(root, 'hang'))
     await app.start()
+    // The same run asks once more, by itself, and gets its answer.
+    await until('the answer', async () => (await questions())[0].status !== 'running', 10_000)
+    assert.deepEqual(await questions(), [{ ...question, status: 'completed' }])
+    assert.equal(app.log('asked.log').length, 2)
     // Runs the schedules twice, until they have left this and nothing but `live` is running.
     const settle = async (expected: unknown[], live: string) => {
       await until('the lost runs', async () => (await running()).join() === live, 10_000)
@@ -178,56 +208,5 @@ void test(
     assert.deepEqual(await fills(), [{ status: 'running' }])
     assert.deepEqual(effects(), [1, 1, 1])
     assert.equal(app.log('turns.log').length, 2)
-  },
-)
-
-// Answers the third time it is asked. Before that it says nothing until the app is gone.
-const slowAssistant = `
-const fs = require('node:fs')
-if (process.argv[2] !== 'app-server') process.exit(0)
-const emit = (message) => console.log(JSON.stringify(message))
-const threadId = '00000000-0000-4000-8000-0000000000aa'
-const lines = require('node:readline').createInterface({ input: process.stdin })
-lines.on('close', () => process.exit(0))
-lines.on('line', (line) => {
-  const { id, method, params } = JSON.parse(line)
-  if (id === undefined) return
-  if (method === 'account/read') return emit({ id, result: { account: { type: 'chatgpt' } } })
-  const turn = { id: 'turn', status: 'completed' }
-  emit({ id, result: { thread: { id: threadId }, turn, isolatedDynamicTools: true, data: [] } })
-  if (method !== 'turn/start' || !params.input[0].text.includes('synthetic check')) return
-  fs.appendFileSync('asked.log', 'asked\\n')
-  if (fs.readFileSync('asked.log', 'utf8').trim().split('\\n').length < 3) return
-  const item = { type: 'agentMessage', text: '{"sum":42}' }
-  emit({ method: 'item/completed', params: { threadId, turnId: turn.id, item } })
-  emit({ method: 'turn/completed', params: { threadId, turn } })
-})
-`
-
-void test(
-  'a question to the assistant goes on by itself after the server is killed twice in it',
-  { timeout: 60_000 },
-  async (t) => {
-    const app = await liveApp(t, slowAssistant)
-    await app.start()
-    await app.post('/assistant/setup', { check: 'codex' })
-    const runs = () =>
-      app.db
-        .selectFrom('workflowRuns')
-        .select(['workflowRunId', 'status'])
-        .where('workflow', '=', 'checkAssistant')
-        .execute()
-    const asked = (times: number) =>
-      until('question ' + times, () => app.log('asked.log').length === times, 10_000)
-    await asked(1)
-    const [{ workflowRunId }] = await runs()
-    for (const times of [2, 3]) {
-      await app.kill()
-      await app.lapse()
-      await app.start()
-      await asked(times)
-    }
-    await until('the end', async () => (await runs())[0].status !== 'running', 10_000)
-    assert.deepEqual(await runs(), [{ workflowRunId, status: 'completed' }])
   },
 )
