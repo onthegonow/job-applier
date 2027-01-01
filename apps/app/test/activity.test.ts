@@ -12,6 +12,7 @@ import {
   workflowOutcome,
 } from '../src/lib/activity'
 import { focused } from '../src/lib/landing'
+import { afterPluginUpdate, outdatedPlugin, type Setup } from '../src/lib/provider'
 
 const ready = {
   requests: [],
@@ -130,4 +131,28 @@ test('news opens the page it is about and reads as an outcome, for a day', () =>
     { unit: 'hours', count: 2 },
     { unit: 'days', count: 2 },
   ])
+})
+
+test('the header updates the plugin of the main thread first, then that of the assistant in use', () => {
+  type Tools = 'out_of_date' | 'connected'
+  const setup = (claude: Tools, codex: Tools, state = 'checking', uploaded = false) =>
+    ({
+      assistants: [
+        { id: 'codex', name: 'ChatGPT', installed: true, tools: codex, uploaded: false },
+        { id: 'claude', name: 'Claude', installed: true, tools: claude, uploaded },
+      ],
+      mainThread: { assistant: 'claude', state },
+      chosen: 'codex',
+      about: 'codex',
+    }) as unknown as Setup
+  expect(outdatedPlugin(setup('out_of_date', 'out_of_date'))?.id).toBe('claude')
+  expect(outdatedPlugin(setup('connected', 'out_of_date'))?.id).toBe('codex')
+  expect(outdatedPlugin(setup('connected', 'connected'))).toBeUndefined()
+  const alone = { ...setup('out_of_date', 'connected'), mainThread: null }
+  expect(outdatedPlugin(alone)).toBeUndefined()
+
+  const left = (...given: Parameters<typeof setup>) => afterPluginUpdate(setup(...given), 'claude')
+  expect(left('connected', 'connected')).toMatch(/updated\. Open chats go on working/)
+  expect(left('connected', 'connected', 'old_plugin')).toMatch(/updated\. Start a new chat there/)
+  expect(left('out_of_date', 'connected', 'checking', true)).toMatch(/Remove that copy/)
 })

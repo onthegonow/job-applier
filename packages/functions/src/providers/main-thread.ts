@@ -29,6 +29,8 @@ export async function heardFrom(kysely: Kysely<DB>, { assistant, boundMs, polled
     present,
     /** It used the app's tools and is still there. */
     works: called > 0 && present,
+    /** Its last call came from an outdated copy of the plugin that this app did not install. */
+    copy: called > 0 && ((await queue.copySeen(assistant)) ?? 0) >= called,
   }
 }
 

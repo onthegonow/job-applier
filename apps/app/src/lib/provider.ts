@@ -35,6 +35,25 @@ export const localTime = (time: number) =>
 export const assistantProblem = ({ name, fix, resumeAt }: Assistant) =>
   fix && m[fix]({ name, when: localTime(resumeAt ?? 0) })
 
+/** The assistants whose plugin the person depends on: the main thread's, then the one in use. */
+export const pluginsInUse = ({ assistants, mainThread, chosen, about }: Setup) =>
+  [...new Set([mainThread?.assistant, chosen ?? about])].flatMap((id) =>
+    assistants.filter((each) => each.id === id && each.installed),
+  )
+
+/** The one whose plugin is to be updated now, if any. */
+export const outdatedPlugin = (setup: Setup) =>
+  pluginsInUse(setup).find(({ tools }) => tools === 'out_of_date')
+
+/** What is left for the person to do after an update of this assistant's plugin. */
+export function afterPluginUpdate({ assistants, mainThread }: Setup, id: string) {
+  const { name, uploaded } = assistants.find((each) => each.id === id)!
+  if (uploaded) return m.provider__toolsUploaded({ name })
+  return mainThread?.assistant === id && mainThread.state === 'old_plugin'
+    ? m.provider__toolsUpdatedNewThread({ name })
+    : m.provider__toolsUpdated({ name })
+}
+
 /** Why writing or a review stopped, when the assistant is the reason. */
 export function workProblem(
   code: string | null | undefined,

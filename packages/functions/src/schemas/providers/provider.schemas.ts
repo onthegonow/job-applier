@@ -46,6 +46,11 @@ export const AssistantView = z.object({
   threadVariable: z.string(),
   /** Whether it has the app's plugin. Null while the assistant is not installed. */
   tools: Connection.nullable(),
+  /**
+   * Its main thread runs an outdated copy of the plugin that this app did not install, such as an
+   * upload to the person's account. Only the person can replace that one.
+   */
+  uploaded: z.boolean(),
   thread: z.enum(['chosen', 'declined', 'open']),
   /** The person's answer to letting it use the app's tools without a question, where it can. */
   questions: z

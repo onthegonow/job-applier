@@ -1,9 +1,9 @@
 // How the plugin finds and calls Job Applier on this Mac.
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 
 /** Where the app keeps its data, and whether that is the person's usual folder. */
 export function appData({ env = process.env, home = homedir() } = {}) {
@@ -27,8 +27,25 @@ export function notice() {
 
 export const localFile = (...parts) => join(appData().root, 'local', ...parts)
 /** Sent with every call, so the app can refuse code that is not its own. */
-const plugin = { version: '0.6.16' }
+const plugin = { version: '0.6.17' }
 export const { version } = plugin
+
+/**
+ * The version of the plugin that started this program, if it is another one and the app cannot
+ * replace it, such as an upload to the person's Claude account. The app publishes this file, so it
+ * runs in such a copy too. The app knows its own copies from the assistant's settings: they are in
+ * its data folder, or in the assistant's folder for installed plugins.
+ */
+function otherCopy(root) {
+  try {
+    const folder = realpathSync(join(dirname(process.argv[1]), '..'))
+    if (folder.startsWith(realpathSync(root) + '/') || folder.includes('/plugins/cache/')) return null
+    const { version } = JSON.parse(readFileSync(join(folder, '.claude-plugin/plugin.json'), 'utf8'))
+    return /^[\d.]{1,20}$/.test(version) && version !== plugin.version ? version : null
+  } catch {
+    return null
+  }
+}
 
 /** The status of the refusal that says how to update this plugin. Its error has the cause `version`. */
 const UPDATE_PLUGIN = 426
@@ -68,10 +85,12 @@ export const access = (root) =>
 
 async function post(path, body, timeoutMs = 30_000, explain = false) {
   // Read every time: the address changes when the app restarts on another port.
-  const { url, token } = access(appData().root)
+  const { root } = appData()
+  const { url, token } = access(root)
   if (!/^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/api)?$/.test(url))
     throw new Error('Expected a local address')
   const [thread] = chat.getStore() ?? []
+  const copy = otherCopy(root)
   const response = await fetch(`${url}/assistant/${path}`, {
     method: 'POST',
     headers: {
@@ -79,6 +98,8 @@ async function post(path, body, timeoutMs = 30_000, explain = false) {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
       'X-Job-Applier-Plugin': plugin.version,
+      // Without this the app would take the copy to be as new as the code it loaded.
+      ...(copy && { 'X-Job-Applier-Copy': copy }),
       // So the app knows that its main thread is there, and shows that to the person.
       ...(isChat(thread) && { 'X-Job-Applier-Thread': thread }),
     },

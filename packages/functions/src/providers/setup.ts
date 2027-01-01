@@ -116,6 +116,8 @@ async function look(
   const { id, name, download, icon, wokenBy, threadVariable } = app
   const heard = binding?.assistant === id ? heardNow : null
   const tools = installed ? (providerOf(services, id)?.appTools?.state() ?? null) : null
+  // The chat loads this app's code from any copy, so its calls work and the settings look right.
+  const uploaded = installed && !!heard?.copy
   // An assistant that is not installed is never asked anything.
   const trouble = installed
     ? await readiness(services, app, binding, heard)
@@ -132,7 +134,8 @@ async function look(
     ...trouble,
     fix: fixOf(trouble),
     // The plugin finds each copy of the app itself, so one that another copy installed can work.
-    tools: tools === 'other_copy' && heard?.works ? 'shared' : tools,
+    tools: uploaded ? 'out_of_date' : tools === 'other_copy' && heard?.works ? 'shared' : tools,
+    uploaded,
     thread: binding?.assistant === id ? 'chosen' : declined.includes(id) ? 'declined' : 'open',
     questions:
       installed && app.hook
