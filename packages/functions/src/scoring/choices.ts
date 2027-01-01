@@ -55,10 +55,20 @@ export async function standingChoices(db: Db) {
   const lastOf = (back: ChoiceKind) =>
     new Map(rows.flatMap(({ kind, jobId, choiceId }) => (kind === back ? [[jobId, choiceId]] : [])))
   const [restored, unstarred] = [lastOf('restore'), lastOf('unstar')]
+  // The reason for an archive can be changed afterwards. The newest one counts.
+  const reasons = new Map(
+    rows.flatMap(({ kind, jobId, choiceId }) =>
+      kind === 'archive' || kind === 'not_a_fit' || kind === 'unavailable'
+        ? [[jobId, choiceId]]
+        : [],
+    ),
+  )
   return rows.filter(({ kind, jobId, choiceId }) => {
     if (kind === 'restore' || kind === 'unstar') return false
     if (kind === 'star') return choiceId > (unstarred.get(jobId) ?? 0)
-    return saysYes(kind) || choiceId > (restored.get(jobId) ?? 0)
+    return (
+      saysYes(kind) || (choiceId > (restored.get(jobId) ?? 0) && reasons.get(jobId) === choiceId)
+    )
   })
 }
 export type Choice = Awaited<ReturnType<typeof standingChoices>>[number]

@@ -120,7 +120,7 @@ void test('new jobs of each place are added once, and an unclear place waits for
   // A job that the person archived is not found again.
   const { jobs } = await host.post('/editor/tracker', {})
   const job = jobs.find(({ id }: { id: string }) => Number(id) === found.first.id)
-  const archive = { jobs: [{ jobId: job.id, version: job.version }], hidden: true }
+  const archive = { jobs: [{ jobId: job.id, version: job.version }], reason: 'unavailable' }
   assert.deepEqual(await host.post('/editor/tracker/archive', archive), { changed: 1 })
   await host.begin({ places: [berlin] })
   const second = await host.ended()

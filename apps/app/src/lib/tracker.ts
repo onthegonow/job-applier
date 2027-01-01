@@ -66,8 +66,11 @@ export function useTracker() {
 export function useArchiveJobs() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: (input: { jobs: { jobId: string; version: number }[]; hidden: boolean }) =>
-      desktop.post('/editor/tracker/archive', input),
+    mutationFn: (input: {
+      jobs: { jobId: string; version: number }[]
+      /** Null restores them. */
+      reason: NonNullable<Job['archived']>['reason'] | null
+    }) => desktop.post('/editor/tracker/archive', input),
     onSettled: () => client.invalidateQueries({ queryKey: trackerKey }),
   })
 }

@@ -1264,7 +1264,7 @@ void test('archived opportunities stay discoverable by ID and restore with their
     { jobId, version: 0, patch: { selected: true, notes: 'Follow up', completed: ['form'] } },
     paths,
   )
-  const hide = { jobs: [{ jobId, version: starred.version }], hidden: true }
+  const hide = { jobs: [{ jobId, version: starred.version }], reason: 'not_a_fit' as const }
   assert.equal((await archiveTrackerJobs(db, hide)).changed, 1)
   assert.equal((await archiveTrackerJobs(db, hide)).changed, 0)
   await scout('Design products. ')
@@ -1274,9 +1274,11 @@ void test('archived opportunities stay discoverable by ID and restore with their
   const hidden = await lookup()
   assert.equal(hidden.hiddenFromTracker, true)
   assert.equal(hidden.downloaded, true)
-  await archiveTrackerJobs(db, { jobs: [{ jobId, version: hidden.version }], hidden: false })
+  const { reason, by } = hidden.archived!
+  assert.deepEqual([reason, by], ['not_a_fit', 'person'])
+  await archiveTrackerJobs(db, { jobs: [{ jobId, version: hidden.version }], reason: null })
   const restored = await lookup()
-  assert.equal(restored.hiddenFromTracker, false)
+  assert.deepEqual([restored.hiddenFromTracker, restored.archived], [false, undefined])
   assert.equal(restored.selected, true)
   assert.deepEqual(restored.completed, ['form'])
   assert.equal(restored.notes, 'Follow up')
@@ -1308,7 +1310,7 @@ void test('a review that finds a job out of scope archives it once, and only whi
   assert.ok(jobs.every((j) => j.status === 'New'))
 
   const { version } = jobs.find((j) => j.id === '42')!
-  await archiveTrackerJobs(db, { jobs: [{ jobId: '42', version }], hidden: false })
+  await archiveTrackerJobs(db, { jobs: [{ jobId: '42', version }], reason: null })
   assert.equal((await review()).changed, 0)
   writeJson(file, { '42': { ...out, title: 'VP of Product' }, '43': out, '44': out, '45': out })
   await importJobs(db, paths)
@@ -1320,12 +1322,15 @@ void test('bulk archive rolls back if another tab changes any selected job', asy
   t.after(close)
   const jobs = ['42', '43'].map((jobId) => ({ jobId, version: 0 }))
   await updateTracker(db, store, { ...jobs[1], patch: { notes: 'Changed' } }, paths)
-  await assert.rejects(archiveTrackerJobs(db, { jobs, hidden: true }), /tracker changed/)
+  await assert.rejects(
+    archiveTrackerJobs(db, { jobs, reason: 'not_a_fit' as const }),
+    /tracker changed/,
+  )
   const all = (await readTracker(db, store, paths)).jobs
   assert.ok(all.every((j) => !j.hiddenFromTracker))
   assert.equal(all.find((j) => j.id === '42')?.version, 0)
   jobs[1].version = 1
-  assert.equal((await archiveTrackerJobs(db, { jobs, hidden: true })).changed, 2)
+  assert.equal((await archiveTrackerJobs(db, { jobs, reason: 'not_a_fit' as const })).changed, 2)
   assert.equal(
     (await readTracker(db, store, paths)).jobs.filter((j) => j.hiddenFromTracker).length,
     2,

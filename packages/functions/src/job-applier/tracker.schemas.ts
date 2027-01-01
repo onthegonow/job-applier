@@ -26,6 +26,8 @@ export const FillVerification = z.object({
   /** The page has a check for robots, which only the person passes. */
   humanCheck: z.boolean().optional(),
 })
+/** Why a job left the list. Only “not a fit” says something about what the person wants. */
+export const ArchiveReason = z.enum(['not_a_fit', 'unavailable'])
 export const JobState = z.object({
   completed: z.array(Step),
   status: z.string().max(120),
@@ -48,6 +50,10 @@ export const JobState = z.object({
   submittedAt: z.string().optional(),
   selected: z.boolean(),
   hiddenFromTracker: z.boolean().optional(),
+  /** Left out for a job that was archived without a reason. */
+  archived: z
+    .object({ reason: ArchiveReason, by: z.enum(['person', 'app']), atMs: z.number().int() })
+    .optional(),
   trackChoice: z
     .string()
     .max(50)
@@ -135,7 +141,9 @@ export const TrackerData = z.object({
 })
 export const TrackerArchiveInput = z.object({
   jobs: z.array(z.object({ jobId: JobId, version: z.number().int().min(0) })).min(1),
-  hidden: z.boolean(),
+  reason: ArchiveReason.nullable().describe(
+    'Why the person archives them, in their own judgement: `not_a_fit`, or `unavailable` for a posting that is gone. Null restores them. An archived job with another reason gets this one.',
+  ),
 })
 export const TrackerArchiveResult = z.object({ changed: z.number().int().min(0) })
 export const TrackerChange = z.object({
