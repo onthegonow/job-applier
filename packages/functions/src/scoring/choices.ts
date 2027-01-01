@@ -27,6 +27,18 @@ export async function recordChoice(
     .execute()
 }
 
+/** The choices that still stand, oldest first. An archived job that was restored was no choice. */
+export async function standingChoices(db: Db) {
+  const rows = await db.selectFrom('jobApplierJobChoices').selectAll().orderBy('choiceId').execute()
+  const restored = new Map(
+    rows.flatMap(({ kind, jobId, choiceId }) => (kind === 'restore' ? [[jobId, choiceId]] : [])),
+  )
+  return rows.filter(
+    ({ kind, jobId, choiceId }) =>
+      kind !== 'restore' && !(kind === 'archive' && choiceId < (restored.get(jobId) ?? 0)),
+  )
+}
+
 /** Gives choices from before they were kept the first scores of their jobs. */
 export async function completeChoices(tx: Db, jobIds: string[]) {
   if (!jobIds.length) return

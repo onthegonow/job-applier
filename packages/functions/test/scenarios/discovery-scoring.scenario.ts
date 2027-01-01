@@ -38,6 +38,12 @@ export const discoveryScoringScenario = pikkuScenario<void, void>({
       { batchId, jobIds, trackId },
       { virtualUser: visitor },
     )
+    await scenario.when(
+      'archives one by mistake',
+      'archivesAndRestores',
+      { batchId, jobIds },
+      { virtualUser: visitor },
+    )
     const repeated = await scenario.when('the same batch', 'savesTheBatch', batch, {
       virtualUser: assistant,
     })
