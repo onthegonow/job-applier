@@ -299,11 +299,22 @@ const answer = ({ text, isError }: { text: string; isError: boolean }) => {
 }
 
 void test('a ChatGPT thread becomes the main one on a yes, names its check and gives itself up', async (t) => {
-  const { as, saved } = await threads(t)
+  const { access, as, saved } = await threads(t)
   const here = as(thread)
   const unbound = answer(await here('read_main_thread'))
   assert.deepEqual([unbound.mainThread, unbound.isThisThread], [null, false])
   assert.match(unbound.next, /Should this thread be your main job application manager\?/)
+  // The rules for the app's pages come from the app, so a plugin older than it has the newest.
+  const { address, rules } = unbound.pages
+  assert.equal(address, new URL(access.url).origin + '/app')
+  for (const rule of [
+    /your own built-in browser, in the background/,
+    /Never use mouse, keyboard or screen control/,
+    /`openPage` through call_app_tool, once/,
+    /Only `open` means that it shows/,
+  ])
+    assert.match(rules, rule)
+  assert.ok(!JSON.stringify(unbound).includes(access.token))
   assert.match((await here('poll_updates')).text, /Should this thread be your main/)
   assert.equal(await saved(), null, 'asking binds nothing')
 
@@ -317,6 +328,7 @@ void test('a ChatGPT thread becomes the main one on a yes, names its check and g
   assert.deepEqual(answer(await here('poll_updates')).events, [])
   const now = answer(await here('read_main_thread'))
   assert.deepEqual([now.isThisThread, now.mainThread.state], [true, 'checking'])
+  assert.deepEqual(now.pages, unbound.pages)
   assert.equal(now.mainThread.assistant, 'codex')
 
   // Another thread takes over only when the person agreed there.
@@ -701,6 +713,7 @@ void test('both plugins tell the main thread the same steps and safety rules', (
     assert.equal(JSON.parse(readFileSync(file, 'utf8')).version, pluginVersion)
   for (const rule of skill.split('\n').filter((line) => /^(-|\d\.) /.test(line)))
     assert.ok(shipped.includes(rule), rule)
+  assert.match(shipped, /^- `pages` in the answer of `read_main_thread` .*`openPage`.*Never use/m)
   assert.throws(() => sharedRules(skill.replace('1. Call', 'Call')), /lost its steps/)
 })
 
