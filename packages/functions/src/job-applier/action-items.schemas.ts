@@ -123,6 +123,8 @@ export const ActionItem = z.object({
 export const ThreadNews = z.object({
   text: z.string(),
   rules: z.string(),
+  /** How many more were open before this thread began. Said once. */
+  earlier: z.number().int().optional(),
   items: z.array(
     ActionItem.pick({
       ...{ key: true, kind: true, jobId: true, runId: true, title: true, company: true },

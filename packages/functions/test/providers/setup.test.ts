@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { claimNotices } from '../../src/job-applier/notify.js'
 import { saveMail } from '../../src/mail/mail-store.js'
 import { saveSettings } from '../../src/refresh/settings.js'
 import { mailbox, mailItem } from '../lib/fixtures/areas/mail.js'
@@ -377,6 +378,7 @@ void test('settings show the main thread, how its check goes, and release it', a
 void test('what needs the person wakes the main thread once, in the words of the notification', async (t) => {
   const { queued, started, plan } = mac(t, { chatGpt: true, claude: true })
   const { run, settled, over, bind, db, setup } = await app(t)
+  type Read = { news: { earlier?: number; items: { ask: string }[] } | null }
   const thread = randomUUID()
   const long = Date.now() - 60 * 60_000
   saveSettings({ mailbox })
@@ -384,9 +386,16 @@ void test('what needs the person wakes the main thread once, in the words of the
     saveMail(db, mailbox, [mailItem(id, { state: 'review', kind: 'offer', jobId: null })])
   const look = () => run('wakeWaitingThread', undefined)
   const wakes = () => db.selectFrom('workflowRuns').select('workflowRunId').execute()
-  const read = async () =>
-    ((await run('readThreadNews', {})) as { news: { items: { ask: string }[] } | null }).news
+  const read = async () => ((await run('readThreadNews', {})) as Read).news
+  // One was notified today. The other two have been open for longer.
   await offer('one')
+  const { items } = (await run('readActionItems', {})) as { items: { key: string }[] }
+  await claimNotices(
+    db,
+    items.map(({ key }) => key),
+    true,
+  )
+  for (const id of ['old', 'older']) await offer(id)
   await bind('codex', { thread })
   await look()
   assert.equal((await wakes()).length, 0, 'its first check has not read the feed yet')
@@ -396,6 +405,7 @@ void test('what needs the person wakes the main thread once, in the words of the
   const [{ threadId, input }] = queued()
   assert.equal(threadId, thread)
   assert.match(input[0].text, /^Job Applier: .*offer.*\?\n/)
+  assert.match(input[0].text, /\n2 other things have been waiting.*\?\n/)
   assert.match(input[0].text, /poll_updates/)
   await offer('two')
   await look()
@@ -408,7 +418,7 @@ void test('what needs the person wakes the main thread once, in the words of the
   assert.equal((await over(workflowRunId)).status, 'completed')
   assert.equal((await setup()).mainThread?.wake, 'message', 'it answered')
   const news = await read()
-  assert.deepEqual([news?.items.length, !!news?.items[0].ask], [2, true])
+  assert.deepEqual([news?.items.length, !!news?.items[0].ask, news?.earlier], [2, true, 2])
   await look()
   assert.deepEqual([await read(), (await wakes()).length], [null, 1], 'each is told once')
 
