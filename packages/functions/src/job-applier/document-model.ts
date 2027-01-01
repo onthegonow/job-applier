@@ -2,7 +2,12 @@ import { z } from 'zod'
 import { checkedFindings } from './assessment.js'
 import { rankEdits, rankQuestions } from './edit-impact.js'
 import { oneLine, reworded, sentencesOf } from '../learning/letter-lines.js'
-import { resumeDraftPrompt, resumePrompt, resumeReviewPrompt } from './resume-prompt.js'
+import {
+  resumeDraftPrompt,
+  resumePagePrompt,
+  resumePrompt,
+  resumeReviewPrompt,
+} from './resume-prompt.js'
 import {
   Critique,
   LetterFocus,
@@ -50,7 +55,7 @@ const timeLimit = 300000
 const noYears =
   'The résumé states no years of experience, so none are supplied. State no number of years, and judge the opening without them.'
 const block = (preferences: string) => (preferences ? [preferences] : [])
-/** Only what the person asked for. The app counts pages and says so, but refuses nothing. */
+/** For a run in which the page could not be measured. */
 const length = (pages: number) =>
   `The applicant wants the whole résumé on at most ${pages} ${pages === 1 ? 'page' : 'pages'}. Follow this as an instruction: where the text is likely to run over, make edits that shorten it, and add no length. Never drop a fact that a top priority needs.`
 /** Follows the sentence on who a job is with that its company only posted for somebody else. */
@@ -68,7 +73,11 @@ const stageRequest = (stage: Stage, data: Context, prompt: string, preferences: 
         ]
       : [resumePrompt]),
     ...(data.postedFor ? [data.postedFor + postedForRule] : []),
-    ...(data.maxPages ? [length(data.maxPages)] : []),
+    ...(data.page
+      ? [resumePagePrompt(data.maxPages ?? 1)]
+      : data.maxPages
+        ? [length(data.maxPages)]
+        : []),
     ...block(preferences),
     data.baseLetter ? prompt.replace(letterReviewPrompt, baseReviewPrompt) : prompt,
     JSON.stringify(data),
@@ -324,16 +333,18 @@ function rankResume(
 }
 /**
  * Leaves out the edits that only reword a line the person already decided on. The text gets their
- * wording back, and no finding quotes what is gone.
+ * wording back, and no finding quotes what is gone. Where the page is too full, a shorter line stays.
  */
 function keepSettled(
-  { lines, settled = [] }: Draft,
+  { lines, settled = [], page, draftPage }: Draft,
   ranked: ReturnType<typeof rankResume>,
   text: string,
   findings: z.infer<typeof Verification>['findings'],
 ) {
+  const full = Math.min(page?.linesLeft ?? 0, draftPage?.linesLeftWithoutTrims ?? 0) < 0
   const dropped = ranked.changes.filter(
-    ({ field, impact }) => settled.includes(field) && !impact?.moves,
+    ({ field, impact, text, original }) =>
+      settled.includes(field) && !impact?.moves && !(full && text.length < original.length),
   )
   if (!dropped.length) return { ranked, text, findings }
   const rows = text.split('\n')

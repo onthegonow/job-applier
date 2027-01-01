@@ -10,6 +10,7 @@ import {
 import { beingAnswered } from '../../job-applier/activity.js'
 import { assessment, assessmentTask } from '../../job-applier/assessment.js'
 import { AssessmentResult } from '../../job-applier/assessment.schemas.js'
+import { draftPage, pageWith, withPageNotes } from '../../job-applier/page-fit.js'
 import { withRequirements } from '../../job-applier/document-context.js'
 import { keepAssessment, lookForAssessment } from '../../job-applier/document-evidence.js'
 import { editApplication } from '../../job-applier/submission.js'
@@ -23,11 +24,15 @@ import {
   CoverageRequest,
   DocumentContext,
   DraftAnswer,
+  DraftFit,
   DraftRequest,
+  MeasureRequest,
+  PageFit,
   Proposal,
   ResumeCoverage,
   ReviewAnswer,
   ReviewRequest,
+  ReviewedDocument,
   Written,
 } from '../../job-applier/outline.schemas.js'
 import { approvedLinesFor } from '../../learning/approved-lines.js'
@@ -116,6 +121,29 @@ export const findApprovedLines = pikkuSessionlessFunc({
   input: DocumentContext,
   output: ApprovedLines,
   func: async ({ kysely }, data) => approvedLinesFor(kysely, data),
+})
+export const measureResumePage = pikkuSessionlessFunc({
+  description: 'Measure how many lines the résumé has left on its page, as its PDF is laid out.',
+  auth: false,
+  input: DocumentContext,
+  output: PageFit,
+  func: async (_services, data) => pageWith(data),
+})
+export const measureDraftPage = pikkuSessionlessFunc({
+  description:
+    'Measure the page again with all the suggestions in it, and without the shorter lines.',
+  auth: false,
+  input: MeasureRequest,
+  output: DraftFit,
+  func: async (_services, { data, changes }) => draftPage(data, changes),
+})
+export const notePageLimit = pikkuSessionlessFunc({
+  description: 'Measure the reviewed suggestions, and say in them what the page limit means.',
+  auth: false,
+  input: ReviewedDocument,
+  output: Proposal,
+  func: async (_services, { data, result }) =>
+    withPageNotes(data, result, await draftPage(data, result.changes)),
 })
 export const startDocumentDraft = pikkuSessionlessFunc({
   description: 'Give the frozen prompt, résumé and ranked evidence to the writer.',

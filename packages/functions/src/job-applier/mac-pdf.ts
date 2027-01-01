@@ -15,8 +15,12 @@ const reasons: Record<string, string> = {
   layout: 'Invalid résumé layout.',
 }
 
-async function macPdf(request: { html: string }, program?: string): Promise<Buffer> {
+async function macPdf(
+  request: { html: string; measure?: number },
+  program?: string,
+): Promise<Buffer> {
   const { output, failed, log } = await runMacPdf(JSON.stringify(request), program)
+  if (!failed && request.measure) return output
   const whole = output.subarray(-1024).includes('%%EOF')
   if (!failed && whole && output.subarray(0, 4).toString('latin1') === '%PDF') return output
   const [, code = '', text] = /(?:Error: )+(\w+)(?:: (.*))? \(-?\d+\)\s*$/.exec(log) ?? []
@@ -72,6 +76,10 @@ export function assertPrinted(html: string, printed: string) {
       `The PDF does not show “${firstWords(lost)}” in full. Reword this text and retry.`,
     )
 }
+
+/** What `resumeFit` says of the page, as JSON. */
+export const measureMacResume = (html: string, pages: number) =>
+  macPdf({ html: sealed(html), measure: pages })
 
 export async function printMacResume(html: string, program?: string) {
   const pdf = await macPdf({ html: sealed(html) }, program)

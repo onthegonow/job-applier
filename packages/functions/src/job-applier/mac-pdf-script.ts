@@ -1,5 +1,20 @@
 // Keep this module free of imports: preview mode compares against macPdfScript.
 
+/** The boxes of an element's words, without the spaces between them. */
+const wordBoxes = `(el) => {
+    const found = []
+    const range = document.createRange()
+    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    for (let text; (text = texts.nextNode());)
+      for (const { 0: word, index } of text.data.matchAll(/\\S+/g)) {
+        range.setStart(text, index)
+        range.setEnd(text, index + word.length)
+        // WebKit on macOS 15 also gives an empty box at the end of the line before the word.
+        found.push(...[...range.getClientRects()].filter((box) => box.width > 0))
+      }
+    return found
+  }`
+
 /**
  * Evaluated in the page, by Chromium in development and WebKit in the Mac app. The first words that
  * are cut off or hidden, or null. The words are measured without the spaces between them, because the
@@ -18,19 +33,7 @@ export const resumeMisfit = `(() => {
   const wide = [...sheet.querySelectorAll('li,.heading,.details,.links,article,header,section,p')]
     .filter((el) => el.scrollWidth > el.clientWidth + 1)
     .find((el, i, all) => !el.contains(all[i + 1] ?? null))
-  const lines = (el) => {
-    const found = []
-    const range = document.createRange()
-    const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    for (let text; (text = texts.nextNode());)
-      for (const { 0: word, index } of text.data.matchAll(/\\S+/g)) {
-        range.setStart(text, index)
-        range.setEnd(text, index + word.length)
-        // WebKit on macOS 15 also gives an empty box at the end of the line before the word.
-        found.push(...[...range.getClientRects()].filter((box) => box.width > 0))
-      }
-    return found
-  }
+  const lines = ${wordBoxes}
   const width = (el) => el.getBoundingClientRect().width
   const line = wide && fields.filter((el) => wide.contains(el)).sort((a, b) => width(b) - width(a))[0]
   const found = line ?? wide ?? fields.find((el) => {
@@ -46,7 +49,7 @@ export const resumeMisfit = `(() => {
 })()`
 
 /** The @page size and margins in CSS pixels. WebKit parses them but does not apply them here. */
-const pageBox = `(() => {
+export const pageBox = `(() => {
   const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules])
   const style = rules.filter((rule) => rule instanceof CSSPageRule).at(-1)?.style
   const px = (length) => {
@@ -92,6 +95,55 @@ const pageStarts = `((height) => {
   return pages
 })`
 
+/**
+ * How far the text is from the limit of `resumeMisfit` and of the page count, in printed lines:
+ * below zero is over it. `height` is that of a page's text, and only a page that flows may have more
+ * than one. Each line of the résumé says how many printed lines it takes and how much is on its last.
+ */
+export const resumeFit = `((height, most) => {
+  const misfit = ${resumeMisfit}
+  const sheet = document.querySelector('.page')
+  const header = document.querySelector('header')
+  const words = ${wordBoxes}
+  const fields = [...sheet.querySelectorAll('[data-field]')].filter((el) => el.textContent.trim())
+  const body = fields.filter((el) => !header.contains(el))
+  let room
+  if (sheet.matches('[data-flow]')) {
+    const pages = ${pageStarts}(height)
+    const { start, end } = pages.at(-1)
+    room = (most - pages.length + 1) * height - (end - start)
+  } else {
+    const { bottom } = sheet.getBoundingClientRect()
+    const lowest = Math.max(...body.flatMap((el) => words(el).map((box) => box.bottom)))
+    // A sheet without a height of its own grows with its text, until the page is full.
+    const probe = sheet.appendChild(document.createElement('div'))
+    probe.style.cssText = 'flex:none;height:9999px'
+    const grows = sheet.getBoundingClientRect().bottom > bottom + 1
+    room = grows ? height + 9999 - document.documentElement.scrollHeight : bottom - lowest
+    probe.remove()
+  }
+  const sample = sheet.querySelector('li') ?? body[0] ?? sheet
+  const style = getComputedStyle(sample)
+  const line = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2
+  const linesLeft = room < -1 ? -Math.ceil(-room / line) : Math.floor(Math.max(0, room) / line)
+  return {
+    linesLeft,
+    ...(misfit && linesLeft >= 0 && { cutOff: misfit }),
+    fields: fields.map((el) => {
+      const boxes = words(el)
+      const last = Math.max(...boxes.map((box) => box.bottom))
+      const tops = boxes.map((box) => box.top).sort((a, b) => a - b)
+      const text = el.textContent.match(/\\S+/g)
+      const end = boxes.filter((box) => box.bottom > last - line / 2).length
+      return {
+        field: el.dataset.field,
+        lines: tops.filter((top, i) => !i || top - tops[i - 1] > line / 2).length,
+        lastLine: text.slice(-end).join(' ').length,
+      }
+    }),
+  }
+})`
+
 // JavaScript for Automation. It never uses a print operation, so nothing can
 // reach a printer. Input and output are pipes: no personal data is on the command
 // line or in a temporary file.
@@ -117,7 +169,7 @@ function evaluate(view, source) {
   if (!json) throw new Error('layout')
   return JSON.parse(json).value
 }
-function resume(html) {
+function resume(html, most) {
   $.NSApplication.sharedApplication.setActivationPolicy($.NSApplicationActivationPolicyProhibited)
   const config = $.WKWebViewConfiguration.alloc.init
   config.websiteDataStore = $.WKWebsiteDataStore.nonPersistentDataStore
@@ -133,6 +185,9 @@ function resume(html) {
   const height = Math.round(paperHeight - top - bottom)
   view.setFrameSize($.NSMakeSize(width, height))
   until(() => evaluate(view, 'innerWidth === ' + width + ' && innerHeight === ' + height))
+  if (most)
+    return $(JSON.stringify(evaluate(view, ${JSON.stringify(resumeFit)} + '(' + height + ',' + most + ')')))
+      .dataUsingEncoding($.NSUTF8StringEncoding)
   const misfit = evaluate(view, ${JSON.stringify(resumeMisfit)})
   if (misfit) throw new Error('overflow: ' + misfit)
   const pages = evaluate(view, ${JSON.stringify(pageStarts)} + '(' + height + ')')
@@ -195,7 +250,7 @@ function read(pdf) {
 function run() {
   const input = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
   const request = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(input, $.NSUTF8StringEncoding)))
-  const output = request.read ? read(request.read) : resume(request.html)
+  const output = request.read ? read(request.read) : resume(request.html, request.measure)
   $.NSFileHandle.fileHandleWithStandardOutput.writeData(output)
   $.exit(0)
 }`

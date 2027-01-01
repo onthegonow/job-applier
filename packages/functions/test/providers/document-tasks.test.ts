@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
+import type { z } from 'zod'
 import { DocumentContext, Proposal } from '../../src/job-applier/outline.schemas.js'
 import {
   assessment,
@@ -36,7 +37,8 @@ import {
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { syntheticFiles } from '../lib/fixtures/synthetic.js'
 import { limitWait, usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
-import { documentAnswers, reviewedText } from '../lib/fixtures/areas/documents.js'
+import { documentAnswers, plainRenderer, reviewedText } from '../lib/fixtures/areas/documents.js'
+import { setEnv } from '../lib/fixtures/set-env.js'
 import { fakeProvider } from './fake-provider.js'
 import { answerAsWorker, app, mac, type Installed, type Plan } from './setup-machine.test.js'
 
@@ -145,8 +147,8 @@ async function writing(t: TestContext, installed: Installed | 'scripted', checke
     const { review } = await requestAssessment(asked)
     await completeAssessment({ ...own, revision: review.revision, ...judged })
   }
-  const generate = async () => {
-    const { runId } = await running.start('generateReviewedDocument', input)
+  const generate = async (data = input) => {
+    const { runId } = await running.start('generateReviewedDocument', data)
     writeJson(runPath({ id: '42', region: 'EU', document: 'resume' }), runId)
     return runId
   }
@@ -202,6 +204,76 @@ void test('a run has the résumé assessed first and gives that to every turn, a
   assert.deepEqual(await lookForAssessment(db, input), { findings: judged.findings })
   const { revision } = (await requestAssessment(asked, undefined, 'background')).review
   assert.deepEqual(await lookForAssessment(db, input), { asked: { ...own, revision } })
+})
+
+void test('the suggestions are measured against the page, and say what does not fit', async (t) => {
+  const { root, plan, prompts, generate, finished } = await writing(t, 'scripted')
+  setEnv(t, { JOB_APPLIER_RENDER_BUN: process.execPath })
+  writePrivate(join(root, plainRenderer.path), plainRenderer.code)
+  const [summary, sales] = [
+    '12 years in product.',
+    'Signed five customers, who all stayed for many years.',
+  ]
+  const text = summary + '\n' + sales
+  const editable = [
+    { field: 't1', text: summary },
+    { field: 't2', text: sales },
+  ]
+  const { revision } = (await requestAssessment({ ...asked, text })).review
+  await completeAssessment({ ...own, revision, ...judged })
+  const run = async (room: string, ...changes: object[]) => {
+    const folder = join(root, 'local/cv-editor')
+    const line = ({ field }: { field: string }) => `<p><span data-field="${field}"></span></p>`
+    writeJson(join(folder, 'draft.json'), { t1: summary, t2: sales })
+    writePrivate(
+      join(folder, 'template.html'),
+      `<main class="page" data-room="${room}">${editable.map(line).join('')}</main>`,
+    )
+    const [first] = draft.changes
+    const [second] = review.changes
+    const all = [{ ...second, field: 't1' }, ...changes]
+    plan({
+      answer: [
+        { ...draft, changes: [{ ...first, field: 't1' }] },
+        { ...review, changes: all },
+      ],
+    })
+    const { status, output } = await finished(
+      await generate({ ...input, resume: text, editable, lines: ['t1', 't2'], maxPages: 1 }),
+    )
+    assert.equal(status, 'completed')
+    const turns = prompts().splice(0)
+    const given = turns.map((prompt) => JSON.parse(prompt.split('\n').at(-1)!))
+    return { ...Proposal.parse(output), turns, given }
+  }
+  const fixOf = ({ overview }: Pick<z.infer<typeof Proposal>, 'overview'>) =>
+    typeof overview === 'object' ? overview.fix : ''
+  const trim = {
+    ...{ field: 't2', text: 'Signed five customers.', reason: 'Saves a line.' },
+    ...{ requirementIds: [], adds: 'wording' },
+  }
+  // The page is full. The draft takes a line more, and the review pays for it with a shorter one.
+  const fits = await run('3', trim)
+  assert.deepEqual(
+    fits.given.map(({ page, draftPage }) => [page.linesLeft, draftPage?.linesLeft]),
+    [
+      [0, undefined],
+      [0, -1],
+    ],
+  )
+  assert.ok(fits.turns.every((prompt) => prompt.includes('# Page limit')))
+  assert.equal(fixOf(fits), review.overview.fix)
+  const reasons = Object.fromEntries(fits.changes.map(({ field, reason }) => [field, reason]))
+  assert.match(reasons.t1!, /only if you also accept the shorter “Signed five customers/)
+  assert.equal(reasons.t2, trim.reason)
+  // Without one it is offered all the same, and the overview says what is wrong with it.
+  const over = await run('3')
+  assert.match(fixOf(over), /it still runs 1 line over one page\.$/)
+  assert.equal(over.changes[0].reason, review.changes[0].reason)
+  // A page that cannot be measured stops nothing. The writer still hears of the limit.
+  const unmeasured = await run('none')
+  assert.match(unmeasured.turns[0], /at most 1 page\./)
+  assert.equal(fixOf(unmeasured), review.overview.fix)
 })
 
 void test('accepted suggestions bring their assessment once the résumé says just what was reviewed', async (t) => {

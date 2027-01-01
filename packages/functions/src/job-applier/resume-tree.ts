@@ -54,6 +54,7 @@ import { covers, industriesOf } from './resume-branch-match.js'
 import {
   assembleResume,
   buildResume,
+  editedPage,
   printedResume,
   resumeFileStem,
   tailoringOf,
@@ -1029,16 +1030,6 @@ export async function exportPdf(
     writePrivate(join(row.exportFolder, name), readPrivate(pdf))
 }
 
-/** A résumé's text from the editor, as it goes to the printer. */
-const editedPage = (region: 'EU' | 'US', html: string) =>
-  ({
-    region,
-    release: { region, html_sha256: '', sha256: '' },
-    html,
-    changes: {},
-    original: '',
-    edited: { name: load(html)('h1').first().text() },
-  }) satisfies Parameters<typeof buildResume>[0]
 /** A main résumé that does not fit its page is printed over more pages. */
 const tooLong = (error: unknown) =>
   error instanceof Error && /overflows|exceeds/.test(error.message)
