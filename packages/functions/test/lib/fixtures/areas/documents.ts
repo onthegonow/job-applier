@@ -187,9 +187,15 @@ export function judgedMissing(prompt: string) {
   return { critique, validation: { ...validation, findings } }
 }
 
-/** Stands in for the PDF renderer, at its path in the data folder. It prints what it is given. */
+/**
+ * Stands in for the PDF renderer, at its path in the data folder. It prints what it is given. Asked
+ * to measure, it has 40 characters to a line, and as many lines as the page's `data-room` says.
+ */
 export const plainRenderer = {
   path: 'packages/functions/src/job-applier/pdf-renderer.ts',
-  code: `const { html, draft } = await Bun.stdin.json()
-process.stdout.write('%PDF-' + (html ?? draft.text))`,
+  code: `const { html, draft, measure } = await Bun.stdin.json()
+const fields = [...(html ?? '').matchAll(/data-field="(\\w+)"[^>]*>([^<]+)</g)].map(([, field, text]) =>
+  ({ field, lines: Math.ceil(text.length / 40), lastLine: text.length % 40 || 40 }))
+const room = JSON.parse(/data-room="(.*?)"/.exec(html)?.[1] ?? '99')
+process.stdout.write(measure ? JSON.stringify({ fields, linesLeft: fields.reduce((left, { lines }) => left - lines, room) }) :'%PDF-' + (html ?? draft.text))`,
 }

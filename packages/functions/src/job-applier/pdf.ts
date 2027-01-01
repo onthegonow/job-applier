@@ -2,8 +2,8 @@ import { join } from 'node:path'
 import PDFDocument from 'pdfkit'
 import { UnprocessableContentError } from '#pikku/error'
 import { flows } from './drafts.js'
-import { resumeMisfit } from './mac-pdf-script.js'
-import { assertPrinted, overflows, printMacResume } from './mac-pdf.js'
+import { pageBox, resumeFit, resumeMisfit } from './mac-pdf-script.js'
+import { assertPrinted, measureMacResume, overflows, printMacResume } from './mac-pdf.js'
 import { chromiumArgs, chromiumOverride, pathExists, type Region } from './storage.js'
 
 export type PrintableLetter = {
@@ -165,8 +165,10 @@ export async function renderLetterPdf(draft: PrintableLetter): Promise<Buffer> {
   return result
 }
 
-export async function printResume(html: string): Promise<Buffer> {
-  if (macApp) return printMacResume(html)
+async function inChromium(
+  html: string,
+  use: (page: import('playwright-core').Page) => Promise<Buffer>,
+): Promise<Buffer> {
   const { chromium } = await import('playwright-core')
   const macChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
   const executablePath =
@@ -186,6 +188,28 @@ export async function printResume(html: string): Promise<Buffer> {
     page.setDefaultTimeout(15_000)
     await page.emulateMedia({ media: 'print' })
     await page.setContent(html, { timeout: 15_000, waitUntil: 'load' })
+    return await use(page)
+  } finally {
+    await browser.close()
+  }
+}
+
+/** Measures with the page that `printResume` prints, at the size of its paper. The answer is JSON. */
+export async function measureResume(html: string, pages: number): Promise<Buffer> {
+  if (macApp) return measureMacResume(html, pages)
+  return inChromium(html, async (page) => {
+    const { size, margin } = await page.evaluate<{ size: number[]; margin: number[] }>(pageBox)
+    const width = Math.round(size[0] - margin[1] - margin[3])
+    const height = Math.round(size[1] - margin[0] - margin[2])
+    await page.setViewportSize({ width, height })
+    const fit = `document.fonts.ready.then(() => ${resumeFit}(${height}, ${pages}))`
+    return Buffer.from(JSON.stringify(await page.evaluate(fit)))
+  })
+}
+
+export async function printResume(html: string): Promise<Buffer> {
+  if (macApp) return printMacResume(html)
+  return inChromium(html, async (page) => {
     const misfit = await page.evaluate<string | null>(
       `document.fonts.ready.then(() => ${resumeMisfit})`,
     )
@@ -206,7 +230,5 @@ export async function printResume(html: string): Promise<Buffer> {
       await loading.destroy()
     }
     return pdf
-  } finally {
-    await browser.close()
-  }
+  })
 }

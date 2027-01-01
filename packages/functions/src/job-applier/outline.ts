@@ -322,7 +322,6 @@ export async function planResume(
     sourceHash,
     notes: JSON.stringify({ notes }),
     years: '',
-    // A résumé set up by hand keeps its own one-page rule.
     ...(maxPages && madeByApp(template) && { maxPages }),
   }
   const contextHash = hash(facts)
@@ -348,6 +347,8 @@ export async function planResume(
     view,
     snapshot: DocumentContext.parse({
       ...{ ...facts, ...key, contextHash, version },
+      // A résumé set up by hand keeps its own one-page rule.
+      ...(!madeByApp(template) && { maxPages: 1 }),
       ...(settled.length && { settled }),
     }),
   }

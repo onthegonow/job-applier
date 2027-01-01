@@ -1,5 +1,6 @@
 import { assertPlaced, editorSnapshot, hasEditor, renderDraft } from './drafts.js'
 import { desktopPdf, documentStem } from './storage.js'
+import { PageFit } from './outline.schemas.js'
 import { join } from 'node:path'
 import { load } from 'cheerio'
 import {
@@ -259,6 +260,25 @@ export async function printedResume(doc: Resume): Promise<{ html: string; pdf: B
   const pdf = await (desktopPdf({ html }) ??
     import('./pdf.js').then(({ printResume }) => printResume(html)))
   return { html, pdf }
+}
+
+/** A résumé's text from the editor, as it goes to the printer. */
+export const editedPage = (region: 'EU' | 'US', html: string) =>
+  ({
+    region,
+    release: { region, html_sha256: '', sha256: '' },
+    html,
+    changes: {},
+    original: '',
+    edited: { name: load(html)('h1').first().text() },
+  }) satisfies PublishedResume
+
+/** How far this text is from its page limit, by the layout that `printedResume` prints or refuses. */
+export async function measuredResume(region: Region, html: string, pages: number) {
+  const request = { html: tailoredHtml(editedPage(region, html)), measure: pages }
+  const fit = await (desktopPdf(request) ??
+    import('./pdf.js').then(({ measureResume }) => measureResume(request.html, pages)))
+  return PageFit.parse(JSON.parse(fit.toString('utf8')))
 }
 
 export async function buildResume(doc: Resume, dest: string): Promise<string> {

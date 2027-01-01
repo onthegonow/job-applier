@@ -67,7 +67,8 @@ export const Changes = z
       original: z.string().optional(),
       placeholder: z.string().trim().min(1).max(400).optional(),
       example: z.string().trim().min(1).max(600).optional(),
-      reason: Reason.optional(),
+      /** Longer than an answer may be, for what the app adds on the page limit. */
+      reason: z.string().trim().min(1).max(800).optional(),
       requirementIds: z.array(z.string().min(1)).max(100).optional(),
       rules: Rules,
       adds: z.enum(['evidence', 'wording']).optional(),
@@ -167,6 +168,17 @@ export const LetterFocus = z.object({
   angle: z.string().trim().min(1).max(600),
   why: z.string().trim().min(1).max(600),
 })
+/** How a résumé fits its page limit, as `resumeFit` measures it. */
+export const PageFit = z.object({
+  /** Printed lines that are still free. Below zero, those that are too many. */
+  linesLeft: z.number().int(),
+  /** Text that would be cut off at another edge than the end of the page. */
+  cutOff: z.string().optional(),
+  /** The printed lines that each field takes, and the characters on the last of them. */
+  fields: z.array(z.object({ field: z.string(), lines: z.number(), lastLine: z.number() })),
+})
+/** The same with the changes of a draft, all of them and without those that save a line. */
+export const DraftFit = PageFit.extend({ linesLeftWithoutTrims: z.number().int() })
 export const DocumentContext = GenerationKey.extend({
   sourceHash: z.string(),
   company: z.string(),
@@ -191,8 +203,10 @@ export const DocumentContext = GenerationKey.extend({
   headlineField: z.string().optional(),
   editable: z.array(EditableField),
   lines: z.array(z.string()),
-  /** Only when the person stated a length. */
+  /** One for a résumé set up by hand. Else only when the person stated a length. */
   maxPages: z.number().optional(),
+  /** How the résumé fits that now. */
+  page: PageFit.optional(),
   /** The saved assessment, by rank, when it judged exactly this résumé and these requirements. */
   assessment: z.array(AssessmentFinding).optional(),
   /** The requirements about which the person answered no for this job. */
@@ -210,6 +224,8 @@ export const Written = DocumentContext.extend({
   focus: LetterFocus.optional(),
   overview: Overview.optional(),
   questions: z.array(ResumeQuestion.omit({ id: true })).optional(),
+  /** How it fits the page limit with all changes accepted. */
+  draftPage: DraftFit.optional(),
 })
 export const Critique = z.object({
   opening: z.string().min(1),
@@ -238,7 +254,9 @@ export const Proposal = GenerationKey.extend({
   validation: Verification,
   eligible: z.boolean(),
   /** For a résumé, but not in older proposals. Some of those have it as one text. */
-  overview: z.union([Overview, z.string()]).optional(),
+  overview: z
+    .union([Overview.extend({ fix: z.string().trim().min(1).max(500) }), z.string()])
+    .optional(),
   questions: z.array(ResumeQuestion).optional(),
   /** For a letter: its sentences that are approved ones, and the job each is from. */
   reused: z.array(z.object({ text: z.string(), from: z.string() })).optional(),
@@ -283,6 +301,7 @@ export const DraftAnswer = z.object({
 })
 export const ReviewRequest = Assistant.extend({ data: Written })
 export const ReviewAnswer = z.object({ data: Written, task: AssistantTask })
+export const MeasureRequest = z.object({ data: DocumentContext, changes: Changes })
 export const ReviewedDocument = z.object({ data: Written, result: Proposal })
 export const PlacedLetter = z.object({ state: z.enum(['saved', 'suggested', 'rejected']) })
 export const DecideProposal = z.object({

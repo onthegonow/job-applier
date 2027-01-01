@@ -63,6 +63,19 @@ export const resumePrompt = [
 const parts =
   '"overview":{"issue":"…","fix":"…"},"questions":[{"question":"Have you …? If so, …","helps":"what an answer would show","example":"At …, I …, which [result]","requirementIds":["exact id"],"field":"t12"}],"changes":[{"field":"t12","text":"revised field","reason":"why this edit helps","requirementIds":["exact id"],"adds":"evidence|wording","basedOn":"A1"}]'
 
+/** When the app measured the page. It measures the draft again, and the result of the review too. */
+export const resumePagePrompt = (pages: number) =>
+  list('# Page limit', [
+    `The résumé must fit on ${pages === 1 ? 'one page' : `at most ${pages} pages`} with all your edits accepted together. This outranks every rule here about keeping wording, settled fields and few edits, but only for the lines that it needs.`,
+    'page is the app’s own measurement of the résumé as it is now. linesLeft is how many printed lines are free, and below zero how many are too many. For each editable field, lines is how many printed lines it takes, and lastLine how many characters stand on the last of them.',
+    'draftPage, when supplied, is the same measurement with every edit of the draft accepted, and linesLeftWithoutTrims without those that save a printed line. Where it is below zero, shorten until it fits.',
+    'Count printed lines: an edit that makes a field run onto one more line uses one. So first add facts by replacing words, within the lines that the field already has.',
+    'When linesLeft is below zero, or your additions need more than is free, include edits that save the missing lines. Take the wordy lines with the smallest lastLine first: cutting a few characters more than that saves a whole printed line. Prefer a shorter approved line, if one fits there. Combine a trim with an addition in one edit where you can.',
+    'Never drop a fact that a P1 requirement needs. Shorten a settled field only when no other line can give the space, and then keep its facts.',
+    'For an edit that only saves space, use adds "wording" and [] for requirementIds, and say in reason that it saves a line. Never say in a reason or the overview that the résumé fits: the app measures that and says it.',
+    'cutOff, when supplied, is text that runs over another edge, such as the header. Shorten it.',
+  ]).join('\n')
+
 export const resumeDraftPrompt = ['# Answer', 'Return only JSON {' + parts + '}.'].join('\n')
 
 export const resumeReviewPrompt = [

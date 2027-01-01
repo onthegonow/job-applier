@@ -5,9 +5,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { load } from 'cheerio'
 import { renderDraft } from '../../src/job-applier/drafts.js'
-import { assertPrinted, macPdfText, printMacResume } from '../../src/job-applier/mac-pdf.js'
+import {
+  assertPrinted,
+  macPdfText,
+  measureMacResume,
+  printMacResume,
+} from '../../src/job-applier/mac-pdf.js'
 import { assembleResume, buildResume } from '../../src/job-applier/resumes.js'
 import { jobApplierPaths, writeJson, writePrivate } from '../../src/job-applier/storage.js'
+import { PageFit } from '../../src/job-applier/outline.schemas.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
 import { fields, template } from './fixtures/invented-resume.js'
 
@@ -52,6 +58,22 @@ void test('the export prints the editor’s own text with its lines apart', mac,
     if (value) assert.ok(squash(text).includes(squash(value)), id)
   assert.match(text, /Invented line 12 end\s*\n\s*Invented line 13 end\s*\n\s*Invented line 14 end/)
   assert.match(text, /An added bullet\s*\n\s*with a second line/)
+})
+
+void test('the lines that are left on the page are those that still print', mac, async () => {
+  const page = (more: number) =>
+    renderDraft(template, { ...fields, t71: 'More\n'.repeat(more) + 'end' })
+  const measure = async (more: number) =>
+    PageFit.parse(JSON.parse((await measureMacResume(page(more), 1)).toString()))
+  const { linesLeft, fields: measured } = await measure(0)
+  assert.ok(linesLeft > 0)
+  assert.equal((await measure(linesLeft)).linesLeft, 0)
+  await printMacResume(page(linesLeft))
+  assert.equal((await measure(linesLeft + 1)).linesLeft, -1)
+  await assert.rejects(printMacResume(page(linesLeft + 1)), /overflows at “More/)
+  const t20 = measured.find(({ field }) => field === 't20')!
+  assert.equal(t20.lines, 2)
+  assert.ok(t20.lastLine < fields.t20.length / 2)
 })
 
 void test('a print that would lose text is refused, and names the text', mac, async (t) => {

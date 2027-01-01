@@ -179,6 +179,18 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
     } catch {
       // The failed step says why. The document is written without them.
     }
+    // A hand-made résumé that runs over its page cannot be exported, so the writer knows the room.
+    if (facts.maxPages) {
+      try {
+        const page = await workflow.do('Measure the page', 'measureResumePage', facts, {
+          retries: 2,
+          retryDelay: '2s',
+        })
+        facts = { ...facts, page }
+      } catch {
+        // The failed step says why. The writer is told the limit without the measurement.
+      }
+    }
     const write = { provider: chosen.provider, data: facts }
     let drafting = await workflow.do('Generate', 'startDocumentDraft', write, {
       retries: 1,
@@ -226,7 +238,7 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
           draftWait = draftNext.wait
         }
       }
-      const draft = await workflow.do(
+      let draft = await workflow.do(
         'Check the draft',
         'saveDocumentDraft',
         { data: facts, task: drafting },
@@ -236,6 +248,20 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
         retries: 2,
         retryDelay: '5s',
       })
+      // The review shortens what is too long with all the suggestions accepted.
+      if (facts.page) {
+        try {
+          const draftPage = await workflow.do(
+            'Measure the draft',
+            'measureDraftPage',
+            { data: facts, changes: draft.changes },
+            { retries: 2, retryDelay: '2s' },
+          )
+          draft = { ...draft, draftPage }
+        } catch {
+          // The failed step says why.
+        }
+      }
       const amend = { provider: chosen.provider, data: draft }
       let reviewing = await workflow.do('Review and amend', 'startDocumentReview', amend, {
         retries: 1,
@@ -283,7 +309,7 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
             reviewWait = reviewNext.wait
           }
         }
-        const result = await workflow.do(
+        let result = await workflow.do(
           'Check the review',
           'saveDocumentReview',
           { data: draft, task: reviewing },
@@ -293,6 +319,18 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
           retries: 2,
           retryDelay: '5s',
         })
+        if (facts.page) {
+          try {
+            result = await workflow.do(
+              'Measure the result',
+              'notePageLimit',
+              { data: draft, result },
+              { retries: 2, retryDelay: '2s' },
+            )
+          } catch {
+            // The failed step says why.
+          }
+        }
         if (data.document === 'letter') {
           await workflow.do(
             'Put the letter in the editor',

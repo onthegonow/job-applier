@@ -352,7 +352,7 @@ void test('a reviewed résumé says what each edit does, by the reviewer’s jud
   const input = source('resume')
   const accept = async (
     answer: object,
-    given: Pick<Draft, 'assessment' | 'settled'> = {},
+    given: Pick<Draft, 'assessment' | 'settled' | 'page'> = {},
     before: object[] = missing.before,
   ) =>
     reviewAndAmend(
@@ -387,6 +387,20 @@ void test('a reviewed résumé says what each edit does, by the reviewer’s jud
     { number: 1, status: 'partial' },
   ])
   assert.deepEqual([reworded.changes, reworded.text], [[], input.resume])
+  // On a page that is too full, a shorter line of theirs is offered all the same.
+  const page = { linesLeft: -1, fields: [] }
+  const shorter = { ...edit, text: 'Years in product.' }
+  const trim = { ...answered(shorter), ...missing }
+  for (const [given, count] of [
+    [{ settled, page }, 1],
+    [{ settled, page: { ...page, linesLeft: 0 } }, 0],
+  ] as const) {
+    const written = { ...(await writeDocument(input, async () => answered())), ...given }
+    const { changes } = await reviewAndAmend({ ...written, settled }, async () => ({
+      ...{ ...review(evidence), ...trim },
+    }))
+    assert.equal(changes.length, count)
+  }
   await assert.rejects(accept(answered(edit), {}, []), /every requirement once/)
   // An edit that changes nothing is dropped.
   const plain = { ...answered(same), ...review(evidence), ...missing }

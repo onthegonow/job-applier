@@ -368,7 +368,10 @@ export function desktopPdf(request: import('./pdf-renderer.js').RenderRequest) {
                   'The PDF renderer failed. Check the renderer installation and Chromium path.',
                 ),
           )
-        } else if (output.subarray(0, 4).toString('latin1') !== '%PDF') {
+        } else if (
+          !('measure' in request && request.measure) &&
+          output.subarray(0, 4).toString('latin1') !== '%PDF'
+        ) {
           reject(new Error('The PDF renderer returned an invalid document.'))
         } else resolve(output)
       },
