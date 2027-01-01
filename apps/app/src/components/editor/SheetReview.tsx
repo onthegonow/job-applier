@@ -25,7 +25,7 @@ export function SheetReview({ paneKey }: { paneKey: string }) {
         {m.job__sheetDisplay()}
       </Button>
       {open && (
-        <div className="order-last mt-2 max-h-60 min-w-0 basis-full space-y-3 overflow-auto rounded-lg border bg-background p-4 text-sm">
+        <div className="order-last mt-2 flex max-h-96 min-w-0 basis-full flex-col gap-3 rounded-lg border bg-background p-4 text-sm">
           <p>{m.job__sheetExplain()}</p>
           {facts.isError ? (
             m.job__failure()

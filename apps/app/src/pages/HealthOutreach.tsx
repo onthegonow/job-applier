@@ -7,6 +7,7 @@ import { Button } from '@project/blocks/ui/button'
 import { Label } from '@project/blocks/ui/label'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { Sheet } from '@project/blocks/ui/sheet'
+import { TablePanel } from '@project/blocks/ui/table'
 import { DataTable } from '@/components/DataTable'
 import { FindClinics } from '@/components/FindClinics'
 import { CompanyFetch } from '@/components/CompanySheet'
@@ -100,7 +101,7 @@ export function HealthOutreach() {
               onPick={(next) => go({ status: next })}
             />
           </div>
-          <div className="rounded-xl border bg-background p-3 shadow-sm">
+          <TablePanel>
             <DataTable
               label={m.health__title()}
               adjustable
@@ -120,7 +121,7 @@ export function HealthOutreach() {
                 reset: () => go({ kind: undefined, glp1: undefined, status: undefined }),
               }}
             />
-          </div>
+          </TablePanel>
         </>
       ) : (
         <div className="max-w-prose space-y-1 rounded-xl border bg-background p-6 text-sm">

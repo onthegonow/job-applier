@@ -32,6 +32,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@project/blocks/ui/sheet'
+import { TablePage } from '@project/blocks/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@project/blocks/ui/tabs'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { CompanyLink } from '@/components/CompanySheet'
@@ -78,7 +79,7 @@ export function Interviews() {
     return [job ? jobName(job) : title, round].filter(Boolean).join(' · ')
   }
   return (
-    <div className="mx-auto max-w-screen-xl space-y-4 py-5">
+    <TablePage className="mx-auto max-w-screen-xl">
       <div className="flex flex-wrap items-center gap-2 print:hidden">
         <h1 className="me-auto text-2xl font-semibold tracking-tight">{m.nav__interviews()}</h1>
         {current && (
@@ -133,7 +134,7 @@ export function Interviews() {
           <p className="py-6 text-sm">{m.interview__empty()}</p>
         )}
       </div>
-    </div>
+    </TablePage>
   )
 }
 

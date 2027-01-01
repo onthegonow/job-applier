@@ -6,6 +6,7 @@ import { useState, useMemo } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Archive, ArrowLeft, Share2, RefreshCw, Star } from 'lucide-react'
+import { TablePage, TablePanel } from '@project/blocks/ui/table'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
 import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
@@ -306,7 +307,7 @@ export function Tracker() {
     (j) => restoring || !min || (j.score ?? -1) >= Number(min),
   )
   return (
-    <div className="mx-auto max-w-screen-2xl space-y-5 py-5">
+    <TablePage className="mx-auto max-w-screen-2xl">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="me-auto text-2xl font-semibold tracking-tight">{m.flow__title()}</h1>
         <Button variant="outline" size="sm" asChild>
@@ -374,8 +375,8 @@ export function Tracker() {
             </div>
           )}
           <SearchStrip />
-          <div className="rounded-xl border bg-background p-3 shadow-sm">
-            <div className="mb-3 flex flex-wrap items-center gap-3">
+          <TablePanel>
+            <div className="flex flex-wrap items-center gap-3">
               <Label htmlFor="group-by">{m.flow__groupBy()}</Label>
               <NativeSelect
                 id="group-by"
@@ -485,10 +486,10 @@ export function Tracker() {
               getRowId={(row) => row.id}
               initialSorting={[{ id: 'score', desc: true }]}
             />
-          </div>
+          </TablePanel>
         </TabsContent>
       </Tabs>
       <Toaster id={archived} position="bottom-center" closeButton />
-    </div>
+    </TablePage>
   )
 }
