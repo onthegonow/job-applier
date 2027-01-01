@@ -31,6 +31,8 @@ const buttonVariants = cva(
           'h-auto w-full min-w-0 flex-col items-start gap-2 p-3 text-start whitespace-normal wrap-anywhere aria-pressed:bg-accent aria-pressed:outline-2 aria-pressed:outline-primary',
         confirm: 'min-h-12 w-full px-3 py-3 whitespace-normal',
         lg: 'h-10 px-6 has-[>svg]:px-4',
+        /** A notice that can be pressed: a few words, then a mark. */
+        pill: "h-7 gap-1 rounded-full ps-3 pe-2 text-xs [&_svg:not([class*='size-'])]:size-3.5",
         icon: 'size-9',
         'icon-sm': 'size-8',
         'icon-xs': 'size-7',

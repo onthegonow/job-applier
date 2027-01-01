@@ -186,7 +186,7 @@ export function AppShell() {
                 <div className="ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
                   <CheckClock />
                   <ActivityTray data={query.data} current={current} />
-                  <HeaderTools />
+                  <HeaderTools job={workflow} />
                 </div>
               </div>
             </TooltipProvider>
