@@ -47,7 +47,7 @@ export type Application = {
   applied: string
   hidden: boolean
   recruiter: string
-  contacts: { id: string; name: string; role: string }[]
+  contacts: { id: string; name: string; title: string; company?: string }[]
 }
 export type Filing = { threadId: string; sender: string; jobId: string; filedBy: string }
 

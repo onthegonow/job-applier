@@ -2,7 +2,7 @@ import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError } from '#pikku/error'
 import { digest } from '../job-applier/storage.js'
-import { queue } from '../job-applier/outreach.js'
+import { contactOf, queue } from '../job-applier/outreach.js'
 import { JobState } from '../job-applier/tracker.schemas.js'
 import type { Provider } from '../providers/contract.js'
 import {
@@ -111,7 +111,11 @@ async function applications(db: Store): Promise<Application[]> {
       applied: state.applied,
       hidden: !!state.hiddenFromTracker,
       recruiter: state.lead,
-      contacts: (boards[row.jobId]?.leads ?? []).map(({ id, name, role }) => ({ id, name, role })),
+      contacts: (boards[row.jobId]?.leads ?? []).map((l) => ({
+        id: l.id,
+        name: l.name,
+        ...contactOf(l, row.name ?? ''),
+      })),
     }
   })
 }

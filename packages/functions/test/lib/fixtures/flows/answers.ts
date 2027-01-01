@@ -16,7 +16,16 @@ import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
 import { mailbox, newMail, readMailbox } from '../areas/mail.js'
 import { clinicMessage, clinicsListed, contactFound, websiteOf } from '../areas/health.js'
-import { account, drafted, found, linkedInNow, patterned, send, sorted } from '../areas/outreach.js'
+import {
+  account,
+  drafted,
+  found,
+  linkedInNow,
+  patterned,
+  placed,
+  send,
+  sorted,
+} from '../areas/outreach.js'
 import { requestMailbox } from './seeds.js'
 import {
   ownFound,
@@ -122,6 +131,11 @@ export const answers: Record<string, Answer> = {
     kind: 'text',
     when: /Sort first messages that a job seeker sent/,
     answer: sorted,
+  },
+  'read where they work': {
+    kind: 'text',
+    when: /Read where each of the contacts under Data works/,
+    answer: placed,
   },
   'write the notes': {
     kind: 'text',

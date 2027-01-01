@@ -37,6 +37,11 @@ import {
   settleRun,
 } from '../../src/job-applier/outreach-run.js'
 import { saveCheck, startCheck, takeInByHand } from '../../src/job-applier/outreach-check.js'
+import {
+  askCompanies,
+  companiesDue,
+  saveCompanies,
+} from '../../src/job-applier/outreach-companies.js'
 import { draftsFrom, saveDraft, startDraft } from '../../src/job-applier/outreach-draft.js'
 import { writeTargets } from '../../src/job-applier/search-targets.js'
 import {
@@ -776,7 +781,7 @@ void test('A reused note names nothing of the earlier person, employer or job', 
   const from = {
     name: 'Alexandra Sample',
     title: 'Recruiter',
-    company: 'Fictive Holding',
+    ...{ company: 'Fictive Holding', employer: 'Fictive Holding' },
   }
   const note = (text: string, specific: string[] = []) => ({
     ...{
@@ -791,7 +796,7 @@ void test('A reused note names nothing of the earlier person, employer or job', 
   const to = {
     name: 'Dr. Robin New',
     title: 'Recruiter',
-    company: 'Invented',
+    ...{ company: 'Invented', employer: 'Invented' },
     jobTitle: 'Head of Tea',
   }
   const text = (source: ReturnType<typeof note>, next = to) => reuse(source, next)?.text
@@ -803,10 +808,11 @@ void test('A reused note names nothing of the earlier person, employer or job', 
     same: true,
   })
   // For the same job at the same employer, its words are true as they are.
-  const { company, jobTitle } = brand
-  assert.equal(text(brand, { ...to, company, jobTitle }), brand.text.replace('alex', 'Robin'))
+  const { company, employer, jobTitle } = brand
+  const there = { ...to, company, employer }
+  assert.equal(text(brand, { ...there, jobTitle }), brand.text.replace('alex', 'Robin'))
   // For another job there, the brand may be another as well.
-  assert.match(text(brand, { ...to, company }) ?? '', /for Fictive Holding's Head of Tea role/)
+  assert.match(text(brand, there) ?? '', /for Fictive Holding's Head of Tea role/)
   // The greeting stays when its sentence goes, and so does what leaned on that sentence.
   const seen = 'Hi Alex, I saw you lead hiring at Mapling.'
   const leaning = note(seen + ' \n\n Curious how. I like what you build.', [seen, 'Curious how.'])
@@ -822,6 +828,21 @@ void test('A reused note names nothing of the earlier person, employer or job', 
   assert.equal(text(note('Hello there, I would like to connect.')), undefined)
   const bad = note('Hi Alex, I like FICTIVE HOLDING a lot.')
   assert.equal(text(bad), undefined)
+  // To somebody who leads a company that the employer owns: neither of the two names stays.
+  const owned = (line: string) => ({ ...note(line), company: 'Plumb Labs', employer: 'Pome Group' })
+  const founder = 'Hi Alex, I admire Plumb Labs and applied for the Maps PM role.'
+  assert.equal(
+    text({ ...owned(founder), names: { ...brand.names, employer: ['Plumb'] } }),
+    'Hi Robin, I admire Invented and applied for the Head of Tea role.',
+  )
+  const both = owned('Hi Alex, I admire Plumb Labs, and Pome Group is a good home for it.')
+  const part = { ...to, company: 'Invented Tea' }
+  assert.equal(
+    text(both, part),
+    'Hi Robin, I admire Invented Tea, and Invented is a good home for it.',
+  )
+  // Somebody at the employer itself has no second name to put there.
+  assert.equal(text(both), undefined)
   // The next approved note takes the place of one that does not work. An adapted one is checked too.
   const drafted = (tight: boolean, answer?: string) => {
     const rows = [bad, { ...brand, lineId: 2 }]
@@ -834,6 +855,100 @@ void test('A reused note names nothing of the earlier person, employer or job', 
   assert.equal(drafted(false, 'Hi Robin, I like what Mapling builds.'), undefined)
   assert.equal(drafted(false, 'I like what Invented builds.'), undefined)
   assert.equal(drafted(false, 'Hi Robin, I like what Invented builds.')?.from, 1)
+})
+void test('A contact keeps the company of their title, and its owner only with what says so', async (t) => {
+  const at = (id: string) => `https://www.linkedin.com/in/${id}/`
+  const person = (id: string, role: string, more: object = {}) =>
+    saved('sent', at(id), { name: id, role, text: 'Hello ' + id, ...more })
+  const { db, services } = await store(t, {
+    [jobA]: {
+      account,
+      leads: [
+        person('founder', 'Founder & CEO, Plumb Labs'),
+        person('recruiter', 'Recruiter at Example'),
+        person('agent', 'Partner at Seekers'),
+        person('quiet', 'Engineer'),
+        person('one', 'Lead, Quince'),
+        person('two', 'Designer at Quince'),
+      ],
+    },
+  })
+  await importQueue(db)
+  const words = 'Example’s Plumb Labs team plans tools.'
+  const details = JSON.stringify({ match: words })
+  await db
+    .updateTable('jobApplierJobs')
+    .set({ detailsJson: details })
+    .where('jobId', '=', jobA)
+    .execute()
+  const queued = taskQueue(db)
+  let answer: object = {}
+  let asked = ''
+  setProviderForTests({
+    id: 'stand-in',
+    ...storedTask(queued, 'stand-in', {} as never),
+    status: () => Promise.reject(new Error('Not asked')),
+    start: async ({ taskId, runId, capability, deadlineMs, prompt }) => {
+      asked = prompt
+      const task = { taskId, runId, kind: capability, deadlineMs, provider: 'stand-in' }
+      await queued.store({ ...task, once: false }, Date.now(), { answer: JSON.stringify(answer) })
+    },
+  })
+  t.after(() => setProviderForTests(null))
+  const says = (id: string, company: string | null, relation: string, quote?: string) => ({
+    ...{ lead: at(id), company, relation, quote },
+  })
+  answer = {
+    contacts: [
+      says('founder', 'plumb labs', 'part', words),
+      says('recruiter', 'Example', 'same'),
+      // Words that stand nowhere, a company that no title names, and two people who agree.
+      says('agent', 'Seekers', 'part', 'Example bought Seekers.'),
+      says('quiet', 'Guessed Inc', 'part', words),
+      says('one', 'Quince', 'unknown'),
+      says('two', 'Quince', 'unknown'),
+    ],
+  }
+  assert.deepEqual(await companiesDue(db), [jobA])
+  const step = { invocationId: 'where', runId: 'where' }
+  const { task } = await askCompanies(db, { runId: 'where', jobId: jobA }, step)
+  assert.match(asked, /"title":"Founder & CEO, Plumb Labs".*Plumb Labs team plans tools/)
+  const before = (await loadBoard(db, jobA))!.leads.map(({ revision }) => revision)
+  assert.deepEqual(await saveCompanies(db, { jobId: jobA, task: task! }), { read: 6 })
+  const start = async () => ({ runId: 'none', started: false })
+  const { leads } = await outreach(services, { jobId: jobA, action: 'read' }, start)
+  assert.deepEqual(
+    leads.map(({ company, relation, source, companyId }) => [
+      ...[company, relation, source?.from, !!companyId],
+    ]),
+    [
+      ['Plumb Labs', 'part', 'record', true],
+      ['Example', 'same', undefined, false],
+      ['Seekers', 'unknown', undefined, true],
+      ['', 'unknown', undefined, false],
+      ['Quince', 'part', 'titles', true],
+      ['Quince', 'part', 'titles', true],
+    ],
+  )
+  assert.equal(leads[0].source?.quote, words)
+  assert.deepEqual(
+    leads.map(({ revision }) => revision),
+    before,
+    'a draft that is being typed is not disturbed',
+  )
+  assert.deepEqual(await companiesDue(db), [])
+  // What was sent to the founder is kept under their company, beside the employer.
+  await takeInSent(db)
+  const kept = await db
+    .selectFrom('jobApplierApprovedMessages')
+    .select(['company', 'personCompany'])
+    .where('personName', '=', 'founder')
+    .executeTakeFirst()
+  assert.deepEqual(kept, { company: 'Example', personCompany: 'Plumb Labs' })
+  // Another title can name another company.
+  const board: Board = { account, leads: [{ ...leads[0], state: 'draft' }] }
+  merge(board, { account, leads: [{ ...lead, id: at('founder'), role: 'Advisor' }] })
+  assert.equal(board.leads[0].company, undefined)
 })
 void test('A draft is an approved note to the same kind of person, and never what the person typed', async (t) => {
   const at = (id: string) => `https://www.linkedin.com/in/${id}/`
@@ -934,6 +1049,17 @@ void test('A draft is an approved note to the same kind of person, and never wha
   const early = { invocationId: 'early', runId: 'early' }
   const held = await startDraft(db, { runId: 'early', jobId: jobA }, early)
   assert.deepEqual([held.task, await hasUnsorted(db)], [null, true])
+  // One from before the company of the person was told from the employer waits as well, and keeps
+  // its kind, whatever the answer says now.
+  const second = db.updateTable('jobApplierApprovedMessages').where('lineId', '=', 3)
+  await second.set({ personCompany: null, company: 'Pome Group' }).execute()
+  const late = { ...sort(3, 'recruiter'), company: 'Invented GmbH' }
+  await saveSorted(db, { messages: [late] })
+  const [corrected] = await approvedTable(db)
+  assert.deepEqual(
+    [corrected.company, corrected.employer, corrected.group],
+    ['Invented GmbH', 'Pome Group', 'founder or executive'],
+  )
   const marked = {
     ...sort(1, 'recruiter', ['We met at the invented fair.']),
     person: ['alex'],

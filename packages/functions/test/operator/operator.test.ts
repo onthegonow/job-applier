@@ -251,6 +251,7 @@ void test('a tool returns what its page route returns, and both assistants get o
     activity: [],
     items: overview.items.filter((item) => item.jobId === '42'),
     working: [],
+    contacts: [],
   })
 
   // One list, from Pikku's own tool manifest, for the plugin and for the command line.

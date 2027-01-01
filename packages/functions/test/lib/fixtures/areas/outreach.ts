@@ -13,6 +13,8 @@ export const lead = (name: string, state = 'draft') => ({
   id: person(name),
   name,
   role: 'Recruiter',
+  // Read already, so the app does not ask about them at launch.
+  ...{ company: '', relation: 'unknown' as const },
   mutuals: null as number | null,
   connection: 'connected',
   text: 'Hello ' + name,
@@ -49,7 +51,7 @@ export const byHand = { text: 'Hello Zoë, I wrote this myself.', reply: 'Good t
 
 /** A note from long before, about a job that is not in the app. It is sorted already. */
 export const earlier = {
-  ...{ name: 'Toni Madeup', title: 'Head of Baking', company: 'Quux Bakeries' },
+  ...{ name: 'Toni Madeup', title: 'Head of Baking', employer: 'Quux Bakeries' },
   ...{ jobTitle: 'Bread Planner', text: 'Hi Toni, your bakery looks fun. Shall we talk?' },
   ...{ jobId: '', profile: null, at: Date.UTC(2026, 0, 5), outcome: 'pending' as const },
 }
@@ -79,7 +81,7 @@ export const patterned = ({ prompt }: Asked) => {
 export const found = {
   id: person('noor-invented'),
   name: 'Noor Invented',
-  role: 'Product Director',
+  role: 'Product Director at Plumb Invented',
   mutuals: 1,
   connection: 'none',
   about: 'Leads the synthetic product team.',
@@ -88,6 +90,15 @@ export const newcomer = { ...found, text: 'Hello Noor, I wrote this myself.' }
 
 type Asked = { prompt: string }
 const dataOf = ({ prompt }: Asked) => JSON.parse(prompt.slice(prompt.lastIndexOf('Data: ') + 6))
+/** The assistant reads the company after the last "at" of a title, as the titles here give it. */
+export const placed = (task: Asked) => {
+  const { contacts } = dataOf(task) as { contacts: { lead: string; title: string }[] }
+  return {
+    contacts: contacts.map(({ lead, title }) => ({
+      ...{ lead, company: title.split(' at ')[1] ?? null, relation: 'unknown', quote: null },
+    })),
+  }
+}
 /** The assistant sorts every message as one to a hiring manager, about the first kind of role. */
 export const sorted = (task: Asked) => {
   const { messages, roles } = dataOf(task) as {

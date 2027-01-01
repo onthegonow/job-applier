@@ -12,6 +12,7 @@ import type { OutreachCheck, OutreachCheckAnswer } from './outreach.schemas.js'
 import {
   active,
   browserRun,
+  contactOf,
   contactedElsewhere,
   importQueue,
   inTransaction,
@@ -67,6 +68,9 @@ const Found = z.object({ account: linkedInProfile, people: z.array(Seen).max(500
 export const CheckAnswer = z.union([Blocked, Found])
 
 type Person = Pick<Lead, 'id' | 'name' | 'connection' | 'thread'> & {
+  /** The application's employer and what is known of their own company. */
+  title: string
+  company?: string
   written: string | null
   /** When a send with an unknown outcome began. Only what was sent since can be that message. */
   since: string | null
@@ -99,13 +103,19 @@ async function covered(s: Services) {
     ([jobId, b]) => active(list.find((job) => job.id === jobId)) && b.leads.some(watched),
   )
   const people = new Map<string, Person>()
-  for (const l of on.flatMap(([, b]) => b.leads.filter(watched))) {
+  const all = on.flatMap(([jobId, b]) =>
+    b.leads.filter(watched).map((l) => ({
+      l,
+      about: contactOf(l, list.find((job) => job.id === jobId)?.company ?? ''),
+    })),
+  )
+  for (const { l, about } of all) {
     const { id, name, connection, thread, state, sentAt, claimedAt } = l
     const written = state === 'sent' && sentAt ? new Date(sentAt).toISOString() : null
     const since = state === 'uncertain' && claimedAt ? new Date(claimedAt).toISOString() : null
     // Of one person on two applications, the message that went out says more than a draft.
     if (written || since || !people.has(id))
-      people.set(id, { id, name, connection, thread, written, since })
+      people.set(id, { id, name, ...about, connection, thread, written, since })
   }
   return { jobIds: on.map(([jobId]) => jobId), people: [...people.values()] }
 }
@@ -281,7 +291,7 @@ export async function takeInByHand(db: Store, note: z.infer<typeof SentNote>) {
   return inTransaction(db, async (tx) => {
     const kept = await recordMessage(tx, {
       ...{ jobId, profile, text, at, outcome },
-      ...{ name: note.name, title: note.title, company: note.company, jobTitle: note.jobTitle },
+      ...{ name: note.name, title: note.title, employer: note.company, jobTitle: note.jobTitle },
     })
     const added = !!kept?.added
     const found = jobId && profile ? await loadLead(tx, jobId, profile) : undefined

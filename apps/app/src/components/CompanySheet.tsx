@@ -33,18 +33,24 @@ import { whatFailed } from '@/lib/preview'
 import { trackerKey, useTracker, type Job } from '@/lib/tracker'
 
 /** `beside` is where it opens on a page whose text should stay in sight, until it is moved there. */
-type Selection = { companyId: string; name: string; beside?: 'left' }
+type Selection = { companyId: string; name: string; beside?: 'left'; within?: Within }
+export type Contact = Awaited<ReturnType<typeof desktop.post<'/editor/outreach'>>>['leads'][number]
+/** How the company of a contact belongs to the employer of the job, with what says so. */
+type Within = Pick<Contact, 'relation' | 'source'> & { employer: string }
 const CompanyContext = createContext<(selection: Selection, opener: HTMLElement) => void>(() => {})
 
 /** The employer of a job, by the job or by its name, as a link that opens what is known of it. */
 export function CompanyLink({
   jobId,
   name,
+  of,
   beside,
   size = 'inline',
 }: {
   jobId?: string
   name?: string
+  /** A company that is no employer here, such as the one a contact leads. */
+  of?: Omit<Selection, 'beside'>
   beside?: Selection['beside']
   /** One of `words` for a name inside a line of text of that size. */
   size?: 'inline' | 'words' | `words-${'xs' | 'base' | 'xl'}`
@@ -52,16 +58,17 @@ export function CompanyLink({
   const { data } = useTracker()
   const job = data?.jobs.find((row) => (jobId ? row.id === jobId : row.company === name))
   const open = useContext(CompanyContext)
-  const label = name ?? job?.company ?? ''
-  if (!job) return asI18n(label)
+  const company = of ?? (job && { companyId: job.companyId, name: job.company })
+  const label = name ?? company?.name ?? ''
+  if (!company) return asI18n(label)
   return (
     <Button type="button" asChild variant="link" size={size}>
       <a
-        href={'#company-' + job.companyId}
+        href={'#company-' + company.companyId}
         aria-haspopup="dialog"
         onClick={(event) => {
           event.preventDefault()
-          open({ companyId: job.companyId, name: job.company, beside }, event.currentTarget)
+          open({ ...company, beside }, event.currentTarget)
         }}
       >
         {asI18n(label)}
@@ -234,6 +241,20 @@ const useCompany = (companyId: string) =>
         : false,
   })
 
+/** Whether the company belongs to the employer of the job, and where that is said. */
+function Belongs({ employer, relation, source }: Within) {
+  if (relation !== 'part' || !source)
+    return <p className="text-sm text-muted-foreground">{m.co__relationUnknown({ employer })}</p>
+  return (
+    <div className="space-y-1">
+      <p className="text-sm font-medium">{m.co__partOf({ employer })}</p>
+      <p className="text-xs leading-5 text-muted-foreground">
+        {m[`co__said_${source.from}`]({ employer, quote: source.quote })}
+      </p>
+    </div>
+  )
+}
+
 /** What is known of a company, with its sources. `start` looks it up when nobody has yet. */
 export function CompanyFacts({ companyId, start }: { companyId: string; start?: boolean }) {
   const query = useCompany(companyId)
@@ -388,7 +409,8 @@ function Profile({ selection, restore }: { selection: Selection; restore: () => 
           </div>
         </div>
       </SheetHeader>
-      <div className="min-h-0 overflow-y-auto px-5 pb-6">
+      <div className="min-h-0 space-y-4 overflow-y-auto px-5 pb-6">
+        {selection.within && <Belongs {...selection.within} />}
         <CompanyFacts companyId={companyId} start />
       </div>
     </SheetContent>

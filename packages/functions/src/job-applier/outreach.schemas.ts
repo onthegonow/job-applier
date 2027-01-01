@@ -10,10 +10,30 @@ export const OutreachInput = z.object({
   revision: z.string().optional(),
   text: z.string().max(6000).optional(),
 })
-export const OutreachLead = z.object({
+/** Where a contact works, apart from the employer of the job. */
+export const ContactCompany = z.object({
+  /** As their title gives it. '' when they name none, and left out until it was read. */
+  company: z.string().optional(),
+  /**
+   * `same` is the employer itself. `part` belongs to the employer, which a source says: a contact
+   * who leads such a company is a contact for this job. `unknown` says nothing against anybody.
+   */
+  relation: z.enum(['same', 'part', 'unknown']).optional(),
+  source: z
+    .object({
+      from: z.enum(['posting', 'record', 'titles', 'profile', 'website']),
+      /** The words that say it, or for `titles` the people who all give this company. */
+      quote: z.string(),
+    })
+    .optional(),
+})
+export const OutreachLead = ContactCompany.extend({
   id: z.string(),
   name: z.string(),
+  /** Their full title as it stands on LinkedIn. */
   role: z.string(),
+  /** Their company in the app, when it is not the employer itself. */
+  companyId: z.string().optional(),
   mailUpdate: z.string().optional(),
   mutuals: z.number().nullable(),
   mutualProfiles: z
@@ -99,6 +119,7 @@ export const OutreachDraft = OutreachRun.extend({ jobId: JobId })
 export const OutreachDrafting = z.object({ task })
 export const OutreachDraftAnswer = OutreachJob.extend({ task: StartedTextTask })
 export const OutreachDrafted = z.object({ drafted: z.number() })
+export const OutreachCompaniesRead = z.object({ read: z.number() })
 export const OutreachCheck = OutreachRun
 export const OutreachChecking = z.object({ task })
 export const OutreachCheckAnswer = OutreachRun.extend({ task: StartedTextTask })

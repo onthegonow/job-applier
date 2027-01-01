@@ -201,11 +201,43 @@ export const linkedinOutreach = pikkuWorkflowFunc({
 // started after each outreach run and at launch, for whoever has no draft by then.
 export const writeOutreachDrafts = pikkuWorkflowFunc({
   description:
-    'Write a draft for each person found for one application, from the messages the person approved before.',
+    'Read where the people found for one application work, and write a draft for each, from the messages the person approved before.',
   auth: false,
   input: OutreachJob,
   output: OutreachDrafted,
   func: async (_services, data, { workflow }) => {
+    // First, because a draft is written to somebody as part of their own company.
+    const reading = await workflow.do(
+      'Ask where they work',
+      'askOutreachCompanies',
+      { runId: workflow.runId, jobId: data.jobId },
+      { retries: 2, retryDelay: '5s' },
+    )
+    if (reading.task) {
+      try {
+        await workflow.do('Wait for their companies', 'waitForTextTask', reading.task, {
+          retries: 2,
+          retryDelay: '2s',
+          compensate: false,
+        })
+        await workflow.do(
+          'Save their companies',
+          'saveOutreachCompanies',
+          { jobId: data.jobId, task: reading.task },
+          { retries: 2, retryDelay: '5s' },
+        )
+        await workflow.do('Clear the question', 'clearTextTask', reading.task, {
+          retries: 2,
+          retryDelay: '5s',
+        })
+      } catch (error) {
+        await workflow.do('Settle the failed question', 'clearTextTask', reading.task, {
+          retries: 2,
+          retryDelay: '5s',
+        })
+        throw new Error((error as Error).message)
+      }
+    }
     const drafting = await workflow.do(
       'Ask for the drafts',
       'draftOutreachNotes',

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import type { Insertable, Kysely, Selectable } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
+import { companyIdFor } from './companies.js'
 import type { GoogleSheetsGateway } from './google-sheets.js'
 import { jobApplierPaths, readJson } from './storage.js'
 import { defaultApprovalSeconds } from '../lib/outreach-approval.js'
@@ -96,6 +97,9 @@ const lead = (r: LeadRow): Lead => ({
   about: r.about ?? undefined,
   draft: r.draft ?? undefined,
   draftFrom: r.draftFrom ?? undefined,
+  company: r.company ?? undefined,
+  relation: (r.companyRelation as Lead['relation'] | null) ?? undefined,
+  source: r.companySource ? JSON.parse(r.companySource) : undefined,
 })
 const flag = (value?: boolean) => (value === undefined ? null : Number(value))
 const columns = (l: Lead) => ({
@@ -120,7 +124,27 @@ const columns = (l: Lead) => ({
   about: l.about ?? null,
   draft: l.draft ?? null,
   draftFrom: l.draftFrom ?? null,
+  company: l.company ?? null,
+  companyRelation: l.relation ?? null,
+  companySource: l.source ? JSON.stringify(l.source) : null,
 })
+/**
+ * A person as an assistant is told of them: the full title, where they work, and how that belongs
+ * to the employer. All three are facts about them, never a check of whom to write to.
+ */
+export function contactOf(l: Lead, employer: string) {
+  const { role: title, company, relation, source } = l
+  return {
+    title,
+    ...(company && { company }),
+    ...(company &&
+      relation !== 'same' && {
+        companyRelation:
+          relation === 'part' ? `part of ${employer}` : `relation to ${employer} not known`,
+        relationSource: source && `${source.from}: ${source.quote}`,
+      }),
+  }
+}
 const board = (r: BoardRow, leads: Lead[]): Board => ({
   leads,
   account: r.account ?? undefined,
@@ -383,6 +407,9 @@ export function merge(b: Board, result: SearchResult) {
       if (['draft', 'queued', 'blocked'].includes(prior.state)) prior.state = 'draft'
       prior.revision = randomUUID()
     }
+    // Another title can name another company, so it is read again.
+    if (prior.role !== x.role)
+      Object.assign(prior, { company: undefined, relation: undefined, source: undefined })
     Object.assign(prior, {
       role: x.role,
       name: x.name,
@@ -543,6 +570,7 @@ export async function outreach(
       const mail = updates.filter((e) => e.contact === l.id && l.sentAt && e.occurredAt >= l.sentAt)
       return {
         ...l,
+        companyId: l.company && l.relation !== 'same' ? companyIdFor(l.company) : undefined,
         duplicate: elsewhere.has(l.id),
         from: sources.get(l.id),
         stopped: stop?.stopped === l.id ? stop.why : undefined,
