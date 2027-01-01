@@ -109,75 +109,87 @@ void test('what loads open pages again, and what main does not bring in by itsel
   assert.match(waitsForPerson(['bun.lock'], 'all')!, /new dependencies/)
 })
 
-/** A repo with one file on main, and a way to add a commit to any branch. */
-function repository(t: TestContext) {
+type Step = [name: string, on: string | null, branch: string, file: string, text: string]
+/**
+ * A repo with these commits, each on top of an earlier one and with one file changed. Git makes all
+ * of them in one go: a process for each step of each commit took longer than what is tested.
+ */
+function repository<const S extends Step[]>(t: TestContext, ...steps: S) {
   const repo = mkdtempSync(join(tmpdir(), 'dev-deploy-'))
   t.after(() => rmSync(repo, { recursive: true, force: true }))
-  const by = { NAME: 'Test', EMAIL: 'test@example.test' }
-  const env = {
-    ...process.env,
-    ...Object.fromEntries(
-      Object.entries(by).flatMap(([name, value]) =>
-        ['AUTHOR', 'COMMITTER'].map((who) => [`GIT_${who}_${name}`, value]),
-      ),
-    ),
-  }
-  const run = (program: string, ...args: string[]) => {
-    const done = spawnSync(program, args, { cwd: repo, encoding: 'utf8', env })
+  const git = (args: string[], input?: string) => {
+    const done = spawnSync('git', args, { cwd: repo, encoding: 'utf8', input })
     assert.equal(done.status, 0, done.stderr)
     return done.stdout.trim()
   }
-  const git = (...args: string[]) => run('git', ...args)
-  // In one shell, because starting a process from here takes longer than git does.
-  const steps =
-    'git checkout -q -B "$1" "$0" && printf %s "$3" > "$2" && git add . && git commit -qm "$1$2" && git rev-parse HEAD'
-  const commit = (on: string, branch: string, file: string, text: string) => ({
-    branch,
-    commit: run('sh', '-c', steps, on, branch, file, text),
-  })
-  git('init', '-q')
-  git('commit', '-q', '--allow-empty', '-m', 'Start')
-  return { repo, git, commit, main: commit('HEAD', 'main', 'a.txt', 'one').commit }
+  const data = (text: string) => `data ${Buffer.byteLength(text)}\n${text}\n`
+  const mark = (name: string) => `:${steps.findIndex((step) => step[0] === name) + 1}`
+  const history = steps.map(
+    ([name, on, branch, file, text], i) =>
+      `commit refs/heads/${branch}\nmark ${mark(name)}\n` +
+      `committer Test <test@example.test> ${1_800_000_000 + i} +0000\n` +
+      data(`${branch} ${file}`) +
+      (on === null ? '' : `from ${mark(on)}\n`) +
+      `M 100644 inline ${file}\n${data(text)}\nget-mark ${mark(name)}\n`,
+  )
+  git(['init', '-q'])
+  const ids = git(['fast-import', '--quiet', '--force'], history.join('')).split('\n')
+  const commits = Object.fromEntries(
+    steps.map(([name, , branch], i) => [name, { branch, commit: ids[i]! }]),
+  ) as Record<S[number][0], { branch: string; commit: string }>
+  return {
+    repo,
+    show: (commit: string, file: string) => git(['show', `${commit}:${file}`]),
+    commits,
+  }
 }
 
 // Many small git calls, which take seconds on a busy Mac.
 const patient = { timeout: 20_000 }
 void test('unmerged branches stay loaded together, and go once main has them', patient, (t) => {
-  const { repo, git, commit, main } = repository(t)
-  const a = commit(main, 'feat/a', 'a.txt', 'two')
-  const b = commit(main, 'feat/b', 'b.txt', 'b')
+  const { repo, show, commits } = repository(
+    t,
+    ['main', null, 'main', 'a.txt', 'one'],
+    ['a', 'main', 'feat/a', 'a.txt', 'two'],
+    ['b', 'main', 'feat/b', 'b.txt', 'b'],
+    ['c', 'main', 'feat/c', 'a.txt', 'three'],
+    ['newer', 'main', 'feat/a', 'a.txt', 'four'],
+    ['d', 'main', 'feat/d', 'a.txt', 'five'],
+    // The first branch merged by a rebase, so under another ID, and then main went on.
+    ['other', 'main', 'main', 'other.txt', 'x'],
+    ['rebased', 'other', 'main', 'a.txt', 'two'],
+    ['later', 'rebased', 'main', 'a.txt', 'two, and more'],
+  )
+  const { a, b, c, d, newer } = commits
+  const [main, later] = [commits.main.commit, commits.later.commit]
   const first = combine(repo, main, main, a)
   const both = combine(repo, main, first.to, b)
   assert.deepEqual(both.branches, ['feat/a', 'feat/b'])
-  assert.equal(git('show', both.to + ':a.txt') + git('show', both.to + ':b.txt'), 'twob')
+  assert.equal(show(both.to, 'a.txt') + show(both.to, 'b.txt'), 'twob')
   // Asked again without a branch, as a pull of main is.
   assert.equal(combine(repo, main, both.to).to, both.to)
-  const c = commit(main, 'feat/c', 'a.txt', 'three')
   assert.throws(() => combine(repo, main, both.to, c), /feat\/c conflicts with feat\/a in a\.txt/)
   assert.deepEqual(combine(repo, main, both.to, c, ['feat/a']).branches, ['feat/b', 'feat/c'])
   assert.equal(combine(repo, main, both.to, undefined, ['feat/a', 'feat/b']).to, main)
   // A newer commit of the same branch takes the place of the older one.
-  const newer = commit(main, 'feat/a', 'a.txt', 'four')
-  assert.equal(git('show', combine(repo, main, both.to, newer).to + ':a.txt'), 'four')
-  // Merged by a rebase, so under another ID, and then main went on.
-  commit(main, 'main', 'other.txt', 'x')
-  git('cherry-pick', a.commit)
-  const { commit: later } = commit('HEAD', 'main', 'a.txt', 'two, and more')
+  assert.equal(show(combine(repo, main, both.to, newer).to, 'a.txt'), 'four')
   assert.deepEqual(combine(repo, later, both.to).branches, ['feat/b'])
   assert.equal(combine(repo, later, first.to).to, later)
-  const d = commit(main, 'feat/d', 'a.txt', 'five')
   assert.throws(() => combine(repo, later, later, d), /feat\/d conflicts with main/)
 })
 
 void test('a branch that holds older copies of what is on main is told to rebase', (t) => {
-  const { repo, git, commit, main } = repository(t)
-  const base = commit(main, 'feat/base', 'a.txt', 'two')
-  const top = commit(base.commit, 'feat/top', 'b.txt', 'mine')
-  commit(main, 'main', 'b.txt', 'theirs')
-  git('cherry-pick', base.commit)
-  const now = git('rev-parse', 'HEAD')
+  const { repo, commits } = repository(
+    t,
+    ['main', null, 'main', 'a.txt', 'one'],
+    ['base', 'main', 'feat/base', 'a.txt', 'two'],
+    ['top', 'base', 'feat/top', 'b.txt', 'mine'],
+    ['theirs', 'main', 'main', 'b.txt', 'theirs'],
+    ['rebased', 'theirs', 'main', 'a.txt', 'two'],
+  )
+  const now = commits.rebased.commit
   assert.throws(
-    () => combine(repo, now, now, top),
+    () => combine(repo, now, now, commits.top),
     /older copies of 1 commits.+Rebase it onto main/,
   )
 })
@@ -187,7 +199,9 @@ void test('code that Bun runs with a function twice, or cannot load, is not depl
   t.after(() => rmSync(folder, { recursive: true, force: true }))
   const put = (file: string, ...lines: string[]) =>
     writeFileSync(join(folder, file), lines.join('\n'))
-  put('tsconfig.json', '{ "include": ["*.ts"] }')
+  // Only the smallest library: reading all of them takes most of the time.
+  const compilerOptions = { lib: ['es5'], types: [] }
+  put('tsconfig.json', JSON.stringify({ compilerOptions, include: ['*.ts'] }))
   // What git makes of two branches that each have the function, without a conflict.
   const copy = 'export async function twice() {}'
   put('code.ts', copy, 'export const two = 2', copy)
@@ -208,12 +222,16 @@ void test('code that Bun runs with a function twice, or cannot load, is not depl
 })
 
 void test('a deploy ends well only when the API says that it started on the new code', async (t) => {
-  const { repo, commit, main } = repository(t)
-  const code = 'packages/functions/src/'
-  mkdirSync(join(repo, code), { recursive: true })
-  const { commit: older } = commit(main, 'main', code + 'a.ts', '1')
-  const { commit: newer } = commit(older, 'main', code + 'a.ts', '2')
-  const { commit: page } = commit(newer, 'main', 'b.txt', 'only a page')
+  const code = 'packages/functions/src/a.ts'
+  const { repo, commits } = repository(
+    t,
+    ['older', null, 'main', code, '1'],
+    ['newer', 'older', 'main', code, '2'],
+    ['page', 'newer', 'main', 'b.txt', 'only a page'],
+  )
+  const [older, newer, page] = [commits.older, commits.newer, commits.page].map(
+    ({ commit }) => commit,
+  )
   let says: string | undefined = older
   const api = createHttpServer((_, answer) => answer.end(JSON.stringify({ commit: says })))
   t.after(() => api.close())

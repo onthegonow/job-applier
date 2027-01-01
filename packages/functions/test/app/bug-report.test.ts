@@ -48,11 +48,15 @@ void test('the details hold names and codes from the app and no private text', a
 })
 
 void test('an error code or name that is really text is left out', async (t) => {
-  for (const planted of ['Robin Example', 'robin@example.org', '/Users/robin', 'x\nCc: a@b.c']) {
-    const { services, start, settled } = await setup(t, async () => {
-      throw Object.assign(new Error('x'), { code: planted, name: planted })
-    })
-    const { runId } = await start()
+  let planted = ''
+  const { services, start, settled } = await setup(t, async () => {
+    throw Object.assign(new Error('x'), { code: planted, name: planted })
+  })
+  const texts = ['Robin Example', 'robin@example.org', '/Users/robin', 'x\nCc: a@b.c']
+  for (const [i, text] of texts.entries()) {
+    planted = text
+    const requestId = `00000000-0000-4000-8000-00000000000${i}`
+    const { runId } = await start(undefined, { jobId: String(i), requestId })
     await settled()
     const report = await bugReport(services, { goal: 'other', runId })
     assert.match(report.details, /^Error code: none$/m)

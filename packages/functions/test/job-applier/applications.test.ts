@@ -1,6 +1,7 @@
 import { test, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -101,14 +102,14 @@ function fixture() {
   }
 }
 
-/** Prints the page's own markup as the PDF. scripts/test-packaged-pdf.mjs prints a tailored résumé
+/** Prints the request with the page's own markup as the PDF. A shell starts many times faster than
+ * Bun, which the app uses. scripts/test-packaged-pdf.mjs prints a tailored résumé
  * with the real Chromium, in the same CI job. */
 function standInPrinter(t: TestContext, root: string) {
-  setEnv(t, { JOB_APPLIER_ROOT: root, JOB_APPLIER_RENDER_BUN: process.execPath })
-  writePrivate(
-    join(root, 'packages/functions/src/job-applier/pdf-renderer.ts'),
-    `process.stdout.write('%PDF-' + (await Bun.stdin.json()).html)`,
-  )
+  const printer = join(root, 'printer')
+  writePrivate(printer, `#!/bin/sh\nprintf '%%PDF-'\ncat`)
+  chmodSync(printer, 0o700)
+  setEnv(t, { JOB_APPLIER_ROOT: root, JOB_APPLIER_RENDER_BUN: printer })
 }
 
 void test('reuses verified master bytes, blocks stale approval and serializes submission attempts', async (t) => {
@@ -267,7 +268,9 @@ void test('a tailored résumé prints only the changed text', async (t) => {
   )
   const result = await buildResume(doc, join(f.paths.applier, '42', 'tailored'))
   const html = readFileSync(result.replace(/\.pdf$/, '.html'), 'utf8')
-  assert.equal(readFileSync(result, 'utf8'), '%PDF-' + html)
+  const printed = readFileSync(result, 'utf8')
+  assert.match(printed, /^%PDF-/)
+  assert.equal(JSON.parse(printed.slice(5)).html, html)
   assert.match(html, /Tailored title/)
   assert.match(html, /Specific summary/)
   assert.match(html, /Designed an accessible tool/)

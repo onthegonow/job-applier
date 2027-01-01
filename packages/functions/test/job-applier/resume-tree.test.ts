@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { z } from 'zod'
@@ -47,20 +47,26 @@ async function setup(t: TestContext) {
   const { root, access, db, content } = server
   const home = join(root, 'home')
   setMachineForTests({ env: {}, home, exists: () => false })
-  // Prints the page's own markup, and refuses a page that asks for it.
+  // Prints the request with the page's markup, and refuses a page that asks for it. A shell, because
+  // this happens for every résumé and Bun takes many times longer to start.
   const { JOB_APPLIER_RENDER_BUN: bun } = process.env
-  process.env.JOB_APPLIER_RENDER_BUN = process.execPath
+  const printer = put(
+    join(root, 'printer'),
+    `#!/bin/sh
+page=$(cat)
+pages=
+case $page in *'Too long'*)
+  case $page in *data-flow*) pages='/Type /Page /Type /Page ' ;;
+  *) echo 'The résumé exceeds one page.' >&2; exit 1 ;; esac ;;
+esac
+printf '%%PDF-%s%s' "$pages" "$page"`,
+  )
+  chmodSync(printer, 0o700)
+  process.env.JOB_APPLIER_RENDER_BUN = printer
   t.after(() => {
     if (bun === undefined) delete process.env.JOB_APPLIER_RENDER_BUN
     else process.env.JOB_APPLIER_RENDER_BUN = bun
   })
-  put(
-    join(root, 'packages/functions/src/job-applier/pdf-renderer.ts'),
-    `const { html } = await Bun.stdin.json()
-const long = html.includes('Too long')
-if (long && !html.includes('data-flow')) throw Error('The résumé exceeds one page.')
-process.stdout.write('%PDF-' + (long ? '/Type /Page /Type /Page ' : '') + html)`,
-  )
   t.after(() => setMachineForTests(null))
   put(join(root, 'outputs/opportunity-scout/jobs.json'), {
     41: { company: 'Acme', title: 'Baker', review: { location: 'Berlin, Germany' }, versions: [] },

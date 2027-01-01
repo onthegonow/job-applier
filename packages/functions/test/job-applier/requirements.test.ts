@@ -462,30 +462,15 @@ const found = (quote: string, existingId?: string): FakeReply => ({
 })
 const quota: TaskError = { code: 'quota', message: 'Limit.', effects: 'none' }
 
-void test('a reading waits out a limit, is asked again after a made-up quote, and runs once', async (t) => {
-  const answers = [{ error: quota }, found('Lead nine zeppelins.'), found('Lead two zeppelins.')]
-  const app = await reading(t, answers)
-  assert.equal((await app.read()).state, 'none')
-  const [first, second] = await Promise.all([app.start(), app.start()])
-  assert.equal(first.extraction.runId, second.extraction.runId)
-  const { state, count, problem } = await app.ended()
-  assert.deepEqual({ state, count, problem }, { state: 'done', count: 1, problem: null })
-  assert.equal((await app.start()).started, false)
-  assert.equal((await app.runs.listRuns({ workflowName: 'extractRequirements' })).length, 1)
-  assert.deepEqual(
-    app.provider.calls.map(({ prompt }) => /earlier answer was refused/.test(prompt)),
-    [false, false, true],
-  )
-  const { rows } = await sql`select data,result from workflow_step`.execute(app.db)
-  assert.doesNotMatch(JSON.stringify(rows), /zeppelins|crews/)
-})
-
-void test('a reading that is wrong twice saves nothing, says why and can be started again', async (t) => {
+void test('a reading waits out a limit, runs once, and after two wrong answers saves nothing', async (t) => {
   const wrong = found('Lead nine zeppelins.')
   const none = { answer: JSON.stringify({ requirements: [] }) }
   const right = found('Lead two zeppelins.')
   const prioritized = found('Lead two zeppelins.', requirementId('Leads two crews'))
-  const app = await reading(t, [wrong, wrong, none, none, right, prioritized])
+  const answers = [wrong, wrong, none, none, { error: quota }, wrong, right, prioritized]
+  const app = await reading(t, answers)
+  const runs = async () => (await app.runs.listRuns({ workflowName: 'extractRequirements' })).length
+  assert.equal((await app.read()).state, 'none')
   await app.start()
   const failed = await app.ended()
   assert.deepEqual([failed.state, failed.count], ['failed', 0])
@@ -495,8 +480,21 @@ void test('a reading that is wrong twice saves nothing, says why and can be star
   // Two answers without any mean that the posting has none. Only the person has it read again.
   assert.deepEqual([(await app.ended()).state, (await app.read()).count], ['done', 0])
   assert.equal((await app.start()).started, false)
-  assert.equal((await app.start(true)).started, true)
-  assert.equal((await app.ended()).count, 1)
+
+  // Asked twice at once, it runs once. It waits out a limit and is asked again after a made-up quote.
+  const before = await runs()
+  const [first, second] = await Promise.all([app.start(true), app.start(true)])
+  assert.equal(first.extraction.runId, second.extraction.runId)
+  const { state, count, problem } = await app.ended()
+  assert.deepEqual({ state, count, problem }, { state: 'done', count: 1, problem: null })
+  assert.equal((await app.start()).started, false)
+  assert.equal(await runs(), before + 1)
+  assert.deepEqual(
+    app.provider.calls.slice(4).map(({ prompt }) => /earlier answer was refused/.test(prompt)),
+    [false, false, true],
+  )
+  const { rows } = await sql`select data,result from workflow_step`.execute(app.db)
+  assert.doesNotMatch(JSON.stringify(rows), /zeppelins|crews/)
 
   // One read before there were priorities gets them only when it is asked for, and stays usable.
   assert.equal((await app.start(true)).started, false)
@@ -504,8 +502,8 @@ void test('a reading that is wrong twice saves nothing, says why and can be star
   await sql`update job_applier_catalog_rows set cells_json=replace(cells_json,${priority},'')`.execute(
     app.db,
   )
-  const { state, count, prioritized: done } = await app.ended()
-  assert.deepEqual([state, count, done], ['done', 1, false])
+  const old = await app.ended()
+  assert.deepEqual([old.state, old.count, old.prioritized], ['done', 1, false])
   assert.equal((await app.start()).started, false)
   assert.equal((await app.start(true)).started, true)
   const { count: kept, prioritized: now } = await app.ended()

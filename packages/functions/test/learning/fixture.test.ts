@@ -1,10 +1,11 @@
 // Shared by the learning tests; it has none of its own. Synthetic résumés in a temporary folder and
 // a database with every migration.
-import { mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 import type { Proposal } from '../../src/job-applier/outline.schemas.js'
+import { sql } from 'kysely'
 import type { z } from 'zod'
 import { resume } from '../../src/job-applier/drafts.js'
 import { jobApplierPaths, writeJson, writePrivate } from '../../src/job-applier/storage.js'
@@ -13,7 +14,7 @@ import type { DecisionDetails } from '../../src/learning/learning.schemas.js'
 import { saveJobSearch } from '../../src/job-applier/onboarding.js'
 import { importJobs } from '../../src/job-applier/tracker.js'
 import { resumeFields, resumeTemplate } from '../lib/fixtures/areas/documents.js'
-import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
+import { freshDatabase, openDatabase, scratchFile } from '../lib/fixtures/synthetic.js'
 
 export { resumeFields as fields, resumeTemplate as template }
 const fields = resumeFields
@@ -39,18 +40,60 @@ export const logger = {
   trace: quiet,
 } as never
 
-export async function setup(t: TestContext) {
-  const paths = jobApplierPaths(mkdtempSync(join(tmpdir(), 'learning-')))
+type Kept = { file: string; root: string }
+type Kit = ReturnType<typeof tools>
+const kept = new Map<string, Promise<Kept>>()
+
+/** The database and résumés after `build`, made once in this process and then only copied. */
+async function keep(build: (kit: Kit) => Promise<unknown>, from?: Kept): Promise<Kept> {
+  const made = { file: scratchFile('.db'), root: scratchFile() }
+  const kit = tools(from ? await copied(from, made) : await empty(made))
+  try {
+    await build(kit)
+    await sql`pragma wal_checkpoint(truncate)`.execute(kit.db)
+  } finally {
+    await kit.db.destroy()
+  }
+  return made
+}
+const empty = async ({ file, root }: Kept) => ({
+  db: await freshDatabase(file),
+  paths: jobApplierPaths(root),
+})
+async function copied(from: Kept, { file, root }: Kept) {
+  copyFileSync(from.file, file)
+  cpSync(from.root, root, { recursive: true })
+  const db = openDatabase(file)
+  await sql`pragma synchronous=off`.execute(db)
+  return { db, paths: jobApplierPaths(root) }
+}
+
+/** The made-up résumés and jobs, as `more` left them. Work under the same name is done once. */
+export async function setup(
+  t: TestContext,
+  more?: { name: string; build: (kit: Kit) => Promise<unknown> },
+) {
+  const root = mkdtempSync(join(tmpdir(), 'learning-'))
   const before = process.env.JOB_APPLIER_ROOT
-  process.env.JOB_APPLIER_ROOT = paths.root
-  const db = await database()
-  await saveJobSearch(db, { roles: ['Registered Nurse', 'School Nurse', 'Nurse Educator'] })
+  process.env.JOB_APPLIER_ROOT = root
+  const once = (name: string, make: () => Promise<Kept>) => {
+    if (!kept.has(name)) kept.set(name, make())
+    return kept.get(name)!
+  }
+  const first = await once('', () => keep(begin))
+  const from = more ? await once(more.name, () => keep(more.build, first)) : first
+  const kit = tools(await copied(from, { file: scratchFile('.db'), root }))
   t.after(async () => {
-    await db.destroy()
+    await kit.db.destroy()
     if (before === undefined) delete process.env.JOB_APPLIER_ROOT
     else process.env.JOB_APPLIER_ROOT = before
-    rmSync(paths.root, { recursive: true, force: true })
+    rmSync(root, { recursive: true, force: true })
   })
+  return kit
+}
+
+async function begin({ db, paths }: Kit) {
+  await saveJobSearch(db, { roles: ['Registered Nurse', 'School Nurse', 'Nurse Educator'] })
   for (const name of ['', 'us-main', 'eu-enterprise']) {
     writeJson(join(paths.local, 'cv-editor', name, 'draft.json'), fields)
     writePrivate(join(paths.local, 'cv-editor', name, 'template.html'), template)
@@ -65,6 +108,9 @@ export async function setup(t: TestContext) {
     ),
   )
   await importJobs(db, paths)
+}
+
+function tools({ db, paths }: Awaited<ReturnType<typeof empty>>) {
   const change = (
     field: keyof typeof fields,
     text: string,
