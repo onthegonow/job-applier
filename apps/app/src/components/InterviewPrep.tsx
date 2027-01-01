@@ -108,6 +108,7 @@ export function InterviewPrep() {
             <div>
               <h3 id={id + 'sheet'} className="text-base font-semibold">
                 <CompanyIn
+                  size="words-base"
                   text={(company) =>
                     m.interview__prepFor({
                       name: job ? jobName({ ...job, company }) : company,

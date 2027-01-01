@@ -896,7 +896,7 @@ function AnswerOrigin({
   approve: () => void
 }) {
   const named = (text: ComponentProps<typeof CompanyIn>['text']) => (
-    <CompanyIn text={text} name={company ?? undefined} />
+    <CompanyIn size="words-xs" text={text} name={company ?? undefined} />
   )
   const origin =
     from === 'resume'

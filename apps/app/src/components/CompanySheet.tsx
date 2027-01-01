@@ -46,8 +46,8 @@ export function CompanyLink({
   jobId?: string
   name?: string
   beside?: Selection['beside']
-  /** `words` takes the type of the line it is in. */
-  size?: 'inline' | 'words'
+  /** One of `words` for a name inside a line of text of that size. */
+  size?: 'inline' | 'words' | `words-${'xs' | 'base' | 'xl'}`
 }) {
   const { data } = useTracker()
   const job = data?.jobs.find((row) => (jobId ? row.id === jobId : row.company === name))
@@ -81,7 +81,7 @@ export function CompanyIn({
   return (
     <>
       {asI18n(before)}
-      <CompanyLink {...employer} size="words" />
+      <CompanyLink size="words" {...employer} />
       {asI18n(after)}
     </>
   )

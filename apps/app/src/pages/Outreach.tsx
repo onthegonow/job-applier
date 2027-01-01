@@ -193,7 +193,12 @@ function Board({ job }: { job: Job }) {
   return (
     <main className="mx-auto max-w-6xl space-y-5 px-5 py-7">
       <h1 className="text-xl font-semibold">
-        <CompanyIn text={(company) => m.out__titleAt({ company })} jobId={jobId} beside="left" />
+        <CompanyIn
+          size="words-xl"
+          text={(company) => m.out__titleAt({ company })}
+          jobId={jobId}
+          beside="left"
+        />
       </h1>
       <AssistantNotice feature="outreach" />
       {landing.done && (

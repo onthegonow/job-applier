@@ -1442,6 +1442,7 @@
   "interview__nextAllCovered": "No requirement scored low enough to list here.",
   "interview__nextNothing": "Nothing was suggested here.",
   "interview__replies": "Interview requests",
+  "interview__replyJob": "{company} · {title}",
   "interview__replyFrom": "{sender} · {subject}",
   "interview__replyEmail": "Open email",
   "interview__replyProposing": "Reading the request and your calendar…",

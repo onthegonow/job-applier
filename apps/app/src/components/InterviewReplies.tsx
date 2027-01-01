@@ -59,7 +59,8 @@ export function InterviewReplies() {
               {job && (
                 <h3 className="font-medium">
                   <CompanyIn
-                    text={(company) => asI18n(jobName({ ...job, company }))}
+                    size="words-base"
+                    text={(company) => m.interview__replyJob({ company, title: job.title })}
                     jobId={job.id}
                   />
                 </h3>
