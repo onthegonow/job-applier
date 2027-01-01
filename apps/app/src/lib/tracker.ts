@@ -57,6 +57,7 @@ export function useTracker() {
       )
         ? 2000
         : state.state.data?.activity?.length ||
+            state.state.data?.scoring ||
             state.state.data?.jobs.some((j) => j.requests.length || j.letterPdf === 'failed')
           ? 5000
           : false,

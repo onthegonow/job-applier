@@ -6,6 +6,7 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { Popover, PopoverContent, PopoverTrigger } from '@project/blocks/ui/popover'
 import { cn } from '@project/blocks/lib/utils'
 import type { I18nString } from '@pikku/react'
+import { Link } from '@tanstack/react-router'
 import { asI18n, m } from '@/i18n/messages'
 import { factorNames, useRanking } from '@/lib/onboarding'
 import { byWeight } from '@/lib/priorities'
@@ -38,6 +39,7 @@ const causes: Record<ChangeCause, () => I18nString> = {
   resume: () => m.score__causeResume(),
   weights: () => m.score__causeWeights(),
   order: () => m.score__causeOrder(),
+  choice: () => m.score__causeChoice(),
 }
 
 export const trackName = (tracks: Tracks, id: string | null) => {
@@ -147,7 +149,7 @@ function Reasons({ job, triage, tracks }: { job: Job; triage: Triage; tracks: Tr
   const { data, isPending } = useRanking()
   const weights = data?.weights
   const { place, of, track } = job.standing
-  const { staying, onsite } = triage
+  const { staying, onsite, learned } = triage
   const few = !!staying?.facts.length && staying.facts.length < enoughFacts
   // In their order from the start, so that none moves while it is read.
   if (isPending) return m.job__loading()
@@ -181,6 +183,18 @@ function Reasons({ job, triage, tracks }: { job: Job; triage: Triage; tracks: Tr
               <dd className="space-y-1 wrap-anywhere text-muted-foreground">
                 <p>{reason ? asI18n(reason) : m.score__unread()}</p>
                 {factor === 'location' && onsite && <p>{m.score__onsite({ quote: onsite })}</p>}
+                {learned
+                  .filter((sentence) => sentence.factor === factor)
+                  .map(({ ruleId, text }) => (
+                    <p key={ruleId} className="flex flex-wrap gap-x-2">
+                      {m.score__learned({ text })}
+                      <Button asChild size="inline" variant="link">
+                        <Link to="/app/rules" search={{ focus: 'rule:' + ruleId }}>
+                          {m.score__change()}
+                        </Link>
+                      </Button>
+                    </p>
+                  ))}
                 {factor === 'stayingPower' && staying && <StayingFacts {...staying} />}
                 {factor === 'stayingPower' && few && !!weight && <p>{m.score__countsLess()}</p>}
               </dd>

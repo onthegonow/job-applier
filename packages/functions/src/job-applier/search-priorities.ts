@@ -19,6 +19,7 @@ import {
 import { hasEnded } from './application-status.js'
 import { inOrder, readTargets } from './search-targets.js'
 import { JobState } from './tracker.schemas.js'
+import { readSentences, withSentences } from '../scoring/sentences.js'
 import { places, readTracks, trackOf } from '../scoring/tracks.js'
 import { enoughFacts } from '../scoring/staying.schemas.js'
 import type { Standing } from '../scoring/tracks.schemas.js'
@@ -26,7 +27,7 @@ import type { Standing } from '../scoring/tracks.schemas.js'
 type Db = Kysely<DB>
 
 type Judged = { factors: FactorScores } & Partial<
-  Pick<z.infer<typeof JudgedScores>, 'staying' | 'onsite'>
+  Pick<z.infer<typeof JudgedScores>, 'staying' | 'onsite'> & Pick<z.infer<typeof Triage>, 'learned'>
 >
 
 const counting = (weights: Weights | null) => {
@@ -50,7 +51,7 @@ export function rankingWeights({ order, doesNotMatter }: Ranking): Weights {
  * does a part of the weight of staying power while it rests on one or two facts.
  */
 export function triage(
-  { factors: scores, staying, onsite = null }: Judged,
+  { factors: scores, staying, onsite = null, learned = [] }: Judged,
   own: Weights,
 ): Omit<z.infer<typeof Triage>, 'change'> {
   const sure = Math.min(1, (staying?.facts.length ?? 0) / enoughFacts)
@@ -64,6 +65,7 @@ export function triage(
     unknown: factors.filter((factor) => !known.includes(factor)),
     ...(staying && { staying }),
     onsite,
+    learned,
   }
 }
 
@@ -94,9 +96,10 @@ export function changeOf(
 
 /** Every job that has scores or that the person decided on, as their tracks and order leave it. */
 export async function judgedJobs(db: Db) {
-  const [tracks, targets, rows] = await Promise.all([
+  const [tracks, targets, sentences, rows] = await Promise.all([
     readTracks(db),
     readTargets(db),
+    readSentences(db),
     db
       .selectFrom('jobApplierJobs as j')
       .innerJoin('jobApplierApplications as a', 'a.jobId', 'j.jobId')
@@ -109,16 +112,17 @@ export async function judgedJobs(db: Db) {
     const state = JobState.parse(JSON.parse(dataJson))
     const answer = factorsJson && JudgedScores.parse(JSON.parse(factorsJson))
     const track = trackOf(tracks, state.trackChoice, answer ? answer.track : undefined)
+    // Only the factors: what else the answer holds is no score.
+    const scored =
+      answer && withSentences(FactorScores.parse(answer), sentences, answer.verdicts, track.track)
     return {
       ...row,
       state,
       track,
       found: String(JSON.parse(detailsJson).entered ?? ''),
-      // Only the factors: what else the answer holds is no score.
-      factors: answer
-        ? inOrder(FactorScores.parse(answer), row.title, targets, track.track !== null)
-        : null,
+      factors: scored ? inOrder(scored.factors, row.title, targets, track.track !== null) : null,
       ...(answer && { staying: answer.staying, onsite: answer.onsite }),
+      ...(scored && { learned: scored.learned }),
     }
   })
 }
@@ -146,7 +150,8 @@ export async function updateTotals(tx: Db, cause?: ChangeCause) {
 export async function readStandings(db: Db) {
   const [{ weights }, jobs] = await Promise.all([saved(db), judgedJobs(db)])
   const since = Date.now() - shownFor
-  const all = jobs.map(({ factors, staying, onsite, total, changeJson, state, ...job }) => {
+  const all = jobs.map((each) => {
+    const { factors, staying, onsite, learned, total, changeJson, state, ...job } = each
     const change = changeJson ? ScoreChange.parse(JSON.parse(changeJson)) : undefined
     return {
       ...job,
@@ -154,7 +159,7 @@ export async function readStandings(db: Db) {
       triage:
         factors && weights
           ? {
-              ...triage({ factors, staying, onsite }, weights),
+              ...triage({ factors, staying, onsite, learned }, weights),
               total,
               ...(change && change.atMs > since && { change }),
             }

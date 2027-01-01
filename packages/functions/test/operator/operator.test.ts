@@ -130,6 +130,7 @@ const withoutTool: Record<string, string> = {
   confirmResumeRule: 'Learned rules are the person’s to keep or forget.',
   forgetResumeRule: 'Learned rules are the person’s to keep or forget.',
   setResumeLearning: 'Whether rules are used at all is the person’s, on the Preferences page.',
+  correctChoice: 'Only the person says why they starred a job. The line under it asks.',
   readRunRules: 'The rules behind a suggestion are shown beside it, in the editor.',
   startRuleSuggestions: 'Rules are suggested by themselves. Asking sooner is a button of the page.',
   readRuleSuggestions: 'Rules are suggested by themselves. Asking sooner is a button of the page.',

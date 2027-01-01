@@ -109,6 +109,13 @@ export const reconcileApplications = pikkuWorkflowFunc({
       {},
       { retries: 2, retryDelay: '2s' },
     )
+    // A star on a job that had no scores yet, or one that a crash left unread.
+    await workflow.do(
+      'Read the jobs they starred',
+      'startChoiceReadings',
+      {},
+      { retries: 2, retryDelay: '2s' },
+    )
     return { processed: result.pending.length }
   },
 })

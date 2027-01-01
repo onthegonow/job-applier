@@ -20,13 +20,19 @@ type Paths = ReturnType<typeof jobApplierPaths>
 type Written = Pick<z.infer<typeof DocumentContext>, 'id' | 'region' | 'title'>
 
 /** What a rule is for: one main résumé, the messages to one kind of person, or every résumé. */
-export type RuleFor = Pick<z.infer<typeof Rule>, 'resume' | 'personGroup'>
-/** The rules for the same thing. They share one limit, and none says what another says. */
-export const rulesFor = (db: Db, { resume, personGroup }: RuleFor) =>
+export type RuleFor = Pick<z.infer<typeof Rule>, 'resume' | 'personGroup'> &
+  /** Or one factor of the scores. */
+  Partial<Pick<z.infer<typeof Rule>, 'factor'>>
+/**
+ * The rules for the same thing. They share one limit, and none says what another says. Those about
+ * the scores are one group, whichever factor they are about.
+ */
+export const rulesFor = (db: Db, { resume, personGroup, factor }: RuleFor) =>
   db
     .selectFrom('jobApplierLearningRules')
     .where('resume', resume ? '=' : 'is', resume)
     .where('personGroup', personGroup ? '=' : 'is', personGroup)
+    .where('factor', factor ? 'is not' : 'is', null)
 
 export const idsOf = (json: string) => JSON.parse(json) as string[]
 

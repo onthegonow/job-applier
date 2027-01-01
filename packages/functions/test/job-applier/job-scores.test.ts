@@ -8,8 +8,10 @@ import { linkedInSearches } from '../../src/job-applier/job-search.js'
 import { readJobSearch, saveJobSearch } from '../../src/job-applier/onboarding.js'
 import {
   rankingWeights,
+  readStandings,
   saveSearchPriorities,
   triage,
+  updateTotals,
 } from '../../src/job-applier/search-priorities.js'
 import type { SearchPriorities } from '../../src/job-applier/search-priorities.schemas.js'
 import {
@@ -23,7 +25,10 @@ import type { SearchTargetsView } from '../../src/job-applier/search-targets.sch
 import type { TrackerData } from '../../src/job-applier/tracker.schemas.js'
 import type { Track, Tracks } from '../../src/scoring/tracks.schemas.js'
 import type { z } from 'zod'
-import { standingChoices } from '../../src/scoring/choices.js'
+import { batchesToScore, jobScoresPrompt, saveJobScores } from '../../src/job-applier/job-scores.js'
+import { switchRule } from '../../src/learning/rules.js'
+import { pendingChoices, recordChoice, standingChoices } from '../../src/scoring/choices.js'
+import { correctChoice, markOf, readingPrompt, saveReading } from '../../src/scoring/readings.js'
 import { queueEmployers } from '../../src/scoring/staying.js'
 import { order, scores, unstated } from '../lib/fixtures/areas/discovery.js'
 import { until } from '../lib/fixtures/until.js'
@@ -564,4 +569,164 @@ void test('a few employers at the top are read, once staying power counts', asyn
   started = 9
   assert.equal(await queued(), 1)
   assert.equal(await queued(), 1, 'a repeated step adds none')
+})
+
+void test('a star raises the jobs like it, and every way back restores their scores', async (t) => {
+  const db = await workspace(t)
+  const first = await db
+    .selectFrom('jobApplierJobs')
+    .select(['companyId', 'source'])
+    .executeTakeFirstOrThrow()
+  const template = await db
+    .selectFrom('jobApplierApplications')
+    .select('dataJson')
+    .executeTakeFirstOrThrow()
+  const dataJson = JSON.stringify({
+    ...{ ...JSON.parse(template.dataJson), status: 'New', applied: '' },
+    ...{ selected: false, hiddenFromTracker: false },
+  })
+  // Only the jobs below are in the list.
+  for (const table of ['jobApplierJobScores', 'jobApplierApplications'] as const)
+    await db.deleteFrom(table).execute()
+  const ids = ['901', '902', '903', '904', '905', '906']
+  await db
+    .insertInto('jobApplierJobs')
+    .values(
+      ids.map((jobId) => ({
+        ...{ ...first, jobId, title: 'Gardener', location: 'Uphill' },
+        listingUrl: `https://www.linkedin.com/jobs/view/${jobId}/`,
+      })),
+    )
+    .execute()
+  await db
+    .insertInto('jobApplierApplications')
+    .values(ids.map((jobId) => ({ jobId, version: 1, dataJson })))
+    .execute()
+  const weights = { location: 1, role: 1, salary: 0, experienceFit: 0, industry: 0 }
+  await saveSearchPriorities(db, { weights })
+  // The place scores 40 everywhere, except where it is right already or not known.
+  const places: Record<string, number | null> = { 905: 95, 906: null }
+  const placed = (jobId: string) => {
+    const score = jobId in places ? places[jobId] : 40
+    return { ...scores(80, null), location: { score, reason: 'Uphill.' } }
+  }
+  const ask = async () => {
+    const prompts = []
+    for (const batch of await batchesToScore(db))
+      prompts.push({ batch, prompt: (await jobScoresPrompt(db, batch, null))?.prompt ?? '' })
+    return prompts
+  }
+  const dataOf = (prompt: string) =>
+    JSON.parse(prompt.slice(prompt.lastIndexOf('\n{') + 1)) as {
+      jobs: { jobId: string }[]
+      learned: { id: string }[]
+    }
+  for (const { batch, prompt } of await ask())
+    await saveJobScores(db, batch, {
+      jobs: dataOf(prompt).jobs.map(({ jobId }) => ({
+        ...{ jobId, ...placed(jobId), staying: unstated },
+      })),
+    })
+  const score = async (jobId: string) => (await readStandings(db)).get(jobId)?.triage?.total
+  assert.deepEqual([await score('901'), await score('902'), await score('905')], [60, 60, 87.5])
+  assert.deepEqual(await ask(), [])
+
+  // At the top the score said yes already. Further down there is something to learn.
+  const standings = await readStandings(db)
+  const choose = async (jobId: string, kind: 'star' | 'unstar') =>
+    recordChoice(db, jobId, kind, standings.get(jobId)!)
+  const low = '901'
+  await choose('905', 'star')
+  assert.deepEqual(await pendingChoices(db), [])
+  await choose(low, 'star')
+  const keyNow = async () => {
+    const [choice] = await pendingChoices(db)
+    return { choiceId: choice.choiceId, mark: markOf(choice) }
+  }
+  const key = await keyNow()
+  const { choiceId } = key
+  const question = (await readingPrompt(db, key))!
+  assert.match(question, /"weak":\["location","role"/)
+  const text = 'When the work is outside for two weeks a month, a far place is acceptable.'
+  const sentence = { factor: 'location' as const, text, against: [] }
+  const named = { ...sentence, text: 'When it is in Uphill, the place is acceptable.' }
+  const answer = {
+    ...{ despite: ['location' as const, 'salary' as const], because: ['outside work'], same: [] },
+    sentences: [sentence, named],
+  }
+  const work = { ...key, taskId: 'task' }
+  assert.deepEqual(await saveReading(db, work, answer), { sentences: 1, refused: 1 })
+  assert.deepEqual(await saveReading(db, work, answer), { sentences: 0, refused: 0 }, 'once')
+  const ruleOf = () =>
+    db.selectFrom('jobApplierLearningRules').selectAll().where('factor', 'is not', null).execute()
+  const [rule, ...more] = await ruleOf()
+  assert.deepEqual([rule.text, rule.status, rule.trackId, more], [text, 'on', null, []])
+
+  // Only the jobs whose place is known and not right yet are asked about it, and only about it.
+  const [asked, ...rest] = await ask()
+  assert.deepEqual(rest, [])
+  const { jobs, learned } = dataOf(asked.prompt)
+  const open = jobs.map(({ jobId }) => jobId)
+  assert.deepEqual(open.sort(), ['901', '902', '903', '904'])
+  assert.doesNotMatch(asked.prompt, /Judge how well/)
+  const covered = (jobId: string) => jobId === low || jobId === '904'
+  await saveJobScores(db, asked.batch, {
+    jobs: jobs.map(({ jobId }) => ({
+      jobId,
+      sentences: covered(jobId)
+        ? [{ id: learned[0].id, covers: true, score: 70, reason: 'Outside.' }]
+        : [],
+    })),
+  })
+  const other = open.find((id) => !covered(id))!
+  const now = async () => [await score(low), await score('904'), await score(other)]
+  assert.deepEqual(await now(), [75, 75, 60])
+  const { triage: read } = (await readStandings(db)).get('904')!
+  assert.deepEqual(
+    [read?.factors.location.score, read?.learned.map((each) => each.text), read?.change?.causes],
+    [70, [text], ['choice']],
+  )
+  assert.deepEqual(await ask(), [], 'a job that it is not about is not asked again')
+
+  // Off and on again is arithmetic.
+  const flip = async (on: boolean) => {
+    await switchRule(db, { ruleId: rule.ruleId, on })
+    await updateTotals(db, 'choice')
+  }
+  await flip(false)
+  assert.deepEqual([await now(), await ask()], [[60, 60, 60], []])
+  await flip(true)
+  assert.deepEqual([await now(), await ask()], [[75, 75, 60], []])
+
+  // A star on a job that the sentence lifted is no support for it.
+  standings.set('904', (await readStandings(db)).get('904')!)
+  await choose('904', 'star')
+  assert.deepEqual(await pendingChoices(db), [])
+
+  // “Not why” takes it back at once, and their own reason is read anew.
+  assert.deepEqual(await correctChoice(db, { choiceId, factors: [], note: '' }), {
+    state: 'refused',
+  })
+  assert.deepEqual([await now(), await pendingChoices(db)], [[60, 60, 60], []])
+  await correctChoice(db, { choiceId, factors: ['salary'], note: '' })
+  const overtaken = { ...(await keyNow()), taskId: 'overtaken' }
+  await correctChoice(db, { choiceId, factors: ['role'], note: 'The garden' })
+  const again = await keyNow()
+  assert.match((await readingPrompt(db, again))!, /"corrected":\{"factors":\["role"\],"note":"The/)
+  const better = 'When the work is in a garden, a far place is acceptable.'
+  const corrected = { ...answer, sentences: [{ ...sentence, text: better }] }
+  // What was read for a reason they changed since is dropped.
+  assert.deepEqual(await saveReading(db, overtaken, answer), { sentences: 0, refused: 0 })
+  await saveReading(db, { ...again, taskId: 'second' }, corrected)
+  assert.deepEqual(
+    (await ruleOf()).map((each) => [each.text, each.status]),
+    [[better, 'on']],
+  )
+  // The star goes, and with it what only it taught.
+  await choose(low, 'unstar')
+  assert.deepEqual(
+    (await ruleOf()).map(({ status }) => status),
+    ['off'],
+  )
+  assert.deepEqual(await ask(), [])
 })

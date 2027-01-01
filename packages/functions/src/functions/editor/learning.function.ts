@@ -60,7 +60,7 @@ export const recoverResumeDecisions = pikkuSessionlessFunc({
 export const listResumeRules = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'List the learned and typed rules: for one résumé (`resume`), for messages to one kind of person (`personGroup`), or patterns across résumés (neither). Each has its text, its `status` (`on`, `off`, or `suggested` while it waits for the person), what it is based on and its `ruleId` for switchResumeRule. While `enabled` is false, no rule is used.',
+    'List the learned and typed rules: for one résumé (`resume`), for messages to one kind of person (`personGroup`), for one factor of the job scores, learned from the jobs the person starred (`factor`), or patterns across résumés (none of them). Each has its text, its `status` (`on`, `off`, or `suggested` while it waits for the person), what it is based on and its `ruleId` for switchResumeRule. While `enabled` is false, no rule is used.',
   auth: false,
   readonly: true,
   input: NoInput,
@@ -73,7 +73,11 @@ export const saveResumeRule = pikkuSessionlessFunc({
   auth: false,
   input: SaveRuleInput,
   output: RuleSaved,
-  func: async ({ kysely }, input) => ({ problem: await saveRule(kysely, input) }),
+  func: async ({ kysely }, input, { rpc }) => {
+    const problem = await saveRule(kysely, input)
+    if (!problem && input.ruleId) await rpc.invoke('scoreBySentences', { ruleId: input.ruleId })
+    return { problem }
+  },
 })
 
 export const switchResumeRule = pikkuSessionlessFunc({
@@ -83,7 +87,11 @@ export const switchResumeRule = pikkuSessionlessFunc({
   auth: false,
   input: SwitchRuleInput,
   output: RuleSaved,
-  func: async ({ kysely }, input) => ({ problem: await switchRule(kysely, input) }),
+  func: async ({ kysely }, input, { rpc }) => {
+    const problem = await switchRule(kysely, input)
+    if (!problem) await rpc.invoke('scoreBySentences', { ruleId: input.ruleId })
+    return { problem }
+  },
 })
 
 export const confirmResumeRule = pikkuSessionlessFunc({
@@ -99,7 +107,11 @@ export const forgetResumeRule = pikkuSessionlessFunc({
   auth: false,
   input: RuleKey,
   output: RuleSaved,
-  func: async ({ kysely }, { ruleId }) => ({ problem: await forgetRule(kysely, ruleId) }),
+  func: async ({ kysely }, { ruleId }, { rpc }) => {
+    const problem = await forgetRule(kysely, ruleId)
+    await rpc.invoke('scoreBySentences', {})
+    return { problem }
+  },
 })
 
 export const setResumeLearning = pikkuSessionlessFunc({
@@ -107,8 +119,9 @@ export const setResumeLearning = pikkuSessionlessFunc({
   auth: false,
   input: RuleSettings,
   output: RuleSettings,
-  func: async ({ kysely }, input) => {
+  func: async ({ kysely }, input, { rpc }) => {
     await setLearning(kysely, input.enabled)
+    await rpc.invoke('scoreBySentences', {})
     return input
   },
 })

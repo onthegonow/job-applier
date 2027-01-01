@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Subject } from '../job-applier/assessment.schemas.js'
+import { Factor } from '../job-applier/search-priorities.schemas.js'
 
 import { JobId } from '../schemas/applications/application-cli.schemas.js'
 import { StartedTextTask } from '../schemas/assistant/text-task.schemas.js'
@@ -92,17 +93,24 @@ export const RuleKind = z.enum(['keep', 'change', 'style'])
 export const RuleSection = z.enum([...LearningSection.options, 'any'])
 export const Rule = z.object({
   ruleId: z.string(),
-  /** The main résumé it is for. Without it and `personGroup` it is a pattern across résumés. */
+  /** The main résumé it is for. Without it, `personGroup` and `factor` it is a pattern. */
   resume: Resume.nullable(),
   /** The kind of person, for a rule about the first messages to them. */
   personGroup: z.string().nullable(),
+  /** The factor of the scores that a sentence learned from the person's choices is about. */
+  factor: Factor.nullable(),
+  /** The only track such a sentence is for. Null is every track. */
+  trackId: z.string().nullable(),
   text: z.string(),
   kind: RuleKind,
   section: RuleSection,
   titleGroup: TitleGroup.nullable(),
   status: z.enum(['suggested', 'on', 'off']),
-  /** `peers`: suggested by Analyze LI Profile, from profiles the person voted up. */
-  origin: z.enum(['learned', 'starter', 'typed', 'peers']),
+  /**
+   * `peers`: suggested by Analyze LI Profile, from profiles the person voted up. `choice`: from a
+   * job they starred, applied to or found not a fit.
+   */
+  origin: z.enum(['learned', 'starter', 'typed', 'peers', 'choice']),
   contested: z.boolean(),
 })
 export const RuleView = Rule.extend({

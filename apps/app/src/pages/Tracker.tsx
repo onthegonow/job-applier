@@ -24,6 +24,7 @@ import { AssistantNotice } from '@/components/AssistantNotice'
 import { FirstRun } from '@/components/settings/SetupFlow'
 import { SearchStrip } from '@/components/SearchStrip'
 import { GetStarted } from '@/components/SetupNotice'
+import { StarReading } from '@/components/StarReading'
 import { CopyButton } from '@/components/editor/BrowserRequest'
 import {
   isSubmitted as applied,
@@ -216,24 +217,28 @@ export function Tracker() {
         minSize: 90,
         header: m.forms__tableJob(),
         accessorFn: (j) => j.title,
-        cell: ({ row: { original: j } }) =>
-          j.downloaded ? (
-            <Button asChild size="cell" variant="link" className="max-w-full">
-              <Link to="/app/resume" search={{ jobId: j.id }}>
+        cell: ({ row: { original: j } }) => (
+          <>
+            {j.downloaded ? (
+              <Button asChild size="cell" variant="link" className="max-w-full">
+                <Link to="/app/resume" search={{ jobId: j.id }}>
+                  {asI18n(j.title)}
+                </Link>
+              </Button>
+            ) : (
+              <span>
                 {asI18n(j.title)}
-              </Link>
-            </Button>
-          ) : (
-            <span>
-              {asI18n(j.title)}
-              {' · '}
-              {j.downloadState === 'blocked'
-                ? m.flow__downloadFailed()
-                : j.downloadState
-                  ? m.flow__downloading()
-                  : m.flow__noDownload()}
-            </span>
-          ),
+                {' · '}
+                {j.downloadState === 'blocked'
+                  ? m.flow__downloadFailed()
+                  : j.downloadState
+                    ? m.flow__downloading()
+                    : m.flow__noDownload()}
+              </span>
+            )}
+            {j.learned && <StarReading job={j} learned={j.learned} />}
+          </>
+        ),
       },
       shared.company,
       {

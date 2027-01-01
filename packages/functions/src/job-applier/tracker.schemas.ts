@@ -3,6 +3,7 @@ import { PostedFor } from '../employers/employers.schemas.js'
 import { CompanyId, CompanyLookup } from './company.schemas.js'
 import { EarlierVersions, SubmissionReview } from '../submissions/review.schemas.js'
 import { Triage } from './search-priorities.schemas.js'
+import { ChoiceView } from '../scoring/choices.schemas.js'
 import { Standing, Track } from '../scoring/tracks.schemas.js'
 import { z } from 'zod'
 import { JobId } from '../schemas/applications/application-cli.schemas.js'
@@ -101,6 +102,8 @@ export const TrackerRow = JobState.extend({
   triage: Triage.optional(),
   /** Its track, and where it stands there. Without tracks, all jobs are one list. */
   standing: Standing,
+  /** What the app took from their star or application, once it was read. */
+  learned: ChoiceView.optional(),
   cells: z.array(z.string()),
   cover: z.enum(['unknown', 'allowed', 'unavailable']),
   pages: z.number(),
@@ -121,6 +124,8 @@ export const TrackerActivity = z.object({
 })
 export const TrackerData = z.object({
   activity: z.array(TrackerActivity).optional(),
+  /** Whether scores are being brought up to date, or a star is being read. */
+  scoring: z.boolean().optional(),
   jobs: z.array(TrackerRow),
   /** In the order they were added, which ranks none above another. */
   tracks: z.array(Track.pick({ trackId: true, name: true })),

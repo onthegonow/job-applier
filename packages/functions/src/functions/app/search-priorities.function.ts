@@ -18,7 +18,7 @@ import {
   saveSearchPriorities as save,
 } from '../../job-applier/search-priorities.js'
 import {
-  JobScoresAnswer,
+  AnyScoresAnswer,
   JobScoresSaved,
   JobScoringStarted,
   SaveJobScoresInput,
@@ -137,8 +137,8 @@ export const startJobScoresTask = pikkuSessionlessFunc({
     const resume = (await mainResumeKey(kysely))
       ? (await mainResumeText({ kysely, content })).text.trim()
       : ''
-    const prompt = await jobScoresPrompt(kysely, batch, resume || null)
-    if (!prompt) throw new ConflictError('These jobs no longer wait for a score.')
+    const question = await jobScoresPrompt(kysely, batch, resume || null)
+    if (!question) throw new ConflictError('These jobs no longer wait for a score.')
     return startTask(
       kysely,
       {
@@ -146,8 +146,8 @@ export const startJobScoresTask = pikkuSessionlessFunc({
         taskId: workflowStep.invocationId,
         runId: workflowStep.runId,
         capability: 'text',
-        prompt,
-        schema: JobScoresAnswer,
+        prompt: question.prompt,
+        schema: question.schema,
         effort: 'medium',
         tools: [],
         deadlineMs: 15 * 60_000,
@@ -164,5 +164,5 @@ export const saveJobScores = pikkuSessionlessFunc({
   input: SaveJobScoresInput,
   output: JobScoresSaved,
   func: async ({ kysely }, { batch, task }) =>
-    keepScores(kysely, batch, await collectTask(kysely, task, JobScoresAnswer)),
+    keepScores(kysely, batch, await collectTask(kysely, task, AnyScoresAnswer)),
 })

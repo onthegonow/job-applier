@@ -8,7 +8,7 @@ import { readJobSearch } from './onboarding.js'
 import { unqueueScores } from './job-scores.js'
 import { readStandings } from './search-priorities.js'
 import { readTracks } from '../scoring/tracks.js'
-import { recordChoice } from '../scoring/choices.js'
+import { choiceViews, recordChoice } from '../scoring/choices.js'
 import { addedByPerson, jobIdFor, readScoringProfile } from './scout.js'
 import { applicationWrite, submitted as isSubmitted, snapshotSubmission } from './submission.js'
 import { letterPdfStatus } from './letters.js'
@@ -214,7 +214,7 @@ export async function readTracker(
   store: GoogleSheetsGateway,
   paths = jobApplierPaths(),
 ) {
-  const [sheets, records, threads, standings, tracks] = await Promise.all([
+  const [sheets, records, threads, standings, tracks, readings] = await Promise.all([
     db.selectFrom('jobApplierWorkbook').selectAll().execute(),
     db
       .selectFrom('jobApplierJobs as j')
@@ -232,6 +232,7 @@ export async function readTracker(
       .execute(),
     readStandings(db),
     readTracks(db),
+    choiceViews(db),
   ])
   const grids = sheets.map((s) => JSON.parse(s.gridJson) as Grid)
   const questions = await listSubmissionQuestionTable(
@@ -340,6 +341,7 @@ export async function readTracker(
       preliminary: known === null && score !== null,
       triage: weighted,
       standing,
+      learned: readings.get(id),
       location,
       url,
       source,
