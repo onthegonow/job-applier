@@ -44,6 +44,12 @@ export const discoveryScoringScenario = pikkuScenario<void, void>({
       { batchId, jobIds },
       { virtualUser: visitor },
     )
+    await scenario.when(
+      'stars one',
+      'starsAndTakesItBack',
+      { batchId, jobIds },
+      { virtualUser: visitor },
+    )
     const repeated = await scenario.when('the same batch', 'savesTheBatch', batch, {
       virtualUser: assistant,
     })

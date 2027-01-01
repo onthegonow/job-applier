@@ -6,6 +6,8 @@ import { EarlierVersionInput, EarlierVersionText } from '../../submissions/revie
 import { focusApplicationTab } from '../../job-applier/storage.js'
 import { requestRun } from '../../job-applier/codex-queue.js'
 import { updateTotals } from '../../job-applier/search-priorities.js'
+import { isScoring } from '../../job-applier/job-scores.js'
+import { choicesWork } from '../../scoring/readings.js'
 import { trackerActivity } from '../../job-applier/activity.js'
 import { letterPdfStates, savedLetterPdf } from '../../job-applier/letter-pdf.js'
 import { researchOnce } from '../../job-applier/company-start.js'
@@ -45,7 +47,11 @@ export const readJobTracker = pikkuSessionlessFunc({
   func: async ({ kysely, catalogSheets, workflowRunService, logger }) => {
     const data = await readTracker(kysely, catalogSheets)
     const jobs = await letterPdfStates(data.jobs, workflowRunService, logger)
-    return { ...data, jobs, activity: await trackerActivity(kysely, jobs, workflowRunService) }
+    const [activity, scoring] = await Promise.all([
+      trackerActivity(kysely, jobs, workflowRunService),
+      isScoring(workflowRunService, [choicesWork.workflow, 'readChoice']),
+    ])
+    return { ...data, jobs, activity, scoring }
   },
 })
 export const addJob = pikkuSessionlessFunc({
@@ -108,6 +114,9 @@ export const changeJobTracker = pikkuSessionlessFunc({
       await kysely.transaction().execute((tx) => updateTotals(tx, 'moved'))
       await rpc.invoke('scoreAfterChanges')
     }
+    // What they say yes to teaches how the other jobs score.
+    if (data.patch?.selected || data.patch?.status === 'Applied')
+      await rpc.invoke('learnFromChoicesSoon')
     // Ticking the résumé or the letter, or applying with them, approves every line in them.
     const done = data.patch?.completed
     if (done?.includes('resume') || done?.includes('letter') || data.patch?.status === 'Applied')

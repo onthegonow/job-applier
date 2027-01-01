@@ -90,7 +90,8 @@ export const isLearned = (origin: z.infer<typeof Rule>['origin']) =>
 /**
  * Why a rule cannot be kept, or nothing. The person may type what they like, except that a “keep”
  * rule may quote only words already in the résumé. A learned rule must also be free of numbers,
- * employers, job titles and unknown names.
+ * employers, job titles and unknown names. A sentence about the scores is a condition, such as “two
+ * weeks a month on site”, so it may have a number and a kind of job, but no name either.
  */
 export function ruleProblem(
   rule: Pick<z.infer<typeof Rule>, 'text' | 'kind' | 'origin'>,
@@ -103,10 +104,12 @@ export function ruleProblem(
   const inResume = (quote: string) =>
     known.resumes.length > 0 && known.resumes.every((resume) => says(resume, quote))
   if (kind === 'keep' && !quotes.every(inResume)) return 'quote'
-  if (!isLearned(origin)) return
-  if (numbers.test(text)) return 'number'
+  const condition = origin === 'choice'
+  if (!isLearned(origin) && !condition) return
+  if (!condition && numbers.test(text)) return 'number'
   if (known.employers.some((name) => names(text, name))) return 'employer'
-  if (titles.test(text) || known.titles.some((title) => names(text, title))) return 'title'
+  if (!condition && titles.test(text)) return 'title'
+  if (known.titles.some((title) => names(text, title))) return 'title'
   // Only a quote checked above may stay, and only in a “keep” rule.
   const outside = kind === 'keep' ? text.replace(quoted, 'quote') : text
   if (/[“”"„«»`‹›‚]|(?<!\p{L})['‘’]/u.test(outside)) return 'quote'

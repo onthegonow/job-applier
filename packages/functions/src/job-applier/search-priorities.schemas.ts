@@ -103,15 +103,29 @@ const extra = {
   industryTarget: z.string().max(100).nullable().optional(),
   track: TrackAnswer.optional(),
 }
+/** What a sentence learned from the person's choices makes of its factor for one job. */
+export const Verdict = z.object({
+  /** The wording it was judged by. */
+  mark: z.string(),
+  /** Null when the sentence is not about a job like this. */
+  score: z.number().int().min(0).max(100).nullable(),
+  reason: z.string().max(400),
+})
 /**
  * As the assistant gave them. What the person had none of then is left out, and `staying` of a job
  * that was judged before the app asked for it.
  */
-export const JudgedScores = FactorScores.extend({ ...extra, staying: Staying.optional() })
+export const JudgedScores = FactorScores.extend({
+  ...extra,
+  staying: Staying.optional(),
+  /** By rule. The factors above are without them, so a sentence can be taken out again. */
+  verdicts: z.record(z.string(), Verdict).optional(),
+})
 
 /**
  * Why a total changed: new facts about the job, the track the person put it in, their tracks, what
- * they said they want, their résumé, their weights, or their order of roles.
+ * they said they want, their résumé, their weights, their order of roles, or a sentence learned
+ * from their choices.
  */
 export const changeCauses = [
   'facts',
@@ -121,6 +135,7 @@ export const changeCauses = [
   'resume',
   'weights',
   'order',
+  'choice',
 ] as const
 export type ChangeCause = (typeof changeCauses)[number]
 const points = z.number().nullable()
@@ -144,13 +159,32 @@ export const Triage = z.object({
   /** What the score of its staying power rests on. It counts less when that is little. */
   staying: Staying.optional(),
   onsite: z.string().nullable(),
+  /** The sentences learned from their choices that are in these scores. */
+  learned: z.array(z.object({ ruleId: z.string(), factor: Factor, text: z.string() })),
   /** What last changed the total, for a week. */
   change: ScoreChange.optional(),
 })
 
-export const JobScoresAnswer = z.object({
-  jobs: z.array(Scores.extend({ ...extra, staying: Staying, jobId: z.string() })).max(20),
+/** One for every sentence and job. `id` is the label that the question gave the sentence. */
+const SentenceScores = z
+  .array(
+    z.object({
+      ...{ id: z.string(), covers: z.boolean() },
+      score: z.number().int().min(0).max(100).nullable(),
+      reason: z.string().max(400),
+    }),
+  )
+  .max(12)
+const FullScores = Scores.extend({
+  ...extra,
+  ...{ staying: Staying, jobId: z.string(), sentences: SentenceScores.optional() },
 })
+/** The answer for jobs that have their scores and were only asked about new sentences. */
+export const SentencesAnswer = z.object({
+  jobs: z.array(z.object({ jobId: z.string(), sentences: SentenceScores })).max(20),
+})
+export const JobScoresAnswer = z.object({ jobs: z.array(FullScores).max(20) })
+export const AnyScoresAnswer = z.union([JobScoresAnswer, SentencesAnswer])
 
 export const StartJobScoringInput = z.object({
   /** Also ask again for jobs whose run failed. */

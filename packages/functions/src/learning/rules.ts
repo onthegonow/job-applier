@@ -91,6 +91,8 @@ export async function saveRule(
     text,
     resume: old ? old.resume : resume,
     personGroup: old?.personGroup ?? null,
+    factor: old?.factor ?? null,
+    trackId: old?.trackId ?? null,
     status: old?.status ?? ('off' as const),
     origin: old?.origin ?? ('typed' as const),
     contested: old?.contested ?? false,
@@ -119,7 +121,8 @@ export async function saveRule(
 
 /**
  * Only the person gets here: by their own click, or by asking the main chat for that exact rule.
- * Nothing else switches a rule on.
+ * Nothing else switches a rule on, except that a star is such a click for the sentences about the
+ * scores that come from it (`saveReading` in `scoring/readings.ts`).
  */
 export async function switchRule(
   db: Db,
@@ -238,6 +241,11 @@ export async function listRules(
     .groupBy(['s.ruleId', 'm.lineId'])
     .orderBy('m.lineId')
     .execute()
+  const starred = await db
+    .selectFrom('jobApplierLearningSupport as s')
+    .innerJoin('jobApplierJobChoices as c', 'c.choiceId', 's.choiceId')
+    .select(['s.ruleId', 'c.jobId'])
+    .execute()
   const people = await messagePeople(db)
   const links = await db.selectFrom('jobApplierLearningPatternRules').selectAll().execute()
   return {
@@ -260,14 +268,16 @@ export async function listRules(
         (d) => d.kind !== 'undo' && idsOf(d.rulesJson).includes(ruleId),
       )
       const jobs = new Map<string | null, number>()
-      for (const s of support)
+      for (const s of [...support, ...starred])
         if (s.ruleId === ruleId) jobs.set(s.jobId, (jobs.get(s.jobId) ?? 0) + 1)
       return {
         ...parse(row),
-        // The app does not keep which rules a draft of a message was written with.
+        // The app does not keep which rules a draft of a message was written with, and one about the
+        // scores counts in every one of them.
         stale:
           row.status === 'on' &&
           !row.personGroup &&
+          !row.factor &&
           (now - since > 90 * day || jobsSince.size >= 20),
         lastUsedMs,
         accepted: settled.filter((d) => d.kind === 'accept').length,

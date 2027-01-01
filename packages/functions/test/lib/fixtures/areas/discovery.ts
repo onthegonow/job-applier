@@ -129,6 +129,17 @@ export const listings = [
     8,
   ),
 ]
+/** How the assistant reads a star on a job that is far away, and the score its sentence gives. */
+export const starRead = {
+  ...{ despite: ['location' as const], because: ['a day a week at home'], same: [] },
+  sentences: [
+    {
+      ...{ factor: 'location' as const, against: [] },
+      text: 'When a day a week at home is stated, a far place is acceptable.',
+    },
+  ],
+}
+export const starRaises = 80
 /** Finds a listing by its title and company, as the app gives them to the assistant. */
 export const listingOf = (company: string, title: string) =>
   listings.find(

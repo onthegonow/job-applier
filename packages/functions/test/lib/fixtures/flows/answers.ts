@@ -11,7 +11,7 @@ import {
   bakerTailored,
   bakerLetterReviewed,
 } from '../areas/documents.js'
-import { listingOf, scores, unstated } from '../areas/discovery.js'
+import { listingOf, listings, scores, starRaises, starRead, unstated } from '../areas/discovery.js'
 import { onlyPosted, whoHiresTask } from '../areas/job-search.js'
 import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/forms.js'
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
@@ -96,7 +96,7 @@ export const inBetween = {
   },
 } satisfies Answer
 
-type AskedJobs = { jobs: AskedJob[]; tracks?: { trackId: string }[] }
+type AskedJobs = { jobs: AskedJob[]; tracks?: { trackId: string }[]; learned?: { id: string }[] }
 /** Every job that is about a product goes to the first track. */
 const trackFor = (title: string, [{ trackId }]: { trackId: string }[]) => ({
   id: /product/i.test(title) ? trackId : null,
@@ -235,6 +235,27 @@ export const answers: Record<string, Answer> = {
           ...(listingOf(company, title)?.scores ?? scores(50, 50)),
         })),
       }
+    },
+  },
+  'read the star': {
+    kind: 'text',
+    when: /They just chose `job` themselves/,
+    // A job that another scenario starred or applied to can wait to be read too. It teaches nothing.
+    answer: ({ prompt }) => {
+      const { job } = JSON.parse(prompt.slice(prompt.lastIndexOf('\n{') + 1)) as { job: AskedJob }
+      return job.title === listings[5].posting.title ? starRead : { ...starRead, sentences: [] }
+    },
+  },
+  // Every job fits the sentence, and its place is then as good as that.
+  'apply the sentence': {
+    kind: 'text',
+    when: /Each job below was scored for one person/,
+    answer: ({ prompt }) => {
+      const { jobs, learned } = JSON.parse(prompt.slice(prompt.lastIndexOf('\n{') + 1)) as AskedJobs
+      const sentences = (learned ?? []).map(({ id }) => ({
+        ...{ id, covers: true, score: starRaises, reason: 'The work is at home.' },
+      }))
+      return { jobs: jobs.map(({ jobId }) => ({ jobId, sentences })) }
     },
   },
   'check that it works': { kind: 'text', when: /19 plus 23/, answer: { sum: 42 } },

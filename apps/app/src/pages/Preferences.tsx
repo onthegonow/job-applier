@@ -49,10 +49,11 @@ import { SaveState } from '@/components/settings/SaveState'
 import { alike, byField, refusal, useAutosave, useTyped } from '@/lib/autosave'
 import { desktop } from '@/lib/desktop'
 import { readDraft, useDraft } from '@/lib/draft'
-import { focused, useLanding } from '@/lib/landing'
-import { useOnboarding } from '@/lib/onboarding'
+import { trackName } from '@/components/ScoreReasons'
+import { focused, reveal, useLanding } from '@/lib/landing'
+import { factorNames, useOnboarding } from '@/lib/onboarding'
 import { otherRole } from '@/lib/role-stats'
-import { jobName, useTracker } from '@/lib/tracker'
+import { jobName, trackerKey, useTracker } from '@/lib/tracker'
 
 const load = () => desktop.post('/editor/rules/list', {})
 type Rules = Awaited<ReturnType<typeof load>>
@@ -82,6 +83,7 @@ const origins = {
   starter: m.rules__starter,
   typed: m.rules__typed,
   peers: m.rules__peers,
+  choice: m.rules__scoresLearned,
 }
 const problems: Record<NonNullable<Problem>, typeof m.rules__problemLength> = {
   length: m.rules__problemLength,
@@ -102,7 +104,11 @@ function useRuleChange<T>(run: (input: T) => Promise<{ problem?: Problem }>, don
     onSuccess: ({ problem }) => {
       if (!problem) done?.()
     },
-    onSettled: () => client.invalidateQueries({ queryKey }),
+    onSettled: () =>
+      Promise.all(
+        // A rule about the scores changes them.
+        [queryKey, trackerKey].map((queryKey) => client.invalidateQueries({ queryKey })),
+      ),
   })
 }
 function Refusal({ change }: { change: { data?: { problem?: Problem }; isError: boolean } }) {
@@ -275,13 +281,36 @@ function Settings() {
         title={m.rules__patternTitle()}
         note={m.rules__patternNote({ limit: data.limit })}
         resume={null}
-        rules={data.rules.filter((rule) => !rule.resume && !rule.personGroup)}
+        rules={data.rules.filter((rule) => !rule.resume && !rule.personGroup && !rule.factor)}
         all={data.rules}
         land={land}
       />
       {data.people.length > 0 && <MessageRules data={data} land={land} />}
+      <ScoreRules data={data} land={land} />
       <OutreachLimits />
     </div>
+  )
+}
+
+/** The sentences about the job scores that the person's stars taught. */
+function ScoreRules({ data, land }: { data: Rules; land: Land }) {
+  const heading = useId()
+  const section = useRef<HTMLElement>(null)
+  const rules = data.rules.filter((rule) => rule.factor)
+  if (!rules.length) return null
+  return (
+    <section ref={section} aria-labelledby={heading} className="space-y-3">
+      <h2 id={heading} className="text-lg font-semibold">
+        {m.rules__scoresTitle()}
+      </h2>
+      <p className="text-sm text-muted-foreground">{m.rules__scoresNote({ limit: data.limit })}</p>
+      <RuleCards
+        rules={rules}
+        all={data.rules}
+        land={land}
+        onGone={() => reveal(section.current)}
+      />
+    </section>
   )
 }
 
@@ -565,7 +594,7 @@ function RuleFields({
   draft: Draft
   change: (part: Partial<Draft>) => void
   text: React.ComponentProps<'textarea'>
-  /** A rule about messages has no section, role or kind to choose. */
+  /** A rule about messages or scores has no section, role or kind to choose. */
   whole?: boolean
 }) {
   const roles = (useOnboarding().data?.search?.targets ?? []).map(({ name }) => name)
@@ -721,7 +750,7 @@ function EditRule({ rule, onClose }: { rule: Rule; onClose: () => void }) {
     <div className="grid gap-3">
       <RuleFields
         draft={now}
-        whole={!!rule.personGroup}
+        whole={!!rule.personGroup || !!rule.factor}
         change={(part) => change((draft) => ({ ...draft, ...part }))}
         text={{
           value: typed.text('text', now.text),
@@ -751,6 +780,7 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
   const textId = useId()
   const [editing, setEditing] = useState(false)
   const edit = useRef<HTMLButtonElement>(null)
+  const tracks = useTracker().data?.tracks ?? []
   const on = rule.status === 'on'
   const toggle = useRuleChange((on: boolean) =>
     desktop.post('/editor/rules/switch', { ruleId, on }),
@@ -780,14 +810,22 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
       <div className="flex flex-wrap gap-1 text-xs">
         {[
           states[rule.status](),
-          ...(rule.personGroup
-            ? [m.rules__messagesLearned()]
-            : [
-                kinds[rule.kind](),
-                sections[rule.section](),
-                ...(rule.titleGroup ? [groupName(rule.titleGroup)] : []),
+          ...(rule.factor
+            ? [
+                factorNames[rule.factor](),
+                ...(rule.trackId
+                  ? [m.rules__onlyTrack({ track: trackName(tracks, rule.trackId) })]
+                  : []),
                 origins[rule.origin](),
-              ]),
+              ]
+            : rule.personGroup
+              ? [m.rules__messagesLearned()]
+              : [
+                  kinds[rule.kind](),
+                  sections[rule.section](),
+                  ...(rule.titleGroup ? [groupName(rule.titleGroup)] : []),
+                  origins[rule.origin](),
+                ]),
         ].map((label) => (
           <span key={label} className="rounded bg-muted px-1.5 py-0.5">
             {label}
@@ -800,7 +838,7 @@ function RuleCard({ rule, all, onGone }: { rule: Rule; all: Rule[]; onGone: () =
           {m.rules__basedOn({ resume: resumeNames[other.resume!](), text: other.text })}
         </p>
       ))}
-      {!rule.personGroup && (
+      {!rule.personGroup && !rule.factor && (
         <p className="text-xs text-muted-foreground">
           {rule.lastUsedMs
             ? m.rules__used({
@@ -914,6 +952,8 @@ function Support({ rule }: { rule: Rule }) {
       {rule.support.map(({ jobId, decisions }) => {
         const job = jobs.find((j) => j.id === jobId)
         const name = !jobId ? m.job__masters() : job ? jobName(job) : asI18n(jobId)
+        // A starred job can be one without a résumé of its own.
+        if (rule.factor) return <span key={jobId}>{name}</span>
         return (
           <Button key={jobId ?? 'main'} asChild size="inline" variant="link">
             <Link to="/app/resume" search={{ jobId: jobId ?? 'main' }}>

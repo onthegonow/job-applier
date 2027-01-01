@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
-import { listingOf, listings, order } from '../lib/fixtures/areas/discovery.js'
+import {
+  listingOf,
+  listings,
+  order,
+  starRead,
+  starRaises,
+} from '../lib/fixtures/areas/discovery.js'
 import { found, onlyPosted, searchPlaces } from '../lib/fixtures/areas/job-search.js'
 import type { AskedJob } from '../lib/fixtures/flows/answers.js'
 import { eventually, page, plugin, put } from '../lib/fixtures/flows/calls.js'
@@ -202,6 +208,57 @@ export const archivesAndRestores = pikkuScenarioStep<FoundJobs, { restored: stri
     const { hiddenFromTracker, standing, score } = await job()
     assert.deepEqual([hiddenFromTracker, standing, score], [false, before.standing, before.score])
     return { restored: jobId }
+  },
+})
+
+export const starsAndTakesItBack = pikkuScenarioStep<FoundJobs, { learned: string }>({
+  name: 'starsAndTakesItBack',
+  description: 'stars a job, sees what the app took from it in other scores, and takes that back',
+  virtualUser: true,
+  default: async (_services, { jobIds }, { scenarioStep }) => {
+    // The one at the end of the track, where the score said no.
+    const [other, starred] = [jobIds[1], jobIds[5]]
+    const app = page(scenarioStep)
+    /** The two jobs, in one look at the list. */
+    const look = async () => {
+      const jobs = await tracked(app)
+      return [starred, other].map((id) => jobs.find((each) => each.id === id)!)
+    }
+    const star = (version: number, selected: boolean) =>
+      app.post('/editor/tracker/change', { jobId: starred, version, patch: { selected } })
+    const before = await look()
+    await star(before[0].version, true)
+    const { assistant } = assistantFor(['read the star', 'apply the sentence'])
+    const after = await eventually('the sentence in the scores', async () => {
+      await assistant.work()
+      if (!assistant.names().includes('apply the sentence')) return false
+      const now = await look()
+      return now[0].learned && now[1].triage?.factors.location.score === starRaises && now
+    })
+    const { learned, triage } = after[0]
+    const [{ text }] = starRead.sentences
+    assert.deepEqual(
+      [learned?.state, learned?.despite, learned?.because, learned?.sentences.map((s) => s.text)],
+      ['read', starRead.despite, starRead.because, [text]],
+    )
+    assert.deepEqual(triage?.change?.causes, ['choice'])
+    for (const [i, { score }] of after.entries()) assert.ok(score! > before[i].score!)
+    const { rules } = await app.post('/editor/rules/list', {})
+    const rule = rules.find(({ factor }) => factor === 'location')!
+    assert.deepEqual([rule.text, rule.status], [text, 'on'])
+    assert.deepEqual(rule.support, [{ jobId: starred, decisions: 1 }])
+
+    // One press, and every score is what it was, without a question.
+    const wrong = { choiceId: learned!.choiceId, factors: [], note: '' }
+    assert.deepEqual(await app.post('/search/choices/correct', wrong), { state: 'refused' })
+    const back = await look()
+    assert.deepEqual(
+      back.map(({ score }) => score),
+      before.map(({ score }) => score),
+    )
+    await star(back[0].version, false)
+    assert.equal((await look())[0].learned, undefined)
+    return { learned: text }
   },
 })
 

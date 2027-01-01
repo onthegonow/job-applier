@@ -87,6 +87,8 @@ void test('each pause and wait lasts as long as it should', () => {
     'interviewReply: tpl,Wait out the usage limit on the send ,item,again,': 'sendWait',
     'keepApprovedLines: Let the later edit settle': '30s',
     'keepApprovedLines: tpl,Let the edits settle ,item,round,': '30s',
+    'learnFromChoices: Let the later choice settle': '30s',
+    'learnFromChoices: tpl,Let the choices settle ,item,round,': '30s',
     'learnFromPeers: tpl,Let the votes settle ,item,round,': '30s',
     'learnFromPeers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'linkedinOutreach: Collect simultaneous approvals': '`${data.approvalSeconds ?? 15}s`',

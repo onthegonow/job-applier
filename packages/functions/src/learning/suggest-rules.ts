@@ -378,7 +378,7 @@ async function sameWords(tx: Db, text: string, about: RuleFor, ruleId: string) {
 
 async function add(
   tx: Db,
-  rule: Omit<z.infer<typeof Rule>, 'contested'> & {
+  rule: Omit<z.infer<typeof Rule>, 'contested' | 'factor' | 'trackId'> & {
     createdMs: number
     pattern: number
   },
