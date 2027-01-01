@@ -78,7 +78,12 @@ export const setTrackerArchive = pikkuSessionlessFunc({
   auth: false,
   input: TrackerArchiveInput,
   output: TrackerArchiveResult,
-  func: async ({ kysely }, data) => archiveTrackerJobs(kysely, data),
+  func: async ({ kysely }, data, { rpc }) => {
+    const saved = await archiveTrackerJobs(kysely, data)
+    // What is not a fit teaches too, once a second job agrees.
+    if (data.reason === 'not_a_fit' && saved.changed) await rpc.invoke('learnFromChoicesSoon')
+    return saved
+  },
 })
 export const focusApplication = pikkuSessionlessFunc({
   description: 'Bring the unique matching application tab to the front without reloading it.',

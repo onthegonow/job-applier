@@ -24,15 +24,22 @@ export type Sentence = {
   text: string
   /** One from a star makes a factor count as better, one from “Not a fit” as worse. */
   raises: boolean
+  /** False for one that is off only because later choices went against it. */
+  on: boolean
+  switchedOnMs: number
   /** Another one after every change of its wording, for what was judged by it. */
   mark: string
 }
 
 /** The sentences learned from the person's choices that count now, the oldest first. */
-export async function readSentences(db: Db): Promise<Sentence[]> {
+export const readSentences = async (db: Db) =>
+  (await sentencesInPlay(db)).filter((sentence) => sentence.on)
+
+/** The same, with those that later choices of the person switched off. */
+export async function sentencesInPlay(db: Db): Promise<Sentence[]> {
   const rows = await db
     .selectFrom('jobApplierLearningRules as r')
-    .select(['r.ruleId', 'r.factor', 'r.trackId', 'r.text'])
+    .select(['r.ruleId', 'r.factor', 'r.trackId', 'r.text', 'r.status', 'r.switchedOnMs'])
     .select((e) =>
       e
         .exists(
@@ -45,7 +52,7 @@ export async function readSentences(db: Db): Promise<Sentence[]> {
         )
         .as('lowers'),
     )
-    .where('r.status', '=', 'on')
+    .where((e) => e.or([e('r.status', '=', 'on'), e('r.contested', '=', 1)]))
     .where('r.factor', 'is not', null)
     .where((e) =>
       e.exists(e.selectFrom('jobApplierLearningSettings').select('id').where('enabled', '=', 1)),
@@ -53,8 +60,9 @@ export async function readSentences(db: Db): Promise<Sentence[]> {
     .orderBy('r.createdMs')
     .orderBy('r.ruleId')
     .execute()
-  return rows.map(({ lowers, factor, ...row }) => ({
+  return rows.map(({ lowers, factor, status, switchedOnMs, ...row }) => ({
     ...row,
+    ...{ on: status === 'on', switchedOnMs: switchedOnMs ?? 0 },
     factor: factor!,
     raises: !lowers,
     mark: digest(JSON.stringify([row.ruleId, row.text])).slice(0, 8),

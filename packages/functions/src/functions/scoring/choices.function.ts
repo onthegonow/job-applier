@@ -9,11 +9,11 @@ import { StartedTextTask } from '../../schemas/assistant/text-task.schemas.js'
 import { isSentence } from '../../scoring/sentences.js'
 import {
   choiceMark,
-  choicesToRead,
   choicesWork,
   correctChoice as correct,
   markOf,
   readingPrompt,
+  readingsToStart,
   readingWork,
   saveReading,
 } from '../../scoring/readings.js'
@@ -46,7 +46,7 @@ export const correctChoice = pikkuSessionlessFunc({
 
 export const learnFromChoicesSoon = pikkuVoidFunc({
   description:
-    'Read why the person starred a job, once they have stopped choosing. Many choices start one run.',
+    'Read why the person starred a job or found it not a fit, once they have stopped choosing. Many choices start one run.',
   auth: false,
   func: async ({ kysely, workflowService, logger }, _data, { rpc }) => {
     if (!workflowService || previewMode() || automationRefusal()) return
@@ -87,14 +87,14 @@ export const readChoiceMark = pikkuSessionlessFunc({
 })
 
 export const startChoiceReadings = pikkuSessionlessFunc({
-  description: 'Start reading each star that waits. The hourly check finds what a crash left out.',
+  description: 'Start reading the choices that wait. The hourly check finds what a crash left out.',
   auth: false,
   input: StartReadingsInput,
   output: ReadingsStarted,
   func: async ({ kysely, workflowService }, { again }, { rpc }) => {
     if (!workflowService || previewMode() || automationRefusal()) return { started: 0 }
     let started = 0
-    for (const choice of await choicesToRead(kysely)) {
+    for (const choice of await readingsToStart(kysely)) {
       const next = await nextRun(
         { kysely, workflowService },
         { ...readingWork(choice), again: again ? 'when-finished' : 'never' },
@@ -119,7 +119,8 @@ export const startChoiceReadings = pikkuSessionlessFunc({
 // the job. That is only in the task's prompt, which is deleted once the reading is saved.
 
 export const startChoiceTask = pikkuSessionlessFunc({
-  description: 'Ask the assistant why the person chose a job that scored lower.',
+  description:
+    'Ask the assistant why the person chose a job that scored lower, or not one that scored well.',
   auth: false,
   input: StartReadingInput,
   output: StartedTextTask,

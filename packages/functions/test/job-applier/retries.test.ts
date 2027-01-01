@@ -109,6 +109,7 @@ const asksForText = [
   'askWhoHires',
   'draftOutreachNotes',
   'startAnswerMatchTask',
+  'startChoiceTask',
   'startComparisonTask',
   'startDocumentDraft',
   'startDocumentReview',
