@@ -1,4 +1,4 @@
-import { test } from 'node:test'
+import { beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { KyselyLeaseService } from '@pikku/kysely'
@@ -37,6 +37,12 @@ const every = [
   'publishCodexOutcome',
 ]
 
+// Other files may have run in this process before, and a step that never ended there, as in a killed
+// app, still counts. So each test counts from what it found.
+let found = 0
+beforeEach(() => void (found = workInProgress()))
+const working = () => workInProgress() - found
+
 function recorder() {
   const calls: string[] = []
   const during: Record<string, () => Promise<void>> = {}
@@ -74,12 +80,12 @@ void test('a step in progress finishes, and the next one waits', async (t) => {
   let counted = 0
   during[turn] = async () => {
     await setPersonPause(services, true)
-    counted = workInProgress()
+    counted = working()
   }
   const { runId } = await start()
   await settled()
   assert.equal(counted, 1)
-  assert.equal(workInProgress(), 0)
+  assert.equal(working(), 0)
   assert.deepEqual(calls, [claim, choose, turn])
   const steps = await services.workflowRunService.getRunSteps(runId)
   assert.deepEqual(
@@ -145,12 +151,12 @@ void test('a schedule is skipped while paused and runs again afterwards', async 
   const { services } = await setup(t, call)
   await setPersonPause(services, true)
   await assert.rejects(runScheduledTask({ name: 'startSavedRequests' }), /Work is paused/)
-  assert.equal(workInProgress(), 0)
+  assert.equal(working(), 0)
   await setPersonPause(services, false)
   await runScheduledTask({ name: 'startSavedRequests' }).catch((error: unknown) =>
     assert.doesNotMatch(String(error), /Work is paused/),
   )
-  assert.equal(workInProgress(), 0)
+  assert.equal(working(), 0)
 })
 
 void test('an update lifts its own hold and never the person’s Pause', async (t) => {
@@ -185,9 +191,9 @@ void test('whoever pauses then counts sees every step that was let through', asy
     KyselyLeaseService.prototype,
     'get',
     async function (this: KyselyLeaseService, ...key: Parameters<typeof look>) {
-      const found = await look.apply(this, key)
+      const lease = await look.apply(this, key)
       if (calls.length === round) await pause?.()
-      return found
+      return lease
     },
   )
   let round = 0
@@ -197,7 +203,7 @@ void test('whoever pauses then counts sees every step that was let through', asy
     pause = async () => {
       pause = undefined
       await holdForUpdate(services)
-      counted = workInProgress()
+      counted = working()
     }
     await start(undefined, {
       jobId: String(round),
@@ -230,10 +236,10 @@ void test('only runs held by Pause are woken', async (t) => {
 
 void test('work is counted once however often it is ended', () => {
   const done = beginWork()
-  assert.equal(workInProgress(), 1)
+  assert.equal(working(), 1)
   done()
   done()
-  assert.equal(workInProgress(), 0)
+  assert.equal(working(), 0)
 })
 
 void test('an assistant finds nothing to claim while paused, and the task keeps waiting', async (t) => {
@@ -264,10 +270,10 @@ void test('an assistant finds nothing to claim while paused, and the task keeps 
   await setPersonPause(services, true)
   assert.deepEqual(await ask(), { listed: 0, waiting: 0, claimed: false })
   // The menu bar is told the same: paused, with one task waiting.
-  assert.deepEqual(await menuState(services.kysely), { working: 0, waiting: 1, paused: true })
+  assert.deepEqual(await menuState(services.kysely), { working: found, waiting: 1, paused: true })
   await setPersonPause(services, false)
   assert.deepEqual(await ask(), { listed: 1, waiting: 1, claimed: true })
-  assert.deepEqual(await menuState(services.kysely), { working: 0, waiting: 1, paused: false })
+  assert.deepEqual(await menuState(services.kysely), { working: found, waiting: 1, paused: false })
 })
 
 void test('an item is claimed for a notification once, shown or not', async (t) => {

@@ -1,6 +1,6 @@
 // Shared by the learning tests; it has none of its own. Synthetic résumés in a temporary folder and
 // a database with every migration.
-import { copyFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
@@ -44,7 +44,7 @@ type Kept = { file: string; root: string }
 type Kit = ReturnType<typeof tools>
 const kept = new Map<string, Promise<Kept>>()
 
-/** The database and résumés after `build`, made once in this process and then only copied. */
+/** The database and résumés after `build`, made once in a test file and then only copied. */
 async function keep(build: (kit: Kit) => Promise<unknown>, from?: Kept): Promise<Kept> {
   const made = { file: scratchFile('.db'), root: scratchFile() }
   const kit = tools(from ? await copied(from, made) : await empty(made))
@@ -76,8 +76,11 @@ export async function setup(
   const root = mkdtempSync(join(tmpdir(), 'learning-'))
   const before = process.env.JOB_APPLIER_ROOT
   process.env.JOB_APPLIER_ROOT = root
-  const once = (name: string, make: () => Promise<Kept>) => {
-    if (!kept.has(name)) kept.set(name, make())
+  const once = async (name: string, make: () => Promise<Kept>) => {
+    const made = await kept.get(name)
+    // The next test file in this process finds the temporary folder empty.
+    if (made && existsSync(made.file)) return made
+    kept.set(name, make())
     return kept.get(name)!
   }
   const first = await once('', () => keep(begin))

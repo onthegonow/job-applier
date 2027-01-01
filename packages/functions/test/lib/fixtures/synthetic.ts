@@ -82,10 +82,11 @@ export function syntheticFiles(root: string) {
   })
 }
 
-let folder: string | undefined
-/** A name for a file that is removed when this test process ends. */
+let folder = ''
+/** A name for a file that is removed when this test file ends. */
 export function scratchFile(name = '') {
-  if (!folder) {
+  // The next file in this process finds the temporary folder empty.
+  if (!existsSync(folder)) {
     const made = mkdtempSync(join(tmpdir(), 'job-applier-database-'))
     process.on('exit', () => rmSync(made, { recursive: true, force: true }))
     folder = made
