@@ -97,6 +97,12 @@ export const laterPage = (
     text: `${title}\n${full} · Reposted 3 weeks ago · Over 100 people${closed}${apply}\n# About the job\nWe are no longer accepting applications by mail. ${text}`,
   }
 }
+/** An employer's own page for a job, with another job under it. Nobody can apply there any more. */
+export const closedForm = (title: string): StandInPage => ({
+  title: `${title} – Careers`,
+  text: `Careers\n# ${title}\nBerlin\nThis opportunity is closed and is no longer accepting applications.\n# The job\nYou lead a team.\n# Other jobs\nProduct Specialist`,
+  controls: [{ name: 'Closed', notes: ' (disabled)' }],
+})
 /** What can come in place of a posting. */
 export const deadPages = {
   broken: { title: 'LinkedIn', text: '[3] link "Home"\nSomething went wrong\nTry again' },

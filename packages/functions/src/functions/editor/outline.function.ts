@@ -100,7 +100,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
   auth: false,
   input: StartGeneration,
   output: WorkflowRunOutput,
-  func: async ({ catalogSheets, kysely, content, workflowService }, data, { rpc }) => {
+  func: async ({ catalogSheets, kysely, content, workflowService, logger }, data, { rpc }) => {
     await assertOpen(kysely, data.id)
     requireText()
     if (!workflowService) throw new ServiceUnavailableError('Workflow storage unavailable.')
@@ -142,6 +142,10 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
         const facts = branched ? (await resumeContext(services, data)).snapshot : snapshot
         const run = await rpc.startWorkflow('generateReviewedDocument', facts)
         showRun(data, run.runId)
+        // The writing goes on meanwhile, and a check that cannot start is no reason to stop it.
+        await rpc
+          .invoke('checkBeforeWork', { jobId: data.id })
+          .catch((error: unknown) => logger.warn(`The posting was not checked: ${String(error)}`))
         return run
       },
     )

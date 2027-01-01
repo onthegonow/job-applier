@@ -110,6 +110,16 @@ function validLink(value: unknown) {
     return ''
   }
 }
+/** The employer's own page for applying, or '' while none was saved. */
+export function applicationAddress(
+  id: string,
+  fields: { formUrl: string }[],
+  paths = jobApplierPaths(),
+) {
+  const file = join(applicationFolder(id, paths), 'target.json')
+  const target = readJson<{ application?: string }>(file, {})
+  return validLink(target.application) || validLink(fields[0]?.formUrl)
+}
 function localCells(id: string, job: ArchiveJob) {
   const r = job.review
   return [
@@ -332,10 +342,6 @@ export async function readTracker(
       receipt.fields = confirmed
     }
     const cover = coverFor(fields, catalog[id])
-    const target = readJson<{ application?: string }>(
-      join(applicationFolder(id, paths), 'target.json'),
-      {},
-    )
     return {
       ...state,
       threadId: latestThread.get(id) ?? undefined,
@@ -361,7 +367,7 @@ export async function readTracker(
       region: record.region === 'US' ? 'US' : record.region === 'EU' ? 'EU' : '',
       downloaded: !!record.archived,
       downloadState: record.archived ? undefined : downloads.get(id),
-      application: validLink(target.application) || validLink(fields[0]?.formUrl),
+      application: applicationAddress(id, fields, paths),
       cover,
       letterPdf:
         !isSubmitted(state) && cover === 'allowed' && state.completed.includes('letter')

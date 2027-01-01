@@ -6,9 +6,12 @@ import {
   checksWork,
   confirmGone,
   dueListings,
+  savedAddress,
   seeJobsPage,
 } from '../../job-search/listing-check.js'
 import {
+  CheckBeforeWork,
+  CheckBeforeWorkInput,
   CheckListingInput,
   ChecksSettled,
   ChooseListingsInput,
@@ -43,6 +46,30 @@ export const checkListingsToday = pikkuVoidFunc({
   },
 })
 
+export const checkBeforeWork = pikkuSessionlessFunc({
+  description:
+    'Look whether a job still takes applications when a document is about to be written for it. Only one with a saved application address that was not looked at within a day. Nothing waits for it.',
+  auth: false,
+  input: CheckBeforeWorkInput,
+  output: CheckBeforeWork,
+  func: async ({ kysely, catalogSheets, workflowService }, { jobId }, { rpc }) => {
+    const no = { started: false }
+    if (!workflowService || previewMode() || automationRefusal()) return no
+    const { use, linkedin } = await browserChoice(kysely)
+    if (use !== 'background' || linkedin !== 'signed_in') return no
+    if (!(await dueListings(kysely, Date.now(), jobId)).length) return no
+    if (!(await savedAddress(catalogSheets, jobId))) return no
+    const next = await nextRun({ kysely, workflowService }, checksWork(jobId))
+    if (!next.start) return no
+    try {
+      await rpc.startWorkflow('checkListings', { jobId }, next.start)
+    } catch (error) {
+      if (!(await workflowService.getRun(next.runId))) throw error
+    }
+    return { started: true }
+  },
+})
+
 // The steps of `listing-check.workflow.ts`. The browser itself is taken with outreach's own step.
 
 export const chooseListings = pikkuSessionlessFunc({
@@ -51,19 +78,21 @@ export const chooseListings = pikkuSessionlessFunc({
   readonly: true,
   input: ChooseListingsInput,
   output: ChosenListings,
-  func: async ({ kysely }) => ({ jobs: await dueListings(kysely) }),
+  func: async ({ kysely }, { jobId }) => ({
+    jobs: await dueListings(kysely, Date.now(), jobId),
+  }),
 })
 
 export const checkListing = pikkuSessionlessFunc({
   description:
-    'Look for one saved posting on its page. A job the person never acted on moves to the archive when it is closed. Any other is only marked.',
+    'Look for one saved posting on its page, and whether the employer’s own page still takes applications. A job the person never acted on moves to the archive when it is closed. Any other is only marked.',
   auth: false,
   input: CheckListingInput,
   output: ListingChecked,
-  func: async ({ kysely, backgroundBrowser }, input, { workflowStep }) => {
+  func: async ({ kysely, backgroundBrowser, catalogSheets }, input, { workflowStep }) => {
     if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
     refuseInPreview()
-    return check({ kysely, backgroundBrowser }, input)
+    return check({ kysely, backgroundBrowser, catalogSheets }, input)
   },
 })
 
