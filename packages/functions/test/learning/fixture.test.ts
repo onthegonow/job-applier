@@ -68,13 +68,15 @@ async function copied(from: Kept, { file, root }: Kept) {
   return { db, paths: jobApplierPaths(root) }
 }
 
+// Read once: a test that sets up twice must not go back to its first folder, which is gone by then.
+const original = process.env.JOB_APPLIER_ROOT
+
 /** The made-up résumés and jobs, as `more` left them. Work under the same name is done once. */
 export async function setup(
   t: TestContext,
   more?: { name: string; build: (kit: Kit) => Promise<unknown> },
 ) {
   const root = mkdtempSync(join(tmpdir(), 'learning-'))
-  const before = process.env.JOB_APPLIER_ROOT
   process.env.JOB_APPLIER_ROOT = root
   const once = async (name: string, make: () => Promise<Kept>) => {
     const made = await kept.get(name)
@@ -88,8 +90,8 @@ export async function setup(
   const kit = tools(await copied(from, { file: scratchFile('.db'), root }))
   t.after(async () => {
     await kit.db.destroy()
-    if (before === undefined) delete process.env.JOB_APPLIER_ROOT
-    else process.env.JOB_APPLIER_ROOT = before
+    if (original === undefined) delete process.env.JOB_APPLIER_ROOT
+    else process.env.JOB_APPLIER_ROOT = original
     rmSync(root, { recursive: true, force: true })
   })
   return kit
