@@ -4,8 +4,9 @@ import { CompanyFetch, CompanyLink } from '@/components/CompanySheet'
 import { NotesField, opportunityColumns, StatusPicker } from '@/components/OpportunityCells'
 import { useState, useMemo } from 'react'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Archive, ArchiveRestore, Share2, RefreshCw, Star } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowLeft, Share2, RefreshCw, Star } from 'lucide-react'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@project/blocks/ui/tabs'
 import { RoleStats } from './RoleStats'
 import { JobBoards } from './JobBoards'
@@ -14,6 +15,7 @@ import { HealthOutreach } from './HealthOutreach'
 import { Button } from '@project/blocks/ui/button'
 import { Input } from '@project/blocks/ui/input'
 import { Label } from '@project/blocks/ui/label'
+import { Toaster, toast } from '@project/blocks/ui/sonner'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
@@ -29,7 +31,9 @@ import {
   useChange,
   useArchiveJobs,
   jobName,
+  trackerKey,
   type Job,
+  type TrackerData,
 } from '@/lib/tracker'
 import { useProspects } from '@/lib/health'
 import { asI18n, m } from '@/i18n/messages'
@@ -83,6 +87,62 @@ function Status({ job }: { job: Job }) {
     />
   )
 }
+const archived = 'archived'
+/** Archives jobs, or restores them. An archive can be undone right after it. */
+function useArchive() {
+  const client = useQueryClient()
+  const { mutate, ...state } = useArchiveJobs()
+  const set = (jobs: Job[], hidden: boolean, after?: () => void) =>
+    mutate(
+      { jobs: jobs.map(({ id, version }) => ({ jobId: id, version })), hidden },
+      {
+        onSuccess: () => {
+          after?.()
+          if (hidden) offerUndo(jobs)
+          else toast.dismiss(archived)
+        },
+        onError: () => toast.error(m.flow__archiveFailed(), { id: archived, toasterId: archived }),
+      },
+    )
+  const offerUndo = (jobs: Job[]) => {
+    const ids = new Set(jobs.map(({ id }) => id))
+    toast(
+      jobs.length === 1
+        ? m.flow__archivedOne({ title: jobName(jobs[0]) })
+        : m.flow__archivedMany({ count: jobs.length }),
+      {
+        ...{ id: archived, toasterId: archived, duration: 20_000 },
+        action: {
+          label: m.job__undo(),
+          // The list was read again since, so these are the versions that the archive left.
+          onClick: () => {
+            const now = client.getQueryData<TrackerData>(trackerKey)?.jobs ?? []
+            set(
+              now.filter(({ id, hiddenFromTracker }) => hiddenFromTracker && ids.has(id)),
+              false,
+            )
+          },
+        },
+      },
+    )
+  }
+  return { ...state, set }
+}
+function Restore({ job }: { job: Job }) {
+  const { set, isPending } = useArchive()
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      aria-label={m.flow__restoreJob({ title: jobName(job) })}
+      disabled={isPending}
+      onClick={() => set([job], false)}
+    >
+      <ArchiveRestore />
+      {m.flow__restore()}
+    </Button>
+  )
+}
 function listingValue(job: Job, column: number) {
   if (column === 12) return job.compensation ?? ''
   if (column === 15) return job.ageAtCapture ?? ''
@@ -105,7 +165,7 @@ export function Tracker() {
   const { tab = 'jobs' } = useSearch({ from: '/app/' })
   const clinics = useProspects().data?.prospects.length
   const navigate = useNavigate()
-  const archive = useArchiveJobs()
+  const archive = useArchive()
   const [grouping, setGroupBy] = usePaneChoice<(typeof groupingOptions)[number] | ''>(
     'tracker-group-by',
     '',
@@ -147,7 +207,8 @@ export function Tracker() {
         minSize: 54,
         header: m.flow__prioritized(),
         accessorFn: (j) => j.selected,
-        cell: ({ row }) => <Priority job={row.original} />,
+        cell: ({ row: { original: j } }) =>
+          j.hiddenFromTracker ? <Restore job={j} /> : <Priority job={j} />,
       },
       {
         id: 'title',
@@ -262,13 +323,14 @@ export function Tracker() {
     ['archived', m.flow__archived(), data.jobs.filter((j) => j.hiddenFromTracker)],
   ] as const
   function changeGroup(next: Group) {
-    archive.reset()
     pick(next)
     sessionStorage.setItem('tracker-group', next)
   }
   const restoring = group === 'archived'
+  const hidden = data.jobs.length - visible.length
   const rows = (groups.find((g) => g[0] === group)?.[2] ?? visible).filter(
-    (j) => !min || (j.score ?? -1) >= Number(min),
+    // Every archived job can be found again, whatever its score.
+    (j) => restoring || !min || (j.score ?? -1) >= Number(min),
   )
   return (
     <div className="mx-auto max-w-screen-2xl space-y-5 py-5">
@@ -392,6 +454,21 @@ export function Tracker() {
             </div>
             <DataTable
               key={group}
+              controls={
+                restoring ? (
+                  <Button size="sm" variant="outline" onClick={() => changeGroup('all')}>
+                    <ArrowLeft />
+                    {m.flow__backToJobs()}
+                  </Button>
+                ) : (
+                  hidden > 0 && (
+                    <Button size="sm" variant="outline" onClick={() => changeGroup('archived')}>
+                      <Archive />
+                      {m.flow__archivedCount({ count: hidden })}
+                    </Button>
+                  )
+                )
+              }
               extraFilter={{
                 active: group !== 'all',
                 reset: () => changeGroup('all'),
@@ -431,27 +508,11 @@ export function Tracker() {
                       size="sm"
                       variant={selected.length ? 'default' : 'outline'}
                       disabled={!selected.length || archive.isPending}
-                      onClick={() =>
-                        archive.mutate(
-                          {
-                            jobs: selected.map((job) => ({
-                              jobId: job.id,
-                              version: job.version,
-                            })),
-                            hidden: !restoring,
-                          },
-                          { onSuccess: clear },
-                        )
-                      }
+                      onClick={() => archive.set(selected, !restoring, clear)}
                     >
                       {restoring ? <ArchiveRestore /> : <Archive />}
                       {restoring ? m.flow__restore() : m.flow__archive()}
                     </Button>
-                    {archive.isError && (
-                      <span role="alert" className="text-sm text-destructive">
-                        {m.flow__archiveFailed()}
-                      </span>
-                    )}
                   </>
                 ),
               }}
@@ -465,6 +526,7 @@ export function Tracker() {
           </div>
         </TabsContent>
       </Tabs>
+      <Toaster id={archived} position="bottom-center" closeButton />
     </div>
   )
 }

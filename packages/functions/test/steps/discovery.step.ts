@@ -174,6 +174,28 @@ export const sameBatchChangesNothing = pikkuScenarioStep<
   },
 })
 
+export const archivesAndRestores = pikkuScenarioStep<FoundJobs, { restored: string }>({
+  name: 'archivesAndRestores',
+  description: 'archives a job, finds it among the archived ones and takes the archive back',
+  virtualUser: true,
+  default: async (_services, { jobIds: [jobId] }, { scenarioStep }) => {
+    const app = page(scenarioStep)
+    const job = async () => (await tracked(app)).find(({ id }) => id === jobId)!
+    const set = async (hidden: boolean) =>
+      app.post('/editor/tracker/archive', {
+        jobs: [{ jobId, version: (await job()).version }],
+        hidden,
+      })
+    const before = await job()
+    assert.deepEqual(await set(true), { changed: 1 })
+    assert.equal((await job()).hiddenFromTracker, true)
+    await set(false)
+    const { hiddenFromTracker, standing, score } = await job()
+    assert.deepEqual([hiddenFromTracker, standing, score], [false, before.standing, before.score])
+    return { restored: jobId }
+  },
+})
+
 export const writesNotesOnThePostings = pikkuScenarioStep<FoundJobs, { reviewed: number }>({
   name: 'writesNotesOnThePostings',
   description: 'writes notes on each posting, with the pay and the way of working',

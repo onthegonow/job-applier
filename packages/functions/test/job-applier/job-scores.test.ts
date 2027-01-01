@@ -19,6 +19,7 @@ import type { SearchTargetsView } from '../../src/job-applier/search-targets.sch
 import type { TrackerData } from '../../src/job-applier/tracker.schemas.js'
 import type { Track, Tracks } from '../../src/scoring/tracks.schemas.js'
 import type { z } from 'zod'
+import { standingChoices } from '../../src/scoring/choices.js'
 import { order, scores } from '../lib/fixtures/areas/discovery.js'
 import { until } from '../lib/fixtures/until.js'
 import { workspace } from '../lib/fixtures/workspace.js'
@@ -409,6 +410,11 @@ void test('new jobs are scored once, and new weights only change the totals', as
     ],
   )
   assert.equal(JSON.parse(choices[0].factorsJson!).role.score, 40)
+  // The archive was taken back, so only the star counts.
+  assert.deepEqual(
+    (await standingChoices(db)).map(({ kind }) => kind),
+    ['star'],
+  )
   // Without the tracks, all jobs are one list again. Undo brings one back with its jobs.
   await run('removeTrack', { trackId: clinics })
   await run('removeTrack', { trackId: schools })
