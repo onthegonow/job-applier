@@ -1,7 +1,9 @@
 //! Before the server serves: a safety copy when there is something to migrate, then
 //! the migration. This runs at every start, so an app that was replaced by hand is
-//! protected in the same way as one that updated itself.
+//! protected in the same way as one that updated itself. Data that a newer version has
+//! migrated is left as it is: this version does not know its tables.
 
+use std::collections::HashSet;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -14,15 +16,19 @@ const KEPT: usize = 2;
 #[derive(Debug, PartialEq)]
 pub enum Failure {
     InUse,
+    /// A newer version has used the data.
+    Newer,
     /// The safety copy could not be made, so nothing was migrated.
     Copy,
     Migration,
 }
 
-/// `server` gives the bundled server's command, ready but for its arguments.
+/// `server` gives the bundled server's command, ready but for its arguments, and
+/// `migrations` is the folder of this version's own.
 pub fn prepare(
     server: impl Fn() -> Result<Command, String>,
     data_dir: &Path,
+    migrations: &Path,
     version: &str,
     log: &mut impl Write,
 ) -> Result<(), Failure> {
@@ -50,8 +56,14 @@ pub fn prepare(
     };
 
     let status = run(&["db".as_ref(), "status".as_ref()], Failure::Migration)?;
-    match counts(&String::from_utf8_lossy(&status.stdout)) {
-        Some((_, 0)) => return Ok(()),
+    let status = String::from_utf8_lossy(&status.stdout);
+    let applied = applied(&status);
+    if applied.iter().any(|name| !migrations.join(name).exists()) {
+        return Err(Failure::Newer);
+    }
+    match counts(&status) {
+        // Without every name, `db migrate` decides: it also refuses what it does not know.
+        Some((count, 0)) if applied.len() == count as usize => return Ok(()),
         // A new database has nothing to copy.
         Some((0, _)) => {}
         // An answer in a form this app does not know gets a copy too.
@@ -77,6 +89,12 @@ pub fn prepare(
     // Only now: after a failure, the oldest copy may be the only one from before any change.
     keep_newest(&data_dir.join("backups"));
     Ok(())
+}
+
+/// Reads `applied  0012-mail.sql  2027-01-01 12:00:00`, one line for each.
+fn applied(status: &str) -> HashSet<&str> {
+    let names = status.lines().filter_map(|line| line.trim().strip_prefix("applied  "));
+    names.filter_map(|line| line.split("  ").next()).collect()
 }
 
 /// Reads `12 applied, 3 pending.`
@@ -119,6 +137,16 @@ fn keep_newest(folder: &Path) {
 mod tests {
     use super::*;
 
+    fn file(number: u32) -> String {
+        format!("{number:04}-made-up.sql")
+    }
+    /// What `db status` prints of a version that has 28 migrations.
+    fn status(applied: u32) -> String {
+        let line = |number| format!("applied  {}  2027-01-01 12:00:00\n", file(number));
+        let names: String = (1..=applied).map(line).collect();
+        format!("{names}{applied} applied, {} pending.\n", 28u32.saturating_sub(applied))
+    }
+
     struct Data(PathBuf);
     impl Data {
         /// A stand-in server: a script that logs its arguments and reads its answers
@@ -130,6 +158,11 @@ mod tests {
             std::fs::create_dir_all(&path).unwrap();
             std::fs::write(path.join("pikku.db"), "the person's data").unwrap();
             std::fs::write(path.join("status"), status).unwrap();
+            // This version has 28.
+            std::fs::create_dir(path.join("migrations")).unwrap();
+            for number in 1..=28 {
+                std::fs::write(path.join("migrations").join(file(number)), "").unwrap();
+            }
             std::fs::write(
                 path.join("server.sh"),
                 r#"cd "$(dirname "$0")"
@@ -154,7 +187,7 @@ esac
                 command.arg(&script);
                 Ok(command)
             };
-            prepare(server, &self.0, version, &mut Vec::new())
+            prepare(server, &self.0, &self.0.join("migrations"), version, &mut Vec::new())
         }
         fn calls(&self) -> String {
             let calls = std::fs::read_to_string(self.0.join("calls")).unwrap();
@@ -181,15 +214,15 @@ esac
 
     #[test]
     fn a_copy_is_made_before_a_migration_and_only_then() {
-        let data = Data::new("order", "  28 applied, 0 pending.\n");
+        let data = Data::new("order", &status(28));
         data.prepare("1.0.0").unwrap();
         assert_eq!(data.calls(), "db status");
-        data.put("status", "0 applied, 28 pending.");
+        data.put("status", &status(0));
         data.prepare("1.0.0").unwrap();
         assert_eq!(data.calls(), "db status, db migrate");
         assert!(data.copies().is_empty());
 
-        data.put("status", "27 applied, 1 pending.");
+        data.put("status", &status(27));
         data.prepare("1.0.0").unwrap();
         assert_eq!(data.calls(), "db status, backup before.part, db migrate");
         let copy = data.0.join("backups/before-1.0.0-27.db");
@@ -198,6 +231,26 @@ esac
             std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn data_of_a_newer_version_is_refused_and_left_as_it_is() {
+        let data = Data::new("newer", &status(29));
+        assert_eq!(data.prepare("1.0.0"), Err(Failure::Newer));
+        // As many as this version has, but one of them is another.
+        data.put("status", &status(28).replace(&file(28), "0028-other.sql"));
+        assert_eq!(data.prepare("1.0.0"), Err(Failure::Newer));
+        // One is missing here too, which alone would be migrated.
+        data.put("status", &status(27).replace(&file(3), "0029-later.sql"));
+        assert_eq!(data.prepare("1.0.0"), Err(Failure::Newer));
+        assert_eq!(data.calls(), "db status, db status, db status");
+        assert!(data.copies().is_empty());
+        let kept = std::fs::read_to_string(data.0.join("pikku.db")).unwrap();
+        assert_eq!(kept, "the person's data");
+        // Names that cannot be read are never taken for data of this version.
+        data.put("status", "28 applied, 0 pending.");
+        data.prepare("1.0.0").unwrap();
+        assert_eq!(data.calls(), "db status, backup before.part, db migrate");
     }
 
     #[test]
@@ -210,7 +263,7 @@ esac
 
     #[test]
     fn without_a_whole_copy_nothing_is_migrated() {
-        let data = Data::new("full", "27 applied, 1 pending.");
+        let data = Data::new("full", &status(27));
         data.put("full", "");
         assert_eq!(data.prepare("1.0.0"), Err(Failure::Copy));
         assert_eq!(data.calls(), "db status, backup before.part");
@@ -223,7 +276,7 @@ esac
 
     #[test]
     fn a_failed_migration_keeps_the_copy_and_can_be_tried_again() {
-        let data = Data::new("failed", "27 applied, 1 pending.");
+        let data = Data::new("failed", &status(27));
         data.put("migrate", "1");
         assert_eq!(data.prepare("1.0.0"), Err(Failure::Migration));
         assert_eq!(data.prepare("1.0.0"), Err(Failure::Migration));
@@ -234,17 +287,17 @@ esac
 
     #[test]
     fn the_untouched_copy_stays_until_a_migration_succeeds() {
-        let data = Data::new("half", "27 applied, 2 pending.");
+        let data = Data::new("half", &status(26));
         data.put("migrate", "1");
         assert_eq!(data.prepare("1.0.0"), Err(Failure::Migration));
         // The first of the two was applied before the second failed.
-        data.put("status", "28 applied, 1 pending.");
+        data.put("status", &status(27));
         for version in ["1.0.0", "1.0.1"] {
             assert_eq!(data.prepare(version), Err(Failure::Migration));
         }
         assert_eq!(
             data.copies(),
-            ["before-1.0.0-27.db", "before-1.0.0-28.db", "before-1.0.1-28.db"]
+            ["before-1.0.0-26.db", "before-1.0.0-27.db", "before-1.0.1-27.db"]
         );
         data.put("migrate", "0");
         data.prepare("1.0.1").unwrap();
@@ -253,7 +306,7 @@ esac
 
     #[test]
     fn the_last_two_copies_are_kept_and_nothing_else_is_removed() {
-        let data = Data::new("kept", "27 applied, 1 pending.");
+        let data = Data::new("kept", &status(27));
         std::fs::create_dir(data.0.join("backups")).unwrap();
         data.put("backups/mine.db", "");
         for version in ["1.0.0", "1.1.0", "1.2.0"] {

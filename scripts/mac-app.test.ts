@@ -4,7 +4,16 @@
 //   (cd apps/app && bunx tauri build --debug --bundles app)
 // Quit any running Job Applier first. The signing checks run on a signed bundle only.
 import { afterAll, describe, expect, test } from 'bun:test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import app from '../package.json' with { type: 'json' }
@@ -99,6 +108,18 @@ function serve(data: string, port: number) {
   return { env, port }
 }
 
+const later = '9999-of-a-newer-version.sql'
+/** Fills `data` as a version with one more migration leaves it, and gives the database's bytes. */
+function newerData(data: string) {
+  const all = folder()
+  cpSync(migrations, all, { recursive: true })
+  writeFileSync(join(all, later), 'CREATE TABLE of_a_newer_version (id INTEGER);')
+  const env = cleanEnv({ PIKKU_DATA_DIR: data, PIKKU_MIGRATIONS_DIR: all })
+  const made = Bun.spawnSync([server, 'db', 'migrate'], { env, cwd: data })
+  expect(made.exitCode).toBe(0)
+  return readFileSync(join(data, 'pikku.db'))
+}
+
 describe.skipIf(!wanted)('the Mac app bundle', () => {
   test('has the expected identifier, name and version', () => {
     expect(plist('CFBundleIdentifier')).toBe(channel.identifier)
@@ -129,6 +150,18 @@ describe.skipIf(!wanted)('the Mac app bundle', () => {
     })
     expect(tracker.jobs).toEqual([])
     expect((await get(port, '/app')).headers.get('content-type')).toContain('text/html')
+  }, 60_000)
+
+  // The app compares these names with its own before it lets a server on the data. See prepare.rs.
+  test('the server names every migration of the data, and looking changes nothing', () => {
+    const data = folder()
+    const before = newerData(data)
+    const env = cleanEnv({ PIKKU_DATA_DIR: data, PIKKU_MIGRATIONS_DIR: migrations })
+    const status = Bun.spawnSync([server, 'db', 'status'], { env, cwd: data }).stdout.toString()
+    const names = [...readdirSync(migrations).filter((name) => name.endsWith('.sql')), later]
+    for (const name of names) expect(status).toContain(`applied  ${name}  `)
+    expect(status).toContain(`${names.length} applied, 0 pending.`)
+    expect(readFileSync(join(data, 'pikku.db')).equals(before)).toBe(true)
   }, 60_000)
 
   test('a second server on the same data folder refuses to start', async () => {
@@ -293,6 +326,23 @@ describe.skipIf(!wanted)('the Mac app bundle', () => {
       })
       shell.kill(9)
       expect(await answers(other.port)).toBe(true)
+    }, 90_000)
+
+    test('leaves the data of a newer version as it is, and says so', async () => {
+      const { home, data, port } = setUp()
+      const before = newerData(data)
+      const shell = launch(home)
+      const reader = shell.stderr.getReader()
+      let said = ''
+      await until('the message', async () => {
+        said += new TextDecoder().decode((await reader.read()).value)
+        return said.includes('last used by a newer Job Applier') || undefined
+      })
+      expect(await answers(port)).toBe(false)
+      shell.kill(9)
+      await shell.exited
+      expect(readFileSync(join(data, 'pikku.db')).equals(before)).toBe(true)
+      expect(existsSync(join(data, 'backups'))).toBe(false)
     }, 90_000)
   })
 })

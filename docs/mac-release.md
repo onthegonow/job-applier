@@ -355,6 +355,16 @@ An installed copy trusts the key it was built with, so the change takes one rele
 
 Before a new version changes the database, the app saves a copy in `backups` in its data folder and keeps the last two. The app has no button that restores one. Use it only to repair data by hand, with the app closed.
 
+If the data has a migration that the app does not have, a newer version has used it, for example Dev. The app then leaves the database as it is, starts no server and says so. So a release has to contain every migration that the real data has. While `dev:live` runs, this names the ones that `origin/main` lacks and ends with “checked”. It only reads:
+
+```bash
+git fetch origin
+data="$HOME/Library/Application Support/Job Applier/Data/pikku.db"
+names=$(sqlite3 -readonly "$data" 'SELECT name FROM sql_migrations') && echo "$names" | while read -r name; do
+  git cat-file -e "origin/main:db/sqlite/$name" 2>/dev/null || echo "missing: $name"
+done && echo checked
+```
+
 ## What a new person sees
 
 macOS asks once whether to open an app downloaded from the internet. The app then makes `~/Library/Application Support/Job Applier/Data` and opens an empty tracker with a **Get started** panel. It needs no Bun, Node or browser. The panel lists what is still missing and where each file goes: a scoring profile, a main résumé, a letter profile and the ChatGPT app. The résumé and cover letter screens say the same when opened too early. There is no résumé import yet, so those files are made by hand or by an assistant.

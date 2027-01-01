@@ -144,10 +144,8 @@ async fn run(app: &AppHandle) -> Result<(), Failed> {
     set("PIKKU_DATA_DIR", folder(&settings.data_dir));
     set("JOB_APPLIER_ROOT", folder(&settings.root));
     set("PIKKU_PARENT_PID", std::process::id().to_string());
-    set(
-        "PIKKU_MIGRATIONS_DIR",
-        folder(&paths.resource_dir().map_err(text)?.join("db/sqlite")),
-    );
+    let migrations = paths.resource_dir().map_err(text)?.join("db/sqlite");
+    set("PIKKU_MIGRATIONS_DIR", folder(&migrations));
     set("PIKKU_DATABASE_FILE", folder(&settings.database_file));
     if let Some(preview) = settings.preview {
         set("JOB_APPLIER_PREVIEW", preview);
@@ -183,11 +181,15 @@ async fn run(app: &AppHandle) -> Result<(), Failed> {
         let mut log = log.try_clone().map_err(text)?;
         tauri::async_runtime::spawn_blocking(move || {
             let server = || command(&app).map(Into::into);
-            prepare::prepare(server, &data_dir, &version, &mut log)
+            prepare::prepare(server, &data_dir, &migrations, &version, &mut log)
         })
     };
     prepared.await.map_err(text)?.map_err(|failure| match failure {
         Failure::InUse => in_use.clone(),
+        Failure::Newer => Failed::new(
+            "DATA_IS_NEWER",
+            "Your data was last used by a newer Job Applier. This version left it as it is and did not start. Update this app below, or open the newer Job Applier.",
+        ),
         Failure::Copy => Failed::new(
             "BACKUP_FAILED",
             format!("Job Applier could not make a safety copy of its database, so it changed nothing and did not start. Check that the disk has room. {see_log}"),
