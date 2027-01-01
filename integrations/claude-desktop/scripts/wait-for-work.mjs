@@ -48,17 +48,21 @@ async function wait({ hook_event_name: event, session_id: session, agent_id: age
       const waitMs = Math.max(0, Math.min(holdMs, end - asked))
       // Looked up each time, because an idle thread's waiter can outlast an update of the app.
       const { code } = await currentCode()
-      const { chosen, waiting } = await code.inChat([session], () =>
+      const { chosen, waiting, notice } = await code.inChat([session], () =>
         code.call('wait', { session, repeat, waitMs }, waitMs + 10_000),
       )
       if (!chosen) return 0
       if (!mine) take()
       mine = chosenNow = true
       if (waiting) {
-        const tasks = waiting === 1 ? '1 task is' : `${waiting} tasks are`
-        console.error(
-          `Job Applier: ${tasks} waiting. Use the run-tasks skill. This is not an error.`,
-        )
+        // The number counts the notice as one more, for plugins that do not know it.
+        const count = waiting - (notice ? 1 : 0)
+        const tasks = count === 1 ? '1 task is' : `${count} tasks are`
+        if (count)
+          console.error(
+            `Job Applier: ${tasks} waiting. Use the run-tasks skill. This is not an error.`,
+          )
+        if (notice) console.error(`Job Applier, not an error: ${notice}`)
         return 2
       }
       repeat = false

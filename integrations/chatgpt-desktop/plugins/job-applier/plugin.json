@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "job-applier",
-  "version": "0.6.15",
+  "version": "0.6.16",
   "description": "Runs Job Applier on this Mac from your main thread.",
   "author": { "name": "Job Applier" },
   "extensions": {

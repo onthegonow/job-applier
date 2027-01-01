@@ -33,6 +33,12 @@ import {
   unusualFolder,
   type AssistantPlugin,
 } from '../../src/providers/adapters/plugin-tools.js'
+import { ConsoleLogger } from '@pikku/core/services'
+import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
+import { noteNews } from '../../src/job-applier/thread-news.js'
+import { saveMail } from '../../src/mail/mail-store.js'
+import { saveSettings } from '../../src/refresh/settings.js'
+import { mailbox, mailItem } from '../lib/fixtures/areas/mail.js'
 import { shareTaskBrowser } from '../../src/job-applier/use-browser.js'
 import { chooseAssistant, setUnasked } from '../../src/providers/settings.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
@@ -597,7 +603,7 @@ void test(
   'waiting work wakes the chosen thread with one line and no task text',
   { timeout: 30_000 },
   async (t) => {
-    const { hook, queue, listening } = await setup(t)
+    const { hook, queue, listening, db } = await setup(t)
     const waiter = hook()
     await listening()
     assert.equal(waiter.state.running, true)
@@ -614,6 +620,18 @@ void test(
     // A restarted app has lost the notice.
     const restarted = await hook('SessionStart', { source: 'startup' }).done
     assert.equal(restarted.code, 2)
+
+    // What needs the person comes in the app's own words, with what to do first.
+    saveSettings({ mailbox })
+    await saveMail(db, mailbox, [mailItem('one', { state: 'review', kind: 'offer', jobId: null })])
+    const services = { kysely: db, catalogSheets: localSheetStore(db), logger: new ConsoleLogger() }
+    await noteNews(services, thread)
+    const told = await hook().done
+    assert.equal(told.code, 2)
+    assert.match(
+      told.output,
+      /^Job Applier, not an error: .*readThreadNews.*:\n2 things have been waiting .*\?\n$/,
+    )
   },
 )
 

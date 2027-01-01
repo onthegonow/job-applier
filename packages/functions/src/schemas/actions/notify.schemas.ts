@@ -15,4 +15,8 @@ export const ClaimNoticesInput = z.object({
   /** False when the app stayed quiet because its window was in front. */
   shown: z.boolean(),
 })
-export const ClaimedNotices = z.object({ keys: z.array(z.string()) })
+export const ClaimedNotices = z.object({
+  keys: z.array(z.string()),
+  /** The notification for the new ones, in the words the main chat uses too. Null shows nothing. */
+  text: z.string().nullable(),
+})
