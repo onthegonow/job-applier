@@ -1,7 +1,8 @@
 import type { z } from 'zod'
 import type { SingletonServices } from '#pikku/function'
 import type { QuestionTableRow } from '../schemas/forms/forms.schemas.js'
-import { newestRun, readRun } from '../job-search/job-search-run.js'
+import { cutOffSearch, newestRun, readRun } from '../job-search/job-search-run.js'
+import * as clinics from '../health-outreach/find-clinics-run.js'
 import type { JobSearchRun } from '../job-search/job-search-run.schemas.js'
 import { appName } from '../providers/adapters/plugin-files.js'
 import { fixWords } from '../providers/fix-words.js'
@@ -12,9 +13,12 @@ import { interviewReplyApproval } from '../interviews/interview-reply.schemas.js
 import { jobsWithReading } from '../interviews/prep.js'
 import { browserChoice } from '../services/background-browser.js'
 import { readSetup } from '../providers/setup.js'
+import { calls, interrupts } from './action-calls.js'
 import { sentence } from './action-words.js'
+import { nextStep, readProgress } from './next-step.js'
 import type { ActionItem, ActionList, FeedPart, WorkItem } from './action-items.schemas.js'
 import { requestStatus, stoppedRequests, trackerActivity } from './activity.js'
+import { savedAnswers } from './document-evidence.js'
 import { withheldReasons } from './fill-fields.js'
 import { checkedGates, type CheckedGate } from './application-review.js'
 import { Subject } from './assessment.schemas.js'
@@ -26,6 +30,7 @@ import { settings } from '../refresh/settings.js'
 import { letterPdfStates } from './letter-pdf.js'
 import { documentProposals, fits } from './document-proposals.js'
 import { editorSnapshot } from './drafts.js'
+import { menuState } from './notify.js'
 import { active, queue, submitted, type Queue, type Store } from './outreach.js'
 import { pauseState } from './pause.js'
 import { studiesForPerson } from './peer-study.js'
@@ -38,10 +43,13 @@ import { readTracker } from './tracker.js'
 import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
 
 /** An item before the words for the main agent are added. */
-type Item = Omit<z.infer<typeof ActionItem>, 'text' | 'title' | 'company'>
+type Item = Omit<
+  z.infer<typeof ActionItem>,
+  'text' | 'title' | 'company' | 'notify' | 'ask' | 'how'
+>
 /** An item before its first-seen time is known. */
 export type Draft = Omit<Item, 'firstSeen'>
-type Work = z.infer<typeof WorkItem>
+export type Work = z.infer<typeof WorkItem>
 type Runs = Pick<
   NonNullable<SingletonServices['workflowRunService']>,
   'listRuns' | 'getRun' | 'getRunSteps'
@@ -56,7 +64,7 @@ export type Sources = {
   jobs: z.infer<typeof TrackerRow>[]
   fields: Pick<
     z.infer<typeof QuestionTableRow>,
-    'jobId' | 'fieldId' | 'kind' | 'classification' | 'required' | 'answer'
+    'jobId' | 'formId' | 'fieldId' | 'kind' | 'classification' | 'required' | 'answer'
   >[]
   boards: Queue['boards']
   /** Browser requests that stopped. A review is listed only while its document still waits. */
@@ -74,17 +82,24 @@ export type Sources = {
   /** Emails with an offer that are filed to a job. */
   offers: { messageId: string; jobId: string }[]
   /** Written documents the person has not decided on. A new draft has a new revision. */
-  drafts: { jobId: string; document: 'resume' | 'letter'; revision: string }[]
+  drafts: {
+    jobId: string
+    document: 'resume' | 'letter'
+    revision: string
+    /** `asks`: only its questions are left. `failed`: nothing usable was written. */
+    state?: 'asks' | 'failed'
+    questions?: number
+  }[]
   gates: CheckedGate[]
   /** Prepared interview replies: one that waits for a yes or no, or a send nobody could confirm. */
   replies: {
     id: string
     jobId: string
     runId: string | null
-    state: 'review' | 'uncertain'
+    state: 'review' | 'uncertain' | 'failed'
   }[]
-  /** The main résumé's reading, while it waits for the person. */
-  resume: { runId: string; revision: number } | null
+  /** The main résumé's reading, while it waits for the person or could not be done. */
+  resume: { runId: string; revision: number; unread?: boolean } | null
   /** The opportunities that have an earlier round's questions and requirements saved. */
   readings: string[]
   /** Studies of LinkedIn profiles that wait for a first vote, or whose run stopped for the person. */
@@ -95,8 +110,21 @@ export type Sources = {
   inbox: { mailbox: string; failed: boolean } | null
   /** What stops Job Applier's own browser, while it is in use. */
   browserProblem?: 'browserSignIn' | 'browserCheck' | 'browserStart' | 'browserNone' | null
-  /** The newest search for jobs, while something in it waits for the person. */
-  search?: Pick<JobSearchRun, 'runId' | 'stop' | 'summary'> | null
+  /** The newest search for jobs, while it needs the person or has just found something. */
+  search?: (Pick<JobSearchRun, 'runId' | 'stop' | 'summary'> & { added?: number }) | null
+  /** The newest search for clinics, in the same way. */
+  clinics?: { runId: string; summary: string; added?: number } | null
+  /** Where each application that is under way stands. Left out while that could not be read. */
+  progress?: {
+    /** Jobs that something works on now. */
+    busy: Set<string>
+    /** Jobs whose résumé was written, and those that lack a letter they need. */
+    written: Set<string>
+    unwritten: Set<string>
+    /** The newest run that could not prepare an application, by job. */
+    unprepared: Map<string, string>
+    now: number
+  }
   /** What a person who finished setup has not done yet. */
   firstSteps?: Awaited<ReturnType<typeof firstSteps>>
 }
@@ -149,6 +177,7 @@ function item(
     focus: null,
     tab: null,
     message: `action__${kind}`,
+    runId: null,
     ...rest,
   }
 }
@@ -162,12 +191,20 @@ export function listItems(s: Sources): Draft[] {
   const replyGate = approvalGate + interviewReplyApproval
   // So has the main résumé's. One that was replaced on its way to the gate waits for nobody.
   const resumeGate = approvalGate + resumeApproval
+  if (s.resume?.unread)
+    out.push(
+      item('resumeUnread', null, 'main', String(s.resume.revision), {
+        ...{ urgency: 'high', runId: s.resume.runId },
+        ...{ route: '/app/settings', focus: 'resume' },
+      }),
+    )
   for (const { runId, step, jobId, blocked } of s.gates) {
     if (step === resumeGate && runId === s.resume?.runId)
       out.push(
         item('resumeReview', null, 'main', String(s.resume.revision), {
           urgency: 'high',
           route: '/app/resume',
+          runId,
         }),
       )
     if (step === replyGate || step === resumeGate) continue
@@ -192,6 +229,7 @@ export function listItems(s: Sources): Draft[] {
         blocks: 'job',
         route: known ? '/app/resume' : '/app',
         focus: 'run:' + runId,
+        runId,
       }),
     )
   }
@@ -201,8 +239,15 @@ export function listItems(s: Sources): Draft[] {
       urgency: 'high',
       route: '/app/interviews',
       focus: 'reply:' + reply.id,
+      runId: reply.runId,
     } as const
     const jobId = jobs.has(reply.jobId) ? reply.jobId : null
+    // Until the status moves on, the company still waits for an answer.
+    if (reply.state === 'failed') {
+      if (jobId && jobs.get(jobId)?.status === 'Interview Requested')
+        out.push(item('interviewReplyFailed', jobId, reply.id, '', { ...to, blocks: 'job' }))
+      continue
+    }
     if (reply.state === 'uncertain')
       out.push(item('interviewReplyUncertain', jobId, reply.id, '', { ...to, unknown: true }))
     // Only while Pikku's run waits at the gate: a run that Pause holds is not waiting for an answer.
@@ -252,7 +297,9 @@ export function listItems(s: Sources): Draft[] {
 
   for (const job of jobs.values()) {
     if (!active(job)) continue
-    if (job.downloadState === 'blocked')
+    // A star that came while no assistant could read the posting was never taken up.
+    const unread = job.selected && !job.downloaded && !job.downloadState && !submitted(job)
+    if (job.downloadState === 'blocked' || (s.progress && unread))
       out.push(
         item('downloadBlocked', job.id, '', '', {
           urgency: 'low',
@@ -275,12 +322,21 @@ export function listItems(s: Sources): Draft[] {
         }),
       )
     if (!submitted(job))
-      for (const { document, revision } of s.drafts.filter((d) => d.jobId === job.id)) {
+      for (const draft of s.drafts.filter((d) => d.jobId === job.id)) {
+        const { document, revision, state, questions } = draft
         if (job.completed.includes(document)) continue
+        const letter = document === 'letter'
+        const kind =
+          state === 'asks'
+            ? 'resumeQuestions'
+            : state === 'failed'
+              ? (`${document}Failed` as const)
+              : (`${document}Draft` as const)
         out.push(
-          document === 'letter'
-            ? item('letterDraft', job.id, '', revision, { route: '/app/letters' })
-            : item('resumeDraft', job.id, '', revision, { route: '/app/resume' }),
+          item(kind, job.id, '', revision, {
+            ...{ blocks: 'job', runId: revision, count: questions },
+            route: letter ? '/app/letters' : '/app/resume',
+          }),
         )
       }
     if (submitted(job) || job.requests.length) continue
@@ -308,7 +364,7 @@ export function listItems(s: Sources): Draft[] {
         f.classification !== 'blocked' &&
         f.answer?.state !== 'approved',
     )
-    if (missing.length)
+    if (missing.length && !s.progress?.busy.has(job.id))
       out.push(
         item('answers', job.id, '', '', {
           ...form,
@@ -378,6 +434,7 @@ export function listItems(s: Sources): Draft[] {
       item(state === 'ready' ? 'peersReady' : 'peersBlocked', null, id, runId ?? '', {
         route: '/app/peers',
         focus: 'study:' + id,
+        runId,
       }),
     )
 
@@ -402,12 +459,31 @@ export function listItems(s: Sources): Draft[] {
     )
 
   // What stops the browser has the item above.
-  if (s.search && !(s.search.stop && s.search.stop !== 'limit' && s.browserProblem))
+  if (
+    s.search &&
+    !s.search.added &&
+    !(s.search.stop && s.search.stop !== 'limit' && s.browserProblem)
+  )
     out.push(
       item('jobSearch', null, 'search', s.search.runId, {
         route: '/app/settings',
         focus: s.search.stop ? 'browser' : 'search',
-        reason: s.search.summary,
+        ...{ reason: s.search.summary, runId: s.search.runId },
+      }),
+    )
+
+  // What a search found is offered for a day.
+  if (s.search?.added)
+    out.push(
+      item('jobsFound', null, 'search', s.search.runId, {
+        ...{ count: s.search.added, runId: s.search.runId },
+      }),
+    )
+  if (s.clinics)
+    out.push(
+      item(s.clinics.added ? 'clinicsFound' : 'clinicSearch', null, 'clinics', s.clinics.runId, {
+        ...{ count: s.clinics.added, runId: s.clinics.runId, reason: s.clinics.summary },
+        tab: 'health',
       }),
     )
 
@@ -455,8 +531,29 @@ export function listItems(s: Sources): Draft[] {
     if (assistant?.missing.browser) out.push(item('browserTools', null, assistant.id, '', all))
     if (assistant?.missing.mail && s.inbox) out.push(item('mailTools', null, assistant.id, '', to))
   }
+
+  // Last, because a job that waits for the person in any other way is not offered its next step.
+  // With no assistant to do it, that comes first.
+  if (s.progress && !out.some(({ blocks }) => blocks === 'all')) {
+    const waiting = new Set(out.map(({ jobId }) => jobId))
+    for (const job of jobs.values()) {
+      const next = !waiting.has(job.id) && nextStep(job, s, s.progress)
+      if (next) out.push(item(next.kind, job.id, '', next.revision, stepPlaces[next.kind]))
+    }
+  }
   return [...new Map(out.map((each) => [each.key, each])).values()]
 }
+
+const stepPlaces = {
+  resumeNext: { blocks: 'job', route: '/app/resume' },
+  formNext: { blocks: 'job', route: '/app/forms' },
+  letterNext: { blocks: 'job', route: '/app/letters' },
+  prepareNext: { blocks: 'job', route: '/app/resume' },
+  prepareFailed: { blocks: 'job', route: '/app/resume' },
+  fillNext: { blocks: 'job', route: '/app/forms' },
+  outreachNext: { blocks: 'job', route: '/app/outreach' },
+  applicationDone: { urgency: 'low', route: '/app/outreach' },
+} as const
 
 const rank = (i: Item) => (i.unknown ? 0 : i.deadline !== null ? 1 : 2)
 const urgency = (i: Item) => ['high', 'medium', 'low'].indexOf(i.urgency)
@@ -637,7 +734,8 @@ async function mailCheckRun(runs: Runs): Promise<Workload['mailCheck']> {
 /** The résumé suggestions and letters that were written and that the person has not settled. */
 export async function writtenDrafts(
   { kysely, logger, workflowService }: Pick<Services, 'kysely' | 'logger'> & Partial<Services>,
-  jobs: Pick<Sources['jobs'][number], 'id' | 'downloaded'>[],
+  jobs: (Pick<Sources['jobs'][number], 'id' | 'downloaded'> &
+    Partial<Pick<Sources['jobs'][number], 'completed'>>)[],
   paths = jobApplierPaths(),
 ): Promise<Sources['drafts']> {
   const undecided = await kysely
@@ -696,15 +794,36 @@ export async function writtenDrafts(
   const drafts: Sources['drafts'] = [
     ...new Map(open.map(({ jobId, runId }) => [runId, jobId])),
   ].map(([runId, jobId]) => ({ jobId, document: 'resume', revision: runId }))
-  for (const { id, downloaded } of jobs) {
+  for (const { id, downloaded, completed = [] } of jobs) {
     if (!downloaded) continue
-    try {
-      // A saved letter is theirs. Only the changes that a newer one suggests to it wait.
-      for (const each of await documentProposals({ kysely, workflowService }, id, 'letter', paths))
-        if (each.state === 'waiting')
-          drafts.push({ jobId: id, document: 'letter', revision: each.runId })
-    } catch (error) {
-      logger.warn('A cover letter could not be read for the Needs-you list.', error as Error)
+    for (const document of ['resume', 'letter'] as const) {
+      if (completed.includes(document)) continue
+      try {
+        const all = await documentProposals({ kysely, workflowService }, id, document, paths)
+        const given =
+          document === 'resume' && all.length && (await savedAnswers(kysely, id)).answers
+        for (const each of all) {
+          const at = { jobId: id, document, revision: each.runId }
+          if (each.state === 'failed' || each.state === 'rejected')
+            drafts.push({ ...at, state: 'failed' })
+          // A saved letter is theirs. Only the changes that a newer one suggests to it wait.
+          else if (document === 'letter') {
+            if (each.state === 'waiting') drafts.push(at)
+          } else if ('proposal' in each) {
+            const questions = (each.proposal.questions ?? []).filter(
+              (asked) =>
+                !(given || []).some((a) => a.runId === each.runId && a.question === asked.id),
+            ).length
+            const draft = drafts.find(({ revision }) => revision === each.runId)
+            if (!questions) continue
+            if (draft) draft.questions = questions
+            // Once its changes are decided, the person has seen the questions beside them.
+            else if (!each.proposal.changes.length) drafts.push({ ...at, state: 'asks', questions })
+          }
+        }
+      } catch (error) {
+        logger.warn(`A ${document} could not be read for the Needs-you list.`, error as Error)
+      }
     }
   }
   return drafts
@@ -785,7 +904,7 @@ async function sources(services: Services, now: number): Promise<Sources> {
       : [],
     drafts: await writtenDrafts(
       { kysely: db, logger, workflowService: services.workflowService },
-      jobs.filter((job) => active(job) && !submitted(job) && !job.completed.includes('letter')),
+      jobs.filter((job) => active(job) && !submitted(job)),
       paths,
     ),
     gates: await checkedGates(services, await openGates(runs)),
@@ -793,7 +912,9 @@ async function sources(services: Services, now: number): Promise<Sources> {
     resume:
       reading.state === 'review' && reading.runId
         ? { runId: reading.runId, revision: reading.revision }
-        : null,
+        : (reading.state === 'failed' || reading.state === 'no_text') && reading.runId
+          ? { runId: reading.runId, revision: reading.revision, unread: true }
+          : null,
     readings: await jobsWithReading(db),
     studies: await studiesForPerson(db),
     rules: await rulesForPerson(db),
@@ -802,6 +923,32 @@ async function sources(services: Services, now: number): Promise<Sources> {
     browserProblem: browserProblem(browser),
     firstSteps: await firstSteps(db, tracker.jobs.length, now),
   }
+}
+
+type News = { runId: string; state: string; added: number; endedAt: number | null }
+const justFound = ({ state, added, endedAt }: News, now: number) =>
+  state === 'done' && added > 0 && (endedAt ?? 0) > now - day
+
+/** The newest search for jobs, when it needs the person, gave up or has just found something. */
+async function searchNews(db: Store, runs: Runs, run: JobSearchRun, now: number) {
+  const { runId, stop, summary } = run
+  if (justFound(run, now)) return { runId, stop, summary, added: run.added }
+  // One that was cut off goes on by itself a few times first.
+  const gaveUp = run.state === 'failed' && !(await cutOffSearch(db, runs))
+  return run.state === 'needs_person' || gaveUp ? { runId, stop, summary } : null
+}
+
+async function clinicNews(db: Store, runs: Runs, now: number): Promise<Sources['clinics']> {
+  const newest = await clinics.newestRun(runs)
+  const run = newest && (await clinics.readRun(runs, newest))
+  if (!run) return null
+  const { runId, summary } = run
+  // It is settled by searching again, so one from long ago is not worth a question any more.
+  if (run.endedAt && run.endedAt < now - 7 * day) return null
+  if (justFound({ ...run, added: run.added.length }, now))
+    return { runId, summary, added: run.added.length }
+  const gaveUp = run.state === 'failed' && !(await clinics.cutOffSearch(db, runs))
+  return run.state === 'needs_person' || gaveUp ? { runId, summary } : null
 }
 
 /**
@@ -840,7 +987,8 @@ export async function actionItems(
   )
   const newest = runs && (await read('activity', () => newestRun(runs), null))
   const search = newest && (await read('activity', () => readRun(runs!, newest), null))
-  saved.search = search?.state === 'needs_person' ? search : null
+  saved.search = search && (await read('activity', () => searchNews(db, runs!, search, now), null))
+  saved.clinics = runs && (await read('activity', () => clinicNews(db, runs, now), null))
   const paused = await read('pause', () => pauseState({ kysely: db }), null)
   const mailCheck = await read('mail', async () => (runs ? mailCheckRun(runs) : null), null)
   const known = {
@@ -849,24 +997,32 @@ export async function actionItems(
     paused: !!paused && (paused.person || paused.update),
     mailRuns: !!mailCheck,
   }
+  const activity = await read('activity', () => trackerActivity(db, jobs, runs), [])
+  const working = workItems({
+    ...{ jobs, setup: saved.setup, requests, activity, mailCheck },
+    search: search?.state === 'running' ? search : null,
+  })
+  // While it is not known what works, a job could seem to stand still.
+  if (!unknown.includes('activity') && !unknown.includes('requests'))
+    saved.progress = await read(
+      'activity',
+      () => readProgress(services, jobs, working, now),
+      undefined,
+    )
+  const workWaits = (await menuState(db)).waiting > 0
   return {
     items: (await stamp(db, listItems(saved), now)).map((each) => {
       const job = saved.jobs.find(({ id }) => id === each.jobId)
+      const { ask, how } = calls[each.kind]
       return {
         ...each,
+        ...{ notify: interrupts(each, workWaits), ask, how },
         text: sentence(each),
         title: job?.title ?? null,
         company: job?.company ?? null,
       }
     }),
-    working: workItems({
-      jobs,
-      setup: saved.setup,
-      requests,
-      activity: await read('activity', () => trackerActivity(db, jobs, runs), []),
-      mailCheck,
-      search: search?.state === 'running' ? search : null,
-    }),
+    working,
     done: news?.events ?? [],
     mail: { configured: !!config.mailbox, lastCheck: news?.lastCheck ?? 0 },
     checks: await read('activity', () => readChecks(services, known, now), []),

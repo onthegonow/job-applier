@@ -50,6 +50,23 @@ export const ActionKind = z.enum([
   'peersBlocked',
   'rulesReady',
   'jobSearch',
+  'jobsFound',
+  'clinicSearch',
+  'clinicsFound',
+  'resumeUnread',
+  'resumeQuestions',
+  'resumeFailed',
+  'letterFailed',
+  'prepareFailed',
+  'interviewReplyFailed',
+  // Nothing works on the job and nothing waits, so its next step is offered.
+  'resumeNext',
+  'letterNext',
+  'prepareNext',
+  'formNext',
+  'fillNext',
+  'outreachNext',
+  'applicationDone',
 ])
 export const ActionRoute = z.enum([
   '/app',
@@ -78,10 +95,17 @@ export const ActionItem = z.object({
   route: ActionRoute,
   /** The item to land on, such as `lead:<id>`. */
   focus: z.string().nullable(),
-  tab: z.literal('emails').nullable(),
+  tab: z.enum(['emails', 'health']).nullable(),
   /** The message key for the sentence. The button's key adds `_open`. */
   message: z.templateLiteral(['action__', ActionKind]),
   count: z.number().int().optional(),
+  /** The workflow run it is about, for the tools that take one. */
+  runId: z.string().nullable(),
+  /** Whether it interrupts: the Mac app and the main chat tell the person about these. */
+  notify: z.boolean(),
+  /** The question that a yes answers, and for the main agent what to do after that yes. */
+  ask: z.string(),
+  how: z.string(),
   /** The same sentence in English, for the main agent. */
   text: z.string(),
   /** The job's title and company. Null when the item is not about one job. */

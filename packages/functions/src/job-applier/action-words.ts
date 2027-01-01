@@ -55,6 +55,22 @@ export const words: Record<z.infer<typeof ActionKind>, string> = {
   peersReady: 'Your LinkedIn analysis is ready. Look at the examples and recommendations.',
   peersBlocked: 'LinkedIn Profile Optimizer stopped and needs you.',
   rulesReady: 'New rules to look at: {count}. None is used until you switch it on.',
+  jobsFound: 'The search for jobs is finished. New jobs: {count}',
+  clinicSearch: 'The search for clinics needs you.',
+  clinicsFound: 'The search for clinics is finished. New clinics: {count}',
+  resumeUnread: 'Your main résumé could not be read. Read it again, or choose another file.',
+  resumeQuestions: 'Questions that could improve the résumé: {count}',
+  resumeFailed: 'The résumé could not be written. Generate it again.',
+  letterFailed: 'The cover letter could not be written. Generate it again.',
+  prepareFailed: 'The application could not be prepared. Ask the main chat to try again.',
+  interviewReplyFailed: 'The reply to an interview request was not sent. Answer it from your mail.',
+  resumeNext: 'The posting is saved. Next is the résumé.',
+  letterNext: 'The application needs a cover letter, and none is written yet.',
+  prepareNext: 'The documents are ready. Ask the main chat to prepare the application.',
+  formNext: 'The application form has not been read yet.',
+  fillNext: 'The form has all its answers. Next is filling it in.',
+  outreachNext: 'You applied. Next is finding people to write to.',
+  applicationDone: 'All four steps of this application are done.',
 }
 export const sentence = ({ kind, count = 0 }: { kind: keyof typeof words; count?: number }) =>
   words[kind].replace('{count}', String(count))
