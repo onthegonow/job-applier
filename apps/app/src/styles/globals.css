@@ -47,106 +47,39 @@
 }
 
 /* The editor shares the header’s outer width and supplies its own gutters. */
-main:has([data-requirements-position]) {
+main:has([data-comparison]) {
   padding-inline: 0;
 }
 
-/* Keep the same table and document frames mounted when switching layouts. */
+/* Where there is room, the open list stands beside the documents. */
 @media (width >= theme(--breakpoint-lg)) {
-  .comparison-bar:has([data-review-toggle]) .requirements-position {
-    display: flex;
-  }
-
-  [data-requirements-position='left']:has(.requirement-review) {
+  [data-comparison]:has(.requirement-review) {
     display: grid;
     grid-template-columns: clamp(21rem, 27%, 26rem) minmax(0, 1fr);
-    /* The tools, the toolbars and the documents. The list shares the rows, so both start level. */
-    grid-template-rows: auto auto minmax(14rem, 1fr);
+    /* The toolbars and the documents. The list shares the rows, so both start level. */
+    grid-template-rows: auto minmax(14rem, 1fr);
     column-gap: calc(var(--spacing) * 2.5);
 
     &:has(> .comparison-single) {
       grid-template-columns: minmax(21rem, 1fr) minmax(0, var(--container-4xl));
     }
-
-    .comparison-bar {
-      display: contents;
+    .comparison-coverage,
+    .comparison-grid {
+      grid-row: 1 / span 2;
+      grid-template-rows: subgrid;
     }
-
-    .comparison-tools,
     .comparison-coverage {
-      @apply flex min-w-0 flex-wrap items-center gap-2 rounded-lg border bg-background px-3 py-2;
-    }
-    .comparison-tools {
-      @apply justify-end self-start;
+      @apply grid min-h-0 grid-cols-1 items-stretch;
     }
     .comparison-grid {
-      grid-row: 2 / span 2;
       grid-column: 2;
-      grid-template-rows: subgrid;
-    }
-    .requirements-position {
-      @apply me-auto;
-    }
-    .comparison-coverage {
-      @apply relative row-span-3 min-h-0 content-start overflow-auto;
-    }
-    .requirement-summary {
-      @apply w-full pe-9 text-balance;
     }
     .requirement-review {
+      @apply max-h-none min-h-48;
+    }
+    /* In a comparison of two drafts both lists share the column. */
+    .comparison-coverage > .grid .requirement-review {
       @apply max-h-96;
-    }
-
-    .comparison-coverage:has([data-review-toggle='shared']) {
-      @apply grid grid-cols-1 content-stretch items-stretch overflow-visible;
-      grid-template-rows: subgrid;
-
-      :has(> .requirement-summary) {
-        @apply flex min-w-0 flex-wrap content-start items-center gap-2;
-      }
-      /* The counts may reach beside the documents' toolbars, down to the controls of the list. */
-      &:has([data-table-tools]) :has(> .requirement-summary) {
-        grid-area: 1 / 1 / span 2;
-        padding-block-end: calc(var(--spacing) * 10);
-        /* The list's empty frame lies over them, and would take the clicks on their buttons. */
-        > *,
-        + [data-review-toggle] {
-          z-index: 1;
-        }
-      }
-      /* Containment would cut the list off from the shared rows. */
-      .requirement-review {
-        @apply max-h-none;
-        container-type: normal;
-      }
-      .requirement-review {
-        grid-area: 2 / 1 / span 2;
-      }
-      .requirement-review,
-      .requirement-review > *,
-      .requirement-review > * > :first-child {
-        @apply grid min-h-0 grid-cols-1;
-        grid-template-rows: subgrid;
-      }
-      .requirement-review > *,
-      .requirement-review > * > :first-child {
-        grid-row: 1 / span 2;
-      }
-      [data-table-tools] {
-        @apply flex-nowrap self-end;
-      }
-      .requirement-review > * > p {
-        @apply z-20 self-end border-t bg-background py-1 text-xs;
-        grid-area: 2 / 1;
-      }
-    }
-
-    /* In a two-draft comparison each checklist keeps its own toggle. */
-    .comparison-coverage > .grid {
-      @apply grid-cols-1 divide-y;
-    }
-    .comparison-coverage > .grid > div {
-      @apply pe-0 pb-2;
     }
 
     .requirement-review [data-table-tools] {
@@ -276,9 +209,7 @@ main:has([data-requirements-position]) {
   @apply bg-accent outline-2 -outline-offset-2 outline-primary;
 }
 @media (width >= theme(--breakpoint-lg)) {
-  [data-requirements-position='left']:has(.requirement-review):has(
-      > .comparison-single .resume-changes
-    ) {
+  [data-comparison]:has(.requirement-review):has(> .comparison-single .resume-changes) {
     grid-template-columns: clamp(21rem, 26%, 26rem) minmax(0, 1fr);
     .comparison-single {
       max-width: none;

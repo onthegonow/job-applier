@@ -194,12 +194,12 @@ function Letter({ id, initial }: { id: string; initial: string }) {
             notes={
               <>
                 {draft?.stale && (
-                  <p className="order-last basis-full text-xs text-muted-foreground" role="status">
+                  <p className="w-full text-xs text-muted-foreground" role="status">
                     {m.job__stale()}
                   </p>
                 )}
                 {failure && (
-                  <p role="alert" className="order-last basis-full text-sm text-destructive">
+                  <p role="alert" className="w-full text-sm text-destructive">
                     {failure}
                   </p>
                 )}

@@ -190,19 +190,23 @@ export function DocumentEditor({
             </Button>
           )}
           {shown && tools}
-          <span role="status" className="ms-auto text-xs text-muted-foreground">
-            {!editor
-              ? m.job__reference()
-              : conflict
-                ? m.job__unsaved()
-                : locked || running
-                  ? m.gen__busy()
-                  : busy
-                    ? m.job__saving()
-                    : data
-                      ? done || m.job__saved()
-                      : saved.loading && m.job__loading()}
-          </span>
+        </>
+      }
+      status={
+        !editor
+          ? m.job__reference()
+          : conflict
+            ? m.job__unsaved()
+            : locked || running
+              ? m.gen__busy()
+              : busy
+                ? m.job__saving()
+                : data
+                  ? done || m.job__saved()
+                  : saved.loading && m.job__loading()
+      }
+      notices={
+        <>
           {notices}
           {conflict && (
             <div role="alert" className="flex basis-full flex-wrap items-center gap-2 text-sm">
