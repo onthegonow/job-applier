@@ -111,6 +111,8 @@ export const ActionItem = z.object({
   /** The job's title and company. Null when the item is not about one job. */
   title: z.string().nullable(),
   company: z.string().nullable(),
+  /** The person on LinkedIn it is about, by name. */
+  contact: z.string().optional(),
   /**
    * For the main agent, in plain words: what is wrong with an assistant and what to do, as Settings
    * says it, what a first step after setup is, or how to renew a prepared application.
@@ -128,7 +130,15 @@ export const ThreadNews = z.object({
   items: z.array(
     ActionItem.pick({
       ...{ key: true, kind: true, jobId: true, runId: true, title: true, company: true },
-      ...{ count: true, reason: true, ask: true, how: true, route: true, focus: true },
+      ...{
+        contact: true,
+        count: true,
+        reason: true,
+        ask: true,
+        how: true,
+        route: true,
+        focus: true,
+      },
     }),
   ),
 })
