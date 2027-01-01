@@ -92,7 +92,7 @@ const rules = [
   'Work at a calm pace, one page after the other in one tab, never in parallel tabs. Close every tab you opened and no other.',
 ].join('\n')
 const stops =
-  'Stop at once, without another try or a way around it, when LinkedIn shows a sign-in page, a CAPTCHA, a limit or an unusual-activity notice. Then return only {"blocked":"signIn"} for a plain sign-in page, or {"blocked":"review"} for a CAPTCHA, a limit, an unusual-activity notice or anything else that needs the person.'
+  'Stop at once, without another try or a way around it, when LinkedIn shows a sign-in page, a CAPTCHA, a limit or an unusual-activity notice. Then return only {"blocked":"signIn"} for a plain sign-in page, or {"blocked":"review","why":"…"} for a CAPTCHA, a limit, an unusual-activity notice or anything else that needs the person.'
 const profileShape =
   '{"url":"","name":"","headline":"","company":"current employer","companySize":"","industry":"","location":"","about":"","experience":[{"title":"","company":"","dates":"","location":"","description":""}],"skills":[""],"education":[""],"unreadable":[""],"extras":{"featured":null,"recommendations":null}}'
 const profileRules = [

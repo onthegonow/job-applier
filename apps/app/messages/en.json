@@ -569,7 +569,7 @@
   "flow__bySetting": "Yes, by your choice in Settings",
   "codex__running": "Your assistant is working on this request.",
   "codex__workspace": "Could not identify the Job Applier window in Brave. Check the pinned tracker tab and retry.",
-  "codex__other": "Your assistant could not go on. Anything it noted is under Agent activity.",
+  "check__notDone": "Your assistant could not go on. Anything it noted is under Agent activity.",
   "codex__tab": "Could not verify the matching page. Check the role, form and open tabs before retrying.",
   "check__closed": "The application page says that this job takes no more applications. The job stays in your list. Archive it if you agree.",
   "check__closedQuote": "The application page says that this job takes no more applications: “{quote}”. The job stays in your list. Archive it if you agree.",

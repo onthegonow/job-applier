@@ -77,7 +77,7 @@ const browserRules = [
   'If a login, a permission question or a check for robots appears, stop, except as the next rules say. Never enter a password or a code.',
   checkRules.person,
   formRules,
-  'When you must stop, submit `{"blocked":"browser"}` if Claude in Chrome is missing or not connected, `{"blocked":"signIn"}` if LinkedIn shows its plain sign-in page, `{"blocked":"tab"}` for a missing or different page, `{"blocked":"fileAccess"}` if the browser refuses the file, or `{"blocked":"review"}` for anything else that needs the person, such as a code, a check for robots, a limit or a restriction. Do not release the task for these reasons.',
+  'When you must stop, submit `{"blocked":"browser"}` if Claude in Chrome is missing or not connected, `{"blocked":"signIn"}` if LinkedIn shows its plain sign-in page, `{"blocked":"tab"}` for a missing or different page, `{"blocked":"fileAccess"}` if the browser refuses the file, or `{"blocked":"review","why":"…"}` for anything else that needs the person, such as a code, a check for robots, a limit or a restriction. Do not release the task for these reasons.',
   'A portrait must be a file the browser itself saved. You have none, so leave every `photo` out.',
 ].join('\n')
 

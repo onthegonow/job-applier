@@ -73,7 +73,7 @@ export function CodexNotice({ status }: { status: Pick<Status, 'data' | 'isError
     ) : run.reason === 'recordsChanged' ? (
       m.check__recordsChanged()
     ) : run.reason === 'other' || run.reason === 'needs_user' ? (
-      m.codex__other()
+      m.check__notDone()
     ) : run.reason === 'tab' ? (
       m.codex__tab()
     ) : run.reason === 'fileAccess' ? (

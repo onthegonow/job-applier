@@ -118,6 +118,7 @@ const tools: Record<string, string | null> = {
 
 /** Why the main agent has no tool for a function a page calls: by wiring file, or by name. */
 const withoutTool: Record<string, string> = {
+  readAssistantRemarks: 'a page can influence these words, so no assistant gets them back',
   'assistant.http.ts': 'Workers and the waiter carry tasks. The main thread only hands them out.',
   'open-page.http.ts': 'How an open page hears and answers openPage.',
   'operator.http.ts':
