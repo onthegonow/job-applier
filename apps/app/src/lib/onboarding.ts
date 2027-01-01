@@ -41,6 +41,7 @@ export const factorNames: Record<Factor, () => I18nString> = {
   experienceFit: () => m.targets__factorExperience(),
   salary: () => m.targets__factorSalary(),
   industry: () => m.targets__factorIndustry(),
+  stayingPower: () => m.targets__factorStaying(),
 }
 export const rankingKey = ['search-priorities']
 export const readRanking = () => desktop.post('/search/priorities/read', {})

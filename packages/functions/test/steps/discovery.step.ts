@@ -88,7 +88,11 @@ export const savesTheBatch = pikkuScenarioStep<Batch, FoundJobs>({
   default: async (_services, { batchId }, { scenarioStep }) => {
     const { post, request } = page(scenarioStep)
     const { runId } = await post('/job-applier/runs/discovery', { batchId })
-    type Run = { status: string; error?: string; output?: { jobIds: string[] } }
+    type Run = {
+      status: string
+      error?: string
+      output?: { jobIds: string[] }
+    }
     const run = await eventually('the discovery run', async () => {
       const now = (await request('GET', '/job-applier/runs/' + runId)).body as Run
       assert.notEqual(now.status, 'failed', String(now.error))
@@ -142,6 +146,11 @@ export const findsTheJobsListed = pikkuScenarioStep<
       assert.deepEqual([job.triage?.total, job.triage?.factors], [total, factors], posting.title)
       assert.deepEqual([job.score, job.preliminary], total ? [total, false] : [estimate, true])
       assert.equal(job.location, review.location)
+      // Of what the assistant quotes, only the words that are in the posting stay.
+      assert.deepEqual(
+        job.triage?.staying?.facts.map(({ kind }) => kind),
+        ['team'],
+      )
     }
     // The assistant had each posting whole, with its place, and every one once.
     const questions = asked.map((each) => JSON.parse(each))

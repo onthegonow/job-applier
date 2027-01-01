@@ -11,7 +11,7 @@ import {
   bakerTailored,
   bakerLetterReviewed,
 } from '../areas/documents.js'
-import { listingOf, scores } from '../areas/discovery.js'
+import { listingOf, scores, unstated } from '../areas/discovery.js'
 import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/forms.js'
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
 import { mailbox, newMail, readMailbox } from '../areas/mail.js'
@@ -203,6 +203,13 @@ export const answers: Record<string, Answer> = {
         jobs: jobs.map(({ jobId, company, title }) => ({
           jobId,
           ...(tracks && { track: trackFor(title, tracks) }),
+          staying: {
+            ...unstated,
+            facts: [
+              { kind: 'team', quote: 'You decide what is built next & why.', from: 'posting' },
+              { kind: 'funding', quote: 'Nobody ever wrote this.', from: 'posting' },
+            ],
+          },
           // A posting of the tracker itself is none of the listings.
           ...(listingOf(company, title)?.scores ?? scores(50, 50)),
         })),

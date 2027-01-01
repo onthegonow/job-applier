@@ -26,6 +26,7 @@ import { askForWebsite, keepWebsite } from '../../job-applier/company-website.js
 import { linkCompany } from '../../health-outreach/prospects.js'
 import { researchWebsite } from '../../job-applier/company-research.js'
 import { importJobs } from '../../job-applier/tracker.js'
+import { queueEmployers } from '../../scoring/staying.js'
 import { researchOnce, settleResearch } from '../../job-applier/company-start.js'
 import { nextRun } from '../../lib/start-once.js'
 
@@ -63,8 +64,9 @@ export const indexApplicationRecords = pikkuSessionlessFunc({
     'Link archived jobs to employers, reconcile receipts and return unfinished employer research.',
   input: IndexInput,
   output: IndexResult,
-  func: async ({ kysely }) => {
+  func: async ({ kysely, workflowRunService }) => {
     await importJobs(kysely)
+    await queueEmployers(kysely, workflowRunService)
     // Read back from the rows, so a repeated step still returns what the first attempt saved.
     const rows = await kysely
       .selectFrom('jobApplierCompanies')

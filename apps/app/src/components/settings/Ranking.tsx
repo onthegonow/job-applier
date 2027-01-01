@@ -34,8 +34,14 @@ type View = Awaited<ReturnType<typeof readRanking>>
 const press = 5
 /** What a factor weighs that had no number before. */
 const usual = 20
-/** Before anything is saved all count the same, so nothing is ranked for the person. */
-const equal = Object.fromEntries(factors.map((factor) => [factor, usual])) as Weights
+/**
+ * Before anything is saved all count the same, so nothing is ranked for the person. Staying power
+ * counts only once they give it a number.
+ */
+const equal: Weights = {
+  ...(Object.fromEntries(factors.map((factor) => [factor, usual])) as Weights),
+  stayingPower: 0,
+}
 const savedWeights = ({ weights }: View) => weights ?? equal
 const counting = (weights: Weights) => factors.filter((factor) => weights[factor] > 0)
 
@@ -48,7 +54,7 @@ const merge = (base: Weights, mine: Weights, theirs: Weights) => {
 const before = 'ranking-before'
 const lastWeights = () => (readDraft(before) ?? {}) as Partial<Weights>
 
-/** What matters most in a job: how much each of the five factors counts. */
+/** What matters most in a job: how much each factor counts. */
 export function Ranking() {
   const id = useId()
   const client = useQueryClient()
@@ -67,7 +73,7 @@ export function Ranking() {
       for (const key of [onboardingKey, targetsKey, ['tracker'], ['setup']])
         void client.invalidateQueries({ queryKey: key })
     },
-    // The first number that changes is no ranking of all five yet.
+    // The first number that changes is no ranking of them all yet.
     hold: !data?.saved,
   })
   const [said, say] = useState<I18nString>()
