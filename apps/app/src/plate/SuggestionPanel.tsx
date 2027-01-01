@@ -89,7 +89,7 @@ export function EditGroups<T extends Pick<Suggestion, 'impact' | 'forPage'> & { 
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <div className="grid gap-2 pt-2">
+            <div className="grid grid-cols-1 gap-2 pt-2">
               <p className="text-xs text-muted-foreground">{m.impact__polishNote()}</p>
               {draw(polish)}
             </div>
@@ -111,7 +111,7 @@ function OverviewText({ overview }: { overview: NonNullable<Proposal['overview']
     </div>
   )
   return (
-    <dl className="grid gap-2">
+    <dl className="grid grid-cols-1 gap-2">
       {part(m.ask__issue(), overview.issue)}
       {part(m.ask__fix(), overview.fix)}
     </dl>
@@ -145,16 +145,16 @@ export function SuggestionSummary({
   // Suggestions from before the app asked questions have none of this.
   if (overview === undefined && !earlier.length) return null
   return (
-    <div className="grid gap-4 border-b pb-4 text-sm">
+    <div className="grid grid-cols-1 gap-4 border-b pb-4 text-sm">
       {eligible && overview && (
-        <section className="grid gap-2">
+        <section className="grid grid-cols-1 gap-2">
           <h2 className="font-semibold">{m.ask__overview()}</h2>
           <OverviewText overview={overview} />
         </section>
       )}
       {!!questions.length && (
-        <section className="grid gap-3">
-          <div className="grid gap-1">
+        <section className="grid grid-cols-1 gap-3">
+          <div className="grid grid-cols-1 gap-1">
             <h2 className="font-semibold">{m.ask__title()}</h2>
             <p className="text-xs text-muted-foreground">{m.ask__intro()}</p>
           </div>
@@ -177,7 +177,7 @@ export function SuggestionSummary({
               }
             />
           ))}
-          <div className="grid justify-items-start gap-2">
+          <div className="grid grid-cols-1 justify-items-start gap-2">
             <GenerateButton
               state={state}
               existing
@@ -193,9 +193,9 @@ export function SuggestionSummary({
       )}
       {!!earlier.length && (
         <Disclosure label={m.ask__earlier({ count: earlier.length })}>
-          <ul className="grid gap-3 pt-2">
+          <ul className="grid grid-cols-1 gap-3 pt-2">
             {earlier.map(({ runId, question, asked, kind, text }) => (
-              <li key={runId + question} className="grid justify-items-start gap-1">
+              <li key={runId + question} className="grid grid-cols-1 justify-items-start gap-1">
                 <p className="text-xs text-muted-foreground wrap-anywhere">{asI18n(asked)}</p>
                 <p className="whitespace-pre-wrap wrap-anywhere">
                   {kind === 'no' ? m.ask__saidNo() : asI18n(text)}
@@ -274,11 +274,15 @@ function Ask({
     else if (!guessed(text)) void save(own(text) ? 'fact' : 'clear')
   }
   return (
-    <div role="group" aria-label={asI18n(question)} className="grid gap-2 rounded-md border p-3">
+    <div
+      role="group"
+      aria-label={asI18n(question)}
+      className="grid grid-cols-1 gap-2 rounded-md border p-3"
+    >
       <p className="font-medium wrap-anywhere">{asI18n(question)}</p>
       <p className="text-xs text-muted-foreground wrap-anywhere">{asI18n(helps)}</p>
       <Button size="cell" variant="ghost" onClick={() => show(field, requirementIds)}>
-        <span className="grid gap-1 text-xs font-normal">
+        <span className="grid grid-cols-1 gap-1 text-xs font-normal">
           <span className="flex flex-wrap gap-1">
             {requirementIds.map((each) => (
               <span key={each} className="rounded bg-muted px-1.5 py-0.5">
