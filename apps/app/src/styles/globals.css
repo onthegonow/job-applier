@@ -306,9 +306,6 @@ main:has([data-requirements-position]) {
 .lab-editor[data-mode='viewing'] {
   @apply min-h-full cursor-default bg-muted/50;
 }
-.lab-editor[data-mode='viewing'] .slate-comment {
-  @apply bg-transparent no-underline;
-}
 /* A bullet that the person suggests. Viewing shows it as the one it still is with the line before. */
 .lab-editor:not([data-mode='viewing']) [data-break] + [data-field]::before {
   @apply rounded bg-score-high text-score-ink;
