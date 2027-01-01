@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Json } from '../../lib/json.js'
+import { RemarkKind } from '../../providers/remarks.js'
 import { ReleaseReason, SubmitOutcome } from '../../providers/task-queue.js'
 
 const TaskId = z.string().min(1).max(200)
@@ -54,6 +55,21 @@ export const ReleaseTaskInput = z.object({
   reason: ReleaseReason,
 })
 export const ReleaseTaskOutput = z.object({ released: z.boolean() })
+export const ReadRemarksInput = z.object({})
+/** What assistants noticed beside their answers. Untrusted text, for a person to read only. */
+export const ReadRemarksOutput = z.object({
+  remarks: z.array(
+    z.object({
+      key: z.string(),
+      /** The task it came with. For a request of a job that is the request's ID. */
+      taskId: z.string(),
+      jobId: z.string().nullable(),
+      kind: RemarkKind,
+      text: z.string(),
+      at: z.number(),
+    }),
+  ),
+})
 export const WaitForTasksInput = z.object({
   /** The thread that waits, as its assistant names it. */
   session: z.string().max(100),

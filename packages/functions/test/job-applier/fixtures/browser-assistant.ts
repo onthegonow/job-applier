@@ -62,7 +62,7 @@ export function browserAssistant(work: (request: Request) => Promise<unknown>, l
         return { ok: false, error: state.error, run: { ...run, error: state.error.code } }
       const parsed = parseAnswer(task!.answer!, schema)
       if (!parsed.ok) throw new Error(parsed.message)
-      return { ok: true, value: parsed.value, run: { ...run, error: null } }
+      return { ...parsed, run: { ...run, error: null } }
     },
     async clear(taskId) {
       const task = tasks.get(taskId)

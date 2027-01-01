@@ -41,6 +41,7 @@ import { CompanyLink } from './CompanySheet'
 import { StateMark } from './Logo'
 import { useAutomationRefusal } from '@/lib/provider'
 import { useFollowWork } from '@/lib/fresh'
+import { RemarkLine, useRemarks } from './AssistantRemarks'
 import { AssistantNotice } from './AssistantNotice'
 import { RequestNotice } from './editor/BrowserRequest'
 import { ThreadLink } from './editor/CodexStatus'
@@ -350,6 +351,7 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
       ].join(' '),
   )
   const jobs = data?.jobs ?? []
+  const remarks = useRemarks()
   const entries = entriesOf(feed?.working ?? [], jobs, current)
   const request = (action: Action) =>
     action.focus?.startsWith('request:')
@@ -592,6 +594,37 @@ export function ActivityTray({ data, current }: { data?: TrackerData; current?: 
                   {last.map((entry) => (
                     <EntryRow key={entry.id} entry={entry} />
                   ))}
+                </ul>
+              </Section>
+            )}
+            {/* They ask for nothing, so they never change the tray's state or its count. */}
+            {remarks.length > 0 && (
+              <Section title={m.remark__title({ count: remarks.length })}>
+                <ul className="divide-y">
+                  {remarks.map((remark) => {
+                    const job = jobs.find((j) => j.id === remark.jobId)
+                    return (
+                      <li key={remark.key} className="space-y-1 py-2">
+                        <RemarkLine remark={remark} />
+                        <div className="flex flex-wrap items-baseline gap-2 text-xs">
+                          <span className="text-muted-foreground tabular-nums">
+                            {asI18n(
+                              new Date(remark.at).toLocaleString([], {
+                                dateStyle: 'medium',
+                                timeStyle: 'short',
+                              }),
+                            )}
+                          </span>
+                          {job && (
+                            <>
+                              <CompanyLink jobId={job.id} />
+                              <span>{asI18n(job.title)}</span>
+                            </>
+                          )}
+                        </div>
+                      </li>
+                    )
+                  })}
                 </ul>
               </Section>
             )}

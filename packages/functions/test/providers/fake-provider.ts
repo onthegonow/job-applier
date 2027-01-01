@@ -87,7 +87,7 @@ export function fakeProvider(
         return { ok: false, error: task.error, run: { ...run, error: task.error.code } }
       const parsed = parseAnswer(task.answer, schema)
       if (!parsed.ok) throw new Error('A stored answer was checked before')
-      return { ok: true, value: parsed.value, run: { ...run, error: null } }
+      return { ...parsed, run: { ...run, error: null } }
     },
     async clear(taskId) {
       const task = tasks.get(taskId)

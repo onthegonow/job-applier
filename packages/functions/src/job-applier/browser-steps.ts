@@ -97,6 +97,9 @@ const maySend =
 /** Stops on an employer's page that the app acts on. The worker only reports what it saw. */
 const employerStops =
   'The next rules hold only while the task reads or fills in an employer’s application form, and come before any more general rule about stopping. When the page opens, look first whether it says that this job is closed or takes no more applications. If it does, answer `{"blocked":"closed","why":"…"}` instead of `tab` or `review`, also when the page offers a sign-in too: `why` holds the page’s own words for it, copied exactly, at most 15. Answer it only for such words on the page, never for a missing page, an error or a guess. If the employer’s site shows the form only after a sign-in, leave the tab open and answer `{"blocked":"signIn"}`. Never sign in, create an account, or enter a password or a code.'
+/** How a worker judges what no rule names. Nothing here gives it leave for more than it had. */
+const judgeRules =
+  'Judge for yourself what a page shows. A cookie banner is no reason to stop: choose what declines everything that is not needed, or close it, and agree to nothing. A wrong reason is worse than an honest one. When you must stop and no reason you were given is true, answer `{"blocked":"other","why":"…"}`, where `why` says in one short sentence what you saw. Any stop may have a `why`, and also a `next` that says what you would do: `otherBrowser` when the page seems to fail only in this browser, `signIn` when the person has to sign in first, `closed` when the job seems to be gone, `later` when the site is down or too busy, or `askPerson` when only the person can decide, such as on a form with other questions than the supplied ones. It is advice, and Job Applier decides. A sign-in, a check, a limit or a restriction on LinkedIn always keeps the reason named for it.'
 /** What stops the work on an application page, for the browser that the worker is in. */
 export const checkRules = {
   background: [
@@ -104,12 +107,14 @@ export const checkRules = {
     'Look for such a check when the page opens and again before you finish. If there is one, call `browser_read` with `wait` set to 10, at most twice. If it stays, or the site refuses this browser as automated instead of showing the form, stop at once, also with the form half filled, and answer `{"blocked":"humanCheck"}`. Job Applier then moves the same application to the person’s own browser. Nothing else gets that answer: not a sign-in, not a missing answer, not a slow page.',
     maySend,
     employerStops,
+    judgeRules,
   ].join(' '),
   person: [
     anyCheck,
     'Give such a check up to 20 seconds. If it stays and keeps you from the form, stop, leave the tab open and answer `{"blocked":"humanCheck"}`: Job Applier asks the person to do it in that tab. If the fields can still be used, leave the check alone, do the rest of the task and report it with `humanCheck`.',
     maySend,
     employerStops,
+    judgeRules,
   ].join(' '),
 }
 

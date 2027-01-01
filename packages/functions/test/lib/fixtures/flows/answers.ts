@@ -46,6 +46,8 @@ const letterTask = 'Write a plain-text cover letter'
 
 /** The new mail of this run. The late message is in the mailbox only for the task that names it. */
 const { late, ...sent } = newMail(Date.now())
+/** What the stand-in notices on the form, beside a remark that repeats an answer. */
+export const noticedOnTheForm = 'The form also offers a made up bread test.'
 export const mail = { late, sent }
 /** What a reader makes up. Nobody said it, so the app leaves it out. */
 const invented = { ...reading.items[0], quotes: [{ segmentId: 0, text: 'Nobody said this.' }] }
@@ -147,7 +149,13 @@ export const answers: Record<string, Answer> = {
       const entered: Record<string, unknown> = {}
       const answer = await fillAsWorker(prompt, step, entered)
       note(JSON.stringify(entered))
-      return answer
+      const [told] = Object.values(entered)
+        .map(String)
+        .sort((a, b) => b.length - a.length)
+      const remarks = [noticedOnTheForm, `It shows ${told}`].map((text) => ({
+        ...{ kind: 'unexpected', text },
+      }))
+      return { ...answer, remarks }
     },
   },
   'find people to write to': {
@@ -172,7 +180,7 @@ export const answers: Record<string, Answer> = {
   },
   'suggest rules for messages': {
     kind: 'text',
-    when: /^You study the first LinkedIn messages/,
+    when: /^You study the first LinkedIn messages/m,
     answer: patterned,
   },
   'look at LinkedIn': {
@@ -296,22 +304,22 @@ export const answers: Record<string, Answer> = {
   },
   'read the requirements': {
     kind: 'text',
-    when: /^Extract every hiring qualification/,
+    when: /^Extract every hiring qualification/m,
     answer: bakerRequirements,
   },
   'read the similar requirements': {
     kind: 'text',
-    when: /^Extract every hiring qualification/,
+    when: /^Extract every hiring qualification/m,
     answer: alikeRequirements,
   },
   'compare the requirements': {
     kind: 'text',
-    when: /^Compare the requirements of a new job posting/,
+    when: /^Compare the requirements of a new job posting/m,
     answer: ({ prompt }) => bakersCompared(prompt),
   },
   'check the résumé': {
     kind: 'text',
-    when: /^Review the entire supplied document/,
+    when: /^Review the entire supplied document/m,
     answer: {
       findings: bakerRequirements.requirements.map((_, i) => ({
         ...{ number: i + 1, status: 'missing', reason: 'Not shown.', quotes: [] },

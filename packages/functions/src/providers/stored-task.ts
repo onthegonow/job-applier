@@ -58,7 +58,12 @@ export function storedTask(
       // The schema can hold a rule that JSON Schema could not carry to the worker.
       const parsed = parseAnswer(row?.answer ?? '', schema)
       return parsed.ok
-        ? { ok: true as const, value: parsed.value, run: { ...run, error: null } }
+        ? {
+            ok: true as const,
+            value: parsed.value,
+            remarks: parsed.remarks,
+            run: { ...run, error: null },
+          }
         : failed(taskError('invalid_output', parsed.message))
     },
 

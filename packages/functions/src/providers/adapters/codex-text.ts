@@ -6,7 +6,7 @@ import { ActionError, closeWorker, codexTurn } from '../../job-applier/codex-cli
 import { jobApplierPaths } from '../../job-applier/storage.js'
 import { openCodex } from './codex-program.js'
 import {
-  Blocked,
+  BlockReason,
   changesOutside,
   type Capability,
   type Provider,
@@ -17,6 +17,7 @@ import {
   unreachable,
 } from '../contract.js'
 import { parseAnswer } from '../parse-answer.js'
+import { mayDecline, type Remark } from '../remarks.js'
 import { storedTask } from '../stored-task.js'
 import { isInstalled } from '../detect.js'
 import { taskQueue } from '../task-queue.js'
@@ -92,7 +93,7 @@ function errorFrom(error: unknown, signal: AbortSignal): TaskError {
 async function outcome<T>(
   turn: typeof codexTurn,
   request: TaskRequest<T>,
-): Promise<{ answer: string } | { error: TaskError }> {
+): Promise<({ answer: string } | { error: TaskError }) & { remarks?: Remark[] }> {
   const { capability } = request
   if (!supported.includes(capability)) return { error: taskError('unavailable') }
   if (request.signal.aborted) return { error: taskError('cancelled') }
@@ -105,8 +106,9 @@ async function outcome<T>(
     if (capability.startsWith('browser.')) {
       const answer = JSON.stringify(await browserTurn(request, () => (asked = true)))
       const parsed = parseAnswer(answer, request.schema)
-      if (parsed.ok) return { answer }
-      return failed({ ...taskError('invalid_output'), message: parsed.message })
+      const { remarks } = parsed
+      if (parsed.ok) return { answer, remarks }
+      return { ...failed({ ...taskError('invalid_output'), message: parsed.message }), remarks }
     }
     const data = await turn({
       mailOnly: true,
@@ -121,14 +123,16 @@ async function outcome<T>(
       ready: async () => {},
     })
     const answer = JSON.stringify(data)
-    const parsed = parseAnswer(answer, request.schema)
-    if (parsed.ok) return { answer }
-    return { error: { ...taskError('invalid_output'), message: parsed.message } }
+    const parsed = parseAnswer(answer, request.schema, mayDecline(capability))
+    const { remarks } = parsed
+    if (parsed.ok) return { answer, remarks }
+    if (parsed.stop) return { error: taskError('needs_user'), remarks }
+    return { error: { ...taskError('invalid_output'), message: parsed.message }, remarks }
   } catch (error) {
     // The app was removed after this work was given to it.
     if (turn === codexTurn && !isInstalled(chatGptApp)) return { error: taskError('unavailable') }
     // An answer to the worker may itself end the task, for the reason it names.
-    const { data: blocked } = Blocked.shape.blocked.safeParse((error as Error).message)
+    const { data: blocked } = BlockReason.safeParse((error as Error).message)
     const answer = JSON.stringify({ blocked })
     if (blocked && asked && parseAnswer(answer, request.schema).ok) return { answer }
     const reported = errorFrom(error, request.signal)

@@ -27,12 +27,14 @@ import {
   taskPrompt,
 } from './assessment.js'
 import { AssessmentResult, AssessmentView } from './assessment.schemas.js'
-import { Blocked } from '../providers/contract.js'
+import { Blocked, formStop, staysHere } from '../providers/contract.js'
+import { keepRemarks } from '../providers/remarks.js'
 import {
   ProviderError,
   checkTask,
   clearTask,
   collectTask,
+  collectWithRemarks,
   pinnedProvider,
   startTask,
 } from '../providers/registry.js'
@@ -427,25 +429,52 @@ const checkRounds = ['1', '2', '3', '4', '5']
 /** Failures of the assistant itself, which no other browser changes, and a cancel. */
 const notTheBrowser = ['quota', 'signed_out', 'unavailable', 'cancelled']
 
+/** Keeps what was noticed while a form was filled in, without anything that repeats its answers. */
+async function keepFillRemarks({ services, turn, paths }: Open & { turn: Assigned }) {
+  const { kysely: db } = services
+  const { jobId, requestId: taskId, provider } = turn
+  if ((await turnTask(db, turn)).state !== 'ready') return
+  const found = await collectWithRemarks(db, { taskId, provider }, orBlocked(Filled)).catch(
+    (error: unknown) => {
+      if (error instanceof ProviderError) return null
+      throw error
+    },
+  )
+  if (!found?.remarks.length) return
+  // Without the approved answers nobody can tell what a remark repeats, so it is not kept.
+  const work = await fillWork(services, turn, paths).catch(() => null)
+  const values = work?.work.answers.flatMap(({ answer }) => [answer].flat().map(String))
+  if (values) await keepRemarks(db, { taskId, jobId }, found.remarks, values)
+}
+
+type Ended = {
+  why: string
+  /** The worker judged that no other browser helps. */
+  stays?: boolean
+}
 /** Why a turn that ended did not do its work. Nothing when it did, or when no browser can help. */
 async function stopOf(
   open: Open & { turn: Assigned },
   kind: 'fill' | 'capture',
   background: boolean,
-) {
+): Promise<Ended | undefined> {
   const { kysely: db } = open.services
   const { requestId: taskId, provider } = open.turn
   if (!['ready', 'failed'].includes((await turnTask(db, open.turn)).state)) return
   const schema = orBlocked(kind === 'fill' ? Filled : Capture)
   try {
     const value = await collectTask(db, { taskId, provider }, schema)
-    const stop = Blocked.safeParse(value).data?.blocked
+    const stop = Blocked.safeParse(value).data
+    if (stop) return { why: formStop(stop), stays: staysHere(stop) }
     // In the person's browser an open check inside a filled form is simply what is left to do.
-    if (stop || !background) return stop
-    return Checked.safeParse(value).success ? 'humanCheck' : await kinds[kind].wrong!(open, value)
+    if (!background) return
+    const why = Checked.safeParse(value).success
+      ? 'humanCheck'
+      : await kinds[kind].wrong!(open, value)
+    return why ? { why } : undefined
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error
-    return notTheBrowser.includes(error.code) ? undefined : 'failed'
+    return notTheBrowser.includes(error.code) ? undefined : { why: 'failed' }
   }
 }
 
@@ -464,7 +493,9 @@ async function onEmployerPage(open: Open, kind: 'fill' | 'capture', stop: string
  * sent nothing. The app makes every click there, refuses each one that could send, and marks a page
  * that left the form, so this also holds for a worker that was lost. A page that says `closed` there
  * moves too, because what one browser shows is no proof. In the person's browser a human
- * check or a sign-in waits until they did it. Pikku may repeat this.
+ * check or a sign-in waits until they did it. The worker may advise against the move, when the site
+ * is down or only the person can decide. It can never ask for more than these rules give. Pikku may
+ * repeat this.
  */
 export function afterCheck(
   services: StepServices,
@@ -480,6 +511,7 @@ export function afterCheck(
     if (!(await isActive(db, turn))) return none
     const kind = row.kind as 'fill' | 'capture'
     const open = { services, turn, paths }
+    if (kind === 'fill') await keepFillRemarks(open)
     const background = row.browser === 'background'
     const again = async (next: 'again' | 'wait') => {
       await clearTask(db, { taskId, provider })
@@ -491,13 +523,14 @@ export function afterCheck(
     if (row.waitsFor) return again('wait')
     if (moved && background) return again('again')
     if (row.mayBeSent) return none
-    const stop = await stopOf(open, kind, background)
+    const ended = await stopOf(open, kind, background)
+    const stop = ended?.why
     if (!stop || stop === 'mayBeSent') return none
     if (background) {
       // What the app itself refuses, it refuses in every browser.
       const refused = kind === 'fill' && (await refusal(services, turn, paths))
       if (refused) return block(refused)
-      if (!(await onEmployerPage(open, kind, stop))) return none
+      if (ended.stays || !(await onEmployerPage(open, kind, stop))) return none
       const why = MovedFor.safeParse(stop).data ?? 'review'
       return (await movesFor(db, turn, why, true)) ? again('again') : none
     }
@@ -604,7 +637,7 @@ export function saveTurn(services: StepServices, turn: Started, paths = jobAppli
         const sent = row.mayBeSent || stopped.blocked === 'mayBeSent'
         const quote = stopped.blocked === 'closed' && quoteOf(stopped.why)
         if (quote) await taskQueue(db).explain(turn.requestId, quote)
-        return block(sent ? 'interrupted' : stopped.blocked)
+        return block(sent ? 'interrupted' : formStop(stopped))
       }
       await kind.save(open, answer, turn)
     }

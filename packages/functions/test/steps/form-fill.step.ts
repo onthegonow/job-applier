@@ -7,6 +7,7 @@ import {
   proposedAnswers,
   typedAnswers,
 } from '../lib/fixtures/areas/forms.js'
+import { noticedOnTheForm } from '../lib/fixtures/flows/answers.js'
 import { eventually, file, page, put } from '../lib/fixtures/flows/calls.js'
 
 const { id: jobId, company, title } = jobs.find((job) => job.company === 'Birchline')!
@@ -225,6 +226,13 @@ export const findsItReadyToSubmit = pikkuScenarioStep<
     const own = items.filter((item) => item.jobId === jobId).map(({ kind }) => kind)
     assert.ok(own.includes('submit'), `Submit is not in the list of what waits: ${own.join()}`)
     assert.ok(!own.includes('fillInterrupted') && !own.includes('browserBlocked'))
+    // What the assistant noticed is there to read, without the one that repeats an answer.
+    const { remarks } = await app.post('/editor/remarks', {})
+    const noticed = remarks.filter(({ taskId }) => taskId === requestId)
+    assert.deepEqual(
+      noticed.map(({ text }) => text),
+      [noticedOnTheForm],
+    )
     return { lastAction: job.lastAction }
   },
 })

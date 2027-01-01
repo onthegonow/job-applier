@@ -3,6 +3,7 @@ import {
   mailSettings,
   markResultsSeen,
   readActionItems,
+  readAssistantRemarks,
   refreshIntervals,
 } from '../functions/actions/actions.function.js'
 import { localOperator } from '../middleware/local-operator.middleware.js'
@@ -11,6 +12,13 @@ wireHTTP({
   route: '/editor/actions',
   auth: false,
   func: readActionItems,
+  middleware: [localOperator],
+})
+wireHTTP({
+  method: 'post',
+  route: '/editor/remarks',
+  auth: false,
+  func: readAssistantRemarks,
   middleware: [localOperator],
 })
 wireHTTP({

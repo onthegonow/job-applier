@@ -14,7 +14,7 @@ import { newIntake, postingId, readIntake } from '../job-applier/scout.js'
 import { jobApplierPaths, localIntakeUrl } from '../job-applier/storage.js'
 import { trackedJobs } from '../job-applier/tracked-jobs.js'
 import { useBrowser } from '../job-applier/use-browser.js'
-import { Blocked } from '../providers/contract.js'
+import { Blocked, stopReason } from '../providers/contract.js'
 import { collectTask, ProviderError, type StartedTask } from '../providers/registry.js'
 import type { StepServices } from '../providers/task-steps.js'
 import type {
@@ -158,9 +158,11 @@ async function answerOf<T extends object>(
 ): Promise<{ answer: T } | { stop: SearchStop | null }> {
   try {
     const answer = await collectTask(db, task, z.union([Blocked, schema]) as z.ZodType<object>)
-    if (!('blocked' in answer)) return { answer: answer as T }
-    if (answer.blocked === 'review') return { stop: 'limit' }
-    return { stop: answer.blocked === 'tab' ? null : 'sign_in' }
+    const stopped = Blocked.safeParse(answer).data
+    if (!stopped) return { answer: answer as T }
+    const reason = stopReason(stopped)
+    if (reason === 'review') return { stop: 'limit' }
+    return { stop: reason === 'tab' ? null : 'sign_in' }
   } catch (error) {
     if (error instanceof ProviderError && error.code === 'no_browser') return { stop: 'sign_in' }
     throw error

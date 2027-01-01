@@ -8,7 +8,7 @@ import { normalizedName } from '../job-applier/companies.js'
 import { browserRun } from '../job-applier/outreach.js'
 import { linkedInTask, type TaskStep } from '../job-applier/outreach-run.js'
 import { useBrowser } from '../job-applier/use-browser.js'
-import { Blocked } from '../providers/contract.js'
+import { Blocked, stopReason } from '../providers/contract.js'
 import { collectTask, ProviderError, startTask, type StartedTask } from '../providers/registry.js'
 import type { StepServices } from '../providers/task-steps.js'
 import type {
@@ -198,10 +198,12 @@ async function answerOf<T extends object>(
 ): Promise<{ answer: T } | { problem: Problem }> {
   try {
     const answer = await collectTask(db, task, z.union([Blocked, schema]) as z.ZodType<object>)
-    if (!('blocked' in answer)) return { answer: answer as T }
-    if (answer.blocked === 'review') return { problem: 'limit' }
-    if (answer.blocked === 'signIn') return { problem: 'sign_in' }
-    return { problem: answer.blocked === 'tab' ? 'unread' : 'browser' }
+    const stopped = Blocked.safeParse(answer).data
+    if (!stopped) return { answer: answer as T }
+    const reason = stopReason(stopped)
+    if (reason === 'review') return { problem: 'limit' }
+    if (reason === 'signIn') return { problem: 'sign_in' }
+    return { problem: reason === 'tab' ? 'unread' : 'browser' }
   } catch (error) {
     if (!(error instanceof ProviderError)) throw error
     if (error.code === 'no_browser') return { problem: 'browser' }
