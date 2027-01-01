@@ -21,7 +21,7 @@ import { saveSettings, settings } from '../../refresh/settings.js'
 export const readActionItems = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'List what waits for the person, most urgent first, with the work that is running and what finished in the last day. Each item says what it is in `text`, for which job in `title` and `company`, and sometimes what to do in `reason`. Records when each waiting item was first seen and when it left.',
+    'List what waits for the person, most urgent first, with the work that is running and what finished in the last day. Each item says what it is in `text`, for which job in `title` and `company`, and sometimes what to do in `reason`. Ask the person the question in `ask`, and after a yes do what `how` says, with them. Records when each waiting item was first seen and when it left.',
   auth: false,
   input: ActionsInput,
   output: ActionList,
