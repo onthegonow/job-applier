@@ -45,7 +45,7 @@ import type { TrackerActivity, TrackerRow } from './tracker.schemas.js'
 /** An item before the words for the main agent are added. */
 type Item = Omit<
   z.infer<typeof ActionItem>,
-  'text' | 'title' | 'company' | 'notify' | 'ask' | 'how'
+  'text' | 'title' | 'company' | 'contact' | 'notify' | 'ask' | 'how'
 >
 /** An item before its first-seen time is known. */
 export type Draft = Omit<Item, 'firstSeen'>
@@ -1030,12 +1030,14 @@ export async function actionItems(
     items: (await stamp(db, open, now)).map((each) => {
       const job = saved.jobs.find(({ id }) => id === each.jobId)
       const { ask, how } = calls[each.kind]
+      const lead = job && saved.boards[job.id]?.leads.find(({ id }) => each.focus === 'lead:' + id)
       return {
         ...each,
         ...{ notify: interrupts(each, workWaits), ask, how },
         text: sentence(each),
         title: job?.title ?? null,
         company: job?.company ?? null,
+        ...(lead?.name && { contact: lead.name }),
       }
     }),
     working,

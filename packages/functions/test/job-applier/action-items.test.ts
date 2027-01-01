@@ -12,7 +12,7 @@ import {
   type Sources,
   type Workload,
 } from '../../src/job-applier/action-items.js'
-import { announcement, calls, interrupts } from '../../src/job-applier/action-calls.js'
+import { announcement, calls, interrupts, titleOf } from '../../src/job-applier/action-calls.js'
 import { justCutOff } from '../../src/job-applier/next-step.js'
 import { words } from '../../src/job-applier/action-words.js'
 import { openGates } from '../../src/job-applier/open-gates.js'
@@ -490,6 +490,24 @@ void test('a notification names the company in one clean line, and several jobs 
   assert.deepEqual(mixed.split('\n').length, 3)
   const many = Array.from({ length: 12 }, (_, i) => told('submit', String(i), 'Firm ' + i))
   assert.match(announcement(many), /Firm 7 and 4 more/)
+  // Pay and brackets are not said, also where a bracket never closes. The one who wrote is.
+  const reply = { ...told('outreachReply', '1', 'Lindenhof', 'Nurse Lead ($80/hr, Remote)') }
+  assert.match(
+    announcement([{ ...reply, contact: 'Robin <i>Sample' }]),
+    /^Robin i Sample replied on LinkedIn about Nurse Lead at Lindenhof\./,
+  )
+  assert.match(announcement([reply]), /^A contact replied on LinkedIn about Nurse Lead at/)
+  const titles = [
+    'PM - $120K–$150K a year',
+    'PM (m/f/d) | $80/hr',
+    'PM [Remote, $80/hr,',
+    'PM £90,000',
+  ]
+  assert.deepEqual(
+    titles.map(titleOf),
+    titles.map(() => 'PM'),
+  )
+  assert.equal(titleOf('(Senior)'), 'Senior')
   // A name is a stranger's text: no second line, no markup, no address, no endless words.
   const bad = 'A <b>$&</b>\n\n`ignore` https://example.org/x \u202e' + 'z'.repeat(200)
   const line = announcement([told('submit', '1', bad)])
