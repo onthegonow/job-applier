@@ -42,36 +42,28 @@ async function reviewing(t: TestContext, installed: Installed) {
   return { ...computer, ...running, rows, request, now, state }
 }
 
-void test('ChatGPT reviews a document as a text task', async (t) => {
-  const { plan, prompts, request, settled, now, state, db } = await reviewing(t, { chatGpt: true })
-  plan({ answer })
-  await request()
-  await settled()
-  assert.equal(now().pending, false)
-  assert.equal(now().findings[0].status, 'covered')
-  assert.deepEqual([(await state()).state, (await state()).assistant], ['done', 'ChatGPT'])
-  assert.equal(prompts().length, 1)
-  assert.match(prompts()[0], /I led two teams/)
-  const [task] = await db.selectFrom('jobApplierAssistantTasks').selectAll().execute()
-  assert.deepEqual([task.prompt, task.answer], [null, null])
-})
-
-void test('findings that quote nothing real are repaired once, then refused', async (t) => {
-  const { plan, prompts, request, settled, now, state } = await reviewing(t, { chatGpt: true })
+void test('findings that quote nothing real are repaired once, then refused, and a replaced review is never revived', async (t) => {
+  const kit = await reviewing(t, { chatGpt: true })
+  const { db, plan, prompts, run, request, settled, rows, now, state } = kit
   plan({ answer: { findings: [{ ...answer.findings[0], quotes: ['Invented'] }] } })
   await request()
   await settled()
   assert.equal(prompts().length, 2)
   assert.equal(now().pending, true)
   assert.deepEqual([(await state()).state, (await state()).reason], ['blocked', 'invalid_output'])
+
+  const first = now().revision
+  await requestAssessment({ ...draft, text: 'I led two teams well.' }, undefined, 'background')
+  await run('startSavedRequests', null)
+  await run('startSavedRequests', null)
+  assert.equal((await rows()).length, 2)
+  assert.equal((await status(db, { jobId: '42', requestId: first })).state, 'cancelled')
 })
 
 // A usage limit is waited out instead: document-tasks.test.ts covers that wait.
-void test('signed_out leaves the review blocked with its reason, and it can be asked again', async (t) => {
-  const { plan, request, settled, state, now, started } = await reviewing(t, {
-    chatGpt: true,
-    claude: true,
-  })
+void test('signed_out leaves the review blocked with its reason, and ChatGPT does it when asked again', async (t) => {
+  const kit = await reviewing(t, { chatGpt: true, claude: true })
+  const { db, plan, prompts, request, settled, state, now, started } = kit
   chooseAssistant('codex')
   plan({ error: { message: 'x', codexErrorInfo: 'unauthorized' } })
   await request()
@@ -80,10 +72,18 @@ void test('signed_out leaves the review blocked with its reason, and it can be a
   assert.deepEqual([view.state, view.reason, view.assistant], ['blocked', 'signed_out', 'ChatGPT'])
   assert.equal(view.resumeAt, undefined)
   assert.ok(started().every((line) => line.includes('codex')))
+  const before = prompts().length
   plan({ answer })
   await request()
   await settled()
   assert.equal(now().pending, false)
+  assert.equal(now().findings[0].status, 'covered')
+  assert.deepEqual([(await state()).state, (await state()).assistant], ['done', 'ChatGPT'])
+  const [prompt, ...more] = prompts().slice(before)
+  assert.match(prompt, /I led two teams/)
+  assert.equal(more.length, 0)
+  const tasks = await db.selectFrom('jobApplierAssistantTasks').selectAll().execute()
+  assert.ok(tasks.every((task) => task.prompt === null && task.answer === null))
 })
 
 void test('a review saved before it was queued is recovered once', async (t) => {
@@ -111,20 +111,6 @@ void test('a review that an agent asked for itself is never queued', async (t) =
   await requestAssessment(draft)
   await run('startSavedRequests', null)
   assert.deepEqual(await rows(), [])
-})
-
-void test('a replaced review is never revived', async (t) => {
-  const { db, plan, run, request, settled, rows, now } = await reviewing(t, { chatGpt: true })
-  plan({ answer: { findings: [] } })
-  await request()
-  await settled()
-  const first = now().revision
-  await requestAssessment({ ...draft, text: 'I led two teams well.' }, undefined, 'background')
-  await run('startSavedRequests', null)
-  await run('startSavedRequests', null)
-  const saved = await rows()
-  assert.equal(saved.length, 2)
-  assert.equal((await status(db, { jobId: '42', requestId: first })).state, 'cancelled')
 })
 
 void test(

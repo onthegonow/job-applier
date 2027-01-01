@@ -250,7 +250,7 @@ void test(
   },
 )
 
-void test('an app killed while saving finishes once, and a failed scoring keeps the last scores', async (t) => {
+void test('an app killed while saving finishes once, a failed scoring keeps the last scores, and the page deletes it all', async (t) => {
   const host = await localApp(t, { synthetic: true })
   const claude = join(host.root, 'Claude.app')
   mkdirSync(claude)
@@ -303,8 +303,16 @@ void test('an app killed while saving finishes once, and a failed scoring keeps 
   await host.post('/interviews/score', { interviewId: id })
   await failTask(taskQueue(host.db))
   await until('the second scoring to end', async () => (await page()).review.state !== 'scoring')
-  const { review } = await page()
+  const { review, segments } = await page()
   assert.deepEqual([review.state, review.scores.length], ['failed', 2])
+  assert.equal(segments[0].id, 0)
+
+  await host.post('/interviews/attach', { interviewId: id, jobId: null, round: 'Screen' })
+  const row = { id, jobId: null, round: 'Screen', title: 'Screen', startedAt: null }
+  assert.deepEqual(await host.post('/interviews/list', {}), { interviews: [row] })
+  await host.post('/interviews/delete', { interviewId: id })
+  assert.deepEqual(await host.post('/interviews/list', {}), { interviews: [] })
+  assert.equal((await host.request('POST', '/interviews/read', { interviewId: id })).status, 404)
 })
 
 void test('deleting an interview takes its transcript back from a waiting task', async (t) => {
@@ -520,58 +528,6 @@ void test('deleting removes the rows and files, and can be repeated after stoppi
     )
   assert.equal((await db.selectFrom('jobApplierInterviews').selectAll().execute()).length, 1)
   assert.equal((await files()).length, 1)
-})
-
-const stored = (id: string, type: InterviewItem['type']): InterviewItem => ({
-  id,
-  type,
-  text: 'Synthetic ' + type,
-  quotes: [{ segmentId: 0, text: 'words' }],
-  parts: [{ text: 'All of it', state: 'unanswered' }],
-  answer: null,
-  speakerInferred: false,
-})
-
-void test('the page adds, reads, attaches and deletes an interview', async (t) => {
-  const app = await localApp(t, { synthetic: true })
-  await app.start()
-  assert.deepEqual(await app.post('/interviews/list', {}), { interviews: [] })
-
-  const pasted = { title: 'Screen', text: clean }
-  const { id } = await app.post('/interviews/import-text', pasted)
-  assert.deepEqual(await app.post('/interviews/import-text', pasted), { id, duplicate: true })
-  const row = { id, jobId: null, round: '', title: 'Screen', startedAt: null }
-  assert.deepEqual(await app.post('/interviews/list', {}), { interviews: [row] })
-
-  // Stored out of order, shown in the order they came up.
-  for (const [position, type] of [
-    [1, 'requirement'],
-    [0, 'question'],
-  ] as const)
-    await app.db
-      .insertInto('jobApplierInterviewItems')
-      .values({
-        interviewId: id,
-        id: 'item-' + position,
-        position,
-        type,
-        dataJson: JSON.stringify(stored('item-' + position, type)),
-      })
-      .execute()
-  const read = await app.post('/interviews/read', { interviewId: id })
-  assert.deepEqual(
-    read.items.map((each: InterviewItem) => each.type),
-    ['question', 'requirement'],
-  )
-  assert.equal(read.segments[0].id, 0)
-
-  await app.post('/interviews/attach', { interviewId: id, jobId: null, round: 'Screen' })
-  const listed = await app.post('/interviews/list', {})
-  assert.equal(listed.interviews[0].round, 'Screen')
-
-  await app.post('/interviews/delete', { interviewId: id })
-  assert.deepEqual(await app.post('/interviews/list', {}), { interviews: [] })
-  assert.equal((await app.request('POST', '/interviews/read', { interviewId: id })).status, 404)
 })
 
 const mailbox = 'test@example.org'

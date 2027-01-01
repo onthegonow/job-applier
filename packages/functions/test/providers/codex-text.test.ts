@@ -162,15 +162,6 @@ void test('a reset time is passed on only when one is supplied', async () => {
   assert.ok(!('resumeAt' in unknown))
 })
 
-const failedTurn = (root: string) =>
-  codexTurn(turnInput(root)).then(
-    () => assert.fail('expected a failure'),
-    (error: unknown) => {
-      assert.ok(error instanceof ActionError)
-      return { message: error.message, code: error.code, resumeAt: error.resumeAt }
-    },
-  )
-
 void test('the reason a turn failed is read from its code alone', () => {
   const read = (codexErrorInfo: unknown) => failureOf({ codexErrorInfo, message: 'private' })
   for (const info of [
@@ -187,41 +178,34 @@ void test('the reason a turn failed is read from its code alone', () => {
   assert.deepEqual(read({ responseStreamDisconnected: { httpStatusCode: 503 } }), {})
 })
 
-void test('a quota failure resumes when the last used-up window resets', async (t) => {
-  const { root } = standIn(t, {
+void test('a quota failure of the real turn resumes when the last used-up window resets', async (t) => {
+  standIn(t, {
     info: 'usageLimitExceeded',
     rateLimits: {
       primary: { usedPercent: 100, resetsAt: 1_900_000_000 },
       secondary: { usedPercent: 40, resetsAt: 1_999_999_999 },
     },
   })
-  assert.deepEqual(await failedTurn(root), {
-    message: 'connection',
-    code: 'quota',
-    resumeAt: 1_900_000_000_000,
-  })
-})
-
-void test('the text adapter reports quota through the real turn', async (t) => {
-  standIn(t, { info: 'usageLimitExceeded' })
   const result = await complete(codexProvider(), request())
   assert.ok(!result.ok)
-  assert.equal(result.error.code, 'quota')
+  assert.deepEqual([result.error.code, result.error.resumeAt], ['quota', 1_900_000_000_000])
   assert.doesNotMatch(JSON.stringify(result), /private/)
 })
 
 void test('the real turn tells a deadline from a cancellation', { timeout: 10_000 }, async (t) => {
-  const { requests } = standIn(t, { hang: true })
-  const late = await complete(codexProvider(), request({ deadlineMs: 300 }))
-  assert.equal(!late.ok && late.error.code, 'timeout')
+  const { root, requests } = standIn(t, { hang: true })
+  const turns = () =>
+    existsSync(join(root, 'requests'))
+      ? requests().filter(({ method }) => method === 'turn/start').length
+      : 0
   const control = new AbortController()
-  const turns = () => requests().filter((r) => r.method === 'turn/start').length
-  const before = turns()
   const ended = complete(codexProvider(), request({ signal: control.signal }))
-  await until('the turn', () => turns() > before)
+  await until('the turn', () => turns() === 1)
   control.abort()
   const stopped = await ended
   assert.equal(!stopped.ok && stopped.error.code, 'cancelled')
+  const late = await complete(codexProvider(), request({ deadlineMs: 150 }))
+  assert.equal(!late.ok && late.error.code, 'timeout')
 })
 
 void test('a deadline leaves out the time asleep, and a turn lost to it says so', async () => {

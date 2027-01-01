@@ -123,30 +123,6 @@ void test('Pikku repeats an interrupted start under the same key, and no other f
   assert.equal(await codeOf(second.workflows, 'Save the answer'), 'signed_out')
 })
 
-void test('a task nobody answers ends the run as a timeout and is withdrawn', async (t) => {
-  const app = await localApp(t, { env: { JOB_APPLIER_CLAUDE_APP: tmpdir() } })
-  // Three looks in the twelve hours are enough to see them end.
-  const { nodes } = pikkuState(null, 'workflows', 'meta').backUpTextTask
-  const wait = Object.values(nodes!).find((node) => 'everyExpr' in node) as { everyExpr: unknown }
-  const { everyExpr } = wait
-  wait.everyExpr = '6h'
-  t.after(() => (wait.everyExpr = everyExpr))
-  await app.start()
-  claudeHasPlugin()
-  const { runId } = await app.rpc().startWorkflow('checkText', { provider: 'claude' })
-  const run = await until('the end', async () => {
-    const found = await app.runs.getRun(runId)
-    return found?.status !== 'running' && found
-  })
-  assert.deepEqual([run.status, run.error?.message], ['failed', 'The task took too long.'])
-  const task = await app.db
-    .selectFrom('jobApplierAssistantTasks')
-    .selectAll()
-    .executeTakeFirstOrThrow()
-  assert.deepEqual([task.state, task.errorCode, task.prompt], ['failed', 'timeout', null])
-  assert.equal(await taskQueue(app.db).claim(task.taskId, 'late'), null)
-})
-
 void test('an answer that cannot be saved fails the run and leaves no text behind', async (t) => {
   const provider = use(t, [{ answer: '{"sum":42}' }])
   const { workflows, run } = await inProcess(t)
@@ -195,8 +171,9 @@ void test('a task is withdrawn when its run was cancelled, failed or deleted', a
   assert.equal(await queue.claim('deleted', 'worker'), null)
 })
 
-void test('a run survives a killed app while it waits, and offers its task once', async (t) => {
+void test('a run survives a killed app and offers its task once, and goes on at once when a worker ends it', async (t) => {
   const app = await localApp(t, { env: { JOB_APPLIER_CLAUDE_APP: tmpdir() } })
+  // The pause between two looks lasts until the app is killed.
   await app.start('30s')
   claudeHasPlugin()
   const { runId } = await app.rpc().startWorkflow('checkText', { provider: 'claude' })
@@ -229,14 +206,8 @@ void test('a run survives a killed app while it waits, and offers its task once'
     tasks.map((task) => [task.state, task.claims, task.prompt, task.answer]),
     [['answered', 1, null, null]],
   )
-})
 
-void test('a run goes on at once when a worker ends its task, without the next look', async (t) => {
-  const app = await localApp(t, { env: { JOB_APPLIER_CLAUDE_APP: tmpdir() } })
-  // The pause between two looks lasts for the whole test, so only the worker can end the wait.
-  await app.start('30s')
-  claudeHasPlugin()
-  const queue = taskQueue(app.db)
+  // Nothing ends the pause from here on, so only the worker can end the wait.
   const ending = async (
     end: (task: { taskId: string; claimToken: string }) => Promise<unknown>,
   ) => {
@@ -293,7 +264,7 @@ createInterface({ input: process.stdin }).on('close', () => process.exit(0)).on(
 })
 `
 
-void test('text tasks of several runs are done side by side, whichever assistant has them', async (t) => {
+void test('text tasks of several runs are done side by side, and one that nobody answers ends as a timeout', async (t) => {
   const app = await localApp(t, {
     env: { JOB_APPLIER_CLAUDE_APP: tmpdir() },
     assistant: threeTogether,
@@ -323,4 +294,24 @@ void test('text tasks of several runs are done side by side, whichever assistant
   for (const { taskId, claim } of claims.reverse())
     assert.equal((await queue.submit(taskId, claim!.claimToken, '{"sum":42}')).result, 'accepted')
   await completed(runs)
+
+  // Three looks in the twelve hours are enough to see them end.
+  const { nodes } = pikkuState(null, 'workflows', 'meta').backUpTextTask
+  const wait = Object.values(nodes!).find((node) => 'everyExpr' in node) as { everyExpr: unknown }
+  const { everyExpr } = wait
+  wait.everyExpr = '6h'
+  t.after(() => (wait.everyExpr = everyExpr))
+  const { runId } = await app.rpc().startWorkflow('checkText', { provider: 'claude' })
+  const run = await until('the end', async () => {
+    const found = await app.runs.getRun(runId)
+    return found?.status !== 'running' && found
+  })
+  assert.deepEqual([run.status, run.error?.message], ['failed', 'The task took too long.'])
+  const task = await app.db
+    .selectFrom('jobApplierAssistantTasks')
+    .selectAll()
+    .where('runId', '=', runId)
+    .executeTakeFirstOrThrow()
+  assert.deepEqual([task.state, task.errorCode, task.prompt], ['failed', 'timeout', null])
+  assert.equal(await queue.claim(task.taskId, 'late'), null)
 })

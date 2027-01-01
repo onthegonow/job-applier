@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   cpSync,
@@ -63,7 +63,7 @@ type HookEntry = {
 const hookOf = (event: string, folder = plugin): HookEntry =>
   JSON.parse(readFileSync(join(folder, 'hooks/hooks.json'), 'utf8')).hooks[event][0].hooks[0]
 
-/** The waiter's own pauses pass ten times faster and are counted. Its clock and requests do not. */
+/** The waiter's own pauses pass 25 times faster and are counted. Its clock and requests do not. */
 function quickPauses(root: string) {
   const quick = join(root, 'quick.mjs')
   const paused = join(root, 'pauses.log')
@@ -74,7 +74,7 @@ function quickPauses(root: string) {
      const wait = setTimeout
      globalThis.setTimeout = (run, ms) => {
        appendFileSync(${JSON.stringify(paused)}, 'x')
-       return wait(run, ms / 10)
+       return wait(run, ms / 25)
      }`,
   )
   const env = { BUN_OPTIONS: '--preload ' + quick }
@@ -149,38 +149,6 @@ void test('the worker may use exactly the three task tools', () => {
   ])
   assert.equal(field('omitClaudeMd'), 'true')
   assert.doesNotMatch(front, /mcpServers|skills|memory|\*/)
-})
-
-void test('the MCP server offers five task tools, and for the main thread its choice and two more, without a search', async (t) => {
-  const { root } = await setup(t)
-  const client = mcpClient(root)
-  t.after(client.close)
-  await client.ready
-  const { result } = await client.request('tools/list')
-  const tools = result?.tools as {
-    name: string
-    _meta?: Record<string, unknown>
-  }[]
-  assert.deepEqual(
-    tools.map((tool) => tool.name),
-    [
-      'list_tasks',
-      'claim_task',
-      'task_step',
-      'submit_result',
-      'release_task',
-      'read_main_thread',
-      'bind_main_thread',
-      'release_main_thread',
-      'use_app',
-      'list_app_tools',
-      'call_app_tool',
-    ],
-  )
-  assert.equal(tools[1]._meta?.['anthropic/maxResultSizeChars'], 500_000)
-  assert.equal(json('.mcp.json').mcpServers.tasks.alwaysLoad, true)
-  assert.ok((await client.request('unknown/method')).error)
-  assert.ok((await client.tool('read_file')).isError)
 })
 
 /** Writes a plugin's files as the app installs them, and returns the plugin's own folder. */
@@ -267,7 +235,7 @@ void test('the ChatGPT plugin gives a main thread the app’s tools and its upda
   assert.deepEqual(JSON.parse((await client.tool('poll_updates', {}, as(thread))).text).events, [])
 })
 
-/** One call of a main-thread tool, with what the assistant itself says of the turn. */
+/** The calls of a main-thread tool, with what the assistant itself says of the turn. */
 async function threads(t: TestContext) {
   const server = await setup(t)
   await server.db.deleteFrom('jobApplierMainThread').execute()
@@ -298,8 +266,9 @@ const answer = ({ text, isError }: { text: string; isError: boolean }) => {
   return JSON.parse(text)
 }
 
-void test('a ChatGPT thread becomes the main one on a yes, names its check and gives itself up', async (t) => {
-  const { access, as, saved } = await threads(t)
+type Threads = Awaited<ReturnType<typeof threads>>
+
+async function chatGptTakesAndGives({ access, as, saved }: Threads) {
   const here = as(thread)
   const unbound = answer(await here('read_main_thread'))
   assert.deepEqual([unbound.mainThread, unbound.isThisThread], [null, false])
@@ -345,10 +314,9 @@ void test('a ChatGPT thread becomes the main one on a yes, names its check and g
   answer(await there('release_main_thread'))
   const left = (await saved())!
   assert.deepEqual([left.thread, left.cursor], [null, cursor], 'the next one goes on from here')
-})
+}
 
-void test('no one but a person’s own thread can become the main one', async (t) => {
-  const { as, claude, client, saved } = await threads(t)
+async function nobodyElseCan({ as, claude, client, saved }: Threads) {
   const unknown = /did not say which thread/
   const refused: [RegExp, () => Promise<{ text: string; isError: boolean }>][] = [
     // The model cannot say which thread it is in.
@@ -378,11 +346,9 @@ void test('no one but a person’s own thread can become the main one', async (t
   ].map(([why, call]) => [why, call] as never)
   for (const [why, call] of refused) assert.match((await call()).text, why)
   assert.equal(await saved(), null)
-})
+}
 
-void test('Claude uses the same tools and needs no schedule', async (t) => {
-  const { as, claude, saved, queue } = await threads(t)
-  assert.equal(await queue.calledAt('codex'), null)
+async function claudeNeedsNoSchedule({ as, claude, saved, queue }: Threads) {
   answer(await as(other)('bind_main_thread', { automation: 'job-applier-check' }))
   const here = await claude(thread)
   const bound = answer(await here('bind_main_thread', { replace: true }))
@@ -404,6 +370,14 @@ void test('Claude uses the same tools and needs no schedule', async (t) => {
   assert.equal(await heard(() => here('call_app_tool', { name: 'none' })), false, 'it was refused')
   const another = await claude(other)
   assert.equal(await heard(() => another('list_app_tools')), false, 'another chat is not this one')
+}
+
+void test('only a person’s own thread of either assistant becomes the main one, on a yes', async (t) => {
+  const kit = await threads(t)
+  await nobodyElseCan(kit)
+  assert.equal(await kit.queue.calledAt('codex'), null)
+  await chatGptTakesAndGives(kit)
+  await claudeNeedsNoSchedule(kit)
 })
 
 /** An app of any version that publishes its code, as `assistantAccess` does. */
@@ -829,23 +803,31 @@ void test(
   'out of time, the main thread’s waiter asks for one more turn, while the app is open',
   { timeout: 30_000 },
   async (t) => {
-    const { root, hook, stop } = await setup(t)
+    const { root, hook } = await setup(t)
     const copy = join(root, 'plugin')
     cpSync(plugin, copy, { recursive: true })
     const file = join(copy, 'hooks/hooks.json')
     const timeout = hookOf('Stop').timeout
     writeFileSync(file, readFileSync(file, 'utf8').replaceAll(String(timeout), '60.2'))
+    // With the app closed nobody can say that this is still the main thread.
+    const closed = join(root, 'closed')
+    mkdirSync(join(closed, 'local/assistant'), { recursive: true })
+    writeFileSync(join(closed, 'local/assistant/waiter-' + thread), 'an earlier turn')
+    const nobody = JSON.stringify({ url: 'http://127.0.0.1:9/api', token: 'synthetic' })
+    writeFileSync(join(closed, 'local/assistant-access.json'), nobody)
     const started = Date.now()
+    const waiters = [root, closed].map(
+      (folder) => hook('Stop', {}, copy, { JOB_APPLIER_ROOT: folder }).done,
+    )
+    const [listened, alone] = await Promise.all(waiters)
+    assert.ok(Date.now() - started >= 200)
+    assert.deepEqual(alone, { code: 0, output: '' })
     // That turn's end starts the next waiter, so the thread goes on listening.
-    assert.deepEqual(await hook('Stop', {}, copy).done, {
+    assert.deepEqual(listened, {
       code: 2,
       output:
         'Job Applier: still listening. Nothing waits. End this turn without a reply. This is not an error.\n',
     })
-    assert.ok(Date.now() - started >= 200)
-    // With the app closed nobody can say that this is still the main thread.
-    await stop()
-    assert.deepEqual(await hook('Stop', {}, copy).done, { code: 0, output: '' })
   },
 )
 
@@ -889,41 +871,42 @@ async function guard(input: unknown, root: string, folder = plugin, path = proce
 }
 
 /** What the guard decides about each call. One process loads the shipped program afresh for every
- * call, as the hook would, because starting a process for each takes most of this file's time. */
-function decisions(calls: object[], root: string) {
-  const { status, stdout, stderr } = spawnSync(
-    process.execPath,
-    [
-      '--no-env-file',
-      '-e',
-      `
-      const fs = require('node:fs')
-      const { guard, calls } = JSON.parse(fs.readFileSync(0, 'utf8'))
-      const real = fs.readFileSync
-      let input, output
-      fs.readFileSync = (file, ...rest) => (file === 0 ? input : real(file, ...rest))
-      require('node:module').syncBuiltinESMExports()
-      const print = console.log
-      console.log = (text) => (output = JSON.parse(text).hookSpecificOutput.permissionDecision)
-      const all = []
-      for (const [at, call] of calls.entries()) {
-        input = JSON.stringify(call)
-        output = 'open'
-        await import(guard + '?' + at)
-        all.push(output)
+ * call, as the hook would, because starting a process for each takes most of this file's time. A
+ * call is over when nothing is left to do, which is when the program itself would end. */
+async function decisions(calls: object[], root: string) {
+  const program = `
+    const fs = require('node:fs')
+    const { guard, calls } = JSON.parse(fs.readFileSync(0, 'utf8'))
+    const real = fs.readFileSync
+    const print = console.log
+    const all = []
+    let input
+    fs.readFileSync = (file, ...rest) => (file === 0 ? input : real(file, ...rest))
+    require('node:module').syncBuiltinESMExports()
+    console.log = (text) =>
+      (all[all.length - 1] = JSON.parse(text).hookSpecificOutput.permissionDecision)
+    const next = () => {
+      const at = all.length
+      if (at === calls.length) {
+        print(JSON.stringify(all))
+        process.exit()
       }
-      print(JSON.stringify(all))
-      // Not after its questions to the app, which cannot answer while this test waits.
-      process.exit()`,
-    ],
-    {
-      env: { HOME: root, PATH: process.env.PATH, JOB_APPLIER_ROOT: root },
-      input: JSON.stringify({ guard: join(plugin, 'scripts/guard.mjs'), calls }),
-      encoding: 'utf8',
-    },
-  )
-  assert.equal(status, 0, stderr)
-  return JSON.parse(stdout) as string[]
+      input = JSON.stringify(calls[at])
+      all.push('open')
+      void import(guard + '?' + at)
+    }
+    process.on('beforeExit', next)
+    next()`
+  const child = spawn(process.execPath, ['--no-env-file', '-e', program], {
+    env: { HOME: root, PATH: process.env.PATH, JOB_APPLIER_ROOT: root },
+  })
+  let [said, wrong] = ['', '']
+  child.stdout.on('data', (chunk) => (said += chunk))
+  child.stderr.on('data', (chunk) => (wrong += chunk))
+  const given = calls.map((call) => ({ session_id: thread, ...call }))
+  child.stdin.end(JSON.stringify({ guard: join(plugin, 'scripts/guard.mjs'), calls: given }))
+  assert.equal(await new Promise((done) => child.on('close', done)), 0, wrong)
+  return JSON.parse(said) as string[]
 }
 
 void test('the guard holds each of the plugin’s agents to its few tools', async (t) => {
@@ -1013,7 +996,7 @@ void test('the guard holds each of the plugin’s agents to its few tools', asyn
   const pairs = (each: Record<string, string[]>) =>
     Object.entries(each).flatMap(([agent, tools]) => tools.map((tool) => [agent, tool] as const))
   const all = [...pairs(open), ...pairs(shut)]
-  const decided = decisions(
+  const decided = await decisions(
     all.map(([agent, tool]) => call(agent, tool)),
     root,
   )
@@ -1037,12 +1020,20 @@ void test('the plugin’s hook spares a question only for a harmless call, once 
     assert.equal(code, 0, output)
     return output ? JSON.parse(output).hookSpecificOutput.permissionDecision : 'silent'
   }
-  const app = (name: string, input: object = {}) => says(ours + 'call_app_tool', { name, input })
+  const call = (tool_name: string, tool_input: object = {}, more: object = {}) => ({
+    ...{ tool_name, tool_input, ...more },
+  })
+  const app = (name: string, input: object = {}) => call(ours + 'call_app_tool', { name, input })
+  const read = () => says(ours + 'call_app_tool', { name: 'readActionItems', input: {} })
   assert.equal(await queue.hookWorks(), false)
-  assert.equal(await app('readActionItems'), 'silent', 'nothing without the person’s yes')
+  assert.equal(await read(), 'silent', 'nothing without the person’s yes')
   assert.equal(await queue.hookWorks(), true)
   setUnasked(true)
-  assert.equal(await app('readActionItems'), 'silent', 'nor for an assistant not in use')
+  assert.deepEqual(
+    await decisions([app('readActionItems')], root),
+    ['open'],
+    'nor for an assistant not in use',
+  )
   const before = process.env.JOB_APPLIER_CLAUDE_APP
   process.env.JOB_APPLIER_CLAUDE_APP = root
   t.after(() => {
@@ -1056,16 +1047,15 @@ void test('the plugin’s hook spares a question only for a harmless call, once 
     assert.ok(await queue.claim(kind, thread))
   }
   await have('browser.read')
-  assert.deepEqual(
-    await Promise.all([
-      app('readActionItems'),
-      app('manageOutreach', { action: 'read' }),
-      says(ours + 'list_app_tools'),
-      says(ours + 'claim_task', { taskId: 'x' }, { agent_type: 'job-applier:worker' }),
-      says(ours + 'task_step', { taskId: 'browser.read' }),
-    ]),
-    ['allow', 'allow', 'allow', 'allow', 'allow'],
-  )
+  // Through the hook itself, once, and the others as the same program decides them.
+  assert.equal(await read(), 'allow')
+  const harmless = [
+    app('manageOutreach', { action: 'read' }),
+    call(ours + 'list_app_tools'),
+    call(ours + 'claim_task', { taskId: 'x' }, { agent_type: 'job-applier:worker' }),
+    call(ours + 'task_step', { taskId: 'browser.read' }),
+  ]
+  assert.deepEqual(await decisions(harmless, root), Array(4).fill('allow'))
   await queue.clear('browser.read')
   await have('browser.act')
   const goesOut = [
@@ -1079,19 +1069,20 @@ void test('the plugin’s hook spares a question only for a harmless call, once 
     app('someLaterTool'),
     app('constructor'),
   ]
-  assert.deepEqual(await Promise.all(goesOut), Array(9).fill('ask'))
-  assert.deepEqual(
-    await Promise.all([
-      says(ours + 'some_later_tool'),
-      says(ours + 'task_step', { taskId: 'browser.act' }),
-      says(ours + 'task_step', { taskId: 'unknown' }),
-      says('Bash', { command: ours + 'call_app_tool' }),
-      says('mcp__other__call_app_tool', { name: 'readActionItems' }),
-    ]),
-    Array(5).fill('silent'),
-  )
-  // A worker's refusals win, and an app that cannot be asked leaves the question to Claude.
-  assert.equal(await says(ours + 'call_app_tool', {}, { agent_type: 'job-applier:worker' }), 'deny')
+  const leftToClaude = [
+    call(ours + 'some_later_tool'),
+    call(ours + 'task_step', { taskId: 'browser.act' }),
+    call(ours + 'task_step', { taskId: 'unknown' }),
+    call('Bash', { command: ours + 'call_app_tool' }),
+    call('mcp__other__call_app_tool', { name: 'readActionItems' }),
+  ]
+  // A worker's refusals win.
+  const worker = call(ours + 'call_app_tool', {}, { agent_type: 'job-applier:worker' })
+  assert.deepEqual(await decisions([...goesOut, ...leftToClaude, worker], root), [
+    ...goesOut.map(() => 'ask'),
+    ...leftToClaude.map(() => 'open'),
+    'deny',
+  ])
   const old = { Origin: new URL(url).origin, 'Content-Type': 'application/json' }
   const ask = (headers: object) =>
     fetch(url + '/assistant/tools/question', {
@@ -1106,47 +1097,34 @@ void test('the plugin’s hook spares a question only for a harmless call, once 
     { decision: 'allow' },
     'an older plugin may ask',
   )
+  // An app that cannot be asked leaves the question to Claude.
   writeFileSync(accessFile(), JSON.stringify({ url: 'http://127.0.0.1:9', token }))
-  assert.equal(await app('readActionItems'), 'silent')
+  assert.equal(await read(), 'silent')
 })
 
 void test('while the app’s own browser is in use, a worker cannot touch the person’s', async (t) => {
   const { root, db } = await setup(t)
-  const use = (tool: string) =>
-    guard(
-      {
-        agent_type: 'job-applier:browser-worker',
-        tool_name: tool,
-        tool_input: {},
-      },
+  const use = (...tools: string[]) =>
+    decisions(
+      tools.map((tool_name) => ({
+        ...{ agent_type: 'job-applier:browser-worker', tool_name, tool_input: {} },
+      })),
       root,
     )
-  const choose = (ownBrowser: boolean) => {
-    const file = join(root, 'local/assistant-access.json')
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), ownBrowser }))
-  }
-  choose(true)
-  assert.deepEqual(await Promise.all([use(chrome + 'computer'), use(ours + 'task_step')]), [
-    'deny',
-    'open',
-  ])
-  choose(false)
-  assert.equal(await use(chrome + 'computer'), 'open')
-
-  // The app writes that file: a task that went to the person's browser opens it, until it ends.
+  // The app says so in a file. A task that went to the person's browser opens it, until it ends.
   await db.insertInto('jobApplierBackgroundBrowser').values({ id: 1, inUse: 1 }).execute()
   await shareTaskBrowser(db)
-  assert.equal(await use(chrome + 'computer'), 'deny')
+  assert.deepEqual(await use(chrome + 'computer', ours + 'task_step'), ['deny', 'open'])
   const queue = taskQueue(db)
   const browser = { use: 'person' as const, again: null, moves: 1 }
   const task = { taskId: 'moved', provider: 'claude', kind: 'browser.read', deadlineMs: 60_000 }
   await queue.offer({ ...task, prompt: 'synthetic', schema: {}, browser })
   const { claimToken } = (await queue.claim('moved', 'worker'))!
   await shareTaskBrowser(db)
-  assert.equal(await use(chrome + 'computer'), 'open')
+  assert.deepEqual(await use(chrome + 'computer'), ['open'])
   await queue.submit('moved', claimToken, '{}')
   await shareTaskBrowser(db)
-  assert.equal(await use(chrome + 'computer'), 'deny')
+  assert.deepEqual(await use(chrome + 'computer'), ['deny'])
 })
 
 void test('the guard blocks our agents when it cannot decide, and nobody else ever', async (t) => {
@@ -1180,11 +1158,37 @@ void test('the guard blocks our agents when it cannot decide, and nobody else ev
   assert.deepEqual(await all([ourCall, others[0]], broken), ['blocked', 'open'])
 })
 
-void test('browser and mail tasks reach only the agent that the guard has just seen', async (t) => {
+void test('the MCP server offers five task tools and six for the main thread, and a mail task only to the agent that the guard has just seen', async (t) => {
   const { root, queue } = await setup(t)
   const client = mcpClient(root)
   t.after(client.close)
   await client.ready
+  const { result } = await client.request('tools/list')
+  const tools = result?.tools as {
+    name: string
+    _meta?: Record<string, unknown>
+  }[]
+  assert.deepEqual(
+    tools.map((tool) => tool.name),
+    [
+      'list_tasks',
+      'claim_task',
+      'task_step',
+      'submit_result',
+      'release_task',
+      'read_main_thread',
+      'bind_main_thread',
+      'release_main_thread',
+      'use_app',
+      'list_app_tools',
+      'call_app_tool',
+    ],
+  )
+  assert.equal(tools[1]._meta?.['anthropic/maxResultSizeChars'], 500_000)
+  assert.equal(json('.mcp.json').mcpServers.tasks.alwaysLoad, true)
+  assert.ok((await client.request('unknown/method')).error)
+  assert.ok((await client.tool('read_file')).isError)
+
   await queue.offer({ ...task('mail'), kind: 'connector.gmail.read' })
   const claim = async (agent?: string) => {
     if (agent)

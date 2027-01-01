@@ -22,6 +22,7 @@ import {
 import { outreachSteps } from '../../src/job-applier/outreach-steps.js'
 import { bindSteps, type StepHandler } from '../../src/providers/task-steps.js'
 import { complete, contractCases } from './contract-cases.js'
+import { answerAsWorker } from './setup-machine.test.js'
 import type { FakeReply } from './fake-provider.js'
 
 const open: (() => Promise<void> | void)[] = []
@@ -49,10 +50,9 @@ async function standIn(client: McpClient, reply: FakeReply) {
 
 type Machine = { server: Awaited<ReturnType<typeof assistantServer>>; client: McpClient }
 let shared: Machine | undefined
-contractCases('claude', async (reply) => {
-  // Cases whose worker answers share a server. One that hangs asks for tasks until it is closed.
-  const hangs = 'hang' in reply
-  if (!shared || hangs) {
+/** The app and the plugin's own server without a task, as a worker has them. Tests share them. */
+async function machine() {
+  if (!shared) {
     await closeAll()
     const server = await assistantServer()
     shared = { server, client: mcpClient(server.root) }
@@ -60,9 +60,15 @@ contractCases('claude', async (reply) => {
     await shared.client.ready
     claudeHasPlugin()
   }
-  const { server, client } = shared
+  await shared.server.db.deleteFrom('jobApplierAssistantTasks').execute()
+  return shared
+}
+contractCases('claude', async (reply) => {
+  // A worker that hangs asks for tasks until its server is closed, so it gets one of its own.
+  const hangs = 'hang' in reply
   if (hangs) shared = undefined
-  await server.db.deleteFrom('jobApplierAssistantTasks').execute()
+  const { server, client } = await machine()
+  if (hangs) shared = undefined
   standIn(client, reply).catch(() => {})
   return claudeDesktopProvider({ kysely: server.db, app: server.root })
 })
@@ -81,23 +87,23 @@ const request = (changes: Partial<TaskRequest<{ ok: boolean }>> = {}) => ({
 
 async function appOnly(t: TestContext, { plugin = true } = {}) {
   await closeAll()
+  shared = undefined
   const server = await assistantServer()
   t.after(server.close)
   claudeHasPlugin(plugin)
   const provider = claudeDesktopProvider({ kysely: server.db, app: server.root })
   return { ...server, provider }
 }
-/** The app and the plugin's own server, as a worker has them. */
-async function setup(t: TestContext, options = {}) {
-  const app = await appOnly(t, options)
-  const client = mcpClient(app.root)
-  t.after(client.close)
-  await client.ready
-  return { ...app, client }
+async function setup() {
+  const { server, client } = await machine()
+  return {
+    ...{ ...server, client },
+    provider: claudeDesktopProvider({ kysely: server.db, app: server.root }),
+  }
 }
 
 void test('an unclaimed task outlives its deadline, which counts from the claim', async (t) => {
-  const { provider, client } = await setup(t)
+  const { provider, client } = await setup()
   const run = complete(provider, request())
   while ((await provider.check('synthetic-task')).state !== 'waiting') await sleep(5)
   // Twice its deadline passes.
@@ -110,8 +116,8 @@ void test('an unclaimed task outlives its deadline, which counts from the claim'
   assert.ok(result.ok)
 })
 
-void test('cancelling while waiting stops the task and removes its text', async (t) => {
-  const { provider, client, db } = await setup(t)
+void test('cancelling while waiting stops the task and removes its text', async () => {
+  const { provider, client, db } = await setup()
   const control = new AbortController()
   const run = complete(provider, request({ signal: control.signal }))
   while (!(await client.tool('list_tasks')).text.includes('synthetic-task')) await sleep(10)
@@ -123,8 +129,8 @@ void test('cancelling while waiting stops the task and removes its text', async 
   assert.ok((await client.tool('claim_task', { taskId: 'synthetic-task' })).isError)
 })
 
-void test('start returns at once, and collecting an unfinished task ends it', async (t) => {
-  const { provider, client, queue } = await setup(t)
+void test('start returns at once, and collecting an unfinished task ends it', async () => {
+  const { provider, client, queue } = await setup()
   await provider.start(request())
   assert.deepEqual(await provider.check('synthetic-task'), { state: 'waiting' })
   const { taskId, claimToken } = await claimNext(client)
@@ -138,8 +144,8 @@ void test('start returns at once, and collecting an unfinished task ends it', as
   assert.deepEqual(await queue.waiting(), [])
 })
 
-void test('a restarted step picks up the answer it had asked for', async (t) => {
-  const { provider, client, queue, db } = await setup(t)
+void test('a restarted step picks up the answer it had asked for', async () => {
+  const { provider, client, queue, db } = await setup()
   await queue.offer({
     provider: 'claude',
     taskId: 'synthetic-task',
@@ -156,8 +162,8 @@ void test('a restarted step picks up the answer it had asked for', async (t) => 
   assert.deepEqual([row.claims, row.prompt], [1, null])
 })
 
-void test('a worker gets exactly the prompt and schema the caller gave', async (t) => {
-  const { provider, client, queue } = await setup(t)
+void test('a worker gets exactly the prompt and schema the caller gave', async () => {
+  const { provider, client, queue } = await setup()
   const schema = z.object({
     ok: z.boolean().describe('Synthetic “description”.'),
     items: z.array(z.object({ name: z.string().min(2).max(9), note: z.string().nullish() })),
@@ -189,8 +195,8 @@ void test('a worker gets exactly the prompt and schema the caller gave', async (
   assert.deepEqual(await queue.waiting(), [])
 })
 
-void test('a rule JSON Schema cannot carry is still checked, and is invalid output', async (t) => {
-  const { provider, client } = await setup(t)
+void test('a rule JSON Schema cannot carry is still checked, and is invalid output', async () => {
+  const { provider, client } = await setup()
   const schema = z.object({ ok: z.boolean().refine((ok) => !ok) })
   const run = complete(provider, request({ schema }))
   const { taskId, claimToken } = await claimNext(client)
@@ -199,8 +205,8 @@ void test('a rule JSON Schema cannot carry is still checked, and is invalid outp
   assert.equal(!result.ok && result.error.code, 'invalid_output')
 })
 
-void test('task text reaches only the claim: not the list, logs, arguments or errors', async (t) => {
-  const { provider, client, logged, access } = await setup(t)
+void test('task text reaches only the claim: not the list, logs, arguments or errors', async () => {
+  const { provider, client, logged, access } = await setup()
   const run = complete(provider, request())
   let list = ''
   while (!list.includes('synthetic-task')) list = (await client.tool('list_tasks')).text
@@ -350,7 +356,7 @@ void test(
   'status says what it can see, and sign-in only after an answer',
   { skip: process.platform !== 'darwin' },
   async (t) => {
-    const { root, db, client, queue } = await setup(t, { plugin: false })
+    const { root, db, queue } = await appOnly(t, { plugin: false })
     const signal = new AbortController().signal
     const missing = await claudeDesktopProvider({
       kysely: db,
@@ -379,8 +385,7 @@ void test(
     assert.match((await provider.status(signal)).collector?.problem ?? '', /not heard/)
     await queue.listening()
     const run = complete(provider, request())
-    const { taskId, claimToken } = await claimNext(client)
-    await client.tool('submit_result', { taskId, claimToken, answer: '{"ok":true}' })
+    await answerAsWorker(queue, { ok: true })
     await run
     const ready = await provider.status(signal)
     assert.deepEqual([ready.signedIn, ready.collector?.signIn], [true, 'confirmed'])
