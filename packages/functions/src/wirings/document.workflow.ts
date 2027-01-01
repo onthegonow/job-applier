@@ -238,6 +238,68 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
           draftWait = draftNext.wait
         }
       }
+      // When it cannot tell where an approved line fits, the writer asks once for the résumé that the
+      // line stood in, in place of a draft. Otherwise this step finds the draft and asks nobody.
+      if (facts.document === 'resume' && facts.approvedLines) {
+        const wanted = await workflow.do(
+          'See whether the draft needs an earlier résumé',
+          'lookUpResumes',
+          { data: facts, task: drafting },
+          { retries: 1, retryDelay: '1s' },
+        )
+        if (wanted.asked) {
+          facts = { ...facts, lookedUp: wanted.resumes }
+          await workflow.do('Clear the draft that asks for a résumé', 'clearTextTask', drafting, {
+            retries: 2,
+            retryDelay: '5s',
+          })
+          const rewrite = { provider: chosen.provider, data: facts }
+          drafting = await workflow.do(
+            'Generate with the earlier résumé',
+            'startDocumentDraft',
+            rewrite,
+            { retries: 1, retryDelay: '5s' },
+          )
+          await workflow.do('Wait for the full draft', 'waitForTextTask', drafting, {
+            retries: 2,
+            retryDelay: '2s',
+            compensate: false,
+          })
+          const fullLimit = await workflow.do(
+            'Check the full draft for a limit',
+            'checkUsageLimit',
+            drafting,
+            { retries: 2, retryDelay: '2s' },
+          )
+          let fullLimited = fullLimit.limited
+          let fullWait = fullLimit.wait
+          for (const again of fullLimit.rounds) {
+            if (fullLimited) {
+              await workflow.sleep(`Wait out the usage limit on the full draft ${again}`, fullWait)
+              drafting = await workflow.do(
+                `Generate with the earlier résumé again ${again}`,
+                'startDocumentDraft',
+                rewrite,
+                { retries: 1, retryDelay: '5s' },
+              )
+              await workflow.do(
+                `Wait for the full draft again ${again}`,
+                'waitForTextTask',
+                drafting,
+                { retries: 2, retryDelay: '2s', compensate: false },
+              )
+              const fullNext = await workflow.do(
+                `Check the full draft for a limit again ${again}`,
+                'checkUsageLimit',
+                drafting,
+                { retries: 2, retryDelay: '2s' },
+              )
+              fullLimited = fullNext.limited
+              fullWait = fullNext.wait
+            }
+          }
+        }
+      }
       let draft = await workflow.do(
         'Check the draft',
         'saveDocumentDraft',

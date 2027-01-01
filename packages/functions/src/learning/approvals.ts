@@ -239,6 +239,16 @@ export async function lineUses(db: Db, kind: LineKind) {
   }
 }
 
+/** A saved résumé as text, each line of its page in order. */
+export function resumeText({ content }: Pick<Saved, 'content'>) {
+  const $ = load(content)
+  return $('.page [data-field]')
+    .toArray()
+    .map((node) => oneLine($(node).text()))
+    .filter(Boolean)
+    .join('\n')
+}
+
 /** What stands around a line: the paragraph of a letter, or the part of the résumé it is in. */
 export function surroundings({ content, lines }: Pick<Saved, 'content' | 'lines'>, text: string) {
   const line = lines.find((each) => each.text === text)

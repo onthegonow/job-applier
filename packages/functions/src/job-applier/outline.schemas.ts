@@ -181,6 +181,15 @@ export const PageFit = z.object({
 })
 /** The same with the changes of a draft, all of them and without those that save a line. */
 export const DraftFit = PageFit.extend({ linesLeftWithoutTrims: z.number().int() })
+/** A whole résumé that approved lines stood in, as it was saved then, and the ids of those lines. */
+export const LookedUpResume = z.object({
+  lines: z.array(z.string()),
+  from: z.string(),
+  approval: z.string(),
+  text: z.string(),
+})
+/** What the writer answers instead of a draft when it has to see such a résumé first. */
+export const LookUp = z.strictObject({ lookUp: z.array(z.string()).min(1).max(2) })
 export const DocumentContext = GenerationKey.extend({
   sourceHash: z.string(),
   company: z.string(),
@@ -219,6 +228,8 @@ export const DocumentContext = GenerationKey.extend({
   approvedLines: z.array(ApprovedLine).optional(),
   /** How many more there are that the prompt has no room for. */
   approvedLinesLeft: z.number().optional(),
+  /** Only after the writer asked. Empty when none is saved any more. It asks once at most. */
+  lookedUp: z.array(LookedUpResume).optional(),
 })
 export const Written = DocumentContext.extend({
   text: z.string().min(1).max(50000),
@@ -301,6 +312,7 @@ export const DraftAnswer = z.object({
   data: DocumentContext,
   task: AssistantTask,
 })
+export const ResumesAsked = z.object({ asked: z.boolean(), resumes: z.array(LookedUpResume) })
 export const ReviewRequest = Assistant.extend({ data: Written })
 export const ReviewAnswer = z.object({ data: Written, task: AssistantTask })
 export const MeasureRequest = z.object({ data: DocumentContext, changes: Changes })
