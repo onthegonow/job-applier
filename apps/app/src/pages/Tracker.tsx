@@ -21,15 +21,23 @@ import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-sele
 import { usePaneChoice } from '@/lib/pane'
 import { DataTable } from '@/components/DataTable'
 import { band, Score, trackName } from '@/components/ScoreReasons'
-import { ArchivedFor, ArchiveMany, ArchiveOne, Restore, archived } from '@/components/ArchiveJobs'
+import { ArchivedFor, ArchiveOne, Restore, archived } from '@/components/ArchiveJobs'
 import { AssistantNotice } from '@/components/AssistantNotice'
 import { FirstRun } from '@/components/settings/SetupFlow'
 import { SearchStrip } from '@/components/SearchStrip'
 import { GetStarted } from '@/components/SetupNotice'
 import { StarReading } from '@/components/StarReading'
 import { CopyButton } from '@/components/editor/BrowserRequest'
-import { isSubmitted as applied, useTracker, useChange, jobName, type Job } from '@/lib/tracker'
+import {
+  groupings,
+  isSubmitted as applied,
+  useTracker,
+  useChange,
+  jobName,
+  type Job,
+} from '@/lib/tracker'
 import { useProspects } from '@/lib/health'
+import { byTrack, useTrackTab } from '@/lib/tracks'
 import { asI18n, m } from '@/i18n/messages'
 import { cn } from '@project/blocks/lib/utils'
 const started = (job: Job) =>
@@ -39,9 +47,6 @@ const started = (job: Job) =>
   job.requests.length > 0 ||
   !!job.message ||
   inProgress(job.status)
-const groupingOptions = [
-  ...(['track', 'progress', 'company', 'status', 'location', 'source', 'none'] as const),
-] as const
 function Priority({ job }: { job: Job }) {
   const edit = useChange()
   return (
@@ -125,19 +130,9 @@ export function Tracker() {
   const { tab = 'jobs' } = useSearch({ from: '/app/' })
   const clinics = useProspects().data?.prospects.length
   const navigate = useNavigate()
-  const [grouping, setGroupBy] = usePaneChoice<(typeof groupingOptions)[number] | ''>(
-    'tracker-group-by',
-    '',
-    groupingOptions,
-  )
   const tracks = data?.tracks ?? []
-  // Until the person picks one, their tracks come first. A removed track leaves nothing to group by.
-  const groupBy =
-    grouping && (grouping !== 'track' || tracks.length)
-      ? grouping
-      : tracks.length && !grouping
-        ? 'track'
-        : 'progress'
+  const [track, showTrack] = useTrackTab(tracks)
+  const [groupBy, setGroupBy] = usePaneChoice('tracker-group-by', 'progress', groupings)
   const [share, showShare] = useState(false)
   const [group, pick] = useState<Group>(
     () => (sessionStorage.getItem('tracker-group') as Group) || 'all',
@@ -226,7 +221,8 @@ export function Tracker() {
         size: 120,
         minSize: 94,
         header: m.flow__progress(),
-        getGroupingValue: (j) => (started(j) ? m.flow__active() : m.flow__notStarted()),
+        getGroupingValue: (j) =>
+          j.selected ? m.flow__prioritized() : started(j) ? m.flow__active() : m.flow__notStarted(),
         accessorFn: (j) => j.done + '/' + j.total,
         sortingFn: (a, b) =>
           a.original.done / a.original.total - b.original.done / b.original.total,
@@ -287,24 +283,36 @@ export function Tracker() {
   }, [data])
   if (isError && !data) return <Button onClick={() => void refetch()}>{m.job__retry()}</Button>
   if (!data) return m.job__loading()
-  const visible = data.jobs.filter((j) => !j.hiddenFromTracker)
+  const restoring = group === 'archived'
+  const tabs = byTrack(
+    tracks,
+    data.jobs.filter((j) => !!j.hiddenFromTracker === restoring),
+  )
+  const inTrack = byTrack(tracks, data.jobs).find(({ id }) => id === track)!.jobs
+  const visible = inTrack.filter((j) => !j.hiddenFromTracker)
   const groups = [
     ['all', m.flow__jobs(), visible],
     ['priority', m.flow__prioritized(), visible.filter((j) => j.selected)],
     ['active', m.flow__active(), visible.filter((j) => started(j) && j.done < j.total)],
     ['applied', m.flow__applied(), visible.filter(applied)],
     ['finished', m.flow__finished(), visible.filter((j) => j.done === j.total)],
-    ['archived', m.flow__archived(), data.jobs.filter((j) => j.hiddenFromTracker)],
+    ['archived', m.flow__archived(), inTrack.filter((j) => j.hiddenFromTracker)],
   ] as const
   function changeGroup(next: Group) {
     pick(next)
     sessionStorage.setItem('tracker-group', next)
   }
-  const restoring = group === 'archived'
-  const hidden = data.jobs.length - visible.length
+  const hidden = inTrack.length - visible.length
   const rows = (groups.find((g) => g[0] === group)?.[2] ?? visible).filter(
     // Every archived job can be found again, whatever its score.
     (j) => restoring || !min || (j.score ?? -1) >= Number(min),
+  )
+  const trackLink = (
+    <Button asChild size="inline" variant="link">
+      <Link to="/app/settings" search={{ focus: 'tracks' }}>
+        {tracks.length ? m.tracks__edit() : m.tracks__add()}
+      </Link>
+    </Button>
   )
   return (
     <TablePage className="mx-auto max-w-screen-2xl">
@@ -376,116 +384,148 @@ export function Tracker() {
           )}
           <SearchStrip />
           <TablePanel>
-            <div className="flex flex-wrap items-center gap-3">
-              <Label htmlFor="group-by">{m.flow__groupBy()}</Label>
-              <NativeSelect
-                id="group-by"
-                value={groupBy}
-                onChange={(event) => setGroupBy(event.currentTarget.value as typeof groupBy)}
-              >
-                {tracks.length > 0 && (
-                  <NativeSelectOption value="track">{m.tracks__track()}</NativeSelectOption>
-                )}
-                <NativeSelectOption value="progress">{m.flow__groupProgress()}</NativeSelectOption>
-                <NativeSelectOption value="company">{m.forms__tableCompany()}</NativeSelectOption>
-                <NativeSelectOption value="status">{m.flow__status()}</NativeSelectOption>
-                <NativeSelectOption value="location">{m.flow__location()}</NativeSelectOption>
-                <NativeSelectOption value="source">{m.flow__source()}</NativeSelectOption>
-                <NativeSelectOption value="none">{m.flow__ungrouped()}</NativeSelectOption>
-              </NativeSelect>
-              <Button asChild size="inline" variant="link">
-                <Link to="/app/settings" search={{ focus: 'tracks' }}>
-                  {tracks.length ? m.tracks__edit() : m.tracks__add()}
-                </Link>
-              </Button>
-              <Label htmlFor="minimum-score">{m.flow__min()}</Label>
-              <Input
-                type="number"
-                min={0}
-                max={100}
-                id="minimum-score"
-                className="w-24"
-                value={min}
-                onChange={(e) => {
-                  setMin(e.target.value)
-                  sessionStorage.setItem('tracker-min', e.target.value)
-                }}
-              />
-              <div className="ms-auto flex flex-wrap gap-2 text-xs font-medium">
-                {(
-                  [
-                    [70, m.flow__bandHigh()],
-                    [60, m.flow__bandGood()],
-                    [50, m.flow__bandFair()],
-                    [0, m.flow__bandLow()],
-                  ] as const
-                ).map(([threshold, name]) => (
-                  <span key={threshold} className={cn('rounded-md px-2 py-1', band(threshold))}>
-                    {name}
-                  </span>
-                ))}
-              </div>
-            </div>
-            <DataTable
-              key={group}
-              controls={
-                restoring ? (
-                  <Button size="sm" variant="outline" onClick={() => changeGroup('all')}>
-                    <ArrowLeft />
-                    {m.flow__backToJobs()}
-                  </Button>
-                ) : (
-                  hidden > 0 && (
-                    <Button size="sm" variant="outline" onClick={() => changeGroup('archived')}>
-                      <Archive />
-                      {m.flow__archivedCount({ count: hidden })}
-                    </Button>
-                  )
-                )
-              }
-              extraFilter={{
-                active: group !== 'all',
-                reset: () => changeGroup('all'),
-                control: (
-                  <NativeSelect
-                    size="sm"
-                    aria-label={m.table__filter({ name: m.flow__jobs() })}
-                    value={group}
-                    onChange={(event) => changeGroup(event.currentTarget.value as Group)}
-                  >
-                    {groups.map(([key, label]) => (
-                      <NativeSelectOption key={key} value={key}>
-                        {label}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                ),
-              }}
-              adjustable
-              remember="opportunities"
-              fillColumn="notes"
-              unpaged
-              groupBy={groupBy === 'none' ? undefined : groupBy}
-              groups={
-                groupBy === 'track'
-                  ? [...tracks.map(({ name }) => name), m.tracks__other()]
-                  : undefined
-              }
-              firstGroup={m.flow__active()}
-              priorityWithin={{ group: 'progress', column: 'selected' }}
-              selection={{
-                label: (j) => m.flow__select({ title: jobName(j) }),
-                actions: (selected, clear) => (
-                  <ArchiveMany jobs={selected} restoring={restoring} clear={clear} />
-                ),
-              }}
-              hidden={columns.flatMap((c) => (c.id && /^(c\d+|track)$/.test(c.id) ? [c.id] : []))}
-              label={m.nav__tracker()}
-              rows={rows}
-              columns={columns}
-              getRowId={(row) => row.id}
-              initialSorting={[{ id: 'score', desc: true }]}
-            />
+            <Tabs value={track} onValueChange={showTrack}>
+              {tracks.length > 0 && (
+                <div className="flex items-center gap-3">
+                  <div className="-mb-1 min-w-0 overflow-x-auto pb-1">
+                    <TabsList variant="line" aria-label={m.tracks__filter()}>
+                      {tabs.map(({ id, name, jobs }) => {
+                        const label = name
+                          ? asI18n(name)
+                          : id === 'all'
+                            ? m.tracks__all()
+                            : m.tracks__other()
+                        const count = String(jobs.length)
+                        return (
+                          <TabsTrigger key={id} value={id} title={label} className="max-w-56">
+                            <span className="truncate">{label}</span>
+                            <span className="text-xs tabular-nums opacity-70">{asI18n(count)}</span>
+                          </TabsTrigger>
+                        )
+                      })}
+                    </TabsList>
+                  </div>
+                  {trackLink}
+                </div>
+              )}
+              <TabsContent value={track} className="min-w-0">
+                <DataTable
+                  key={group + track}
+                  controls={
+                    <>
+                      <div className="flex items-center gap-2">
+                        <Label htmlFor="group-by">{m.flow__groupBy()}</Label>
+                        <NativeSelect
+                          id="group-by"
+                          size="sm"
+                          value={groupBy}
+                          onChange={(event) =>
+                            setGroupBy(event.currentTarget.value as typeof groupBy)
+                          }
+                        >
+                          <NativeSelectOption value="progress">
+                            {m.flow__groupProgress()}
+                          </NativeSelectOption>
+                          <NativeSelectOption value="company">
+                            {m.forms__tableCompany()}
+                          </NativeSelectOption>
+                          <NativeSelectOption value="status">{m.flow__status()}</NativeSelectOption>
+                          <NativeSelectOption value="location">
+                            {m.flow__location()}
+                          </NativeSelectOption>
+                          <NativeSelectOption value="source">{m.flow__source()}</NativeSelectOption>
+                          <NativeSelectOption value="none">
+                            {m.flow__ungrouped()}
+                          </NativeSelectOption>
+                        </NativeSelect>
+                      </div>
+                      {!tracks.length && trackLink}
+                      <div className="flex items-center gap-2">
+                        <Label htmlFor="minimum-score">{m.flow__min()}</Label>
+                        <Input
+                          type="number"
+                          min={0}
+                          max={100}
+                          id="minimum-score"
+                          className="w-20"
+                          value={min}
+                          onChange={(e) => {
+                            setMin(e.target.value)
+                            sessionStorage.setItem('tracker-min', e.target.value)
+                          }}
+                        />
+                      </div>
+                      {restoring ? (
+                        <Button size="sm" variant="outline" onClick={() => changeGroup('all')}>
+                          <ArrowLeft />
+                          {m.flow__backToJobs()}
+                        </Button>
+                      ) : (
+                        hidden > 0 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => changeGroup('archived')}
+                          >
+                            <Archive />
+                            {m.flow__archivedCount({ count: hidden })}
+                          </Button>
+                        )
+                      )}
+                      <div className="flex gap-1 text-xs font-medium">
+                        {(
+                          [
+                            [70, m.flow__bandHigh()],
+                            [60, m.flow__bandGood()],
+                            [50, m.flow__bandFair()],
+                            [0, m.flow__bandLow()],
+                          ] as const
+                        ).map(([threshold, name]) => (
+                          <span
+                            key={threshold}
+                            className={cn('rounded-md px-2 py-1', band(threshold))}
+                          >
+                            {name}
+                          </span>
+                        ))}
+                      </div>
+                    </>
+                  }
+                  extraFilter={{
+                    active: group !== 'all',
+                    reset: () => changeGroup('all'),
+                    control: (
+                      <NativeSelect
+                        size="sm"
+                        aria-label={m.table__filter({ name: m.flow__jobs() })}
+                        value={group}
+                        onChange={(event) => changeGroup(event.currentTarget.value as Group)}
+                      >
+                        {groups.map(([key, label]) => (
+                          <NativeSelectOption key={key} value={key}>
+                            {label}
+                          </NativeSelectOption>
+                        ))}
+                      </NativeSelect>
+                    ),
+                  }}
+                  adjustable
+                  remember="opportunities"
+                  fillColumn="notes"
+                  unpaged
+                  groupBy={groupBy === 'none' ? undefined : groupBy}
+                  firstGroup={m.flow__prioritized()}
+                  hidden={columns.flatMap((c) =>
+                    c.id && /^(c\d+|track)$/.test(c.id) ? [c.id] : [],
+                  )}
+                  label={m.nav__tracker()}
+                  rows={rows}
+                  columns={columns}
+                  getRowId={(row) => row.id}
+                  initialSorting={[{ id: 'score', desc: true }]}
+                />
+              </TabsContent>
+            </Tabs>
           </TablePanel>
         </TabsContent>
       </Tabs>

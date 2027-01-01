@@ -7,6 +7,8 @@ export type TrackerData = Awaited<ReturnType<typeof read>>
 export type Job = TrackerData['jobs'][number]
 export const isSubmitted = (job: Pick<Job, 'applied' | 'status'>) =>
   !!job.applied || job.status === 'Applied'
+/** What the table can be grouped by. The first is the default. */
+export const groupings = ['progress', 'company', 'status', 'location', 'source', 'none'] as const
 export type Step = Job['completed'][number]
 export type RequestItem = Job['requests'][number]
 export const DocumentBusy = createContext<(busy: boolean) => void>(() => {})

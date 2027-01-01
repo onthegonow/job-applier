@@ -89,11 +89,9 @@ export function DataTable<T>({
   columns,
   label,
   initialSorting = [],
-  selection,
   groupBy,
   groups,
   firstGroup,
-  priorityWithin,
   onRowSelect,
   selectedRow,
   linkedIds,
@@ -135,12 +133,6 @@ export function DataTable<T>({
   /** Every group in its order. Each keeps its heading when it is empty, so rows can move into it. */
   groups?: string[]
   firstGroup?: string
-  priorityWithin?: { group: string; column: string }
-  selection?: {
-    label: (row: T) => string
-    actions: (selected: T[], clear: () => void) => ReactNode
-    disabled?: boolean
-  }
   onRowSelect?: (row: T) => void
   linkedIds?: string[]
   selectedRow?: T
@@ -176,38 +168,19 @@ export function DataTable<T>({
       container.current?.querySelector('[data-linked]')?.scrollIntoView({ block: 'nearest' })
   }, [linkedIds])
   const layoutKey = adjustable && remember ? 'layout:' + remember : ''
-  const selectableRows = !!selection
-  const allColumns = useMemo<ColumnDef<T>[]>(
-    () =>
-      selectableRows
-        ? [
-            {
-              id: 'rowPicker',
-              header: m.table__selection(),
-              size: 44,
-              minSize: 40,
-              enableHiding: false,
-              enableSorting: false,
-              enableColumnFilter: false,
-            },
-            ...columns,
-          ]
-        : columns,
-    [columns, selectableRows],
-  )
   const [layout] = useState(() =>
     readLayout(
       layoutKey ? readPane(layoutKey) : null,
-      allColumns.map((c) => c.id ?? ''),
+      columns.map((c) => c.id ?? ''),
     ),
   )
   const [fillWidth, setFillWidth] = useState(0)
   const sizedColumns = useMemo(
     () =>
       fillColumn && fillWidth
-        ? allColumns.map((c) => (c.id === fillColumn ? { ...c, size: fillWidth } : c))
-        : allColumns,
-    [allColumns, fillColumn, fillWidth],
+        ? columns.map((c) => (c.id === fillColumn ? { ...c, size: fillWidth } : c))
+        : columns,
+    [columns, fillColumn, fillWidth],
   )
   const [filters, show] = useState(restored.open ?? false)
   const grouping = useMemo(() => (groupBy ? [groupBy] : []), [groupBy])
@@ -215,7 +188,6 @@ export function DataTable<T>({
     state: { grouping },
     groupedColumnMode: false,
     autoResetExpanded: false,
-    enableRowSelection: !!selection,
     getGroupedRowModel: getGroupedRowModel(),
     // Sort the jobs within each group. Only jobs count towards the page size,
     // so a section heading always appears beside its first visible job.
@@ -230,15 +202,7 @@ export function DataTable<T>({
           Number(b.groupingValue === firstGroup) - Number(a.groupingValue === firstGroup) ||
           String(a.groupingValue).localeCompare(String(b.groupingValue)),
       )
-      // Stable partition after TanStack sorting preserves the active sort in each tier.
-      const column = priorityWithin?.column
-      const rows = sections.flatMap((group) =>
-        column && group.groupingColumnId === priorityWithin?.group
-          ? [...group.subRows].sort(
-              (a, b) => Number(b.getValue(column)) - Number(a.getValue(column)),
-            )
-          : group.subRows,
-      )
+      const rows = sections.flatMap((group) => group.subRows)
       return { ...model, rows }
     },
     data: rows,
@@ -344,7 +308,6 @@ export function DataTable<T>({
     while (same(model.rows[index], model.rows[index + count])) count++
     return count
   }
-  const selected = selection ? table.getFilteredSelectedRowModel().rows : []
   const page = current.pagination.pageIndex + 1
   const pages = unpaged ? 1 : Math.max(1, table.getPageCount())
   return (
@@ -404,18 +367,6 @@ export function DataTable<T>({
               <span>{m.table__reset()}</span>
             </Button>
           </Hint>
-        )}
-        {selection?.actions(
-          selected.map((row) => row.original),
-          () => {
-            table.resetRowSelection()
-            table.firstPage()
-          },
-        )}
-        {!!selected.length && (
-          <span className="text-sm font-medium" aria-live="polite">
-            {m.table__selected({ count: selected.length })}
-          </span>
         )}
         <span data-table-count className="ms-auto text-xs text-muted-foreground" aria-live="polite">
           {m.table__count({ visible: filtered, total: rows.length })}
@@ -548,20 +499,7 @@ export function DataTable<T>({
                                 : undefined
                         }
                       >
-                        {column.id === 'rowPicker' && selection ? (
-                          <Checkbox
-                            aria-label={m.table__selectAll()}
-                            disabled={selection.disabled || !filtered}
-                            checked={
-                              selected.length === 0
-                                ? false
-                                : selected.length === filtered
-                                  ? true
-                                  : 'indeterminate'
-                            }
-                            onCheckedChange={(value) => table.toggleAllRowsSelected(value === true)}
-                          />
-                        ) : column.getCanSort() ? (
+                        {column.getCanSort() ? (
                           <Button
                             variant="ghost"
                             size={adjustable ? 'column' : 'sm'}
@@ -609,12 +547,7 @@ export function DataTable<T>({
                     : undefined
                 const groupLabel =
                   typeof heading?.groupingValue === 'string' ? heading.groupingValue : ''
-                const isSelected = selection
-                  ? row.getIsSelected()
-                  : onRowSelect
-                    ? selectedRow === row.original
-                    : undefined
-                const selectable = selection ? !selection.disabled : !!onRowSelect
+                const isSelected = onRowSelect ? selectedRow === row.original : undefined
                 const shared = spanOf(index)
                 return (
                   <Fragment key={row.id}>
@@ -628,9 +561,9 @@ export function DataTable<T>({
                       data-linked={linkedIds?.includes(row.id) || undefined}
                       aria-selected={isSelected}
                       data-state={isSelected ? 'selected' : undefined}
-                      className={selectable ? 'cursor-pointer' : undefined}
+                      className={onRowSelect ? 'cursor-pointer' : undefined}
                       onClick={
-                        selectable
+                        onRowSelect
                           ? (event) => {
                               if (
                                 (event.target as Element).closest(
@@ -638,8 +571,7 @@ export function DataTable<T>({
                                 )
                               )
                                 return
-                              if (selection) row.toggleSelected()
-                              else onRowSelect?.(row.original)
+                              onRowSelect(row.original)
                             }
                           : undefined
                       }
@@ -658,19 +590,10 @@ export function DataTable<T>({
                                 : undefined
                             }
                           >
-                            {selection && cell.column.id === 'rowPicker' ? (
-                              <Checkbox
-                                aria-label={selection.label(row.original)}
-                                disabled={selection.disabled}
-                                checked={row.getIsSelected()}
-                                onCheckedChange={(value) => row.toggleSelected(value === true)}
-                              />
-                            ) : (
-                              <Shown
-                                content={cell.column.columnDef.cell}
-                                context={cell.getContext()}
-                              />
-                            )}
+                            <Shown
+                              content={cell.column.columnDef.cell}
+                              context={cell.getContext()}
+                            />
                           </TableCell>
                         )
                       })}
