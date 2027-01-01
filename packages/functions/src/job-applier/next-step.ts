@@ -1,13 +1,12 @@
-import { needsLetter } from './tracker.js'
 import type { SingletonServices } from '#pikku/function'
 import { hasEnded } from '../lib/start-once.js'
-import type { Sources } from './action-items.js'
-import type { Work } from './action-items.js'
+import type { Sources, Work } from './action-items.js'
 import { hasCopy } from './drafts.js'
 import { readDraft } from './letters.js'
 import { active, submitted } from './outreach.js'
 import { documentProposals } from './document-proposals.js'
 import { jobApplierPaths } from './storage.js'
+import { needsLetter } from './tracker.js'
 
 type Job = Sources['jobs'][number]
 export type Progress = NonNullable<Sources['progress']>
@@ -15,6 +14,15 @@ export type Progress = NonNullable<Sources['progress']>
 const day = 24 * 3600_000
 /** An application without outreach is offered for this long. Later it is no longer news. */
 const outreachDays = 14
+
+/** Work that a restart of the app cut off starts again by itself, so it gets this long first. */
+const startsAgainMs = 15 * 60_000
+type Ended = { status: string; updatedAt: Date; error?: { message?: string } } | null | undefined
+/** Whether a failed run was only cut off just now. Later, nothing started it again: it failed. */
+export const justCutOff = (run: Ended, now: number) =>
+  run?.status === 'failed' &&
+  /lost its worker/.test(run.error?.message ?? '') &&
+  run.updatedAt.getTime() > now - startsAgainMs
 
 /**
  * The step an application stands still at: nothing works on it and nothing on it waits for the
@@ -86,7 +94,8 @@ export async function readProgress(
       const key = workflowName + ':' + jobId
       if (!jobId || seen.has(key)) continue
       seen.add(key)
-      if (run.status === 'failed' && workflowName === 'reviewApplication')
+      if (justCutOff(run, now)) busy.add(jobId)
+      else if (run.status === 'failed' && workflowName === 'reviewApplication')
         unprepared.set(jobId, run.id)
       // A suspended one waits at its gate, which has its own item.
       else if (!hasEnded(run.status) && run.status !== 'suspended') busy.add(jobId)
@@ -96,8 +105,14 @@ export async function readProgress(
   for (const job of jobs) {
     if (!job.selected || !job.downloaded || !active(job) || submitted(job)) continue
     const copied = (['us', 'eu'] as const).some((side) => hasCopy(paths.root, side, job.id))
-    const runsOf = () => documentProposals({ kysely, workflowService }, job.id, 'resume', paths)
-    if (copied || (await runsOf()).length) written.add(job.id)
+    const both = (['resume', 'letter'] as const).map((document) =>
+      documentProposals({ kysely, workflowService }, job.id, document, paths),
+    )
+    const [resumes, letters] = await Promise.all(both)
+    if (copied || resumes.length) written.add(job.id)
+    for (const { state, runId } of [...resumes, ...letters])
+      if (state === 'failed' && justCutOff(await workflowService?.getRun(runId), now))
+        busy.add(job.id)
     if (job.cover !== 'allowed' || readDraft(job.id, paths).current?.text.trim()) continue
     if (await needsLetter(catalogSheets, job.id)) unwritten.add(job.id)
   }
