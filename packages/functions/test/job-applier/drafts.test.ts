@@ -3,7 +3,14 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ensureResumeReady, comparison, resume } from '../../src/job-applier/drafts.js'
+import {
+  applyChanges,
+  ensureResumeReady,
+  comparison,
+  renderDraft,
+  resume,
+  withBullets,
+} from '../../src/job-applier/drafts.js'
 import { fingerprint, writePrivate, writeJson } from '../../src/job-applier/storage.js'
 import { skipRetryDelays } from '../lib/fixtures/quick-retries.js'
 
@@ -129,6 +136,61 @@ void test('inserted bullets stay ordered, escaped, scoped and removable after re
   const removed = await resume('eu', { t2b5: ['Third', ''] }, root)
   assert.ok(!removed.html.includes('t2b5'))
   assert.equal(removed.fields.t2b25, 'Second <safe>')
+})
+
+void test('a bullet of several fields is split with its markup, and joined again', () => {
+  const slot = (id: string) => `<span data-field="${id}"></span>`
+  const pair = (a: string, b: string) => `<strong>${slot(a)}</strong>: ${slot(b)}`
+  const template = `<style></style><ul><li>${pair('t1', 't2')}; ${pair('t3', 't4')}</li></ul><p>${slot('t5')}</p>`
+  const fields = { t1: 'Bread', t2: 'baked it', t3: 'Cakes', t4: 'sold them', t5: 'Oven' }
+  const bullets = (more: Record<string, string>) =>
+    [
+      ...renderDraft(template, { ...fields, ...more }).matchAll(
+        /<li( style[^>]*)?[^>]*>(.*?)<\/li>/g,
+      ),
+    ].flatMap(([, hidden, html]) =>
+      hidden ? [] : html.replace(/<\/?span[^>]*>/g, '').replace('<strong></strong>', ''),
+    )
+  const [first, second] = ['<strong>Bread</strong>: baked it', '<strong>Cakes</strong>: sold them']
+  assert.deepEqual(bullets({}), [first + '; ' + second])
+  assert.deepEqual(bullets({ t2b5: '\n' }), [first, second])
+  assert.match(withBullets(template, { t2b5: '\n' }), /<li data-gap="; ">/)
+  assert.deepEqual(bullets({ t2: 'baked', t2b5: 'it' }), [
+    '<strong>Bread</strong>: baked',
+    'it; ' + second,
+  ])
+  assert.deepEqual(bullets({ t3: 'Ca', t3b5: 'kes' }), [
+    first + '; <strong>Ca</strong>',
+    '<strong>kes</strong>: sold them',
+  ])
+  assert.deepEqual(bullets({ t1: '', t1b5: 'Bread' }).at(-1), first + '; ' + second)
+  // An empty one above, one below, and a second split of the same line.
+  assert.deepEqual(bullets({ t2b5: 'Mine', t2b75: '\n', t4b5: 'Last' }), [
+    first,
+    'Mine',
+    second,
+    'Last',
+  ])
+  assert.deepEqual(bullets({ t1b5: '\n', t2b5: '\n' }), [
+    '<strong>Bread</strong>',
+    'baked it',
+    second,
+  ])
+
+  const edited: Record<string, string> = { ...fields }
+  const change = (page: string, id: string, before: string, after: string) =>
+    applyChanges(page, edited, { [id]: [before, after] })
+  assert.throws(() => change(template, 't5b5', '', 'No bullet'))
+  change(template, 't2b5', '', '\n')
+  assert.equal(edited.t2b5, '\n')
+  change(template, 't2b5', '\n', '')
+  assert.deepEqual(edited, fields)
+  // Behind the last field, and in a template that was split by hand, there is nothing to split.
+  change(template, 't4b5', '', '\n')
+  const byHand = template.replace('; ', '</li><li>')
+  change(byHand, 't2b5', '', '\n')
+  assert.deepEqual(edited, fields)
+  assert.equal(withBullets(byHand, fields), byHand)
 })
 
 void test('enterprise parent supplies only its assigned EU draft and regeneration', async (t) => {

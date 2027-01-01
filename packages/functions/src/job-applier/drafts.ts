@@ -304,7 +304,38 @@ const slotFor = (root: string, region: Region): Slot =>
 
 // A fractional suffix orders inserted siblings without renumbering existing evidence.
 const inserted = /^(t\d+)b\d{0,79}[1-9]$/
-const bulletSlot = (id: string) => '<li><span data-field="' + id + '"></span></li>'
+const slotOf = (id: string) => '<span data-field="' + id + '"></span>'
+/** The bullet around a slot, cut behind it. None for a slot that is in no bullet. */
+function bulletAt(template: string, id: string) {
+  const at = template.indexOf(slotOf(id))
+  if (at < 0) return
+  const start = [...template.slice(0, at).matchAll(/<\/?li\b[^>]*>/g)].at(-1)
+  const end = at + template.slice(at).search(/<\/?li\b/)
+  if (!start || start[0].startsWith('</') || !template.startsWith('</li>', end)) return
+  const cut = at + slotOf(id).length
+  const open: { name: string; tag: string }[] = []
+  for (const [tag, close, name] of template
+    .slice(start.index + start[0].length, at)
+    .matchAll(/<(\/?)(\w+)[^>]*>/g))
+    if (close) open.splice(Math.max(0, open.map((each) => each.name).lastIndexOf(name)))
+    else if (!/^(?:br|img|wbr)$/.test(name)) open.push({ name, tag })
+  return {
+    ...{ cut, end, li: start[0].replace(/ data-gap="[^"]*"/, ''), rest: template.slice(cut, end) },
+    open: open.map(({ tag }) => tag).join(''),
+    close: open
+      .map(({ name }) => `</${name}>`)
+      .reverse()
+      .join(''),
+  }
+}
+/** Whether a new field has nothing to do: no text, and no later field of the line to start a bullet with. */
+export const idle = (template: string, id: string, text: string) =>
+  inserted.test(id) &&
+  (!text || (!text.trim() && !bulletAt(template, id.split('b')[0])?.rest.includes('data-field=')))
+/**
+ * An inserted field starts a bullet of its own behind the field it is named after, in the same
+ * markup, and takes the rest of that line along. One that only starts the bullet holds a line break.
+ */
 export function withBullets(template: string, fields: Fields) {
   const groups = new Map<string, string[]>()
   for (const id of Object.keys(fields).sort()) {
@@ -312,8 +343,27 @@ export function withBullets(template: string, fields: Fields) {
     if (anchor) groups.set(anchor, [...(groups.get(anchor) ?? []), id])
   }
   for (const [anchor, ids] of groups) {
-    const slot = bulletSlot(anchor)
-    template = template.replace(slot, slot + ids.map(bulletSlot).join(''))
+    const bullet = bulletAt(template, anchor)
+    if (!bullet) continue
+    const { cut, end, li, open, close } = bullet
+    let { rest } = bullet
+    let gap = ''
+    const next = rest.indexOf('<span data-field=')
+    if (next >= 0 && !fields[ids.at(-1)!].trim()) {
+      // What stood between the two fields would now begin the bullet. The editor needs it to join them.
+      gap = rest
+        .slice(0, next)
+        .replace(/<[^>]*>/g, '')
+        .replaceAll('"', '&quot;')
+        .replaceAll('>', '&gt;')
+      const tags = rest.slice(0, next).match(/<(?!br\b)[^>]*>/g) ?? []
+      rest = tags.join('') + rest.slice(next)
+    }
+    const starts = ids.map((id, n) => {
+      const kept = gap && n === ids.length - 1 ? ` data-gap="${gap}"` : ''
+      return `${close}</li>${li.slice(0, -1)}${kept}>${open}${slotOf(id)}`
+    })
+    template = template.slice(0, cut) + starts.join('') + rest + template.slice(end)
   }
   return template
 }
@@ -351,13 +401,16 @@ export function renderDraft(template: string, fields: Fields) {
       .replace('</style>', slotRule + '</style>')
       .replace(
         /(<span data-field="(t\d+(?:b\d+)?)">)<\/span>/g,
-        (_, start, id) => start + escape(fields[id] ?? '') + '</span>',
+        (_, start, id) =>
+          start +
+          (fields[id]?.trim() || !inserted.test(id) ? escape(fields[id] ?? '') : '') +
+          '</span>',
       )
       // A bullet whose text the person removed leaves no dot behind.
-      .replace(/<li>((?:(?!<\/li>)[^])*)<\/li>/g, (whole, text) =>
-        hasText(text) ? whole : '<li style="display:none">' + text + '</li>',
+      .replace(/<li\b([^>]*)>((?:(?!<\/li>)[^])*)<\/li>/g, (whole, attributes, text) =>
+        hasText(text) ? whole : `<li${attributes} style="display:none">${text}</li>`,
       )
-      .replace(/<a href="([^"]*)">(<span data-field="(t\d+)">)/g, (_, href, tag, id) => {
+      .replace(/<a href="([^"]*)">(<span data-field="(t\d+(?:b\d+)?)">)/g, (_, href, tag, id) => {
         const text = (fields[id] ?? '').trim()
         let url = ''
         if (!text) return '<a>' + tag
@@ -390,7 +443,7 @@ export function applyChanges(template: string, fields: Fields, changes: Changes)
   for (const [key, pair] of Object.entries(changes)) {
     const anchor = inserted.exec(key)?.[1]
     if (
-      !(Object.hasOwn(fields, key) || (anchor && template.includes(bulletSlot(anchor)))) ||
+      !(Object.hasOwn(fields, key) || (anchor && bulletAt(template, anchor))) ||
       pair.length !== 2 ||
       pair.some((v) => v.includes('\0') || v.length > 4000)
     )
@@ -400,7 +453,7 @@ export function applyChanges(template: string, fields: Fields, changes: Changes)
   }
   if (!conflicts.length)
     for (const [key, pair] of Object.entries(changes)) {
-      if (inserted.test(key) && !pair[1]) delete fields[key]
+      if (idle(template, key, pair[1])) delete fields[key]
       else fields[key] = pair[1]
     }
   return { conflicts, changed: changed && !conflicts.length }

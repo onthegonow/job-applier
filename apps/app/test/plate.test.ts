@@ -5,6 +5,7 @@ import { SuggestionPlugin } from '@platejs/suggestion/react'
 import {
   carryOwn,
   insertSentence,
+  linesOf,
   makeDocument,
   project,
   resolveSuggestions,
@@ -234,9 +235,9 @@ void test('Enter suggests a new bullet, accepted, rejected or taken back as a wh
 void test('the fields of one printed line edit as one text and each keeps its own', () => {
   const place = { gap: '', wide: false }
   const places = new Map([
-    ['t1', { ...place, line: 0, first: true, last: false }],
-    ['t2', { ...place, line: 0, first: false, last: true }],
-    ['t3', { ...place, line: 2, first: true, last: true }],
+    ['t1', { ...place, first: true, last: false }],
+    ['t2', { ...place, first: false, last: true }],
+    ['t3', { ...place, first: true, last: true }],
   ])
   const line = { t1: 'Example Co', t2: ': did it', t3: 'Next' }
   const editor = createPlateEditor({
@@ -269,6 +270,107 @@ void test('the fields of one printed line edit as one text and each keeps its ow
   editor.tf.deleteFragment()
   assert.deepEqual(saved(), before)
   assert.ok(project(editor.children).pending.size)
+})
+
+void test('Enter splits a bullet of several fields, and Backspace joins it again', () => {
+  const at = (first: boolean, last: boolean, gap = '', bullet?: number) => {
+    return {
+      ...{ first, last, gap, wide: false },
+      ...(bullet !== undefined && { bullet }),
+    }
+  }
+  const places = new Map([
+    ['t1', at(true, false, '', 1)],
+    ['t2', at(false, false, ': ', 1)],
+    ['t3', at(false, false, '; ', 1)],
+    ['t4', at(false, true, ': ', 1)],
+    ['t5', at(true, true)],
+  ])
+  const line = { t1: 'Bread', t2: 'baked it', t3: 'Cakes', t4: 'sold them', t5: 'Heading' }
+  const open = (index: number, offset: number, suggesting = false, fields: object = line) => {
+    const editor = createPlateEditor({
+      plugins: [SuggestionPlugin, fixedFields(new Set(['t1', 't2', 't3', 't4']), places)],
+      value: makeDocument(fields as Record<string, string>, [], Object.keys(fields).sort()),
+    })
+    editor.setOption(SuggestionPlugin, 'currentUserId', 'local')
+    editor.setOption(SuggestionPlugin, 'isSuggesting', suggesting)
+    editor.tf.select({ path: [index, 0], offset })
+    const shown = () => {
+      const lines = linesOf(editor.children, places)
+      return editor.children
+        .map((block) => {
+          const { first, last, gap } = lines.get(String(block.field))!
+          const text = (block.children as TText[]).map((leaf) => leaf.text).join('')
+          return (first ? '' : gap) + text + (last ? '|' : '')
+        })
+        .join('')
+    }
+    return { editor, shown, saved: () => project(editor.children, places) }
+  }
+  const whole = 'Bread: baked it; Cakes: sold them|Heading|'
+  const cases: [number, number, object, string][] = [
+    // Before the later field, and at the end of the one before it.
+    [2, 0, { t2b5: '\n' }, 'Bread: baked it|Cakes: sold them|Heading|'],
+    [1, 8, { t2b5: '\n' }, 'Bread: baked it|Cakes: sold them|Heading|'],
+    [1, 5, { t2: 'baked', t2b5: ' it' }, 'Bread: baked| it; Cakes: sold them|Heading|'],
+    [2, 2, { t3: 'Ca', t3b5: 'kes' }, 'Bread: baked it; Ca|kes: sold them|Heading|'],
+    [3, 9, { t4b5: '' }, 'Bread: baked it; Cakes: sold them||Heading|'],
+    [0, 0, { t1: '', t1b5: 'Bread' }, '|Bread: baked it; Cakes: sold them|Heading|'],
+  ]
+  for (const [index, offset, change, lines] of cases) {
+    const { editor, saved, shown } = open(index, offset)
+    const start = editor.children
+    assert.equal(shown(), whole)
+    editor.tf.insertBreak()
+    assert.deepEqual(saved().fields, { ...line, ...change })
+    assert.equal(shown(), lines)
+    const split = editor.children
+    editor.tf.undo()
+    assert.deepEqual(editor.children, start)
+    editor.tf.redo()
+    assert.deepEqual(editor.children, split)
+    // It opens again as it was saved.
+    const again = open(0, 0, false, saved().fields)
+    assert.deepEqual([again.saved().fields, again.shown()], [saved().fields, lines])
+    editor.tf.deleteBackward('character')
+    assert.deepEqual([saved().fields, shown()], [line, whole])
+
+    const mine = open(index, offset, true)
+    mine.editor.tf.insertBreak()
+    assert.deepEqual([mine.saved().authored.size, mine.shown()], [1, lines])
+    assert.equal(
+      linesOf(mine.editor.children, places, false).get('t3')!.gap,
+      '; ',
+      'viewing shows the line as it is still saved',
+    )
+    const decide = (accept: boolean) =>
+      mine.editor
+        .getApi(SuggestionPlugin)
+        .suggestion.withoutSuggestions(() =>
+          resolveSuggestions(mine.editor, [...mine.saved().authored.keys()], accept),
+        )
+    decide(false)
+    assert.deepEqual([mine.saved().fields, mine.shown()], [line, whole])
+    mine.editor.tf.undo()
+    decide(true)
+    assert.deepEqual([mine.saved().fields, mine.shown()], [{ ...line, ...change }, lines])
+    const back = open(index, offset, true)
+    back.editor.tf.insertBreak()
+    back.editor.tf.deleteBackward('character')
+    assert.deepEqual([back.saved().authored.size, back.shown()], [0, whole])
+  }
+  const named = open(2, 0, true)
+  named.editor.tf.insertBreak()
+  assert.equal([...named.saved().authored.values()][0].added, 'Cakes: sold them')
+  // The cursor is before the field that moved, so Enter again leaves an empty bullet above it.
+  named.editor.tf.insertBreak()
+  assert.equal(named.shown(), 'Bread: baked it||Cakes: sold them|Heading|')
+  const soft = open(1, 5)
+  soft.editor.tf.insertSoftBreak()
+  assert.equal(soft.saved().fields.t2, 'baked\n it')
+  const heading = open(4, 4)
+  heading.editor.tf.insertBreak()
+  assert.equal(heading.saved().fields.t5, 'Head\ning')
 })
 
 void test('an approved line goes in as a suggestion of its own, and leaves the others alone', () => {

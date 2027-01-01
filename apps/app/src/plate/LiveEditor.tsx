@@ -8,6 +8,7 @@ import { m } from '@/i18n/messages'
 import { PlateWorkspace, type Entry, type PlateSnapshot } from './PlateWorkspace'
 import { carryOwn, makeDocument, project, withoutMarks } from './model'
 import { idOf } from './suggestion'
+import { placesIn } from './fields'
 
 type Props = Omit<
   ComponentProps<typeof PlateWorkspace>,
@@ -31,7 +32,8 @@ function restore(
   const raw = snapshot || earlier
   if (!raw) return
   const state = JSON.parse(raw) as PlateSnapshot
-  const accepted = project(state.value).fields
+  const places = placesIn(html ?? '')
+  const accepted = project(state.value, places).fields
   // External edits supersede markup. Never replace the canonical document on load.
   if (
     !snapshot ||

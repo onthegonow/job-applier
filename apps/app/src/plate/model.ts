@@ -6,6 +6,7 @@ import {
 } from '@platejs/suggestion'
 import type { SlateEditor, TElement, Value, TText } from 'platejs'
 import { diffWordsWithSpace } from 'diff'
+import { goesOn, isInserted, sameBullet, type Places } from '../lib/resume-bullets'
 import type { ReusedLine } from '../lib/line-targets'
 import { idOf, type Suggestion } from './suggestion'
 
@@ -26,13 +27,17 @@ function wordChanges(before: string, after: string, prose: boolean) {
   ]
 }
 
+/** What is saved of a field that only starts a bullet, for the fields behind it on the line. */
+const onlyStarts = '\n'
+
 export function makeDocument(
   fields: Fields,
   changes: Suggestion[],
   order = Object.keys(fields),
 ): Value {
   return order.map((field) => {
-    const before = fields[field] ?? ''
+    const saved = fields[field] ?? ''
+    const before = isInserted(field) && saved === onlyStarts ? '' : saved
     const children: TText[] = []
     let done = 0
     for (const change of changes.filter((c) => c.field === field)) {
@@ -116,26 +121,61 @@ type Authored = {
   /** Whether it is a bullet of its own. */
   bullet?: boolean
 }
+const shownText = (block: TElement) =>
+  (block.children as TText[])
+    .filter((leaf) => getInlineSuggestionData(leaf)?.type !== 'remove')
+    .map((leaf) => leaf.text)
+    .join('')
+export type Line = { first: boolean; last: boolean; gap: string }
+/**
+ * How the fields stand on their lines, with the bullets that the person split. Without the open
+ * suggestions, the line is still the one it was.
+ */
+export function linesOf(value: Value, places: Places, open = true) {
+  const starts = (index: number) =>
+    !(
+      goesOn(places, value[index].field) ||
+      (!open && isInserted(value[index].field) && breakOf(value[index - 1]))
+    )
+  return new Map(
+    value.map((block, index): [string, Line] => {
+      let before = index - 1
+      if (!open)
+        while (before > 0 && breakOf(value[before - 1]) && !shownText(value[before])) before--
+      const bare = isInserted(value[before]?.field) && !shownText(value[before])
+      const gap = bare ? '' : (places.get(String(block.field))?.gap ?? '')
+      const last = index === value.length - 1 || starts(index + 1)
+      return [String(block.field), { first: starts(index), last, gap }]
+    }),
+  )
+}
 /** What is accepted. Until a suggested break is, the text after it still belongs to the field before. */
-export function project(value: Value) {
+export function project(value: Value, places: Places = new Map()) {
   const fields: Fields = {}
   const authored = new Map<string, Authored>()
   const pending = new Set<string>()
   let bullet: Break | undefined
   let before = ''
-  for (const block of value) {
+  const lines = linesOf(value, places)
+  for (const [index, block] of value.entries()) {
     if (typeof block.field !== 'string') continue
     const field = block.field
     const added = bullet
     if (added) {
-      const shown = block.children.filter(
-        (leaf) => getInlineSuggestionData(leaf)?.type !== 'remove',
-      )
-      const text = shown.map((leaf) => leaf.text).join('')
+      let text = shownText(block)
+      for (const next of value.slice(index + 1)) {
+        const line = lines.get(String(next.field))!
+        if (line.first) break
+        text += line.gap + shownText(next)
+      }
       pending.add(added.id)
       authored.set(added.id, { field, added: text, removed: '', bullet: true })
       fields[field] = ''
-    } else before = field
+    } else {
+      if (isInserted(before) && !isInserted(field) && sameBullet(places, before, field))
+        fields[before] ||= onlyStarts
+      before = field
+    }
     bullet = breakOf(block)
     fields[before] = added ? fields[before] : ''
     fields[before] += block.children
