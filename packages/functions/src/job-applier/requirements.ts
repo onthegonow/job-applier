@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { passageIn, plain } from '../lib/quotes.js'
 import { collect, extract } from './extract.js'
 import { hasTerm, titleWords } from './job-search.js'
 import type { JobSearch } from './onboarding.schemas.js'
@@ -63,7 +64,6 @@ function toldApart(found: z.infer<typeof Extraction>['requirements']) {
 
 type CatalogEntry = { id: string; text: string; normalized: string }
 
-const plain = (value: string) => value.replace(/\s+/gu, ' ').trim()
 const normalize = (value: string) => plain(value.normalize('NFKC'))
 const keyOf = (value: string) =>
   normalize(value)
@@ -290,22 +290,14 @@ export function extractionPrompt(
 /** The assistant's answer does not hold against the posting. The message is for a person. */
 export class RefusedExtraction extends ConflictError {}
 
-// One character for one, so a position in the result is the same position in the text.
-const sameSigns = (text: string) =>
-  text
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201c\u201d]/g, '"')
-    .replace(/[\u2010-\u2015]/g, '-')
-
 /** The passage as the posting has it, also when it was copied with plain quotes or dashes. */
 function passage(posting: string, quote: string) {
-  const wanted = plain(quote)
-  const at = sameSigns(posting).indexOf(sameSigns(wanted))
-  if (at < 0)
+  const found = passageIn(posting, quote)
+  if (!found)
     throw new RefusedExtraction(
       'The assistant quoted something that is not in the job description, so nothing was saved.',
     )
-  return posting.slice(at, at + wanted.length)
+  return found
 }
 
 const rowUpdate = (row: RequirementRow): SheetUpdate => ({

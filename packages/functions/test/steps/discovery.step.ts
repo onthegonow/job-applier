@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import { listingOf, listings, order } from '../lib/fixtures/areas/discovery.js'
-import { found, searchPlaces } from '../lib/fixtures/areas/job-search.js'
+import { found, onlyPosted, searchPlaces } from '../lib/fixtures/areas/job-search.js'
 import type { AskedJob } from '../lib/fixtures/flows/answers.js'
 import { eventually, page, plugin, put } from '../lib/fixtures/flows/calls.js'
 import { assistantFor } from './assistant.step.js'
@@ -305,5 +305,26 @@ export const searchesNow = pikkuScenarioStep<void, { added: number }>({
     const { done } = await app.post('/editor/actions', {})
     assert.ok(done.some(({ summary }) => summary === run.summary))
     return { added: run.added }
+  },
+})
+
+export const learnsWhoHires = pikkuScenarioStep<AskedScores, { client: string }>({
+  name: 'learnsWhoHires',
+  description:
+    'says for whom a company only posted a job, which is then listed and scored with that',
+  virtualUser: true,
+  default: async (_services, { asked }, { scenarioStep }) => {
+    const { assistant, notes } = assistantFor(['score jobs'])
+    // The reading can come before the first score of that job, or after it and ask for another.
+    const jobs = await eventually('who hires', async () => {
+      await assistant.work()
+      const told = [...asked, ...notes].some((note) => note.includes('"postedBy"'))
+      return told && !(await readScores()).waiting && tracked(page(scenarioStep))
+    })
+    const [job, ...others] = jobs.filter(({ postedFor }) => postedFor)
+    const client = 'a mapping lab'
+    assert.deepEqual([job.id, others.length], [String(found.second.id), 0])
+    assert.deepEqual(job.postedFor, { client, named: false, quote: onlyPosted, byPerson: false })
+    return { client }
   },
 })

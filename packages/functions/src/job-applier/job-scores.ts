@@ -22,6 +22,7 @@ import {
   updateTotals,
 } from './search-priorities.js'
 import { employerFacts, saidIn, statedFacts } from '../scoring/staying.js'
+import { postedForOf } from '../employers/posted-for.js'
 import { readTracks, trackOf } from '../scoring/tracks.js'
 import { completeChoices } from '../scoring/choices.js'
 import { readTargets } from './search-targets.js'
@@ -66,8 +67,20 @@ async function openJobs(db: Db) {
       .select(['j.jobId', 'j.title', 'j.location', 'j.compensation', 'j.archivePath'])
       .select(['j.detailsJson', 'c.name as company', 'a.dataJson', 's.factorsJson', 's.inputHash'])
       .select(['c.industry', 'c.product', 'c.summary', 'c.financing', 'c.employees'])
+      .select(['j.postedForJson', 'j.postedForChoiceJson'])
       .execute(),
   ])
+  // The employer is then the client, of whom only the posting or its own website says anything.
+  const clients = new Map(
+    rows.flatMap((row) => {
+      const client = postedForOf(row)
+      return client ? [[row.jobId, client] as const] : []
+    }),
+  )
+  const ids = [...clients.values()].flatMap(({ clientId }) => clientId ?? [])
+  const employers = ids.length
+    ? await db.selectFrom('jobApplierCompanies').selectAll().where('companyId', 'in', ids).execute()
+    : []
   const wanted = search && {
     // The order is only arithmetic, as the weights are, so it is kept out of the question.
     roles: ranked ? [...search.roles].sort() : search.roles,
@@ -94,9 +107,17 @@ async function openJobs(db: Db) {
     .map(({ jobId, title, company, location, compensation, archivePath, detailsJson, ...row }) => {
       const { state } = row
       const details: Record<string, string> = JSON.parse(detailsJson)
-      const { industry = '', workplace = '' } = details
-      const employer = employerFacts(row)
-      const facts = { title, company, location, workplace, industry, compensation }
+      const { workplace = '' } = details
+      const client = clients.get(jobId)
+      const hiring = client ? employers.find((each) => each.companyId === client.clientId) : row
+      const employer = hiring && employerFacts(hiring)
+      const industry = (client ? hiring?.industry : details.industry) ?? ''
+      const facts = {
+        ...{ title, company, location, workplace, industry, compensation },
+        // Only for such a job, so that no other is asked about again.
+        ...(client && { company: client.named ? client.client : null, postedBy: company }),
+        ...(client && !client.named && { client: client.client }),
+      }
       const { chosen, track } = trackOf(tracks, state.trackChoice, undefined)
       // Left out while there are no tracks, so that nothing is asked again for them.
       const placing = tracks.length ? [wantedTracks, chosen ? [track] : []] : []
@@ -261,6 +282,11 @@ export async function jobScoresPrompt(db: Db, batch: string, resume: string | nu
       ? '`industry`: the employer’s industry against `wanted.industries`, the preference and `wanted.keywords`. The preference comes first where they disagree. In `industryTarget`, repeat word for word the item of `wanted.industries` that the employer belongs to, or null when it is none of them or not known.'
       : '`industry`: the employer’s industry against the preference and `wanted.keywords`.',
     '`stayingPower`: how likely the role and the employer are to last. First collect in `staying.facts` what the job states, each with its `quote` word for word from the title, the posting (`from` "posting") or `employer` (`from` "employer"): `team`, which team it is and what it is for; `budget`, signs of its money, such as a new or growing team, several openings, a named budget, the product that pays for it, a replacement or a fixed term; `reportsTo`; `level` of the role; `size` of the employer; `funding`; `sells`, what the business sells. In `staying.role`, one short sentence on whether this role is still needed next year, from the team and the level first. In `staying.business`, one on whether the business lasts, from its size, funding and what it sells. Each is null without a fact. Then give the score by the preference for this factor if there is one, and otherwise only by what the facts show. Without facts the score is null.',
+    ...(jobs.some(({ facts }) => 'postedBy' in facts)
+      ? [
+          'A job with `postedBy` was only posted by that company, for a client of it. The employer is the client: `company` if it has a name, and otherwise only what `client` and the posting say of it. Never judge such a job by what `postedBy` is, does or has, also not for `stayingPower`. When the industry of the client is not stated, `industry` has no score.',
+        ]
+      : []),
     ...(tracks.length
       ? [
           '`tracks` are the person’s separate initiatives. Each has a goal in their own words and, if they gave some, its roles and industries. Put each job in the one track whose goal it serves best: in `track`, give the `trackId` as `id`, one short sentence on why as `reason`, and as `also` the `trackId` of another track whose goal it serves too, or null. When it serves none, `id` is null. A job with `inTrack` was placed by the person: keep that track, and null there means none.',

@@ -115,6 +115,7 @@ export async function planLetter(
   input: z.infer<typeof OutlineKey>,
   {
     companyInfo,
+    postedFor,
     requirements,
     sourceHash,
     notes,
@@ -217,6 +218,7 @@ export async function planLetter(
     description,
     requirements,
     companyInfo,
+    ...(postedFor && { postedFor }),
     sections: base && !config.custom ? [] : sections,
     ...(base && { baseLetter: base }),
     years,
@@ -273,6 +275,7 @@ export async function planResume(
   input: z.infer<typeof OutlineKey>,
   {
     companyInfo,
+    postedFor,
     requirements,
     sourceHash,
     notes,
@@ -312,6 +315,7 @@ export async function planResume(
     description,
     requirements,
     companyInfo,
+    ...(postedFor && { postedFor }),
     name: '',
     profileFacts: answers,
     sections: [],

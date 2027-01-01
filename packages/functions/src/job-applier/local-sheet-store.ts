@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { ConflictError, ServiceUnavailableError } from '#pikku/error'
 import type { DB } from '#job-db/schema.gen.js'
+import { postedForOf } from '../employers/posted-for.js'
 import type { Kysely, Transaction } from 'kysely'
 import { QuestionsTab, QuestionHeaders } from './forms.js'
 import type { GoogleSheetsGateway, SheetUpdate } from './google-sheets.js'
@@ -388,6 +389,19 @@ export function localSheetStore(
         const data = line === 1 ? headers[tab] : (positions.get(line) ?? [])
         return data.slice(start - 1, end)
       })
+    },
+
+    async clients() {
+      const rows = await db
+        .selectFrom('jobApplierJobs')
+        .select(['jobId', 'postedForJson', 'postedForChoiceJson'])
+        .execute()
+      return Object.fromEntries(
+        rows.flatMap((row) => {
+          const client = postedForOf(row)
+          return client ? [[row.jobId, (client.named && client.client) || '']] : []
+        }),
+      )
     },
 
     async write(updates) {

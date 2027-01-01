@@ -88,6 +88,8 @@ export type Fixture = {
   when?: RegExp
   /** The answer, or what works it out from the task. */
   answer: object | ((task: Task) => object | Promise<object>)
+  /** It can come at any time, so it is answered and not counted. */
+  inBetween?: true
 }
 
 const workers = ['worker', 'mail-reader', 'scheduler', 'mail-sender', 'browser-worker'].map(
@@ -176,7 +178,7 @@ export function standIn(post: Post, thread: string = randomUUID()) {
         )
         if (result !== 'accepted')
           throw new Deviation(`The answer “${name}” was not taken: ${message}`)
-        answered.push({ name, kind: shown.kind, prompt: shown.prompt })
+        if (!fixture.inBetween) answered.push({ name, kind: shown.kind, prompt: shown.prompt })
         done++
       }
       return done

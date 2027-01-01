@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { ConflictError, NotFoundError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
+import { clientNote, postedForOf } from '../employers/posted-for.js'
 import { digest } from '../job-applier/storage.js'
 import { JobState } from '../job-applier/tracker.schemas.js'
 import { hasEnded } from '../lib/start-once.js'
@@ -122,10 +123,12 @@ async function about(db: Store, jobId: string) {
   const job = await db
     .selectFrom('jobApplierJobs as j')
     .leftJoin('jobApplierCompanies as c', 'c.companyId', 'j.companyId')
-    .select(['j.title', 'c.name'])
+    .select(['j.title', 'c.name', 'j.postedForJson', 'j.postedForChoiceJson'])
     .where('j.jobId', '=', jobId)
     .executeTakeFirst()
-  return `the role "${job?.title ?? ''}" at "${job?.name ?? ''}"`
+  const client = postedForOf(job)
+  const role = `the role "${job?.title ?? ''}" at "${job?.name ?? ''}"`
+  return client ? `${role} (${clientNote(job?.name ?? '', client)})` : role
 }
 
 const untrusted =

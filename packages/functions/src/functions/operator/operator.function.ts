@@ -5,6 +5,7 @@ import { NotFoundError } from '#pikku/error'
 import { pikkuSessionlessFunc } from '#pikku/function'
 import { getMCPToolsMeta } from '#pikku/mcp'
 import { getSchema } from '#pikku/utils'
+import { clientRules } from '../../employers/posted-for.js'
 import { JobId } from '../../schemas/applications/application-cli.schemas.js'
 import { FeedView } from '../../job-applier/inbox.schemas.js'
 import { checkFeed } from '../../job-applier/lead-feed.js'
@@ -19,6 +20,8 @@ export const OpportunityInput = z.object({ jobId: JobId })
 export const OpportunityView = z.object({
   /** The tracker's row, or null when no such opportunity is tracked. */
   job: TrackerRow.nullable(),
+  /** Only where the company just posted the job for somebody else: who it is with, and what follows. */
+  postedFor: z.string().optional(),
   activity: z.array(TrackerActivity),
   /** What waits for the person on this opportunity, and what is working on it. */
   items: z.array(ActionItem),
@@ -101,6 +104,7 @@ const harmless = [
   'readActionItems',
   'readOpportunity',
   'addJob',
+  'sayWhoHires',
   'readJobTracker',
   'setTrackerArchive',
   'getPause',
@@ -177,7 +181,7 @@ export const Acknowledged = z.object({ acknowledged: z.number(), more: z.boolean
 export const readOpportunity = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read one opportunity: its tracker row with progress and browser requests, what waits for the person on it, the work running for it, and its LinkedIn contacts. A contact can work at a company that belongs to the employer, which `companyRelation` says. They are a right contact for the job, and a message that names their own company is right as well.',
+    'Read one opportunity: its tracker row with progress and browser requests, what waits for the person on it, the work running for it, and its LinkedIn contacts. `postedFor` is there when its company only posted the job for somebody else: follow it in everything you write or answer about the job, also in a form. A contact can work at a company that belongs to the employer, which `companyRelation` says. They are a right contact for the job, and a message that names their own company is right as well.',
   auth: false,
   input: OpportunityInput,
   output: OpportunityView,
@@ -193,6 +197,7 @@ export const readOpportunity = pikkuSessionlessFunc({
     const job = tracker.jobs.find(({ id }) => id === jobId) ?? null
     return {
       job,
+      ...(job?.postedFor && { postedFor: clientRules(job.company, job.postedFor) }),
       activity: ofJob(tracker.activity ?? []),
       items: ofJob(actions.items),
       working: ofJob(actions.working),
@@ -288,6 +293,7 @@ export const callOperatorTool = pikkuSessionlessFunc({
       readActionItems: () => rpc.invoke('readActionItems', data),
       readOpportunity: () => rpc.invoke('readOpportunity', data),
       addJob: () => rpc.invoke('addJob', data),
+      sayWhoHires: () => rpc.invoke('sayWhoHires', data),
       readJobTracker: () => rpc.invoke('readJobTracker', data),
       changeJobTracker: () => rpc.invoke('changeJobTracker', data),
       setTrackerArchive: () => rpc.invoke('setTrackerArchive', data),

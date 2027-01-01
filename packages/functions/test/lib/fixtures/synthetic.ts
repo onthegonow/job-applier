@@ -174,12 +174,17 @@ export async function syntheticDatabase(file: string, root: string, folder = mig
   await migratedFile(file, folder)
   const db = (await loadSqliteRuntime()).open(file)
   const old = Date.now() - 86_400_000
+  // Read already for who hires. A test can also ask for the tables from before that.
+  const read = existsSync(join(folder, '0078-posted-for.sql'))
+    ? `update job_applier_jobs set posted_for_source='archive/42/0001-a.html' where job_id='42';`
+    : ''
   db.exec(`
     insert into job_applier_companies(company_id,name,website,research_key,research_due)
       values('${company}','Example','https://example.com','${'b'.repeat(64)}',${old});
     insert into job_applier_jobs(job_id,company_id,title,listing_url,source,location,details_json)
       values('42','${company}','Head of Product','https://linkedin.com/jobs/view/42/','LinkedIn','Berlin','{}'),
             ('43','${company}','Lead PM','https://linkedin.com/jobs/view/43/','LinkedIn','Berlin','{}');
+    ${read}
     insert into job_applier_applications(job_id,data_json,version) values('42','${state}',0),('43','${state}',0);
     insert into job_applier_codex_runs(request_id,job_id,kind,state,attempts,updated_at)
       values('00000000-0000-4000-8000-000000000011','42','fill','queued',0,${old}),('00000000-0000-4000-8000-000000000012','43','download','running',1,${old});

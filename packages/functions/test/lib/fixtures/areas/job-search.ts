@@ -66,8 +66,13 @@ const results = (shown: string, geoId: string, listings: Listing[]): StandInPage
     { name: 'Next' },
   ],
 })
-const pageOf = ({ title, company, full, workplace }: Listing): StandInPage => {
-  const text = `${company} looks for a ${title}. `.repeat(12).trim()
+/** How the question starts that asks who hires, which comes whenever a posting was saved. */
+export const whoHiresTask = /decide who the person hired will work for/
+/** What one posting says: its company does not hire for itself. */
+export const onlyPosted = 'We are working with a leading mapping lab to fill this role.'
+const pageOf = ({ id, title, company, full, workplace }: Listing): StandInPage => {
+  const work = `${company} looks for a ${title}. `.repeat(12).trim()
+  const text = id === found.second.id ? `${work} ${onlyPosted}` : work
   return {
     title: `(2) ${title} | ${company} | LinkedIn`,
     text: `${title}\n${full} · 2 weeks ago · 40 people clicked apply\n[90] link "${workplace ?? 'On-site'}"\n# About the job\n${text}`,

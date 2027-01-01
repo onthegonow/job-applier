@@ -1,6 +1,7 @@
 import { load } from 'cheerio'
 import { NotFoundError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
+import { clientRules, postedForOf } from '../employers/posted-for.js'
 import { savedNotes } from '../job-applier/document-evidence.js'
 import { editorSnapshot, hasEditor, renderDraft } from '../job-applier/drafts.js'
 import { listApprovedFormEvidence } from '../job-applier/forms.js'
@@ -10,7 +11,8 @@ import { jobApplierPaths } from '../job-applier/storage.js'
 type Services = Pick<SingletonServices, 'kysely' | 'content' | 'catalogSheets'>
 /** What the person has said about their own work. Nothing the app drafted for one job is here. */
 export type Evidence = {
-  role: { company: string; title: string } | null
+  /** `postedFor` only where the company posted the job for somebody else. */
+  role: { company: string; title: string; postedFor?: string } | null
   round: string
   resume: string
   answers: string[]
@@ -58,14 +60,20 @@ export async function candidateEvidence(
       ? kysely
           .selectFrom('jobApplierJobs as j')
           .innerJoin('jobApplierCompanies as c', 'c.companyId', 'j.companyId')
-          .select(['c.name as company', 'j.title'])
+          .select(['c.name as company', 'j.title', 'j.postedForJson', 'j.postedForChoiceJson'])
           .where('j.jobId', '=', jobId)
           .executeTakeFirst()
       : undefined,
   ])
   const lines = resume.split('\n').map((line) => line.replace(/\s+/g, ' ').trim())
+  const client = postedForOf(role)
   return {
-    role: role ?? null,
+    role: role
+      ? {
+          ...{ company: role.company, title: role.title },
+          ...(client && { postedFor: clientRules(role.company, client) }),
+        }
+      : null,
     round,
     resume: lines.filter(Boolean).join('\n'),
     answers: approved.map((each) => each.question + ' — ' + each.answer),

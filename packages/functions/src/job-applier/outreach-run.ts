@@ -4,6 +4,7 @@ import { MissingServiceError } from '#pikku/error'
 import type { SingletonServices } from '../application-types.js'
 import type { ContentService } from '@pikku/core/services'
 import { z } from 'zod'
+import { clientNote } from '../employers/posted-for.js'
 import { defaultApprovalSeconds } from '../lib/outreach-approval.js'
 import { hasEnded } from '../lib/start-once.js'
 import { retryAfter } from '../mail/windows.js'
@@ -516,7 +517,7 @@ export async function startSearch(
   const task = await start(s, {
     ...linkedInTask(step),
     capability: 'browser.read',
-    prompt: searchPrompt(context),
+    prompt: searchPrompt(context, job.postedFor && clientNote(job.company, job.postedFor)),
     schema: SearchAnswer,
     thread: {
       title: 'Job Applier · LinkedIn outreach review',

@@ -1,4 +1,5 @@
 import { Criterion } from './assessment.schemas.js'
+import { PostedFor } from '../employers/employers.schemas.js'
 import { CompanyId, CompanyLookup } from './company.schemas.js'
 import { EarlierVersions, SubmissionReview } from '../submissions/review.schemas.js'
 import { Triage } from './search-priorities.schemas.js'
@@ -83,6 +84,8 @@ export const TrackerRow = JobState.extend({
   company: z.string(),
   companyId: CompanyId,
   companyInfo: CompanyLookup,
+  /** Only when the company did not post it for itself: who the job is really with. */
+  postedFor: PostedFor.optional(),
   ageAtCapture: z.string().nullable(),
   compensation: z.string().nullable(),
   url: z.string(),

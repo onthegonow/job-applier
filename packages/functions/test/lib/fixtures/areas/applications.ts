@@ -169,6 +169,8 @@ export async function seedApplications(db: Kysely<DB>) {
         source: job.id === jobIds.interview ? 'Recruiter' : 'LinkedIn',
         location: job.location,
         archivePath: job.id === jobIds.interview ? null : `archive/${job.id}/0001-synthetic.html`,
+        // Read already for who hires, so the app does not ask at launch.
+        postedForSource: `archive/${job.id}/0001-synthetic.html`,
         ageAtCapture: job.id === jobIds.interview ? null : `${i + 1} days ago`,
         compensation: job.pay ?? null,
         score: job.score ?? null,

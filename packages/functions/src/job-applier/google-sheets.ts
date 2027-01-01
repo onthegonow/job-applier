@@ -8,6 +8,8 @@ export type SheetUpdate = { range: string; values: SheetValue[][] }
 export type GoogleSheetsGateway = {
   read(range: string): Promise<unknown[][]>
   write(updates: SheetUpdate[]): Promise<void>
+  /** The jobs that their company only posted, each with the name of the client, or '' without one. */
+  clients?(): Promise<Record<string, string>>
 }
 
 export function googleSheetsGateway(

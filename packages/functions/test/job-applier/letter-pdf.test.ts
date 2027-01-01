@@ -326,7 +326,12 @@ void test('a job told in the chat gets its résumé, letter, PDFs and review', a
   // Answers the next task, as a worker of the assistant would.
   const queue = taskQueue(db)
   const tasks = () =>
-    db.selectFrom('jobApplierAssistantTasks').select('taskId').where('state', '=', 'waiting')
+    db
+      .selectFrom('jobApplierAssistantTasks')
+      .select('taskId')
+      .where('state', '=', 'waiting')
+      // Asked in between, whenever a posting was saved.
+      .where('prompt', 'not like', '%decide who the person hired%')
   const answerNext = async (answer: (prompt: string) => object, about = '') => {
     const task = await until('a task ' + about, () =>
       tasks()

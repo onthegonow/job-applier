@@ -184,7 +184,7 @@ export function AppShell() {
                 )}
                 {/* A select holds no link, so the employer stands beside it. Outreach names it itself. */}
                 {about && path !== '/app/outreach' && (
-                  <div className="line-clamp-1 max-w-24 shrink-0 text-sm font-medium break-all max-sm:hidden xl:max-w-48">
+                  <div className="line-clamp-1 max-w-24 shrink-0 text-sm font-medium break-all max-sm:hidden xl:max-w-64">
                     <CompanyLink jobId={about.id} size="words" />
                   </div>
                 )}

@@ -42,6 +42,8 @@ export type MailAnswer = z.infer<typeof MailAnswer>
 export type Application = {
   jobId: string
   company: string
+  /** Who the job is really with, where the company only posted it. */
+  postedFor?: string
   role: string
   status: string
   applied: string
@@ -104,6 +106,11 @@ Saved message IDs: ${JSON.stringify(known)}`
   return [
     instructions,
     work,
+    ...(applications.some(({ postedFor }) => postedFor)
+      ? [
+          'Where an application has `postedFor`, its `company` only posted the job for that client. A message about it can come from either, and name either.',
+        ]
+      : []),
     'Applications: ' + JSON.stringify(applications),
     'Earlier filings, newest first: ' + JSON.stringify(filings),
     ...(supplied

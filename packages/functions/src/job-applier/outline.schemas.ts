@@ -177,6 +177,8 @@ export const DocumentContext = GenerationKey.extend({
   profileFacts: z.array(z.string()),
   voiceReference: z.string().trim().min(1).max(12000).optional(),
   companyInfo: z.string(),
+  /** Only when the company did not post the job for itself: who it is with, as the writer is told. */
+  postedFor: z.string().optional(),
   /** For a letter: the earlier one that it adapts. */
   baseLetter: BaseLetter.optional(),
   requirements: z.array(RequirementQuote),

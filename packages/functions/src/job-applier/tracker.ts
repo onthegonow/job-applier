@@ -1,4 +1,5 @@
 import { installedAssistants } from '../providers/detect.js'
+import { postedForOf } from '../employers/posted-for.js'
 import { automationRefusal } from '../providers/settings.js'
 import { previewMode } from '../lib/preview.js'
 import { ensureResumeReady, jobRegion, soleRegion } from './drafts.js'
@@ -333,6 +334,7 @@ export async function readTracker(
       company,
       companyId,
       companyInfo: lookupOf(record),
+      postedFor: postedForOf(record) ?? undefined,
       title,
       score,
       preliminary: known === null && score !== null,

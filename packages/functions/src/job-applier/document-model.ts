@@ -53,6 +53,9 @@ const block = (preferences: string) => (preferences ? [preferences] : [])
 /** Only what the person asked for. The app counts pages and says so, but refuses nothing. */
 const length = (pages: number) =>
   `The applicant wants the whole résumé on at most ${pages} ${pages === 1 ? 'page' : 'pages'}. Follow this as an instruction: where the text is likely to run over, make edits that shorten it, and add no length. Never drop a fact that a top priority needs.`
+/** Follows the sentence on who a job is with that its company only posted for somebody else. */
+const postedForRule =
+  ' This outranks every other rule here: where one asks for the employer, its name, its work or a reason to join it, that is the client.'
 const stageRequest = (stage: Stage, data: Context, prompt: string, preferences: string) => ({
   effort: stage === 'Review and amend' ? ('high' as const) : ('medium' as const),
   prompt: [
@@ -64,6 +67,7 @@ const stageRequest = (stage: Stage, data: Context, prompt: string, preferences: 
           ...(data.approvedLines?.length ? [letterLines] : []),
         ]
       : [resumePrompt]),
+    ...(data.postedFor ? [data.postedFor + postedForRule] : []),
     ...(data.maxPages ? [length(data.maxPages)] : []),
     ...block(preferences),
     data.baseLetter ? prompt.replace(letterReviewPrompt, baseReviewPrompt) : prompt,

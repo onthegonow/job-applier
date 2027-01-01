@@ -78,10 +78,16 @@ export const discoveryScoringScenario = pikkuScenario<void, void>({
     const { added } = await scenario.when('searches', 'searchesNow', undefined, {
       virtualUser: visitor,
     })
-    await scenario.when(
+    const last = await scenario.when(
       'scores the new ones',
       'scoresTheJobs',
       { scored: scored + added, again: added },
+      { virtualUser: assistant },
+    )
+    await scenario.then(
+      'one is for a client',
+      'learnsWhoHires',
+      { asked: last.asked },
       { virtualUser: assistant },
     )
     await scenario.then('nothing is left', 'hasNothingToDo', undefined, { virtualUser: assistant })

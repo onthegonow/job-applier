@@ -151,7 +151,12 @@ export const FormField = z.object({
   privacy: z.boolean(),
   suggestion: AnswerSuggestion.optional(),
 })
-export const FormDetail = FormSummary.extend({ html: z.string(), fields: z.array(FormField) })
+export const FormDetail = FormSummary.extend({
+  html: z.string(),
+  fields: z.array(FormField),
+  /** Only where the company just posted the job for somebody else: who it is with, for an answer. */
+  postedFor: z.string().optional(),
+})
 export const AnswerInput = FormRef.extend({
   resumeSource: ResumeSource.optional(),
   questionId: FormId,
