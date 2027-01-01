@@ -46,7 +46,9 @@ export type StandInPage = {
 
 const program = String.raw`
 const fs = require('node:fs')
-const cookie = process.argv.find((each) => each.startsWith('--user-data-dir=')).slice(16) + '/signed-in'
+const folder = process.argv.find((each) => each.startsWith('--user-data-dir=')).slice(16)
+const cookie = folder + '/signed-in'
+fs.writeFileSync(folder + '/arguments.json', JSON.stringify(process.argv.slice(2)))
 let signedIn = fs.existsSync(cookie)
 const tabs = new Map()
 let last = 0
