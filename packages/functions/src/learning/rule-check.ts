@@ -94,12 +94,7 @@ export const isLearned = (origin: z.infer<typeof Rule>['origin']) =>
  */
 export function ruleProblem(
   rule: Pick<z.infer<typeof Rule>, 'text' | 'kind' | 'origin'>,
-  known: {
-    employers: string[]
-    titles: string[]
-    names: string[]
-    resumes: string[]
-  },
+  known: { employers: string[]; titles: string[]; names: string[]; resumes: string[] },
 ): RuleProblem | undefined {
   const { kind, origin } = rule
   const text = cleanRule(rule.text)
