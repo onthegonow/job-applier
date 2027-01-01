@@ -4,7 +4,7 @@ import {
   getSuggestionKey,
   getInlineSuggestionData,
 } from '@platejs/suggestion'
-import type { SlateEditor, Value, TText } from 'platejs'
+import type { SlateEditor, TElement, Value, TText } from 'platejs'
 import { diffWordsWithSpace } from 'diff'
 import type { ReusedLine } from '../lib/line-targets'
 import { idOf, type Suggestion } from './suggestion'
@@ -101,20 +101,49 @@ export function insertSentence(editor: SlateEditor, text: string) {
   })
 }
 
-type Authored = { field: string; added: string; removed: string; reused?: ReusedLine }
+type Break = { id: string; createdAt: number }
+/** Plate's mark of a suggested line break. It is on the bullet before the one it adds. */
+export function breakOf(block?: TElement) {
+  const mark = block?.suggestion as (Break & { type: string; isLineBreak?: boolean }) | undefined
+  return mark?.isLineBreak && mark.type === 'insert' ? mark : undefined
+}
+
+type Authored = {
+  field: string
+  added: string
+  removed: string
+  reused?: ReusedLine
+  /** Whether it is a bullet of its own. */
+  bullet?: boolean
+}
+/** What is accepted. Until a suggested break is, the text after it still belongs to the field before. */
 export function project(value: Value) {
   const fields: Fields = {}
   const authored = new Map<string, Authored>()
   const pending = new Set<string>()
+  let bullet: Break | undefined
+  let before = ''
   for (const block of value) {
     if (typeof block.field !== 'string') continue
     const field = block.field
-    fields[field] = block.children
+    const added = bullet
+    if (added) {
+      const shown = block.children.filter(
+        (leaf) => getInlineSuggestionData(leaf)?.type !== 'remove',
+      )
+      const text = shown.map((leaf) => leaf.text).join('')
+      pending.add(added.id)
+      authored.set(added.id, { field, added: text, removed: '', bullet: true })
+      fields[field] = ''
+    } else before = field
+    bullet = breakOf(block)
+    fields[before] = added ? fields[before] : ''
+    fields[before] += block.children
       .map((leaf) => {
         const proposal = getInlineSuggestionData(leaf)
         if (proposal) {
           pending.add(proposal.id)
-          if (proposal.userId === 'local') {
+          if (proposal.userId === 'local' && !authored.get(proposal.id)?.bullet) {
             const { reused } = proposal as { reused?: ReusedLine }
             const item = authored.get(proposal.id) ?? { field, added: '', removed: '', reused }
             if (proposal.type === 'insert') item.added += leaf.text
@@ -149,10 +178,43 @@ export function withoutMarks(value: Value, shown: ReadonlySet<string>): Value {
   })
 }
 
+/**
+ * The person's own open changes, put in a document that was made anew, such as for the assistant's
+ * next suggestions. A line that says something else by now keeps none. Where they changed the line
+ * itself, theirs stands in place of the assistant's.
+ */
+export function carryOwn(fresh: Value, old: Value): Value {
+  const saved = project(fresh).fields
+  const groups = new Map<unknown, Value>()
+  let group: Value = []
+  for (const block of withoutMarks(old, new Set())) {
+    if (!breakOf(group.at(-1))) groups.set(block.field, (group = []))
+    group.push(block)
+  }
+  return fresh.flatMap((block) => {
+    const field = String(block.field)
+    const own = groups.get(field)
+    if (!own) return [block]
+    const { fields, authored } = project(own)
+    const [first, ...added] = own
+    if (!authored.size || fields[field] !== saved[field]) return [block]
+    if (added.some((each) => String(each.field) in saved)) return [block]
+    const onlyAdds =
+      !first.children.some((leaf) => getInlineSuggestionData(leaf)) &&
+      first.children.map(({ text }) => text).join('') === saved[field]
+    return onlyAdds ? [{ ...block, suggestion: first.suggestion }, ...added] : own
+  })
+}
+
 export function resolveSuggestions(editor: SlateEditor, ids: string[], accept: boolean) {
   const transform = accept ? acceptSuggestion : rejectSuggestion
   editor.tf.withNewBatch(() => {
-    for (const id of ids)
+    for (const id of ids) {
+      const at = accept ? -1 : editor.children.findIndex((block) => breakOf(block)?.id === id)
+      const kept = at >= 0 && {
+        field: editor.children[at].field,
+        suggestion: editor.children[at + 1]?.suggestion,
+      }
       transform(editor, {
         keyId: getSuggestionKey(id),
         suggestionId: id,
@@ -160,5 +222,8 @@ export function resolveSuggestions(editor: SlateEditor, ids: string[], accept: b
         type: 'replace',
         createdAt: new Date(1),
       })
+      // Both are one bullet again: the first one's field, and the break after the second.
+      if (kept) editor.tf.setNodes(kept, { at: [at] })
+    }
   })
 }

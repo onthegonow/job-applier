@@ -1,7 +1,9 @@
 import { createPlatePlugin } from 'platejs/react'
 import { SuggestionPlugin } from '@platejs/suggestion/react'
-import { getInlineSuggestionData } from '@platejs/suggestion'
+import { getInlineSuggestionData, getSuggestionKey } from '@platejs/suggestion'
+import { nanoid } from 'platejs'
 import { nextBulletKey } from '../lib/resume-bullets'
+import { breakOf } from './model'
 
 const blocks = 'li,p,div,h1,h2,h3,h4,h5,h6,section,article,header,footer,main,body'
 
@@ -106,6 +108,7 @@ export function fixedFields(bullets: Set<string>, places = new Map<string, Place
         deleteForward,
         insertBreak,
         setNodes,
+        unsetNodes,
         removeNodes,
       },
     }) => {
@@ -140,12 +143,42 @@ export function fixedFields(bullets: Set<string>, places = new Map<string, Place
           editor.tf.collapse({ edge: 'start' })
         })
       }
+      const direct = (change: () => void) =>
+        editor.getApi(SuggestionPlugin).suggestion.withoutSuggestions(change)
+      const mark = (id = nanoid(), createdAt = Date.now()) => {
+        const userId = editor.getOption(SuggestionPlugin, 'currentUserId')!
+        return { id, createdAt, type: 'insert' as const, userId }
+      }
+      /** The suggestion that adds the bullet, while it is open. */
+      const addedBy = (index: number) => breakOf(editor.children[index - 1])
+      function setBreak(index: number, suggestion: ReturnType<typeof breakOf>) {
+        if (suggestion) setNodes({ suggestion }, { at: [index] })
+        else unsetNodes('suggestion', { at: [index] })
+      }
       return {
         transforms: {
           insertText(text, options) {
             deleteJoined()
             const row = selected()
             if (!row) return
+            const added = addedBy(row.index)
+            const { anchor } = row.selection
+            // Plate would give text before a suggested bullet to that bullet's suggestion.
+            const apart =
+              editor.getOption(SuggestionPlugin, 'isSuggesting') &&
+              breakOf(editor.children[row.index]) &&
+              editor.api.isCollapsed() &&
+              editor.api.isEnd(anchor, [row.index]) &&
+              getInlineSuggestionData(editor.children[row.index].children[anchor.path[1]])?.type !==
+                'insert'
+            if (added || apart) {
+              if (editor.api.isExpanded()) editor.tf.deleteFragment()
+              const data = mark(added?.id, added?.createdAt)
+              const leaf = { text, suggestion: true, [getSuggestionKey(data.id)]: data }
+              return direct(() =>
+                editor.tf.insertNodes(leaf, { at: editor.selection!, select: true }),
+              )
+            }
             if (
               !editor.getOption(SuggestionPlugin, 'isSuggesting') &&
               editor.api.isCollapsed() &&
@@ -165,12 +198,14 @@ export function fixedFields(bullets: Set<string>, places = new Map<string, Place
             const row = selected()
             if (!row) return
             if (!editor.api.isStart(row.selection.anchor, [row.index])) return deleteBackward(unit)
-            if (
-              !editor.getOption(SuggestionPlugin, 'isSuggesting') &&
-              row.field.includes('b') &&
-              editor.api.string([row.index]) === ''
-            )
-              removeNodes({ at: [row.index] })
+            if (row.field.includes('b') && editor.api.string([row.index]) === '')
+              // A suggested break after it moves up, so that the next bullet stays a suggestion.
+              direct(() =>
+                editor.tf.withNewBatch(() => {
+                  setBreak(row.index - 1, breakOf(editor.children[row.index]))
+                  removeNodes({ at: [row.index] })
+                }),
+              )
             else if (joined(row.index - 1, row.index)) {
               editor.tf.select(editor.api.end([row.index - 1])!)
               editor.tf.deleteBackward(unit)
@@ -189,23 +224,33 @@ export function fixedFields(bullets: Set<string>, places = new Map<string, Place
             deleteJoined()
             const row = selected()
             if (!row) return
-            if (
-              editor.getOption(SuggestionPlugin, 'isSuggesting') ||
-              !bullets.has(row.field.split('b')[0])
-            )
-              return insertText('\n')
+            if (!bullets.has(row.field.split('b')[0])) return insertText('\n')
+            // An open prompt of the assistant is not shown in the line, so it stays there.
+            const end = editor.api.end([row.index])!
+            const rest = editor.api.string({ anchor: row.selection.focus, focus: end })
+            if (editor.api.isCollapsed() && /^ \[\[[^\]]*\]\]$/.test(rest)) editor.tf.select(end)
+            const suggested =
+              editor.getOption(SuggestionPlugin, 'isSuggesting') || addedBy(row.index)
             const next = nextBulletKey(
               row.field,
               editor.children[row.index + 1]?.field as string | undefined,
             )
             editor.tf.withNewBatch(() => {
-              insertBreak()
-              setNodes({ field: next }, { at: [row.index + 1] })
+              if (editor.api.isExpanded()) editor.tf.deleteFragment()
+              direct(() => {
+                insertBreak()
+                setNodes({ field: next }, { at: [row.index + 1] })
+                setBreak(row.index, suggested ? { ...mark(), isLineBreak: true } : undefined)
+                if (editor.api.string([row.index + 1])) return
+                // Without the marks of the text before it.
+                editor.tf.replaceNodes({ text: '' }, { at: [row.index + 1], children: true })
+                editor.tf.select(editor.api.start([row.index + 1])!)
+              })
             })
           },
           insertData(data) {
             deleteJoined()
-            if (selected()) insertText(data.getData('text/plain'))
+            if (selected()) editor.tf.insertText(data.getData('text/plain'))
           },
         },
       }

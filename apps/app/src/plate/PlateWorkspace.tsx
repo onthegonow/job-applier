@@ -13,13 +13,24 @@ import {
   ParagraphPlugin,
   PlateElement,
   PlateLeaf,
+  useEditorRef,
+  useEditorSelector,
   usePlateEditor,
   type PlateElementProps,
   type PlateLeafProps,
 } from 'platejs/react'
 import { getInlineSuggestionData } from '@platejs/suggestion'
 import { SuggestionPlugin } from '@platejs/suggestion/react'
-import { Eye, Pen, PencilLine, ChevronDown, Check, X, MessageSquareText } from 'lucide-react'
+import {
+  Eye,
+  ListPlus,
+  Pen,
+  PencilLine,
+  ChevronDown,
+  Check,
+  X,
+  MessageSquareText,
+} from 'lucide-react'
 import { Editor, EditorContainer } from '@project/blocks/ui/editor'
 
 import {
@@ -40,6 +51,7 @@ import { focused, useLanding } from '@/lib/landing'
 import { setLineTarget } from '@/lib/line-targets'
 import { usePaneOpen } from '@/lib/pane'
 import { Reused } from '@/components/Reused'
+import { Hint } from '@/components/Hint'
 import { markPrompts } from '@/lib/passages'
 import {
   type Discussion,
@@ -56,7 +68,14 @@ import type { TText, Value } from 'platejs'
 import type { AnnotationInput } from '../../../../packages/functions/src/job-applier/annotations.schemas'
 import { idOf, type Suggestion } from './suggestion'
 import { EditGroups, Impact } from './SuggestionPanel'
-import { insertSentence, makeDocument, project, resolveSuggestions, suggestLine } from './model'
+import {
+  breakOf,
+  insertSentence,
+  makeDocument,
+  project,
+  resolveSuggestions,
+  suggestLine,
+} from './model'
 
 type LineStyle = { className: string; lead?: string; end?: string; joined?: boolean }
 const Styles = createContext(new Map<string, LineStyle>())
@@ -144,6 +163,7 @@ function Field(props: PlateElementProps) {
         'data-lead': line?.lead,
         'data-end': line?.end,
         'data-joined': line?.joined,
+        'data-break': breakOf(props.element) && '',
       }}
       className={line?.className ?? 'mb-4 text-base'}
     />
@@ -162,6 +182,35 @@ function Edit(props: PlateLeafProps) {
         change?.type === 'remove' ? 'bg-score-low text-score-ink' : 'bg-score-high text-score-ink'
       }
     />
+  )
+}
+/** Adds a bullet below the one with the cursor, as Enter does at its end. */
+function AddBullet({ bullets, disabled }: { bullets: Set<string>; disabled: boolean }) {
+  const editor = useEditorRef()
+  const at = useEditorSelector(
+    ({ selection, children }) => {
+      const index = selection?.focus.path[0] ?? -1
+      return bullets.has(String(children[index]?.field).split('b')[0]) ? index : -1
+    },
+    [bullets],
+  )
+  return (
+    <Hint text={m.lab__addBulletHint()}>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={disabled || at < 0}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => {
+          editor.tf.select(editor.api.end([at])!)
+          editor.tf.insertBreak()
+          editor.tf.focus()
+        }}
+      >
+        <ListPlus />
+        {m.lab__addBullet()}
+      </Button>
+    </Hint>
   )
 }
 export type { Suggestion }
@@ -233,9 +282,18 @@ export function PlateWorkspace({
   const [mode, setMode] = useState(pending.size ? 'suggestion' : 'editing')
   const [showComments, toggleComments] = usePaneOpen('plate:' + kind + ':comments', true)
   const modes = [
-    { value: 'editing', label: m.lab__editing(), icon: Pen },
-    { value: 'suggestion', label: m.lab__suggesting(), icon: PencilLine },
-    { value: 'viewing', label: m.lab__viewing(), icon: Eye },
+    {
+      ...{ value: 'editing', label: m.lab__editing(), note: m.lab__editingNote() },
+      ...{ icon: Pen, variant: 'outline' as const },
+    },
+    {
+      ...{ value: 'suggestion', label: m.lab__suggesting(), note: m.lab__suggestingNote() },
+      ...{ icon: PencilLine, variant: 'success' as const },
+    },
+    {
+      ...{ value: 'viewing', label: m.lab__viewing(), note: m.lab__viewingNote() },
+      ...{ icon: Eye, variant: 'secondary' as const },
+    },
   ]
   const readOnly = locked || mode === 'viewing' || print
   const chosen = modes.find((opt) => opt.value === mode)!
@@ -268,7 +326,7 @@ export function PlateWorkspace({
             ? m.changes__added()
             : m.changes__removed(),
     }))
-  for (const [id, { field, added, removed, reused }] of authored) {
+  for (const [id, { field, added, removed, reused, bullet }] of authored) {
     if (reused) {
       const { text, from: approvedFor, requirementIds } = reused
       const reason = m.lab__replacement({ removed: fields[field] })
@@ -280,8 +338,9 @@ export function PlateWorkspace({
       field,
       text: added || removed,
       requirementIds: [],
-      reason:
-        added && removed
+      reason: bullet
+        ? m.lab__newBullet()
+        : added && removed
           ? m.lab__replacement({ removed })
           : added
             ? m.lab__inserted()
@@ -366,9 +425,12 @@ export function PlateWorkspace({
   useEffect(() => {
     if (!reuseKey) return
     const open = new Set(
-      value.flatMap(({ field, children }) =>
-        typeof field === 'string' && children.some((leaf) => getInlineSuggestionData(leaf))
-          ? [field]
+      value.flatMap((block, index) =>
+        typeof block.field === 'string' &&
+        (breakOf(block) ||
+          breakOf(value[index - 1]) ||
+          block.children.some((leaf) => getInlineSuggestionData(leaf)))
+          ? [block.field]
           : [],
       ),
     )
@@ -434,7 +496,7 @@ export function PlateWorkspace({
               {!locked && (
                 <DropdownMenu modal={false}>
                   <DropdownMenuTrigger asChild>
-                    <Button size="sm" variant="outline">
+                    <Button size="sm" variant={chosen.variant}>
                       <chosen.icon />
                       {chosen.label}
                       <ChevronDown />
@@ -459,6 +521,12 @@ export function PlateWorkspace({
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
+              {!locked && (
+                <span role="status" className="text-xs text-muted-foreground">
+                  {chosen.note}
+                </span>
+              )}
+              {!!bullets.size && <AddBullet bullets={bullets} disabled={readOnly} />}
               <Button
                 size="sm"
                 variant="outline"
@@ -478,6 +546,11 @@ export function PlateWorkspace({
                 </span>
               )}
             </Card>
+            {!!authored.size && (
+              <p role="status" className="px-3 text-xs text-muted-foreground">
+                {m.lab__notPrinted({ count: authored.size })}
+              </p>
+            )}
             <div
               ref={refs}
               className={

@@ -6,7 +6,7 @@ import { usePaneScroll } from '@/lib/pane'
 import { PdfPreview } from '@/components/editor/PdfPreview'
 import { m } from '@/i18n/messages'
 import { PlateWorkspace, type Entry, type PlateSnapshot } from './PlateWorkspace'
-import { project, withoutMarks } from './model'
+import { carryOwn, makeDocument, project, withoutMarks } from './model'
 import { idOf } from './suggestion'
 
 type Props = Omit<
@@ -23,17 +23,32 @@ type Props = Omit<
   /** What the PDF is made of, and how. There is none of an empty document. */
   pdf?: { version: string; print: () => Promise<{ base64: string }> }
 }
-function restore(raw: string, fields: Props['fields'], given: Props['changes']) {
+type Source = { version: string; snapshot: string; earlier?: string }
+function restore(
+  { snapshot, earlier }: Source,
+  { fields, changes: given, html }: Pick<Props, 'fields' | 'changes' | 'html'>,
+) {
+  const raw = snapshot || earlier
   if (!raw) return
   const state = JSON.parse(raw) as PlateSnapshot
   const accepted = project(state.value).fields
   // External edits supersede markup. Never replace the canonical document on load.
   if (
+    !snapshot ||
     [...Object.keys(accepted), ...Object.keys(fields)].some(
       (k) => (fields[k] ?? '') !== (accepted[k] ?? ''),
     )
-  )
-    return
+  ) {
+    if (!html) return
+    // What the person suggested on a line that is still the same stays open.
+    const order = Array.from(html.matchAll(/data-field="([^"]+)"/g), ([, field]) => field)
+    const value = carryOwn(makeDocument(fields, given, order), state.value)
+    const { authored, pending } = project(value)
+    if (!authored.size) return
+    const kept = JSON.stringify(value)
+    const discussions = state.discussions.filter(({ id }) => kept.includes(id))
+    return { ...state, changes: given, value, discussions, pending: [...pending], decided: {} }
+  }
   const { changes = given } = state
   const value = withoutMarks(state.value, new Set(changes.map(idOf)))
   return { ...state, changes, value, pending: [...project(value).pending] }
@@ -66,10 +81,15 @@ function Session({
   commit,
   pdf,
   ...editor
-}: Props & { source: { version: string; snapshot: string } }) {
-  const [initial] = useState(() => restore(source.snapshot, editor.fields, editor.changes))
+}: Props & { source: Source }) {
+  const [initial] = useState(() => restore(source, editor))
   const [changes] = useState(initial?.changes ?? editor.changes)
-  const [outdated] = useState(editor.outdated)
+  // Those of the assistant on a line that the person is changing are left out as well.
+  const [outdated] = useState(
+    () =>
+      (editor.outdated ?? 0) +
+      (initial ? changes.filter((each) => !initial.pending.includes(idOf(each))).length : 0),
+  )
   const previous = useRef(initial?.pending ?? changes.map(idOf))
   const version = useRef(source.version)
   const [next, setNext] = useState<PlateSnapshot>()

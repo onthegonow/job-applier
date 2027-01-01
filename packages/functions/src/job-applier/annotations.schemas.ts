@@ -18,4 +18,6 @@ export const AnnotationResult = z.object({
   version: z.string(),
   snapshot: z.string(),
   conflict: z.boolean(),
+  /** The last markup of an earlier run, while this one has none: the person's open changes go on. */
+  earlier: z.string().optional(),
 })
