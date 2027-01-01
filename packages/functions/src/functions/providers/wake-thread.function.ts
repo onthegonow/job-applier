@@ -9,7 +9,7 @@ import {
   wakeMessage,
 } from '../../job-applier/lead-feed.js'
 import { isPaused } from '../../job-applier/pause.js'
-import { digest, jobApplierPaths } from '../../job-applier/storage.js'
+import { digest } from '../../job-applier/storage.js'
 import { hasNews, noteNews, offerNews } from '../../job-applier/thread-news.js'
 import { nextRun } from '../../lib/start-once.js'
 import { refuseInPreview } from '../../lib/preview.js'
@@ -86,7 +86,7 @@ export const sendWake = pikkuSessionlessFunc({
     const news = await offerNews(services, thread)
     if (!news || !(await claimWake(kysely, thread))) return { message: 'settled' as const }
     const { wakeThread } = await providerFor(kysely, 'lead.wake', main.assistant)
-    const text = wakeMessage(appName(jobApplierPaths().root), news)
+    const text = wakeMessage(appName, news)
     try {
       await wakeThread!(
         thread,
