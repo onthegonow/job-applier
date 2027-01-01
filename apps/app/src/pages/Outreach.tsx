@@ -19,7 +19,7 @@ import {
   Users,
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@project/blocks/ui/avatar'
-import { CompanyIn } from '@/components/CompanySheet'
+import { CompanyIn, CompanyLink, type Contact } from '@/components/CompanySheet'
 import { AssistantNotice } from '@/components/AssistantNotice'
 import { focused, useLanding } from '@/lib/landing'
 import { useAutomationRefusal } from '@/lib/provider'
@@ -91,6 +91,35 @@ function Context({ person }: { person: { context?: string; mutualProfiles?: Pers
         asI18n(text)
       )}
     </p>
+  )
+}
+/** The title of a contact, with the company they work at as its link. */
+function Role({
+  lead: { role, company, companyId, relation, source },
+  job,
+  size,
+}: {
+  lead: Contact
+  job: Job
+  size: 'words' | 'words-xs'
+}) {
+  const at = company ? role.indexOf(company) : -1
+  // Their profile text can name it where the title does not.
+  const [before, after] =
+    at < 0 ? [role + ' · ', ''] : [role.slice(0, at), role.slice(at + company!.length)]
+  if (!company || (at < 0 && !companyId)) return asI18n(role)
+  const within = { employer: job.company, relation, source }
+  return (
+    <>
+      {asI18n(before)}
+      <CompanyLink
+        name={company}
+        {...(companyId ? { of: { companyId, name: company, within } } : { jobId: job.id })}
+        beside="left"
+        size={size}
+      />
+      {asI18n(after)}
+    </>
   )
 }
 function Board({ job }: { job: Job }) {
@@ -302,7 +331,10 @@ function Board({ job }: { job: Job }) {
                 <div className="pointer-events-auto max-w-full">
                   <Profile person={l} />
                 </div>
-                <p className="text-xs text-muted-foreground">{asI18n(l.role)}</p>
+                {/* The rest of the card picks the person, so only the name of the company is a link. */}
+                <p className="text-xs text-muted-foreground *:pointer-events-auto">
+                  <Role lead={l} job={job} size="words-xs" />
+                </p>
                 <Context person={l} />
                 <span className="flex w-full flex-wrap items-center gap-2 text-xs">
                   {(l.connection === 'connected' ||
@@ -373,7 +405,9 @@ function Board({ job }: { job: Job }) {
                   <h3>
                     <Profile person={lead} />
                   </h3>
-                  <p className="text-sm text-muted-foreground">{asI18n(lead.role)}</p>
+                  <p className="text-sm text-muted-foreground">
+                    <Role lead={lead} job={job} size="words" />
+                  </p>
                   {lead.mailUpdate && <p className="text-sm">{asI18n(lead.mailUpdate)}</p>}
                 </div>
                 {lead.photo && (

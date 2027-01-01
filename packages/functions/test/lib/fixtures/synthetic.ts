@@ -29,6 +29,8 @@ import type { DB } from '#job-db/schema.gen.js'
 
 export const migrations = fileURLToPath(new URL('../../../../../db/sqlite', import.meta.url))
 export const lead = {
+  // Read already, so the app does not ask about them at launch.
+  ...{ company: '', relation: 'unknown' as const },
   id: 'https://www.linkedin.com/in/synthetic-person/',
   name: 'Synthetic Person',
   role: 'Recruiter',

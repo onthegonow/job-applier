@@ -19,7 +19,7 @@ export const outreachScenario = pikkuScenario<void, void>({
     await scenario.when(
       'finds people',
       'answersTasks',
-      { tasks: ['find people to write to', 'write the notes'] },
+      { tasks: ['find people to write to', 'read where they work', 'write the notes'] },
       { virtualUser: assistant },
     )
     const { messages, invitations } = await scenario.then(

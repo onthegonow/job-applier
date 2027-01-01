@@ -25,6 +25,7 @@ import {
   OutreachSearching,
   OutreachSearched,
   OutreachCheck,
+  OutreachCompaniesRead,
   OutreachChecking,
   OutreachCheckAnswer,
   OutreachDue,
@@ -34,6 +35,7 @@ import {
   OutreachDrafted,
   OutreachDrafting,
 } from '../../job-applier/outreach.schemas.js'
+import { askCompanies, companiesDue, saveCompanies } from '../../job-applier/outreach-companies.js'
 import { outreach, saveCaps, type Start } from '../../job-applier/outreach.js'
 import { saveCheck, startCheck } from '../../job-applier/outreach-check.js'
 import { draftsDue, saveDraft, startDraft } from '../../job-applier/outreach-draft.js'
@@ -188,6 +190,21 @@ export const saveLinkedInCheck = pikkuSessionlessFunc({
   output: OutreachSearched,
   func: async ({ kysely, catalogSheets }, data) => saveCheck({ kysely, catalogSheets }, data),
 })
+export const askOutreachCompanies = pikkuSessionlessFunc({
+  description:
+    'Ask where the people found for one application work, from their titles and the posting.',
+  input: OutreachDraft,
+  output: OutreachDrafting,
+  func: async ({ kysely }, data, { workflowStep }) =>
+    askCompanies(kysely, data, stepOf(workflowStep)),
+})
+export const saveOutreachCompanies = pikkuSessionlessFunc({
+  description:
+    'Keep the company of each person, and that it belongs to the employer only with its source.',
+  input: OutreachDraftAnswer,
+  output: OutreachCompaniesRead,
+  func: async ({ kysely }, data) => saveCompanies(kysely, data),
+})
 export const draftOutreachNotes = pikkuSessionlessFunc({
   description:
     'Ask for a draft for each person found, from the messages the person approved before.',
@@ -202,13 +219,15 @@ export const saveOutreachDrafts = pikkuSessionlessFunc({
   output: OutreachDrafted,
   func: async ({ kysely }, data) => saveDraft(kysely, data),
 })
-// Runs after each outreach run and at launch, so somebody a crash left without a draft gets one.
+// Runs after each outreach run and at launch, so somebody a crash left without a draft gets one. It
+// also has it read, once, where people found before that was kept work.
 export const draftOutreachSoon = pikkuVoidFunc({
   description: 'Have a draft written for each person found who has none.',
   func: async ({ kysely, workflowService, logger }, _data, { rpc }) => {
     try {
       if (!workflowService || automationRefusal()) return
-      for (const jobId of (await draftsDue(kysely)).jobIds) {
+      const due = [...(await draftsDue(kysely)).jobIds, ...(await companiesDue(kysely))]
+      for (const jobId of new Set(due)) {
         const work = {
           workflow: 'writeOutreachDrafts',
           key: jobId,

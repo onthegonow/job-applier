@@ -8,6 +8,7 @@ import { getSchema } from '#pikku/utils'
 import { JobId } from '../../schemas/applications/application-cli.schemas.js'
 import { FeedView } from '../../job-applier/inbox.schemas.js'
 import { checkFeed } from '../../job-applier/lead-feed.js'
+import { contactOf, loadBoard } from '../../job-applier/outreach.js'
 import { ActionItem, WorkItem } from '../../job-applier/action-items.schemas.js'
 import { hookTool } from '../../providers/adapters/plugin-files.js'
 import { runsUnasked } from '../../providers/settings.js'
@@ -22,6 +23,18 @@ export const OpportunityView = z.object({
   /** What waits for the person on this opportunity, and what is working on it. */
   items: z.array(ActionItem),
   working: z.array(WorkItem),
+  /** The people to write to on LinkedIn: who they are, and where they work. */
+  contacts: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      state: z.string(),
+      title: z.string(),
+      company: z.string().optional(),
+      companyRelation: z.string().optional(),
+      relationSource: z.string().optional(),
+    }),
+  ),
 })
 export const OperatorToolsInput = z.object({})
 export const OperatorTools = z.object({
@@ -161,23 +174,29 @@ export const Acknowledged = z.object({ acknowledged: z.number(), more: z.boolean
 export const readOpportunity = pikkuSessionlessFunc({
   mcp: true,
   description:
-    'Read one opportunity: its tracker row with progress and browser requests, what waits for the person on it, and the work running for it.',
+    'Read one opportunity: its tracker row with progress and browser requests, what waits for the person on it, the work running for it, and its LinkedIn contacts. A contact can work at a company that belongs to the employer, which `companyRelation` says. They are a right contact for the job, and a message that names their own company is right as well.',
   auth: false,
   input: OpportunityInput,
   output: OpportunityView,
-  func: async (_services, { jobId }, { rpc }) => {
+  func: async ({ kysely }, { jobId }, { rpc }) => {
     // The same two reads the tracker and the tray make, cut down to one opportunity.
-    const [tracker, actions] = await Promise.all([
+    const [tracker, actions, board] = await Promise.all([
       rpc.invoke('readJobTracker', {}),
       rpc.invoke('readActionItems', {}),
+      loadBoard(kysely, jobId),
     ])
     const ofJob = <T extends { jobId: string | null }>(rows: T[]) =>
       rows.filter((row) => row.jobId === jobId)
+    const job = tracker.jobs.find(({ id }) => id === jobId) ?? null
     return {
-      job: tracker.jobs.find((job) => job.id === jobId) ?? null,
+      job,
       activity: ofJob(tracker.activity ?? []),
       items: ofJob(actions.items),
       working: ofJob(actions.working),
+      contacts: (board?.leads ?? []).map((l) => ({
+        ...{ id: l.id, name: l.name, state: l.state },
+        ...contactOf(l, job?.company ?? 'the employer'),
+      })),
     }
   },
 })

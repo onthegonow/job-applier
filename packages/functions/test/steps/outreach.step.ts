@@ -54,6 +54,8 @@ export const seesSomebodyNew = pikkuScenarioStep<void, SentToday>({
     const { from } = now.leads.find(({ id }) => id === newcomer.id)!
     assert.deepEqual([from?.name, from?.same], [written.name, true])
     assert.equal(now.error, undefined)
+    const { company, relation } = now.leads.find(({ id }) => id === newcomer.id)!
+    assert.deepEqual([company, relation], ['Plumb Invented', 'unknown'], 'never a guess')
     const found = now.leads.filter(({ id }) => !people.some((each) => each.id === id))
     assert.deepEqual(
       found.map(({ id, text, state }) => [id, text, state]),
