@@ -261,8 +261,12 @@ export const saveMessageSort = pikkuSessionlessFunc({
   auth: false,
   input: MessageSortAnswer,
   output: MessagesSorted,
-  func: async ({ kysely }, { task }) =>
-    saveSorted(kysely, await collectTask(kysely, task, SortAnswer)),
+  func: async ({ kysely }, { task }, { rpc }) => {
+    const saved = await saveSorted(kysely, await collectTask(kysely, task, SortAnswer))
+    // Drafts wait while messages have to be sorted again.
+    await rpc.invoke('draftOutreachSoon')
+    return saved
+  },
 })
 
 // Runs at launch, after each look at LinkedIn and after each note that is taken in. What a crash
