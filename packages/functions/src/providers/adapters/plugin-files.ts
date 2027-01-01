@@ -12,7 +12,7 @@ export const pluginId = `${pluginName}@${pluginName}`
  * Of both plugins and the code they load from the app. Raise it with every change to any of them,
  * then run `integrations/main-thread.ts`.
  */
-export const pluginVersion = '0.6.13'
+export const pluginVersion = '0.6.14'
 /** A tool of the plugin by its own name, from the name a hook of Claude gives it. */
 export const hookTool = (name: string) =>
   /^mcp__plugin_job-applier_tasks__(\w+)$/.exec(name)?.[1] ?? null

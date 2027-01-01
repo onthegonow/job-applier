@@ -10,6 +10,7 @@ import {
   releaseThread,
   type Binding,
 } from '../../job-applier/lead-feed.js'
+import { appAddress } from '../../job-applier/storage.js'
 import { assistantById } from '../../providers/detect.js'
 import { heardFrom, mainThreadOf, onOldPlugin } from '../../providers/main-thread.js'
 import { readSettings } from '../../providers/settings.js'
@@ -34,6 +35,8 @@ export const ReadMainThreadOutput = z.object({
   isThisThread: z.boolean(),
   /** What this thread should do about it, or null. */
   next: z.string().nullable(),
+  /** Where the app's own pages are, and how the main thread looks at them and shows them. */
+  pages: z.object({ address: z.string(), rules: z.string() }),
 })
 export const BindMainThreadInput = z.object({
   caller: Caller,
@@ -77,17 +80,29 @@ const askThem =
 const leaveIt =
   'The person chose to go without a main thread. Do not ask. If they ask for one here, call bind_main_thread.'
 
+/**
+ * The only full copy of these rules. The run-app skill points here, because an installed plugin can
+ * be older than the app, and only the app knows its address.
+ */
+const pageRules = [
+  'For the main thread. To look at or check a page of the app yourself, open `address` in your own built-in browser, in the background. It changes when the app restarts: then call read_main_thread again. Only look there, and change things with the app’s tools. Without such a browser, read the state with those tools. Never use mouse, keyboard or screen control on Job Applier’s window, and never ask the person for access to the app or the screen for this.',
+  'When you have finished something the person should see or review, such as a résumé, a letter, form answers, outreach messages, search results or an interview reply, show it in their open window. Close your own tab of the app first, because the page could open there instead. Then call `openPage` through call_app_tool, once for each finished piece of work, with the exact page, and with `focus` on the item when there is one. Do not do this for routine background work or in a scheduled check.',
+  'Read the `state` it answers with. Only `open` means that it shows. `offered` means that the person is busy and got a button: do not try again. After `none`, `other` or `unanswered`, tell the person where to find it. Never fall back to screen control.',
+].join('\n')
+
 export const readMainThread = pikkuSessionlessFunc({
-  description: 'Tell an assistant’s thread which thread is the main one and how its check goes.',
+  description:
+    'Tell an assistant’s thread which thread is the main one, how its check goes, and how to look at and show the app’s pages.',
   auth: false,
   readonly: true,
   input: ReadMainThreadInput,
   output: ReadMainThreadOutput,
   func: async ({ kysely }, { caller }) => {
+    const pages = { address: appAddress(), rules: pageRules }
     const binding = await readBinding(kysely)
     if (!binding) {
       const declined = readSettings()?.withoutThread?.includes(caller.assistant)
-      return { mainThread: null, isThisThread: false, next: declined ? leaveIt : askThem }
+      return { mainThread: null, isThisThread: false, next: declined ? leaveIt : askThem, pages }
     }
     const { last } = await heardFrom(kysely, binding)
     const isThisThread = caller.thread === binding.thread
@@ -103,6 +118,7 @@ export const readMainThread = pikkuSessionlessFunc({
         : mainThread.wokenBy === 'heartbeat'
           ? 'The scheduled check of this thread is not running. Look for it among this thread’s scheduled tasks. Turn it on again if it is there. If it is not, call bind_main_thread, which returns what to schedule.'
           : 'Job Applier has not heard from this thread. Its plugin listens again when this turn ends.',
+      pages,
     }
   },
 })

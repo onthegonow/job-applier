@@ -496,8 +496,11 @@ function localOrigin() {
   return origin.origin
 }
 
+/** Where the app's own pages are, in the window and in any browser on this Mac. */
+export const appAddress = () => localOrigin() + '/app'
+
 /** The pinned tab that marks the browser window kept for application forms. */
-export const trackerWindow = () => localOrigin() + '/app#job-applier-window'
+export const trackerWindow = () => appAddress() + '#job-applier-window'
 
 export function localIntakeUrl(path: string) {
   return localOrigin() + (process.env.PIKKU_DATABASE_FILE ? path.slice(4) : path)
