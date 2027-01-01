@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError } from '#pikku/error'
+import { clientNote, postedForOf } from '../employers/posted-for.js'
 import { digest } from '../job-applier/storage.js'
 import { contactOf, queue } from '../job-applier/outreach.js'
 import { JobState } from '../job-applier/tracker.schemas.js'
@@ -99,13 +100,16 @@ async function applications(db: Store): Promise<Application[]> {
     .leftJoin('jobApplierJobs as j', 'j.jobId', 'a.jobId')
     .leftJoin('jobApplierCompanies as c', 'c.companyId', 'j.companyId')
     .select(['a.jobId', 'a.dataJson', 'j.title', 'c.name'])
+    .select(['j.postedForJson', 'j.postedForChoiceJson'])
     .orderBy('a.jobId')
     .execute()
   return rows.map((row) => {
     const state = JobState.parse(JSON.parse(row.dataJson))
+    const client = postedForOf(row)
     return {
       jobId: row.jobId,
       company: row.name ?? '',
+      ...(client && { postedFor: clientNote(row.name ?? '', client) }),
       role: row.title ?? '',
       status: state.status,
       applied: state.applied,

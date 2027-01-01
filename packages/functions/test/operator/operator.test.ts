@@ -62,6 +62,7 @@ const tools: Record<string, string | null> = {
   readActionItems: '/editor/actions',
   readOpportunity: null,
   addJob: null,
+  sayWhoHires: '/editor/who-hires',
   readJobTracker: '/editor/tracker',
   changeJobTracker: '/editor/tracker/change',
   setTrackerArchive: '/editor/tracker/archive',

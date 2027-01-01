@@ -6,6 +6,7 @@ import { editorSnapshot, hasEditor, hasPrompts, jobRegion, parentSnapshot } from
 import { baseLetter } from './base-letter.js'
 import { planLetter, planResume, tailored } from './outline.js'
 import { currentAssessment, savedAnswers, savedNotes } from './document-evidence.js'
+import { clientRules, postedFor } from '../employers/posted-for.js'
 import { listApprovedFormEvidence } from './forms.js'
 import { readJobSearch } from './onboarding.js'
 import { editorRequirements } from './requirements.js'
@@ -22,7 +23,20 @@ async function companyInfo({ kysely }: Services, { id }: Key) {
     .select(['c.product', 'c.summary'])
     .where('j.jobId', '=', id)
     .executeTakeFirst()
-  return [company?.product, company?.summary].filter(Boolean).join(' ')
+  const client = company && (await postedFor(kysely, id))
+  // What the company that only posted it does is no fact about the employer.
+  const employer = !client
+    ? company
+    : client.clientId &&
+      (await kysely
+        .selectFrom('jobApplierCompanies')
+        .select(['product', 'summary'])
+        .where('companyId', '=', client.clientId)
+        .executeTakeFirst())
+  return {
+    companyInfo: employer ? [employer.product, employer.summary].filter(Boolean).join(' ') : '',
+    ...(client && { postedFor: clientRules(company.company, client) }),
+  }
 }
 async function evidence(services: Services, input: Key) {
   const [{ requirements, sourceHash }, company, answers] = await Promise.all([
@@ -40,7 +54,7 @@ async function evidence(services: Services, input: Key) {
   return {
     requirements,
     sourceHash,
-    companyInfo: company,
+    ...company,
     notes,
     answers: answers.map((a) => a.question + ' — ' + a.answer),
   }

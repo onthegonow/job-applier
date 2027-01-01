@@ -157,6 +157,12 @@ void test('the letter keeps its prompts, and rules add one block to a résumé',
     (await prompts('letter')).map((turn) => digest(turn.prompt)),
     letterBefore,
   )
+  const postedFor = 'Example only posted this job.'
+  for (const type of ['letter', 'resume'] as const)
+    assert.match(
+      draftTask({ ...source(type), postedFor }).prompt,
+      /^Example only posted this job\. This outranks every other rule/m,
+    )
   const block = 'Preferences\nR1 (bullet, style): Open with the outcome.'
   const plain = await prompts('resume')
   for (const [i, turn] of (await prompts('resume', block)).entries()) {

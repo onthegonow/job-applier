@@ -358,13 +358,20 @@ void test('new jobs are scored once, and new weights only change the totals', as
     return before === undefined ? undefined : { before, causes, factors }
   }
   assert.equal((await jobs())['101'].score, 25)
+  const client = { posted: true, client: 'a hospital group', named: false }
   await db
     .updateTable('jobApplierJobs')
-    .set({ location: 'Remote, Ohio' })
+    .set({ location: 'Remote, Ohio', postedForJson: JSON.stringify(client) })
     .where('jobId', '=', '101')
     .execute()
   await run('startJobScoring', {})
   await scored(3)
+  // Its company turned out to have posted it for somebody else, who is then the employer.
+  assert.match(
+    provider.calls[3].prompt,
+    /"company":null,.*"industry":"",.*"postedBy":"Zorblatt Clinic","client":"a hospital group"/,
+  )
+  assert.doesNotMatch(provider.calls[2].prompt, /postedBy/)
   const moved = [{ factor: 'salary', before: 0, after: 60 }]
   const facts = { before: 25, causes: ['facts'], factors: moved }
   assert.deepEqual([(await jobs())['101'].score, await change()], [55, facts])
@@ -468,6 +475,8 @@ void test('new jobs are scored once, and new weights only change the totals', as
   const kept = await save({ weights: both })
   assert.equal(kept.weights?.stayingPower, 2)
   assert.deepEqual([(await jobs())['101'].score, provider.calls.length], [score, calls])
+  // The size of a company that only posted the job would say nothing, so it hires for itself again.
+  await db.updateTable('jobApplierJobs').set({ postedForJson: null }).execute()
   await db.updateTable('jobApplierCompanies').set({ employees: '200 people' }).execute()
   await run('startJobScoring', {})
   await until('the facts', async () => !!(await jobs())['101'].triage?.staying?.facts.length)

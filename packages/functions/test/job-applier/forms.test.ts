@@ -445,7 +445,7 @@ void test('résumé-derived drafts suggest a saved fact on another form without 
 })
 
 void test('an earlier answer goes only where the same is asked under the same rules', () => {
-  type Place = { company?: string; location?: string }
+  type Place = { company?: string; client?: string; location?: string }
   const berlin = { company: 'Zorblatt GmbH', location: 'Berlin, Germany' }
   const asked = (jobId: string, label: string, place: Place = berlin): Target => ({
     ...{ id: label + jobId, label, context: '', kind: 'text', level: 'job-specific', options: [] },
@@ -520,6 +520,20 @@ void test('an earlier answer goes only where the same is asked under the same ru
   const sameEmployer = { company: 'Zorblatt', location: 'Berlin, Germany' }
   assert.equal(same('Have you ever worked for us?', sameEmployer), true)
   assert.equal(same('Why are you interested in this role?', sameEmployer), false)
+  // An agency posts for many clients. Each is an employer of its own, and the agency stays one.
+  const clients = ['Plumb', 'Plumb', 'Quince', ''].map((client) => ({ ...sameEmployer, client }))
+  const why = 'Why do you want to work here?'
+  const past = 'Have you ever worked for us?'
+  assert.deepEqual(
+    clients
+      .slice(1)
+      .map((there) => [why, past].map((label) => reused(label, label, clients[0], there))),
+    [
+      [true, true],
+      [false, true],
+      [false, true],
+    ],
+  )
   for (const [one, two] of [
     ['Country of residence', 'Country of citizenship'],
     ['Are you authorized to work here?', 'Do you require sponsorship to work here?'],

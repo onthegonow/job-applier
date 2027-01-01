@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { pikkuScenarioStep } from '#pikku/scenarios'
 import { accepted, standIn } from '../lib/fixtures/flows/assistant.js'
 import { mainThread } from '../lib/fixtures/areas/assistant.js'
-import { answers } from '../lib/fixtures/flows/answers.js'
+import { answers, inBetween } from '../lib/fixtures/flows/answers.js'
 import { eventually, page, plugin } from '../lib/fixtures/flows/calls.js'
 
 /** A stand-in that knows these answers, and what it noted while it gave them. */
@@ -22,6 +22,7 @@ export function assistantFor(names: string[]) {
       answer: typeof answer === 'function' ? (task) => answer(task, note) : answer,
     })
   }
+  assistant.on({ ...inBetween, name: 'in between' })
   return { assistant, notes }
 }
 
@@ -56,6 +57,8 @@ export const hasNothingToDo = pikkuScenarioStep<void, { waiting: number }>({
   description: 'has no task left',
   virtualUser: true,
   default: async () => {
+    const { assistant } = assistantFor([])
+    while (await assistant.work());
     const path = '/assistant/tasks/list'
     const { tasks } = await accepted<{ tasks: unknown[] }>(plugin().post, path, {})
     assert.deepEqual(tasks, [])

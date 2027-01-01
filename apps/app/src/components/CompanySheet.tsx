@@ -26,6 +26,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@project/blocks/ui/tooltip'
+import { forClient, WhoHires } from '@/components/WhoHires'
 import { asI18n, m } from '@/i18n/messages'
 import { desktop } from '@/lib/desktop'
 import { prospectsKey } from '@/lib/health'
@@ -33,18 +34,29 @@ import { whatFailed } from '@/lib/preview'
 import { trackerKey, useTracker, type Job } from '@/lib/tracker'
 
 /** `beside` is where it opens on a page whose text should stay in sight, until it is moved there. */
-type Selection = { companyId: string; name: string; beside?: 'left'; within?: Within }
+type Selection = {
+  companyId: string
+  name: string
+  beside?: 'left'
+  within?: Within
+  /** The job it was opened from, which says who that job is with. */
+  jobId?: string
+}
 export type Contact = Awaited<ReturnType<typeof desktop.post<'/editor/outreach'>>>['leads'][number]
 /** How the company of a contact belongs to the employer of the job, with what says so. */
 type Within = Pick<Contact, 'relation' | 'source'> & { employer: string }
 const CompanyContext = createContext<(selection: Selection, opener: HTMLElement) => void>(() => {})
 
-/** The employer of a job, by the job or by its name, as a link that opens what is known of it. */
+/**
+ * The employer of a job, by the job or by its name, as a link that opens what is known of it. Where
+ * the company only posted the job, it says so and for whom, unless it is given with a name or `bare`.
+ */
 export function CompanyLink({
   jobId,
   name,
   of,
   beside,
+  bare = !!name,
   size = 'inline',
 }: {
   jobId?: string
@@ -52,16 +64,18 @@ export function CompanyLink({
   /** A company that is no employer here, such as the one a contact leads. */
   of?: Omit<Selection, 'beside'>
   beside?: Selection['beside']
+  bare?: boolean
   /** One of `words` for a name inside a line of text of that size. */
   size?: 'inline' | 'words' | `words-${'xs' | 'base' | 'xl'}`
 }) {
   const { data } = useTracker()
   const job = data?.jobs.find((row) => (jobId ? row.id === jobId : row.company === name))
   const open = useContext(CompanyContext)
-  const company = of ?? (job && { companyId: job.companyId, name: job.company })
+  const company =
+    of ?? (job && { companyId: job.companyId, name: job.company, jobId: jobId && job.id })
   const label = name ?? company?.name ?? ''
   if (!company) return asI18n(label)
-  return (
+  const link = (
     <Button type="button" asChild variant="link" size={size}>
       <a
         href={'#company-' + company.companyId}
@@ -75,6 +89,35 @@ export function CompanyLink({
       </a>
     </Button>
   )
+  if (bare || !jobId || !job?.postedFor) return link
+  const [before, after = ''] = m.co__via({ company: '\n' }).split('\n')
+  return (
+    <span>
+      {asI18n(before)}
+      {link}
+      {asI18n(after)}
+      <ForClient job={job} beside={beside} size={size} />
+    </span>
+  )
+}
+
+/** Who a job is with that its company only posted. A client with a name opens what is known of it. */
+function ForClient({
+  job: { id, postedFor },
+  ...link
+}: { job: Job } & Pick<ComponentProps<typeof CompanyLink>, 'beside' | 'size'>) {
+  if (!postedFor) return null
+  const { client, clientId: companyId } = postedFor
+  if (!client || !companyId) return <> · {forClient(postedFor)}</>
+  const [before, after = ''] = m.co__forClient({ client: '\n' }).split('\n')
+  const lead = <> · {asI18n(before)}</>
+  return (
+    <>
+      {lead}
+      <CompanyLink of={{ companyId, name: client, jobId: id }} {...link} />
+      {asI18n(after)}
+    </>
+  )
 }
 
 /** A sentence of the app that names an employer, with that name as its link. */
@@ -84,12 +127,16 @@ export function CompanyIn({
 }: {
   text: (name: string) => I18nString
 } & ComponentProps<typeof CompanyLink>) {
+  const { data } = useTracker()
+  const { jobId, size = 'words', beside } = employer
+  const job = jobId ? data?.jobs.find(({ id }) => id === jobId) : undefined
   const [before, after = ''] = text('\n').split('\n')
   return (
     <>
       {asI18n(before)}
-      <CompanyLink size="words" {...employer} />
+      <CompanyLink {...employer} size={size} bare />
       {asI18n(after)}
+      {job && <ForClient job={job} size={size} beside={beside} />}
     </>
   )
 }
@@ -335,6 +382,8 @@ function Profile({ selection, restore }: { selection: Selection; restore: () => 
   const { companyId, name } = selection
   const company = useCompany(companyId).data
   const title = company?.name ?? name
+  const { data } = useTracker()
+  const job = data?.jobs.find(({ id }) => id === selection.jobId)
   function reset() {
     panel.current?.style.removeProperty('translate')
     drag.current = undefined
@@ -411,6 +460,7 @@ function Profile({ selection, restore }: { selection: Selection; restore: () => 
       </SheetHeader>
       <div className="min-h-0 space-y-4 overflow-y-auto px-5 pb-6">
         {selection.within && <Belongs {...selection.within} />}
+        {data && job && <WhoHires job={job} view={data} />}
         <CompanyFacts companyId={companyId} start />
       </div>
     </SheetContent>

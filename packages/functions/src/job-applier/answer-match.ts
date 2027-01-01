@@ -98,7 +98,13 @@ const lasting: Subject[] = [...byCountry, 'start', 'heard']
 
 export type Wording = { label: string; context: string; kind: Kind }
 /** A question as one application asked it. */
-export type Asked = Wording & { jobId: string; company: string; location: string }
+export type Asked = Wording & {
+  jobId: string
+  company: string
+  /** Who the job is with where the company only posted it: '' when that is not known. */
+  client?: string
+  location: string
+}
 
 const subjectsOf = ({ label }: Wording) =>
   (Object.keys(subjects) as Subject[]).filter((name) => subjects[name].test(label))
@@ -212,8 +218,13 @@ export function carries(from: Asked, to: Asked): boolean {
     ({ label, company }) =>
       withEmployer.test(label) || aboutEmployer.test(label) || named(label, company),
   )
-  const employer = companyName(to.company)
-  return !ofEmployer || (!!employer && companyName(from.company) === employer)
+  // The same agency posts for many clients. Why the person wants to work at one is no answer for
+  // the next, but whether they applied through that agency before is.
+  const earlier = [from, to].some(({ label }) => withEmployer.test(label))
+  const employerOf = ({ company, client }: Asked) =>
+    companyName(earlier ? company : (client ?? company))
+  const employer = employerOf(to)
+  return !ofEmployer || (!!employer && employerOf(from) === employer)
 }
 
 /** Whether two questions have the same words, whatever each employer is called. */

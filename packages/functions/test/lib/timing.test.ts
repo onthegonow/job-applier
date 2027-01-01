@@ -92,6 +92,7 @@ void test('each pause and wait lasts as long as it should', () => {
     'prepareMainResume: Review the main résumé': '',
     'prepareMainResume: tpl,Wait out the usage limit ,item,again,': 'wait',
     'readInterviewTranscript: tpl,Wait out the usage limit ,item,again,': 'wait',
+    'readWhoHires: tpl,Wait out the usage limit ,item,turn,': 'wait',
     'refreshLetterPdf: Let consecutive autosaves settle': '1s',
     'researchCompany: Give the website an hour to recover': '1h',
     'resendBugReport: Send it until it arrives': '15min for 1d',

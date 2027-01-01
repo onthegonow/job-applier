@@ -1,5 +1,6 @@
 import type { Kysely, Selectable } from 'kysely'
 import type { DB, JobApplierCompanies } from '#job-db/schema.gen.js'
+import { postedForOf } from '../employers/posted-for.js'
 import { askOnce, siteOfCompany } from '../job-applier/companies.js'
 import { readSearchPrioritiesState, readStandings } from '../job-applier/search-priorities.js'
 import type { SingletonServices } from '#pikku/function'
@@ -79,11 +80,13 @@ export async function queueEmployers(
       .innerJoin('jobApplierJobs as j', 'j.companyId', 'c.companyId')
       .innerJoin('jobApplierApplications as a', 'a.jobId', 'j.jobId')
       .selectAll('c')
-      .select(['j.jobId', 'a.dataJson'])
+      .select(['j.jobId', 'a.dataJson', 'j.postedForJson', 'j.postedForChoiceJson'])
       .where('c.researchKey', 'is', null)
       .execute(),
   ])
   const wanted = rows
+    // One that only posted the job says nothing about how long it lasts.
+    .filter((row) => !postedForOf(row))
     .map((row) => ({
       ...row,
       place: standings.get(row.jobId)?.standing.place ?? null,

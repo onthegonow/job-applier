@@ -42,8 +42,16 @@ import {
   companiesDue,
   saveCompanies,
 } from '../../src/job-applier/outreach-companies.js'
+import { postedFor, saveWhoHires } from '../../src/employers/posted-for.js'
+import {
+  jobsToRead,
+  saveWhoHiresRead,
+  whoHiresPrompt,
+} from '../../src/employers/read-posted-for.js'
 import {
   draftAnswer,
+  draftContext,
+  draftPrompt,
   draftsFrom,
   saveDraft,
   startDraft,
@@ -980,6 +988,64 @@ void test('A contact keeps the company of their title, and its owner only with w
   const board: Board = { account, leads: [{ ...leads[0], state: 'draft' }] }
   merge(board, { account, leads: [{ ...lead, id: at('founder'), role: 'Advisor' }] })
   assert.equal(board.leads[0].company, undefined)
+})
+void test('A job that its company only posted is with the client, as the posting or the person says', async (t) => {
+  const waiting = (id: string, text: string, draft: string) =>
+    saved('draft', `https://www.linkedin.com/in/${id}/`, { connection: 'none', text, draft })
+  const { db, services } = await store(t, {
+    [jobA]: {
+      account,
+      leads: [waiting('as-drafted', 'Hi, Example!', 'Hi, Example!'), waiting('changed', 'B', 'A')],
+    },
+  })
+  await importQueue(db)
+  const archivePath = 'archive/42/0001-a.html'
+  const unread = { archivePath, postedForSource: null }
+  await db.updateTable('jobApplierJobs').set(unread).where('jobId', '=', jobA).execute()
+  const words = 'We’re working with a leading foundational AI lab'
+  writeFileSync(
+    join(process.env.JOB_APPLIER_ROOT!, 'outputs/opportunity-scout', archivePath),
+    `<article><p>${words} to find experts.</p></article>`,
+  )
+  assert.deepEqual(await jobsToRead(db), [jobA])
+  assert.match(await whoHiresPrompt(db, [jobA]), /"company":"Example","posting":"We’re working/)
+  const quote = words.replace('’', "'")
+  const reads = async (answer: object) => {
+    const jobs = [{ jobId: jobA, hires: 'client' as const, ...answer }]
+    const kept = await saveWhoHiresRead(db, [jobA], { jobs })
+    return { ...kept, found: await postedFor(db, jobA) }
+  }
+  // A quote or a name that the posting does not have is no fact.
+  for (const wrong of [{ quote: 'Our client is a bank.' }, { hires: 'company' as const, quote }])
+    assert.deepEqual(await reads(wrong), { read: 1, changed: false, found: null })
+  const guessed = await reads({ quote, client: 'Famous Lab', described: 'a famous lab' })
+  assert.deepEqual([guessed.found?.client, guessed.found?.named], [null, false])
+  const { found } = await reads({ quote, described: 'a foundational AI lab' })
+  const lab = { client: 'a foundational AI lab', named: false, byPerson: false }
+  assert.deepEqual(found, { ...lab, quote: words })
+  assert.deepEqual(await jobsToRead(db), [])
+  // A draft for the other employer is written again, and never one that the person changed.
+  const { leads } = (await loadBoard(db, jobA))!
+  const texts = leads.map(({ text, draft }) => [text, draft])
+  assert.deepEqual(texts, [
+    ['', undefined],
+    ['B', 'A'],
+  ])
+  const context = (await draftContext(db, jobA))!
+  assert.match(
+    draftPrompt(context, jobA),
+    /Never write that the applicant wants to work at Example/,
+  )
+  const row = (await jobs(services)).find(({ id }) => id === jobA)
+  assert.deepEqual(row?.postedFor, found)
+  const clients = () => services.catalogSheets.clients!()
+  assert.deepEqual(await clients(), { [jobA]: '' })
+  // The person's word wins, also over a later reading.
+  await saveWhoHires(db, { jobId: jobA, hires: 'named', client: 'Plumb Harbor' })
+  assert.equal((await reads({ quote })).found?.client, 'Plumb Harbor')
+  assert.deepEqual(await clients(), { [jobA]: 'Plumb Harbor' })
+  await saveWhoHires(db, { jobId: jobA, hires: 'company' })
+  assert.equal((await reads({ quote })).found, null)
 })
 void test('A draft is an approved note to the same kind of person, and never what the person typed', async (t) => {
   const at = (id: string) => `https://www.linkedin.com/in/${id}/`

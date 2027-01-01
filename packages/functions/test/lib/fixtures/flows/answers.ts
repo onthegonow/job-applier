@@ -12,6 +12,7 @@ import {
   bakerLetterReviewed,
 } from '../areas/documents.js'
 import { listingOf, scores, unstated } from '../areas/discovery.js'
+import { onlyPosted, whoHiresTask } from '../areas/job-search.js'
 import { fillAsWorker, matchedQuestions, plannerForm, taskData } from '../areas/forms.js'
 import { readingScores, reading, replyAnswers } from '../areas/interviews.js'
 import { mailbox, newMail, readMailbox } from '../areas/mail.js'
@@ -74,6 +75,26 @@ export type AskedJob = {
   location: string
   posting: string | null
 }
+
+/**
+ * What any scenario can be asked about in between, whenever a posting was saved. It is answered
+ * without counting, so no scenario depends on when it comes.
+ */
+export const inBetween = {
+  inBetween: true,
+  kind: 'text',
+  when: whoHiresTask,
+  answer: ({ prompt }) => {
+    const { jobs } = JSON.parse(prompt.slice(prompt.lastIndexOf('\n'))) as AskedJobs
+    return {
+      jobs: jobs.map(({ jobId, posting }) =>
+        posting?.includes(onlyPosted)
+          ? { jobId, hires: 'client', described: 'a mapping lab', quote: onlyPosted }
+          : { jobId, hires: 'company' },
+      ),
+    }
+  },
+} satisfies Answer
 
 type AskedJobs = { jobs: AskedJob[]; tracks?: { trackId: string }[] }
 /** Every job that is about a product goes to the first track. */

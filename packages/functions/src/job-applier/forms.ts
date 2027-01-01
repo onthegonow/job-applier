@@ -550,7 +550,12 @@ function currentAnswer(q: Question, scope: Revision['scope'], jobId: string): Re
   )
 }
 
-type Job = { company: string; location?: string; review?: { location?: string; market?: string } }
+type Job = {
+  company: string
+  client?: string
+  location?: string
+  review?: { location?: string; market?: string }
+}
 type Jobs = Record<string, Job>
 
 /** A question as one job's form asked it. */
@@ -565,6 +570,7 @@ function targetOf(q: Question, entry: Occurrence | undefined, jobId: string, job
     options: entry?.observedOptions ?? q.options,
     jobId,
     company: job?.company ?? '',
+    client: job?.client,
     location: job?.location || job?.review?.location || job?.review?.market || '',
   }
 }
@@ -641,8 +647,16 @@ const ownAnswer = (q: Question, entry: Occurrence, all: Question[]) =>
 
 /** Everything that decides which earlier answer a field gets. */
 type Known = { all: Question[]; jobs: Jobs; sources: Source[]; contact: Contact }
-function known(all: Question[], jobId: string, paths: ReturnType<typeof jobApplierPaths>): Known {
-  const jobs: Jobs = loadCatalog(paths)
+async function known(
+  sheets: GoogleSheetsGateway,
+  all: Question[],
+  jobId: string,
+  paths: ReturnType<typeof jobApplierPaths>,
+): Promise<Known> {
+  const clients = (await sheets.clients?.()) ?? {}
+  const jobs: Jobs = Object.fromEntries(
+    Object.entries(loadCatalog(paths)).map(([id, job]) => [id, { ...job, client: clients[id] }]),
+  )
   return { all, jobs, sources: answerSources(all, jobs), contact: contactFor(jobId, paths) }
 }
 function earlierAnswer(q: Question, entry: Occurrence, { jobs, sources, contact }: Known) {
@@ -709,7 +723,7 @@ export async function savedAnswersFor(
   jobId: string,
   paths = jobApplierPaths(),
 ) {
-  const facts = known(await questions(sheets), jobId, paths)
+  const facts = await known(sheets, await questions(sheets), jobId, paths)
   const fields = unanswered(jobId, facts)
   const open = fields.filter(({ choice }) => !choice)
   const words = ({ label, context, kind }: Target) => ({ label, context, kind })
@@ -742,7 +756,7 @@ export async function saveQuestionMatches(
   paths = jobApplierPaths(),
 ) {
   return lockedApplication(join(paths.local, 'submission-forms'), async () => {
-    const facts = known(await questions(sheets), jobId, paths)
+    const facts = await known(sheets, await questions(sheets), jobId, paths)
     const fields = unanswered(jobId, facts)
     const changed = new Set<Question>()
     let filled = fields.filter(({ choice }) => choice).length
@@ -843,7 +857,7 @@ export async function getSubmissionForm(
   if (!entries.length)
     throw new NotFoundError('No matching submission form is recorded for this job.')
   const record = summary(formId, entries)
-  const facts = known(all, jobId, paths)
+  const facts = await known(sheets, all, jobId, paths)
   const fields = entries.map(({ q, entry }) => ({
     fieldId: hash([formId, entry.position]),
     questionId: q.id,
@@ -966,7 +980,7 @@ export async function reviseSubmissionAnswer(
     if (data.scope === 'job') {
       const source =
         state !== 'revoked' && !data.resumeSource
-          ? earlierAnswer(q, entry, known(all, data.jobId, paths))?.source
+          ? earlierAnswer(q, entry, await known(sheets, all, data.jobId, paths))?.source
           : undefined
       if (
         source?.revision.state === 'approved' &&

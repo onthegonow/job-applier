@@ -5,6 +5,7 @@
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
+import { plain, standsIn } from '../lib/quotes.js'
 import { collectTask, startTask } from '../providers/registry.js'
 import { companyIdFor, normalizedName } from './companies.js'
 import type { ContactCompany, OutreachDraft, OutreachDraftAnswer } from './outreach.schemas.js'
@@ -13,16 +14,6 @@ import { postingSnapshot } from './requirements.js'
 
 type Db = Kysely<DB>
 type Source = NonNullable<z.infer<typeof ContactCompany>['source']>
-
-const plain = (text: string) => text.replace(/\s+/gu, ' ').trim()
-const quoted = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-/** A name as it stands in a text, as whole words, or nothing. */
-function standsIn(text: string, name: string) {
-  const words = plain(name)
-  if (!words) return
-  const at = `(?<![\\p{L}\\p{N}])${quoted(words)}(?![\\p{L}\\p{N}])`
-  return new RegExp(at, 'iu').exec(plain(text))?.[0]
-}
 
 /** What the relation can be read from, each under the name it is kept with. */
 async function sources(db: Db, jobId: string) {
