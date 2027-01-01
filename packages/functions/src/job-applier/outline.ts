@@ -266,7 +266,7 @@ export function resumeLines({
   const lines = $('.page [data-field]')
     .toArray()
     .map((node) => $(node).attr('data-field')!)
-    .filter((key) => !!fields[key])
+    .filter((key) => !!fields[key]?.trim())
   const text = lines.map((key) => fields[key].replace(/\s+/gu, ' ').trim()).join('\n')
   return { lines, text }
 }

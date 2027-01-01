@@ -63,7 +63,8 @@ import {
   comments,
 } from './Discussion'
 import { decided, type Decided } from './decisions'
-import { fixedFields, templateLines, type Place } from './fields'
+import { fixedFields, templateLines } from './fields'
+import { goesOn, type Place, type Places } from '@/lib/resume-bullets'
 import type { TText, Value } from 'platejs'
 import type { AnnotationInput } from '../../../../packages/functions/src/job-applier/annotations.schemas'
 import { idOf, type Suggestion } from './suggestion'
@@ -71,10 +72,12 @@ import { EditGroups, Impact } from './SuggestionPanel'
 import {
   breakOf,
   insertSentence,
+  linesOf,
   makeDocument,
   project,
   resolveSuggestions,
   suggestLine,
+  type Line,
 } from './model'
 
 type LineStyle = { className: string; lead?: string; end?: string; joined?: boolean }
@@ -138,22 +141,17 @@ function layout(html: string) {
   const template = new DOMParser().parseFromString(html, 'text/html')
   const slots = Array.from(template.querySelectorAll<HTMLElement>('[data-field]'))
   const order = slots.map((el) => el.dataset.field!)
-  // The server adds a bullet only after one that holds a single slot.
-  const bullets = new Set(
-    slots
-      .filter((el) => el.parentElement?.matches('li') && el.parentElement.childNodes.length === 1)
-      .map((el) => el.dataset.field!),
-  )
   const places = templateLines(template)
-  const styles = new Map(
-    slots.map((el) => [el.dataset.field!, lineStyle(el, places.get(el.dataset.field!)!)]),
+  // The server starts a bullet only behind a field that is in one.
+  const bullets = new Set(
+    [...places].flatMap(([id, each]) => (each.bullet === undefined ? [] : id)),
   )
-  return { order, styles, bullets, places }
+  return { order, slots: new Map(slots.map((el) => [el.dataset.field!, el])), bullets, places }
 }
 function Field(props: PlateElementProps) {
   const styles = useContext(Styles)
   const field = String(props.element.field)
-  const line = styles.get(field.split('b')[0])
+  const line = styles.get(field)
   return (
     <PlateElement
       {...props}
@@ -185,7 +183,15 @@ function Edit(props: PlateLeafProps) {
   )
 }
 /** Adds a bullet below the one with the cursor, as Enter does at its end. */
-function AddBullet({ bullets, disabled }: { bullets: Set<string>; disabled: boolean }) {
+function AddBullet({
+  bullets,
+  places,
+  disabled,
+}: {
+  bullets: Set<string>
+  places: Places
+  disabled: boolean
+}) {
   const editor = useEditorRef()
   const at = useEditorSelector(
     ({ selection, children }) => {
@@ -202,7 +208,9 @@ function AddBullet({ bullets, disabled }: { bullets: Set<string>; disabled: bool
         disabled={disabled || at < 0}
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => {
-          editor.tf.select(editor.api.end([at])!)
+          let last = at
+          while (goesOn(places, editor.children[last + 1]?.field)) last++
+          editor.tf.select(editor.api.end([last])!)
           editor.tf.insertBreak()
           editor.tf.focus()
         }}
@@ -274,11 +282,14 @@ export function PlateWorkspace({
   reuseKey,
   onReuse,
 }: Props) {
-  const { order, styles, bullets, places } = useMemo(() => layout(html ?? ''), [html])
+  const { order, slots, bullets, places } = useMemo(() => layout(html ?? ''), [html])
   const [value, setValue] = useState(
     () => initial?.value ?? makeDocument(input, proposals, order.length ? order : undefined),
   )
-  const { pending, fields, blocked, authored } = useMemo(() => project(value), [value])
+  const { pending, fields, blocked, authored } = useMemo(
+    () => project(value, places),
+    [value, places],
+  )
   const [mode, setMode] = useState(pending.size ? 'suggestion' : 'editing')
   const [showComments, toggleComments] = usePaneOpen('plate:' + kind + ':comments', true)
   const modes = [
@@ -295,6 +306,20 @@ export function PlateWorkspace({
       ...{ icon: Eye, variant: 'secondary' as const },
     },
   ]
+  // The same object while no line changed, so that a key press draws only the field it is in.
+  const drawn = JSON.stringify([...linesOf(value, places, mode !== 'viewing')])
+  const styles = useMemo(
+    () =>
+      new Map(
+        (JSON.parse(drawn) as [string, Line][]).flatMap(([field, line]) => {
+          const base = field.split('b')[0]
+          const el = slots.get(base)
+          const place = places.get(base)
+          return el && place ? [[field, lineStyle(el, { ...place, ...line })] as const] : []
+        }),
+      ),
+    [drawn, slots, places],
+  )
   const readOnly = locked || mode === 'viewing' || print
   const chosen = modes.find((opt) => opt.value === mode)!
   const [selected, select] = useState('')
@@ -355,7 +380,7 @@ export function PlateWorkspace({
   const opened = useRef(new Set<string>())
   function save(next: Value, discussions = editor.getOption(discussionPlugin, 'discussions')) {
     if (locked) return
-    const projection = project(next)
+    const projection = project(next, places)
     onSave({
       value: next,
       discussions,
@@ -526,7 +551,9 @@ export function PlateWorkspace({
                   {chosen.note}
                 </span>
               )}
-              {!!bullets.size && <AddBullet bullets={bullets} disabled={readOnly} />}
+              {!!bullets.size && (
+                <AddBullet bullets={bullets} places={places} disabled={readOnly} />
+              )}
               <Button
                 size="sm"
                 variant="outline"

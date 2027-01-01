@@ -484,4 +484,16 @@ void test('résumés with other slots are lined up by the text they share', () =
   )
   assert.deepEqual(changes, [{ field: 't2', before: 'Summary', after: 'New summary' }])
   assert.deepEqual(unplaced, ['Extra'])
+
+  // A split of one bullet goes along, unless the other template has it as two already.
+  const slots = ['t1', 't2'].map((id) => `<span data-field="${id}"></span>`)
+  const both = (gap: string, more = {}) => {
+    const fields = { t1: 'Bread', t2: 'Cakes', ...more }
+    return { template: `<ul><li>${slots.join(gap)}</li></ul>`, raw: '', fields }
+  }
+  const split = both('; ', { t1b5: '\n' })
+  assert.deepEqual(mergeChanges(split, both('; ')).changes, [
+    { field: 't1b5', before: '', after: '\n' },
+  ])
+  assert.deepEqual(mergeChanges(split, both('</li><li>')).changes, [])
 })

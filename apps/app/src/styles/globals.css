@@ -312,19 +312,6 @@ main:has([data-requirements-position]) {
 .lab-editor:not([data-mode='viewing']) [data-break] + [data-field]::before {
   @apply rounded bg-score-high text-score-ink;
 }
-.lab-editor[data-mode='viewing'] :is([data-break], [data-break] + [data-field]) {
-  display: inline;
-}
-.lab-editor[data-mode='viewing'] [data-break] + [data-field]::before {
-  content: none;
-}
-.lab-editor[data-mode='viewing'] [data-break] + [data-field]:not([data-break])::after {
-  content: '\a';
-  white-space: pre;
-}
-.lab-editor[data-mode='viewing'] [data-break] + [data-field] [data-slate-zero-width] br {
-  display: none;
-}
 .lab-editor[data-mode='viewing'] del {
   @apply bg-transparent no-underline;
 }

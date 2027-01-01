@@ -20,6 +20,7 @@ import {
   forkForJob,
   hasCopy,
   hasMadeEditor,
+  idle,
   hasPrompts,
   jobCopies,
   jobFolder,
@@ -858,7 +859,11 @@ export function mergeChanges(fork: Draft, into: Draft) {
         before: into.fields[field] ?? '',
         after: fork.fields[field] ?? '',
       }))
-      .filter(({ before, after }) => before !== after)
+      // A bullet that the other template has already split is not split again.
+      .filter(
+        ({ field, before, after }) =>
+          before !== after && (before || !idle(into.template, field, after)),
+      )
     return { changes, unplaced: [] as string[] }
   }
   const [a, b] = [fork, into].map((each) => order(each).filter((id) => each.fields[id]?.trim()))
