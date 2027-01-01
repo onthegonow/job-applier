@@ -214,7 +214,8 @@ export async function chooseEvidence(db: Db, about: RuleFor) {
     about,
     finished ? items.filter(({ from }) => finished.has(from)) : items,
   ).enough.map(({ id }) => id)
-  const mark = settled.length ? digest(JSON.stringify(settled.sort((a, b) => a - b))) : ''
+  // A run that finds rules switched off has looked at nothing.
+  const mark = ready && settled.length ? digest(JSON.stringify(settled.sort((a, b) => a - b))) : ''
   return { ready, examples, decisions, upTo, mark }
 }
 
