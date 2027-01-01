@@ -128,6 +128,45 @@ function orgFacts(value: unknown): Facts {
     ...(/^\d[\d,]*\+?$/.test(employees) && { employees }),
   }
 }
+const aboutPath = /\/(?:about|company|our-story)(?:[-/]|$)/i
+/**
+ * Whether the company says here what it is. Customers’ words and case studies also name it or say
+ * “we”, so a sentence counts only when it defines the company by name, or is on its page about itself.
+ */
+function saysItself(line: string, firstWord: string, about: boolean) {
+  if (/[“”„«»"]|\b(?:us|me|my)\b/i.test(line)) return false
+  const own = line.toLowerCase().replace(/^the\s+/, '')
+  const rest = own.startsWith(firstWord) ? own.slice(firstWord.length) : null
+  if (rest === null || /^[\p{L}\p{N}]/u.test(rest)) return about && /^(?:we|our)\b/i.test(line)
+  return about || /^[^,;:]{0,40}?\s(?:is|are)\s(?:an?|the|one)\s/.test(rest)
+}
+const letters = (name: string) =>
+  clean(name)
+    .toLowerCase()
+    .replace(/[\s,]+(?:inc|ltd|llc|plc|gmbh|ag|se|corp)\.?$/, '')
+    .replace(/[^\p{L}\p{N}]/gu, '')
+/** Whether a page calls itself by this name, so that it is not another company’s website. */
+export function isSiteOf({ html, url }: Page, name: string) {
+  const $ = load(html)
+  const title = clean($('title').first().text())
+  const names = [
+    domain(new URL(url)),
+    clean($('meta[property="og:site_name"]').attr('content')),
+    clean($('meta[name="application-name"]').attr('content')),
+    title,
+    ...title.split(/\s[-–—|·•]\s|[:|]\s/),
+    ...$('script[type="application/ld+json"]')
+      .toArray()
+      .map((script) => {
+        try {
+          return orgFacts(JSON.parse($(script).text())).name ?? ''
+        } catch {
+          return ''
+        }
+      }),
+  ]
+  return names.some((each) => !!letters(each) && letters(each) === letters(name))
+}
 export function extractCompanyPage(page: Page, name: string) {
   const $ = load(page.html)
   const facts: Facts = {}
@@ -142,7 +181,7 @@ export function extractCompanyPage(page: Page, name: string) {
   if (brand && brand.length <= 200 && brand.toLowerCase() === clean(name).toLowerCase())
     facts.name = brand
   else delete facts.name
-  $('script,style,noscript,nav,footer,form,svg').remove()
+  $('script,style,noscript,nav,footer,form,svg,blockquote,q').remove()
   const description = summary(
     $('meta[name="description"],meta[property="og:description"]').first().attr('content') ?? '',
   )
@@ -170,15 +209,18 @@ export function extractCompanyPage(page: Page, name: string) {
   if (industry && industry.length < 110) facts.industry = industry
   const firstWord = name.toLowerCase().split(/\s+/)[0]
   const attributed = (s: string) => s.toLowerCase().includes(firstWord) || /\b(?:we|our)\b/i.test(s)
+  const about = aboutPath.test(new URL(page.url).pathname)
   const overview = sentences.filter(
     (line) =>
       line.length >= 35 &&
       line.length <= 270 &&
-      attributed(line) &&
-      /\b(?:is|are|was founded|founded in|mission|serves?|helps?|works? with|speciali[sz]es?|headquartered|based in|focus(?:es)? on|builds?|develops?|provides?|offers?|enables?|supports?)\b/i.test(
+      saysItself(line, firstWord, about) &&
+      /\b(?:is|are|was founded|founded in|mission|serves?|helps?|works? with|speciali[sz]es?|headquartered|based in|focus(?:es)? on|builds?|develops?|makes?|provides?|offers?|enables?|supports?)\b/i.test(
         line,
       ) &&
-      !/(?:cookie|privacy|sign in|subscribe|hiring|careers|apply now|©)/i.test(line) &&
+      !/(?:cookie|privacy|sign in|subscribe|hiring|careers|apply now|award|certifi|quadrant|©)/i.test(
+        line,
+      ) &&
       !financing.test(line) &&
       !facts.product?.includes(line),
   )
@@ -212,7 +254,7 @@ export function extractCompanyPage(page: Page, name: string) {
     .filter((link): link is string => !!link && link !== page.url)
   return {
     facts,
-    about: urls.find((s) => /\/(?:about|company|our-story)(?:[-/]|$)/i.test(s)),
+    about: urls.find((s) => aboutPath.test(new URL(s).pathname)),
     news:
       urls.find((s) => /rais(?:e|ing)|funding|financ|series-[a-z]/i.test(s)) ??
       urls.find((s) => /\/(?:press|news|newsroom)\/?$/i.test(s)),

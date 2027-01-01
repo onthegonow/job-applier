@@ -19,7 +19,7 @@ import { Label } from '@project/blocks/ui/label'
 import { SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@project/blocks/ui/sheet'
 import { Textarea } from '@project/blocks/ui/textarea'
 import { CopyButton } from '@/components/editor/BrowserRequest'
-import { CompanyFacts } from '@/components/CompanySheet'
+import { CompanyFacts, CompanyIn } from '@/components/CompanySheet'
 import { StatusPicker } from '@/components/OpportunityCells'
 import { SaveState } from '@/components/settings/SaveState'
 import { asI18n, m } from '@/i18n/messages'
@@ -175,10 +175,7 @@ function Decision({ prospect }: { prospect: Prospect }) {
 
 function Warnings({ prospect: { known, homeopathy, name } }: { prospect: Prospect }) {
   const warnings = [
-    known &&
-      (known.outreach
-        ? m.health__knownOutreach({ company: known.company })
-        : m.health__known({ company: known.company })),
+    known && (known.outreach ? m.health__knownOutreach : m.health__known)({ company: '\n' }),
     homeopathy.status === 'found' && m.health__homeopathyFound(),
     homeopathy.status === 'hold' && m.health__homeopathyHold(),
     homeopathy.status === 'unchecked' && m.health__homeopathyUnchecked(),
@@ -192,7 +189,13 @@ function Warnings({ prospect: { known, homeopathy, name } }: { prospect: Prospec
       {warnings.map((text) => (
         <li key={text} className="flex gap-2">
           <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0" />
-          {text}
+          <span>
+            {known && text.includes('\n') ? (
+              <CompanyIn text={() => text} name={known.company} />
+            ) : (
+              text
+            )}
+          </span>
         </li>
       ))}
     </ul>

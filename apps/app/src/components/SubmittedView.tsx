@@ -1,3 +1,4 @@
+import { CompanyLink } from '@/components/CompanySheet'
 import { useQuery } from '@tanstack/react-query'
 import { LockKeyhole, CircleCheck } from 'lucide-react'
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@project/blocks/ui/card'
@@ -41,6 +42,9 @@ export function SubmittedView({ job, path }: { job: Job; path: string }) {
         <CardDescription>
           {job.applied ? m.flow__locked({ date: job.applied }) : m.flow__applied()}
         </CardDescription>
+        <div className="sm:hidden">
+          <CompanyLink jobId={job.id} />
+        </div>
       </CardHeader>
       <CardContent>
         {query.isError ? (

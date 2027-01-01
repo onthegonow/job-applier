@@ -1,3 +1,4 @@
+import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import {
   CompanyInput,
@@ -10,6 +11,9 @@ import {
   LookUpCompanyOutput,
   ResearchStarted,
   ResearchTicket,
+  WebsiteAnswered,
+  WebsiteAsked,
+  WebsiteFound,
 } from '../../job-applier/company.schemas.js'
 import {
   askForResearch,
@@ -18,6 +22,7 @@ import {
   saveResearch,
   siteOfCompany,
 } from '../../job-applier/companies.js'
+import { askForWebsite, keepWebsite } from '../../job-applier/company-website.js'
 import { linkCompany } from '../../health-outreach/prospects.js'
 import { researchWebsite } from '../../job-applier/company-research.js'
 import { importJobs } from '../../job-applier/tracker.js'
@@ -43,7 +48,7 @@ export const lookUpCompany = pikkuSessionlessFunc({
   func: async ({ kysely }, input, { rpc }) => {
     const companyId =
       'companyId' in input ? input.companyId : await linkCompany(kysely, input.domain)
-    const ticket = await askForResearch(kysely, companyId)
+    const ticket = await askForResearch(kysely, companyId, 'again' in input && input.again)
     if (ticket) await rpc.invoke('startCompanyResearch', ticket)
     const company = await kysely
       .selectFrom('jobApplierCompanies')
@@ -72,6 +77,21 @@ export const indexApplicationRecords = pikkuSessionlessFunc({
       ),
     }
   },
+})
+export const askCompanyWebsite = pikkuSessionlessFunc({
+  description: 'Ask the assistant for the website of a company when none is known.',
+  input: ResearchTicket,
+  output: WebsiteAsked,
+  func: async ({ kysely }, ticket, { workflowStep }) => {
+    if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
+    return askForWebsite(kysely, ticket, workflowStep)
+  },
+})
+export const saveCompanyWebsite = pikkuSessionlessFunc({
+  description: 'Keep the website the assistant named, once its own page gives the company’s name.',
+  input: WebsiteAnswered,
+  output: WebsiteFound,
+  func: async ({ kysely }, answered) => keepWebsite(kysely, answered),
 })
 export const readCompanyWebsite = pikkuSessionlessFunc({
   description: 'Read public employer pages and extract facts with financing and workforce sources.',
