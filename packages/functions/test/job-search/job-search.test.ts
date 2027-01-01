@@ -1,6 +1,6 @@
 // The search for jobs, in the real app with a stand-in browser that shows invented LinkedIn pages.
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { JobSearchRun } from '../../src/job-search/job-search-run.schemas.js'
@@ -67,6 +67,16 @@ void test('new jobs of each place are added once, and an unclear place waits for
   const again = await host.begin({ places: [berlin] })
   assert.deepEqual([again.started, again.run.runId], [false, first.runId])
   const run = await host.ended()
+  // The app starts its browser with exactly these. With --use-mock-keychain, which the test on a
+  // real browser adds, it could not read the sign-in that is saved in its folder.
+  const folder = join(host.root, 'local/browser')
+  assert.deepEqual(JSON.parse(readFileSync(join(folder, 'arguments.json'), 'utf8')), [
+    '--user-data-dir=' + folder,
+    '--remote-debugging-pipe',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--no-startup-window',
+  ])
   assert.deepEqual(ids(run), [[found.first.id, found.second.id], [], [found.dutch.id]])
   assert.deepEqual(
     run.places.map(({ state, name }) => [state, name]),

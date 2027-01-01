@@ -118,6 +118,8 @@ export async function liveApp(t: TestContext, assistant: string) {
         TMPDIR: process.env.TMPDIR,
         JOB_APPLIER_GOOGLE_ACCESS_TOKEN: 'synthetic-token',
         JOB_APPLIER_CODEX_BIN: binary,
+        // No such program: this Mac's own browser never starts with this made-up home folder.
+        JOB_APPLIER_BROWSER_BIN: join(root, 'no-browser'),
       }),
   }
 }

@@ -227,6 +227,9 @@ async function realBrowser() {
   const make = () =>
     new BackgroundBrowser(db, [
       '--headless=new',
+      // A made-up home folder has no keychain, and macOS would ask the person at this Mac for one.
+      // Only this test may say so: with it, the app's own browser could not read its sign-in.
+      '--use-mock-keychain',
       '--ignore-certificate-errors',
       `--host-resolver-rules=MAP * 127.0.0.1:${port}`,
     ])
