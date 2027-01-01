@@ -231,6 +231,7 @@ void test('a lookup that a person asks for fails at once, may be tried again, an
       check: async () => ({ state: 'ready' }),
       collect: async (taskId, schema) => ({
         ok: true,
+        remarks: [],
         value: schema.parse({ website }),
         run: {
           ...{ taskId, provider: 'synthetic', model: null },

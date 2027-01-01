@@ -3,7 +3,7 @@
 import type { Kysely } from 'kysely'
 import { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
-import { Blocked } from '../providers/contract.js'
+import { Blocked, stopReason } from '../providers/contract.js'
 import { collectTask, ProviderError, type StartedTask } from '../providers/registry.js'
 import { taskQueue } from '../providers/task-queue.js'
 import type { StepServices } from '../providers/task-steps.js'
@@ -191,8 +191,8 @@ type Saved = { going: boolean; problem: PeerProblem | null }
 const on: Saved = { going: true, problem: null }
 const over: Saved = { going: false, problem: null }
 
-const blockedBy = ({ blocked }: z.infer<typeof Blocked>): PeerProblem =>
-  blocked === 'review' ? 'limit' : 'sign_in'
+const blockedBy = (stop: z.infer<typeof Blocked>): PeerProblem =>
+  stopReason(stop) === 'review' ? 'limit' : 'sign_in'
 
 /** Why the assistant itself could not do it, when only the person can change that. */
 const refusedBy = ({ code }: ProviderError): PeerProblem | null =>

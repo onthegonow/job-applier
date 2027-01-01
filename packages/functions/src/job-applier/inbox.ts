@@ -6,6 +6,7 @@ import { digest } from './storage.js'
 import { queue, type Queue } from './outreach.js'
 import { failureKey } from './outreach-run.js'
 import { failedCheckKey } from '../mail/mail-scan.js'
+import { remarkEvents } from '../providers/remarks.js'
 import { settings } from '../refresh/settings.js'
 import type { FeedInput } from './inbox.schemas.js'
 const inbox = 'jobApplierInbox',
@@ -49,6 +50,7 @@ const after = (db: Store, sequence: number, mailbox?: string) =>
   db
     .selectFrom(events)
     .where('sequence', '>', sequence)
+    .where('kind', 'not like', remarkEvents)
     .where((eb) => eb.or([eb('mailbox', 'is', null), eb('mailbox', '=', mailbox ?? '')]))
 const lastRead = async (db: Store, sessionId: string) =>
   (

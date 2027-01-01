@@ -7,7 +7,7 @@ import { offerNews, waitsToBeRead } from '../../job-applier/thread-news.js'
 import { isPaused } from '../../job-applier/pause.js'
 import { shareTaskBrowser } from '../../job-applier/use-browser.js'
 import { kindsFor } from '../../providers/worker-kinds.js'
-import { Blocked } from '../../providers/contract.js'
+import { BlockReason } from '../../providers/contract.js'
 import { answerStep, StepHandlerName } from '../../providers/task-steps.js'
 import { taskQueue } from '../../providers/task-queue.js'
 import { tellWaiters } from '../../providers/task-waiters.js'
@@ -86,7 +86,7 @@ export const answerAssistantTaskStep = pikkuSessionlessFunc({
         await tellWaiters({ kysely, workflowService, logger })
       return { live: true, answer: answer as JSONValue }
     } catch (error) {
-      const { data } = Blocked.shape.blocked.safeParse((error as Error).message)
+      const { data } = BlockReason.safeParse((error as Error).message)
       if (data) return { live: true, answer: { stop: true, blocked: data } }
       // The reason could quote what the worker sent, so it stays here.
       throw new ConflictError('This call was not accepted.')

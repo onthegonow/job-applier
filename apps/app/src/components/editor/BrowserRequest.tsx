@@ -1,4 +1,5 @@
 import { problem } from '@/lib/preview'
+import { RequestRemarks } from '../AssistantRemarks'
 import { type Status, CodexNotice } from './CodexStatus'
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -51,6 +52,9 @@ export function RequestNotice({
   return (
     <div className="flex flex-wrap items-center gap-2 text-sm">
       <CodexNotice status={status} />
+      <div className="w-full space-y-1 empty:hidden">
+        <RequestRemarks requestId={item.token} />
+      </div>
       {status.data?.state === 'running' && status.data.waitsFor && (
         <Button size="sm" disabled={goOn.isPending} onClick={() => goOn.mutate()}>
           {m.check__goOn()}

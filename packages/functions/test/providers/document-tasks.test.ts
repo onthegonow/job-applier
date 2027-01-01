@@ -162,7 +162,7 @@ void test('a run has the résumé assessed first and gives that to every turn, a
   const { db, plan, prompts, generate, finished } = await writing(t, 'scripted', false)
   plan({ answer: [judged, rejected, draft, review] })
   assert.equal((await finished(await generate())).status, 'completed')
-  assert.match(prompts()[0], /^Review the entire supplied document/)
+  assert.match(prompts()[0], /^Review the entire supplied document/m)
   assert.deepEqual(
     prompts().map((prompt) => givenIn(prompt).assessment),
     [undefined, judged.findings, judged.findings, judged.findings],

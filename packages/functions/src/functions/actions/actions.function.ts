@@ -15,7 +15,9 @@ import {
 import { readBinding } from '../../job-applier/lead-feed.js'
 import { isPaused } from '../../job-applier/pause.js'
 import { markSeen, readNews } from '../../job-applier/thread-news.js'
+import { ReadRemarksInput, ReadRemarksOutput } from '../../schemas/assistant/tasks.schemas.js'
 import { refuseInPreview } from '../../lib/preview.js'
+import { readRemarks } from '../../providers/remarks.js'
 import { saveSettings, settings } from '../../refresh/settings.js'
 
 export const readActionItems = pikkuSessionlessFunc({
@@ -27,6 +29,16 @@ export const readActionItems = pikkuSessionlessFunc({
   output: ActionList,
   func: async ({ kysely, catalogSheets, workflowService, workflowRunService, logger }) =>
     actionItems({ kysely, catalogSheets, workflowService, workflowRunService, logger }),
+})
+
+// Not for a main thread: a page can influence these words, so no assistant gets them back.
+export const readAssistantRemarks = pikkuSessionlessFunc({
+  description: 'List what assistants noticed beside their answers in the last week, newest first.',
+  auth: false,
+  readonly: true,
+  input: ReadRemarksInput,
+  output: ReadRemarksOutput,
+  func: async ({ kysely }) => ({ remarks: await readRemarks(kysely) }),
 })
 
 export const readThreadNews = pikkuSessionlessFunc({

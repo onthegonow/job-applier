@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { createBunSqliteKysely } from '@pikku/kysely-bun-sqlite'
+import { feed } from '../../src/job-applier/inbox.js'
+import { keepRemarks, readRemarks } from '../../src/providers/remarks.js'
 import { promptParts, taskQueue } from '../../src/providers/task-queue.js'
 import { freshDatabase as database } from '../lib/fixtures/synthetic.js'
 
@@ -44,8 +46,55 @@ void test('the list has IDs and kinds only, and of two workers racing for one ta
   const [won, ...others] = claims.filter(Boolean)
   assert.equal(others.length, 0)
   assert.equal(won?.prompt, task.prompt)
-  assert.deepEqual(won?.schema, task.schema)
+  // What the task asked for, and a stop that says why. Either may carry remarks.
+  const [own, stop] = won?.schema.anyOf as { properties: Record<string, unknown> }[]
+  assert.deepEqual(Object.keys(own.properties), ['ok', 'remarks'])
+  assert.ok('anyOf' in stop)
   assert.deepEqual(await queue.waiting(), [])
+})
+
+void test('what an assistant noticed is kept for its job, without private details, and is no news', async (t) => {
+  const { db, queue } = await setup(t)
+  const run = { workflowRunId: 'run', workflow: 'synthetic', status: 'running' }
+  await db
+    .insertInto('workflowRuns')
+    .values({ ...run, input: JSON.stringify({ jobId: '42' }) })
+    .execute()
+  await queue.offer({ ...task, runId: 'run' })
+  const { claimToken } = await claimed(queue)
+  const text =
+    'Ask\nsomebody@example.com or +49 30 1234567 at https://example.com/apply?key=private.'
+  const answer = { ok: true, remarks: [{ kind: 'unexpected', text }] }
+  assert.equal((await queue.submit(id, claimToken, JSON.stringify(answer))).result, 'accepted')
+  const shown = async () =>
+    (await readRemarks(db)).map(({ taskId, jobId, kind, text: said }) => [
+      ...[taskId, jobId, kind, said],
+    ])
+  const first = [id, '42', 'unexpected', 'Ask […] or […] at example.com']
+  assert.deepEqual(await shown(), [first])
+  const { events } = await feed(db, { session: 'tray' }, { enabled: false }, false, 0)
+  assert.deepEqual(events, [])
+  // A text that repeats an answer to a form is dropped, and a plain yes gives nothing away.
+  const from = { taskId: 'form:1', jobId: '7' }
+  const said = (each: string) => [{ kind: 'other' as const, text: each }]
+  const hidden = ['Yes', 'Lisbon', 'I led the made up harbour project for years']
+  await keepRemarks(db, from, said('It wants Lisbon twice.'), hidden)
+  await keepRemarks(db, from, said('It shows led the made up harbour.'), hidden)
+  await keepRemarks(db, from, said('Yes is the only choice.'), hidden)
+  await keepRemarks(db, from, said('Yes is the only choice.'), hidden)
+  assert.deepEqual(await shown(), [['form:1', '7', 'other', 'Yes is the only choice.'], first])
+})
+
+void test('a worker that cannot do a text ends it, and its reason is kept', async (t) => {
+  const { db, queue, row, assertCleared } = await setup(t)
+  await queue.offer(task)
+  const { claimToken } = await claimed(queue)
+  const answer = '{"blocked":"other","why":"The posting is empty."}'
+  assert.equal((await queue.submit(id, claimToken, answer)).result, 'accepted')
+  assert.deepEqual([(await row()).state, (await row()).errorCode], ['failed', 'needs_user'])
+  await assertCleared()
+  const [{ kind, text }] = await readRemarks(db)
+  assert.deepEqual([kind, text], ['stopped', 'The posting is empty.'])
 })
 
 void test('a split prompt joins back exactly and no part is too long to travel', () => {

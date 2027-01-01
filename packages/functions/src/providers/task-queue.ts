@@ -20,6 +20,7 @@ import {
   oneLook,
 } from './contract.js'
 import { parseAnswer } from './parse-answer.js'
+import { keepRemarks, mayDecline, offeredShape, splitAnswer, type Remark } from './remarks.js'
 
 type Code = z.infer<typeof ErrorCode>
 
@@ -92,10 +93,12 @@ const browserOf = (browser?: BrowserUse) => ({
   request: browser?.again ?? null,
   moves: browser?.moves ?? 0,
 })
+/** A form's or a message's own workflow keeps its remarks, because it knows what they must not repeat. */
+const keepsOwn = (kind: string) => kind === awaitedWork
 /** What an answer says about the browser it was asked in, when that could not do the work. */
 const BrowserStop = z.enum(['signIn', 'browser'])
 const stoppedBy = (value: unknown) =>
-  BrowserStop.safeParse(Blocked.safeParse(value).data?.blocked).data
+  BrowserStop.safeParse(Blocked.safeParse(splitAnswer(value).answer).data?.blocked).data
 const AskedAgain = z.looseObject({ linkedin: z.boolean().optional(), turn: z.unknown().optional() })
 /**
  * Whether a stop sends this task to wait for a browser here. The sign-in it can wait for is
@@ -409,7 +412,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
             e(e(e(claimedBrowser, '+', seated), '+', ahead(e)), '<', browserSeats()),
           ]),
         )
-        .returning(['prompt', 'answerSchema', 'deadlineMs'])
+        .returning(['prompt', 'answerSchema', 'deadlineMs', 'kind'])
         .executeTakeFirst()
       if (!row?.prompt || !row.answerSchema) return null
       const parts = promptParts(row.prompt)
@@ -418,7 +421,10 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         part: 1,
         parts: parts.length,
         prompt: parts[0],
-        schema: JSON.parse(row.answerSchema) as Record<string, JSONValue>,
+        schema: offeredShape(JSON.parse(row.answerSchema), Capability.parse(row.kind)) as Record<
+          string,
+          JSONValue
+        >,
         deadlineMs: row.deadlineMs,
       }
     },
@@ -493,7 +499,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
       }
       const row = await db
         .selectFrom(tasks)
-        .select(['prompt', 'answerSchema', 'rejected', 'partsRead', 'singleClaim'])
+        .select(['prompt', 'answerSchema', 'rejected', 'partsRead', 'singleClaim', 'kind', 'runId'])
         .select(['request', 'begun', 'moves', 'browser', 'stepContext'])
         .where('taskId', '=', taskId)
         .where('state', '=', 'claimed')
@@ -506,7 +512,17 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
           result: 'incomplete',
           message: `Only ${row.partsRead} of ${length} parts were read. Read the rest first.`,
         }
-      const parsed = parseAnswer(answer, answerSchema(row.answerSchema))
+      const parsed = parseAnswer(
+        answer,
+        answerSchema(row.answerSchema),
+        mayDecline(Capability.parse(row.kind)),
+      )
+      const keep = async () => {
+        if (keepsOwn(row.kind)) return
+        // A message that is sent stands in its prompt, and no remark may repeat it.
+        const hidden = changesOutside(Capability.parse(row.kind)) ? [row.prompt!] : []
+        await keepRemarks(db, { taskId, runId: row.runId }, parsed.remarks, hidden)
+      }
       const own = row.browser === 'background'
       if (parsed.ok && own && !row.begun && Blocked.safeParse(parsed.value).success) {
         const { calledBy, calls, kind } = callsOf(row.stepContext)
@@ -539,12 +555,19 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
             ? { ...parked, errorMessage: stop, toolMissing }
             : { ...noText, state: 'answered' as const, answer, toolMissing }
         const accepted = await update(taskId, claimHash, done)
+        if (accepted) await keep()
         return accepted ? { result: 'accepted', message: 'Accepted. The task is done.' } : refused
+      }
+      if (parsed.stop) {
+        const ended = await fail(taskId, claimHash, 'needs_user')
+        if (ended) await keep()
+        return ended ? { result: 'accepted', message: 'Accepted. The task is over.' } : refused
       }
       if (row.rejected) {
         const ended = row.singleClaim
           ? await lose(taskId, claimHash)
           : await fail(taskId, claimHash, 'invalid_output', parsed.message)
+        if (ended) await keep()
         return ended ? { result: 'failed', message: parsed.message } : refused
       }
       const kept = await update(taskId, claimHash, { rejected: 1 })
@@ -657,7 +680,7 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
     async store(
       { taskId, provider, kind, deadlineMs, runId, once, browser }: Stored,
       startedMs: number,
-      outcome: { answer: string } | { error: TaskError },
+      outcome: ({ answer: string } | { error: TaskError }) & { remarks?: Remark[] },
     ) {
       const before = await db
         .selectFrom(tasks)
@@ -709,6 +732,8 @@ export function taskQueue(db: Kysely<DB>, now: () => number = Date.now) {
         .values({ taskId, ...row })
         .onConflict((c) => c.column('taskId').doUpdateSet(row))
         .execute()
+      if (outcome.remarks && !keepsOwn(kind))
+        await keepRemarks(db, { taskId, runId }, outcome.remarks)
     },
 
     /** A worker is about to do more than read, so from now on the task stays in its browser. */

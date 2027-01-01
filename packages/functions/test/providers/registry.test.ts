@@ -95,6 +95,31 @@ void test('a second invalid answer stops with ProviderError', async (t) => {
   assert.equal(provider.calls.length, 2)
 })
 
+void test('a remark is split off, and a bad one never costs the answer', () => {
+  const schema = z.strictObject({ count: z.number() })
+  const read = (remarks: unknown) => parseAnswer(JSON.stringify({ count: 1, remarks }), schema)
+  const remark = { kind: 'missing', text: 'The posting names no team.' }
+  assert.deepEqual(read([remark]), { ok: true, value: { count: 1 }, remarks: [remark] })
+  assert.deepEqual(read([{ kind: 'urgent', text: 'Odd.' }, { text: 7 }, 'no']).remarks, [
+    { kind: 'other', text: 'Odd.' },
+  ])
+  assert.equal(read(Array(9).fill(remark)).remarks.length, 3)
+  for (const wrong of ['text', null, {}]) assert.deepEqual(read(wrong).remarks, [])
+})
+
+void test('an assistant that cannot do a text says so, and nothing takes it for an answer', async (t) => {
+  const declined = { blocked: 'other', why: 'The posting is empty.' }
+  // Every field may be left out here, so the schema alone would let the stop pass.
+  const loose = z.object({ count: z.number().optional() })
+  const parsed = parseAnswer(JSON.stringify(declined), loose, true)
+  assert.deepEqual([parsed.ok, parsed.remarks], [false, [{ kind: 'stopped', text: declined.why }]])
+  // Without a reason it is no stop, so it is repaired like any other wrong answer.
+  assert.ok(!('stop' in parseAnswer('{"blocked":"other"}', request().schema, true)))
+  const asked = use(t, [{ answer: '{"count":1}' }])
+  await runTask(request())
+  assert.match(asked.calls[0].prompt, /If no honest answer[^]*\n\nsynthetic prompt$/)
+})
+
 void test('no other failure is attempted again', async (t) => {
   for (const code of ['timeout', 'interrupted', 'quota', 'signed_out', 'cancelled'] as const) {
     const error = { code, message: 'Synthetic.', effects: 'none' as const, resumeAt: 5 }

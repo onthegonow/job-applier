@@ -176,7 +176,12 @@ void test('a worker gets exactly the prompt and schema the caller gave', async (
     const answer = JSON.stringify({ ok: true, items: [] })
     const run = complete(provider, { ...request(), taskId, prompt, schema })
     const claim = await claimNext(client)
-    assert.deepEqual(claim.answerSchema, z.toJSONSchema(schema, { io: 'input' }))
+    // The caller's own shape, which may carry remarks, or a stop that says why.
+    const own = z.toJSONSchema(schema, { io: 'input' })
+    const [offered] = (claim.answerSchema as { anyOf: (typeof own)[] }).anyOf
+    const { remarks, ...properties } = offered.properties!
+    assert.ok(remarks)
+    assert.deepEqual({ $schema: own.$schema, ...offered, properties }, own)
     const { claimToken, parts } = claim
     let received = claim.prompt
     for (let part = 2; part <= parts; part++) {
@@ -213,7 +218,8 @@ void test('task text reaches only the claim: not the list, logs, arguments or er
   assert.deepEqual(JSON.parse(list), { tasks: [{ taskId: 'synthetic-task', kind: 'text' }] })
   const { taskId, claimToken, prompt, answerSchema } = await claimNext(client)
   assert.equal(prompt, 'synthetic private prompt')
-  assert.deepEqual(Object.keys((answerSchema as { properties: object }).properties), ['ok'])
+  const [own] = (answerSchema as { anyOf: { properties: object }[] }).anyOf
+  assert.deepEqual(Object.keys(own.properties), ['ok', 'remarks'])
   const rejected = await client.tool('submit_result', {
     taskId,
     claimToken,

@@ -8,8 +8,14 @@ import { clientNote } from '../employers/posted-for.js'
 import { defaultApprovalSeconds } from '../lib/outreach-approval.js'
 import { hasEnded } from '../lib/start-once.js'
 import { retryAfter } from '../mail/windows.js'
-import { Blocked, gaveUp, type TaskRequest } from '../providers/contract.js'
-import { collectTask, ProviderError, type StartedTask } from '../providers/registry.js'
+import { Blocked, gaveUp, stopReason, type TaskRequest } from '../providers/contract.js'
+import {
+  collectTask,
+  collectWithRemarks,
+  ProviderError,
+  type StartedTask,
+} from '../providers/registry.js'
+import { keepRemarks } from '../providers/remarks.js'
 import { taskQueue } from '../providers/task-queue.js'
 import { settings } from '../refresh/settings.js'
 import { useBrowser } from './use-browser.js'
@@ -254,9 +260,10 @@ export async function collect<T extends object>(
   note?: (why: string) => Promise<unknown>,
 ): Promise<T> {
   const answer = await withReason(collectTask(db, task, schema))
-  if ('blocked' in answer) {
-    if ('why' in answer && answer.why) await note?.(String(answer.why))
-    throw new Error(String(answer.blocked))
+  const stop = Blocked.safeParse(answer).data
+  if (stop) {
+    if (stop.why) await note?.(stop.why)
+    throw new Error(stopReason(stop))
   }
   return answer as T
 }
@@ -326,6 +333,11 @@ export async function saveSend(db: Store, input: z.infer<typeof OutreachSendAnsw
       .set({ error: stopAt(id, why) })
       .where('jobId', '=', jobId)
       .execute()
+  const lead = (await loadLead(db, jobId, id, revision))?.lead
+  const noticed = await collectWithRemarks(db, task, SendAnswer).catch(() => null)
+  // Why it stopped stands beside the person already.
+  const others = noticed?.remarks.filter(({ kind }) => kind !== 'stopped') ?? []
+  if (lead) await keepRemarks(db, { taskId: task.taskId, jobId }, others, [lead.text])
   await collect(db, task, SendAnswer, note)
   const begun = await taskQueue(db).cutOff(runId)
   const watched = await taskQueue(db).watched(runId)

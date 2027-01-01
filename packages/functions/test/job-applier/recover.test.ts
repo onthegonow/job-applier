@@ -15,6 +15,7 @@ import { readJson, writeJson } from '../../src/job-applier/storage.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { readTracker, updateTracker } from '../../src/job-applier/tracker.js'
 import type { TaskError, TaskRequest } from '../../src/providers/contract.js'
+import { readRemarks } from '../../src/providers/remarks.js'
 import { answerStep } from '../../src/providers/task-steps.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
@@ -669,6 +670,21 @@ void test('which stops in the background browser move a form, and which end it',
   }
   const stops = ['signIn', 'tab', 'closed', 'browser', 'fileAccess', 'review', 'humanCheck']
   for (const blocked of stops) assert.equal(await decide({ blocked }), blocked)
+  // A case no reason fits moves too, unless the worker judges that no browser helps.
+  const uncovered = { blocked: 'other', why: 'The form asks for a made-up code word.' }
+  assert.equal(await decide(uncovered), 'review')
+  assert.equal(await decide({ ...uncovered, next: 'otherBrowser' }), 'review')
+  assert.equal(await decide({ ...uncovered, next: 'signIn' }), 'signIn')
+  assert.equal(await decide({ ...uncovered, next: 'closed' }), 'closed')
+  for (const next of ['later', 'askPerson'])
+    assert.equal(await decide({ ...uncovered, next }), 'none')
+  // Advice changes nothing about a stop that has a path of its own.
+  assert.equal(await decide({ blocked: 'humanCheck', next: 'later' }), 'humanCheck')
+  const sentMaybe = { blocked: 'mayBeSent', next: 'otherBrowser' }
+  assert.equal(await decide(sentMaybe), 'none')
+  assert.equal(await decide({ ...uncovered, next: 'otherBrowser' }, { mayBeSent: 1 }), 'none')
+  const kept = (await readRemarks(host.db)).map(({ taskId, kind, text }) => [taskId, kind, text])
+  assert.deepEqual(kept, [[requestId, 'stopped', uncovered.why]])
   for (const code of ['timeout', 'unknown_outcome', 'invalid_output'] as const)
     assert.equal(await decide(code), 'failed')
   const progressJson = JSON.stringify({ activityAt: 1, fields: [] })

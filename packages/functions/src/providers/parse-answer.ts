@@ -1,6 +1,16 @@
 import { z } from 'zod'
+import { Blocked } from './contract.js'
+import { splitAnswer, type Remark } from './remarks.js'
 
-type Parsed<T> = { ok: true; value: T } | { ok: false; message: string }
+type Parsed<T> = (
+  | { ok: true; value: T }
+  | {
+      ok: false
+      message: string
+      /** The assistant says that it could not do it, in the shape of a stop. */
+      stop?: boolean
+    }
+) & { remarks: Remark[] }
 
 const fence = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i
 
@@ -51,23 +61,29 @@ function describe(issues: z.core.$ZodIssue[], schema: z.ZodType): string {
   return `The answer did not match the required shape. ${lines.join('; ')}`
 }
 
-/** Reads a provider's answer as JSON, bare or in one code fence, and validates it. */
-export function parseAnswer<T>(text: string, schema: z.ZodType<T>): Parsed<T> {
+/**
+ * Reads a provider's answer as JSON, bare or in one code fence, and validates it without the
+ * remarks it may carry. With `mayStop` a stop is no answer, also where the schema would let it pass.
+ */
+export function parseAnswer<T>(text: string, schema: z.ZodType<T>, mayStop = false): Parsed<T> {
   const trimmed = text.trim()
   let data: unknown
   try {
     data = JSON.parse(fence.exec(trimmed)?.[1] ?? trimmed)
   } catch {
-    return { ok: false, message: 'The answer was not valid JSON.' }
+    return { ok: false, message: 'The answer was not valid JSON.', remarks: [] }
   }
+  const { answer, remarks } = splitAnswer(data)
+  if (mayStop && Blocked.safeParse(answer).success)
+    return { ok: false, message: 'The assistant could not do this.', stop: true, remarks }
   // A schema can throw, from its own transform or because it is async, and the thrown
   // text can quote the answer. It is dropped.
   try {
-    const result = schema.safeParse(data)
+    const result = schema.safeParse(answer)
     return result.success
-      ? { ok: true, value: result.data }
-      : { ok: false, message: describe(result.error.issues, schema) }
+      ? { ok: true, value: result.data, remarks }
+      : { ok: false, message: describe(result.error.issues, schema), remarks }
   } catch {
-    return { ok: false, message: 'The answer could not be checked.' }
+    return { ok: false, message: 'The answer could not be checked.', remarks }
   }
 }

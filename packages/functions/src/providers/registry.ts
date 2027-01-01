@@ -5,6 +5,7 @@ import type { DB } from '#job-db/schema.gen.js'
 import { textProviders } from './adapters/index.js'
 import type { Capability, Provider, TaskError, TaskRequest, TaskState } from './contract.js'
 import { nextStep } from './policy.js'
+import { answerRules, type Remark } from './remarks.js'
 import { activeAssistant, textRefusal } from './settings.js'
 import { taskQueue } from './task-queue.js'
 
@@ -65,10 +66,11 @@ export type StartedTask = { taskId: string; provider: string }
  */
 export async function startTask<T>(
   kysely: Kysely<DB>,
-  request: TaskRequest<T>,
+  asked: TaskRequest<T>,
   id?: string,
 ): Promise<StartedTask> {
-  const { taskId, capability } = request
+  const { taskId, capability } = asked
+  const request = { ...asked, prompt: `${answerRules(capability)}\n\n${asked.prompt}` }
   const provider = await providerFor(kysely, capability, id)
   const worthRepeating = (task: TaskState) =>
     task.state === 'failed' &&
@@ -105,8 +107,17 @@ export async function collectTask<T>(
   { taskId, provider }: StartedTask,
   schema: z.ZodType<T>,
 ): Promise<T> {
+  return (await collectWithRemarks(kysely, { taskId, provider }, schema)).value
+}
+
+/** For work in a form or a message, whose remarks its own workflow keeps. The queue keeps all others. */
+export async function collectWithRemarks<T>(
+  kysely: Kysely<DB>,
+  { taskId, provider }: StartedTask,
+  schema: z.ZodType<T>,
+): Promise<{ value: T; remarks: Remark[] }> {
   const result = await (await providerFor(kysely, 'text', provider)).collect(taskId, schema)
-  if (result.ok) return result.value
+  if (result.ok) return result
   throw new ProviderError(result.error)
 }
 

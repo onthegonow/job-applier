@@ -155,7 +155,7 @@ function machine(t: TestContext, shape: Shape, m: Machine) {
       const parsed = parseAnswer(tasks.get(taskId)?.answer ?? '', schema)
       const run = { taskId, provider: 'fake', model: null, startedAt: 0, durationMs: 0 }
       assert.ok(parsed.ok)
-      return { ok: true, value: parsed.value, run: { ...run, error: null } }
+      return { ...parsed, run: { ...run, error: null } }
     },
     clear: async (taskId) => void tasks.delete(taskId),
     ...(shape === 'supplied' && {

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { Remark } from './remarks.js'
 import type { BoundSteps } from './task-steps.js'
 
 export const Capability = z.enum([
@@ -117,7 +118,13 @@ export type RunRecord = {
 }
 
 export type TaskResult<T> =
-  | { ok: true; value: T; run: RunRecord }
+  | {
+      ok: true
+      value: T
+      /** What the assistant noticed beside it. Untrusted text, for a person to read only. */
+      remarks: Remark[]
+      run: RunRecord
+    }
   | { ok: false; error: TaskError; run: RunRecord }
 
 /** Where a started task is. It never holds the answer. */
@@ -226,20 +233,42 @@ export const awaitedWork: z.infer<typeof Capability> = 'browser.act'
  * page only, LinkedIn's or the employer's. A limit, a restriction or LinkedIn's own check is
  * `review`, which no other browser may go around. `humanCheck` is a check on an employer's application page that only the person may do,
  * `mayBeSent` a page that may have sent the application, and `closed` a page that says the job takes
- * no more applications.
+ * no more applications. `other` is for what none of these fits, and must say why.
  */
-export const Blocked = z.strictObject({
-  blocked: z.enum([
-    'browser',
-    'signIn',
-    'workspace',
-    'tab',
-    'review',
-    'fileAccess',
-    'humanCheck',
-    'mayBeSent',
-    'closed',
-  ]),
-  /** What was wrong, in a few words for the person. */
-  why: z.string().optional(),
-})
+export const BlockReason = z.enum([
+  'browser',
+  'signIn',
+  'workspace',
+  'tab',
+  'review',
+  'fileAccess',
+  'humanCheck',
+  'mayBeSent',
+  'closed',
+  'other',
+])
+/** What the worker would do next. It is advice: the workflow decides, and keeps its own rules. */
+export const Advice = z.enum(['otherBrowser', 'signIn', 'closed', 'later', 'askPerson'])
+const advice = { next: Advice.optional() }
+export const Blocked = z.union([
+  z.strictObject({
+    blocked: BlockReason.exclude(['other']),
+    /** What was wrong, in a few words for the person. */
+    why: z.string().optional(),
+    ...advice,
+  }),
+  z.strictObject({ blocked: z.literal('other'), why: z.string().regex(/\S/), ...advice }),
+])
+type Stop = z.infer<typeof Blocked>
+
+/** For work that is not an employer's form. There an uncovered stop is as careful as `review`. */
+export const stopReason = ({ blocked }: Pick<Stop, 'blocked'>) =>
+  blocked === 'other' ? 'review' : blocked
+
+/** For an employer's form: an uncovered stop whose advice says which of the known ones it is. */
+export const formStop = ({ blocked, next }: Stop) =>
+  blocked === 'other' && (next === 'signIn' || next === 'closed') ? next : blocked
+
+/** Whether another browser would not help, as far as the worker can judge. Known stops have a path of their own. */
+export const staysHere = ({ blocked, next }: Stop) =>
+  ['other', 'review', 'tab'].includes(blocked) && (next === 'later' || next === 'askPerson')

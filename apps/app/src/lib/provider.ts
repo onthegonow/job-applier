@@ -72,6 +72,8 @@ export function workProblem(
       return m.provider__workTimeout({ name })
     case 'invalid_output':
       return m.provider__workInvalid({ name })
+    case 'needs_user':
+      return m.provider__workDeclined({ name })
     case 'unavailable':
       return m.provider__workUnavailable({ name })
     case 'unsupported':
