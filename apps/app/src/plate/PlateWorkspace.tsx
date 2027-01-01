@@ -547,7 +547,11 @@ export function PlateWorkspace({
               )}
             </Card>
             {!!authored.size && (
-              <p role="status" className="px-3 text-xs text-muted-foreground">
+              // Below the text, which would move while they type, and above the PDF.
+              <p
+                role="status"
+                className={cn('px-3 text-xs text-muted-foreground', !print && 'order-last')}
+              >
                 {m.lab__notPrinted({ count: authored.size })}
               </p>
             )}
