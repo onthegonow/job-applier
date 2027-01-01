@@ -198,11 +198,13 @@ function Editor({ id, fork, company }: { id: string; fork?: string; company: str
             </div>
           ) : (
             <>
-              {drafts.length === 2 && posting}
+              {drafts.length === 2 && (
+                <div className="flex flex-wrap items-center gap-2">{posting}</div>
+              )}
               <div
                 className={
                   drafts.length === 2
-                    ? 'order-last grid min-w-0 basis-full gap-3 md:grid-cols-2'
+                    ? 'grid min-h-0 min-w-0 basis-full gap-3 overflow-auto md:grid-cols-2 lg:has-[.requirement-review]:grid-cols-1'
                     : 'contents'
                 }
               >

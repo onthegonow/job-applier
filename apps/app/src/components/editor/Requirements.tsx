@@ -22,6 +22,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef } from '
 import { ChevronDown, RefreshCw, X } from 'lucide-react'
 import { useQuery, useMutation, useQueryClient, useIsMutating } from '@tanstack/react-query'
 import { Badge } from '@project/blocks/ui/badge'
+import { cn } from '@project/blocks/lib/utils'
 import { Button } from '@project/blocks/ui/button'
 import { NativeSelect, NativeSelectOption } from '@project/blocks/ui/native-select'
 import { desktop } from '@/lib/desktop'
@@ -149,55 +150,20 @@ export function CoveragePanel({
   return (
     <div
       className={
-        title ? 'relative flex min-w-0 flex-wrap items-center gap-2 self-start pe-10' : 'contents'
+        title ? 'flex min-w-0 flex-wrap content-start items-center gap-2 self-start' : 'contents'
       }
     >
-      <div className="contents">
-        <div className="requirement-summary me-auto space-y-1">
-          <h3 className="text-sm font-semibold" title={about}>
-            {title && <span className="me-2 text-muted-foreground">{asI18n(title)}</span>}
-            {!fromSheet || !core.length
-              ? extractionTitle(extraction)
-              : checked
-                ? m.job__coreCounts({ matched: count(core), total: core.length })
-                : m.req__core({ total: core.length })}
-          </h3>
-          <div className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-            {!!rows.length && <span className="sr-only">{about}</span>}
-            {!!rows.length && !checked && <span>{m.job__unchecked()}</span>}
-            {!!core.length && checked && (
-              <>
-                <span>
-                  {m.job__partial()} · {count(core, 'partial')}
-                </span>
-                <span>
-                  {m.job__missing()} · {count(core, 'missing')}
-                </span>
-                {!!count(core, 'unchecked') && (
-                  <span>
-                    {m.job__unchecked()} · {count(core, 'unchecked')}
-                  </span>
-                )}
-              </>
-            )}
-            {!!optional.length && checked && (
-              <span>{m.job__extra({ matched: count(optional), total: optional.length })}</span>
-            )}
-            <span role="status" className="empty:hidden">
-              {status}
-            </span>
-          </div>
-        </div>
-        {!listed && !!controls && (
-          <div className="flex flex-wrap items-center gap-2">{controls}</div>
-        )}
-        {review && <ExtractionNotice state={extraction} estimated={estimated} />}
-        {notes}
-      </div>
       <div
-        data-review-toggle={title ? 'draft' : 'shared'}
-        className={title ? 'absolute end-0 top-1' : 'absolute end-2 top-3'}
+        className={cn('flex min-h-8 min-w-0 items-center gap-1', review && 'basis-full self-start')}
       >
+        <h3 className="text-sm font-semibold" title={about}>
+          {title && <span className="me-2 text-muted-foreground">{asI18n(title)}</span>}
+          {!fromSheet || !core.length
+            ? extractionTitle(extraction)
+            : checked
+              ? m.job__coreCounts({ matched: count(core), total: core.length })
+              : m.req__core({ total: core.length })}
+        </h3>
         <Button
           type="button"
           size="icon-sm"
@@ -214,48 +180,87 @@ export function CoveragePanel({
           <ChevronDown aria-hidden="true" className={review ? 'rotate-180' : undefined} />
         </Button>
       </div>
-      {review && (
-        <div
-          id={reviewId}
-          ref={pane}
-          className="requirement-review @container order-last flex max-h-72 min-h-0 min-w-0 basis-full text-sm"
-        >
-          {listed && (
-            <Review
-              kind={kind}
-              rows={rows}
-              inspect={inspect}
-              selected={selected}
-              scroller={scroll}
-              controls={controls}
-              detail={
-                selected && (
-                  <section
-                    key={selected.number}
-                    aria-label={m.cite__detail({ number: selected.number })}
-                    className="max-h-36 min-w-0 shrink-0 overflow-auto border-t pe-4 @3xl:max-h-none @3xl:w-2/5 @3xl:border-s @3xl:border-t-0 @3xl:ps-3"
-                  >
-                    <div className="sticky top-0 flex items-center justify-between bg-background">
-                      <h4 className="text-sm font-semibold">
-                        {m.cite__detail({ number: selected.number })}
-                      </h4>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={m.job__close()}
-                        onClick={() => select()}
-                      >
-                        <X />
-                      </Button>
-                    </div>
-                    <CitationList kind={kind} row={selected} entries={selected.citations ?? []} />
-                  </section>
-                )
-              }
-            />
+      <div
+        className={cn(
+          'flex min-w-0 gap-2',
+          review
+            ? 'min-h-0 basis-full flex-col overflow-auto rounded-lg border bg-background p-3'
+            : 'flex-1 flex-wrap items-center',
+        )}
+      >
+        <div className="me-auto flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+          {!!rows.length && <span className="sr-only">{about}</span>}
+          {!!rows.length && !checked && <span>{m.job__unchecked()}</span>}
+          {!!core.length && checked && (
+            <>
+              <span>
+                {m.job__partial()} · {count(core, 'partial')}
+              </span>
+              <span>
+                {m.job__missing()} · {count(core, 'missing')}
+              </span>
+              {!!count(core, 'unchecked') && (
+                <span>
+                  {m.job__unchecked()} · {count(core, 'unchecked')}
+                </span>
+              )}
+            </>
           )}
+          {!!optional.length && checked && (
+            <span>{m.job__extra({ matched: count(optional), total: optional.length })}</span>
+          )}
+          <span role="status" className="empty:hidden">
+            {status}
+          </span>
         </div>
-      )}
+        {!listed && !!controls && (
+          <div className="flex flex-wrap items-center gap-2">{controls}</div>
+        )}
+        {review && <ExtractionNotice state={extraction} estimated={estimated} />}
+        {notes}
+        {review && (
+          <div
+            id={reviewId}
+            ref={pane}
+            className="requirement-review @container flex max-h-72 min-h-0 min-w-0 flex-1 text-sm"
+          >
+            {listed && (
+              <Review
+                kind={kind}
+                rows={rows}
+                inspect={inspect}
+                selected={selected}
+                scroller={scroll}
+                controls={controls}
+                detail={
+                  selected && (
+                    <section
+                      key={selected.number}
+                      aria-label={m.cite__detail({ number: selected.number })}
+                      className="max-h-36 min-w-0 shrink-0 overflow-auto border-t pe-4 @3xl:max-h-none @3xl:w-2/5 @3xl:border-s @3xl:border-t-0 @3xl:ps-3"
+                    >
+                      <div className="sticky top-0 flex items-center justify-between bg-background">
+                        <h4 className="text-sm font-semibold">
+                          {m.cite__detail({ number: selected.number })}
+                        </h4>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={m.job__close()}
+                          onClick={() => select()}
+                        >
+                          <X />
+                        </Button>
+                      </div>
+                      <CitationList kind={kind} row={selected} entries={selected.citations ?? []} />
+                    </section>
+                  )
+                }
+              />
+            )}
+          </div>
+        )}
+      </div>
     </div>
   )
 }

@@ -103,7 +103,7 @@ function Submitted({
           status={moved && m.sent__moved()}
           notes={
             !frozen && (
-              <p role="status" className="order-last basis-full text-xs text-muted-foreground">
+              <p role="status" className="w-full text-xs text-muted-foreground">
                 {m.sent__notFrozen()}
               </p>
             )

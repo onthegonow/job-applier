@@ -2,13 +2,9 @@
   "stylesheets": {
     "apps/app/src/styles/globals.css": [
       ".comparison-grid",
-      ".comparison-bar",
-      ".requirements-position",
       ".requirement-review",
       ".comparison-single",
-      ".comparison-tools",
       ".comparison-coverage",
-      ".requirement-summary",
       ".grid",
       ".pay-row",
       ".stats-panels",
