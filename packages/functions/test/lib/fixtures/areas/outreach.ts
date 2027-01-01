@@ -71,20 +71,28 @@ export const sorted = (task: Asked) => {
   }
   return {
     messages: messages.map(({ id }) => ({
-      ...{ id, group: 'hiring manager', role: roles[0].name, specific: [] },
+      ...{ id, group: 'hiring manager', role: roles[0].name },
+      ...{ specific: [], person: [], employer: [], job: [] },
     })),
   }
 }
 /** The assistant takes the first approved note that the app allows, and writes anew without one. */
 export const drafted = (task: Asked) => {
   type Choice = { from: string[] }
-  const { people } = dataOf(task) as { people: { lead: string; choices: Record<string, Choice> }[] }
+  const { people } = dataOf(task) as {
+    people: { lead: string; name: string; choices: Record<string, Choice> }[]
+  }
   return {
-    notes: people.map(({ lead, choices }) => {
+    notes: people.map(({ lead, name, choices }) => {
       const [choice] = Object.entries(choices)
       return choice
         ? { lead, group: choice[0], from: choice[1].from[0] }
-        : { lead, group: 'new', from: null, text: 'Hello, I applied and would like to connect.' }
+        : {
+            lead,
+            group: 'new',
+            from: null,
+            text: `Hello ${name.split(' ')[0]}, I applied and would like to connect.`,
+          }
     }),
   }
 }

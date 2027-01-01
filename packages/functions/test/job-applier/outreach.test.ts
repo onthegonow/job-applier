@@ -37,11 +37,13 @@ import {
   settleRun,
 } from '../../src/job-applier/outreach-run.js'
 import { saveCheck, startCheck, takeInByHand } from '../../src/job-applier/outreach-check.js'
-import { saveDraft, startDraft } from '../../src/job-applier/outreach-draft.js'
+import { draftsFrom, saveDraft, startDraft } from '../../src/job-applier/outreach-draft.js'
 import { writeTargets } from '../../src/job-applier/search-targets.js'
 import {
   approvedTable,
+  hasUnsorted,
   messageRows,
+  reuse,
   saveSorted,
   sortPrompt,
   takeInSent,
@@ -770,6 +772,69 @@ void test('Saved boards round-trip new leads in order', async (t) => {
   assert.equal(loaded?.account, account)
   assert.equal(loaded?.leads[0].revision, b.leads[0].revision)
 })
+void test('A reused note names nothing of the earlier person, employer or job', () => {
+  const from = {
+    name: 'Alexandra Sample',
+    title: 'Recruiter',
+    company: 'Fictive Holding',
+  }
+  const note = (text: string, specific: string[] = []) => ({
+    ...{
+      ...from,
+      jobTitle: 'Senior Product Manager, Maps',
+      lineId: 1,
+      group: 'recruiter',
+    },
+    ...{ role: 'Product', text, specific },
+    names: { person: ['alex'], employer: ['Mapling'], job: ['Maps PM'] },
+  })
+  const to = {
+    name: 'Dr. Robin New',
+    title: 'Recruiter',
+    company: 'Invented',
+    jobTitle: 'Head of Tea',
+  }
+  const text = (source: ReturnType<typeof note>, next = to) => reuse(source, next)?.text
+  const brand = note(
+    "Hi alex, I applied for Mapling's Maps PM role. I built a business like Maplings.",
+  )
+  assert.deepEqual(reuse(brand, to), {
+    text: "Hi Robin, I applied for Invented's Head of Tea role. I built a business like Invented.",
+    same: true,
+  })
+  // For the same job at the same employer, its words are true as they are.
+  const { company, jobTitle } = brand
+  assert.equal(text(brand, { ...to, company, jobTitle }), brand.text.replace('alex', 'Robin'))
+  // For another job there, the brand may be another as well.
+  assert.match(text(brand, { ...to, company }) ?? '', /for Fictive Holding's Head of Tea role/)
+  // The greeting stays when its sentence goes, and so does what leaned on that sentence.
+  const seen = 'Hi Alex, I saw you lead hiring at Mapling.'
+  const leaning = note(seen + ' \n\n Curious how. I like what you build.', [seen, 'Curious how.'])
+  assert.equal(text(leaning), 'Hi Robin,\n\nI like what you build.')
+  const given = (line: string) => reuse(leaning, to, [{ old: seen, new: line }])?.text
+  assert.equal(
+    given('Hi Robin, I saw you lead tea.'),
+    'Hi Robin, I saw you lead tea.\n\nI like what you build.',
+  )
+  // A sentence that names the earlier brand is not taken.
+  assert.equal(given('I saw Mapling.'), text(leaning))
+  // Without a name to greet, or with an earlier name left, there is no draft rather than a wrong one.
+  assert.equal(text(note('Hello there, I would like to connect.')), undefined)
+  const bad = note('Hi Alex, I like FICTIVE HOLDING a lot.')
+  assert.equal(text(bad), undefined)
+  // The next approved note takes the place of one that does not work. An adapted one is checked too.
+  const drafted = (tight: boolean, answer?: string) => {
+    const rows = [bad, { ...brand, lineId: 2 }]
+    const choices = new Map([['recruiter', { tight, rows }]])
+    const person = { lead: { ...lead, name: to.name }, to, choices, others: [] }
+    const notes = [{ lead: lead.id, group: 'recruiter', from: 'M1', text: answer }]
+    return draftsFrom({ people: [person] } as never, { notes }).get(lead.id)
+  }
+  assert.deepEqual(drafted(true), { text: text(brand), from: 2 })
+  assert.equal(drafted(false, 'Hi Robin, I like what Mapling builds.'), undefined)
+  assert.equal(drafted(false, 'I like what Invented builds.'), undefined)
+  assert.equal(drafted(false, 'Hi Robin, I like what Invented builds.')?.from, 1)
+})
 void test('A draft is an approved note to the same kind of person, and never what the person typed', async (t) => {
   const at = (id: string) => `https://www.linkedin.com/in/${id}/`
   const open = (id: string, name: string, role: string, more: object = {}) =>
@@ -852,7 +917,7 @@ void test('A draft is an approved note to the same kind of person, and never wha
   // The assistant sorts them, here with a group in another spelling and a sentence about one person.
   assert.match((await sortPrompt(db)) ?? '', /We met at the invented fair/)
   const sort = (id: number, group: string, specific: string[] = [], role = 'product') => ({
-    ...{ id, group, role, specific },
+    ...{ id, group, role, specific, person: [], employer: [], job: [] },
   })
   await saveSorted(db, {
     messages: [
@@ -863,10 +928,34 @@ void test('A draft is an approved note to the same kind of person, and never wha
     ],
   })
   assert.equal(await sortPrompt(db), null)
+  // Sorted before the names were marked: it is sorted once more, and until then nothing is drafted.
+  const marks = db.updateTable('jobApplierApprovedMessages').where('lineId', '=', 1)
+  await marks.set({ specificJson: '["We met at the invented fair."]' }).execute()
+  const early = { invocationId: 'early', runId: 'early' }
+  const held = await startDraft(db, { runId: 'early', jobId: jobA }, early)
+  assert.deepEqual([held.task, await hasUnsorted(db)], [null, true])
+  const marked = {
+    ...sort(1, 'recruiter', ['We met at the invented fair.']),
+    person: ['alex'],
+  }
+  // As it stands in the text, without the possessive, and nothing that is not there.
+  await saveSorted(db, {
+    messages: [
+      {
+        ...marked,
+        employer: ["example's", 'Elsewhere'],
+        job: ['Head of Product'],
+      },
+    ],
+  })
+  assert.equal(await hasUnsorted(db), false)
   const [first] = (await approvedTable(db)).filter(({ lineId }) => lineId === 1)
   assert.deepEqual(
-    [first.group, first.role, first.specific],
-    ['recruiter', 'Product', ['We met at the invented fair.']],
+    [first.group, first.role, first.specific, first.names],
+    [
+      ...['recruiter', 'Product', ['We met at the invented fair.']],
+      { person: ['Alex'], employer: ['Example'], job: ['Head of Product'] },
+    ],
   )
 
   // The answer's shape allows only the order the person set: the same kind of role and person first.
