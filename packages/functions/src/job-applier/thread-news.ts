@@ -174,6 +174,14 @@ export async function offerNews(
       .where('itemKey', 'in', settled)
       .where('heardMs', 'is', null)
       .execute()
+  // All of it was settled before the thread heard of it, so there is nothing to count any more.
+  if (waiting.includes(earlier) && !before)
+    await db
+      .updateTable(table)
+      .set({ heardMs: now })
+      .where('thread', '=', thread)
+      .where('itemKey', '=', earlier)
+      .execute()
   if (!keys.length) return null
   const claimed = await db
     .updateTable(table)
