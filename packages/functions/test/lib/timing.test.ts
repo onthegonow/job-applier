@@ -29,6 +29,7 @@ const workflows = Object.entries(pikkuState(null, 'workflows', 'meta')).map(
 void test('each schedule runs as often as the app needs', () => {
   const schedules = Object.entries(pikkuState(null, 'scheduler', 'meta'))
   assert.deepEqual(Object.fromEntries(schedules.map(([name, meta]) => [name, meta.schedule])), {
+    goOnWithLostRuns: '* * * * *',
     monitorOutreach: '*/5 * * * *',
     pollInbox: '*/5 * * * *',
     pollOutcomes: '*/5 * * * *',

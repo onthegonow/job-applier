@@ -19,8 +19,8 @@ export const suggestSearch = pikkuWorkflowFunc({
     const chosen = await workflow.do('Choose the assistant', 'pickTextProvider', {}, { retries: 0 })
     const ask = { fileKey: data.fileKey, provider: chosen.provider }
     let started = await workflow.do('Ask for ideas', 'startSearchIdeasTask', ask, {
-      retries: 2,
-      retryDelay: '5s',
+      retries: 10,
+      retryDelay: '1s',
     })
     try {
       await workflow.do('Wait for the ideas', 'waitForTextTask', started, {
@@ -38,8 +38,8 @@ export const suggestSearch = pikkuWorkflowFunc({
         if (limited) {
           await workflow.sleep(`Wait out the usage limit ${again}`, wait)
           started = await workflow.do(`Ask again ${again}`, 'startSearchIdeasTask', ask, {
-            retries: 2,
-            retryDelay: '5s',
+            retries: 10,
+            retryDelay: '1s',
           })
           await workflow.do(`Wait for the ideas again ${again}`, 'waitForTextTask', started, {
             retries: 2,

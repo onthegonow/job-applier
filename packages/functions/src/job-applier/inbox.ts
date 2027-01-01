@@ -1,6 +1,7 @@
 import { searchWork } from '../job-search/job-search-run.js'
 import type { z } from 'zod'
 import type { Store } from './codex-queue.js'
+import { goesOnByItself } from '../lib/lost-runs.js'
 import { digest } from './storage.js'
 import { queue, type Queue } from './outreach.js'
 import { failureKey } from './outreach-run.js'
@@ -160,6 +161,8 @@ export async function collectOutcomes(
       if (r.workflow === 'waitForTextTask' || r.workflow === 'backUpTextTask') continue
       // Setup shows its own checks where the person started them, and a wake is about other updates.
       if (['checkAssistant', 'lookUpMailboxes', 'wakeMainThread'].includes(r.workflow)) continue
+      // Another run goes on with its work, and reports the outcome.
+      if (await goesOnByItself(db, r)) continue
       // It writes its own outcome with what it found, also after it was cut off.
       if (r.workflow === searchWork.workflow) continue
       // Only a newer prepared application cancels one, and that one has its own item.

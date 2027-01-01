@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import type { SingletonServices } from '#pikku/function'
 import { ExtractionSaved, type ExtractionView } from '../job-applier/requirement.schemas.js'
 import { getReviewedRequirements } from '../job-applier/requirements.js'
+import { goesOnByItself } from '../lib/lost-runs.js'
 import { hasEnded, nextRun } from '../lib/start-once.js'
 import { ErrorCode } from '../providers/contract.js'
 import { assistantById } from '../providers/detect.js'
@@ -49,7 +50,7 @@ export async function readExtraction(
   const { runId } = await nextRun({ kysely, workflowService }, work)
   const run = await workflowService.getRun(runId)
   if (!run) return at(otherwise)
-  if (!hasEnded(run.status)) {
+  if (!hasEnded(run.status) || (await goesOnByItself(kysely, run))) {
     const status = await workflowService.getRunStatus(runId)
     const now = status?.steps.find((step) => step.status === 'running') ?? status?.steps.at(-1)
     return at('working', { runId, step: stepOf(now?.name ?? '') })

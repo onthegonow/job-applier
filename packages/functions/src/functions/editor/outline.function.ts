@@ -46,6 +46,7 @@ import { readDraft } from '../../job-applier/letters.js'
 import {
   documentProposal,
   documentProposals,
+  newestGeneration,
   nextForProposal,
   rewritten,
   writtenFrom,
@@ -54,6 +55,7 @@ import { hasPrompts, resume } from '../../job-applier/drafts.js'
 import { startFromBranch } from '../../job-applier/resume-tree.js'
 import { acceptedText } from '../../learning/learning-store.js'
 import { readExtraction } from '../../requirements/extraction-run.js'
+import { goesOnByItself } from '../../lib/lost-runs.js'
 import { generationSentence, stepTitle } from '../../lib/step-name.js'
 export const readResumePlan = pikkuSessionlessFunc({
   mcp: true,
@@ -125,8 +127,7 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
     return lockedApplication(
       join(jobApplierPaths().local, 'document-starts', data.id),
       async () => {
-        const file = runPath(data)
-        const previous = readJson<string | null>(file, null)
+        const previous = readJson<string | null>(runPath(data), null)
         const status = previous ? await workflowService.getRunStatus(previous) : null
         if (
           previous &&
@@ -140,12 +141,16 @@ export const startDocumentGeneration = pikkuSessionlessFunc({
         const branched = !!resume && (await startFromBranch({ kysely, content }, data.id, side))
         const facts = branched ? (await resumeContext(services, data)).snapshot : snapshot
         const run = await rpc.startWorkflow('generateReviewedDocument', facts)
-        writeJson(file, run.runId)
+        showRun(data, run.runId)
         return run
       },
     )
   },
 })
+/** The run whose progress and proposal the pages of this document show. */
+export const showRun = (key: Parameters<typeof runPath>[0], runId: string) =>
+  writeJson(runPath(key), runId)
+
 export const getDocumentGeneration = pikkuSessionlessFunc({
   mcp: true,
   description:
@@ -155,18 +160,22 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
   input: GenerationRun,
   output: GenerationStatus,
   func: async ({ kysely, workflowService }, data) => {
-    const { id, runId } = data
-    if (!workflowService || readJson(runPath(data), null) !== runId)
+    const { id } = data
+    if (!workflowService) throw new NotFoundError('Unknown document run.')
+    const runId = await newestGeneration({ kysely, workflowService }, data.runId)
+    if (![runId, data.runId].includes(readJson(runPath(data), '')))
       throw new NotFoundError('Unknown document run.')
     const status = await workflowService.getRunStatus(runId)
     if (!status) throw new NotFoundError('No workflow status.')
+    const run = await workflowService.getRun(runId)
     const result = Proposal.safeParse(status.output)
     const task = await taskQueue(kysely).ofRun(runId)
     const step =
       status.steps.find((s) => s.status === 'running')?.name ?? status.steps.at(-1)?.name ?? ''
     const state = result.success
       ? ('ready' as const)
-      : status.completedAt || ['failed', 'cancelled'].includes(status.status)
+      : (status.completedAt || ['failed', 'cancelled'].includes(status.status)) &&
+          !(run && (await goesOnByItself(kysely, run)))
         ? ('failed' as const)
         : ('running' as const)
     const failed = !result.success && task?.state === 'failed'
@@ -174,6 +183,7 @@ export const getDocumentGeneration = pikkuSessionlessFunc({
     const letter = proposal?.document === 'letter' && proposal
     const saved = letter && readDraft(id, jobApplierPaths())
     return {
+      runId,
       status: state,
       step:
         state === 'ready'

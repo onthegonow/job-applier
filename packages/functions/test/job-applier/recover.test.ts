@@ -3,6 +3,12 @@ import { test, type TestContext } from 'node:test'
 import { sql } from 'kysely'
 import { requestAssessment, readReview } from '../../src/job-applier/assessment.js'
 import { claim, enqueue, lookup, status, type Run } from '../../src/job-applier/codex-queue.js'
+import { documentProposal } from '../../src/job-applier/document-proposals.js'
+import { DocumentContext } from '../../src/job-applier/outline.schemas.js'
+import { Extraction } from '../../src/job-applier/requirement.schemas.js'
+import { acceptExtraction, postingSnapshot } from '../../src/job-applier/requirements.js'
+import { runPath } from '../../src/job-applier/outline.js'
+import { readJson, writeJson } from '../../src/job-applier/storage.js'
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { readTracker, updateTracker } from '../../src/job-applier/tracker.js'
 import type { TaskRequest } from '../../src/providers/contract.js'
@@ -13,6 +19,8 @@ import { standInChrome } from '../lib/fixtures/stand-in-chrome.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { approvedFill, page } from './fixtures/approved-fill.js'
 import { browserAssistant, field } from './fixtures/browser-assistant.js'
+import { documentInput } from '../lib/fixtures/areas/documents.js'
+import { fakeProvider } from '../providers/fake-provider.js'
 import oldGraph from './fixtures/dispatch-before-0027.json' with { type: 'json' }
 
 const captured = {
@@ -705,4 +713,72 @@ void test('a capture waits for a desktop worker through a restart, and is saved 
   assert.equal((await host.ends(ticket)).state, 'done')
   assert.equal(host.turns().length, 1)
   assert.equal((await host.job()).pages, 1)
+})
+
+void test('a document that restarts cut off for good is written by a new run, and the page follows it', async (t) => {
+  const host = await localApp(t, { synthetic: true })
+  let asked = 0
+  // No question is ever answered: each one is cut off by the next restart.
+  setProviderForTests({
+    ...fakeProvider([]),
+    start: () => {
+      asked++
+      return new Promise<void>(() => {})
+    },
+  })
+  t.after(() => setProviderForTests(null))
+  const key = { id: '42', region: 'EU', document: 'resume' } as const
+  const turn = (before: number) => until('the question', () => asked > before)
+  await host.start()
+  // Its requirements were read before.
+  const wanted = { text: 'Sell B2B', quote: 'Synthetic', importance: 'required' }
+  await acceptExtraction(localSheetStore(host.db), {
+    ...{ jobId: '42', sourceHash: postingSnapshot('42').sourceHash },
+    extraction: Extraction.parse({
+      requirements: [{ ...wanted, priority: 'P1', kind: 'qualification' }],
+    }),
+  })
+  const input = DocumentContext.parse({ ...documentInput, requirements: [] })
+  const { runId: first } = await host.rpc().startWorkflow('generateReviewedDocument', input)
+  const file = runPath(key)
+  writeJson(file, first)
+  await turn(0)
+  const shown = () => host.rpc().invoke('getDocumentGeneration', { ...key, runId: first })
+  /** Kills the app in the last attempt that the step has. */
+  const loseForGood = async () => {
+    await host.db
+      .updateTable('workflowStep')
+      .set({ currentAttempt: 11 })
+      .where('status', '=', 'running')
+      .where('rpcName', '=', 'startDocumentDraft')
+      .execute()
+    await host.kill()
+    await host.start()
+    const runId = readJson<string>(file, '')
+    await until('the lost run', async () => (await host.runs.getRun(runId))?.status === 'failed')
+    return runId
+  }
+  const seen = [first]
+  for (let round = 0; round < 3; round++) {
+    const before = asked
+    const lost = await loseForGood()
+    assert.equal(lost, seen.at(-1))
+    assert.equal((await shown()).status, 'running', 'no failure in between')
+    assert.equal((await documentProposal(host.services(), key))?.state, 'generating')
+    await host.schedule('goOnWithLostRuns')
+    await turn(before)
+    // A second look starts nothing more.
+    await host.schedule('goOnWithLostRuns')
+    const { runId, status } = await shown()
+    assert.deepEqual([runId, status], [readJson(file, ''), 'running'])
+    assert.ok(!seen.includes(runId))
+    seen.push(runId)
+  }
+  // Work that is lost again and again has failed, and the page says so.
+  await loseForGood()
+  const before = asked
+  await host.schedule('goOnWithLostRuns')
+  assert.equal(asked, before)
+  assert.equal((await shown()).status, 'failed')
+  assert.equal((await documentProposal(host.services(), key))?.state, 'failed')
 })

@@ -53,8 +53,8 @@ export const learnFromPeers = pikkuWorkflowFunc({
       )
       const ask = { studyId: data.studyId, provider: chosen.provider }
       started = await workflow.do('Ask what they do well', 'startPeerLearningTask', ask, {
-        retries: 2,
-        retryDelay: '5s',
+        retries: 10,
+        retryDelay: '1s',
       })
       await workflow.do('Wait for the suggestions', 'waitForTextTask', started, {
         retries: 2,
@@ -71,8 +71,8 @@ export const learnFromPeers = pikkuWorkflowFunc({
         if (limited) {
           await workflow.sleep(`Wait out the usage limit ${again}`, wait)
           started = await workflow.do(`Ask again ${again}`, 'startPeerLearningTask', ask, {
-            retries: 2,
-            retryDelay: '5s',
+            retries: 10,
+            retryDelay: '1s',
           })
           await workflow.do(`Wait for the suggestions again ${again}`, 'waitForTextTask', started, {
             retries: 2,

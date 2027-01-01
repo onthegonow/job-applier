@@ -199,3 +199,36 @@ const fields = [...(html ?? '').matchAll(/data-field="(\\w+)"[^>]*>([^<]+)</g)].
 const room = JSON.parse(/data-room="(.*?)"/.exec(html)?.[1] ?? '99')
 process.stdout.write(measure ? JSON.stringify({ fields, linesLeft: fields.reduce((left, { lines }) => left - lines, room) }) :'%PDF-' + (html ?? draft.text))`,
 }
+
+/** What a run is given to write from. */
+export const documentInput = {
+  id: '42',
+  region: 'EU',
+  document: 'resume',
+  version: 'v',
+  contextHash: 'context',
+  company: 'Example',
+  title: 'Product lead',
+  name: 'Alex',
+  resume: '12 years in product.\nSigned five customers.',
+  description: 'Manage B2B software.',
+  profileFacts: [],
+  companyInfo: '',
+  sections: [],
+  years: '12',
+  source: 'source',
+  sourceHash: 'archive',
+  notes: '',
+  requirements: [
+    {
+      id: 'one',
+      text: 'Sell B2B',
+      quote: 'Sell B2B',
+      importance: 'required',
+      kind: 'qualification',
+      rank: 1,
+    },
+  ],
+  editable: [{ field: 'summary', text: '12 years in product.' }],
+  lines: ['summary', 'sales'],
+}

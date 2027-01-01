@@ -4,6 +4,7 @@
 import type { z } from 'zod'
 import type { SingletonServices } from '../application-types.js'
 import { requirementId } from '../job-applier/requirements.js'
+import { goesOnByItself } from '../lib/lost-runs.js'
 import { hasEnded, nextRun } from '../lib/start-once.js'
 import { previewMode } from '../lib/preview.js'
 import { askedAgain } from '../providers/policy.js'
@@ -106,7 +107,8 @@ export async function readComparison(
   if (!workflowService) return at(requirements.length ? 'none' : 'done')
   const { runId } = await nextRun(services, { ...comparisonWork(jobId), again: 'never' })
   const run = await workflowService.getRun(runId)
-  if (run && !hasEnded(run.status)) return at('working')
+  if (run && (!hasEnded(run.status) || (await goesOnByItself(services.kysely, run))))
+    return at('working')
   if (!requirements.length) return at('done')
   // One that ended well left nothing open, so what is open now came later.
   return !run || run.status === 'completed' ? at('none') : at('failed', run.error?.message ?? null)

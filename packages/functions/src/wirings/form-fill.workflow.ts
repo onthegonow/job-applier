@@ -25,7 +25,7 @@ export const fillSavedAnswers = pikkuWorkflowFunc({
       'Ask which questions are the same',
       'startAnswerMatchTask',
       { jobId: data.jobId, provider: chosen.provider },
-      { retries: 2, retryDelay: '5s' },
+      { retries: 10, retryDelay: '1s' },
     )
     try {
       await workflow.do('Wait for the matches', 'waitForTextTask', started, {

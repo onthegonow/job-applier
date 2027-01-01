@@ -98,8 +98,8 @@ export const checkText = pikkuWorkflowFunc({
   output: TextCheckResult,
   func: async (_services, data, { workflow }) => {
     const started = await workflow.do('Start the task', 'startTextCheck', data, {
-      retries: 2,
-      retryDelay: '5s',
+      retries: 10,
+      retryDelay: '1s',
     })
     try {
       await workflow.do('Wait for the answer', 'waitForTextTask', started, {

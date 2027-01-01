@@ -15,8 +15,8 @@ export const checkAssistant = pikkuWorkflowFunc({
     })
     if (look.problem) throw new Error(look.problem)
     const started = await workflow.do('Start the tiny task', 'startTextCheck', data, {
-      retries: 1,
-      retryDelay: '2s',
+      retries: 10,
+      retryDelay: '1s',
     })
     try {
       const waited = { taskId: started.taskId, provider: started.provider, within: '10min' }

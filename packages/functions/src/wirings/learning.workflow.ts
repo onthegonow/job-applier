@@ -28,7 +28,7 @@ export const suggestRules = pikkuWorkflowFunc({
       'Ask for rules',
       'startRuleTask',
       { resume: data.resume, personGroup: data.personGroup, upTo: evidence.upTo },
-      { retries: 2, retryDelay: '5s' },
+      { retries: 10, retryDelay: '1s' },
     )
     try {
       await workflow.do('Wait for the rules', 'waitForTextTask', started, {
@@ -114,8 +114,8 @@ export const sortApprovedMessages = pikkuWorkflowFunc({
   output: MessagesSorted,
   func: async (_services, _data, { workflow }) => {
     const asked = await workflow.do('Ask how to sort them', 'startMessageSort', null, {
-      retries: 2,
-      retryDelay: '5s',
+      retries: 10,
+      retryDelay: '1s',
     })
     let sorted = 0
     if (asked.task) {

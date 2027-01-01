@@ -84,7 +84,8 @@ export function useGeneration(
     generate,
     status,
     result,
-    runId,
+    // After restarts cut a run off for good, another one goes on with its work.
+    runId: status.data?.runId ?? runId,
     step,
     locked: running || (!!id && !!version && query.isPending),
     running,

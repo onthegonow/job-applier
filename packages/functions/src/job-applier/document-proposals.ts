@@ -2,7 +2,8 @@ import { generatedLetter } from './generated-letter.js'
 import type { z } from 'zod'
 import { ConflictError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
-import { hasEnded } from '../lib/start-once.js'
+import { goesOnByItself } from '../lib/lost-runs.js'
+import { hasEnded, nextRun } from '../lib/start-once.js'
 import { currentAssessment, indexPassages, keepAssessment, unjudged } from './document-evidence.js'
 import { editorSnapshot, resume } from './drafts.js'
 import { keepLetterFindings, readDraft } from './letters.js'
@@ -16,6 +17,24 @@ type Services = Pick<SingletonServices, 'kysely'> &
   Partial<Pick<SingletonServices, 'workflowService'>>
 type Key = z.infer<typeof DocumentKey>
 type Written = z.infer<typeof Proposal>
+
+/** The run that does the work of a generation that restarts of the app had cut off for good. */
+export const generatedAgain = (runId: string) => ({
+  workflow: 'generateReviewedDocument',
+  key: 'again:' + runId,
+})
+
+/** The newest run of a generation: the one a page knows, or the one that went on with its work. */
+export async function newestGeneration(
+  { kysely, workflowService }: Pick<SingletonServices, 'kysely' | 'workflowService'>,
+  runId: string,
+): Promise<string> {
+  const { runId: next, start } = await nextRun(
+    { kysely, workflowService },
+    { ...generatedAgain(runId), again: 'never' },
+  )
+  return start ? runId : newestGeneration({ kysely, workflowService }, next)
+}
 
 /**
  * Where the last generation of a document stands. Pikku's run holds the proposal, and the saved
@@ -79,7 +98,8 @@ export async function documentProposal(
   const run = runId && (await workflowService?.getRun(runId))
   if (!run) return null
   const at = { id, document, region, runId: run.id }
-  if (!hasEnded(run.status)) return { ...at, state: 'generating' }
+  if (!hasEnded(run.status) || (await goesOnByItself(kysely, run)))
+    return { ...at, state: 'generating' }
   const proposal = Proposal.safeParse(run.output).data
   const data = DocumentContext.safeParse(run.input).data
   if (!proposal || !data) return { ...at, state: 'failed' }

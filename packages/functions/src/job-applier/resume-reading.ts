@@ -4,6 +4,7 @@ import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { BadRequestError, ConflictError, NotFoundError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
+import { goesOnByItself } from '../lib/lost-runs.js'
 import { hasEnded, nextRun } from '../lib/start-once.js'
 import { hasOwnTemplates, keepSizes, replaceMain } from './drafts.js'
 import { checkReading, resumeBase } from './resume-base.js'
@@ -74,6 +75,7 @@ export async function mainResumeReading(
   const run = await runOf(services, row.revision)
   if (!run) return at('unread')
   if (run.status === 'completed') return at('no_text', { runId: run.id })
+  if (await goesOnByItself(kysely, run)) return at('reading', { runId: run.id })
   if (hasEnded(run.status))
     return at('failed', { runId: run.id, problem: run.error?.message ?? null })
   if (!row.dataJson || !(await waitsAtGate(services.workflowService, run.id)))

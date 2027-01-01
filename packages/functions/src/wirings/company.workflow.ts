@@ -16,8 +16,8 @@ export const researchCompany = pikkuWorkflowFunc({
       // Only for somebody who waits for it. Work that starts by itself asks no assistant.
       if (data.asked) {
         const asking = await workflow.do('Ask for an unknown website', 'askCompanyWebsite', data, {
-          retries: 2,
-          retryDelay: '5s',
+          retries: 10,
+          retryDelay: '1s',
         })
         if (asking.task) {
           try {

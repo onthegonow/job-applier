@@ -1,4 +1,5 @@
 import type { SingletonServices } from '#pikku/function'
+import { goesOnByItself } from '../lib/lost-runs.js'
 import { hasEnded } from '../lib/start-once.js'
 import type { savedAnswersFor } from './forms.js'
 
@@ -13,15 +14,16 @@ export const fillWork = (jobId: string, capture?: string) => ({
 })
 
 /** The newest run that filled this job's form, or null. */
-export async function newestFill(runs: Runs, jobId: string) {
+export async function newestFill(db: SingletonServices['kysely'], runs: Runs, jobId: string) {
   const recent = await runs.listRuns({ workflowName: 'fillSavedAnswers', limit: 100 })
   const run = recent.find(({ input }) => (input as { jobId?: string } | null)?.jobId === jobId)
   if (!run) return null
-  const state = !hasEnded(run.status)
-    ? ('running' as const)
-    : run.status === 'completed'
-      ? ('done' as const)
-      : ('failed' as const)
+  const state =
+    !hasEnded(run.status) || (await goesOnByItself(db, run))
+      ? ('running' as const)
+      : run.status === 'completed'
+        ? ('done' as const)
+        : ('failed' as const)
   return { runId: run.id, state }
 }
 

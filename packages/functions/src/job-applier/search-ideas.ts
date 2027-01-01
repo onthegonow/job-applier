@@ -1,6 +1,7 @@
 import type { Kysely } from 'kysely'
 import type { DB } from '#job-db/schema.gen.js'
 import type { SingletonServices } from '#pikku/function'
+import { goesOnByItself } from '../lib/lost-runs.js'
 import { hasEnded, nextRun } from '../lib/start-once.js'
 import type { FileText } from './resume-text.js'
 import {
@@ -164,7 +165,8 @@ export async function searchSuggestion({
     workflowService &&
     (await nextRun({ kysely, workflowService }, { ...ideasWork(fileKey), again: 'never' }))
   const run = next && (await workflowService.getRun(next.runId))
-  if (run && !hasEnded(run.status)) return at('reading', { runId: run.id })
+  if (run && (!hasEnded(run.status) || (await goesOnByItself(kysely, run))))
+    return at('reading', { runId: run.id })
   const row = await kysely
     .selectFrom('jobApplierSearchIdeas')
     .select('dataJson')

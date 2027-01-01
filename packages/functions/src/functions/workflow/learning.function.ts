@@ -2,6 +2,7 @@ import { ConflictError, ServiceUnavailableError } from '#pikku/error'
 import { pikkuSessionlessFunc, pikkuVoidFunc, type SingletonServices } from '#pikku/function'
 import { assertOpen } from '../../job-applier/submission.js'
 import { previewMode } from '../../lib/preview.js'
+import { goesOnByItself } from '../../lib/lost-runs.js'
 import { hasEnded, nextRun } from '../../lib/start-once.js'
 import {
   editingRounds,
@@ -55,6 +56,7 @@ import {
   RuleAnswer,
   rulePrompt,
   ruleSubjects,
+  rulesWork,
   saveSuggestions,
 } from '../../learning/suggest-rules.js'
 import { collectTask, startTask } from '../../providers/registry.js'
@@ -105,16 +107,13 @@ export const saveRuleSuggestions = pikkuSessionlessFunc({
 })
 
 type Services = Pick<SingletonServices, 'kysely' | 'workflowService'>
-const work = ({ resume, personGroup }: RuleFor) => ({
-  workflow: 'suggestRules',
-  key: 'rules:' + (resume ?? 'messages:' + personGroup),
-})
 
 async function statusOf({ kysely, workflowService }: Services, about: RuleFor, runId?: string) {
   const { ready, examples } = await chooseEvidence(kysely, about)
   const run = runId ? await workflowService?.getRun(runId) : undefined
   const result = SuggestedRules.safeParse(run?.output)
-  const ended = run && ['failed', 'cancelled'].includes(run.status)
+  const ended =
+    run && ['failed', 'cancelled'].includes(run.status) && !(await goesOnByItself(kysely, run))
   return {
     state: !run
       ? ('none' as const)
@@ -143,7 +142,7 @@ export const startRuleSuggestions = pikkuSessionlessFunc({
     const services = { kysely, workflowService }
     const now = await statusOf(services, about)
     if (!now.ready) return now
-    const next = await nextRun(services, { ...work(about), again: 'when-finished' })
+    const next = await nextRun(services, { ...rulesWork(about), again: 'when-finished' })
     if (next.start) {
       try {
         await rpc.startWorkflow('suggestRules', about, next.start)
@@ -167,11 +166,11 @@ export const suggestRulesSoon = pikkuVoidFunc({
       for (const about of await ruleSubjects(kysely)) {
         const { ready, mark } = await chooseEvidence(kysely, about)
         if (!ready || !mark) continue
-        const last = await nextRun(services, { ...work(about), again: 'never' })
+        const last = await nextRun(services, { ...rulesWork(about), again: 'never' })
         const run = last.start ? null : await workflowService.getRun(last.runId)
         if (run && !hasEnded(run.status)) continue
         if (SuggestedRules.safeParse(run?.output).data?.mark === mark) continue
-        const next = await nextRun(services, { ...work(about), again: 'when-finished' })
+        const next = await nextRun(services, { ...rulesWork(about), again: 'when-finished' })
         if (next.start)
           await rpc.startWorkflow('suggestRules', about, next.start).catch(async (error) => {
             if (!(await workflowService.getRun(next.runId))) throw error
@@ -191,7 +190,7 @@ export const readRuleSuggestions = pikkuSessionlessFunc({
   func: async ({ kysely, workflowService }, about) => {
     if (!workflowService) return statusOf({ kysely, workflowService }, about)
     const services = { kysely, workflowService }
-    const last = await nextRun(services, { ...work(about), again: 'never' })
+    const last = await nextRun(services, { ...rulesWork(about), again: 'never' })
     return statusOf(services, about, last.runId)
   },
 })

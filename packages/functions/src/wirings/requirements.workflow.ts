@@ -36,7 +36,7 @@ export const extractRequirements = pikkuWorkflowFunc({
               provider: chosen.provider,
               again: refused,
             },
-            { retries: 2, retryDelay: '5s' },
+            { retries: 10, retryDelay: '1s' },
           )
           await workflow.do(`Wait for the requirements ${turn}`, 'waitForTextTask', started, {
             retries: 2,
@@ -146,7 +146,7 @@ export const compareRequirements = pikkuWorkflowFunc({
               `Ask which are alike ${turn}`,
               'startComparisonTask',
               { question, provider: chosen.provider },
-              { retries: 2, retryDelay: '5s' },
+              { retries: 10, retryDelay: '1s' },
             )
             await workflow.do(`Wait for the comparison ${turn}`, 'waitForTextTask', started, {
               retries: 2,

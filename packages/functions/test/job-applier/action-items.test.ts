@@ -13,7 +13,6 @@ import {
   type Workload,
 } from '../../src/job-applier/action-items.js'
 import { announcement, calls, interrupts, titleOf } from '../../src/job-applier/action-calls.js'
-import { justCutOff } from '../../src/job-applier/next-step.js'
 import { words } from '../../src/job-applier/action-words.js'
 import { openGates } from '../../src/job-applier/open-gates.js'
 import { applicationFolder, jobApplierPaths } from '../../src/job-applier/storage.js'
@@ -419,13 +418,6 @@ void test('an application that stands still is offered its next step, once and o
   assert.deepEqual(next({ pages: 1 }, { unwritten: new Set(['7']) }), ['letterNext'])
   assert.deepEqual(next({ pages: 1 }), ['prepareNext'])
   assert.deepEqual(next({ pages: 1 }, { unprepared: new Map([['7', 'run']]) }), ['prepareFailed'])
-  // A restart of the app cut it off, and it starts again by itself. Later it has really failed.
-  const cut = (ago: number, message = 'The step lost its worker') => ({
-    ...{ status: 'failed', error: { message }, updatedAt: new Date(now - ago) },
-  })
-  assert.equal(justCutOff(cut(60_000), now), true)
-  assert.equal(justCutOff(cut(3600_000), now), false)
-  assert.equal(justCutOff(cut(60_000, 'The answer was wrong'), now), false)
   assert.deepEqual(next(resume, {}, { fields: [answered] }), ['fillNext'])
   // A page that was filled in, a job without a star, one something works on: nothing to offer.
   const verifiedPages = [{ formId: field.formId, receiptId: 'r', fields: [] }]

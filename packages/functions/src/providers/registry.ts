@@ -59,8 +59,9 @@ export type StartedTask = { taskId: string; provider: string }
 
 /**
  * Starts a task under its key, with at most one repair of invalid output in the same deadline.
- * It throws only a failure worth repeating, so the step's `retries` own that. Any other
- * failure is found by the check that follows.
+ * It throws only a failure worth repeating, and only the first time. Any other failure, and the
+ * second one, is found by the check that follows. So the step's `retries` can be many, for the
+ * restarts of the app that cut it off, without asking a failing assistant as often.
  */
 export async function startTask<T>(
   kysely: Kysely<DB>,
@@ -69,6 +70,10 @@ export async function startTask<T>(
 ): Promise<StartedTask> {
   const { taskId, capability } = request
   const provider = await providerFor(kysely, capability, id)
+  const worthRepeating = (task: TaskState) =>
+    task.state === 'failed' &&
+    nextStep(task.error, { capability, attempt: 1, repaired: true }).do === 'retry'
+  const repeated = worthRepeating(await provider.check(taskId))
   const startedAt = Date.now()
   await provider.start(request)
   let task = await provider.check(taskId)
@@ -82,10 +87,8 @@ export async function startTask<T>(
       task = await provider.check(taskId)
     }
   }
-  if (task.state === 'failed') {
-    const next = nextStep(task.error, { capability, attempt: 1, repaired: true })
-    if (next.do === 'retry') throw new ProviderError(task.error)
-  }
+  if (task.state === 'failed' && !repeated && worthRepeating(task))
+    throw new ProviderError(task.error)
   return { taskId, provider: provider.id }
 }
 

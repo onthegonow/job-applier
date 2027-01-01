@@ -41,7 +41,7 @@ bun run dev:deploy   # loads the branch of this worktree into the running dev:li
 | `scripts` or the description in a `package.json`, `scripts/preview-data.ts` | Nothing                                                                                                |
 | `scripts/dev-data.ts`                                                       | The running command keeps its old code until its next start                                            |
 
-A restart ends background work that is running, as quitting the app does.
+A restart cuts off background work that is running, as quitting the app does. A question to the assistant goes on by itself about a minute later, and a run that was cut off too often is started again within another minute. A message, a form or anything else with an outside effect is never repeated: it ends as uncertain.
 
 #### In the Mac window
 

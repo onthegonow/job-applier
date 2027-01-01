@@ -17,8 +17,8 @@ export const scoreJobs = pikkuWorkflowFunc({
     const chosen = await workflow.do('Choose the assistant', 'pickTextProvider', {}, { retries: 0 })
     const ask = { batch: data.batch, provider: chosen.provider }
     let started = await workflow.do('Ask for the scores', 'startJobScoresTask', ask, {
-      retries: 2,
-      retryDelay: '5s',
+      retries: 10,
+      retryDelay: '1s',
     })
     try {
       await workflow.do('Wait for the scores', 'waitForTextTask', started, {
@@ -36,8 +36,8 @@ export const scoreJobs = pikkuWorkflowFunc({
         if (limited) {
           await workflow.sleep(`Wait out the usage limit ${again}`, wait)
           started = await workflow.do(`Ask again ${again}`, 'startJobScoresTask', ask, {
-            retries: 2,
-            retryDelay: '5s',
+            retries: 10,
+            retryDelay: '1s',
           })
           await workflow.do(`Wait for the scores again ${again}`, 'waitForTextTask', started, {
             retries: 2,

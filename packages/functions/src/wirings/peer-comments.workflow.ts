@@ -25,8 +25,8 @@ export const commentOnPeers = pikkuWorkflowFunc({
         )
         const ask = { studyId: data.studyId, provider: chosen.provider }
         started = await workflow.do('Ask for the comments', 'startPeerCommentsTask', ask, {
-          retries: 2,
-          retryDelay: '5s',
+          retries: 10,
+          retryDelay: '1s',
         })
         await workflow.do('Wait for the comments', 'waitForTextTask', started, {
           retries: 2,
@@ -43,8 +43,8 @@ export const commentOnPeers = pikkuWorkflowFunc({
           if (limited) {
             await workflow.sleep(`Wait out the usage limit ${again}`, wait)
             started = await workflow.do(`Ask again ${again}`, 'startPeerCommentsTask', ask, {
-              retries: 2,
-              retryDelay: '5s',
+              retries: 10,
+              retryDelay: '1s',
             })
             await workflow.do(`Wait for the comments again ${again}`, 'waitForTextTask', started, {
               retries: 2,

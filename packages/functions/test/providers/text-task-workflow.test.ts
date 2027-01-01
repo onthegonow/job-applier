@@ -105,7 +105,7 @@ void test('a provider that answers in start is ready on the first check', async 
   assert.equal(state.state, 'failed', 'the text is cleared once the result is saved')
 })
 
-void test('Pikku repeats an interrupted start under the same key, and no other failure', async (t) => {
+void test('an interrupted start is repeated once under the same key, and no other failure is', async (t) => {
   const failure = (code: 'interrupted' | 'signed_out'): FakeReply => ({
     error: { code, message: 'Synthetic.', effects: 'none' },
   })
@@ -114,6 +114,16 @@ void test('Pikku repeats an interrupted start under the same key, and no other f
   await first.run()
   assert.equal(provider.calls.length, 2)
   assert.equal(provider.calls[0].taskId, provider.calls[1].taskId)
+
+  // The step has more attempts, but those are for restarts of the app.
+  const broken = use(
+    t,
+    [1, 2, 3, 4].map(() => failure('interrupted')),
+  )
+  const stopped = await inProcess(t)
+  await assert.rejects(stopped.run())
+  assert.equal(broken.calls.length, 2)
+  assert.equal(await codeOf(stopped.workflows, 'Save the answer'), 'interrupted')
 
   const signedOut = use(t, [failure('signed_out'), { answer: '{"sum":42}' }])
   const second = await inProcess(t)

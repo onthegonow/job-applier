@@ -3,6 +3,7 @@ import type { z } from 'zod'
 import type { DB } from '#job-db/schema.gen.js'
 import { NotFoundError } from '#pikku/error'
 import type { SingletonServices } from '#pikku/function'
+import { goesOnByItself } from '../lib/lost-runs.js'
 import { hasEnded, nextRun } from '../lib/start-once.js'
 import { InterviewItem } from './interview.schemas.js'
 import type { InterviewDetail, InterviewReview, ReadingState } from './interview.schemas.js'
@@ -30,6 +31,12 @@ export async function lastRun(services: Services, work: ReturnType<typeof readin
   return services.workflowService.getRun(runId)
 }
 
+/** Whether the run is over and no other goes on with its work. */
+const isOver = async (
+  { kysely }: Services,
+  run: NonNullable<Awaited<ReturnType<typeof lastRun>>>,
+) => hasEnded(run.status) && !(await goesOnByItself(kysely, run))
+
 /** The saved scores, and where the scoring is. The reading's run starts the first scoring. */
 async function reviewOf(
   services: Services,
@@ -44,13 +51,13 @@ async function reviewOf(
   ])
   const working = async () => {
     const reading = await lastRun(services, readingWork(interviewId, revision))
-    return !!reading && !hasEnded(reading.status)
+    return !!reading && !(await isOver(services, reading))
   }
   const state =
     saved && (!run || run.id === saved.runId)
       ? 'done'
       : run
-        ? hasEnded(run.status)
+        ? (await isOver(services, run))
           ? 'failed'
           : 'scoring'
         : (await working())
@@ -99,7 +106,7 @@ export async function readInterview(
       ? 'too_long'
       : !run
         ? 'none'
-        : hasEnded(run.status)
+        : (await isOver(services, run))
           ? 'failed'
           : 'reading'
   }

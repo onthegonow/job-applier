@@ -37,43 +37,18 @@ import {
 import { localSheetStore } from '../../src/job-applier/local-sheet-store.js'
 import { syntheticFiles } from '../lib/fixtures/synthetic.js'
 import { limitWait, usageLimitBackoffMs } from '../../src/providers/usage-limit.js'
-import { documentAnswers, plainRenderer, reviewedText } from '../lib/fixtures/areas/documents.js'
+import {
+  documentAnswers,
+  documentInput,
+  plainRenderer,
+  reviewedText,
+} from '../lib/fixtures/areas/documents.js'
 import { setEnv } from '../lib/fixtures/set-env.js'
 import { fakeProvider } from './fake-provider.js'
 import { answerAsWorker, app, mac, type Installed, type Plan } from './setup-machine.test.js'
 
 const { draft, rejected, review } = documentAnswers
-const input = DocumentContext.parse({
-  id: '42',
-  region: 'EU',
-  document: 'resume',
-  version: 'v',
-  contextHash: 'context',
-  company: 'Example',
-  title: 'Product lead',
-  name: 'Alex',
-  resume: '12 years in product.\nSigned five customers.',
-  description: 'Manage B2B software.',
-  profileFacts: [],
-  companyInfo: '',
-  sections: [],
-  years: '12',
-  source: 'source',
-  sourceHash: 'archive',
-  notes: '',
-  requirements: [
-    {
-      id: 'one',
-      text: 'Sell B2B',
-      quote: 'Sell B2B',
-      importance: 'required',
-      kind: 'qualification',
-      rank: 1,
-    },
-  ],
-  editable: [{ field: 'summary', text: '12 years in product.' }],
-  lines: ['summary', 'sales'],
-})
+const input = DocumentContext.parse(documentInput)
 
 const own = { jobId: '42', document: 'eu' as const }
 const asked = {

@@ -1,4 +1,5 @@
 import type { SingletonServices } from '#pikku/function'
+import { goesOnByItself } from '../lib/lost-runs.js'
 import { hasEnded } from '../lib/start-once.js'
 import type { Sources, Work } from './action-items.js'
 import { hasCopy } from './drafts.js'
@@ -14,15 +15,6 @@ export type Progress = NonNullable<Sources['progress']>
 const day = 24 * 3600_000
 /** An application without outreach is offered for this long. Later it is no longer news. */
 const outreachDays = 14
-
-/** Work that a restart of the app cut off starts again by itself, so it gets this long first. */
-const startsAgainMs = 15 * 60_000
-type Ended = { status: string; updatedAt: Date; error?: { message?: string } } | null | undefined
-/** Whether a failed run was only cut off just now. Later, nothing started it again: it failed. */
-export const justCutOff = (run: Ended, now: number) =>
-  run?.status === 'failed' &&
-  /lost its worker/.test(run.error?.message ?? '') &&
-  run.updatedAt.getTime() > now - startsAgainMs
 
 /**
  * The step an application stands still at: nothing works on it and nothing on it waits for the
@@ -94,7 +86,7 @@ export async function readProgress(
       const key = workflowName + ':' + jobId
       if (!jobId || seen.has(key)) continue
       seen.add(key)
-      if (justCutOff(run, now)) busy.add(jobId)
+      if (await goesOnByItself(kysely, run)) busy.add(jobId)
       else if (run.status === 'failed' && workflowName === 'reviewApplication')
         unprepared.set(jobId, run.id)
       // A suspended one waits at its gate, which has its own item.
@@ -110,9 +102,7 @@ export async function readProgress(
     )
     const [resumes, letters] = await Promise.all(both)
     if (copied || resumes.length) written.add(job.id)
-    for (const { state, runId } of [...resumes, ...letters])
-      if (state === 'failed' && justCutOff(await workflowService?.getRun(runId), now))
-        busy.add(job.id)
+    if ([...resumes, ...letters].some(({ state }) => state === 'generating')) busy.add(job.id)
     if (job.cover !== 'allowed' || readDraft(job.id, paths).current?.text.trim()) continue
     if (await needsLetter(catalogSheets, job.id)) unwritten.add(job.id)
   }

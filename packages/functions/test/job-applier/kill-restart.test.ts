@@ -1,4 +1,4 @@
-// The one test that kills the real server. A LinkedIn message and a Sheets write are under way at
+// The tests that kill the real server. In the first, a LinkedIn message and a Sheets write are under way at
 // that moment, and a form fill waits for the one browser seat that the message has. Neither of the
 // first two may happen again, and the fill must still happen, once. The other moments a crash can
 // strike, such as inside the form, are covered in this process by outreach-crash, recover and
@@ -178,5 +178,56 @@ void test(
     assert.deepEqual(await fills(), [{ status: 'running' }])
     assert.deepEqual(effects(), [1, 1, 1])
     assert.equal(app.log('turns.log').length, 2)
+  },
+)
+
+// Answers the third time it is asked. Before that it says nothing until the app is gone.
+const slowAssistant = `
+const fs = require('node:fs')
+if (process.argv[2] !== 'app-server') process.exit(0)
+const emit = (message) => console.log(JSON.stringify(message))
+const threadId = '00000000-0000-4000-8000-0000000000aa'
+const lines = require('node:readline').createInterface({ input: process.stdin })
+lines.on('close', () => process.exit(0))
+lines.on('line', (line) => {
+  const { id, method, params } = JSON.parse(line)
+  if (id === undefined) return
+  if (method === 'account/read') return emit({ id, result: { account: { type: 'chatgpt' } } })
+  const turn = { id: 'turn', status: 'completed' }
+  emit({ id, result: { thread: { id: threadId }, turn, isolatedDynamicTools: true, data: [] } })
+  if (method !== 'turn/start' || !params.input[0].text.includes('synthetic check')) return
+  fs.appendFileSync('asked.log', 'asked\\n')
+  if (fs.readFileSync('asked.log', 'utf8').trim().split('\\n').length < 3) return
+  const item = { type: 'agentMessage', text: '{"sum":42}' }
+  emit({ method: 'item/completed', params: { threadId, turnId: turn.id, item } })
+  emit({ method: 'turn/completed', params: { threadId, turn } })
+})
+`
+
+void test(
+  'a question to the assistant goes on by itself after the server is killed twice in it',
+  { timeout: 60_000 },
+  async (t) => {
+    const app = await liveApp(t, slowAssistant)
+    await app.start()
+    await app.post('/assistant/setup', { check: 'codex' })
+    const runs = () =>
+      app.db
+        .selectFrom('workflowRuns')
+        .select(['workflowRunId', 'status'])
+        .where('workflow', '=', 'checkAssistant')
+        .execute()
+    const asked = (times: number) =>
+      until('question ' + times, () => app.log('asked.log').length === times, 10_000)
+    await asked(1)
+    const [{ workflowRunId }] = await runs()
+    for (const times of [2, 3]) {
+      await app.kill()
+      await app.lapse()
+      await app.start()
+      await asked(times)
+    }
+    await until('the end', async () => (await runs())[0].status !== 'running', 10_000)
+    assert.deepEqual(await runs(), [{ workflowRunId, status: 'completed' }])
   },
 )

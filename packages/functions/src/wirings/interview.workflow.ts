@@ -17,8 +17,8 @@ export const readInterviewTranscript = pikkuWorkflowFunc({
       provider: chosen.provider,
     }
     let started = await workflow.do('Ask for questions and answers', 'startReadingTask', ask, {
-      retries: 2,
-      retryDelay: '5s',
+      retries: 10,
+      retryDelay: '1s',
     })
     try {
       await workflow.do('Wait for the reading', 'waitForTextTask', started, {
@@ -37,8 +37,8 @@ export const readInterviewTranscript = pikkuWorkflowFunc({
         if (limited) {
           await workflow.sleep(`Wait out the usage limit ${again}`, wait)
           started = await workflow.do(`Ask again ${again}`, 'startReadingTask', ask, {
-            retries: 2,
-            retryDelay: '5s',
+            retries: 10,
+            retryDelay: '1s',
           })
           await workflow.do(`Wait for the reading again ${again}`, 'waitForTextTask', started, {
             retries: 2,
@@ -99,8 +99,8 @@ export const scoreInterviewAnswers = pikkuWorkflowFunc({
       provider: chosen.provider,
     }
     let started = await workflow.do('Ask for scores', 'startScoringTask', ask, {
-      retries: 2,
-      retryDelay: '5s',
+      retries: 10,
+      retryDelay: '1s',
     })
     try {
       await workflow.do('Wait for the scores', 'waitForTextTask', started, {
@@ -119,8 +119,8 @@ export const scoreInterviewAnswers = pikkuWorkflowFunc({
         if (limited) {
           await workflow.sleep(`Wait out the usage limit ${again}`, wait)
           started = await workflow.do(`Ask again ${again}`, 'startScoringTask', ask, {
-            retries: 2,
-            retryDelay: '5s',
+            retries: 10,
+            retryDelay: '1s',
           })
           await workflow.do(`Wait for the scores again ${again}`, 'waitForTextTask', started, {
             retries: 2,

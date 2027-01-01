@@ -372,6 +372,8 @@ export const AnswerQuestion = z.object({
 })
 export const SavedAnswers = z.object({ answers: z.array(SavedAnswer) })
 export const GenerationStatus = z.object({
+  /** The run that does the work now. It is another one when restarts cut off the one asked about. */
+  runId: z.string(),
   status: z.string(),
   /** What it is doing, or the step at which it stopped. */
   step: z.string(),

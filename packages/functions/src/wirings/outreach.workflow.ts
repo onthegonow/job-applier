@@ -211,7 +211,7 @@ export const writeOutreachDrafts = pikkuWorkflowFunc({
       'Ask where they work',
       'askOutreachCompanies',
       { runId: workflow.runId, jobId: data.jobId },
-      { retries: 2, retryDelay: '5s' },
+      { retries: 10, retryDelay: '1s' },
     )
     if (reading.task) {
       try {
@@ -242,7 +242,7 @@ export const writeOutreachDrafts = pikkuWorkflowFunc({
       'Ask for the drafts',
       'draftOutreachNotes',
       { runId: workflow.runId, jobId: data.jobId },
-      { retries: 2, retryDelay: '5s' },
+      { retries: 10, retryDelay: '1s' },
     )
     let drafted = 0
     if (drafting.task) {

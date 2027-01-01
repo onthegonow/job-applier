@@ -73,8 +73,8 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
         if (coverage.review) {
           const judge = { provider: chosen.provider, review: coverage.review }
           let judging = await workflow.do('Check the coverage', 'startResumeCoverage', judge, {
-            retries: 1,
-            retryDelay: '5s',
+            retries: 10,
+            retryDelay: '1s',
           })
           try {
             await workflow.do('Wait for the coverage', 'waitForTextTask', judging, {
@@ -101,8 +101,8 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
                   'startResumeCoverage',
                   judge,
                   {
-                    retries: 1,
-                    retryDelay: '5s',
+                    retries: 10,
+                    retryDelay: '1s',
                   },
                 )
                 await workflow.do(
@@ -193,8 +193,8 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
     }
     const write = { provider: chosen.provider, data: facts }
     let drafting = await workflow.do('Generate', 'startDocumentDraft', write, {
-      retries: 1,
-      retryDelay: '5s',
+      retries: 10,
+      retryDelay: '1s',
     })
     try {
       await workflow.do('Wait for the draft', 'waitForTextTask', drafting, {
@@ -217,8 +217,8 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
         if (draftLimited) {
           await workflow.sleep(`Wait out the usage limit on the draft ${again}`, draftWait)
           drafting = await workflow.do(`Generate again ${again}`, 'startDocumentDraft', write, {
-            retries: 1,
-            retryDelay: '5s',
+            retries: 10,
+            retryDelay: '1s',
           })
           await workflow.do(`Wait for the draft again ${again}`, 'waitForTextTask', drafting, {
             retries: 2,
@@ -258,7 +258,7 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
             'Generate with the earlier résumé',
             'startDocumentDraft',
             rewrite,
-            { retries: 1, retryDelay: '5s' },
+            { retries: 10, retryDelay: '1s' },
           )
           await workflow.do('Wait for the full draft', 'waitForTextTask', drafting, {
             retries: 2,
@@ -280,7 +280,7 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
                 `Generate with the earlier résumé again ${again}`,
                 'startDocumentDraft',
                 rewrite,
-                { retries: 1, retryDelay: '5s' },
+                { retries: 10, retryDelay: '1s' },
               )
               await workflow.do(
                 `Wait for the full draft again ${again}`,
@@ -326,8 +326,8 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
       }
       const amend = { provider: chosen.provider, data: draft }
       let reviewing = await workflow.do('Review and amend', 'startDocumentReview', amend, {
-        retries: 1,
-        retryDelay: '5s',
+        retries: 10,
+        retryDelay: '1s',
       })
       try {
         await workflow.do('Wait for the review', 'waitForTextTask', reviewing, {
@@ -350,8 +350,8 @@ export const generateReviewedDocument = pikkuWorkflowFunc({
           if (reviewLimited) {
             await workflow.sleep(`Wait out the usage limit on the review ${again}`, reviewWait)
             reviewing = await workflow.do(`Review again ${again}`, 'startDocumentReview', amend, {
-              retries: 1,
-              retryDelay: '5s',
+              retries: 10,
+              retryDelay: '1s',
             })
             await workflow.do(`Wait for the review again ${again}`, 'waitForTextTask', reviewing, {
               retries: 2,

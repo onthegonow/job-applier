@@ -430,3 +430,9 @@ export async function suggestPeerRule(
 }
 
 const insertRule = (tx: Db) => tx.insertInto('jobApplierLearningRules')
+
+/** One run at a time for each thing that rules are looked for in. */
+export const rulesWork = ({ resume, personGroup }: RuleFor) => ({
+  workflow: 'suggestRules',
+  key: 'rules:' + (resume ?? 'messages:' + personGroup),
+})

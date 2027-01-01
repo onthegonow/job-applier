@@ -15,7 +15,7 @@ import { browserChoice } from '../services/background-browser.js'
 import { readSetup } from '../providers/setup.js'
 import { calls, interrupts } from './action-calls.js'
 import { sentence } from './action-words.js'
-import { justCutOff, nextStep, readProgress } from './next-step.js'
+import { nextStep, readProgress } from './next-step.js'
 import type { ActionItem, ActionList, FeedPart, WorkItem } from './action-items.schemas.js'
 import { requestStatus, stoppedRequests, trackerActivity } from './activity.js'
 import { savedAnswers } from './document-evidence.js'
@@ -740,7 +740,6 @@ export async function writtenDrafts(
   jobs: (Pick<Sources['jobs'][number], 'id' | 'downloaded'> &
     Partial<Pick<Sources['jobs'][number], 'completed'>>)[],
   paths = jobApplierPaths(),
-  now = Date.now(),
 ): Promise<Sources['drafts']> {
   const undecided = await kysely
     .selectFrom('jobApplierLearningSuggestions as s')
@@ -808,8 +807,6 @@ export async function writtenDrafts(
           document === 'resume' && all.length && (await savedAnswers(kysely, id)).answers
         for (const each of all) {
           const at = { jobId: id, document, revision: each.runId }
-          if (each.state === 'failed' && justCutOff(await workflowService?.getRun(each.runId), now))
-            continue
           if (each.state === 'failed' || each.state === 'rejected')
             drafts.push({ ...at, state: 'failed' })
           // A saved letter is theirs. Only the changes that a newer one suggests to it wait.
@@ -912,16 +909,13 @@ async function sources(services: Services, now: number): Promise<Sources> {
       { kysely: db, logger, workflowService: services.workflowService },
       jobs.filter((job) => active(job) && !submitted(job)),
       paths,
-      now,
     ),
     gates: await checkedGates(services, await openGates(runs)),
     replies: await repliesForPerson(db, services.workflowService),
     resume:
       reading.state === 'review' && reading.runId
         ? { runId: reading.runId, revision: reading.revision }
-        : (reading.state === 'failed' || reading.state === 'no_text') &&
-            reading.runId &&
-            !justCutOff(await services.workflowService?.getRun(reading.runId), now)
+        : (reading.state === 'failed' || reading.state === 'no_text') && reading.runId
           ? { runId: reading.runId, revision: reading.revision, unread: true }
           : null,
     readings: await jobsWithReading(db),

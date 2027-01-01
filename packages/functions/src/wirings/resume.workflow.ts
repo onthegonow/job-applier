@@ -23,8 +23,8 @@ export const prepareMainResume = pikkuWorkflowFunc({
     const chosen = await workflow.do('Choose the assistant', 'pickTextProvider', {}, { retries: 0 })
     const ask = { revision: data.revision, provider: chosen.provider }
     let started = await workflow.do('Ask for the parts', 'startResumeReadingTask', ask, {
-      retries: 2,
-      retryDelay: '5s',
+      retries: 10,
+      retryDelay: '1s',
     })
     try {
       await workflow.do('Wait for the reading', 'waitForTextTask', started, {
@@ -42,8 +42,8 @@ export const prepareMainResume = pikkuWorkflowFunc({
         if (limited) {
           await workflow.sleep(`Wait out the usage limit ${again}`, wait)
           started = await workflow.do(`Ask again ${again}`, 'startResumeReadingTask', ask, {
-            retries: 2,
-            retryDelay: '5s',
+            retries: 10,
+            retryDelay: '1s',
           })
           await workflow.do(`Wait for the reading again ${again}`, 'waitForTextTask', started, {
             retries: 2,

@@ -58,9 +58,9 @@ export const readAnswerFill = pikkuSessionlessFunc({
   readonly: true,
   input: AnswerFillInput,
   output: AnswerFillView,
-  func: async ({ catalogSheets, workflowRunService }, { jobId }) => {
+  func: async ({ kysely, catalogSheets, workflowRunService }, { jobId }) => {
     if (!workflowRunService) throw noStorage()
-    const run = await newestFill(workflowRunService, jobId)
+    const run = await newestFill(kysely, workflowRunService, jobId)
     if (!run) return { run }
     const { filled, open } = await savedAnswersFor(catalogSheets, jobId)
     return { run: { ...run, filled, open } }

@@ -40,7 +40,7 @@ export const readWhoHires = pikkuWorkflowFunc({
               `Ask who hires ${turn}`,
               'askWhoHires',
               { jobIds: next.jobIds, provider: chosen.provider },
-              { retries: 2, retryDelay: '5s' },
+              { retries: 10, retryDelay: '1s' },
             )
             started = asked.task
             await workflow.do(`Wait for the answer ${turn}`, 'waitForTextTask', started, {

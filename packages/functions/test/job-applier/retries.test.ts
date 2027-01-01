@@ -100,9 +100,42 @@ void test('work with another retry owner, or none, is never repeated by Pikku', 
     assert.ok(retriesOf(step).length > 0, step + ' is no longer called')
 })
 
-void test('only local storage steps may be attempted more than three times', () => {
+// Asking for text changes nothing, so a restart of the app in the middle of it only means to ask
+// again. A failure of the assistant itself is asked again once, which `startTask` sees to. Steps
+// that can read mail or a calendar through a connector are not here: their failures have no such end.
+const asksForText = [
+  'askCompanyWebsite',
+  'askOutreachCompanies',
+  'askWhoHires',
+  'draftOutreachNotes',
+  'startAnswerMatchTask',
+  'startComparisonTask',
+  'startDocumentDraft',
+  'startDocumentReview',
+  'startExtractionTask',
+  'startJobScoresTask',
+  'startMessageSort',
+  'startPeerCommentsTask',
+  'startPeerLearningTask',
+  'startReadingTask',
+  'startResumeCoverage',
+  'startResumeReadingTask',
+  'startRuleTask',
+  'startScoringTask',
+  'startSearchIdeasTask',
+  'startTextCheck',
+]
+
+void test('a step that asks for text outlives many restarts of the app', () => {
+  for (const step of asksForText) {
+    assert.ok(retriesOf(step).length > 0, step + ' is no longer called')
+    assert.deepEqual([...new Set(retriesOf(step))], [10], step)
+  }
+})
+
+void test('only local storage steps and questions may be attempted more than three times', () => {
   const excessive = calls.filter(
-    (c) => !localStorageSteps.includes(c.step) && (c.retries ?? Infinity) > 2,
+    (c) => ![...localStorageSteps, ...asksForText].includes(c.step) && (c.retries ?? Infinity) > 2,
   )
   assert.deepEqual(
     excessive.map((c) => c.where + ' ' + c.step),

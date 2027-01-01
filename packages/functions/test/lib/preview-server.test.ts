@@ -27,6 +27,7 @@ const unfinished = ['sleeping-send', 'interrupted-find', 'running-workflow', 'in
 
 // The app's schedules, each one wired in packages/functions/src/wirings.
 const schedules = [
+  'goOnWithLostRuns',
   'monitorOutreach',
   'pollInbox',
   'pollOutcomes',
