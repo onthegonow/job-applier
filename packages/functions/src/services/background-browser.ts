@@ -258,6 +258,9 @@ export class BackgroundBrowser {
       '--no-first-run',
       '--no-default-browser-check',
       '--no-startup-window',
+      // Chrome gives the pages of a minimized window the lowest priority. On a busy Mac they then
+      // get almost no time, and a page that is ready in a moment takes many seconds.
+      '--disable-renderer-backgrounding',
       ...this.args,
     ])
     const connection = browserConnection(child, ({ method, params, sessionId }) => {
