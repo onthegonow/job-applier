@@ -61,7 +61,10 @@ void test('each pause and wait lasts as long as it should', () => {
   assert.deepEqual(Object.fromEntries(waits), {
     'askForClinics: tpl,Wait out the usage limit ,item,again,': 'wait',
     'backUpTextTask: Look at the task': '30s for data,within',
+    'checkListings: Pause before the jobs page': '20s',
+    'checkListings: Pause before the second look': '20s',
     'checkListings: Wait for the browser': '30s for 12h',
+    'checkListings: tpl,Pause before ,item,jobId,': '20s',
     'commentOnPeers: tpl,Wait out the usage limit ,item,again,': 'wait',
     'compareRequirements: tpl,Wait out the usage limit ,item,turn,': 'wait',
     'connectorCatalogPlan: The connector confirms the planned rows': '15min',

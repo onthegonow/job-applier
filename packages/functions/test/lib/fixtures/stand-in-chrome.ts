@@ -38,6 +38,8 @@ export type StandInPage = {
     to?: string
   }[]
   signs?: 'in' | 'out'
+  /** The address cannot be opened. */
+  fails?: boolean
   /** Where a signed-out browser is sent instead. */
   otherwise?: string
   /** Where a signed-in one is sent on to. */
@@ -112,7 +114,7 @@ const calls = {
   'Browser.getWindowForTarget': ({ targetId }) => ({ windowId: 1, bounds: { windowState: tabs.get(targetId).windowState } }),
   'Page.getFrameTree': () => ({ frameTree: { frame: { id: 'frame' } } }),
   'Page.createIsolatedWorld': () => ({ executionContextId: 1 }),
-  'Page.navigate': ({ url }, tab) => (go(tab, url), {}),
+  'Page.navigate': ({ url }, tab) => pageAt(url).fails ? { errorText: 'net::ERR_FAILED' } : (go(tab, url), {}),
   'Input.insertText': ({ text }, tab) => {
     const to = pageAt(tab.url).typed?.[text]
     tab.typed = text

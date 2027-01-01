@@ -1,7 +1,7 @@
 // The search for jobs, in the real app with a stand-in browser that shows invented LinkedIn pages.
 import assert from 'node:assert/strict'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { JobSearchRun } from '../../src/job-search/job-search-run.schemas.js'
 import {
@@ -12,17 +12,31 @@ import {
   placeReason,
   titleReason,
 } from '../../src/job-search/listing-text.js'
-import { dueListings, elsewhere, verdictOf } from '../../src/job-search/listing-check.js'
+import {
+  confirmGone,
+  dueListings,
+  elsewhere,
+  insteadOf,
+  verdictOf,
+} from '../../src/job-search/listing-check.js'
 import { JobState } from '../../src/job-applier/tracker.schemas.js'
 import { archiveTrackerJobs } from '../../src/job-applier/tracker.js'
 import { companyIdFor } from '../../src/job-applier/companies.js'
+import { writeJson } from '../../src/job-applier/storage.js'
 import { addApplication } from '../lib/fixtures/areas/applications.js'
 import { linkedInSearches } from '../../src/job-applier/job-search.js'
 import { receiveIntake } from '../../src/job-applier/scout.js'
 import { setProviderForTests } from '../../src/providers/registry.js'
 import { storedTask } from '../../src/providers/stored-task.js'
 import { taskQueue } from '../../src/providers/task-queue.js'
-import { found, laterPage, linkedInPages, searchPlaces } from '../lib/fixtures/areas/job-search.js'
+import {
+  deadPages,
+  found,
+  laterPage,
+  linkedInPages,
+  postingOf,
+  searchPlaces,
+} from '../lib/fixtures/areas/job-search.js'
 import { localApp, until } from '../lib/fixtures/local-app.js'
 import { standInChrome, type StandInPage } from '../lib/fixtures/stand-in-chrome.js'
 
@@ -252,9 +266,9 @@ void test('a search goes on after a crash, and after it was cut off for good', a
 /** Jobs found some days ago, and what their pages say now. */
 const later = {
   starred: { page: 'closed', days: 15, state: { status: 'New', selected: true } },
-  untouched: { page: 'closed', days: 30, state: { status: 'New' } },
+  untouched: { page: 'broken', days: 30, state: { status: 'New' } },
   open: { page: 'open', days: 28, state: { status: 'New' } },
-  silent: { page: 'silent', days: 26, state: { status: 'New' } },
+  moved: { page: 'moved', days: 26, state: { status: 'New' } },
   young: { page: 'closed', days: 20, state: { status: 'New' } },
   applied: { page: 'closed', days: 40, state: { status: 'Applied', applied: '2026-01-06' } },
   archived: { page: 'closed', days: 40, state: { status: 'New', hiddenFromTracker: true } },
@@ -265,6 +279,15 @@ const laterJob = (name: Later) => {
   return { jobId: id, title: `Head of ${name}`, company: 'Marrowby Tools', full: 'Berlin' }
 }
 
+/** The employer gave it another title since it was saved, so only its text tells. */
+const reworded = { ...laterJob('open'), title: 'Product lead' }
+const laterPages = {
+  open: laterPage(reworded, 'open', postingOf(laterJob('open'))),
+  broken: deadPages.broken,
+  moved: { otherwise: '/feed/' },
+}
+
+const dayOf = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10)
 const names = Object.keys(later) as Later[]
 /** The app with these jobs in its list, signed in to LinkedIn or not. */
 async function appWithOld(t: TestContext, more: Record<string, StandInPage> = {}) {
@@ -272,9 +295,12 @@ async function appWithOld(t: TestContext, more: Record<string, StandInPage> = {}
     ...Object.fromEntries(
       names.map((name) => [
         `/jobs/view/${laterJob(name).jobId}/`,
-        laterPage(laterJob(name), later[name].page),
+        later[name].page === 'closed'
+          ? laterPage(laterJob(name), 'closed')
+          : laterPages[later[name].page],
       ]),
     ),
+    '/feed/': deadPages.feed,
     ...more,
   })
   const { db } = host
@@ -282,7 +308,7 @@ async function appWithOld(t: TestContext, more: Record<string, StandInPage> = {}
   await db.insertInto('jobApplierCompanies').values(company).execute()
   for (const name of names) {
     const { jobId, title } = laterJob(name)
-    const entered = new Date(Date.now() - later[name].days * 86_400_000).toISOString().slice(0, 10)
+    const entered = dayOf(later[name].days)
     await db
       .insertInto('jobApplierJobs')
       .values({
@@ -293,6 +319,18 @@ async function appWithOld(t: TestContext, more: Record<string, StandInPage> = {}
       .execute()
     await addApplication(db, jobId, later[name].state)
   }
+  const saved = laterJob('open')
+  const path = `archive/${saved.jobId}/0001-synthetic.html`
+  const file = join(host.paths.opportunities, path)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `<article><p>${postingOf(saved)}</p></article>`)
+  writeJson(join(host.paths.opportunities, 'jobs.json'), {
+    [saved.jobId]: {
+      ...{ title: saved.title, company: saved.company, location: saved.full, url: '' },
+      first: dayOf(later.open.days),
+      versions: [{ path, saved: dayOf(later.open.days) }],
+    },
+  })
   const runs = () =>
     db
       .selectFrom('workflowRuns')
@@ -337,21 +375,23 @@ void test('old postings are looked at once a day, and a closed one leaves the li
   await host.start()
   await host.checked()
   assert.deepEqual(await checks(), {
-    ...{ starred: 'closed', untouched: 'closed', open: 'open', silent: 'unknown' },
+    ...{ starred: 'closed', untouched: 'gone', open: 'open', moved: 'gone' },
   })
-  // Only the one nobody acted on is archived, and it teaches nothing.
+  // Only those nobody acted on are archived, and they teach nothing. Another posting proved the
+  // first to be gone. After the last one came a second look and LinkedIn's own jobs page.
   const gone = await state('untouched')
   assert.deepEqual([gone.archived?.reason, gone.archived?.by], ['unavailable', 'app'])
   const news = db.selectFrom('jobApplierEvents').select(['jobId', 'kind', 'summary'])
   const lines = await news.execute()
   assert.deepEqual(
     lines.map((line) => [line.jobId, line.kind]),
-    [[gone.jobId, 'checkListings']],
+    ['untouched', 'moved'].map((name) => [laterJob(name as Later).jobId, 'checkListings']),
   )
   assert.match(
     lines[0].summary,
-    /untouched at Marrowby Tools\. Its page says “No longer accepting applications”/,
+    /untouched at Marrowby Tools\. In place of the posting there was “Something went wrong”/,
   )
+  assert.match(lines[1].summary, /there was “Feed \| LinkedIn”/)
   const kept = await state('starred')
   assert.deepEqual([kept.hiddenFromTracker, kept.version], [undefined, 1])
   assert.deepEqual(await db.selectFrom('jobApplierJobChoices').selectAll().execute(), [])
@@ -369,8 +409,49 @@ void test('old postings are looked at once a day, and a closed one leaves the li
   const tomorrow = Date.now() + 86_400_000
   assert.deepEqual(
     (await dueListings(db, tomorrow)).map((id) => names.find((n) => laterJob(n).jobId === id)),
-    ['untouched', 'silent', 'young'],
+    ['untouched', 'young'],
   )
+})
+
+void test('nothing is gone while LinkedIn itself does not work', async (t) => {
+  const dead = Object.values({ ...deadPages, feed: { otherwise: '/feed/' } })
+  const views = names.map((name, i) => [
+    `/jobs/view/${laterJob(name).jobId}/`,
+    dead[i % dead.length],
+  ])
+  const host = await appWithOld(t, {
+    ...Object.fromEntries(views),
+    '/jobs/search/': deadPages.broken,
+  })
+  const { db } = host
+  await host.signIn()
+  await host.schedule('checkListingsToday')
+  await host.checked()
+  assert.deepEqual(
+    (await host.runs()).map(({ output }) => JSON.parse(output!)),
+    [{ checked: 4, stop: 'browser' }],
+  )
+  const rows = db.selectFrom('jobApplierListingChecks').select(['jobId', 'result', 'evidence'])
+  const seen = await rows.orderBy('jobId').execute()
+  assert.ok(seen.every(({ result }) => result === 'unknown'))
+  assert.deepEqual(
+    seen.map(({ evidence }) => evidence),
+    [
+      ...['Something went wrong', 'Feed | LinkedIn'],
+      ...['The address could not be opened', 'An empty page'],
+    ],
+  )
+  const events = db.selectFrom('jobApplierEvents').select('eventKey')
+  assert.deepEqual(await events.execute(), [])
+  // All of them are looked at again the day after, and one had its second look today.
+  assert.equal((await dueListings(db, Date.now() + 86_400_000)).length, 5)
+  assert.deepEqual(await confirmGone(db, { works: false }), { gone: 0, again: null })
+  // Applied to in the meantime, so it is left alone. The starred one only gets its mark.
+  const { jobId } = laterJob('open')
+  await db.deleteFrom('jobApplierApplications').where('jobId', '=', jobId).execute()
+  await addApplication(db, jobId, { status: 'Applied', applied: '2026-02-01' })
+  assert.deepEqual(await confirmGone(db, { works: true }), { gone: 3, again: null })
+  assert.equal((await events.execute()).length, 2)
 })
 
 void test('a sign-in page ends the checks of the day', async (t) => {
@@ -388,31 +469,48 @@ void test('a sign-in page ends the checks of the day', async (t) => {
   assert.equal((await host.runs()).length, 1)
 })
 
-void test('a posting is gone or closed only when its page says so', async () => {
-  const job = { ...laterJob('open'), title: 'Head of Product' }
+void test('a posting is there when its page shows what was saved', async () => {
+  const named = { ...laterJob('open'), title: 'Head of Product' }
+  const job = { ...named, text: postingOf(named) }
   const url = `https://www.linkedin.com/jobs/view/${job.jobId}/`
-  const says = (page: object, at = url) =>
-    verdictOf({ url: at, title: '', text: '', ...page }, job)?.result ?? null
+  const elsewhereUrl = 'https://www.linkedin.com/jobs/view/9000000099/'
+  const says = (page: object, at = url, original: typeof job | { text: null } = job) =>
+    verdictOf({ url: at, title: '', text: '', ...page }, { ...job, ...original })?.result ?? null
   assert.equal(says(laterPage(job, 'open')), 'open')
   assert.equal(says(laterPage(job, 'closed')), 'closed')
   // The posting's own words about applications are not LinkedIn's.
   assert.equal(says(laterPage(job, 'silent')), null)
-  assert.equal(says({ text: 'Page not found\nGo to your feed' }), 'gone')
-  const other = laterPage({ ...job, title: 'Product Specialist' }, 'open')
-  // The employer reworded the title. Under another number it is another job.
-  assert.equal(says(other), 'open')
-  assert.equal(says(other, 'https://www.linkedin.com/jobs/view/9000000099/'), 'gone')
-  assert.equal(says({ title: 'Jobs | LinkedIn', text: 'Loading' }), null)
-  const site = async (missing: number | null, text?: string) => {
-    const page = text === undefined ? null : { url: 'https://jobs.example/1', text }
+  const other = { ...job, title: 'Product Specialist', company: 'Quillfen' }
+  // Another title, another layout and some other sentences: its text is known again.
+  const edited = job.text.replaceAll(/team (?:3|9|17)\./g, 'a new group.')
+  assert.equal(says(laterPage(other, 'open', edited)), 'open')
+  assert.equal(says({ text: `Jobs\n[1] button "Apply"\n${edited}` }), 'open')
+  // LinkedIn folds the end of a long one.
+  assert.equal(says(laterPage(other, 'open', edited.slice(0, 900))), 'open')
+  assert.equal(says(laterPage(other, 'open')), null)
+  assert.equal(says(laterPage({ ...other, company: job.company }, 'open'), elsewhereUrl), null)
+  // Nothing was saved to compare, so the title or the employer under its own number has to do.
+  const thin = { text: null }
+  assert.equal(says(laterPage({ ...job, title: other.title }, 'open'), url, thin), 'open')
+  assert.equal(says(laterPage(other, 'open'), url, thin), null)
+  for (const page of Object.values(deadPages)) assert.equal(says(page), null)
+  const instead = (page: object, at = url) =>
+    insteadOf({ url: at, title: '', text: '', ...page }, job.jobId)
+  assert.equal(instead(laterPage(other, 'open')), 'Product Specialist · Quillfen')
+  // Nothing of a person's feed is kept.
+  assert.equal(instead(deadPages.feed, 'https://www.linkedin.com/feed/'), 'Feed | LinkedIn')
+  const site = async (missing: number | null, text?: string, at = 'https://jobs.example/1') => {
+    const page = text === undefined ? null : { url: at, text }
     const read = () => Promise.resolve({ page, missing })
-    return (await elsewhere('https://jobs.example/1', job.title, read)).result
+    return (await elsewhere('https://jobs.example/1', job, read)).result
   }
   assert.equal(await site(410), 'gone')
   assert.equal(await site(null), 'unknown')
-  assert.equal(await site(null, 'Head of Product\nApply'), 'unknown')
+  assert.equal(await site(null, 'Head of Product\nApply'), 'open')
   assert.equal(await site(null, 'Head of Product\nThis position has been filled.'), 'closed')
-  assert.equal(await site(null, 'All our jobs\nThis position has been filled.'), 'unknown')
+  // It may only need a browser, but an address that leads to other jobs says enough.
+  assert.equal(await site(null, 'Loading'), 'unknown')
+  assert.equal(await site(null, 'All our jobs', 'https://jobs.example/all'), 'gone')
 })
 
 void test('cards, listings and places are read as LinkedIn writes them', () => {

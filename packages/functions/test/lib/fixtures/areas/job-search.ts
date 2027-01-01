@@ -80,18 +80,30 @@ const pageOf = ({ id, title, company, full, workplace }: Listing): StandInPage =
     section: { html: `<p>${text}</p>`, body: text },
   }
 }
-/** A job's own page on a later day. What LinkedIn writes on a real closed one is not confirmed yet. */
+/** What an employer wrote about a job, in enough words to know it again. */
+export const postingOf = ({ title, company }: Pick<Listing, 'title' | 'company'>) =>
+  Array.from({ length: 30 }, (_, i) => `As ${title} at ${company} you lead team ${i}.`).join(' ')
+/** A job's own page on a later day. */
 export const laterPage = (
-  { title, company, full }: Pick<Listing, 'title' | 'company' | 'full'>,
+  job: Pick<Listing, 'title' | 'company' | 'full'>,
   state: 'open' | 'closed' | 'silent',
+  text = postingOf(job),
 ): StandInPage => {
+  const { title, company, full } = job
   const closed = state === 'closed' ? '\nNo longer accepting applications' : ''
   const apply = state === 'open' ? `\n[7] button "Easy Apply to ${title}"` : ''
   return {
     title: `${title} | ${company} | LinkedIn`,
-    text: `${title}\n${full} · Reposted 3 weeks ago · Over 100 people${closed}${apply}\n# About the job\nWe are no longer accepting applications by mail.`,
+    text: `${title}\n${full} · Reposted 3 weeks ago · Over 100 people${closed}${apply}\n# About the job\nWe are no longer accepting applications by mail. ${text}`,
   }
 }
+/** What can come in place of a posting. */
+export const deadPages = {
+  broken: { title: 'LinkedIn', text: '[3] link "Home"\nSomething went wrong\nTry again' },
+  feed: { title: '(3) Feed | LinkedIn', text: 'A post of somebody else' },
+  unreachable: { fails: true },
+  empty: { title: '', text: '' },
+} satisfies Record<string, StandInPage>
 const chosen = (geoId: string) => `/jobs/search/?chosen=${geoId}&geoId=${geoId}`
 /** A place in the box. Only those under “Recent” are links with LinkedIn's number. */
 const suggestion = (name: string, geoId: string) => ({ name, role: 'option', to: chosen(geoId) })
