@@ -117,7 +117,10 @@ export async function saveRule(
   return null
 }
 
-/** Only the person's own click gets here. Nothing else switches a rule on. */
+/**
+ * Only the person gets here: by their own click, or by asking the main chat for that exact rule.
+ * Nothing else switches a rule on.
+ */
 export async function switchRule(
   db: Db,
   { ruleId, on }: { ruleId: string; on: boolean },

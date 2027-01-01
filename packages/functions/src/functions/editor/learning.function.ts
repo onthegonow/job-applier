@@ -58,7 +58,9 @@ export const recoverResumeDecisions = pikkuSessionlessFunc({
 })
 
 export const listResumeRules = pikkuSessionlessFunc({
-  description: 'List the résumé rules and patterns with what each is based on.',
+  mcp: true,
+  description:
+    'List the learned and typed rules: for one résumé (`resume`), for messages to one kind of person (`personGroup`), or patterns across résumés (neither). Each has its text, its `status` (`on`, `off`, or `suggested` while it waits for the person), what it is based on and its `ruleId` for switchResumeRule. While `enabled` is false, no rule is used.',
   auth: false,
   readonly: true,
   input: NoInput,
@@ -75,7 +77,9 @@ export const saveResumeRule = pikkuSessionlessFunc({
 })
 
 export const switchResumeRule = pikkuSessionlessFunc({
-  description: 'Switch one rule on or off because the person asked.',
+  mcp: true,
+  description:
+    'Switch one rule on or off. Call it only when the person asks for that exact rule in this conversation, and never by yourself, also not for a rule that is suggested or that seems right. Take the `ruleId` from listResumeRules. If more than one rule could be meant, read them out and ask which. Then say the text of the rule and whether it is on now. With a `problem` nothing was changed: `full` means that as many rules are on as can be, so the person has to switch another one off first.',
   auth: false,
   input: SwitchRuleInput,
   output: RuleSaved,
