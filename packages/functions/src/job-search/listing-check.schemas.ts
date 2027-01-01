@@ -7,7 +7,7 @@ export const ListingResult = z.enum(['open', 'closed', 'gone', 'unknown'])
 
 /** A posting that no longer takes applications, as the tracker shows it. */
 export const ListingGone = z.object({
-  /** The few words of the page that say so. They are other people's text. */
+  /** The few words of the page that say so, or that it shows in place of the posting. */
   evidence: z.string(),
   checkedAt: z.number().int(),
 })
@@ -20,11 +20,27 @@ export const ListingsChecked = z.object({
 })
 export const ChooseListingsInput = z.object({})
 export const ChosenListings = z.object({ jobs: z.array(JobId) })
-export const CheckListingInput = z.object({ runId: z.string(), jobId: JobId })
+export const CheckListingInput = z.object({
+  runId: z.string(),
+  jobId: JobId,
+  /** The one second look of the day, at a page that did not show the posting. */
+  again: z.boolean().optional(),
+})
 export const ListingChecked = z.object({
   /** Null when the job no longer waits for a check, or nothing could be read. */
   result: ListingResult.nullable(),
   stop: SearchStop.nullable(),
 })
+export const ConfirmGoneInput = z.object({
+  /** LinkedIn was just seen to work. */
+  works: z.boolean(),
+})
+export const GoneConfirmed = z.object({
+  gone: z.number().int(),
+  /** The posting to look at once more, while nothing shows that LinkedIn works. */
+  again: JobId.nullable(),
+})
+export const SeeJobsPageInput = z.object({ runId: z.string() })
+export const JobsPageSeen = z.object({ works: z.boolean(), stop: SearchStop.nullable() })
 export const SettleChecksInput = z.object({ runId: z.string() })
 export const ChecksSettled = z.object({ closed: z.boolean() })

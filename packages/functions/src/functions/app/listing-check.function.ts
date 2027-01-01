@@ -1,13 +1,23 @@
 import { ConflictError } from '#pikku/error'
 import { pikkuSessionlessFunc, pikkuVoidFunc } from '#pikku/function'
 import { releaseBrowser } from '../../job-applier/outreach-run.js'
-import { checkListing as check, checksWork, dueListings } from '../../job-search/listing-check.js'
+import {
+  checkListing as check,
+  checksWork,
+  confirmGone,
+  dueListings,
+  seeJobsPage,
+} from '../../job-search/listing-check.js'
 import {
   CheckListingInput,
   ChecksSettled,
   ChooseListingsInput,
   ChosenListings,
+  ConfirmGoneInput,
+  GoneConfirmed,
+  JobsPageSeen,
   ListingChecked,
+  SeeJobsPageInput,
   SettleChecksInput,
 } from '../../job-search/listing-check.schemas.js'
 import { previewMode, refuseInPreview } from '../../lib/preview.js'
@@ -46,7 +56,7 @@ export const chooseListings = pikkuSessionlessFunc({
 
 export const checkListing = pikkuSessionlessFunc({
   description:
-    'Read one posting. A job the person never acted on moves to the archive when it is gone. Any other is only marked.',
+    'Look for one saved posting on its page. A job the person never acted on moves to the archive when it is closed. Any other is only marked.',
   auth: false,
   input: CheckListingInput,
   output: ListingChecked,
@@ -54,6 +64,31 @@ export const checkListing = pikkuSessionlessFunc({
     if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
     refuseInPreview()
     return check({ kysely, backgroundBrowser }, input)
+  },
+})
+
+export const confirmGonePostings = pikkuSessionlessFunc({
+  description:
+    'Count the postings that were not on their pages as gone, once LinkedIn is known to work.',
+  auth: false,
+  input: ConfirmGoneInput,
+  output: GoneConfirmed,
+  func: async ({ kysely }, input, { workflowStep }) => {
+    if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
+    refuseInPreview()
+    return confirmGone(kysely, input)
+  },
+})
+
+export const lookAtJobsPage = pikkuSessionlessFunc({
+  description: 'See whether LinkedIn shows its own jobs page.',
+  auth: false,
+  input: SeeJobsPageInput,
+  output: JobsPageSeen,
+  func: async ({ kysely, backgroundBrowser }, { runId }, { workflowStep }) => {
+    if (!workflowStep) throw new ConflictError('This runs only as a workflow step')
+    refuseInPreview()
+    return seeJobsPage({ kysely, backgroundBrowser }, runId)
   },
 })
 

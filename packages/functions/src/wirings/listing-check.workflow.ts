@@ -3,7 +3,8 @@ import type { SearchStop } from '../job-search/job-search-run.schemas.js'
 import { CheckListingsInput, ListingsChecked } from '../job-search/listing-check.schemas.js'
 
 // Each step only reads a page and keeps what it says, so it may run again after a crash. A day has
-// one run: a sign-in, a check for robots or a limit ends it, and the next comes the day after.
+// one run: a sign-in, a check for robots or a limit ends it, and the next comes the day after. A page
+// without its posting counts only once LinkedIn is known to work.
 export const checkListings = pikkuWorkflowFunc({
   description: 'Look whether older jobs in the list can still be applied to.',
   auth: false,
@@ -25,6 +26,7 @@ export const checkListings = pikkuWorkflowFunc({
       let failed = 0
       for (const jobId of chosen.jobs) {
         if (!stop) {
+          if (checked + failed) await workflow.sleep(`Pause before ${jobId}`, '20s')
           try {
             const seen = await workflow.do(
               `Check ${jobId}`,
@@ -39,6 +41,41 @@ export const checkListings = pikkuWorkflowFunc({
             failed++
           }
         }
+      }
+      const first = await workflow.do(
+        'Confirm what is gone',
+        'confirmGonePostings',
+        { works: false },
+        { retries: 2 },
+      )
+      if (!stop && first.again) {
+        await workflow.sleep('Pause before the second look', '20s')
+        const second = await workflow.do(
+          'Look once more',
+          'checkListing',
+          { runId: workflow.runId, jobId: first.again, again: true },
+          { retries: 0 },
+        )
+        stop = second.stop
+        let works = second.result === 'open' || second.result === 'closed'
+        if (!stop && !works) {
+          await workflow.sleep('Pause before the jobs page', '20s')
+          const jobsPage = await workflow.do(
+            'Look whether LinkedIn works',
+            'lookAtJobsPage',
+            { runId: workflow.runId },
+            { retries: 0 },
+          )
+          stop = jobsPage.stop
+          works = jobsPage.works
+        }
+        if (works)
+          await workflow.do(
+            'Confirm the rest',
+            'confirmGonePostings',
+            { works: true },
+            { retries: 2 },
+          )
       }
       if (failed) throw new Error(`${failed} of ${chosen.jobs.length} postings were not read.`)
       await workflow.do(
