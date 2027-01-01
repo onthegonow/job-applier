@@ -125,6 +125,7 @@ Never bypass lint or the [control audit](apps/app/test/controls.test.mjs). Verif
 - To add a fixture, put the rows or answers in the file of their area and call them from its `seed…` function. `workspace.ts` rebuilds its copy by itself.
 - Invent every name, address and text. `scripts/pikku-native.test.ts` refuses email addresses and links that are not made up, but it cannot recognise a real name or a copied text.
 - A new test file must stay under 3 seconds.
+- Test files share a process, so the app is loaded once for many of them. Folders, settings and the working folder are put back after each file. Anything else a test replaces, such as `setProviderForTests`, it puts back itself in `t.after`.
 - Keep one fast test each for a workflow's retries, waits, repeated steps and uncertain outside effects.
 - Real Chrome runs only with `bun run test:browser` and in the Mac build. Chrome can stall there when the machine is busy, so the Mac build can still fail on it.
 
