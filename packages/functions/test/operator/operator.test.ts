@@ -384,16 +384,18 @@ void test('a tool that changes something runs the page’s function once, and re
 })
 
 void test('a page is shown once, in the window first, and never later', async (t) => {
-  const { hub, page, call, tool } = await setup(t)
+  const { hub, pageLimits, page, call, tool } = await setup(t)
   const shows = { path: '/app/settings', tab: null, jobId: null, heading: 'Settings', busy: null }
   const answer = async (body: object) =>
     ((await page('/editor/open-page', body)) as { yours: boolean }).yours
   const ask = { page: 'settings', focus: 'email' }
   type Opened = { state: string; host: string | null; busy: string | null; shows: unknown }
   const heard: { topic: string; id: string; to: string; search: object }[] = []
-  const hears = (on: string, then: (id: string) => Promise<unknown>) => {
+  // Only who answers is waited for, so that a slow machine changes nothing.
+  const hears = (on: string, then: (id: string) => Promise<unknown>, show = 2000) => {
     heard.length = 0
     hub.hear = async (topic, data) => {
+      Object.assign(pageLimits, topic === 'open-page:' + on ? { take: 2000, show } : { take: 5 })
       const request = data as (typeof heard)[number]
       heard.push({ ...request, topic })
       if (topic === 'open-page:' + on) await then(request.id)
@@ -433,7 +435,7 @@ void test('a page is shown once, in the window first, and never later', async (t
     const { state: said, host } = (await tool('openPage', ask)) as Opened
     assert.deepEqual([said, host], [state, 'browser'])
   }
-  hears('window', (id) => answer({ id }))
+  hears('window', (id) => answer({ id }), 5)
   assert.equal(((await tool('openPage', ask)) as Opened).state, 'unanswered')
 
   // Only the app's own pages, and only jobs it knows. Nothing is asked of a page for these.
